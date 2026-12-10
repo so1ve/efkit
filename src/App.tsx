@@ -25,6 +25,7 @@ import { OperatorAvatar } from "./components/OperatorAvatar";
 import { QuickTweakBar } from "./components/QuickTweakBar";
 import { RosterDrawer } from "./components/RosterDrawer";
 import { ScheduleBoard } from "./components/ScheduleBoard";
+import { UpgradePlanner } from "./components/UpgradePlanner";
 import {
   CATALOG,
   CATEGORY_LABELS,
@@ -51,7 +52,15 @@ import type {
   WorkspaceConfig,
 } from "./lib/types";
 
+type ActiveTool = "dijiang" | "planner";
 type ActiveTab = "schedule" | "mood" | "clues";
+
+function readInitialTool(): ActiveTool {
+  if (typeof window !== "undefined" && window.location.hash === "#planner") {
+    return "planner";
+  }
+  return "dijiang";
+}
 
 const CAT_COLOR_VAR: Record<Category, string> = {
   clue: "var(--cat-clue)",
@@ -70,6 +79,7 @@ export function App() {
   const [solving, setSolving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [activeTool, setActiveTool] = useState<ActiveTool>(() => readInitialTool());
   const [activeTab, setActiveTab] = useState<ActiveTab>("schedule");
   const [selectedCurveRoom, setSelectedCurveRoom] = useState<string>("guest");
   const [rosterOpen, setRosterOpen] = useState(false);
@@ -97,6 +107,25 @@ export function App() {
       // ignore
     }
   }, [dark]);
+
+  useEffect(() => {
+    document.title =
+      activeTool === "planner" ? "efkit - 干员与武器养成规划" : "efkit - 帝江号基建排班";
+    if (typeof window !== "undefined") {
+      const targetHash = activeTool === "planner" ? "#planner" : "#dijiang";
+      if (window.location.hash !== targetHash && (window.location.hash || activeTool === "planner")) {
+        window.history.replaceState(null, "", targetHash);
+      }
+    }
+  }, [activeTool]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setActiveTool(readInitialTool());
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
 
   useEffect(() => {
     saveWorkspace(config);
@@ -544,6 +573,19 @@ export function App() {
     return () => document.removeEventListener("keydown", onKey);
   }, [mobileConfigOpen]);
 
+  const handleApplyRecommendedMfg = (nextMfg: [MfgKind, MfgKind]) => {
+    const nextCfg: WorkspaceConfig = { ...config, mfg: nextMfg };
+    setConfig(nextCfg);
+    const label =
+      nextMfg[0] === nextMfg[1]
+        ? nextMfg[0] === "op_exp"
+          ? "双干员经验"
+          : "双武器经验"
+        : "干员经验 + 武器经验";
+    setNotice(`已将帝江号制造舱切换为「${label}」并重新计算排班`);
+    runSolve(nextCfg);
+  };
+
   const handleStartTour = () => {
     const launch = () =>
       startOnboardingTour({
@@ -551,9 +593,10 @@ export function App() {
         onComplete: () => setTourSeen(true),
       });
 
-    if (activeTab !== "schedule") {
+    if (activeTool !== "dijiang" || activeTab !== "schedule") {
+      setActiveTool("dijiang");
       setActiveTab("schedule");
-      requestAnimationFrame(launch);
+      requestAnimationFrame(() => requestAnimationFrame(launch));
     } else {
       launch();
     }
@@ -1110,88 +1153,122 @@ export function App() {
               className="h-3.5 w-px shrink-0 bg-[var(--border)]"
               aria-hidden="true"
             />
-            <h1 className="truncate text-[13px] sm:text-[14px] font-semibold tracking-tight text-[var(--ink-secondary)]">
-              帝江号基建排班
-            </h1>
-            <span
-              className="hidden h-3.5 w-px bg-[var(--border)] xl:inline-block"
-              aria-hidden="true"
-            />
-            <span className="hidden text-xs tabular-nums text-[var(--ink-muted)] xl:inline">
-              {resolvedOperators.length} / {CATALOG.length} 名干员
-              <span
-                className="mx-2 inline-block h-3 w-px bg-[var(--border)] align-middle"
-                aria-hidden="true"
-              />
-              总控中枢 Lv.{config.levels.center}
-            </span>
+            <nav
+              aria-label="efkit 工具切换"
+              className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5"
+            >
+              {(
+                [
+                  ["dijiang", "帝江号排班", "排班"],
+                  ["planner", "养成规划", "养成"],
+                ] as const
+              ).map(([toolId, desktopLabel, mobileLabel]) => {
+                const isActive = activeTool === toolId;
+                return (
+                  <button
+                    key={toolId}
+                    type="button"
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => setActiveTool(toolId)}
+                    className={`rounded-[4px] px-2 py-1 sm:px-2.5 text-xs transition-colors ${
+                      isActive
+                        ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs"
+                        : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <span className="hidden sm:inline">{desktopLabel}</span>
+                    <span className="sm:hidden">{mobileLabel}</span>
+                  </button>
+                );
+              })}
+            </nav>
+            {activeTool === "dijiang" && (
+              <>
+                <span
+                  className="hidden h-3.5 w-px bg-[var(--border)] xl:inline-block"
+                  aria-hidden="true"
+                />
+                <span className="hidden text-xs tabular-nums text-[var(--ink-muted)] xl:inline">
+                  {resolvedOperators.length} / {CATALOG.length} 名干员
+                  <span
+                    className="mx-2 inline-block h-3 w-px bg-[var(--border)] align-middle"
+                    aria-hidden="true"
+                  />
+                  总控中枢 Lv.{config.levels.center}
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {/* Desktop secondary actions */}
-            <button
-              type="button"
-              onClick={() => {
-                const next: WorkspaceConfig = {
-                  ...config,
-                  operators: createMaxedRoster(),
-                  levels: { center: 5, mfg1: 3, mfg2: 3, grow: 3, guest: 3 },
-                };
-                setConfig(next);
-                setNotice("已切换全 34 名干员（含小刻）精四满技能 + 全设施满级");
-                runSolve(next);
-              }}
-              className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              全干员精四满级
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              导入 JSON
-            </button>
-            <button
-              type="button"
-              onClick={() => downloadJson("efkit-dijiang-workspace.json", config)}
-              className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-            >
-              <Download className="h-3.5 w-3.5" />
-              导出
-            </button>
-            <button
-              type="button"
-              onClick={handleStartTour}
-              className="hidden lg:inline-flex relative items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-            >
-              <Compass className="h-3.5 w-3.5 text-[var(--cat-clue)]" />
-              新手引导
-              {!tourSeen && (
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-1.5 rounded-full bg-[var(--accent-bright)]"
-                />
-              )}
-            </button>
+            {activeTool === "dijiang" && (
+              <>
+                {/* Desktop secondary actions */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: WorkspaceConfig = {
+                      ...config,
+                      operators: createMaxedRoster(),
+                      levels: { center: 5, mfg1: 3, mfg2: 3, grow: 3, guest: 3 },
+                    };
+                    setConfig(next);
+                    setNotice("已切换全 34 名干员（含小刻）精四满技能 + 全设施满级");
+                    runSolve(next);
+                  }}
+                  className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  全干员精四满级
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  导入 JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadJson("efkit-dijiang-workspace.json", config)}
+                  className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  导出
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartTour}
+                  className="hidden lg:inline-flex relative items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                >
+                  <Compass className="h-3.5 w-3.5 text-[var(--cat-clue)]" />
+                  新手引导
+                  {!tourSeen && (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 rounded-full bg-[var(--accent-bright)]"
+                    />
+                  )}
+                </button>
 
-            {/* Mobile / Tablet Config Drawer Trigger */}
-            <button
-              type="button"
-              data-tour="mobile-config"
-              onClick={() => setMobileConfigOpen(true)}
-              className="inline-flex lg:hidden h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-              <span>配置</span>
-              {activeLockCount > 0 && (
-                <span className="rounded-xs bg-[var(--accent-bright)] px-1 text-[10px] font-bold tabular-nums text-[var(--accent-ink)]">
-                  {activeLockCount}
-                </span>
-              )}
-            </button>
+                {/* Mobile / Tablet Config Drawer Trigger */}
+                <button
+                  type="button"
+                  data-tour="mobile-config"
+                  onClick={() => setMobileConfigOpen(true)}
+                  className="inline-flex lg:hidden h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                  <span>配置</span>
+                  {activeLockCount > 0 && (
+                    <span className="rounded-xs bg-[var(--accent-bright)] px-1 text-[10px] font-bold tabular-nums text-[var(--accent-ink)]">
+                      {activeLockCount}
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -1201,16 +1278,19 @@ export function App() {
             >
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
-            <button
-              type="button"
-              data-tour="generate"
-              disabled={solving || resolvedOperators.length === 0}
-              onClick={() => runSolve(config)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent-bright)] px-3 sm:px-3.5 text-xs font-bold text-[var(--accent-ink)] shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)] transition-all hover:brightness-95 disabled:opacity-45"
-            >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              {solving ? "计算中..." : "生成排班"}
-            </button>
+
+            {activeTool === "dijiang" && (
+              <button
+                type="button"
+                data-tour="generate"
+                disabled={solving || resolvedOperators.length === 0}
+                onClick={() => runSolve(config)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent-bright)] px-3 sm:px-3.5 text-xs font-bold text-[var(--accent-ink)] shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)] transition-all hover:brightness-95 disabled:opacity-45"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                {solving ? "计算中..." : "生成排班"}
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -1234,6 +1314,15 @@ export function App() {
           </div>
         )}
 
+        {activeTool === "planner" ? (
+          <UpgradePlanner
+            scheduleResult={result}
+            currentMfg={config.mfg}
+            solvingSchedule={solving}
+            onApplyRecommendedMfg={handleApplyRecommendedMfg}
+            onGoToDijiang={() => setActiveTool("dijiang")}
+          />
+        ) : (
         <div className="grid grid-cols-1 gap-4 lg:gap-5 lg:grid-cols-12">
           {/* Desktop Left Configuration Rail */}
           <aside className="hidden lg:block lg:col-span-4 xl:col-span-3">
@@ -1445,6 +1534,7 @@ export function App() {
             )}
           </div>
         </div>
+        )}
       </main>
 
       {/* Site Footer */}
