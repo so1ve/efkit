@@ -100,6 +100,7 @@
       },
       "operatorIds": [
         "chr_0037_minghe",
+        "chr_0039_mimino",
         "chr_0040_sweetpie"
       ]
     }
@@ -5677,6 +5678,111 @@
           },
           "rawParams": [
             0.18
+          ],
+          "unlock": 4
+        }
+      ]
+    },
+    {
+      "charId": "chr_0039_mimino",
+      "name": "米米诺",
+      "enName": "Mimino",
+      "rarity": 5,
+      "profession": 4,
+      "professionName": "辅助",
+      "charType": "Physical",
+      "charTypeName": "物理",
+      "weaponType": 6,
+      "weaponTypeName": "手铳",
+      "sortOrder": 38,
+      "department": "ENDFIELD INDUSTRIES",
+      "maxSkillCount": 2,
+      "shipSkills": [
+        {
+          "slot": 1,
+          "roomType": 2,
+          "roomName": "培养舱",
+          "skillId": "spaceship_skill_chr_0039_mimino_1_1",
+          "name": "光荣的劳动者·α",
+          "talentName": "光荣的劳动者",
+          "level": 1,
+          "postfix": "α",
+          "icon": "facskill_spaceship_plant_power_consume",
+          "desc": "进驻培养舱时，舱室内干员心情消耗降低10%",
+          "effect": {
+            "type": 1,
+            "key": "RoomMoodConsumeDown",
+            "cn": "舱室内干员心情消耗降低",
+            "rate": 0.1
+          },
+          "rawParams": [
+            0.1
+          ],
+          "unlock": 1
+        },
+        {
+          "slot": 1,
+          "roomType": 2,
+          "roomName": "培养舱",
+          "skillId": "spaceship_skill_chr_0039_mimino_1_2",
+          "name": "光荣的劳动者·β",
+          "talentName": "光荣的劳动者",
+          "level": 2,
+          "postfix": "β",
+          "icon": "facskill_spaceship_plant_power_consume",
+          "desc": "进驻培养舱时，舱室内干员心情消耗降低14%",
+          "effect": {
+            "type": 1,
+            "key": "RoomMoodConsumeDown",
+            "cn": "舱室内干员心情消耗降低",
+            "rate": 0.14
+          },
+          "rawParams": [
+            0.14
+          ],
+          "unlock": 3
+        },
+        {
+          "slot": 2,
+          "roomType": 0,
+          "roomName": "总控中枢",
+          "skillId": "spaceship_skill_chr_0039_mimino_2_1",
+          "name": "团结的胜利·β",
+          "talentName": "团结的胜利",
+          "level": 1,
+          "postfix": "β",
+          "icon": "facskill_spaceship_physical_power",
+          "desc": "进驻总控中枢时，所有干员心情恢复提升12%",
+          "effect": {
+            "type": 0,
+            "key": "MoodRecoveryAll",
+            "cn": "全员心情恢复提升",
+            "rate": 0.12
+          },
+          "rawParams": [
+            0.12
+          ],
+          "unlock": 2
+        },
+        {
+          "slot": 2,
+          "roomType": 0,
+          "roomName": "总控中枢",
+          "skillId": "spaceship_skill_chr_0039_mimino_2_2",
+          "name": "团结的胜利·γ",
+          "talentName": "团结的胜利",
+          "level": 2,
+          "postfix": "γ",
+          "icon": "facskill_spaceship_physical_power",
+          "desc": "进驻总控中枢时，所有干员心情恢复提升16%",
+          "effect": {
+            "type": 0,
+            "key": "MoodRecoveryAll",
+            "cn": "全员心情恢复提升",
+            "rate": 0.16
+          },
+          "rawParams": [
+            0.16
           ],
           "unlock": 4
         }

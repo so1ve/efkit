@@ -134,10 +134,11 @@ mod tests {
     }
 
     #[test]
-    fn test_full_34_roster_maxed_and_clue7_avoided() {
+    fn test_full_roster_maxed_and_clue7_avoided() {
         let ops = load_real_operators();
-        assert_eq!(ops.len(), 34, "Should include all 34 schedulable operators including 小刻");
+        assert_eq!(ops.len(), 35, "Should include all 35 schedulable operators including 小刻 & 米米诺");
         assert!(ops.iter().any(|o| o.name == "小刻"));
+        assert!(ops.iter().any(|o| o.name == "米米诺"));
 
         let input = SolveInput {
             operators: ops,
@@ -182,6 +183,20 @@ mod tests {
 
         assert!(out.ok, "Solve failed: {:?}", out.error);
         assert!(out.verified, "Verification failed: {:?}", out.verification_notes);
+        let center = out.center.as_ref().unwrap();
+        println!(
+            "  Center h={} A={:?}(+{:.0}%) B={:?}(+{:.0}%)",
+            center.hour,
+            center.a,
+            center.recovery_a * 100.0,
+            center.b,
+            center.recovery_b * 100.0
+        );
+        assert!(
+            (center.recovery_a - 0.48).abs() < 1e-6 && (center.recovery_b - 0.48).abs() < 1e-6,
+            "With 6 +16% operators including 米米诺, center should reach +48% / +48%"
+        );
+        assert_eq!(center.hour, 12, "Symmetric +48% / +48% center should use 12h / 12h");
         let cd = out.clue_distribution.as_ref().unwrap();
         assert!(!cd.clue7_boosted, "Clue 7 should NOT be boosted in Balanced16 mode!");
         assert!(out.production.total_exp_sanity > 90.0);
@@ -195,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn test_full_34_roster_with_friend_assist() {
+    fn test_full_roster_with_friend_assist() {
         let ops = load_real_operators();
         let input = SolveInput {
             operators: ops,

@@ -145,6 +145,8 @@ export function App() {
   const previewRosterNames = useMemo(() => {
     return [...ownedNames]
       .sort((a, b) => {
+        if (a === "米米诺") return -1;
+        if (b === "米米诺") return 1;
         if (a === "小刻") return -1;
         if (b === "小刻") return 1;
         return (CATALOG_RARITY.get(b) ?? 4) - (CATALOG_RARITY.get(a) ?? 4);
@@ -1213,7 +1215,7 @@ export function App() {
                       levels: { center: 5, mfg1: 3, mfg2: 3, grow: 3, guest: 3 },
                     };
                     setConfig(next);
-                    setNotice("已切换全 34 名干员（含小刻）精四满技能 + 全设施满级");
+                    setNotice(`已切换全 ${CATALOG.length} 名干员（含米米诺、小刻）精四满技能 + 全设施满级`);
                     runSolve(next);
                   }}
                   className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
@@ -1612,7 +1614,7 @@ export function App() {
                       levels: { center: 5, mfg1: 3, mfg2: 3, grow: 3, guest: 3 },
                     };
                     setConfig(next);
-                    setNotice("已切换全 34 名干员（含小刻）精四满技能 + 全设施满级");
+                    setNotice(`已切换全 ${CATALOG.length} 名干员（含米米诺、小刻）精四满技能 + 全设施满级`);
                     setMobileConfigOpen(false);
                     runSolve(next);
                   }}
