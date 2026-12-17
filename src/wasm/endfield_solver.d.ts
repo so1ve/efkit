@@ -3,6 +3,8 @@
 
 export function evaluate_manual_json(input_json: string): string;
 
+export function solve_combat_json(input_json: string): string;
+
 export function solve_json(input_json: string): string;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -10,6 +12,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly evaluate_manual_json: (a: number, b: number) => [number, number];
+    readonly solve_combat_json: (a: number, b: number) => [number, number];
     readonly solve_json: (a: number, b: number) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

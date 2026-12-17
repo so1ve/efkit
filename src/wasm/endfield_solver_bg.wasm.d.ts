@@ -2,6 +2,7 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const evaluate_manual_json: (a: number, b: number) => [number, number];
+export const solve_combat_json: (a: number, b: number) => [number, number];
 export const solve_json: (a: number, b: number) => [number, number];
 export const __wbindgen_externrefs: WebAssembly.Table;
 export const __wbindgen_malloc: (a: number, b: number) => number;

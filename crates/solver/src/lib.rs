@@ -1,8 +1,30 @@
+pub mod combat;
 pub mod physics;
 pub mod solver;
 pub mod types;
 
 use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+pub fn solve_combat_json(input_json: &str) -> String {
+    let parsed: Result<combat::CombatSolveRequest, _> = serde_json::from_str(input_json);
+    let out = match parsed {
+        Ok(req) => combat::solve_combat(&req),
+        Err(err) => combat::CombatSolveResponse {
+            ok: false,
+            error: Some(format!("战斗求解参数解析失败: {err}")),
+            equip_ids_by_slot: vec![],
+            timeline: None,
+            total_damage: 0.0,
+            dps: 0.0,
+            burst_damage: 0.0,
+            duration_seconds: 0.0,
+            sims_evaluated: 0,
+            nodes_visited: 0,
+        },
+    };
+    serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"ok\":false,\"error\":\"{e}\"}}"))
+}
 
 #[wasm_bindgen]
 pub fn solve_json(input_json: &str) -> String {
@@ -316,5 +338,262 @@ mod tests {
             zl_c4, st_c4, (st_c4 / zl_c4 - 1.0) * 100.0, st.production.total_exp_sanity
         );
         assert!(st_c4 > zl_c4 * 1.35, "Strong snipe should boost Clue 4 by >35%");
+    }
+
+    #[test]
+    fn test_combat_gear_and_beam_search_via_public_json_api() {
+        let mk_panel = |atk: f64, chg: f64, cost: f64, suit: u8, will_stance: bool, wpn: u8| {
+            serde_json::json!({
+                "base_atk_total": atk / 1.5,
+                "permanent_atk_pct": 0.5,
+                "flat_atk": 0.0,
+                "ability_atk_scalar": 0.0,
+                "panel_atk": atk,
+                "wisd": if will_stance { 320.0 } else { 580.0 },
+                "will": if will_stance { 680.0 } else { 260.0 },
+                "crit_rate": 0.15,
+                "crit_dmg": 0.50,
+                "ult_charge_eff": chg,
+                "effective_ult_cost": cost / chg,
+                "arts_intensity": 80.0,
+                "combo_cd_reduction": 0.0,
+                "poise_bonus": 0.0,
+                "broken_dmg_bonus": 0.0,
+                "normal_atk_bonus": 0.0,
+                "battle_dmg_bonus": 0.25,
+                "combo_dmg_bonus": 0.35,
+                "ult_dmg_bonus": 0.35,
+                "all_skill_bonus": 0.0,
+                "all_dmg_bonus": 0.0,
+                "spell_dmg_bonus": 0.20,
+                "elem_dmg_bonus": [0.0, 0.0, 0.0, 0.35, 0.20],
+                "suit_code": suit,
+                "suit_val1": 0.16,
+                "suit_val2": 0.35,
+                "suit_dur": 15.0,
+                "stance_is_will": will_stance,
+                "wpn_code": wpn,
+                "wpn_vals": [0.30, 0.16, 0.12, 0.16, 0.0, 0.0, 0.0, 0.0]
+            })
+        };
+
+        let mk_slot = |name: &str,
+                       op_code: u8,
+                       elem: u8,
+                       role: u8,
+                       b_rule: u8,
+                       tags: u32,
+                       atk_phys: bool,
+                       atk_m: f64,
+                       atk_p: f64,
+                       atk_atb: f64,
+                       b_m: f64,
+                       b_vals: [f64; 10],
+                       c_cd: f64,
+                       c_m: f64,
+                       c_usp: f64,
+                       c_vals: [f64; 10],
+                       u_cost: f64,
+                       u_cd: f64,
+                       u_m: f64,
+                       u_vals: [f64; 10],
+                       cur_idx: usize,
+                       cands: serde_json::Value| {
+            serde_json::json!({
+                "name": name,
+                "op_code": op_code,
+                "element": elem,
+                "role": role,
+                "battle_rule": b_rule,
+                "ult_rule": 0,
+                "potential": 0,
+                "level": 90,
+                "battle_tags_mask": tags,
+                "attack_phys": atk_phys,
+                "battle_phys": false,
+                "combo_phys": false,
+                "ult_phys": false,
+                "attack_mult": atk_m,
+                "attack_poise": atk_p,
+                "attack_atb": atk_atb,
+                "plunge_mult": 1.8,
+                "battle_sp_cost": 100.0,
+                "battle_mult": b_m,
+                "battle_poise": 10.0,
+                "battle_vals": b_vals,
+                "combo_base_cd": c_cd,
+                "combo_mult": c_m,
+                "combo_poise": 12.0,
+                "combo_usp": c_usp,
+                "combo_atb": 0.0,
+                "combo_vals": c_vals,
+                "ult_base_cost": u_cost,
+                "ult_cd": u_cd,
+                "ult_mult": u_m,
+                "ult_poise": 20.0,
+                "ult_atb": 0.0,
+                "ult_vals": u_vals,
+                "current_cand_idx": cur_idx,
+                "candidates": cands,
+                "non_charge_swaps": []
+            })
+        };
+
+        let s0 = mk_slot(
+            "祀",
+            1,
+            3,
+            1,
+            0,
+            4,
+            false,
+            3.2,
+            16.0,
+            20.0,
+            1.5,
+            [0.16, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            14.0,
+            9.77,
+            15.0,
+            [4.97, 1.20, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            90.0,
+            15.0,
+            7.5,
+            [0.36, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            1,
+            serde_json::json!([
+                { "equip_ids": ["b_off", "h_off", "e1_off", "e2_off"], "charge_piece_mask": 0, "panel": mk_panel(4600.0, 1.000, 90.0, 2, false, 7) },
+                { "equip_ids": ["b_chg", "h_chg", "e1_chg", "e2_chg"], "charge_piece_mask": 15, "panel": mk_panel(3800.0, 1.464, 90.0, 9, false, 7) }
+            ]),
+        );
+        let s1 = mk_slot(
+            "别礼",
+            2,
+            3,
+            0,
+            0,
+            4,
+            true,
+            4.2,
+            20.0,
+            19.0,
+            4.8,
+            [30.0, 16.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            12.0,
+            8.4,
+            70.0,
+            [40.0, 15.0, 4.8, 3.6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            240.0,
+            20.0,
+            24.0,
+            [0.0; 10],
+            1,
+            serde_json::json!([
+                { "equip_ids": ["lr_b_off", "lr_h_off", "lr_e1_off", "lr_e2_off"], "charge_piece_mask": 0, "panel": mk_panel(5100.0, 1.000, 240.0, 4, false, 9) },
+                { "equip_ids": ["lr_b_chg", "lr_h_chg", "lr_e1_chg", "lr_e2_chg"], "charge_piece_mask": 3, "panel": mk_panel(4300.0, 1.246, 240.0, 4, false, 9) }
+            ]),
+        );
+        let s2 = mk_slot(
+            "汤汤",
+            3,
+            3,
+            1,
+            0,
+            4,
+            false,
+            3.0,
+            14.0,
+            18.0,
+            7.8,
+            [2.7, 4.5, 0.10, 0.15, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            12.0,
+            3.6,
+            12.0,
+            [0.0; 10],
+            80.0,
+            15.0,
+            4.8,
+            [4.8, 6.0, 10.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            1,
+            serde_json::json!([
+                { "equip_ids": ["tt_b_off", "tt_h_off", "tt_e1_off", "tt_e2_off"], "charge_piece_mask": 0, "panel": mk_panel(4500.0, 1.000, 80.0, 3, false, 10) },
+                { "equip_ids": ["tt_b_chg", "tt_h_chg", "tt_e1_chg", "tt_e2_chg"], "charge_piece_mask": 3, "panel": mk_panel(3900.0, 1.246, 80.0, 9, false, 10) }
+            ]),
+        );
+        let s3 = mk_slot(
+            "诀",
+            4,
+            4,
+            3,
+            2,
+            8,
+            false,
+            2.8,
+            14.0,
+            18.0,
+            4.5,
+            [7.5, 4.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            18.0,
+            3.0,
+            10.0,
+            [9.3, 1.2, 1.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            120.0,
+            15.0,
+            2.7,
+            [5.4, 0.0, 0.0, 21.6, 5.4, 0.0, 0.0, 0.0, 0.0, 0.0],
+            0,
+            serde_json::json!([
+                { "equip_ids": ["jue_b_off", "jue_h_off", "jue_e1_off", "jue_e2_off"], "charge_piece_mask": 0, "panel": mk_panel(3900.0, 1.000, 120.0, 1, true, 5) },
+                { "equip_ids": ["jue_b_chg", "jue_h_chg", "jue_e1_chg", "jue_e2_chg"], "charge_piece_mask": 15, "panel": mk_panel(3400.0, 1.464, 120.0, 9, true, 5) }
+            ]),
+        );
+
+        let req_json = serde_json::json!({
+            "mode": "joint_gear_and_beam",
+            "start_mode": "cold",
+            "horizon_seconds": 0.0,
+            "charge_rounds": 3,
+            "main_control_slot": 0,
+            "primary_carry_slot": 1,
+            "max_resistance": 90.0,
+            "beam_width": 48,
+            "target": {
+                "def": 100.0,
+                "poise": 300.0,
+                "break_atb": 100.0,
+                "res": [0.0, 0.0, 0.0, 0.0, 0.0]
+            },
+            "micro": {
+                "liino_toggle_charge": true,
+                "jue_prison_pull_and_detonate": true,
+                "tang_plunge_detonate": true,
+                "jsspsi_ink_soul_detonate": true,
+                "sweetpie_field_pickup": true,
+                "early_bomb_and_derived_tech": true
+            },
+            "slots": [s0, s1, s2, s3]
+        });
+
+        let t0 = Instant::now();
+        let resp_raw = solve_combat_json(&req_json.to_string());
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let resp: serde_json::Value = serde_json::from_str(&resp_raw).unwrap();
+        println!(
+            "Rust combat joint gear + beam search: {:.2} ms | sims={} | beam_nodes={} | dmg={:.0} | dps={:.0}",
+            elapsed_ms,
+            resp["sims_evaluated"],
+            resp["nodes_visited"],
+            resp["total_damage"].as_f64().unwrap_or(0.0),
+            resp["dps"].as_f64().unwrap_or(0.0)
+        );
+        assert_eq!(resp["ok"], true, "solve_combat_json failed: {resp_raw}");
+        // 祀, 别礼, 汤汤 should pick 100.0% 0-charge offense sets while 诀 picks 146.4% 长息!
+        assert_eq!(resp["equip_ids_by_slot"][0][0], "b_off");
+        assert_eq!(resp["equip_ids_by_slot"][1][0], "lr_b_off");
+        assert_eq!(resp["equip_ids_by_slot"][2][0], "tt_b_off");
+        assert_eq!(resp["equip_ids_by_slot"][3][0], "jue_b_chg");
+        let tl = resp["timeline"].as_array().unwrap();
+        assert!(!tl.is_empty(), "Beam search should return a valid timeline");
+        assert!(resp["total_damage"].as_f64().unwrap() > 1_500_000.0);
     }
 }
