@@ -104,22 +104,102 @@ def main():
             "totalProgress": int(f.get("totalProgress", 45_000_000)),
         }
 
-    # 3. Protocol space Stage V (80 sanity) farming benchmarks
+    # 3. Official Protocol Space Stage V (80 sanity) & Boss Rush Deep Dive (120 sanity) / High-Tier Cultivation (80 sanity)
     DUNGEON_YIELDS = {
-        "item_char_break_stage_1_2": {"dungeon": "协议空间 干员晋升", "stamina": 80, "yield": 34},
-        "item_char_break_stage_3_4": {"dungeon": "协议空间 干员晋升 V", "stamina": 80, "yield": 14},
-        "item_weapon_break_low": {"dungeon": "协议空间 武器调校", "stamina": 80, "yield": 34},
-        "item_weapon_break_high": {"dungeon": "协议空间 武器调校 V", "stamina": 80, "yield": 14},
-        "item_char_skill_level_1_6": {"dungeon": "协议空间 技能强化", "stamina": 80, "yield": 85},
-        "item_char_skill_level_7_12": {"dungeon": "协议空间 技能强化 V", "stamina": 80, "yield": 17},
+        "item_char_break_stage_1_2": {
+            "dungeon": "协议空间 干员进阶（心照乱海）",
+            "stamina": 80,
+            "yield": 34,
+        },
+        "item_char_break_stage_3_4": {
+            "dungeon": "协议空间 干员进阶（心照乱海）",
+            "stamina": 80,
+            "yield": 14,
+        },
+        "item_weapon_break_low": {
+            "dungeon": "协议空间 武器进阶（锤锻检定Lv5）",
+            "stamina": 80,
+            "yield": 34,
+        },
+        "item_weapon_break_high": {
+            "dungeon": "协议空间 武器进阶（锤锻检定Lv5）",
+            "stamina": 80,
+            "yield": 14,
+        },
+        "item_char_skill_level_1_6": {
+            "dungeon": "协议空间 技能提升（高塔幻景）",
+            "stamina": 80,
+            "yield": 85,
+        },
+        "item_char_skill_level_7_12": {
+            "dungeon": "协议空间 技能提升（高塔幻景）",
+            "stamina": 80,
+            "yield": 17,
+        },
+    }
+    BOSS_DUNGEONS = {
+        "item_char_skill_specialize_1": {
+            "bossStage": "危境再现 罗丹 / 阿莱克琉斯",
+            "bossSubStage": "危境狂影 罗丹 / 危境祸影 阿莱克琉斯",
+            "stamina": 120,
+            "yield": 9,
+            "altStage": "协议空间 高危材料填埋场",
+            "altStamina": 80,
+            "altYield": 6,
+        },
+        "item_char_skill_specialize_2": {
+            "bossStage": "危境再现 三位一体",
+            "bossSubStage": "危境祸影 三位一体",
+            "stamina": 120,
+            "yield": 9,
+            "altStage": "协议空间 高危材料收集处",
+            "altStamina": 80,
+            "altYield": 6,
+        },
+        "item_char_skill_specialize_3": {
+            "bossStage": "危境再现 白垩界卫",
+            "bossSubStage": "危境祸影 白垩界卫",
+            "stamina": 120,
+            "yield": 9,
+            "altStage": "协议空间 高危材料管理室",
+            "altStamina": 80,
+            "altYield": 6,
+        },
+        "item_char_skill_specialize_4": {
+            "bossStage": "危境再现 阮一",
+            "bossSubStage": "危境祸影 阮一",
+            "stamina": 120,
+            "yield": 9,
+            "altStage": "协议空间 高危材料研究所",
+            "altStamina": 80,
+            "altYield": 6,
+        },
+        "item_char_skill_specialize_5": {
+            "bossStage": "危境再现 聂菲斯",
+            "bossSubStage": "危境祸影 聂菲斯",
+            "stamina": 120,
+            "yield": 9,
+            "altStage": "协议空间 高危材料封存库",
+            "altStamina": 80,
+            "altYield": 6,
+        },
+        "item_char_skill_specialize_6": {
+            "bossStage": "危境再现 祀",
+            "bossSubStage": "危境祸影 祀",
+            "stamina": 120,
+            "yield": 9,
+            "altStage": "协议空间 高危材料溶解池",
+            "altStamina": 80,
+            "altYield": 6,
+        },
     }
     BOSS_SOURCES = {
-        "item_char_skill_specialize_1": "危境首领 超距辉映管（120 理智/次）",
-        "item_char_skill_specialize_2": "危境首领 D96钢样品四（120 理智/次）",
-        "item_char_skill_specialize_3": "危境首领 快子遴捡晶格（120 理智/次）",
-        "item_char_skill_specialize_4": "危境首领 象限拟合液（120 理智/次）",
-        "item_char_skill_specialize_5": "危境首领 三相纳米片（120 理智/次）",
-        "item_char_skill_specialize_6": "危境首领 跃迁浆体涂片（120 理智/次）",
+        "item_char_skill_specialize_1": "危境再现 罗丹 / 阿莱克琉斯，或 高危材料填埋场",
+        "item_char_skill_specialize_2": "危境再现 三位一体，或 高危材料收集处",
+        "item_char_skill_specialize_3": "危境再现 白垩界卫，或 高危材料管理室",
+        "item_char_skill_specialize_4": "危境再现 阮一，或 高危材料研究所",
+        "item_char_skill_specialize_5": "危境再现 聂菲斯，或 高危材料封存库",
+        "item_char_skill_specialize_6": "危境再现 祀，或 高危材料溶解池",
         "item_char_skill_crown": "活动 / 探索解谜 / 协议通行证",
     }
 
@@ -385,6 +465,8 @@ def main():
             entry["grow"] = grow_by_item[iid]
         if iid in DUNGEON_YIELDS:
             entry["dungeon"] = DUNGEON_YIELDS[iid]
+        if iid in BOSS_DUNGEONS:
+            entry["boss"] = BOSS_DUNGEONS[iid]
         if iid in BOSS_SOURCES:
             entry["sourceHint"] = BOSS_SOURCES[iid]
         items_out[iid] = entry

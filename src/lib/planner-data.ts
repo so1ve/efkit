@@ -34,6 +34,15 @@ export interface CatalogItem {
     stamina: number;
     yield: number;
   };
+  boss?: {
+    bossStage: string;
+    bossSubStage: string;
+    stamina: number;
+    yield: number;
+    altStage: string;
+    altStamina: number;
+    altYield: number;
+  };
   sourceHint?: string;
 }
 
@@ -559,6 +568,9 @@ export interface DungeonPlanRow {
   runs: number;
   sanity: number;
   detail: string;
+  altNote?: string;
+  icons?: string[];
+  kind: "boss" | "protocol";
 }
 
 export interface PlannerSummary {
@@ -720,35 +732,97 @@ export function computePlannerSummary(
 
   let dungeonMatSanity = 0;
   let bossMatSanity = 0;
-  const dungeonPlanMap = new Map<string, { runs: number; sanity: number; parts: string[] }>();
+  const dungeonPlanMap = new Map<
+    string,
+    {
+      runs: number;
+      sanity: number;
+      parts: string[];
+      altNote?: string;
+      icons: string[];
+      kind: "boss" | "protocol";
+    }
+  >();
 
-  const addDungeonPlan = (name: string, runs: number, sanity: number, partText: string) => {
-    if (runs <= 0.001) return;
-    const prev = dungeonPlanMap.get(name) ?? { runs: 0, sanity: 0, parts: [] };
-    prev.runs += runs;
-    prev.sanity += sanity;
+  const addDungeonPlan = (
+    name: string,
+    intRuns: number,
+    exactSanity: number,
+    partText: string,
+    opts?: { altNote?: string; icon?: string; kind?: "boss" | "protocol" }
+  ) => {
+    if (intRuns <= 0) return;
+    const prev = dungeonPlanMap.get(name) ?? {
+      runs: 0,
+      sanity: 0,
+      parts: [],
+      altNote: opts?.altNote,
+      icons: [],
+      kind: opts?.kind ?? "protocol",
+    };
+    prev.runs += intRuns;
+    prev.sanity += exactSanity;
     prev.parts.push(partText);
+    if (opts?.altNote) prev.altNote = opts.altNote;
+    if (opts?.icon && !prev.icons.includes(opts.icon)) {
+      prev.icons.push(opts.icon);
+    }
     dungeonPlanMap.set(name, prev);
   };
 
-  if (netCombatExp > 0) {
-    const r = netCombatExp / COMBAT_EXP_PER_80;
-    addDungeonPlan("协议空间 作战记录 V", r, r * 80, `缺 ${(netCombatExp / 10_000).toFixed(1)}万`);
-  }
   if (netCognitiveExp > 0) {
-    const r = netCognitiveExp / COGNITIVE_RAW_EXP_PER_80;
-    addDungeonPlan("协议空间 认知载体 V", r, r * 80, `缺 ${(netCognitiveExp / 10_000).toFixed(1)}万`);
+    const exactR = netCognitiveExp / COGNITIVE_RAW_EXP_PER_80;
+    const intR = Math.ceil(exactR);
+    addDungeonPlan(
+      "协议空间 干员经验（噩梦昭显之地）",
+      intR,
+      exactR * 80,
+      `认知载体 缺 ${(netCognitiveExp / 10_000).toFixed(1)}万 (${intR}把)`,
+      { icon: "/images/items/item_expcard_stage2_high.png", kind: "protocol" }
+    );
+  }
+  if (netCombatExp > 0) {
+    const exactR = netCombatExp / COMBAT_EXP_PER_80;
+    const intR = Math.ceil(exactR);
+    addDungeonPlan(
+      "协议空间 干员经验（噩梦昭显之地）",
+      intR,
+      exactR * 80,
+      `作战记录 缺 ${(netCombatExp / 10_000).toFixed(1)}万 (${intR}把)`,
+      { icon: "/images/items/item_expcard_stage1_high.png", kind: "protocol" }
+    );
   }
   if (netWeaponExp > 0) {
-    const r = netWeaponExp / WEAPON_EXP_PER_80;
-    addDungeonPlan("协议空间 武器经验 V", r, r * 80, `缺 ${(netWeaponExp / 10_000).toFixed(1)}万`);
+    const exactR = netWeaponExp / WEAPON_EXP_PER_80;
+    const intR = Math.ceil(exactR);
+    addDungeonPlan(
+      "协议空间 武器经验（铳匠们的埋骨冢）",
+      intR,
+      exactR * 80,
+      `武器经验 缺 ${(netWeaponExp / 10_000).toFixed(1)}万`,
+      { icon: "/images/items/item_weapon_expcard_high.png", kind: "protocol" }
+    );
   }
   if (netTcreds > 0) {
-    const r = netTcreds / TCREDS_PER_80;
-    addDungeonPlan("协议空间 折金票 V", r, r * 80, `缺 ${(netTcreds / 10_000).toFixed(1)}万`);
+    const exactR = netTcreds / TCREDS_PER_80;
+    const intR = Math.ceil(exactR);
+    addDungeonPlan(
+      "协议空间 钱币收集（金币之祝）",
+      intR,
+      exactR * 80,
+      `折金票 缺 ${(netTcreds / 10_000).toFixed(1)}万`,
+      { icon: "/images/items/item_gold.png", kind: "protocol" }
+    );
   }
 
-  for (const iid of Object.keys(grossItems).sort()) {
+  // Sort items higher-rarity first so higher-tier choices (e.g. 协议棱柱组) list before lower-tier
+  const sortedGrossIds = Object.keys(grossItems).sort((a, b) => {
+    const ra = PLANNER_CATALOG.items[a]?.rarity ?? 0;
+    const rb = PLANNER_CATALOG.items[b]?.rarity ?? 0;
+    return rb - ra || a.localeCompare(b);
+  });
+
+  for (const iid of sortedGrossIds) {
     const gross = grossItems[iid];
     if (gross <= 0) continue;
     const item = PLANNER_CATALOG.items[iid];
@@ -763,9 +837,10 @@ export function computePlannerSummary(
       if (net > 0) {
         addDungeonPlan(
           item.dungeon.dungeon,
-          net / item.dungeon.yield,
+          runs,
           exactSanity,
-          `${item.name} ×${net}`
+          `${item.name} ×${net} (${runs}把)`,
+          { icon: item.icon, kind: "protocol" }
         );
       }
       dungeonRows.push({
@@ -802,12 +877,27 @@ export function computePlannerSummary(
         growBaseHours: baseHours,
       });
     } else {
-      const isBoss = iid.startsWith("item_char_skill_specialize_");
-      const runs = isBoss && net > 0 ? Math.ceil(net / 3) : null;
-      const sanity = isBoss ? (net / 3) * 120 : null;
-      if (isBoss && sanity && net > 0) {
+      const bossMeta = item.boss;
+      const runs =
+        bossMeta && net > 0 ? Math.ceil(net / bossMeta.yield) : null;
+      const sanity =
+        bossMeta && net > 0
+          ? (net / bossMeta.yield) * bossMeta.stamina
+          : null;
+      if (bossMeta && runs && sanity && net > 0) {
         bossMatSanity += sanity;
-        addDungeonPlan("危境首领猎杀", net / 3, sanity, `${item.name} ×${net}`);
+        const altRuns = Math.ceil(net / bossMeta.altYield);
+        addDungeonPlan(
+          `${bossMeta.bossStage}（深潜）`,
+          runs,
+          sanity,
+          `${item.name} ×${net}（120理智/把，保底 ${bossMeta.yield} 个）`,
+          {
+            altNote: `或刷 ${bossMeta.altStage}（80理智 × ${altRuns} 把，保底 ${bossMeta.altYield} 个）`,
+            icon: item.icon,
+            kind: "boss",
+          }
+        );
       }
       rareRows.push({
         item,
@@ -975,9 +1065,15 @@ export function computePlannerSummary(
       name,
       runs: Math.ceil(info.runs),
       sanity: Math.ceil(info.sanity),
-      detail: info.parts.join("、"),
+      detail: info.parts.join(" / "),
+      altNote: info.altNote,
+      icons: info.icons,
+      kind: info.kind,
     }))
-    .sort((a, b) => b.sanity - a.sanity);
+    .sort((a, b) => {
+      // Group bosses together or sort strictly by sanity cost
+      return b.sanity - a.sanity;
+    });
 
   return {
     activeGoalCount,
