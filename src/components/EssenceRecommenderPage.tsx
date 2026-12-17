@@ -4,10 +4,18 @@ import {
   ChevronDown,
   ChevronUp,
   Crosshair,
+  GripVertical,
   Plus,
   ShieldAlert,
   Trash2,
 } from "lucide-react";
+import {
+  clearEfkitDrag,
+  computeLinearDropPosition,
+  reorderArrayByDrop,
+  startEfkitDrag,
+  type EssenceWeaponDragPayload,
+} from "../lib/dnd";
 import {
   ALL_ESSENCE_WEAPONS,
   ESSENCE_CATALOG,
@@ -20,6 +28,7 @@ import {
   type EssenceWeapon,
 } from "../lib/essence-data";
 import type { OperatorProfileEntry } from "../lib/profile";
+import { useDraggable, useDropZone } from "./dnd";
 import { HelpTip } from "./HelpPopover";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
@@ -33,6 +42,206 @@ import {
 
 import type { MutationMeta } from "../lib/history";
 import { EssenceTermPills } from "./WeaponEssenceBar";
+
+interface EssenceSelectedWeaponRowProps {
+  w: EssenceWeapon;
+  index: number;
+  graduated: boolean;
+  isFocused: boolean;
+  canFocus: boolean;
+  sigOp?: string;
+  equippedOwner?: { name: string; weaponLevel: number };
+  ownerInPlanner: boolean;
+  onTogglePlanOperator: (operatorName: string, preferredWeaponId?: string) => void;
+  onToggleFocus: () => void;
+  onToggleGraduated: () => void;
+  onRemove: () => void;
+  onDropWeapon: (
+    payload: EssenceWeaponDragPayload,
+    position: "before" | "after"
+  ) => void;
+}
+
+function EssenceSelectedWeaponRow({
+  w,
+  index,
+  graduated,
+  isFocused,
+  canFocus,
+  sigOp,
+  equippedOwner,
+  ownerInPlanner,
+  onTogglePlanOperator,
+  onToggleFocus,
+  onToggleGraduated,
+  onRemove,
+  onDropWeapon,
+}: EssenceSelectedWeaponRowProps) {
+  const { isDragging, dragProps } = useDraggable({
+    payload: {
+      channel: "essence-weapon",
+      mode: "reorder",
+      weaponId: w.id,
+      fromIndex: index,
+      weaponName: w.name,
+    },
+    ghost: {
+      kind: "pill",
+      badge: `#${index + 1}`,
+      label: w.name,
+      iconUrl: w.icon,
+    },
+  });
+
+  const { isOver, position, dropProps } = useDropZone<
+    EssenceWeaponDragPayload,
+    "before" | "after"
+  >({
+    accept: (p): p is EssenceWeaponDragPayload =>
+      p.channel === "essence-weapon" &&
+      !(p.mode === "reorder" && p.weaponId === w.id),
+    computePosition: (e) => computeLinearDropPosition(e, "y"),
+    onDrop: (p, pos) => onDropWeapon(p, pos),
+  });
+
+  return (
+    <div
+      data-testid={`essence-weapon-row-${w.id}`}
+      {...dropProps}
+      className={`relative flex items-center justify-between gap-2 px-2.5 py-2.5 transition-colors ${
+        isDragging ? "opacity-50" : graduated ? "opacity-55" : ""
+      } ${isFocused && !graduated ? "bg-[var(--accent-bg)]/55" : ""}`}
+    >
+      {isOver && position === "before" && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-[var(--accent-bright)]"
+        />
+      )}
+      {isOver && position === "after" && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-0.5 bg-[var(--accent-bright)]"
+        />
+      )}
+
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          {...dragProps}
+          title="按住拖动调整武器优先级"
+          className="inline-flex h-7 w-4 shrink-0 cursor-grab items-center justify-center rounded text-[var(--ink-muted)] hover:text-[var(--ink)] active:cursor-grabbing"
+        >
+          <GripVertical className="h-3.5 w-3.5" />
+        </span>
+        <ItemIconBox icon={w.icon} name={w.name} rarity={w.rarity} />
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate text-xs font-semibold text-[var(--ink)]">
+              {w.name}
+            </span>
+            <span
+              className="text-[11px] font-bold tabular-nums"
+              style={{ color: rarityColorVar(w.rarity) }}
+            >
+              {w.rarity}★
+            </span>
+            {sigOp && (
+              <span className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]">
+                <OperatorAvatar name={sigOp} size="xs" />
+                <span>{sigOp}</span>
+                {equippedOwner && (
+                  <span className="tabular-nums text-[var(--ink-muted)]">
+                    Lv.{equippedOwner.weaponLevel}
+                  </span>
+                )}
+              </span>
+            )}
+            {sigOp && (
+              <button
+                type="button"
+                onClick={() => onTogglePlanOperator(sigOp, w.id)}
+                title={
+                  ownerInPlanner
+                    ? `「${sigOp}」已在养成规划中，点击移出（可撤销）`
+                    : `将「${sigOp}」与该武器并入养成规划（不跳转页面）`
+                }
+                className={`inline-flex h-5 items-center gap-0.5 rounded border px-1.5 text-[10px] font-semibold leading-none transition-colors ${
+                  ownerInPlanner
+                    ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
+                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {ownerInPlanner ? (
+                  <>
+                    <Check className="h-2.5 w-2.5" />
+                    <span>养成中</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-2.5 w-2.5" />
+                    <span>养成</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+
+          <div>
+            <EssenceTermPills terms={w.terms} />
+          </div>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1">
+        {!graduated && canFocus && (
+          <button
+            type="button"
+            aria-pressed={isFocused}
+            onClick={onToggleFocus}
+            title={
+              isFocused
+                ? "点击返回全部武器联刷方案"
+                : `单独聚焦「${w.name}」的刷取与预刻写方案`
+            }
+            className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-semibold transition-colors ${
+              isFocused
+                ? "border-[var(--accent)] bg-[var(--accent-bright)] text-[var(--accent-ink)]"
+                : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            }`}
+          >
+            <Crosshair className="h-3 w-3" />
+            <span>聚焦</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onToggleGraduated}
+          title={
+            graduated
+              ? "点击恢复计入联刷推荐"
+              : "标为基质已毕业（不计入联刷计算）"
+          }
+          className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-semibold transition-colors ${
+            graduated
+              ? "border-[var(--ok)]/40 bg-[var(--ok-bg)] text-[var(--ok)]"
+              : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+          }`}
+        >
+          <Check className="h-3 w-3" />
+          <span>{graduated ? "已毕业" : "毕业"}</span>
+        </button>
+        <button
+          type="button"
+          aria-label={`移除 ${w.name}`}
+          onClick={onRemove}
+          className="flex h-7 w-7 items-center justify-center rounded text-[var(--ink-muted)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
 
 interface EssenceRecommenderPageProps {
   state: EssencePlannerState;
@@ -259,6 +468,84 @@ export function EssenceRecommenderPage({
     );
   };
 
+  const handleDropWeaponAt = (
+    anchorIndex: number,
+    payload: EssenceWeaponDragPayload,
+    position: "before" | "after"
+  ) => {
+    if (payload.mode === "reorder") {
+      const reordered = reorderArrayByDrop(
+        state.selectedWeaponIds,
+        payload.fromIndex,
+        anchorIndex,
+        position
+      );
+      if (!reordered) return;
+      onChangeState(
+        (prev) => ({
+          ...prev,
+          selectedWeaponIds: reordered.next,
+          initialized: true,
+        }),
+        {
+          label: `调整「${payload.weaponName}」待刷顺序`,
+        }
+      );
+      return;
+    }
+
+    const existingIdx = state.selectedWeaponIds.indexOf(payload.weaponId);
+    if (existingIdx >= 0) {
+      if (anchorIndex < 0) return;
+      const reordered = reorderArrayByDrop(
+        state.selectedWeaponIds,
+        existingIdx,
+        anchorIndex,
+        position
+      );
+      if (!reordered) return;
+      onChangeState(
+        (prev) => ({
+          ...prev,
+          selectedWeaponIds: reordered.next,
+          initialized: true,
+        }),
+        {
+          label: `调整「${payload.weaponName}」待刷顺序`,
+        }
+      );
+      return;
+    }
+
+    onChangeState(
+      (prev) => {
+        const next = [...prev.selectedWeaponIds];
+        const insertAt =
+          anchorIndex < 0
+            ? 0
+            : position === "before"
+              ? Math.max(0, anchorIndex)
+              : Math.min(next.length, anchorIndex + 1);
+        next.splice(insertAt, 0, payload.weaponId);
+        return {
+          ...prev,
+          selectedWeaponIds: next,
+          initialized: true,
+        };
+      },
+      {
+        label: `拖入待刷武器「${payload.weaponName}」`,
+      }
+    );
+  };
+
+  const { isOver: isEmptyEssenceDropOver, dropProps: emptyEssenceDropProps } =
+    useDropZone<EssenceWeaponDragPayload>({
+      accept: (p): p is EssenceWeaponDragPayload =>
+        p.channel === "essence-weapon",
+      onDrop: (p) => handleDropWeaponAt(-1, p, "before"),
+    });
+
   const lookupMatches = useMemo(
     () => lookupWeaponsByTerms(lookupPrim, lookupSec, lookupSkill),
     [lookupPrim, lookupSec, lookupSkill]
@@ -410,14 +697,34 @@ export function EssenceRecommenderPage({
                     <button
                       key={w.id}
                       type="button"
+                      draggable
+                      onDragStart={(e) =>
+                        startEfkitDrag(
+                          e,
+                          {
+                            channel: "essence-weapon",
+                            mode: "add",
+                            weaponId: w.id,
+                            weaponName: w.name,
+                          },
+                          {
+                            kind: "pill",
+                            badge: "+基质",
+                            label: w.name,
+                            iconUrl: w.icon,
+                          }
+                        )
+                      }
+                      onDragEnd={clearEfkitDrag}
                       onClick={() => toggleWeaponInList(w.id)}
-                      className={`flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition-colors ${
+                      className={`flex w-full cursor-grab items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition-colors active:cursor-grabbing ${
                         picked
                           ? "bg-[var(--accent-bg)]"
                           : "hover:bg-[var(--surface-subtle)]"
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-2">
+                        <GripVertical className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] opacity-55" />
                         <ItemIconBox
                           icon={w.icon}
                           name={w.name}
@@ -462,12 +769,19 @@ export function EssenceRecommenderPage({
 
           {/* Selected Target Weapon List */}
           {state.selectedWeaponIds.length === 0 ? (
-            <div className="rounded border border-dashed border-[var(--border)] p-6 text-center text-xs text-[var(--ink-muted)]">
-              点击上方「添加武器」或「同步养成队列」，自动计算同时覆盖最多专武的能量淤积点与预刻写方案。
+            <div
+              {...emptyEssenceDropProps}
+              className={`rounded border border-dashed p-6 text-center text-xs transition-colors ${
+                isEmptyEssenceDropOver
+                  ? "border-[var(--accent)] bg-[var(--accent-bg)]/45 font-semibold text-[var(--ink)]"
+                  : "border-[var(--border)] text-[var(--ink-muted)]"
+              }`}
+            >
+              点击或拖入上方「添加武器」，自动计算同时覆盖最多专武的能量淤积点与预刻写方案。
             </div>
           ) : (
             <div className="divide-y divide-[var(--border-subtle)] rounded border border-[var(--border)] bg-[var(--surface-raised)]">
-              {state.selectedWeaponIds.map((wid) => {
+              {state.selectedWeaponIds.map((wid, idx) => {
                 const w: EssenceWeapon | undefined = ESSENCE_CATALOG.weapons[wid];
                 if (!w) return null;
                 const graduated = gradSet.has(w.id);
@@ -482,127 +796,27 @@ export function EssenceRecommenderPage({
                 const isFocused = effectiveFocusId === w.id;
 
                 return (
-                  <div
+                  <EssenceSelectedWeaponRow
                     key={w.id}
-                    className={`flex items-center justify-between gap-2.5 px-3 py-2.5 transition-colors ${
-                      graduated
-                        ? "opacity-55"
-                        : isFocused
-                          ? "bg-[var(--accent-bg)]/55"
-                          : ""
-                    }`}
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <ItemIconBox icon={w.icon} name={w.name} rarity={w.rarity} />
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-xs font-semibold text-[var(--ink)]">
-                            {w.name}
-                          </span>
-                          <span
-                            className="text-[11px] font-bold tabular-nums"
-                            style={{ color: rarityColorVar(w.rarity) }}
-                          >
-                            {w.rarity}★
-                          </span>
-                          {sigOp && (
-                            <span className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]">
-                              <OperatorAvatar name={sigOp} size="xs" />
-                              <span>{sigOp}</span>
-                              {equippedOwner && (
-                                <span className="tabular-nums text-[var(--ink-muted)]">
-                                  Lv.{equippedOwner.weaponLevel}
-                                </span>
-                              )}
-                            </span>
-                          )}
-                          {sigOp && (
-                            <button
-                              type="button"
-                              onClick={() => onTogglePlanOperator(sigOp, w.id)}
-                              title={
-                                ownerInPlanner
-                                  ? `「${sigOp}」已在养成规划中，点击移出（可撤销）`
-                                  : `将「${sigOp}」与该武器并入养成规划（不跳转页面）`
-                              }
-                              className={`inline-flex h-5 items-center gap-0.5 rounded border px-1.5 text-[10px] font-semibold leading-none transition-colors ${
-                                ownerInPlanner
-                                  ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
-                                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                              }`}
-                            >
-                              {ownerInPlanner ? (
-                                <>
-                                  <Check className="h-2.5 w-2.5" />
-                                  <span>养成中</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Plus className="h-2.5 w-2.5" />
-                                  <span>养成</span>
-                                </>
-                              )}
-                            </button>
-                          )}
-                        </div>
-
-                        <div>
-                          <EssenceTermPills terms={w.terms} />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                      {!graduated && activeTargetIds.length > 1 && (
-                        <button
-                          type="button"
-                          aria-pressed={isFocused}
-                          onClick={() => {
-                            setFocusWeaponId(isFocused ? null : w.id);
-                            setRightView("recommend");
-                          }}
-                          title={
-                            isFocused
-                              ? "点击返回全部武器联刷方案"
-                              : `单独聚焦「${w.name}」的刷取与预刻写方案`
-                          }
-                          className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-semibold transition-colors ${
-                            isFocused
-                              ? "border-[var(--accent)] bg-[var(--accent-bright)] text-[var(--accent-ink)]"
-                              : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                          }`}
-                        >
-                          <Crosshair className="h-3 w-3" />
-                          <span>聚焦</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => toggleGraduated(w.id)}
-                        title={
-                          graduated
-                            ? "点击恢复计入联刷推荐"
-                            : "标为基质已毕业（不计入联刷计算）"
-                        }
-                        className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-semibold transition-colors ${
-                          graduated
-                            ? "border-[var(--ok)]/40 bg-[var(--ok-bg)] text-[var(--ok)]"
-                            : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                        }`}
-                      >
-                        <Check className="h-3 w-3" />
-                        <span>{graduated ? "已毕业" : "毕业"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`移除 ${w.name}`}
-                        onClick={() => toggleWeaponInList(w.id, true)}
-                        className="flex h-7 w-7 items-center justify-center rounded text-[var(--ink-muted)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
+                    w={w}
+                    index={idx}
+                    graduated={graduated}
+                    isFocused={isFocused}
+                    canFocus={activeTargetIds.length > 1}
+                    sigOp={sigOp}
+                    equippedOwner={equippedOwner}
+                    ownerInPlanner={ownerInPlanner}
+                    onTogglePlanOperator={onTogglePlanOperator}
+                    onToggleFocus={() => {
+                      setFocusWeaponId(isFocused ? null : w.id);
+                      setRightView("recommend");
+                    }}
+                    onToggleGraduated={() => toggleGraduated(w.id)}
+                    onRemove={() => toggleWeaponInList(w.id, true)}
+                    onDropWeapon={(payload, pos) =>
+                      handleDropWeaponAt(idx, payload, pos)
+                    }
+                  />
                 );
               })}
             </div>

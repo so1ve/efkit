@@ -2,10 +2,15 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronUp,
+  GripVertical,
   SlidersHorizontal,
   Swords,
   Trash2,
 } from "lucide-react";
+import {
+  computeLinearDropPosition,
+  type PlannerGoalDragPayload,
+} from "../lib/dnd";
 import {
   ESSENCE_CATALOG,
   type EssenceRouteStop,
@@ -21,6 +26,7 @@ import {
   type GoalPresetId,
   type UpgradeGoal,
 } from "../lib/planner-data";
+import { useDraggable, useDropZone } from "./dnd";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   BREAK_LABELS,
@@ -91,6 +97,7 @@ function detectMatchingPreset(goal: UpgradeGoal): GoalPresetId | null {
 
 interface PlannerGoalCardProps {
   goal: UpgradeGoal;
+  goalIndex: number;
   expanded: boolean;
   essenceStop: EssenceRouteStop | null;
   essenceGraduated: boolean;
@@ -99,12 +106,17 @@ interface PlannerGoalCardProps {
   onMutate: (fn: (g: UpgradeGoal) => UpgradeGoal) => void;
   onGraduate: () => void;
   onRemove: () => void;
+  onDropGoal: (
+    payload: PlannerGoalDragPayload,
+    position: "before" | "after"
+  ) => void;
   onToggleEssenceGraduated: (weaponId: string) => void;
   onToggleInEssenceList: (weaponId: string) => void;
 }
 
 export function PlannerGoalCard({
   goal,
+  goalIndex,
   expanded,
   essenceStop,
   essenceGraduated,
@@ -113,9 +125,30 @@ export function PlannerGoalCard({
   onMutate,
   onGraduate,
   onRemove,
+  onDropGoal,
   onToggleEssenceGraduated,
   onToggleInEssenceList,
 }: PlannerGoalCardProps) {
+  const { isDragging, dragProps } = useDraggable({
+    payload: {
+      channel: "planner-goal",
+      mode: "reorder",
+      goalId: goal.id,
+      fromIndex: goalIndex,
+      operatorName: goal.operatorName,
+    },
+  });
+
+  const { isOver, position, dropProps } = useDropZone<
+    PlannerGoalDragPayload,
+    "before" | "after"
+  >({
+    accept: (p): p is PlannerGoalDragPayload =>
+      p.channel === "planner-goal" &&
+      !(p.mode === "reorder" && p.goalId === goal.id),
+    computePosition: (e) => computeLinearDropPosition(e, "y"),
+    onDrop: (p, pos) => onDropGoal(p, pos),
+  });
   const op = PLANNER_CATALOG.operators[goal.operatorName];
   const cost = computeGoalCost(goal);
   const activePreset = detectMatchingPreset(goal);
@@ -144,13 +177,39 @@ export function PlannerGoalCard({
 
   return (
     <section
-      className={`rounded-md border border-[var(--border)] bg-[var(--surface)] transition-opacity ${
-        goal.enabled ? "" : "opacity-55"
+      data-testid={`planner-goal-card-${goal.operatorName}`}
+      {...dropProps}
+      className={`relative rounded-md border bg-[var(--surface)] transition-all ${
+        isDragging ? "opacity-50" : goal.enabled ? "" : "opacity-55"
+      } ${
+        isOver
+          ? "border-[var(--accent)]"
+          : "border-[var(--border)]"
       }`}
     >
+      {isOver && position === "before" && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 -top-1.5 h-1 rounded-full bg-[var(--accent-bright)] shadow-xs"
+        />
+      )}
+      {isOver && position === "after" && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 -bottom-1.5 h-1 rounded-full bg-[var(--accent-bright)] shadow-xs"
+        />
+      )}
+
       {/* Card Header */}
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-raised)] px-3.5 py-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            {...dragProps}
+            title="按住拖动调整养成队列优先级"
+            className="inline-flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded text-[var(--ink-muted)] hover:text-[var(--ink)] active:cursor-grabbing"
+          >
+            <GripVertical className="h-3.5 w-3.5" />
+          </span>
           <input
             type="checkbox"
             checked={goal.enabled}

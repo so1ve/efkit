@@ -5,14 +5,21 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  GripVertical,
   Lock,
   Minus,
   Plus,
   Sparkles,
   Unlock,
 } from "lucide-react";
+import {
+  clearEfkitDrag,
+  startEfkitDrag,
+  type DijiangOperatorDragPayload,
+} from "../lib/dnd";
 import { CATALOG_BY_NAME, operatorRoomTag, operatorTagSummary } from "../lib/game-data";
 import type { Category, CenterResult, RoomLock, RoomResult, SolveOutput } from "../lib/types";
+import { useDraggable, useDropZone } from "./dnd";
 import { OperatorAvatar } from "./OperatorAvatar";
 import { rarityColorVar, SearchInput, usePopoverDismiss } from "./OperatorControls";
 
@@ -201,11 +208,19 @@ function OperatorPickerMenu({
                       type="button"
                       role="option"
                       aria-selected={selected}
+                      draggable
+                      onDragStart={(e) =>
+                        startEfkitDrag(e, {
+                          channel: "dijiang-operator",
+                          operatorName: cand,
+                        })
+                      }
+                      onDragEnd={clearEfkitDrag}
                       onClick={() => {
                         setOpen(false);
                         onSelect(cand);
                       }}
-                      className={`flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left text-xs transition-colors ${
+                      className={`flex w-full cursor-grab items-center gap-2.5 px-2.5 py-1.5 text-left text-xs transition-colors active:cursor-grabbing ${
                         selected
                           ? "bg-[var(--accent-bg)] text-[var(--ink)]"
                           : "hover:bg-[var(--surface-subtle)] text-[var(--ink)]"
@@ -238,6 +253,119 @@ function OperatorPickerMenu({
           </div>,
           document.body
         )}
+    </div>
+  );
+}
+
+function DijiangOperatorSlotChip({
+  roomKey,
+  shift,
+  name,
+  roomCategory,
+  locked,
+  changed,
+  ownedNames,
+  assignedLocation,
+  onSwapOperator,
+  onToggleOperatorLock,
+}: {
+  roomKey: RoomLock["room_key"];
+  shift: "A" | "B";
+  name: string;
+  roomCategory?: Category;
+  locked: boolean;
+  changed: boolean;
+  ownedNames: string[];
+  assignedLocation: Map<string, string>;
+  onSwapOperator: (
+    roomKey: string,
+    shift: "A" | "B",
+    oldName: string,
+    newName: string
+  ) => void;
+  onToggleOperatorLock: (
+    roomKey: RoomLock["room_key"],
+    shift: "A" | "B",
+    operatorName: string
+  ) => void;
+}) {
+  const { isDragging, dragProps } = useDraggable({
+    payload: {
+      channel: "dijiang-operator",
+      operatorName: name,
+      fromRoomKey: roomKey,
+      fromShift: shift,
+    },
+  });
+
+  const { isOver, canAccept, dropProps } =
+    useDropZone<DijiangOperatorDragPayload>({
+      accept: (p): p is DijiangOperatorDragPayload =>
+        p.channel === "dijiang-operator" && p.operatorName !== name,
+      onDrop: (p) => onSwapOperator(roomKey, shift, name, p.operatorName),
+    });
+
+  return (
+    <div
+      data-testid={`dijiang-slot-${roomKey}-${shift}-${name}`}
+      {...dropProps}
+      className={`group relative flex h-[54px] items-center gap-1 rounded-md border pl-1.5 pr-10 sm:pr-2 transition-all ${
+        isDragging ? "opacity-50" : ""
+      } ${
+        isOver
+          ? "border-[var(--accent)] bg-[var(--accent-bg)] ring-2 ring-[var(--accent-bright)]"
+          : canAccept
+            ? "border-dashed border-[var(--accent)] bg-[var(--surface-subtle)]"
+            : changed
+              ? "border-[var(--accent)] bg-[var(--accent-bg)]"
+              : locked
+                ? "border-[var(--accent)]/70 bg-[var(--accent-bg)]/50"
+                : "border-transparent bg-[var(--surface-subtle)]/80 hover:border-[var(--border)] hover:bg-[var(--surface-subtle)]"
+      }`}
+    >
+      {isOver ? (
+        <span className="pointer-events-none absolute -top-2 right-1.5 rounded-xs bg-[var(--accent-bright)] px-1 py-0 text-[10px] font-bold leading-4 text-[var(--accent-ink)]">
+          互换
+        </span>
+      ) : (
+        changed && (
+          <span className="pointer-events-none absolute -top-2 right-1.5 rounded-xs bg-[var(--accent-bright)] px-1 py-0 text-[10px] font-bold leading-4 text-[var(--accent-ink)]">
+            换入
+          </span>
+        )
+      )}
+      <span
+        {...dragProps}
+        title="按住拖动可与其他舱室或班次的干员互换排班"
+        className="inline-flex h-8 w-4 shrink-0 cursor-grab items-center justify-center rounded text-[var(--ink-muted)] opacity-60 hover:text-[var(--ink)] hover:opacity-100 active:cursor-grabbing"
+      >
+        <GripVertical className="h-3.5 w-3.5" />
+      </span>
+      <OperatorPickerMenu
+        currentName={name}
+        roomKey={roomKey}
+        roomCategory={roomCategory}
+        ownedNames={ownedNames}
+        assignedLocation={assignedLocation}
+        onSelect={(newName) => onSwapOperator(roomKey, shift, name, newName)}
+      />
+      <button
+        type="button"
+        onClick={() => onToggleOperatorLock(roomKey, shift, name)}
+        title={locked ? "取消锁定该干员" : "锁定该干员到此班次"}
+        aria-pressed={locked}
+        className={`absolute right-2 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded transition-all sm:bottom-1 sm:right-1 sm:top-auto sm:h-5 sm:w-5 sm:translate-y-0 ${
+          locked
+            ? "bg-[var(--surface)]/95 text-[var(--accent)] opacity-100 shadow-2xs"
+            : "bg-[var(--surface)]/90 text-[var(--ink-muted)] opacity-80 shadow-2xs sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 hover:text-[var(--ink)]"
+        }`}
+      >
+        {locked ? (
+          <Lock className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+        ) : (
+          <Unlock className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+        )}
+      </button>
     </div>
   );
 }
@@ -313,54 +441,21 @@ export function ScheduleBoard({
     shift: "A" | "B",
     name: string,
     roomCategory?: Category
-  ) => {
-    const locked = isOpLocked(roomKey, shift, name);
-    const changed = isOpChangedFromBaseline(roomKey, shift, name);
-
-    return (
-      <div
-        key={`${roomKey}-${shift}-${name}`}
-        className={`group relative flex h-[54px] items-center gap-1 rounded-md border pl-2 pr-10 sm:px-2 transition-colors ${
-          changed
-            ? "border-[var(--accent)] bg-[var(--accent-bg)]"
-            : locked
-              ? "border-[var(--accent)]/70 bg-[var(--accent-bg)]/50"
-              : "border-transparent bg-[var(--surface-subtle)]/80 hover:border-[var(--border)] hover:bg-[var(--surface-subtle)]"
-        }`}
-      >
-        {changed && (
-          <span className="pointer-events-none absolute -top-2 right-1.5 rounded-xs bg-[var(--accent-bright)] px-1 py-0 text-[10px] font-bold leading-4 text-[var(--accent-ink)]">
-            换入
-          </span>
-        )}
-        <OperatorPickerMenu
-          currentName={name}
-          roomKey={roomKey}
-          roomCategory={roomCategory}
-          ownedNames={ownedNames}
-          assignedLocation={assignedLocation}
-          onSelect={(newName) => onSwapOperator(roomKey, shift, name, newName)}
-        />
-        <button
-          type="button"
-          onClick={() => onToggleOperatorLock(roomKey, shift, name)}
-          title={locked ? "取消锁定该干员" : "锁定该干员到此班次"}
-          aria-pressed={locked}
-          className={`absolute right-2 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded transition-all sm:bottom-1 sm:right-1 sm:top-auto sm:h-5 sm:w-5 sm:translate-y-0 ${
-            locked
-              ? "bg-[var(--surface)]/95 text-[var(--accent)] opacity-100 shadow-2xs"
-              : "bg-[var(--surface)]/90 text-[var(--ink-muted)] opacity-80 shadow-2xs sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 hover:text-[var(--ink)]"
-          }`}
-        >
-          {locked ? (
-            <Lock className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
-          ) : (
-            <Unlock className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
-          )}
-        </button>
-      </div>
-    );
-  };
+  ) => (
+    <DijiangOperatorSlotChip
+      key={`${roomKey}-${shift}-${name}`}
+      roomKey={roomKey}
+      shift={shift}
+      name={name}
+      roomCategory={roomCategory}
+      locked={isOpLocked(roomKey, shift, name)}
+      changed={isOpChangedFromBaseline(roomKey, shift, name)}
+      ownedNames={ownedNames}
+      assignedLocation={assignedLocation}
+      onSwapOperator={onSwapOperator}
+      onToggleOperatorLock={onToggleOperatorLock}
+    />
+  );
 
   const renderHourControl = (roomKey: RoomLock["room_key"], hour: number) => {
     const locked = isHourLocked(roomKey);

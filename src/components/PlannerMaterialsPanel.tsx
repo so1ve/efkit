@@ -13,6 +13,7 @@ import {
   type PlannerSummary,
 } from "../lib/planner-data";
 import type { GrowAllocation, MfgKind } from "../lib/types";
+import { EnemyAvatar, matchBossIdsInText } from "./EnemyAvatar";
 import {
   CheckFillButton,
   ItemIconBox,
@@ -113,13 +114,17 @@ function MaterialRow({
         </div>
         {subText && (
           <div
-            className={`truncate text-[11px] tabular-nums ${
+            className={`flex items-center gap-1 truncate text-[11px] tabular-nums ${
               warnUnassigned
                 ? "font-medium text-[var(--warn)]"
                 : "text-[var(--ink-muted)]"
             }`}
           >
-            {subText}
+            {item.boss &&
+              matchBossIdsInText(item.boss.bossStage).map((bid) => (
+                <EnemyAvatar key={bid} enemyId={bid} size="xs" />
+              ))}
+            <span className="truncate">{subText}</span>
           </div>
         )}
       </div>
@@ -428,6 +433,9 @@ export function PlannerMaterialsPanel({
                     >
                       <div className="col-span-8 min-w-0 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {matchBossIdsInText(d.name).map((bid) => (
+                            <EnemyAvatar key={bid} enemyId={bid} size="xs" />
+                          ))}
                           {d.icons && d.icons.length > 0 && (
                             <span className="inline-flex shrink-0 items-center gap-0.5">
                               {d.icons.map((ic) => (

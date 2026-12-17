@@ -10,6 +10,7 @@ import {
   weaponsForOperator,
   type CatalogWeapon,
 } from "../lib/planner-data";
+import { clearEfkitDrag, startEfkitDrag } from "../lib/dnd";
 
 export const WEAPON_TYPE_LABEL: Record<number, string> = {
   1: "单手剑",
@@ -328,7 +329,12 @@ export function SelectMenu<T extends string | number>({
   onChange,
 }: {
   value: T;
-  options: readonly { value: T; label: string; triggerLabel?: string }[];
+  options: readonly {
+    value: T;
+    label: string;
+    triggerLabel?: string;
+    icon?: string;
+  }[];
   ariaLabel: string;
   size?: "sm" | "md";
   surface?: "raised" | "subtle";
@@ -358,10 +364,19 @@ export function SelectMenu<T extends string | number>({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex h-full w-full items-center justify-between gap-1 rounded border px-2 text-xs font-semibold tabular-nums whitespace-nowrap text-[var(--ink)] transition-colors hover:border-[var(--border-strong)] ${bgCls}`}
+        className={`inline-flex h-full w-full items-center justify-between gap-1.5 rounded border px-2 text-xs font-semibold tabular-nums whitespace-nowrap text-[var(--ink)] transition-colors hover:border-[var(--border-strong)] ${bgCls}`}
       >
-        <span className="truncate">
-          {current?.triggerLabel ?? current?.label ?? String(value)}
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          {current?.icon && (
+            <img
+              src={current.icon}
+              alt=""
+              className="h-4.5 w-4.5 shrink-0 rounded-xs border border-[var(--border-subtle)] bg-[#1e2026] object-cover"
+            />
+          )}
+          <span className="truncate">
+            {current?.triggerLabel ?? current?.label ?? String(value)}
+          </span>
         </span>
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
       </button>
@@ -372,7 +387,7 @@ export function SelectMenu<T extends string | number>({
           aria-label={ariaLabel}
           className={`absolute ${
             align === "right" ? "right-0" : "left-0"
-          } z-30 mt-1 max-h-60 w-max min-w-full max-w-[min(360px,calc(100vw-2rem))] overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-lg`}
+          } z-30 mt-1 max-h-64 w-max min-w-full max-w-[min(360px,calc(100vw-2rem))] overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-lg`}
         >
           {options.map((opt) => {
             const active = opt.value === value;
@@ -386,12 +401,19 @@ export function SelectMenu<T extends string | number>({
                   onChange(opt.value);
                   setOpen(false);
                 }}
-                className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs tabular-nums whitespace-nowrap transition-colors ${
+                className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs tabular-nums whitespace-nowrap transition-colors ${
                   active
                     ? "bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
                     : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
                 }`}
               >
+                {opt.icon && (
+                  <img
+                    src={opt.icon}
+                    alt=""
+                    className="h-5 w-5 shrink-0 rounded-xs border border-[var(--border-subtle)] bg-[#1e2026] object-cover"
+                  />
+                )}
                 <span className="truncate">{opt.label}</span>
               </button>
             );
@@ -686,6 +708,25 @@ export function WeaponPicker({
                 <button
                   key={w.id}
                   type="button"
+                  draggable
+                  onDragStart={(e) =>
+                    startEfkitDrag(
+                      e,
+                      {
+                        channel: "combat-weapon",
+                        weaponId: w.id,
+                        weaponName: w.name.replace(/\u00b7/g, " "),
+                        weaponType: w.weaponType,
+                      },
+                      {
+                        kind: "pill",
+                        badge: "武器",
+                        label: w.name.replace(/\u00b7/g, " "),
+                        iconUrl: w.icon,
+                      }
+                    )
+                  }
+                  onDragEnd={clearEfkitDrag}
                   onClick={() => {
                     onChange(w.id);
                     setOpen(false);

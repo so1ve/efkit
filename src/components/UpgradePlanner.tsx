@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, ChevronUp, Layers, Plus, RotateCcw } from "lucide-react";
+import { Check, ChevronUp, GripVertical, Layers, Plus, RotateCcw } from "lucide-react";
+import {
+  clearEfkitDrag,
+  reorderArrayByDrop,
+  startEfkitDrag,
+  type PlannerGoalDragPayload,
+} from "../lib/dnd";
 import {
   buildEssenceFarmingRoute,
   ESSENCE_CATALOG,
@@ -21,6 +27,7 @@ import {
   type OperatorProfileEntry,
 } from "../lib/profile";
 import type { GrowAllocation, MfgKind } from "../lib/types";
+import { useDropZone } from "./dnd";
 import { HelpTip } from "./HelpPopover";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
@@ -216,6 +223,80 @@ export function UpgradePlanner({
       }
     );
   };
+
+  const handleDropGoalAt = (
+    anchorIndex: number,
+    payload: PlannerGoalDragPayload,
+    position: "before" | "after"
+  ) => {
+    if (payload.mode === "reorder") {
+      const reordered = reorderArrayByDrop(
+        state.goals,
+        payload.fromIndex,
+        anchorIndex,
+        position
+      );
+      if (!reordered) return;
+      onChangeState(
+        (prev) => ({
+          ...prev,
+          goals: reordered.next,
+        }),
+        {
+          label: `调整「${payload.operatorName}」养成队列顺序`,
+        }
+      );
+      return;
+    }
+
+    const opName = payload.operatorName;
+    const existingIdx = state.goals.findIndex((g) => g.operatorName === opName);
+    if (existingIdx >= 0) {
+      const reordered = reorderArrayByDrop(
+        state.goals,
+        existingIdx,
+        anchorIndex,
+        position
+      );
+      if (!reordered) return;
+      onChangeState(
+        (prev) => ({
+          ...prev,
+          goals: reordered.next,
+        }),
+        {
+          label: `调整「${opName}」养成队列顺序`,
+        }
+      );
+      return;
+    }
+
+    const newGoal = createGoalFromRosterEntry(
+      opName,
+      addPreset,
+      roster[opName]
+    );
+    onChangeState(
+      (prev) => {
+        const next = [...prev.goals];
+        const insertAt =
+          anchorIndex < 0
+            ? 0
+            : position === "before"
+              ? Math.max(0, anchorIndex)
+              : Math.min(next.length, anchorIndex + 1);
+        next.splice(insertAt, 0, newGoal);
+        return { ...prev, goals: next };
+      },
+      { label: `拖入养成目标「${opName}」` }
+    );
+  };
+
+  const { isOver: isEmptyDropOver, dropProps: emptyQueueDropProps } =
+    useDropZone<PlannerGoalDragPayload>({
+      accept: (p): p is PlannerGoalDragPayload => p.channel === "planner-goal",
+      onDrop: (p) => handleDropGoalAt(-1, p, "before"),
+    });
 
   const allExpanded =
     state.goals.length > 0 && state.goals.every((g) => expandedIds[g.id]);
@@ -536,13 +617,23 @@ export function UpgradePlanner({
                       key={op.id}
                       type="button"
                       aria-pressed={inList}
+                      draggable
+                      onDragStart={(e) =>
+                        startEfkitDrag(e, {
+                          channel: "planner-goal",
+                          mode: "add-operator",
+                          operatorName: op.name,
+                        })
+                      }
+                      onDragEnd={clearEfkitDrag}
                       onClick={() => toggleOperatorGoal(op.name)}
-                      className={`flex h-11 items-center gap-2 rounded border px-2 text-left text-xs transition-colors ${
+                      className={`flex h-11 cursor-grab items-center gap-2 rounded border px-2 text-left text-xs transition-colors active:cursor-grabbing ${
                         inList
                           ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
                           : "border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--ink)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
                       }`}
                     >
+                      <GripVertical className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] opacity-55" />
                       <OperatorAvatar name={op.name} size="sm" />
                       <div className="min-w-0 flex-1">
                         <div className="flex h-4 items-center justify-between gap-1">
@@ -577,12 +668,19 @@ export function UpgradePlanner({
 
           {/* Operator Goal Cards */}
           {state.goals.length === 0 ? (
-            <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-10 text-center text-xs text-[var(--ink-muted)]">
-              队列为空。点击右上角「添加干员」，一键规划等级、精阶、四项技能专精与配套专武。
+            <div
+              {...emptyQueueDropProps}
+              className={`rounded-md border p-10 text-center text-xs transition-colors ${
+                isEmptyDropOver
+                  ? "border-[var(--accent)] bg-[var(--accent-bg)]/45 font-semibold text-[var(--ink)]"
+                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)]"
+              }`}
+            >
+              队列为空。点击或拖入「添加干员」中的干员，一键规划等级、精阶、四项技能专精与配套专武。
             </div>
           ) : (
             <div className="space-y-3">
-              {state.goals.map((goal) => {
+              {state.goals.map((goal, gIdx) => {
                 const essenceWeapon =
                   goal.includeWeapon && goal.weaponId
                     ? ESSENCE_CATALOG.weapons[goal.weaponId]
@@ -596,6 +694,7 @@ export function UpgradePlanner({
                   <PlannerGoalCard
                     key={goal.id}
                     goal={goal}
+                    goalIndex={gIdx}
                     expanded={Boolean(expandedIds[goal.id])}
                     essenceStop={essenceStop}
                     essenceGraduated={
@@ -617,6 +716,9 @@ export function UpgradePlanner({
                     onMutate={(fn) => mutateGoal(goal.id, fn)}
                     onGraduate={() => onGraduateGoal(goal)}
                     onRemove={() => removeGoal(goal.id)}
+                    onDropGoal={(payload, pos) =>
+                      handleDropGoalAt(gIdx, payload, pos)
+                    }
                     onToggleEssenceGraduated={onToggleWeaponEssenceGraduated}
                     onToggleInEssenceList={onToggleWeaponInEssenceList}
                   />

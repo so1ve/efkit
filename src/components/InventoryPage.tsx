@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Camera, Minus, Plus, Trash2 } from "lucide-react";
 import { PLANNER_CATALOG, type CatalogItem } from "../lib/planner-data";
+import { EnemyAvatar, matchBossIdsInText } from "./EnemyAvatar";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   CheckFillButton,
@@ -202,37 +203,50 @@ export function InventoryPage({
                           <div className="truncate text-xs font-semibold text-[var(--ink)]">
                             {item.name}
                           </div>
-                          <div className="truncate text-[11px] tabular-nums text-[var(--ink-muted)]">
-                            {need > 0 ? (
-                              deficit <= 0 ? (
-                                <span className="text-[var(--ok)]">
-                                  规划需 {need}
-                                  {unit}
-                                  <SlashDivider />
-                                  已够
-                                </span>
+                          <div className="flex items-center gap-1 truncate text-[11px] tabular-nums text-[var(--ink-muted)]">
+                            {need === 0 &&
+                              item.boss &&
+                              matchBossIdsInText(item.boss.bossStage).map(
+                                (bid) => (
+                                  <EnemyAvatar
+                                    key={bid}
+                                    enemyId={bid}
+                                    size="xs"
+                                  />
+                                )
+                              )}
+                            <span className="truncate">
+                              {need > 0 ? (
+                                deficit <= 0 ? (
+                                  <span className="text-[var(--ok)]">
+                                    规划需 {need}
+                                    {unit}
+                                    <SlashDivider />
+                                    已够
+                                  </span>
+                                ) : (
+                                  <span>
+                                    规划需 {need}
+                                    {unit}
+                                    <SlashDivider />
+                                    还缺{" "}
+                                    <strong className="text-[var(--ink)]">
+                                      {deficit}
+                                    </strong>
+                                  </span>
+                                )
+                              ) : item.grow ? (
+                                item.grow.kind === "crystal"
+                                  ? "培养舱 晶植"
+                                  : item.grow.kind === "fungus"
+                                    ? "培养舱 菌类"
+                                    : "培养舱 矿物"
+                              ) : item.dungeon ? (
+                                item.dungeon.dungeon
                               ) : (
-                                <span>
-                                  规划需 {need}
-                                  {unit}
-                                  <SlashDivider />
-                                  还缺{" "}
-                                  <strong className="text-[var(--ink)]">
-                                    {deficit}
-                                  </strong>
-                                </span>
-                              )
-                            ) : item.grow ? (
-                              item.grow.kind === "crystal"
-                                ? "培养舱 晶植"
-                                : item.grow.kind === "fungus"
-                                  ? "培养舱 菌类"
-                                  : "培养舱 矿物"
-                            ) : item.dungeon ? (
-                              item.dungeon.dungeon
-                            ) : (
-                              item.sourceHint ?? unit
-                            )}
+                                item.sourceHint ?? unit
+                              )}
+                            </span>
                           </div>
                           {consumers.length > 0 && (
                             <div className="flex flex-wrap items-center gap-1 pt-0.5">
