@@ -579,7 +579,7 @@ def main():
         ("eny_0079_nefarp2", "聂菲斯，“征服者”", "boss"),
         ("eny_0134_jsspsi", "祀", "boss"),
         ("eny_0124_kltdcap", "蚀影应龙队长（电磁35抗）", "elite"),
-        ("eny_0160_mushro", "碾菇破城者（火-20弱点/自35抗）", "elite"),
+        ("eny_0160_mushro", "碾菇破城者（灼热-20弱点 / 自然35抗）", "elite"),
         ("eny_0104_hsrogue2", "断云叟（物理60高抗）", "elite"),
     ]
 
