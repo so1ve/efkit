@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   Plus,
   ShieldAlert,
   Trash2,
@@ -12,6 +13,7 @@ import {
   ESSENCE_CATALOG,
   ESSENCE_TERMS_BY_TYPE,
   lookupWeaponsByTerms,
+  prioritizeSpotCoverage,
   recommendEssenceSpots,
   termName,
   type EssencePlannerState,
@@ -61,6 +63,7 @@ export function EssenceRecommenderPage({
   const [rarityFilter, setRarityFilter] = useState<number>(6);
   const [rightView, setRightView] = useState<"recommend" | "lookup">("recommend");
   const [regionFilter, setRegionFilter] = useState<"all" | "四号谷地" | "武陵">("all");
+  const [focusWeaponId, setFocusWeaponId] = useState<string | null>(null);
   const [showZeroSpots, setShowZeroSpots] = useState(false);
 
   // Anti-dismantle quick checker state
@@ -109,17 +112,32 @@ export function EssenceRecommenderPage({
     [state.selectedWeaponIds, gradSet]
   );
 
+  const effectiveFocusId = useMemo(
+    () =>
+      focusWeaponId && activeTargetIds.includes(focusWeaponId)
+        ? focusWeaponId
+        : null,
+    [focusWeaponId, activeTargetIds]
+  );
+
+  const focusedWeapon = effectiveFocusId
+    ? ESSENCE_CATALOG.weapons[effectiveFocusId]
+    : undefined;
+
   const recommendations = useMemo(
-    () => recommendEssenceSpots(activeTargetIds, state.mode),
-    [activeTargetIds, state.mode]
+    () => recommendEssenceSpots(activeTargetIds, state.mode, effectiveFocusId),
+    [activeTargetIds, state.mode, effectiveFocusId]
   );
 
   const filteredRecommendations = useMemo(() => {
-    return recommendations.filter((r) => {
+    const regional = recommendations.filter((r) => {
       if (regionFilter !== "all" && r.spot.region !== regionFilter) return false;
       return true;
     });
-  }, [recommendations, regionFilter]);
+    return effectiveFocusId
+      ? regional
+      : prioritizeSpotCoverage(regional, state.mode);
+  }, [recommendations, regionFilter, effectiveFocusId, state.mode]);
 
   const matchingSpots = filteredRecommendations.filter((r) =>
     state.mode === "engrave"
@@ -461,12 +479,17 @@ export function EssenceRecommenderPage({
                 const ownerInPlanner = sigOp
                   ? plannedOperatorNames.has(sigOp)
                   : false;
+                const isFocused = effectiveFocusId === w.id;
 
                 return (
                   <div
                     key={w.id}
-                    className={`flex items-center justify-between gap-2.5 px-3 py-2.5 transition-opacity ${
-                      graduated ? "opacity-55" : ""
+                    className={`flex items-center justify-between gap-2.5 px-3 py-2.5 transition-colors ${
+                      graduated
+                        ? "opacity-55"
+                        : isFocused
+                          ? "bg-[var(--accent-bg)]/55"
+                          : ""
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
@@ -530,6 +553,29 @@ export function EssenceRecommenderPage({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1">
+                      {!graduated && activeTargetIds.length > 1 && (
+                        <button
+                          type="button"
+                          aria-pressed={isFocused}
+                          onClick={() => {
+                            setFocusWeaponId(isFocused ? null : w.id);
+                            setRightView("recommend");
+                          }}
+                          title={
+                            isFocused
+                              ? "点击返回全部武器联刷方案"
+                              : `单独聚焦「${w.name}」的刷取与预刻写方案`
+                          }
+                          className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-semibold transition-colors ${
+                            isFocused
+                              ? "border-[var(--accent)] bg-[var(--accent-bright)] text-[var(--accent-ink)]"
+                              : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                          }`}
+                        >
+                          <Crosshair className="h-3 w-3" />
+                          <span>聚焦</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => toggleGraduated(w.id)}
@@ -625,6 +671,59 @@ export function EssenceRecommenderPage({
             )}
           </header>
 
+          {rightView === "recommend" && activeTargetIds.length > 1 && (
+            <div
+              role="group"
+              aria-label="按目标武器筛选刷取方案"
+              className="flex flex-wrap items-center gap-1.5 bg-[var(--surface-subtle)]/45 px-4 py-2.5"
+            >
+              <span className="mr-1 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                目标筛选
+              </span>
+              <button
+                type="button"
+                aria-pressed={effectiveFocusId === null}
+                onClick={() => setFocusWeaponId(null)}
+                className={`inline-flex h-7 items-center gap-1 rounded border px-2.5 text-xs font-semibold transition-colors ${
+                  effectiveFocusId === null
+                    ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
+                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <span>全部联刷</span>
+                <span className="tabular-nums opacity-80">
+                  ({activeTargetIds.length})
+                </span>
+              </button>
+
+              {activeTargetIds.map((wid) => {
+                const w = ESSENCE_CATALOG.weapons[wid];
+                if (!w) return null;
+                const active = effectiveFocusId === w.id;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setFocusWeaponId(active ? null : w.id)}
+                    className={`inline-flex h-7 items-center gap-1.5 rounded border px-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)] ring-1 ring-[var(--accent)]"
+                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <img
+                      src={w.icon}
+                      alt=""
+                      className="h-4 w-4 shrink-0 object-contain"
+                    />
+                    <span>{w.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {rightView === "recommend" ? (
             <div className="p-3.5 space-y-3">
               {activeTargetIds.length === 0 ? (
@@ -633,21 +732,32 @@ export function EssenceRecommenderPage({
                 </div>
               ) : matchingSpots.length === 0 ? (
                 <div className="p-8 text-center text-xs text-[var(--ink-muted)]">
-                  当前地区筛选下没有可掉落目标武器毕业基质的淤积点，请切换为「全地区」。
+                  {focusedWeapon
+                    ? `当前地区筛选下没有可掉落「${focusedWeapon.name}」毕业基质的淤积点，请切换为「全地区」。`
+                    : "当前地区筛选下没有可掉落目标武器毕业基质的淤积点，请切换为「全地区」。"}
                 </div>
               ) : (
                 <>
                   {matchingSpots.map((rec, idx) => {
                     const { spot, bestEngrave, rawCompatibleTargets } = rec;
                     const isTop = idx === 0;
-                    const hitPct =
+                    const singleFocusPct =
                       state.mode === "engrave"
+                        ? (1 / 24) * 100
+                        : (1 / 320) * 100;
+                    const hitPct = focusedWeapon
+                      ? singleFocusPct
+                      : state.mode === "engrave"
                         ? bestEngrave.hitProbPerDrop * 100
                         : rec.rawHitProbPerDrop * 100;
                     const coveredList =
                       state.mode === "engrave"
                         ? bestEngrave.matchedTargets
                         : rawCompatibleTargets;
+                    const coveredIdSet = new Set(coveredList.map((w) => w.id));
+                    const altSameSpotTargets = rawCompatibleTargets.filter(
+                      (w) => !coveredIdSet.has(w.id)
+                    );
 
                     return (
                       <article
@@ -701,9 +811,17 @@ export function EssenceRecommenderPage({
                               </span>
                             </div>
                             <div className="mt-1 text-[11px] font-medium tabular-nums text-[var(--ok)]">
-                              {state.mode === "engrave"
-                                ? `${bestEngrave.hitOutcomesOutOf24} / 24 毕业组合（同时刷 ${coveredList.length} 把）`
-                                : `${rec.rawOutcomesOutOf320} / 320 毕业组合（覆盖 ${coveredList.length} 把）`}
+                              {focusedWeapon
+                                ? state.mode === "engrave"
+                                  ? coveredList.length > 1
+                                    ? `1 / 24 命中该武器（顺带联刷 +${coveredList.length - 1} 把待刷，合刷 ${(bestEngrave.hitProbPerDrop * 100).toFixed(2)}%）`
+                                    : "1 / 24 毕业组合（单武器聚焦）"
+                                  : coveredList.length > 1
+                                    ? `1 / 320 命中该武器（同池覆盖 ${coveredList.length} 把待刷）`
+                                    : "1 / 320 毕业组合（单武器聚焦）"
+                                : state.mode === "engrave"
+                                  ? `${bestEngrave.hitOutcomesOutOf24} / 24 毕业组合（同时刷 ${coveredList.length} 把）`
+                                  : `${rec.rawOutcomesOutOf320} / 320 毕业组合（覆盖 ${coveredList.length} 把）`}
                             </div>
                           </div>
                         </div>
@@ -747,21 +865,76 @@ export function EssenceRecommenderPage({
                         {/* Matched Target Weapons */}
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
                           <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">
-                            命中目标：
+                            {focusedWeapon ? "聚焦命中：" : "命中目标："}
                           </span>
-                          {coveredList.map((w) => (
-                            <span
-                              key={w.id}
-                              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 text-[11px] font-semibold text-[var(--ink)]"
-                            >
-                              <img
-                                src={w.icon}
-                                alt={w.name}
-                                className="h-4 w-4 object-contain"
-                              />
-                              <span>{w.name}</span>
-                            </span>
-                          ))}
+                          {coveredList.map((w) => {
+                            const isThisFocused = effectiveFocusId === w.id;
+                            const canToggleFocus = activeTargetIds.length > 1;
+                            return canToggleFocus ? (
+                              <button
+                                key={w.id}
+                                type="button"
+                                onClick={() =>
+                                  setFocusWeaponId(isThisFocused ? null : w.id)
+                                }
+                                title={
+                                  isThisFocused
+                                    ? "点击返回全部武器联刷"
+                                    : `点击单独聚焦「${w.name}」的刷取方案`
+                                }
+                                className={`inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[11px] font-semibold transition-colors ${
+                                  isThisFocused
+                                    ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
+                                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--border-strong)]"
+                                }`}
+                              >
+                                <img
+                                  src={w.icon}
+                                  alt=""
+                                  className="h-4 w-4 object-contain"
+                                />
+                                <span>{w.name}</span>
+                              </button>
+                            ) : (
+                              <span
+                                key={w.id}
+                                className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 text-[11px] font-semibold text-[var(--ink)]"
+                              >
+                                <img
+                                  src={w.icon}
+                                  alt=""
+                                  className="h-4 w-4 object-contain"
+                                />
+                                <span>{w.name}</span>
+                              </span>
+                            );
+                          })}
+
+                          {state.mode === "engrave" &&
+                            altSameSpotTargets.length > 0 && (
+                              <>
+                                <SlashDivider />
+                                <span className="text-[11px] text-[var(--ink-muted)]">
+                                  同点换刻写可刷：
+                                </span>
+                                {altSameSpotTargets.map((w) => (
+                                  <button
+                                    key={w.id}
+                                    type="button"
+                                    onClick={() => setFocusWeaponId(w.id)}
+                                    title={`点击查看「${w.name}」在该淤积点的预刻写配置`}
+                                    className="inline-flex h-6 items-center gap-1 rounded border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-bg)] hover:text-[var(--ink)]"
+                                  >
+                                    <img
+                                      src={w.icon}
+                                      alt=""
+                                      className="h-3.5 w-3.5 object-contain"
+                                    />
+                                    <span>{w.name}</span>
+                                  </button>
+                                ))}
+                              </>
+                            )}
                         </div>
 
                         {/* Bonus Byproduct 6★ / 5★ Graduate Weapons (Anti-Dismantle Warning!) */}
@@ -814,7 +987,9 @@ export function EssenceRecommenderPage({
                       >
                         <span>
                           {showZeroSpots ? "收起" : "查看"}其余{" "}
-                          {nonMatchingSpots.length} 个不掉落当前目标的淤积点
+                          {nonMatchingSpots.length} 个不掉落
+                          {focusedWeapon ? `「${focusedWeapon.name}」` : "当前目标"}
+                          的淤积点
                         </span>
                         {showZeroSpots ? (
                           <ChevronUp className="h-3.5 w-3.5" />

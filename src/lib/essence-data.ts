@@ -118,11 +118,18 @@ function choose3Subsets(arr: string[]): [string, string, string][] {
 /**
  * Exhaustively evaluates all 14 Energy Alluvium spots x 160 Pre-Engraving configurations
  * (2,240 total strategies) to find the exact highest-yield farming spot and 3+1 engraving setup.
+ * When `focusWeaponId` is provided, every recommended plan must cover that specific weapon first,
+ * while breaking ties in favor of plans that also co-farm other pending weapons in `targetWeaponIds`.
  */
 export function recommendEssenceSpots(
   targetWeaponIds: string[],
-  mode: "engrave" | "raw" = "engrave"
+  mode: "engrave" | "raw" = "engrave",
+  focusWeaponId?: string | null
 ): SpotRecommendation[] {
+  const validFocusId =
+    focusWeaponId && targetWeaponIds.includes(focusWeaponId)
+      ? focusWeaponId
+      : null;
   const targetSet = new Set(targetWeaponIds);
   const targets = targetWeaponIds
     .map((id) => ESSENCE_CATALOG.weapons[id])
@@ -139,12 +146,23 @@ export function recommendEssenceSpots(
     const secSet = new Set(spot.secTerms);
     const skillSet = new Set(spot.skillTerms);
 
-    const rawCompatibleTargets = targets.filter(
+    const allRawCompatible = targets.filter(
       (w) =>
         primSet.has(w.terms[0]) &&
         secSet.has(w.terms[1]) &&
         skillSet.has(w.terms[2])
     );
+    const rawHitsFocus =
+      !validFocusId || allRawCompatible.some((w) => w.id === validFocusId);
+    const rawCompatibleTargets = !rawHitsFocus
+      ? []
+      : validFocusId
+        ? [
+            ...allRawCompatible.filter((w) => w.id === validFocusId),
+            ...allRawCompatible.filter((w) => w.id !== validFocusId),
+          ]
+        : allRawCompatible;
+
     const rawDistinctSigs = new Set(
       rawCompatibleTargets.map((w) => w.terms.join("+"))
     ).size;
@@ -170,12 +188,23 @@ export function recommendEssenceSpots(
       const p2 = primThree[2];
       const inPrim = (id: string) => id === p0 || id === p1 || id === p2;
 
-      const matchedTargets = rawCompatibleTargets.filter((w) => {
+      const rawMatched = rawCompatibleTargets.filter((w) => {
         if (!inPrim(w.terms[0])) return false;
         return lockKind === "sec"
           ? w.terms[1] === lockTermId
           : w.terms[2] === lockTermId;
       });
+
+      const hitsFocus =
+        !validFocusId || rawMatched.some((w) => w.id === validFocusId);
+      const matchedTargets = hitsFocus
+        ? validFocusId
+          ? [
+              ...rawMatched.filter((w) => w.id === validFocusId),
+              ...rawMatched.filter((w) => w.id !== validFocusId),
+            ]
+          : rawMatched
+        : [];
 
       const hitOutcomesOutOf24 = new Set(
         matchedTargets.map((w) => w.terms.join("+"))
@@ -198,11 +227,15 @@ export function recommendEssenceSpots(
       );
 
       // Lexicographic composite score:
-      // 1) Distinct target outcomes out of 24 (maximizes actual probability of getting a target 3/3 drop!)
-      // 2) Total matched target weapons (covers duplicate-signature targets too)
+      // 0) When focusing a single weapon, covering that weapon is mandatory first
+      // 1) Distinct target outcomes out of 24 (maximizes actual probability of getting target 3/3 drops)
+      // 2) Total matched target weapons (covers co-farmed pending targets too)
       // 3) Target rarity weight (6★ prioritized over 5★/4★)
-      // 4) Free 6★/5★ byproduct graduate weapons in remaining outcomes!
+      // 4) Free 6★/5★ byproduct graduate weapons in remaining outcomes
+      const focusHitBonus =
+        validFocusId && hitsFocus && hitOutcomesOutOf24 > 0 ? 100_000_000 : 0;
       const score =
+        focusHitBonus +
         hitOutcomesOutOf24 * 1_000_000 +
         matchedTargets.length * 10_000 +
         targetRarityScore * 500 +
@@ -248,13 +281,81 @@ export function recommendEssenceSpots(
         b.bestEngrave.hitOutcomesOutOf24 - a.bestEngrave.hitOutcomesOutOf24
       );
     }
+    const aBonusScore = a.bestEngrave.bonusWeapons.reduce(
+      (s, w) => s + (w.rarity >= 6 ? 10 : 3),
+      0
+    );
+    const bBonusScore = b.bestEngrave.bonusWeapons.reduce(
+      (s, w) => s + (w.rarity >= 6 ? 10 : 3),
+      0
+    );
     return (
       b.bestEngrave.hitOutcomesOutOf24 - a.bestEngrave.hitOutcomesOutOf24 ||
       b.bestEngrave.matchedTargets.length - a.bestEngrave.matchedTargets.length ||
       b.rawCompatibleTargets.length - a.rawCompatibleTargets.length ||
+      bBonusScore - aBonusScore ||
       b.bestEngrave.bonusWeapons.length - a.bestEngrave.bonusWeapons.length
     );
   });
+}
+
+/**
+ * Within equal-probability tiers, prioritizes spots that cover not-yet-represented
+ * target weapons first so a single weapon with higher byproduct count never buries
+ * other target weapons that have the same drop probability.
+ */
+export function prioritizeSpotCoverage(
+  spots: SpotRecommendation[],
+  mode: "engrave" | "raw"
+): SpotRecommendation[] {
+  if (spots.length <= 1) return spots;
+  const getTierKey = (r: SpotRecommendation) =>
+    mode === "engrave" ? r.bestEngrave.hitOutcomesOutOf24 : r.rawOutcomesOutOf320;
+  const getCoveredIds = (r: SpotRecommendation) =>
+    (mode === "engrave" ? r.bestEngrave.matchedTargets : r.rawCompatibleTargets).map(
+      (w) => w.id
+    );
+
+  const coveredSoFar = new Set<string>();
+  const out: SpotRecommendation[] = [];
+  let i = 0;
+
+  while (i < spots.length) {
+    const tierVal = getTierKey(spots[i]);
+    let j = i + 1;
+    while (j < spots.length && getTierKey(spots[j]) === tierVal) {
+      j++;
+    }
+    const bucket = spots.slice(i, j);
+    if (tierVal <= 0 || bucket.length <= 1) {
+      for (const item of bucket) {
+        out.push(item);
+        for (const id of getCoveredIds(item)) coveredSoFar.add(id);
+      }
+    } else {
+      const remaining = [...bucket];
+      while (remaining.length > 0) {
+        let bestIdx = 0;
+        let bestNewCount = -1;
+        for (let k = 0; k < remaining.length; k++) {
+          let newCount = 0;
+          for (const id of getCoveredIds(remaining[k])) {
+            if (!coveredSoFar.has(id)) newCount++;
+          }
+          if (newCount > bestNewCount) {
+            bestNewCount = newCount;
+            bestIdx = k;
+          }
+        }
+        const [picked] = remaining.splice(bestIdx, 1);
+        out.push(picked);
+        for (const id of getCoveredIds(picked)) coveredSoFar.add(id);
+      }
+    }
+    i = j;
+  }
+
+  return out;
 }
 
 /**
