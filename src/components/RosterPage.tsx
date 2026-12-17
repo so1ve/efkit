@@ -182,11 +182,7 @@ export function RosterPage({
       >
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="h-4 w-1 rounded-xs bg-[var(--accent-bright)]"
-            />
-            <h1 className="text-sm font-semibold text-[var(--ink)]">干员名册</h1>
+            <h1 className="text-sm font-bold text-[var(--ink)]">干员名册</h1>
             <span className="rounded bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold tabular-nums text-[var(--ink-secondary)]">
               已持有 {stats.owned} / {stats.total}
             </span>

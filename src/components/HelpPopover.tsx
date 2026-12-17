@@ -92,12 +92,8 @@ export function HelpTip({ title, children, ariaLabel }: HelpTipProps) {
             onClick={(e) => e.stopPropagation()}
             className="rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-3 text-xs leading-relaxed text-[var(--ink-secondary)] shadow-xl"
           >
-            <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-[var(--ink)]">
-              <span
-                aria-hidden="true"
-                className="h-3 w-1 shrink-0 rounded-xs bg-[var(--accent-bright)]"
-              />
-              <span>{title}</span>
+            <div className="mb-1.5 font-semibold text-[var(--ink)]">
+              {title}
             </div>
             <div className="space-y-1.5">{children}</div>
           </div>,

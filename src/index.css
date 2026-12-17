@@ -211,25 +211,12 @@ body {
 }
 
 .driver-popover.ef-tour-popover .driver-popover-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   font-size: 14px;
   font-weight: 700;
   line-height: 1.4;
   color: var(--ink);
   margin: 0 22px 8px 0;
   font-family: inherit;
-}
-
-.driver-popover.ef-tour-popover .driver-popover-title::before {
-  content: "";
-  display: inline-block;
-  width: 4px;
-  height: 14px;
-  flex-shrink: 0;
-  background-color: var(--accent-bright);
-  border-radius: 1px;
 }
 
 .driver-popover.ef-tour-popover .driver-popover-description {

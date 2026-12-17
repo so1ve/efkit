@@ -3,22 +3,15 @@ import {
   Compass,
   Download,
   Moon,
-  Play,
   Redo2,
   RotateCcw,
-  SlidersHorizontal,
-  Sparkles,
   Sun,
   Undo2,
   Upload,
   X,
 } from "lucide-react";
 import { CombatPlannerPage } from "./components/CombatPlannerPage";
-import {
-  countActiveRoomLocks,
-  DijiangPage,
-  type DijiangTab,
-} from "./components/DijiangPage";
+import { DijiangPage, type DijiangTab } from "./components/DijiangPage";
 import { EssenceRecommenderPage } from "./components/EssenceRecommenderPage";
 import { InventoryPage } from "./components/InventoryPage";
 import { RosterPage } from "./components/RosterPage";
@@ -48,7 +41,6 @@ import {
   ESSENCE_CATALOG,
   type EssencePlannerState,
 } from "./lib/essence-data";
-import { CATALOG, resolveOperatorForSolver } from "./lib/game-data";
 import {
   applyHistoryUpdate,
   createHistoryState,
@@ -68,7 +60,6 @@ import { hasSeenTour, startOnboardingTour } from "./lib/tour";
 import type {
   GrowAllocation,
   MfgKind,
-  OperatorInput,
   RosterEntry,
   WorkspaceConfig,
 } from "./lib/types";
@@ -92,6 +83,47 @@ function readInitialTool(): ActiveTool {
     if (h === "#inventory") return "inventory";
   }
   return "dijiang";
+}
+
+function EfkitBrandMark({ className = "h-[22px] w-[22px]" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={`shrink-0 text-[var(--ink)] ${className}`}
+    >
+      <path
+        d="M11.48 2.48Q12.00 2.18 12.52 2.48L19.62 6.58Q20.14 6.88 19.62 7.18L12.52 11.28Q12.00 11.58 11.48 11.28L4.38 7.18Q3.86 6.88 4.38 6.58Z"
+        fill="var(--accent)"
+      />
+      <path
+        d="M3.86 9.15Q3.86 8.55 4.38 8.85L10.76 12.53Q11.28 12.83 11.28 13.43L11.28 20.80Q11.28 21.40 10.76 21.10L4.38 17.42Q3.86 17.12 3.86 16.52Z"
+        fill="currentColor"
+      />
+      <path
+        d="M12.72 13.35Q12.72 12.83 13.17 12.57L19.69 8.81Q20.14 8.55 20.14 9.07L20.14 11.48Q20.14 12.00 19.69 12.26L13.17 16.02Q12.72 16.28 12.72 15.76Z"
+        fill="currentColor"
+      />
+      <path
+        d="M12.72 18.47Q12.72 17.95 13.17 17.69L19.69 13.92Q20.14 13.66 20.14 14.18L20.14 16.60Q20.14 17.12 19.69 17.38L13.17 21.14Q12.72 21.40 12.72 20.88Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function GitHubMark({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={`shrink-0 ${className}`}
+    >
+      <path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.04c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.08 1.85 1.24 1.85 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.02 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.25 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.22.7.83.58A12 12 0 0 0 12 .5Z" />
+    </svg>
+  );
 }
 
 export function App() {
@@ -118,7 +150,10 @@ export function App() {
   const [tourVersion, setTourVersion] = useState(0);
   const [dark, setDark] = useState<boolean>(() => {
     try {
-      return localStorage.getItem("dijiang:theme") === "dark";
+      const saved =
+        localStorage.getItem("efkit:theme") ??
+        localStorage.getItem("dijiang:theme");
+      return saved === "dark";
     } catch {
       return false;
     }
@@ -139,7 +174,7 @@ export function App() {
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     try {
-      localStorage.setItem("dijiang:theme", dark ? "dark" : "light");
+      localStorage.setItem("efkit:theme", dark ? "dark" : "light");
     } catch {
       // ignore
     }
@@ -147,12 +182,12 @@ export function App() {
 
   useEffect(() => {
     const titles: Record<ActiveTool, string> = {
-      dijiang: "efkit - 帝江号排班",
-      planner: "efkit - 养成规划",
-      essence: "efkit - 武器基质联刷",
-      combat: "efkit - 连携排轴与伤害计算",
-      roster: "efkit - 干员名册",
-      inventory: "efkit - 材料仓库",
+      dijiang: "帝江号排班 — efkit 终末地工具箱",
+      planner: "养成规划 — efkit 终末地工具箱",
+      essence: "武器基质联刷 — efkit 终末地工具箱",
+      combat: "连携排轴与伤害计算 — efkit 终末地工具箱",
+      roster: "干员名册 — efkit 终末地工具箱",
+      inventory: "材料仓库 — efkit 终末地工具箱",
     };
     document.title = titles[activeTool];
     if (typeof window !== "undefined") {
@@ -569,18 +604,10 @@ export function App() {
     () => selectRosterWeaponIds(profileRoster),
     [profileRoster]
   );
-  const resolvedOperatorCount = useMemo(
-    () =>
-      config.operators
-        .map(resolveOperatorForSolver)
-        .filter((x): x is OperatorInput => x !== null).length,
-    [config.operators]
-  );
   const totalOwnedRoster = useMemo(
     () => Object.values(profileRoster).filter((e) => e.owned).length,
     [profileRoster]
   );
-  const activeLockCount = countActiveRoomLocks(config.locks);
 
   return (
     <div className="flex min-h-screen flex-col ef-canvas text-[var(--ink)]">
@@ -594,25 +621,25 @@ export function App() {
 
       {/* Top Action Bar */}
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 px-3 py-2 sm:px-6 sm:py-2.5 md:flex-nowrap">
-          <div className="order-1 flex shrink-0 items-center gap-2 sm:gap-2.5">
-            <span
-              className="h-5 w-1.5 shrink-0 bg-[var(--accent-bright)]"
-              aria-hidden="true"
-            />
-            <span className="font-display-num text-lg font-bold tracking-wide text-[var(--ink)]">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2 sm:px-6 sm:py-2.5 md:flex-nowrap">
+          <a
+            href={`#${activeTool}`}
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            className="order-1 flex shrink-0 items-center gap-2 rounded focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
+          >
+            <EfkitBrandMark className="h-[22px] w-[22px]" />
+            <span className="text-[16.5px] font-extrabold leading-none tracking-[-0.03em] text-[var(--ink)]">
               efkit
             </span>
-            <span
-              className="hidden h-3.5 w-px shrink-0 bg-[var(--border)] md:inline-block"
-              aria-hidden="true"
-            />
-          </div>
+          </a>
 
           <nav
             data-tour="nav-architecture"
             aria-label="efkit 功能切换"
-            className="order-3 flex w-full items-center gap-1.5 overflow-x-auto border-t border-[var(--border-subtle)] pt-1.5 no-scrollbar sm:gap-2 md:order-2 md:mr-auto md:w-auto md:overflow-visible md:border-t-0 md:pt-0"
+            className="order-3 flex w-full items-center gap-1.5 overflow-x-auto border-t border-[var(--border-subtle)] pt-1.5 no-scrollbar sm:gap-2 md:order-2 md:mr-auto md:ml-1 md:w-auto md:overflow-visible md:border-t-0 md:pt-0"
           >
             {/* Group 1: Planning & Solver Tools */}
             <div className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
@@ -638,9 +665,9 @@ export function App() {
                     type="button"
                     aria-current={isActive ? "page" : undefined}
                     onClick={() => setActiveTool(toolId)}
-                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-1.5 py-1 sm:px-2.5 text-xs transition-colors ${
+                    className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-2 sm:px-2.5 text-xs transition-colors ${
                       isActive
-                        ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs"
+                        ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border)]/70"
                         : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
                     }`}
                   >
@@ -656,16 +683,8 @@ export function App() {
               })}
             </div>
 
-            <span
-              className="hidden h-3.5 w-px shrink-0 bg-[var(--border)] md:inline-block"
-              aria-hidden="true"
-            />
-
             {/* Group 2: Account Data Base Tables */}
             <div className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
-              <span className="hidden px-1.5 text-[10px] font-semibold text-[var(--ink-muted)] lg:inline">
-                底表
-              </span>
               {(
                 [
                   ["roster", "干员名册", "名册", totalOwnedRoster],
@@ -679,16 +698,22 @@ export function App() {
                     type="button"
                     aria-current={isActive ? "page" : undefined}
                     onClick={() => setActiveTool(toolId)}
-                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-1.5 py-1 sm:px-2.5 text-xs transition-colors ${
+                    className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-2 sm:px-2.5 text-xs transition-colors ${
                       isActive
-                        ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs"
+                        ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border)]/70"
                         : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
                     }`}
                   >
                     <span className="hidden sm:inline">{desktopLabel}</span>
                     <span className="sm:hidden">{mobileLabel}</span>
                     {badge != null && (
-                      <span className="hidden rounded-xs bg-[var(--surface)] px-1 text-[10px] font-semibold tabular-nums text-[var(--ink-muted)] sm:inline">
+                      <span
+                        className={`hidden rounded-xs px-1 text-[10px] font-semibold tabular-nums sm:inline ${
+                          isActive
+                            ? "bg-[var(--surface-subtle)] text-[var(--ink-secondary)]"
+                            : "bg-[var(--surface)]/80 text-[var(--ink-muted)]"
+                        }`}
+                      >
                         {badge}
                       </span>
                     )}
@@ -696,54 +721,9 @@ export function App() {
                 );
               })}
             </div>
-
-            {activeTool === "dijiang" && (
-              <>
-                <span
-                  className="hidden h-3.5 w-px bg-[var(--border)] xl:inline-block"
-                  aria-hidden="true"
-                />
-                <span className="hidden text-xs tabular-nums text-[var(--ink-muted)] xl:inline">
-                  {resolvedOperatorCount} / {CATALOG.length} 名干员
-                  <span
-                    className="mx-2 inline-block h-3 w-px bg-[var(--border)] align-middle"
-                    aria-hidden="true"
-                  />
-                  总控中枢 Lv.{config.levels.center}
-                </span>
-              </>
-            )}
           </nav>
 
           <div className="order-2 flex shrink-0 items-center gap-1 sm:gap-1.5 md:order-3">
-            {activeTool === "dijiang" && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleApplyMaxedAll}
-                  className="hidden xl:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  全干员精四满级
-                </button>
-
-                <button
-                  type="button"
-                  data-tour="mobile-config"
-                  onClick={() => setMobileConfigOpen(true)}
-                  className="inline-flex lg:hidden h-8 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                  <span>配置</span>
-                  {activeLockCount > 0 && (
-                    <span className="rounded-xs bg-[var(--accent-bright)] px-1 text-[10px] font-bold tabular-nums text-[var(--accent-ink)]">
-                      {activeLockCount}
-                    </span>
-                  )}
-                </button>
-              </>
-            )}
-
             {/* Global Undo / Redo */}
             <div
               role="group"
@@ -789,7 +769,7 @@ export function App() {
             <button
               type="button"
               onClick={handleStartTour}
-              className="inline-flex relative h-8 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 sm:px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+              className="relative inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 sm:px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
             >
               <Compass className="h-3.5 w-3.5 text-[var(--cat-clue)]" />
               <span>导引</span>
@@ -804,41 +784,40 @@ export function App() {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+              className="hidden h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:inline-flex"
             >
               <Download className="h-3.5 w-3.5" />
-              导入
+              <span>导入</span>
             </button>
             <button
               type="button"
               onClick={handleExportArchive}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+              className="hidden h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:inline-flex"
             >
               <Upload className="h-3.5 w-3.5" />
-              导出
+              <span>导出</span>
             </button>
+
+            <a
+              href="https://github.com/so1ve/efkit"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="GitHub 开源仓库"
+              title="GitHub 开源仓库 (so1ve/efkit)"
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            >
+              <GitHubMark className="h-4 w-4" />
+            </a>
 
             <button
               type="button"
               onClick={() => setDark((d) => !d)}
               aria-label="切换深浅色主题"
+              title={dark ? "切换为浅色主题" : "切换为深色主题"}
               className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
             >
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
-
-            {activeTool === "dijiang" && (
-              <button
-                type="button"
-                data-tour="generate"
-                disabled={solving || resolvedOperatorCount === 0}
-                onClick={() => runSolve(config)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent-bright)] px-3 sm:px-3.5 text-xs font-bold text-[var(--accent-ink)] shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)] transition-all hover:brightness-95 disabled:opacity-45"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                {solving ? "计算中..." : "生成排班"}
-              </button>
-            )}
           </div>
         </div>
       </header>
@@ -962,28 +941,53 @@ export function App() {
       </main>
 
       {/* Site Footer */}
-      <footer className="mt-10 border-t border-[var(--border)] bg-[var(--surface)]/75 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-4 text-xs text-[var(--ink-muted)] sm:px-6">
-          <div className="flex items-center gap-2 text-[var(--ink)]">
-            <span
-              aria-hidden="true"
-              className="h-3 w-1 shrink-0 bg-[var(--accent-bright)]"
-            />
-            <span className="font-display-num text-sm font-bold tracking-wide">
-              efkit
-            </span>
+      <footer className="mt-10 border-t border-[var(--border)] bg-[var(--surface)]/85 backdrop-blur-xs">
+        <div className="mx-auto flex max-w-[1440px] flex-col gap-3 px-4 py-5 text-xs text-[var(--ink-muted)] sm:px-6 md:flex-row md:items-center md:justify-between">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <EfkitBrandMark className="h-5 w-5" />
+              <span className="text-sm font-extrabold tracking-[-0.02em] text-[var(--ink)]">
+                efkit
+              </span>
+              <span className="text-xs font-medium text-[var(--ink-secondary)]">
+                明日方舟：终末地非官方工具箱
+              </span>
+            </div>
+            <p className="max-w-3xl text-[11px] leading-relaxed text-[var(--ink-muted)]">
+              非官方玩家同人工具，与鹰角网络（Hypergryph）、峘形山（Mountain Contour）及 Gryphline 无任何关联。游戏内干员图像、图标与数值文本等素材版权归原权利人所有；所有配置与档案仅保存在当前浏览器本地。
+            </p>
           </div>
-          <span>
-            by{" "}
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs md:shrink-0">
             <a
-              href="https://github.com/so1ve"
+              href="https://github.com/so1ve/efkit"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-secondary)] underline-offset-4 transition-colors hover:text-[var(--ink)] hover:underline"
+            >
+              <GitHubMark className="h-3.5 w-3.5" />
+              <span>GitHub 仓库</span>
+            </a>
+            <a
+              href="https://github.com/so1ve/efkit/issues"
               target="_blank"
               rel="noopener noreferrer"
               className="font-medium text-[var(--ink-secondary)] underline-offset-4 transition-colors hover:text-[var(--ink)] hover:underline"
             >
-              Ray
+              问题反馈
             </a>
-          </span>
+            <span>
+              by{" "}
+              <a
+                href="https://github.com/so1ve"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-[var(--ink-secondary)] underline-offset-4 transition-colors hover:text-[var(--ink)] hover:underline"
+              >
+                Ray
+              </a>
+            </span>
+          </div>
         </div>
       </footer>
     </div>

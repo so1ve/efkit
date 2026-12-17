@@ -89,11 +89,7 @@ export function InventoryPage({
       {/* Header & Filter Bar */}
       <section className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span
-            aria-hidden="true"
-            className="h-4 w-1 rounded-xs bg-[var(--accent-bright)]"
-          />
-          <h1 className="text-sm font-semibold text-[var(--ink)]">材料仓库</h1>
+          <h1 className="text-sm font-bold text-[var(--ink)]">材料仓库</h1>
           <span className="rounded bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold tabular-nums text-[var(--ink-secondary)]">
             已录入 {filledKinds} / {allItems.length} 种
           </span>
