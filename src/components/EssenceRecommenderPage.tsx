@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   Plus,
-  Search,
   ShieldAlert,
   Trash2,
 } from "lucide-react";
@@ -24,12 +23,14 @@ import { OperatorAvatar } from "./OperatorAvatar";
 import {
   ItemIconBox,
   rarityColorVar,
+  SearchInput,
   SegmentedControl,
   SlashDivider,
   WEAPON_TYPE_LABEL,
 } from "./OperatorControls";
 
 import type { MutationMeta } from "../lib/history";
+import { EssenceTermPills } from "./WeaponEssenceBar";
 
 interface EssenceRecommenderPageProps {
   state: EssencePlannerState;
@@ -376,16 +377,13 @@ export function EssenceRecommenderPage({
                 </div>
               </div>
 
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-                <input
-                  type="text"
-                  value={weaponQuery}
-                  onChange={(e) => setWeaponQuery(e.target.value)}
-                  placeholder="搜索武器名、适配干员或词条（支持连续点击批量加减）..."
-                  className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface)] pl-8 pr-2.5 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
-                />
-              </div>
+              <SearchInput
+                value={weaponQuery}
+                onChange={setWeaponQuery}
+                surface="raised"
+                allowClear
+                placeholder="搜索武器名、适配干员或词条（支持连续点击批量加减）..."
+              />
 
               <div className="max-h-64 divide-y divide-[var(--border-subtle)] overflow-y-auto rounded border border-[var(--border)] bg-[var(--surface)]">
                 {filteredPickerWeapons.map((w) => {
@@ -525,16 +523,8 @@ export function EssenceRecommenderPage({
                           )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                          <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-medium text-[var(--ink-secondary)]">
-                            {termName(w.terms[0])}
-                          </span>
-                          <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-medium text-[var(--ink-secondary)]">
-                            {termName(w.terms[1])}
-                          </span>
-                          <span className="rounded border border-[var(--accent)]/50 bg-[var(--accent-bg)] px-1.5 py-0.5 font-semibold text-[var(--ink)]">
-                            {termName(w.terms[2])}
-                          </span>
+                        <div>
+                          <EssenceTermPills terms={w.terms} />
                         </div>
                       </div>
                     </div>

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Check, ChevronDown, Search, X } from "lucide-react";
 import {
   ELITE_MAX_LEVEL,
   ELITE_MIN_LEVEL,
@@ -35,6 +35,44 @@ export function formatWan(val: number): string {
   return `${(val / 10_000).toFixed(1)}万`;
 }
 
+/**
+ * Dismisses an open popover/dropdown when clicking outside all `refs` or pressing Escape.
+ */
+export function usePopoverDismiss(
+  open: boolean,
+  onClose: () => void,
+  refs: ReadonlyArray<RefObject<HTMLElement | null>>
+): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const refsRef = useRef(refs);
+  refsRef.current = refs;
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const inside = refsRef.current.some(
+        (r) => r.current && r.current.contains(target)
+      );
+      if (!inside) {
+        onCloseRef.current();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+}
+
 export function SlashDivider() {
   return (
     <span aria-hidden="true" className="mx-1.5 text-[var(--border-strong)]">
@@ -68,25 +106,144 @@ export function ItemIconBox({
   );
 }
 
+export function SearchInput({
+  value,
+  onChange,
+  placeholder,
+  size = "sm",
+  surface = "subtle",
+  allowClear = false,
+  inputRef,
+  className = "",
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  placeholder: string;
+  size?: "sm" | "md";
+  surface?: "raised" | "subtle";
+  allowClear?: boolean;
+  inputRef?: RefObject<HTMLInputElement | null>;
+  className?: string;
+  ariaLabel?: string;
+}) {
+  const hCls = size === "md" ? "h-8" : "h-7";
+  const bgCls =
+    surface === "subtle" ? "bg-[var(--surface-subtle)]" : "bg-[var(--surface)]";
+  const prCls = allowClear && value ? "pr-7" : "pr-2.5";
+
+  return (
+    <div className={`relative ${className}`}>
+      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+      <input
+        ref={inputRef}
+        type="text"
+        value={value}
+        aria-label={ariaLabel}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className={`${hCls} w-full rounded border border-[var(--border)] ${bgCls} pl-8 ${prCls} text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--border-strong)] focus:outline-none`}
+      />
+      {allowClear && value && (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          aria-label="清空搜索"
+          className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function SwitchToggle({
+  checked,
+  onChange,
+  ariaLabel,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-label={ariaLabel}
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+        checked ? "bg-[var(--accent-bright)]" : "bg-[var(--border-strong)]/60"
+      }`}
+    >
+      <span
+        className={`inline-block h-3.5 w-3.5 rounded-full bg-[var(--surface)] shadow-xs transition-transform ${
+          checked ? "translate-x-[18px]" : "translate-x-[3px]"
+        }`}
+      />
+    </button>
+  );
+}
+
+export function CheckFillButton({
+  filled,
+  fillAmount,
+  itemName,
+  onToggle,
+}: {
+  filled: boolean;
+  fillAmount: number;
+  itemName: string;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      title={
+        filled
+          ? "清零此项库存"
+          : `一键标为已齐（填入 ${Math.ceil(fillAmount)}）`
+      }
+      aria-label={
+        filled ? `清零 ${itemName} 库存` : `将 ${itemName} 标为已齐`
+      }
+      onClick={onToggle}
+      className={`flex h-7 w-7 items-center justify-center rounded border text-[11px] font-semibold transition-colors ${
+        filled
+          ? "border-[var(--ok)]/40 bg-[var(--ok-bg)] text-[var(--ok)]"
+          : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+      }`}
+    >
+      <Check className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
 export function SegmentedControl<T extends string | number>({
   value,
   options,
   onChange,
   size = "sm",
+  fullWidth = false,
   ariaLabel,
 }: {
   value: T;
   options: readonly { value: T; label: string; title?: string; disabled?: boolean }[];
   onChange: (next: T) => void;
   size?: "sm" | "md";
+  fullWidth?: boolean;
   ariaLabel?: string;
 }) {
   const heightCls = size === "md" ? "h-8" : "h-7";
+  const wrapCls = fullWidth ? "flex w-full" : "inline-flex";
+  const btnWidthCls = fullWidth ? "flex-1" : "";
   return (
     <div
       role="group"
       aria-label={ariaLabel}
-      className={`inline-flex ${heightCls} items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5`}
+      className={`${wrapCls} ${heightCls} items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5`}
     >
       {options.map((opt) => {
         const active = opt.value === value;
@@ -97,7 +254,7 @@ export function SegmentedControl<T extends string | number>({
             title={opt.title}
             disabled={opt.disabled}
             onClick={() => onChange(opt.value)}
-            className={`h-full rounded-xs px-2 text-xs transition-colors disabled:opacity-25 ${
+            className={`${btnWidthCls} h-full rounded-xs px-2 text-xs tabular-nums transition-colors disabled:opacity-25 ${
               active
                 ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs"
                 : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
@@ -181,23 +338,7 @@ export function SelectMenu<T extends string | number>({
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onEsc);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onEsc);
-    };
-  }, [open]);
+  usePopoverDismiss(open, () => setOpen(false), [wrapRef]);
 
   const current = options.find((o) => o.value === value) ?? options[0];
   const hCls = size === "md" ? "h-8" : "h-7";
@@ -467,23 +608,7 @@ export function WeaponPicker({
   const selected: CatalogWeapon | undefined =
     PLANNER_CATALOG.weapons[weaponId] ?? options[0];
 
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onEsc);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onEsc);
-    };
-  }, [open]);
+  usePopoverDismiss(open, () => setOpen(false), [wrapRef]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -539,16 +664,13 @@ export function WeaponPicker({
 
       {open && (
         <div className="absolute left-0 z-30 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-lg">
-          <div className="relative mb-1.5">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={`搜索${WEAPON_TYPE_LABEL[op?.weaponType ?? 1] ?? "武器"}...`}
-              className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface-subtle)] pl-7 pr-2 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
-            />
-          </div>
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            allowClear
+            placeholder={`搜索${WEAPON_TYPE_LABEL[op?.weaponType ?? 1] ?? "武器"}...`}
+            className="mb-1.5"
+          />
           <div className="max-h-60 space-y-0.5 overflow-y-auto">
             {filtered.map((w) => {
               const active = w.id === selected?.id;

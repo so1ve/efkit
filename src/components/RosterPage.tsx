@@ -7,14 +7,11 @@ import {
   Layers,
   Plus,
   RotateCcw,
-  Search,
   Sparkles,
 } from "lucide-react";
 import {
   ESSENCE_CATALOG,
   getBestSpotForSingleWeapon,
-  shortPrimName,
-  termName,
   type EssencePlannerState,
 } from "../lib/essence-data";
 import {
@@ -43,6 +40,7 @@ import {
   ELITE_LABELS,
   LevelInput,
   rarityColorVar,
+  SearchInput,
   SegmentedControl,
   SelectMenu,
   SkillLevelSelect,
@@ -53,6 +51,7 @@ import {
 } from "./OperatorControls";
 import type { MutationMeta } from "../lib/history";
 import { VisionImportModal } from "./VisionImportModal";
+import { WeaponEssenceBar } from "./WeaponEssenceBar";
 
 interface RosterPageProps {
   roster: Record<string, OperatorProfileEntry>;
@@ -251,16 +250,14 @@ export function RosterPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-52 flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索干员名、职业、武器类型或基建舱室..."
-              className="h-8 w-full rounded border border-[var(--border)] bg-[var(--surface-subtle)] pl-8 pr-3 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
-            />
-          </div>
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            size="md"
+            allowClear
+            placeholder="搜索干员名、职业、武器类型或基建舱室..."
+            className="min-w-52 flex-1"
+          />
 
           <SegmentedControl
             size="md"
@@ -570,65 +567,19 @@ export function RosterPage({
                         </div>
 
                         {curEssenceWpn && (
-                          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 px-2 py-1.5 text-[11px]">
-                            <div className="flex min-w-0 flex-wrap items-center gap-1 text-[10px] text-[var(--ink-secondary)]">
-                              <img
-                                src={ESSENCE_CATALOG.essenceIcon}
-                                alt="基质"
-                                className="h-3.5 w-3.5 shrink-0 object-contain"
-                              />
-                              <span>{curEssenceWpn.terms.map(termName).join("+")}</span>
-                              {!wpnEssenceGrad && wpnBestStop && (
-                                <span className="text-[var(--ink-muted)]">
-                                  ({wpnBestStop.spot.shortName}{" "}
-                                  {wpnBestStop.plan.primThree
-                                    .map(shortPrimName)
-                                    .join("/")}
-                                  +锁{termName(wpnBestStop.plan.lockTermId)})
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex shrink-0 items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onToggleWeaponEssenceGraduated(curEssenceWpn.id)
-                                }
-                                className={`inline-flex h-5 items-center gap-0.5 rounded border px-1.5 text-[10px] font-semibold leading-none transition-colors ${
-                                  wpnEssenceGrad
-                                    ? "border-[var(--ok)]/40 bg-[var(--ok-bg)] text-[var(--ok)]"
-                                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]"
-                                }`}
-                              >
-                                <Check className="h-2.5 w-2.5" />
-                                <span>{wpnEssenceGrad ? "珠子已毕业" : "珠子毕业"}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onToggleWeaponInEssenceList(curEssenceWpn.id)
-                                }
-                                className={`inline-flex h-5 items-center gap-0.5 rounded border px-1.5 text-[10px] font-medium leading-none transition-colors ${
-                                  wpnInEssenceList
-                                    ? "border-[var(--accent)] bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
-                                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                                }`}
-                              >
-                                {wpnInEssenceList ? (
-                                  <>
-                                    <Check className="h-2.5 w-2.5" />
-                                    <span>联刷中</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Plus className="h-2.5 w-2.5" />
-                                    <span>刷珠子</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          </div>
+                          <WeaponEssenceBar
+                            compact
+                            weapon={curEssenceWpn}
+                            stop={wpnBestStop}
+                            graduated={wpnEssenceGrad}
+                            inEssenceList={wpnInEssenceList}
+                            onToggleGraduated={() =>
+                              onToggleWeaponEssenceGraduated(curEssenceWpn.id)
+                            }
+                            onToggleInEssenceList={() =>
+                              onToggleWeaponInEssenceList(curEssenceWpn.id)
+                            }
+                          />
                         )}
                       </div>
 

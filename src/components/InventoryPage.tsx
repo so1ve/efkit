@@ -1,8 +1,14 @@
 import { useMemo, useState } from "react";
-import { Camera, Check, Minus, Plus, Search, Trash2 } from "lucide-react";
+import { Camera, Minus, Plus, Trash2 } from "lucide-react";
 import { PLANNER_CATALOG, type CatalogItem } from "../lib/planner-data";
 import { OperatorAvatar } from "./OperatorAvatar";
-import { ItemIconBox, SegmentedControl, SlashDivider } from "./OperatorControls";
+import {
+  CheckFillButton,
+  ItemIconBox,
+  SearchInput,
+  SegmentedControl,
+  SlashDivider,
+} from "./OperatorControls";
 import type { MutationMeta } from "../lib/history";
 import { VisionImportModal } from "./VisionImportModal";
 
@@ -123,16 +129,13 @@ export function InventoryPage({
             截图识别
           </button>
 
-          <div className="relative w-52 sm:w-64">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索材料名称..."
-              className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface-subtle)] pl-8 pr-2.5 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
-            />
-          </div>
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            allowClear
+            placeholder="搜索材料名称..."
+            className="w-52 sm:w-64"
+          />
 
           {filledKinds > 0 && (
             <button
@@ -295,32 +298,17 @@ export function InventoryPage({
                           10
                         </button>
                         {need > 0 && (
-                          <button
-                            type="button"
-                            title={
-                              deficit <= 0
-                                ? "清零此项库存"
-                                : `一键填满规划所需（填入 ${Math.ceil(need)}）`
-                            }
-                            aria-label={
-                              deficit <= 0
-                                ? `清零 ${item.name} 库存`
-                                : `填满 ${item.name} 所需`
-                            }
-                            onClick={() =>
+                          <CheckFillButton
+                            filled={deficit <= 0}
+                            fillAmount={need}
+                            itemName={item.name}
+                            onToggle={() =>
                               setCount(
                                 item.id,
                                 deficit <= 0 ? 0 : Math.ceil(need)
                               )
                             }
-                            className={`flex h-7 w-7 items-center justify-center rounded border text-[11px] font-semibold transition-colors ${
-                              deficit <= 0
-                                ? "border-[var(--ok)]/40 bg-[var(--ok-bg)] text-[var(--ok)]"
-                                : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                            }`}
-                          >
-                            <Check className="h-3 w-3" />
-                          </button>
+                          />
                         )}
                       </div>
                     </div>

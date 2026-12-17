@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, Download, Plus, Search, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { Check, Download, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
 import {
   CATALOG,
   createMaxedRoster,
@@ -9,6 +9,8 @@ import {
 } from "../lib/game-data";
 import { downloadJson } from "../lib/storage";
 import type { RosterEntry } from "../lib/types";
+import { OperatorAvatar } from "./OperatorAvatar";
+import { rarityColorVar, SearchInput } from "./OperatorControls";
 
 interface RosterDrawerProps {
   open: boolean;
@@ -169,26 +171,14 @@ export function RosterDrawer({
 
         {/* Filters */}
         <div className="border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-3 space-y-2.5">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索干员名、英文名或技能效果（如 小刻、线索、武器经验）"
-              className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] py-1.5 pl-8 pr-8 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                aria-label="清空搜索"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            size="md"
+            surface="raised"
+            allowClear
+            placeholder="搜索干员名、英文名或技能效果（如 小刻、线索、武器经验）"
+          />
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <div className="flex items-center gap-1">
               {(["all", 6, 5, 4] as const).map((r) => (
@@ -256,18 +246,16 @@ export function RosterDrawer({
                   }`}
                 >
                   <div className="flex items-center gap-2.5">
-                    <img
-                      src={op.portrait}
-                      alt={op.name}
-                      className="h-11 w-11 shrink-0 rounded-md object-cover bg-[var(--border)]"
-                      loading="lazy"
-                    />
+                    <OperatorAvatar name={op.name} size="lg" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="font-semibold text-sm text-[var(--ink)] truncate">
                           {op.name}
                         </span>
-                        <span className="text-xs font-medium text-[var(--accent)]">
+                        <span
+                          className="text-xs font-bold tabular-nums"
+                          style={{ color: rarityColorVar(op.rarity) }}
+                        >
                           {op.rarity}★
                         </span>
                         <span className="text-xs text-[var(--ink-muted)]">{op.profession}</span>

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { HelpCircle } from "lucide-react";
+import { usePopoverDismiss } from "./OperatorControls";
 
 interface HelpTipProps {
   title: string;
@@ -47,29 +48,14 @@ export function HelpTip({ title, children, ariaLabel }: HelpTipProps) {
     updatePos();
   }, [open]);
 
+  usePopoverDismiss(open, () => setOpen(false), [btnRef, popRef]);
+
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (
-        btnRef.current &&
-        !btnRef.current.contains(t) &&
-        (!popRef.current || !popRef.current.contains(t))
-      ) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
     const onReposition = () => updatePos();
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
     window.addEventListener("scroll", onReposition, true);
     window.addEventListener("resize", onReposition);
     return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("scroll", onReposition, true);
       window.removeEventListener("resize", onReposition);
     };

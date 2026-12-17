@@ -8,13 +8,13 @@ import {
   Lock,
   Minus,
   Plus,
-  Search,
   Sparkles,
   Unlock,
 } from "lucide-react";
 import { CATALOG_BY_NAME, operatorRoomTag, operatorTagSummary } from "../lib/game-data";
 import type { Category, CenterResult, RoomLock, RoomResult, SolveOutput } from "../lib/types";
 import { OperatorAvatar } from "./OperatorAvatar";
+import { rarityColorVar, SearchInput, usePopoverDismiss } from "./OperatorControls";
 
 interface ScheduleBoardProps {
   center: CenterResult;
@@ -40,12 +40,6 @@ interface OperatorPickerMenuProps {
   ownedNames: string[];
   assignedLocation: Map<string, string>;
   onSelect: (newName: string) => void;
-}
-
-function rarityBarColor(rarity?: number): string {
-  if (rarity === 6) return "var(--rarity-6)";
-  if (rarity === 5) return "var(--rarity-5)";
-  return "var(--rarity-4)";
 }
 
 function roomAccentColor(category: Category | "center"): string {
@@ -111,30 +105,15 @@ function OperatorPickerMenu({
     updateMenuPosition();
   }, [open]);
 
+  usePopoverDismiss(open, () => setOpen(false), [containerRef, menuRef]);
+
   useEffect(() => {
     if (!open) return;
     inputRef.current?.focus();
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(target) &&
-        (!menuRef.current || !menuRef.current.contains(target))
-      ) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
     const onReposition = () => updateMenuPosition();
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
     window.addEventListener("scroll", onReposition, true);
     window.addEventListener("resize", onReposition);
     return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("scroll", onReposition, true);
       window.removeEventListener("resize", onReposition);
     };
@@ -172,7 +151,7 @@ function OperatorPickerMenu({
           <span
             aria-hidden
             className="absolute inset-x-0 bottom-0 h-[2.5px]"
-            style={{ backgroundColor: rarityBarColor(currentOp?.rarity) }}
+            style={{ backgroundColor: rarityColorVar(currentOp?.rarity ?? 4) }}
           />
         </div>
         <div className="min-w-0 flex-1">
@@ -199,17 +178,13 @@ function OperatorPickerMenu({
             className="rounded-md border border-[var(--border-strong)] bg-[var(--surface)] shadow-xl overflow-hidden"
           >
             <div className="border-b border-[var(--border-subtle)] p-2">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="搜索替换干员..."
-                  className="w-full rounded border border-[var(--border)] bg-[var(--surface-subtle)] py-1.5 pl-8 pr-2 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--border-strong)] focus:bg-[var(--surface)] focus:outline-none focus-visible:outline-none"
-                />
-              </div>
+              <SearchInput
+                inputRef={inputRef}
+                value={query}
+                onChange={setQuery}
+                allowClear
+                placeholder="搜索替换干员..."
+              />
             </div>
             <div className="max-h-64 overflow-y-auto py-1">
               {filtered.length === 0 ? (
