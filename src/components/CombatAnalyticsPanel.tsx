@@ -10,10 +10,10 @@ import {
   type CombatElement,
   type CombatPlannerState,
   type EnemyTargetConfig,
+  type FullCombatEvaluation,
   type SquadSynergyReport,
   type StartMode,
-} from "../lib/combat-data";
-import type { FullCombatEvaluation } from "../lib/combat-simulator";
+} from "../lib/combat";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   formatWan,
@@ -30,10 +30,6 @@ const ELEMENTS: readonly CombatElement[] = [
   "Natural",
 ];
 
-function stripInterpunct(s: string): string {
-  return s.replace(/\u00b7/g, " ");
-}
-
 export function CombatAnalyticsPanel({
   state,
   evaluation,
@@ -41,6 +37,7 @@ export function CombatAnalyticsPanel({
   onChangeTarget,
   onChangeStartMode,
   onApplySquadPatch,
+  twoColumn = false,
 }: {
   state: CombatPlannerState;
   evaluation: FullCombatEvaluation;
@@ -51,12 +48,13 @@ export function CombatAnalyticsPanel({
     nextSquad: CombatPlannerState["squad"],
     label: string
   ) => void;
+  twoColumn?: boolean;
 }) {
   const enemyOptions = useMemo(
     () =>
       COMBAT_CATALOG.enemies.map((e) => ({
         value: e.id,
-        label: `${e.tier === "boss" ? "[首领] " : e.tier === "dummy" ? "[木桩] " : "[精英] "}${stripInterpunct(e.name)}`,
+        label: `${e.tier === "boss" ? "[首领] " : e.tier === "dummy" ? "[木桩] " : "[精英] "}${e.name}`,
       })),
     []
   );
@@ -97,7 +95,13 @@ export function CombatAnalyticsPanel({
   };
 
   return (
-    <div className="space-y-4">
+    <div
+      className={
+        twoColumn
+          ? "grid grid-cols-1 items-start gap-4 lg:grid-cols-2"
+          : "space-y-4"
+      }
+    >
       {/* 1. Target Boss, Level & 5-Element Resistance Panel */}
       <section
         data-tour="combat-target"
@@ -223,13 +227,10 @@ export function CombatAnalyticsPanel({
 
       {/* 2. Cold Start vs Hot Start & Per-Operator 5-Dimension Breakdown */}
       <section className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4">
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+        <div className="border-b border-[var(--border-subtle)] pb-2.5">
           <h2 className="text-sm font-bold text-[var(--ink)]">
-            多维输出评估（冷启动 vs 热启动）
+            冷启动 vs 热启动
           </h2>
-          <span className="text-[11px] text-[var(--ink-muted)]">
-            点击行可切换主视角
-          </span>
         </div>
 
         {/* Dual-Axis (Charge vs Burst) & Cold vs Hot Comparison Table */}
@@ -472,55 +473,10 @@ export function CombatAnalyticsPanel({
         data-tour="combat-synergy"
         className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4"
       >
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+        <div className="border-b border-[var(--border-subtle)] pb-2.5">
           <h2 className="text-sm font-bold text-[var(--ink)]">
-            循环自洽度与站位/进阶玩法预测
+            连携链路与进阶构筑
           </h2>
-          <span
-            className={`rounded px-2 py-0.5 text-xs font-bold tabular-nums ${
-              synergy.closedLoopScore >= 82 && synergy.conflicts.length === 0
-                ? "bg-[var(--ok-bg)] text-[var(--ok)]"
-                : "bg-[var(--warn-bg)] text-[var(--warn)]"
-            }`}
-          >
-            自洽度 {synergy.closedLoopScore}%
-          </span>
-        </div>
-
-        <p className="mt-2 text-xs text-[var(--ink-secondary)]">
-          {stripInterpunct(synergy.loopSummary)}
-        </p>
-
-        {/* 4-Dimension Sub-Score Breakdown */}
-        <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-          {synergy.dimensionScores.map((dim) => {
-            const pct = Math.round((dim.score / Math.max(1, dim.max)) * 100);
-            return (
-              <div
-                key={dim.label}
-                className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/70 px-2 py-1.5 text-[11px]"
-              >
-                <div className="flex items-center justify-between tabular-nums">
-                  <span className="text-[var(--ink-muted)]">{dim.label}</span>
-                  <span className="font-bold text-[var(--ink)]">
-                    {dim.score}/{dim.max}
-                  </span>
-                </div>
-                <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--border)]">
-                  <div
-                    className={`h-full ${
-                      pct >= 78
-                        ? "bg-[var(--ok)]"
-                        : pct >= 50
-                          ? "bg-[var(--accent-bright)]"
-                          : "bg-[var(--warn)]"
-                    }`}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
         </div>
 
         {/* Station / Element Pollution Conflict Diagnostics */}
@@ -533,10 +489,10 @@ export function CombatAnalyticsPanel({
               >
                 <div className="flex items-center gap-1.5 font-bold">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  <span>{stripInterpunct(conf.title)}</span>
+                  <span>{conf.title}</span>
                 </div>
                 <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-secondary)]">
-                  {stripInterpunct(conf.detail)}
+                  {conf.detail}
                 </p>
               </div>
             ))}
@@ -554,7 +510,7 @@ export function CombatAnalyticsPanel({
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>
                   <strong>{u.operatorName}</strong> 连携断链：
-                  {stripInterpunct(u.reason)}
+                  {u.reason}
                 </span>
               </div>
             ))}
@@ -579,7 +535,7 @@ export function CombatAnalyticsPanel({
               </span>
               <SlashDivider />
               <span className="min-w-0 truncate text-[var(--ink-secondary)]">
-                {stripInterpunct(edge.via)}
+                {edge.via}
               </span>
             </div>
           ))}
@@ -601,7 +557,7 @@ export function CombatAnalyticsPanel({
                   <div className="flex items-center gap-1.5">
                     <OperatorAvatar name={pred.operatorName} size="xs" />
                     <span className="font-bold text-[var(--ink)]">
-                      {stripInterpunct(pred.title)}
+                      {pred.title}
                     </span>
                   </div>
                   <span
@@ -620,7 +576,7 @@ export function CombatAnalyticsPanel({
                   </span>
                 </div>
                 <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--ink-secondary)]">
-                  {stripInterpunct(pred.summary)}
+                  {pred.summary}
                 </p>
                 {(!pred.active || Boolean(pred.actionLabel)) && (
                   <div className="mt-2 flex justify-end">
@@ -629,7 +585,7 @@ export function CombatAnalyticsPanel({
                       onClick={() =>
                         onApplySquadPatch(
                           pred.applyPatch(state.squad),
-                          stripInterpunct(pred.title)
+                          pred.title
                         )
                       }
                       className="inline-flex h-7 items-center gap-1 rounded bg-[var(--ink)] px-2.5 text-[11px] font-semibold text-[var(--surface)] transition-opacity hover:opacity-90"
@@ -647,13 +603,10 @@ export function CombatAnalyticsPanel({
 
       {/* 4. 6-Tier Resistance Sensitivity & Shred Value Matrix */}
       <section className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4">
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+        <div className="border-b border-[var(--border-subtle)] pb-2.5">
           <h2 className="text-sm font-bold text-[var(--ink)]">
-            六档抗性敏感度与减抗收益矩阵
+            抗性档位与减抗收益
           </h2>
-          <span className="text-[11px] text-[var(--ink-muted)]">
-            对比腐蚀 / 无视抗性收益
-          </span>
         </div>
 
         <div className="mt-2.5 overflow-x-auto">

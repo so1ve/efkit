@@ -323,15 +323,17 @@ export function SelectMenu<T extends string | number>({
   size = "sm",
   surface = "raised",
   highlighted = false,
+  align = "left",
   className = "",
   onChange,
 }: {
   value: T;
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; triggerLabel?: string }[];
   ariaLabel: string;
   size?: "sm" | "md";
   surface?: "raised" | "subtle";
   highlighted?: boolean;
+  align?: "left" | "right";
   className?: string;
   onChange: (next: T) => void;
 }) {
@@ -358,7 +360,9 @@ export function SelectMenu<T extends string | number>({
         onClick={() => setOpen((v) => !v)}
         className={`inline-flex h-full w-full items-center justify-between gap-1 rounded border px-2 text-xs font-semibold tabular-nums whitespace-nowrap text-[var(--ink)] transition-colors hover:border-[var(--border-strong)] ${bgCls}`}
       >
-        <span className="truncate">{current?.label ?? String(value)}</span>
+        <span className="truncate">
+          {current?.triggerLabel ?? current?.label ?? String(value)}
+        </span>
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
       </button>
 
@@ -366,7 +370,9 @@ export function SelectMenu<T extends string | number>({
         <div
           role="listbox"
           aria-label={ariaLabel}
-          className="absolute right-0 left-0 z-30 mt-1 max-h-56 min-w-[84px] overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-lg"
+          className={`absolute ${
+            align === "right" ? "right-0" : "left-0"
+          } z-30 mt-1 max-h-60 w-max min-w-full max-w-[min(360px,calc(100vw-2rem))] overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-lg`}
         >
           {options.map((opt) => {
             const active = opt.value === value;
@@ -386,7 +392,7 @@ export function SelectMenu<T extends string | number>({
                     : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
                 }`}
               >
-                <span>{opt.label}</span>
+                <span className="truncate">{opt.label}</span>
               </button>
             );
           })}

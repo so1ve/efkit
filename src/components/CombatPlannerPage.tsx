@@ -1,46 +1,76 @@
-import { useMemo, useState } from "react";
-import { Loader2, RefreshCw, RotateCcw, Sliders, Sparkles, Zap } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BarChart3,
+  ChevronDown,
+  ListOrdered,
+  Loader2,
+  RefreshCw,
+  Sliders,
+  Sparkles,
+  Table2,
+  Zap,
+} from "lucide-react";
 import {
   analyzeSquadSynergy,
+  auditRotation,
   COMBAT_CATALOG,
   COMBAT_SQUAD_PRESETS,
   createOperatorLoadout,
+  evaluateCombatSquad,
   isFixedUtilityOperator,
+  MICRO_TECH_ITEMS,
+  normalizeCustomTimelineMeta,
+  prepareWorkingSquadForTier,
   recommendGearForRole,
   recommendRoleForOperator,
   resolveMainControlOp,
+  resolvePrimaryCarryLoadout,
+  simulateMode,
   weaponRefineFromRanks,
   type CombatPlannerState,
   type CombatRole,
+  type FullCombatEvaluation,
   type OperatorCombatLoadout,
+  type RotationAuditReport,
+  type RotationStepSpec,
+  type SingleModeSimulationResult,
   type StartMode,
   type SynergySimulationSnapshot,
-} from "../lib/combat-data";
-import { evaluateCombatSquad } from "../lib/combat-simulator";
-import { prepareWorkingSquadForTier } from "../lib/combat-wasm-bridge";
-import { useCombatWorker } from "../lib/use-combat-worker";
+  type TimelineActionKind,
+} from "../lib/combat";
 import type { MutationMeta } from "../lib/history";
 import type { OperatorProfileEntry } from "../lib/profile";
+import { useCombatWorker } from "../lib/use-combat-worker";
+import type { CombatDragPayload } from "./combat-dnd";
 import { CombatAnalyticsPanel } from "./CombatAnalyticsPanel";
 import {
   CombatHorizontalTrack,
   type AxisFilter,
+  type InsertionCursor,
+  type TrackDropTarget,
 } from "./CombatHorizontalTrack";
 import {
-  CombatFineTuneDrawer,
-  CombatSquadCard,
-} from "./CombatSquadCard";
+  CombatImportModal,
+  CombatRotationAuditPanel,
+} from "./CombatRotationAuditPanel";
+import { CombatFineTuneDrawer, CombatSquadCard } from "./CombatSquadCard";
+import { CombatTheorycraftPanel } from "./CombatTheorycraftPanel";
 import { CombatTimelinePanel } from "./CombatTimelinePanel";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   formatWan,
   SegmentedControl,
+  SelectMenu,
   SlashDivider,
+  SwitchToggle,
+  usePopoverDismiss,
 } from "./OperatorControls";
 
+type ReferenceTab = "theorycraft" | "analytics" | "steps";
+
 const START_MODE_OPTIONS: readonly { value: StartMode; label: string }[] = [
-  { value: "cold", label: "冷启动 (多轮充能 → 爆发)" },
-  { value: "hot", label: "热启动 (满能直入爆发)" },
+  { value: "cold", label: "冷启动" },
+  { value: "hot", label: "热启动" },
 ];
 
 const CHARGE_ROUNDS_OPTIONS: readonly {
@@ -55,12 +85,39 @@ const CHARGE_ROUNDS_OPTIONS: readonly {
 
 const HORIZON_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 0, label: "单轮完整轴" },
-  { value: 24, label: "24s 固定窗" },
-  { value: 45, label: "45s 长线" },
+  { value: 24, label: "24s" },
+  { value: 45, label: "45s" },
 ];
 
-function stripInterpunct(s: string): string {
-  return s.replace(/\u00b7/g, " ");
+function renumberChargeRounds(steps: RotationStepSpec[]): RotationStepSpec[] {
+  const seenChargeKeys: string[] = [];
+  for (const st of steps) {
+    if (st.roundKey && st.roundKey.startsWith("charge-")) {
+      if (!seenChargeKeys.includes(st.roundKey)) {
+        seenChargeKeys.push(st.roundKey);
+      }
+    }
+  }
+  const remap = new Map<string, { key: string; label: string }>();
+  seenChargeKeys.forEach((oldKey, i) => {
+    remap.set(oldKey, {
+      key: `charge-${i + 1}`,
+      label: `充能第 ${i + 1} 轮`,
+    });
+  });
+
+  return steps.map((st) => {
+    if (st.roundKey && remap.has(st.roundKey)) {
+      const m = remap.get(st.roundKey)!;
+      return {
+        ...st,
+        roundKey: m.key,
+        roundLabel: m.label,
+        phase: st.phase === "ready" ? "ready" : "charge",
+      };
+    }
+    return st;
+  });
 }
 
 export function CombatPlannerPage({
@@ -79,62 +136,700 @@ export function CombatPlannerPage({
   const [selectedStepIndex, setSelectedStepIndex] = useState<number | null>(
     null
   );
+  const [insertCursor, setInsertCursor] = useState<InsertionCursor | null>(
+    null
+  );
+  const [showMicroPopover, setShowMicroPopover] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [referenceTab, setReferenceTab] = useState<ReferenceTab>("theorycraft");
+  const [theorycraftSlot, setTheorycraftSlot] = useState<number>(() => {
+    const carry = resolvePrimaryCarryLoadout(state.squad).operatorName;
+    const idx = state.squad.findIndex((s) => s.operatorName === carry);
+    return idx >= 0 ? idx : 0;
+  });
   const [fineTuneSlot, setFineTuneSlot] = useState<number | null>(null);
   const [pendingPresetId, setPendingPresetId] = useState<string | null>(null);
   const [pendingTier, setPendingTier] = useState<"0+1" | "5+6" | null>(null);
-  const { solvingMode, lastStats, workerError, dispatchCombatSolve } =
-    useCombatWorker();
+  const microWrapRef = useRef<HTMLDivElement>(null);
+  const referenceSectionRef = useRef<HTMLDivElement>(null);
 
-  const isBeamSearched = useMemo(
-    () =>
-      Boolean(
-        state.customTimeline &&
-          state.customTimeline.length > 0 &&
-          state.customTimeline.every((s) => s.id.startsWith("rust-"))
-      ),
-    [state.customTimeline]
-  );
+  usePopoverDismiss(showMicroPopover, () => setShowMicroPopover(false), [
+    microWrapRef,
+  ]);
 
-  const evaluation = useMemo(() => evaluateCombatSquad(state), [state]);
-  const { primary } = evaluation;
+  const { solvingMode, workerError, dispatchCombatSolve } = useCombatWorker();
+  const benchmarkWorker = useCombatWorker();
+
+  const baseEvaluation = useMemo(() => evaluateCombatSquad(state), [state]);
+
   const activeMainControlOp = useMemo(
     () => resolveMainControlOp(state.squad, state.mainControlOp),
     [state.squad, state.mainControlOp]
+  );
+
+  // Background solver runs Beam Search automatically and merges with Standard Planner into ONE single Recommended Axis
+  const benchmarkSignature = useMemo(
+    () =>
+      JSON.stringify({
+        squad: state.squad,
+        startMode: state.startMode,
+        chargeRounds: state.chargeRounds,
+        horizonSeconds: state.horizonSeconds,
+        mainControlOp: activeMainControlOp,
+        target: state.target,
+        microTechs: state.microTechs,
+      }),
+    [
+      state.squad,
+      state.startMode,
+      state.chargeRounds,
+      state.horizonSeconds,
+      activeMainControlOp,
+      state.target,
+      state.microTechs,
+    ]
+  );
+
+  const [beamCache, setBeamCache] = useState<{
+    sig: string;
+    timeline: RotationStepSpec[];
+  } | null>(null);
+
+  const runBackgroundBeamSolve = useCallback(() => {
+    const cleanState: CombatPlannerState = {
+      ...state,
+      customTimeline: null,
+    };
+    benchmarkWorker.dispatchCombatSolve(
+      cleanState,
+      { mode: "beam_search_rotation", beamWidth: 64 },
+      ({ timeline }) => {
+        if (timeline && timeline.length > 0) {
+          setBeamCache({
+            sig: benchmarkSignature,
+            timeline,
+          });
+        }
+      }
+    );
+  }, [state, benchmarkSignature, benchmarkWorker]);
+
+  useEffect(() => {
+    if (
+      beamCache?.sig !== benchmarkSignature &&
+      benchmarkWorker.solvingMode === null
+    ) {
+      runBackgroundBeamSolve();
+    }
+  }, [
+    beamCache?.sig,
+    benchmarkSignature,
+    benchmarkWorker.solvingMode,
+    runBackgroundBeamSolve,
+  ]);
+
+  // Pick the single best legal solver rotation (argmax of Standard Planner vs Beam Search)
+  const recommended = useMemo<{
+    timeline: RotationStepSpec[];
+    result: SingleModeSimulationResult;
+    audit: RotationAuditReport;
+  }>(() => {
+    const stdResult = baseEvaluation.standardResult;
+    const stdAudit = auditRotation(
+      stdResult,
+      state.squad,
+      baseEvaluation.panelByOp,
+      state.startMode
+    );
+
+    if (beamCache && beamCache.sig === benchmarkSignature) {
+      const meta = normalizeCustomTimelineMeta(
+        beamCache.timeline,
+        state.startMode
+      );
+      const beamResult = simulateMode(
+        state,
+        baseEvaluation.panelByOp,
+        meta,
+        state.startMode
+      );
+      const beamAudit = auditRotation(
+        beamResult,
+        state.squad,
+        baseEvaluation.panelByOp,
+        state.startMode
+      );
+      const beamIssues = beamAudit.errorCount + beamAudit.warnCount;
+      const stdIssues = stdAudit.errorCount + stdAudit.warnCount;
+
+      if (
+        beamAudit.errorCount === 0 &&
+        beamIssues <= stdIssues &&
+        beamResult.dps > stdResult.dps + 50
+      ) {
+        return {
+          timeline: meta.map((m) => m.spec),
+          result: beamResult,
+          audit: beamAudit,
+        };
+      }
+    }
+
+    return {
+      timeline: baseEvaluation.autoTimeline,
+      result: stdResult,
+      audit: stdAudit,
+    };
+  }, [
+    baseEvaluation,
+    beamCache,
+    benchmarkSignature,
+    state,
+  ]);
+
+  const isCustom = state.customTimeline !== null;
+
+  const activeSimResult = isCustom ? baseEvaluation.primary : recommended.result;
+  const activeAudit = useMemo(
+    () =>
+      isCustom
+        ? auditRotation(
+            baseEvaluation.primary,
+            state.squad,
+            baseEvaluation.panelByOp,
+            state.startMode
+          )
+        : recommended.audit,
+    [isCustom, baseEvaluation, state.squad, state.startMode, recommended.audit]
+  );
+
+  const evaluationForAnalytics = useMemo<FullCombatEvaluation>(() => {
+    if (isCustom || activeSimResult === baseEvaluation.primary) {
+      return baseEvaluation;
+    }
+    return {
+      ...baseEvaluation,
+      primary: activeSimResult,
+      ...(state.startMode === "hot"
+        ? { hotResult: activeSimResult }
+        : { coldResult: activeSimResult }),
+    };
+  }, [isCustom, activeSimResult, baseEvaluation, state.startMode]);
+
+  const editableTimeline = useMemo(
+    () =>
+      state.customTimeline !== null
+        ? normalizeCustomTimelineMeta(
+            state.customTimeline,
+            state.startMode
+          ).map((x) => x.spec)
+        : recommended.timeline.map((x) => ({ ...x })),
+    [state.customTimeline, state.startMode, recommended.timeline]
   );
 
   const synergy = useMemo(() => {
     const comboCastsByOp: Record<string, number> = {};
     let attackCastsTotal = 0;
     let skillCastsTotal = 0;
-    for (const c of primary.byOperator) {
+    for (const c of activeSimResult.byOperator) {
       comboCastsByOp[c.operatorName] = c.casts.combo;
       attackCastsTotal += c.casts.attack;
       skillCastsTotal += c.casts.battle + c.casts.combo + c.casts.ult;
     }
     const snap: SynergySimulationSnapshot = {
-      durationSeconds: primary.durationSeconds,
-      spConsumedTotal: primary.spConsumedTotal,
-      spRecoveredTotal: primary.spRecoveredTotal,
+      durationSeconds: activeSimResult.durationSeconds,
+      spConsumedTotal: activeSimResult.spConsumedTotal,
+      spRecoveredTotal: activeSimResult.spRecoveredTotal,
       attackCastsTotal,
       skillCastsTotal,
       comboCastsByOp,
-      ultReadyTimeByOp: primary.ultReadyTimeByOp,
+      ultReadyTimeByOp: activeSimResult.ultReadyTimeByOp,
     };
     return analyzeSquadSynergy(state.squad, activeMainControlOp, snap);
-  }, [state.squad, activeMainControlOp, primary]);
+  }, [state.squad, activeMainControlOp, activeSimResult]);
+
   const squadNames = useMemo(
     () => state.squad.map((s) => s.operatorName),
     [state.squad]
   );
-  const burstHpCutPct =
-    primary.enemyMaxHp > 0
-      ? (primary.burstAxis.totalDamage / primary.enemyMaxHp) * 100
-      : 0;
 
+  const commitTimeline = (
+    nextList: RotationStepSpec[] | null,
+    label: string,
+    undoNotice?: string
+  ) => {
+    onChangeState(
+      (prev) => ({
+        ...prev,
+        customTimeline: nextList,
+      }),
+      {
+        label,
+        ...(undoNotice ? { undoNotice } : {}),
+      }
+    );
+  };
+
+  // --- Timeline Editing Handlers ---
+  const handleQuickInsertSkill = (
+    operatorName: string,
+    kind: TimelineActionKind,
+    waitSeconds?: number
+  ) => {
+    const list = editableTimeline.map((x) => ({ ...x }));
+    const id = `edit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    if (selectedStepIndex != null && list[selectedStepIndex]) {
+      const anchor = list[selectedStepIndex];
+      const isBurst =
+        anchor.roundKey === "burst" ||
+        anchor.phase === "burst" ||
+        anchor.phase === "setup";
+      const nextStep: RotationStepSpec = {
+        id,
+        operatorName,
+        kind,
+        roundKey: anchor.roundKey ?? (isBurst ? "burst" : "charge-1"),
+        roundLabel: anchor.roundLabel ?? (isBurst ? "爆发轴" : "充能第 1 轮"),
+        phase: isBurst ? "burst" : "charge",
+        ...(kind === "wait_sp" ? { waitSeconds: waitSeconds ?? 1.5 } : {}),
+      };
+      const insertAt = selectedStepIndex + 1;
+      list.splice(insertAt, 0, nextStep);
+      commitTimeline(list, `插入「${operatorName}」动作`);
+      setSelectedStepIndex(insertAt);
+      return;
+    }
+
+    if (insertCursor) {
+      const isBurst = insertCursor.axis === "burst";
+      const nextStep: RotationStepSpec = {
+        id,
+        operatorName,
+        kind,
+        roundKey: insertCursor.roundKey,
+        roundLabel: insertCursor.roundLabel,
+        phase: isBurst ? "burst" : "charge",
+        ...(kind === "wait_sp" ? { waitSeconds: waitSeconds ?? 1.5 } : {}),
+      };
+      let insertAt = list.length;
+      if (
+        insertCursor.beforeIndex != null &&
+        insertCursor.beforeIndex >= 0 &&
+        insertCursor.beforeIndex <= list.length
+      ) {
+        insertAt = insertCursor.beforeIndex;
+      } else if (
+        insertCursor.afterIndex >= 0 &&
+        insertCursor.afterIndex < list.length
+      ) {
+        insertAt = insertCursor.afterIndex + 1;
+      } else if (!isBurst) {
+        const firstBurstIdx = list.findIndex((s) => s.roundKey === "burst");
+        insertAt = firstBurstIdx >= 0 ? firstBurstIdx : list.length;
+      }
+      list.splice(insertAt, 0, nextStep);
+      commitTimeline(list, `插入「${operatorName}」动作`);
+      setInsertCursor({
+        roundKey: insertCursor.roundKey,
+        roundLabel: insertCursor.roundLabel,
+        axis: insertCursor.axis,
+        afterIndex: insertAt,
+      });
+      return;
+    }
+
+    const defaultBurst =
+      state.startMode === "hot" ||
+      kind === "ultimate_skill" ||
+      kind === "ultimate_p2";
+    const lastStep = list[list.length - 1];
+    const roundKey =
+      lastStep?.roundKey ?? (defaultBurst ? "burst" : "charge-1");
+    const roundLabel =
+      lastStep?.roundLabel ?? (roundKey === "burst" ? "爆发轴" : "充能第 1 轮");
+    const nextStep: RotationStepSpec = {
+      id,
+      operatorName,
+      kind,
+      roundKey,
+      roundLabel,
+      phase: roundKey === "burst" ? "burst" : "charge",
+      ...(kind === "wait_sp" ? { waitSeconds: waitSeconds ?? 1.5 } : {}),
+    };
+    list.push(nextStep);
+    commitTimeline(list, `追加「${operatorName}」动作`);
+    setSelectedStepIndex(list.length - 1);
+  };
+
+  const handleQuickInsertInkWait = () => {
+    let anchorSim =
+      selectedStepIndex != null
+        ? activeSimResult.steps[selectedStepIndex]
+        : insertCursor?.beforeIndex != null
+          ? insertCursor.beforeIndex > 0
+            ? activeSimResult.steps[insertCursor.beforeIndex - 1]
+            : undefined
+          : insertCursor && insertCursor.afterIndex >= 0
+            ? activeSimResult.steps[insertCursor.afterIndex]
+            : undefined;
+    if (!anchorSim && insertCursor && insertCursor.beforeIndex == null) {
+      const roundSteps = activeSimResult.steps.filter(
+        (s) => s.roundKey === insertCursor.roundKey
+      );
+      anchorSim = roundSteps[roundSteps.length - 1];
+    }
+    if (!anchorSim && activeSimResult.steps.length > 0) {
+      anchorSim = activeSimResult.steps[activeSimResult.steps.length - 1];
+    }
+    const autoSec = anchorSim?.inkRemainingSec ?? 3.6;
+    handleQuickInsertSkill(activeMainControlOp, "wait_sp", autoSec);
+  };
+
+  const handleDropOnTrack = (
+    payload: CombatDragPayload,
+    target: TrackDropTarget
+  ) => {
+    const list = editableTimeline.map((x) => ({ ...x }));
+    const destPhase = target.axis === "burst" ? "burst" : "charge";
+
+    if (payload.type === "new") {
+      let insertAt = list.length;
+      if (target.anchorIndex >= 0 && target.anchorIndex < list.length) {
+        insertAt =
+          target.position === "before"
+            ? target.anchorIndex
+            : target.anchorIndex + 1;
+      } else if (target.axis === "charge") {
+        const firstBurstIdx = list.findIndex((s) => s.roundKey === "burst");
+        insertAt = firstBurstIdx >= 0 ? firstBurstIdx : list.length;
+      }
+      const prevSim =
+        insertAt > 0 ? activeSimResult.steps[insertAt - 1] : undefined;
+      const resolvedWaitSec =
+        payload.waitSeconds === 0
+          ? (prevSim?.inkRemainingSec ?? 3.6)
+          : (payload.waitSeconds ?? 1.5);
+      const nextStep: RotationStepSpec = {
+        id: `dnd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        operatorName:
+          payload.kind === "wait_sp"
+            ? activeMainControlOp
+            : payload.operatorName,
+        kind: payload.kind,
+        roundKey: target.roundKey,
+        roundLabel: target.roundLabel,
+        phase: destPhase,
+        ...(payload.kind === "wait_sp" ? { waitSeconds: resolvedWaitSec } : {}),
+      };
+      list.splice(insertAt, 0, nextStep);
+      commitTimeline(
+        renumberChargeRounds(list),
+        `拖入「${payload.operatorName}」动作`
+      );
+      setSelectedStepIndex(insertAt);
+      return;
+    }
+
+    const fromIdx = payload.fromIndex;
+    if (fromIdx < 0 || fromIdx >= list.length) return;
+    if (
+      fromIdx === target.anchorIndex &&
+      list[fromIdx].roundKey === target.roundKey
+    ) {
+      return;
+    }
+
+    const [moved] = list.splice(fromIdx, 1);
+    const updatedMoved: RotationStepSpec = {
+      ...moved,
+      roundKey: target.roundKey,
+      roundLabel: target.roundLabel,
+      phase: destPhase,
+    };
+
+    let insertAt = list.length;
+    if (target.anchorIndex >= 0) {
+      let adjAnchor = target.anchorIndex;
+      if (fromIdx < target.anchorIndex) {
+        adjAnchor -= 1;
+      }
+      insertAt =
+        target.position === "before"
+          ? Math.max(0, adjAnchor)
+          : Math.min(list.length, adjAnchor + 1);
+    } else if (target.axis === "charge") {
+      const firstBurstIdx = list.findIndex((s) => s.roundKey === "burst");
+      insertAt = firstBurstIdx >= 0 ? firstBurstIdx : list.length;
+    }
+
+    list.splice(insertAt, 0, updatedMoved);
+    commitTimeline(
+      renumberChargeRounds(list),
+      `调整「${moved.operatorName}」排轴顺序`
+    );
+    setSelectedStepIndex(insertAt);
+  };
+
+  const handleMutateStep = (
+    stepIndex: number,
+    patch: Partial<
+      Pick<
+        RotationStepSpec,
+        | "operatorName"
+        | "kind"
+        | "waitSeconds"
+        | "roundKey"
+        | "roundLabel"
+        | "phase"
+      >
+    >
+  ) => {
+    const list = editableTimeline.map((x) => ({ ...x }));
+    if (!list[stepIndex]) return;
+    list[stepIndex] = { ...list[stepIndex], ...patch };
+    commitTimeline(renumberChargeRounds(list), `修改第 #${stepIndex + 1} 步`);
+  };
+
+  const handleMoveStep = (stepIndex: number, delta: -1 | 1) => {
+    const list = editableTimeline.map((x) => ({ ...x }));
+    const targetIdx = stepIndex + delta;
+    if (targetIdx < 0 || targetIdx >= list.length) return;
+    const neighborRound = list[targetIdx];
+    const moved: RotationStepSpec = {
+      ...list[stepIndex],
+      roundKey: neighborRound.roundKey,
+      roundLabel: neighborRound.roundLabel,
+      phase: neighborRound.phase,
+    };
+    list.splice(stepIndex, 1);
+    list.splice(targetIdx, 0, moved);
+    commitTimeline(renumberChargeRounds(list), `移动第 #${stepIndex + 1} 步`);
+    setSelectedStepIndex(targetIdx);
+  };
+
+  const handleDuplicateStep = (stepIndex: number) => {
+    const list = editableTimeline.map((x) => ({ ...x }));
+    const src = list[stepIndex];
+    if (!src) return;
+    const copy: RotationStepSpec = {
+      ...src,
+      id: `dup-${Date.now()}-${stepIndex}`,
+    };
+    list.splice(stepIndex + 1, 0, copy);
+    commitTimeline(list, `复制第 #${stepIndex + 1} 步`);
+    setSelectedStepIndex(stepIndex + 1);
+  };
+
+  const handleDeleteStep = (stepIndex: number) => {
+    const list = editableTimeline.map((x) => ({ ...x }));
+    if (!list[stepIndex]) return;
+    list.splice(stepIndex, 1);
+    commitTimeline(renumberChargeRounds(list), `删除第 #${stepIndex + 1} 步`);
+    setSelectedStepIndex((prev) => {
+      if (prev == null) return null;
+      if (list.length === 0) return null;
+      if (prev === stepIndex) return Math.min(stepIndex, list.length - 1);
+      if (prev > stepIndex) return prev - 1;
+      return prev;
+    });
+  };
+
+  const handleSplitNewRoundFromStep = (stepIndex: number, toBurst: boolean) => {
+    const list = editableTimeline.map((x) => ({ ...x }));
+    const cur = list[stepIndex];
+    if (!cur) return;
+
+    if (toBurst) {
+      for (let i = stepIndex; i < list.length; i++) {
+        list[i] = {
+          ...list[i],
+          roundKey: "burst",
+          roundLabel: "爆发轴",
+          phase: "burst",
+        };
+      }
+      commitTimeline(
+        renumberChargeRounds(list),
+        `从第 #${stepIndex + 1} 步划入爆发轴`
+      );
+      return;
+    }
+
+    const curMatch = /^charge-(\d+)$/.exec(cur.roundKey ?? "charge-1");
+    const curNum = curMatch ? Number(curMatch[1]) : 1;
+    for (let i = stepIndex; i < list.length; i++) {
+      const rk = list[i].roundKey ?? "charge-1";
+      const m = /^charge-(\d+)$/.exec(rk);
+      if (m) {
+        const nextNum = Number(m[1]) >= curNum ? Number(m[1]) + 1 : Number(m[1]);
+        list[i] = {
+          ...list[i],
+          roundKey: `charge-${nextNum}`,
+          roundLabel: `充能第 ${nextNum} 轮`,
+          phase: "charge",
+        };
+      }
+    }
+    commitTimeline(
+      renumberChargeRounds(list),
+      `从第 #${stepIndex + 1} 步拆出新充能轮`
+    );
+  };
+
+  const handleAddChargeRound = () => {
+    const list = editableTimeline.map((x) => ({ ...x }));
+    const maxNum = list.reduce((acc, st) => {
+      const m = /^charge-(\d+)$/.exec(st.roundKey ?? "");
+      return m ? Math.max(acc, Number(m[1])) : acc;
+    }, 0);
+    const nextNum = maxNum + 1;
+    const newRoundKey = `charge-${nextNum}`;
+    const newRoundLabel = `充能第 ${nextNum} 轮`;
+    const starter: RotationStepSpec = {
+      id: `round-${Date.now()}-${nextNum}`,
+      operatorName: activeMainControlOp,
+      kind: "attack_chain",
+      roundKey: newRoundKey,
+      roundLabel: newRoundLabel,
+      phase: "charge",
+    };
+    const firstBurstIdx = list.findIndex((s) => s.roundKey === "burst");
+    const insertAt = firstBurstIdx >= 0 ? firstBurstIdx : list.length;
+    list.splice(insertAt, 0, starter);
+    commitTimeline(list, `新增${newRoundLabel}`);
+    setSelectedStepIndex(insertAt);
+  };
+
+  const handleDuplicateRound = (roundKey: string) => {
+    const list = editableTimeline.map((x) => ({ ...x }));
+    const m = /^charge-(\d+)$/.exec(roundKey);
+    if (!m) return;
+    const srcNum = Number(m[1]);
+    const srcSteps = list.filter((s) => s.roundKey === roundKey);
+    if (srcSteps.length === 0) return;
+
+    let lastIdxOfSrc = -1;
+    list.forEach((s, i) => {
+      if (s.roundKey === roundKey) lastIdxOfSrc = i;
+    });
+
+    const shifted = list.map((s) => {
+      const sm = /^charge-(\d+)$/.exec(s.roundKey ?? "");
+      if (sm && Number(sm[1]) > srcNum) {
+        const n = Number(sm[1]) + 1;
+        return {
+          ...s,
+          roundKey: `charge-${n}`,
+          roundLabel: `充能第 ${n} 轮`,
+        };
+      }
+      return s;
+    });
+
+    const cloned = srcSteps.map((s, idx) => ({
+      ...s,
+      id: `rdup-${Date.now()}-${idx}`,
+      roundKey: `charge-${srcNum + 1}`,
+      roundLabel: `充能第 ${srcNum + 1} 轮`,
+      phase: "charge" as const,
+    }));
+
+    shifted.splice(lastIdxOfSrc + 1, 0, ...cloned);
+    commitTimeline(
+      renumberChargeRounds(shifted),
+      `复制充能第 ${srcNum} 轮`
+    );
+  };
+
+  const handleDeleteRound = (roundKey: string) => {
+    const list = editableTimeline.filter((s) => s.roundKey !== roundKey);
+    setSelectedStepIndex(null);
+    commitTimeline(
+      list.length > 0 ? renumberChargeRounds(list) : [],
+      `删除轮次`
+    );
+  };
+
+  const handleClearScratch = () => {
+    setSelectedStepIndex(null);
+    setInsertCursor({
+      roundKey: state.startMode === "hot" ? "burst" : "charge-1",
+      roundLabel: state.startMode === "hot" ? "爆发轴" : "充能第 1 轮",
+      axis: state.startMode === "hot" ? "burst" : "charge",
+      afterIndex: -1,
+    });
+    commitTimeline([], "清空排轴");
+  };
+
+  const handleImportExternalRotation = (opts: {
+    steps: RotationStepSpec[];
+    syncSquadOperators: boolean;
+    mentionedOperators: string[];
+    detectedMainControl?: string;
+    detectedStartMode?: StartMode;
+  }) => {
+    setSelectedStepIndex(null);
+    setInsertCursor(null);
+    setAxisFilter("all");
+
+    onChangeState(
+      (prev) => {
+        let nextSquad = [...prev.squad] as CombatPlannerState["squad"];
+        if (opts.syncSquadOperators && opts.mentionedOperators.length > 0) {
+          const kept = prev.squad.filter((s) =>
+            opts.mentionedOperators.includes(s.operatorName)
+          );
+          const added = opts.mentionedOperators
+            .filter((nm) => !kept.some((k) => k.operatorName === nm))
+            .map((nm, idx) => {
+              let role = recommendRoleForOperator(nm);
+              if (nm === "诀" && idx === 0 && kept.length === 0) {
+                role = "main_dps";
+              }
+              return createOperatorLoadout(nm, roster[nm], role);
+            });
+          const fillers = prev.squad.filter(
+            (s) =>
+              !kept.some((k) => k.operatorName === s.operatorName) &&
+              !added.some((a) => a.operatorName === s.operatorName)
+          );
+          nextSquad = [...kept, ...added, ...fillers].slice(
+            0,
+            4
+          ) as CombatPlannerState["squad"];
+        }
+
+        const nextStartMode = opts.detectedStartMode ?? prev.startMode;
+        const normalizedSteps = normalizeCustomTimelineMeta(
+          opts.steps,
+          nextStartMode
+        ).map((m) => m.spec);
+
+        return {
+          ...prev,
+          presetId: opts.syncSquadOperators ? "custom" : prev.presetId,
+          startMode: nextStartMode,
+          mainControlOp: resolveMainControlOp(
+            nextSquad,
+            opts.detectedMainControl ?? prev.mainControlOp
+          ),
+          squad: nextSquad,
+          customTimeline: normalizedSteps,
+        };
+      },
+      {
+        label: `导入排轴（${opts.steps.length} 步）`,
+      }
+    );
+  };
+
+  // --- Squad & Gear Handlers ---
   const handleSelectPreset = (presetId: string) => {
     const preset = COMBAT_SQUAD_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
     setSelectedStepIndex(null);
+    setInsertCursor(null);
     setAxisFilter("all");
     setPendingPresetId(preset.id);
     setPendingTier(null);
@@ -162,6 +857,11 @@ export function CombatPlannerPage({
       preset.buildSquad(roster),
       tier
     );
+    const carryName = resolvePrimaryCarryLoadout(initialSquad).operatorName;
+    const carryIdx = initialSquad.findIndex(
+      (s) => s.operatorName === carryName
+    );
+    if (carryIdx >= 0) setTheorycraftSlot(carryIdx);
     const draft: CombatPlannerState = {
       ...state,
       presetId: preset.id,
@@ -170,7 +870,6 @@ export function CombatPlannerPage({
       customTimeline: null,
     };
 
-    // Single atomic commit when Worker finishes (~15ms) so KPI numbers & gear cards never flash an intermediate un-tuned frame
     dispatchCombatSolve(
       draft,
       { mode: "optimize_gear", presetTier: tier },
@@ -185,15 +884,14 @@ export function CombatPlannerPage({
             customTimeline: null,
           }),
           {
-            label: `切换配队预设「${preset.name}」`,
-            undoNotice: `已加载预设配队「${preset.name}」并按充能阈值调配最大输出装备`,
+            label: `切换预设「${preset.name}」`,
           }
         );
       },
       () => {
         setPendingPresetId(null);
         onChangeState(() => draft, {
-          label: `切换配队预设「${preset.name}」`,
+          label: `切换预设「${preset.name}」`,
         });
       }
     );
@@ -229,42 +927,43 @@ export function CombatPlannerPage({
         }) as CombatPlannerState["squad"],
       }),
       {
-        label: "从干员名册同步练度",
-        undoNotice: "已将编队干员的等级、技能与武器等级同步为干员名册当前状态",
+        label: "同步干员名册练度",
       }
     );
   };
 
   const activeTierTag = useMemo(() => {
     const all01 = state.squad.every(
-      (s) => (s.potential ?? 0) === 0 && weaponRefineFromRanks(s.weaponRanks) === 1
+      (s) =>
+        (s.potential ?? 0) === 0 && weaponRefineFromRanks(s.weaponRanks) === 1
     );
     if (all01) return "0+1";
     const all56 = state.squad.every(
-      (s) => (s.potential ?? 0) === 5 && weaponRefineFromRanks(s.weaponRanks) === 6
+      (s) =>
+        (s.potential ?? 0) === 5 && weaponRefineFromRanks(s.weaponRanks) === 6
     );
     if (all56) return "5+6";
     return "custom";
   }, [state.squad]);
 
-  const handleApplyTierAndOptimizeGear = (presetTier?: "0+1" | "5+6") => {
-    setSelectedStepIndex(null);
+  const handleApplyTierAndOptimizeGear = (
+    presetTier?: "0+1" | "5+6",
+    keepCustomTimeline = false
+  ) => {
+    if (!keepCustomTimeline) {
+      setSelectedStepIndex(null);
+      setInsertCursor(null);
+    }
     setPendingPresetId(null);
     setPendingTier(presetTier ?? null);
     const preparedSquad = prepareWorkingSquadForTier(state.squad, presetTier);
     const draft: CombatPlannerState = {
       ...state,
       squad: preparedSquad,
-      customTimeline: null,
+      customTimeline: keepCustomTimeline ? state.customTimeline : null,
     };
-    const label = presetTier
-      ? `切换为全队 ${presetTier} 并按充能阈值调配最大输出装`
-      : "按当前潜能卡充能阈值调配最大输出装";
-    const undoNotice = presetTier
-      ? `已将全队设为 ${presetTier}，并按 0.1% 充能阈值自动匹配最大输出装备`
-      : "已按各干员当前潜能与精炼阶数，自动匹配卡充能阈值最大输出装备";
+    const label = presetTier ? `应用 ${presetTier} 配装` : "自动调配装备";
 
-    // Single atomic commit when Worker finishes (~15ms) so KPI numbers never jump twice
     dispatchCombatSolve(
       draft,
       { mode: "optimize_gear", presetTier },
@@ -274,9 +973,9 @@ export function CombatPlannerPage({
           (prev) => ({
             ...prev,
             squad: tunedSquad,
-            customTimeline: null,
+            customTimeline: keepCustomTimeline ? prev.customTimeline : null,
           }),
-          { label, undoNotice }
+          { label }
         );
       },
       () => {
@@ -288,42 +987,17 @@ export function CombatPlannerPage({
     );
   };
 
-  const handleRunBeamSearchRotation = () => {
+  const handleResetRecommendedRotation = () => {
     setSelectedStepIndex(null);
-    dispatchCombatSolve(
-      state,
-      { mode: "beam_search_rotation", beamWidth: 64 },
-      ({ timeline, stats }) => {
-        if (!timeline || timeline.length === 0) return;
-        onChangeState(
-          (prev) => ({
-            ...prev,
-            customTimeline: timeline,
-          }),
-          {
-            label: "运行全局束搜索排轴优化",
-            undoNotice: `已完成全局束搜索排轴（探索 ${stats.nodesVisited} 节点 / 耗时 ${stats.wasmElapsedMs.toFixed(1)}ms）`,
-          }
-        );
-      }
-    );
+    setInsertCursor(null);
+    commitTimeline(null, "采用推荐轴");
   };
 
-  const handleResetStandardRotation = () => {
-    setSelectedStepIndex(null);
-    onChangeState(
-      (prev) => ({
-        ...prev,
-        customTimeline: null,
-      }),
-      {
-        label: "恢复标准循环排轴",
-        undoNotice: "已切回标准循环排轴",
-      }
-    );
-  };
-
-  const handleChangeSlot = (idx: number, nextSlot: OperatorCombatLoadout) => {
+  const handleChangeSlot = (
+    idx: number,
+    nextSlot: OperatorCombatLoadout,
+    customLabel?: string
+  ) => {
     onChangeState(
       (prev) => {
         const nextSquad = [...prev.squad] as CombatPlannerState["squad"];
@@ -331,14 +1005,15 @@ export function CombatPlannerPage({
         return { ...prev, presetId: "custom", squad: nextSquad };
       },
       {
-        label: `调整「${nextSlot.operatorName}」战斗配装`,
-        coalesceKey: `combat-slot-${idx}`,
+        label: customLabel ?? `调整「${nextSlot.operatorName}」配装`,
+        coalesceKey: customLabel ? undefined : `combat-slot-${idx}`,
       }
     );
   };
 
   const handleSelectOperatorInSlot = (idx: number, nextOpName: string) => {
     setSelectedStepIndex(null);
+    setInsertCursor(null);
     onChangeState(
       (prev) => {
         const prevOpName = prev.squad[idx]?.operatorName;
@@ -346,7 +1021,6 @@ export function CombatPlannerPage({
         const otherSlotsHaveMainDps = prev.squad.some(
           (s, i) => i !== idx && s.role === "main_dps"
         );
-        // 诀除了自己当主C的队伍（01号位且队内无其他核心主C），一律默认使用「阵诀 意」辅助；其他辅助放入01号位也保留其原生辅助定位!
         let nextRole: CombatRole = recommendRoleForOperator(nextOpName);
         if (nextOpName === "诀" && idx === 0 && !otherSlotsHaveMainDps) {
           nextRole = "main_dps";
@@ -371,7 +1045,7 @@ export function CombatPlannerPage({
         };
       },
       {
-        label: `将 0${idx + 1} 号位切换为「${nextOpName}」`,
+        label: `0${idx + 1} 号位切换为「${nextOpName}」`,
       }
     );
   };
@@ -382,11 +1056,9 @@ export function CombatPlannerPage({
       (prev) => ({
         ...prev,
         mainControlOp: operatorName,
-        customTimeline: null,
       }),
       {
-        label: `将实战主控切换为「${operatorName}」`,
-        undoNotice: `已将实战主控设为「${operatorName}」（编队 01 号位保持不变）`,
+        label: `主控切换为「${operatorName}」`,
       }
     );
   };
@@ -408,11 +1080,10 @@ export function CombatPlannerPage({
           ...prev,
           presetId: "custom",
           squad: nextSquad,
-          customTimeline: null,
         };
       },
       {
-        label: `调整「${state.squad[idx]?.operatorName}」编队站位至 0${targetIdx + 1} 号位`,
+        label: `调整「${state.squad[idx]?.operatorName}」站位`,
       }
     );
   };
@@ -422,12 +1093,48 @@ export function CombatPlannerPage({
   const displayedTierTag =
     solvingMode !== null && pendingTier ? pendingTier : activeTierTag;
 
+  const quickEnemyOptions = useMemo(
+    () =>
+      COMBAT_CATALOG.enemies.map((e) => ({
+        value: e.id,
+        label: `${
+          e.tier === "boss"
+            ? "[首领] "
+            : e.tier === "dummy"
+              ? "[木桩] "
+              : "[精英] "
+        }${e.name}`,
+        triggerLabel: e.name,
+      })),
+    []
+  );
+
+  const handleQuickSelectEnemy = (enemyId: string) => {
+    const found =
+      COMBAT_CATALOG.enemies.find((e) => e.id === enemyId) ??
+      COMBAT_CATALOG.enemies[0];
+    onChangeState(
+      (prev) => ({
+        ...prev,
+        target: {
+          ...prev.target,
+          enemyId: found.id,
+          def: found.def,
+          res: { ...found.res },
+        },
+      }),
+      {
+        label: `切换靶场「${found.name}」`,
+      }
+    );
+  };
+
   return (
-    <div className="space-y-4">
-      {/* Top Preset & Simulation Condition Toolbar */}
+    <div className="space-y-3">
+      {/* Zone 1: Squad Presets, Gear Solver & Combat Conditions */}
       <section
         data-tour="combat-presets"
-        className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3 sm:p-3.5"
+        className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -438,9 +1145,9 @@ export function CombatPlannerPage({
                 <button
                   key={preset.id}
                   type="button"
-                  title={stripInterpunct(preset.description)}
+                  title={preset.description}
                   onClick={() => handleSelectPreset(preset.id)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-xs transition-colors ${
+                  className={`inline-flex h-7 items-center gap-1.5 rounded border px-2 text-xs transition-colors ${
                     active
                       ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
                       : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
@@ -465,28 +1172,18 @@ export function CombatPlannerPage({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={handleSyncFromRoster}
-              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-            >
-              <RefreshCw className="h-3 w-3" />
-              <span>同步名册</span>
-            </button>
-            <button
-              type="button"
               onClick={() => handleApplyTierAndOptimizeGear("0+1")}
-              title="设为全员 0潜 + 专武精1 (9/9/4)，并按 0.1% 充能阈值自动调配最大输出装备"
               className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs transition-colors ${
                 displayedTierTag === "0+1"
                   ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
                   : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
               }`}
             >
-              <span>0+1 最优配装</span>
+              <span>0+1 满练</span>
             </button>
             <button
               type="button"
               onClick={() => handleApplyTierAndOptimizeGear("5+6")}
-              title="设为全员 5潜 + 专武满精6 (9/9/9)，并按 0.1% 充能阈值自动调配最大输出装备"
               className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs transition-colors ${
                 displayedTierTag === "5+6"
                   ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
@@ -494,55 +1191,36 @@ export function CombatPlannerPage({
               }`}
             >
               <Sparkles className="h-3 w-3 text-[var(--accent)]" />
-              <span>5+6 最优配装</span>
+              <span>5+6 满配</span>
             </button>
             <button
               type="button"
-              onClick={() => handleApplyTierAndOptimizeGear(undefined)}
+              onClick={handleSyncFromRoster}
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>同步名册</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleApplyTierAndOptimizeGear(undefined, isCustom)
+              }
               disabled={solvingMode !== null}
-              title="保留卡片上自定义输入的潜能与武器精炼，按 0.1% 充能阈值重新调配最大输出装备"
-              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-60"
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-60"
             >
               {solvingMode === "optimize_gear" ? (
                 <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
               ) : (
                 <Sliders className="h-3 w-3" />
               )}
-              <span>卡阈值配装</span>
+              <span>自动配装</span>
             </button>
-            <button
-              type="button"
-              onClick={handleRunBeamSearchRotation}
-              disabled={solvingMode !== null}
-              title="使用 Rust WASM 全局束搜索探索多分支技能与终结技释放时序，搜索更高秒伤的合法排轴"
-              className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs transition-colors disabled:opacity-60 ${
-                isBeamSearched
-                  ? "border-[var(--ok)] bg-[var(--ok-bg)] font-bold text-[var(--ok)]"
-                  : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-              }`}
-            >
-              {solvingMode === "beam_search_rotation" ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Zap className="h-3 w-3" />
-              )}
-              <span>全局搜轴</span>
-            </button>
-            {state.customTimeline !== null && (
-              <button
-                type="button"
-                onClick={handleResetStandardRotation}
-                title="切回好记易复现的标准分轮循环轴"
-                className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>标准轴</span>
-              </button>
-            )}
           </div>
         </div>
 
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
+        {/* Row 2: Labeled Combat Conditions + Target Boss + Pure KPI Numbers */}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2">
           <div className="flex flex-wrap items-center gap-2">
             <SegmentedControl
               value={state.startMode}
@@ -555,22 +1233,20 @@ export function CombatPlannerPage({
                 }
                 onChangeState((prev) => ({ ...prev, startMode }), {
                   label:
-                    startMode === "hot"
-                      ? "切换为热启动模式"
-                      : "切换为冷启动模式",
+                    startMode === "hot" ? "切换热启动" : "切换冷启动",
                 });
               }}
             />
 
             {state.startMode === "cold" && state.horizonSeconds === 0 && (
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs text-[var(--ink-muted)]">
-                  充能轮数
+              <div className="inline-flex items-center gap-1">
+                <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+                  充能
                 </span>
                 <SegmentedControl
                   value={state.chargeRounds ?? 0}
                   options={CHARGE_ROUNDS_OPTIONS}
-                  ariaLabel="指定充能小循环轮数"
+                  ariaLabel="充能轮数"
                   onChange={(chargeRounds) => {
                     setSelectedStepIndex(null);
                     onChangeState(
@@ -582,43 +1258,23 @@ export function CombatPlannerPage({
                       {
                         label:
                           chargeRounds === 0
-                            ? "切换为自动最优充能轮数"
-                            : `指定 ${chargeRounds} 轮充能循环`,
+                            ? "自动充能轮数"
+                            : `${chargeRounds} 轮充能`,
                       }
                     );
                   }}
                 />
               </div>
             )}
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              aria-live="polite"
-              className="inline-flex h-6 min-w-[7.5rem] items-center justify-end gap-1 rounded bg-[var(--surface-subtle)] px-2 text-[11px] tabular-nums text-[var(--ink-muted)]"
-            >
-              {workerError ? (
-                <span className="text-[var(--danger)]">{workerError}</span>
-              ) : solvingMode !== null ? (
-                <>
-                  <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
-                  <span>WASM 求解中</span>
-                </>
-              ) : lastStats ? (
-                <span>
-                  {lastStats.backend === "rust-wasm" ? "WASM" : "Worker"}{" "}
-                  {lastStats.wasmElapsedMs.toFixed(1)}ms
-                </span>
-              ) : (
-                <span>WASM 已就绪</span>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs text-[var(--ink-muted)]">排轴范围</span>
+            <div className="inline-flex items-center gap-1">
+              <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+                窗口
+              </span>
               <SegmentedControl
                 value={state.horizonSeconds}
                 options={HORIZON_OPTIONS}
-                ariaLabel="排轴模拟时长"
+                ariaLabel="模拟时长"
                 onChange={(horizonSeconds) => {
                   setSelectedStepIndex(null);
                   onChangeState(
@@ -630,109 +1286,156 @@ export function CombatPlannerPage({
                     {
                       label:
                         horizonSeconds === 0
-                          ? "切换为单轮完整轴"
-                          : `切换排轴时长为 ${horizonSeconds} 秒`,
+                          ? "单轮完整轴"
+                          : `${horizonSeconds}s 窗口`,
                     }
                   );
                 }}
               />
             </div>
-          </div>
-        </div>
-      </section>
 
-      {/* 4-KPI Dual-Axis Summary Strip */}
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5">
-          <div className="text-xs font-medium text-[var(--ink-muted)]">
-            单轮循环总伤 ({primary.durationSeconds.toFixed(1)}s)
-          </div>
-          <div className="mt-1 font-display-num text-2xl font-bold text-[var(--ink)] sm:text-3xl">
-            {formatWan(primary.totalDamage)}
-          </div>
-          <div className="mt-1 text-[11px] tabular-nums text-[var(--ink-muted)]">
-            充能轴 {formatWan(primary.chargeAxis.totalDamage)}
-            <SlashDivider />
-            爆发轴 {formatWan(primary.burstAxis.totalDamage)}
-          </div>
-        </div>
+            <div className="inline-flex items-center gap-1">
+              <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+                靶场
+              </span>
+              <SelectMenu
+                value={state.target.enemyId}
+                options={quickEnemyOptions}
+                ariaLabel="切换靶场首领"
+                surface="subtle"
+                className="max-w-[168px]"
+                onChange={handleQuickSelectEnemy}
+              />
+            </div>
 
-        <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5">
-          <div className="text-xs font-medium text-[var(--ink-muted)]">
-            全程与爆发轴秒伤
+            <div ref={microWrapRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setShowMicroPopover((v) => !v)}
+                className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium transition-colors ${
+                  showMicroPopover
+                    ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
+                    : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <Zap className="h-3 w-3 text-[var(--accent)]" />
+                <span>手法开关</span>
+                <ChevronDown className="h-3 w-3 opacity-60" />
+              </button>
+
+              {showMicroPopover && (
+                <div
+                  data-tour="combat-microtech"
+                  className="absolute left-0 z-40 mt-1 w-80 max-w-[calc(100vw-2rem)] space-y-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2.5 shadow-xl sm:w-96"
+                >
+                  {MICRO_TECH_ITEMS.map((item) => {
+                    const checked = state.microTechs[item.key];
+                    const inSquad = item.operatorHint
+                      .split("/")
+                      .some((h) => squadNames.includes(h.trim()));
+                    return (
+                      <div
+                        key={item.key}
+                        className={`flex items-start justify-between gap-2 rounded border p-2 text-xs ${
+                          inSquad
+                            ? "border-[var(--border)] bg-[var(--surface-subtle)]/55"
+                            : "border-[var(--border-subtle)] opacity-70"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[var(--ink)]">
+                            {item.title}
+                          </div>
+                          <p className="mt-0.5 text-[11px] leading-snug text-[var(--ink-muted)]">
+                            {item.detail}
+                          </p>
+                        </div>
+                        <SwitchToggle
+                          checked={checked}
+                          ariaLabel={item.title}
+                          onChange={(next) =>
+                            onChangeState(
+                              (prev) => ({
+                                ...prev,
+                                microTechs: {
+                                  ...prev.microTechs,
+                                  [item.key]: next,
+                                },
+                              }),
+                              { label: `切换「${item.title}」` }
+                            )
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="font-display-num text-2xl font-bold text-[var(--ink)] sm:text-3xl">
-              {formatWan(primary.dps)}/秒
-            </span>
-            {evaluation.microTechGainPct > 0.2 && (
-              <span className="rounded bg-[var(--ok-bg)] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[var(--ok)]">
-                手法 +{evaluation.microTechGainPct.toFixed(1)}%
+
+          {/* Pure Numerical Telemetry Strip */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums">
+            {workerError && (
+              <span className="text-[11px] text-[var(--danger)]">
+                {workerError}
               </span>
             )}
-          </div>
-          <div className="mt-1 text-[11px] tabular-nums text-[var(--ink-muted)]">
-            充能期 {formatWan(primary.chargeAxis.dps)}/s
-            <SlashDivider />
-            <span className="font-semibold text-[var(--ok)]">
-              爆发期 {formatWan(primary.burstAxis.dps)}/s
-            </span>
-          </div>
-        </div>
+            <div className="inline-flex items-baseline gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1">
+              <span className="text-[11px] text-[var(--ink-muted)]">秒伤</span>
+              <span className="font-display-num text-sm font-bold text-[var(--ink)]">
+                {formatWan(activeSimResult.dps)}/s
+              </span>
+              <SlashDivider />
+              <span className="text-[11px] text-[var(--ink-secondary)]">
+                {formatWan(activeSimResult.totalDamage)} (
+                {activeSimResult.durationSeconds.toFixed(1)}s)
+              </span>
+            </div>
 
-        <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5">
-          <div className="text-xs font-medium text-[var(--ink-muted)]">
-            充能轴耗时与循环回转
-          </div>
-          <div className="mt-1 font-display-num text-2xl font-bold text-[var(--ink)] sm:text-3xl">
-            {state.startMode === "hot"
-              ? "0.0s 满能直发"
-              : primary.burstTransitionTime != null
-                ? `${primary.burstTransitionTime.toFixed(1)}s 进爆发`
-                : `${primary.chargeAxis.durationSeconds.toFixed(1)}s 蓄能`}
-          </div>
-          <div className="mt-1 text-[11px] tabular-nums text-[var(--ink-muted)]">
-            耗技力 {primary.spConsumedTotal}
-            <SlashDivider />
-            连携 {primary.comboTriggerCount} 次
-            <SlashDivider />
-            自洽度 {synergy.closedLoopScore}%
-          </div>
-        </div>
+            <div className="inline-flex items-baseline gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1">
+              <span className="text-[11px] text-[var(--ink-muted)]">爆发</span>
+              <span className="font-display-num text-sm font-bold text-[var(--ok)]">
+                {formatWan(activeSimResult.burstAxis.dps)}/s
+              </span>
+              {state.startMode === "cold" &&
+                activeSimResult.burstTransitionTime != null && (
+                  <>
+                    <SlashDivider />
+                    <span className="text-[11px] text-[var(--ink-secondary)]">
+                      {activeSimResult.burstTransitionTime.toFixed(1)}s进
+                    </span>
+                  </>
+                )}
+            </div>
 
-        <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5">
-          <div className="text-xs font-medium text-[var(--ink-muted)]">
-            Lv.{state.target.level} 首领削血与预计击杀
-          </div>
-          <div className="mt-1 font-display-num text-2xl font-bold text-[var(--ink)] sm:text-3xl">
-            {primary.hpCutPct.toFixed(1)}%
-          </div>
-          <div className="mt-1 text-[11px] tabular-nums text-[var(--ink-muted)]">
-            爆发轴削血 {burstHpCutPct.toFixed(1)}%
-            <SlashDivider />
-            预计 TTK{" "}
-            {Number.isFinite(primary.estimatedTtkSeconds)
-              ? `${primary.estimatedTtkSeconds.toFixed(1)}s`
-              : "—"}
+            <div className="inline-flex items-baseline gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-1">
+              <span className="text-[11px] text-[var(--ink-muted)]">
+                Lv.{state.target.level}削血
+              </span>
+              <span className="font-display-num text-sm font-bold text-[var(--ink)]">
+                {activeSimResult.hpCutPct.toFixed(1)}%
+              </span>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* 4-Operator Squad Loadout Cards */}
+      {/* Directly Interactive 4-Operator Loadout Cards */}
       <section
         data-tour="combat-squad"
-        className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4"
+        className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4"
       >
         {state.squad.map((slot, idx) => (
           <CombatSquadCard
             key={`slot-${idx}`}
             slotIndex={idx}
             loadout={slot}
-            panel={evaluation.panelByOp[slot.operatorName]}
+            panel={baseEvaluation.panelByOp[slot.operatorName]}
             startMode={state.startMode}
             requiredChargeEff={
               state.startMode === "cold"
-                ? primary.requiredChargeEffByOp[slot.operatorName]
+                ? activeSimResult.requiredChargeEffByOp[slot.operatorName]
                 : undefined
             }
             squadNames={squadNames}
@@ -745,6 +1448,14 @@ export function CombatPlannerPage({
             onToggleFineTune={() =>
               setFineTuneSlot((prev) => (prev === idx ? null : idx))
             }
+            onInspectTheorycraft={() => {
+              setTheorycraftSlot(idx);
+              setReferenceTab("theorycraft");
+              referenceSectionRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              });
+            }}
           />
         ))}
       </section>
@@ -753,6 +1464,11 @@ export function CombatPlannerPage({
         <CombatFineTuneDrawer
           squad={state.squad}
           activeSlotIndex={fineTuneSlot}
+          panel={
+            baseEvaluation.panelByOp[
+              state.squad[fineTuneSlot]?.operatorName ?? ""
+            ]
+          }
           roster={roster}
           onSelectSlot={setFineTuneSlot}
           onChangeSlot={handleChangeSlot}
@@ -760,68 +1476,152 @@ export function CombatPlannerPage({
         />
       )}
 
-      {/* Full-Width Horizontal 4-Operator Rotation Chart (`充能轴` -> `爆发轴`) */}
+      <CombatImportModal
+        open={showImportModal}
+        squad={state.squad}
+        mainControlOp={activeMainControlOp}
+        startMode={state.startMode}
+        currentTimeline={editableTimeline}
+        onClose={() => setShowImportModal(false)}
+        onImportRotation={handleImportExternalRotation}
+      />
+
+      {/* Zone 2: Self-Contained Timeline Editor */}
       <CombatHorizontalTrack
         squad={state.squad}
         mainControlOp={activeMainControlOp}
-        simResult={primary}
+        startMode={state.startMode}
+        simResult={activeSimResult}
+        audit={activeAudit}
+        editableTimeline={editableTimeline}
         axisFilter={axisFilter}
         selectedStepIndex={selectedStepIndex}
-        isCustom={state.customTimeline !== null}
-        isBeamSearched={isBeamSearched}
+        insertCursor={insertCursor}
+        isCustom={isCustom}
         onChangeAxisFilter={setAxisFilter}
-        onSelectStep={(idx) =>
-          setSelectedStepIndex((prev) => (prev === idx ? null : idx))
-        }
+        onSelectStep={setSelectedStepIndex}
+        onChangeInsertCursor={setInsertCursor}
+        onOpenImportModal={() => setShowImportModal(true)}
+        onResetRecommended={handleResetRecommendedRotation}
+        onClearScratch={handleClearScratch}
+        onDropOnTrack={handleDropOnTrack}
+        onQuickInsertSkill={handleQuickInsertSkill}
+        onQuickInsertInkWait={handleQuickInsertInkWait}
+        onMutateStep={handleMutateStep}
+        onMoveStep={handleMoveStep}
+        onDuplicateStep={handleDuplicateStep}
+        onDeleteStep={handleDeleteStep}
+        onSplitNewRoundFromStep={handleSplitNewRoundFromStep}
+        onAddChargeRound={handleAddChargeRound}
+        onDuplicateRound={handleDuplicateRound}
+        onDeleteRound={handleDeleteRound}
       />
 
-      {/* Detailed Walkthrough & Analytics Workspace: Left 7 Cols Vertical Walkthrough | Right 5 Cols Multi-Dim Analytics */}
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-        <div data-tour="combat-timeline" className="lg:col-span-7">
-          <CombatTimelinePanel
-            squad={state.squad}
-            simResult={primary}
-            axisFilter={axisFilter}
-            selectedStepIndex={selectedStepIndex}
-            onSelectStep={setSelectedStepIndex}
-            autoTimeline={evaluation.autoTimeline}
-            customTimeline={state.customTimeline}
-            microTechs={state.microTechs}
-            microTechGainPct={evaluation.microTechGainPct}
-            onChangeMicroTechs={(microTechs) =>
-              onChangeState(
-                (prev) => ({
-                  ...prev,
-                  microTechs,
-                  customTimeline: null,
-                }),
-                { label: "切换进阶细节手法开关" }
-              )
-            }
-            onChangeCustomTimeline={(customTimeline) =>
-              onChangeState((prev) => ({ ...prev, customTimeline }), {
-                label: customTimeline ? "微调排轴动作序列" : "恢复自动排轴",
-              })
-            }
-          />
+      {/* Diagnostic & Recommended Comparison — ONLY shown when editing/importing a custom axis */}
+      {isCustom && (
+        <CombatRotationAuditPanel
+          currentResult={activeSimResult}
+          currentAudit={activeAudit}
+          recommendedResult={recommended.result}
+          recommendedAudit={recommended.audit}
+          selectedStepIndex={selectedStepIndex}
+          onSelectStep={setSelectedStepIndex}
+          onApplyRecommended={handleResetRecommendedRotation}
+          onTuneGearForThreshold={() =>
+            handleApplyTierAndOptimizeGear(undefined, true)
+          }
+        />
+      )}
+
+      {/* Zone 3: 3-Tab Data Reference (Theorycraft & Charge Thresholds | Analytics | Multipliers) */}
+      <div
+        ref={referenceSectionRef}
+        id="combat-theorycraft"
+        className="space-y-3"
+        data-tour="combat-timeline"
+      >
+        <div
+          role="tablist"
+          aria-label="战斗数据明细"
+          className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] pb-2"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={referenceTab === "theorycraft"}
+            onClick={() => setReferenceTab("theorycraft")}
+            className={`inline-flex h-8 items-center gap-1.5 rounded border px-3 text-xs font-bold transition-colors ${
+              referenceTab === "theorycraft"
+                ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
+                : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+            }`}
+          >
+            <Table2 className="h-3.5 w-3.5" />
+            <span>拉表与充能阈值</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={referenceTab === "analytics"}
+            onClick={() => setReferenceTab("analytics")}
+            className={`inline-flex h-8 items-center gap-1.5 rounded border px-3 text-xs font-bold transition-colors ${
+              referenceTab === "analytics"
+                ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
+                : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+            }`}
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            <span>伤害与抗性</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={referenceTab === "steps"}
+            onClick={() => setReferenceTab("steps")}
+            className={`inline-flex h-8 items-center gap-1.5 rounded border px-3 text-xs font-bold transition-colors ${
+              referenceTab === "steps"
+                ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
+                : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+            }`}
+          >
+            <ListOrdered className="h-3.5 w-3.5" />
+            <span>乘区明细</span>
+          </button>
         </div>
 
-        <div className="lg:col-span-5">
-          <CombatAnalyticsPanel
+        {referenceTab === "theorycraft" ? (
+          <CombatTheorycraftPanel
             state={state}
-            evaluation={evaluation}
+            panels={baseEvaluation.panelByOp}
+            simResult={activeSimResult}
+            timelineSteps={editableTimeline}
+            focusSlotIndex={theorycraftSlot}
+            onSelectFocusSlot={setTheorycraftSlot}
+            onChangeSlot={(slotIdx, nextSlot, label) =>
+              handleChangeSlot(slotIdx, nextSlot, label)
+            }
+            onAutoOptimizeTeamGear={() =>
+              handleApplyTierAndOptimizeGear(undefined, isCustom)
+            }
+          />
+        ) : referenceTab === "analytics" ? (
+          <CombatAnalyticsPanel
+            twoColumn
+            state={state}
+            evaluation={evaluationForAnalytics}
             synergy={synergy}
             onChangeTarget={(target) =>
               onChangeState((prev) => ({ ...prev, target }), {
-                label: "修改靶场首领与抗性",
+                label: "修改首领与抗性",
                 coalesceKey: "combat-target",
               })
             }
             onChangeStartMode={(startMode) => {
               setSelectedStepIndex(null);
               onChangeState((prev) => ({ ...prev, startMode }), {
-                label:
-                  startMode === "hot" ? "切换为热启动模式" : "切换为冷启动模式",
+                label: startMode === "hot" ? "切换热启动" : "切换冷启动",
               });
             }}
             onApplySquadPatch={(nextSquad, label) =>
@@ -838,12 +1638,20 @@ export function CombatPlannerPage({
                 }),
                 {
                   label: `应用构筑「${label}」`,
-                  undoNotice: `已应用「${label}」并重算充能轴与爆发轴`,
                 }
               )
             }
           />
-        </div>
+        ) : (
+          <CombatTimelinePanel
+            squad={state.squad}
+            simResult={activeSimResult}
+            audit={activeAudit}
+            axisFilter={axisFilter}
+            selectedStepIndex={selectedStepIndex}
+            onSelectStep={setSelectedStepIndex}
+          />
+        )}
       </div>
     </div>
   );
