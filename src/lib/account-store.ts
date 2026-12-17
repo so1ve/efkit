@@ -1,4 +1,10 @@
 import {
+  loadCombatState,
+  sanitizeCombatState,
+  saveCombatState,
+  type CombatPlannerState,
+} from "./combat-data";
+import {
   ESSENCE_CATALOG,
   loadEssenceState,
   saveEssenceState,
@@ -38,6 +44,7 @@ export interface AppSnapshot {
   sharedInventory: Record<string, number>;
   plannerState: PlannerState;
   essenceState: EssencePlannerState;
+  combatState: CombatPlannerState;
   config: WorkspaceConfig;
 }
 
@@ -70,12 +77,14 @@ export function loadInitialSnapshot(): AppSnapshot {
   const essenceState = loadEssenceState(
     fallbackUniq.length > 0 ? fallbackUniq : DEFAULT_ESSENCE_FALLBACK_WEAPONS
   );
+  const combatState = loadCombatState(profileRoster);
 
   return {
     profileRoster,
     sharedInventory,
     plannerState,
     essenceState,
+    combatState,
     config,
   };
 }
@@ -89,6 +98,7 @@ export function persistSnapshot(snapshot: AppSnapshot): void {
     inventory: snapshot.sharedInventory,
   });
   saveEssenceState(snapshot.essenceState);
+  saveCombatState(snapshot.combatState);
 }
 
 /**
@@ -107,6 +117,7 @@ export function buildEfkitArchive(snapshot: AppSnapshot) {
       includeBaseOutput: snapshot.plannerState.includeBaseOutput,
     },
     essence: snapshot.essenceState,
+    combat: snapshot.combatState,
   };
 }
 
@@ -213,17 +224,26 @@ export function parseImportedArchiveOrWorkspace(
       }
     }
 
+    const nextCombat =
+      rec.combat && typeof rec.combat === "object"
+        ? sanitizeCombatState(
+            rec.combat as Partial<CombatPlannerState>,
+            nextRoster
+          )
+        : current.combatState;
+
     return {
       snapshot: {
         profileRoster: nextRoster,
         sharedInventory: nextInv,
         plannerState: nextPlanner,
         essenceState: nextEssence,
+        combatState: nextCombat,
         config: nextCfg,
       },
       label: "导入 efkit 档案",
       summary:
-        "已导入 efkit 完整档案（名册、材料仓库、养成规划、基质与基建配置）",
+        "已导入 efkit 完整档案（名册、材料仓库、养成规划、基质、连携排轴与基建配置）",
     };
   }
 

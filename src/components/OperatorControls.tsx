@@ -639,7 +639,7 @@ export function WeaponPicker({
             />
           )}
           <span className="truncate font-semibold">
-            {selected ? selected.name : "选择武器"}
+            {selected ? selected.name.replace(/\u00b7/g, " ") : "选择武器"}
           </span>
           {selected && (
             <span
@@ -696,7 +696,9 @@ export function WeaponPicker({
                     alt={w.name}
                     className="h-6 w-6 shrink-0 rounded-xs bg-[var(--surface-subtle)] object-contain"
                   />
-                  <span className="min-w-0 flex-1 truncate">{w.name}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {w.name.replace(/\u00b7/g, " ")}
+                  </span>
                   {isSig ? (
                     <span className="shrink-0 rounded-xs bg-[var(--accent-bright)] px-1 py-0.5 text-[10px] font-bold text-[var(--accent-ink)]">
                       首推

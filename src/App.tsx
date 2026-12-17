@@ -13,6 +13,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { CombatPlannerPage } from "./components/CombatPlannerPage";
 import {
   countActiveRoomLocks,
   DijiangPage,
@@ -42,6 +43,7 @@ import {
   selectRosterWeaponIds,
   type AppSnapshot,
 } from "./lib/account-store";
+import type { CombatPlannerState } from "./lib/combat-data";
 import {
   ESSENCE_CATALOG,
   type EssencePlannerState,
@@ -72,13 +74,20 @@ import type {
 } from "./lib/types";
 import { useSolverWorker } from "./lib/use-solver-worker";
 
-type ActiveTool = "dijiang" | "planner" | "essence" | "roster" | "inventory";
+type ActiveTool =
+  | "dijiang"
+  | "planner"
+  | "essence"
+  | "combat"
+  | "roster"
+  | "inventory";
 
 function readInitialTool(): ActiveTool {
   if (typeof window !== "undefined") {
     const h = window.location.hash;
     if (h === "#planner") return "planner";
     if (h === "#essence") return "essence";
+    if (h === "#combat") return "combat";
     if (h === "#roster") return "roster";
     if (h === "#inventory") return "inventory";
   }
@@ -89,8 +98,14 @@ export function App() {
   const [history, setHistory] = useState<HistoryState<AppSnapshot>>(() =>
     createHistoryState(loadInitialSnapshot())
   );
-  const { profileRoster, sharedInventory, plannerState, essenceState, config } =
-    history.present;
+  const {
+    profileRoster,
+    sharedInventory,
+    plannerState,
+    essenceState,
+    combatState,
+    config,
+  } = history.present;
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -135,6 +150,7 @@ export function App() {
       dijiang: "efkit - 帝江号排班",
       planner: "efkit - 养成规划",
       essence: "efkit - 武器基质联刷",
+      combat: "efkit - 连携排轴与伤害计算",
       roster: "efkit - 干员名册",
       inventory: "efkit - 材料仓库",
     };
@@ -222,6 +238,19 @@ export function App() {
       commitMutation(
         (prev) => ({ ...prev, essenceState: updater(prev.essenceState) }),
         { label: "修改基质联刷", ...meta }
+      );
+    },
+    [commitMutation]
+  );
+
+  const setCombatState = useCallback(
+    (
+      updater: (prev: CombatPlannerState) => CombatPlannerState,
+      meta?: MutationMeta
+    ) => {
+      commitMutation(
+        (prev) => ({ ...prev, combatState: updater(prev.combatState) }),
+        { label: "修改连携排轴", ...meta }
       );
     },
     [commitMutation]
@@ -599,6 +628,7 @@ export function App() {
                       : null,
                   ],
                   ["essence", "基质联刷", "基质", null],
+                  ["combat", "连携排轴", "排轴", null],
                 ] as const
               ).map(([toolId, desktopLabel, mobileLabel, badge]) => {
                 const isActive = activeTool === toolId;
@@ -878,6 +908,12 @@ export function App() {
             roster={profileRoster}
             plannedOperatorNames={plannedOperatorNames}
             onTogglePlanOperator={handleTogglePlanOperator}
+          />
+        ) : activeTool === "combat" ? (
+          <CombatPlannerPage
+            state={combatState}
+            roster={profileRoster}
+            onChangeState={setCombatState}
           />
         ) : activeTool === "roster" ? (
           <RosterPage

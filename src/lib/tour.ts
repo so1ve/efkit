@@ -1,6 +1,12 @@
 import { driver, type DriveStep } from "driver.js";
 
-export type TourPage = "dijiang" | "planner" | "essence" | "roster" | "inventory";
+export type TourPage =
+  | "dijiang"
+  | "planner"
+  | "essence"
+  | "combat"
+  | "roster"
+  | "inventory";
 
 const TOUR_SEEN_PREFIX = "efkit:tour_seen:";
 
@@ -61,7 +67,7 @@ export function startOnboardingTour({
           popover: {
             title: "工具与底表自动互通",
             description:
-              "左侧「帝江号排班 / 养成规划 / 基质联刷」是计算工具，右侧「干员名册 / 材料仓库」是你的账号底表。底表改一次，各工具自动生效。",
+              "左侧「帝江号排班 / 养成规划 / 基质联刷 / 连携排轴」是计算工具，右侧「干员名册 / 材料仓库」是你的账号底表。底表改一次，各工具自动生效。",
             side: "bottom",
             align: "start",
           },
@@ -128,6 +134,52 @@ export function startOnboardingTour({
             description:
               "刷本掉出陌生词条组合的无瑕基质时，切到「掉落基质防误拆速查」点选词条，立刻查清它是不是某把 6★/5★ 专武的毕业胚子。",
             side: "bottom",
+            align: "start",
+          },
+        },
+      ];
+    }
+
+    if (page === "combat") {
+      return [
+        {
+          element: () => findVisibleElement('[data-tour="combat-presets"]'),
+          popover: {
+            title: "第一步：切换流派预设与冷/热启动工况",
+            description:
+              "顶部预置主流与邪修配队（如小刻 J.E.T. 动火套邪修副C、莱万汀×小刻燃腐双核、汤汤下落爆浪队），可随时切换「冷启动 (0能)」与「热启动 (满能进战)」或同步干员名册当前练度。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="combat-squad"]'),
+          popover: {
+            title: "第二步：串联 36 名干员、专武基质与 T4 金装",
+            description:
+              "自由搭配 4 名干员、87 把武器与 24 套 3 件套金装，实时演算面板攻击、四维主副能力、充能效率与诀的智识/意志双阵诀阈值；点「细调」可修改散件精锻与技能施放策略。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: () =>
+            findVisibleElement('[data-tour="combat-horizontal-axis"]'),
+          popover: {
+            title: "第三步：横向四轨排轴总览与竖向详细演示联动",
+            description:
+              "横向四轨排轴图清晰拆分「充能轴（蓄能循环→恰好满能）」与「爆发轴（爆发铺垫→终结倾泻）」，支持一键只看充能轴或爆发轴、切换时序节拍轨与秒级比例尺；点击任意横向轨道块，即可在下方竖向详细演示列表自动定位并展开 8 大乘区公式验算。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="combat-synergy"]'),
+          popover: {
+            title: "第四步：连携闭环诊断、邪修预测与抗性矩阵",
+            description:
+              "右侧自动校验全队连携触发闭环、主动预测高收益邪修构筑（支持一键应用），并结合首领等级与弱点~S级六档抗性对比冷/热启动 DPS 与减抗收益。",
+            side: isCompact ? "top" : "left",
             align: "start",
           },
         },
