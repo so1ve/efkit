@@ -3,7 +3,7 @@ import { Camera, Check, Minus, Plus, Search, Trash2 } from "lucide-react";
 import { PLANNER_CATALOG, type CatalogItem } from "../lib/planner-data";
 import { OperatorAvatar } from "./OperatorAvatar";
 import { ItemIconBox, SegmentedControl, SlashDivider } from "./OperatorControls";
-import type { MutationMeta } from "./UpgradePlanner";
+import type { MutationMeta } from "../lib/history";
 import { VisionImportModal } from "./VisionImportModal";
 
 interface InventoryPageProps {

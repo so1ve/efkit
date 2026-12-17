@@ -51,7 +51,7 @@ import {
   WEAPON_TYPE_LABEL,
   WeaponPicker,
 } from "./OperatorControls";
-import type { MutationMeta } from "./UpgradePlanner";
+import type { MutationMeta } from "../lib/history";
 import { VisionImportModal } from "./VisionImportModal";
 
 interface RosterPageProps {

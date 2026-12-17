@@ -29,7 +29,7 @@ import {
   WEAPON_TYPE_LABEL,
 } from "./OperatorControls";
 
-import type { MutationMeta } from "./UpgradePlanner";
+import type { MutationMeta } from "../lib/history";
 
 interface EssenceRecommenderPageProps {
   state: EssencePlannerState;

@@ -38,6 +38,7 @@ import {
   type PlannerSummary,
   type UpgradeGoal,
 } from "../lib/planner-data";
+import type { MutationMeta } from "../lib/history";
 import {
   createGoalFromRosterEntry,
   type OperatorProfileEntry,
@@ -58,12 +59,6 @@ import {
   WEAPON_TYPE_LABEL,
   WeaponPicker,
 } from "./OperatorControls";
-
-export interface MutationMeta {
-  label?: string;
-  coalesceKey?: string;
-  undoNotice?: string;
-}
 
 interface UpgradePlannerProps {
   state: PlannerState;

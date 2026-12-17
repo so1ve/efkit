@@ -1,3 +1,9 @@
+export interface MutationMeta {
+  label?: string;
+  coalesceKey?: string;
+  undoNotice?: string;
+}
+
 export interface HistoryPastEntry<T> {
   snapshot: T;
   label: string;

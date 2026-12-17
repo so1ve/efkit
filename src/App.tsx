@@ -33,7 +33,7 @@ import { QuickTweakBar } from "./components/QuickTweakBar";
 import { RosterDrawer } from "./components/RosterDrawer";
 import { RosterPage } from "./components/RosterPage";
 import { ScheduleBoard } from "./components/ScheduleBoard";
-import { UpgradePlanner, type MutationMeta } from "./components/UpgradePlanner";
+import { UpgradePlanner } from "./components/UpgradePlanner";
 import {
   ESSENCE_CATALOG,
   loadEssenceState,
@@ -46,6 +46,7 @@ import {
   redoHistory,
   undoHistory,
   type HistoryState,
+  type MutationMeta,
 } from "./lib/history";
 import {
   CATALOG,
