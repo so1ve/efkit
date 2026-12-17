@@ -1,0 +1,601 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, Search } from "lucide-react";
+import {
+  ELITE_MAX_LEVEL,
+  ELITE_MIN_LEVEL,
+  formatSkillLevel,
+  LEVEL_MILESTONES,
+  minBreakForLevel,
+  PLANNER_CATALOG,
+  weaponsForOperator,
+  type CatalogWeapon,
+} from "../lib/planner-data";
+
+export const WEAPON_TYPE_LABEL: Record<number, string> = {
+  1: "单手剑",
+  2: "施术单元",
+  3: "双手剑",
+  5: "长柄武器",
+  6: "手铳",
+};
+
+export const ELITE_LABELS = ["E0", "E1", "E2", "E3", "E4"] as const;
+export const BREAK_LABELS = ["突0", "突1", "突2", "突3", "突4"] as const;
+
+export function rarityColorVar(rarity: number): string {
+  if (rarity >= 6) return "var(--rarity-6)";
+  if (rarity === 5) return "var(--rarity-5)";
+  if (rarity === 4) return "var(--rarity-4)";
+  return "var(--cat-op)";
+}
+
+export function formatWan(val: number): string {
+  if (val <= 0) return "0";
+  if (val < 10_000) return `${(val / 1000).toFixed(1)}千`;
+  return `${(val / 10_000).toFixed(1)}万`;
+}
+
+export function SlashDivider() {
+  return (
+    <span aria-hidden="true" className="mx-1.5 text-[var(--border-strong)]">
+      /
+    </span>
+  );
+}
+
+export function ItemIconBox({
+  icon,
+  name,
+  rarity,
+  size = "md",
+}: {
+  icon: string;
+  name: string;
+  rarity: number;
+  size?: "sm" | "md";
+}) {
+  const dim = size === "sm" ? "h-7 w-7 p-0.5" : "h-9 w-9 p-1";
+  return (
+    <div
+      className={`relative flex shrink-0 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] ${dim}`}
+      style={{
+        borderBottomWidth: "2px",
+        borderBottomColor: rarityColorVar(rarity),
+      }}
+    >
+      <img src={icon} alt={name} className="h-full w-full object-contain" />
+    </div>
+  );
+}
+
+export function SegmentedControl<T extends string | number>({
+  value,
+  options,
+  onChange,
+  size = "sm",
+  ariaLabel,
+}: {
+  value: T;
+  options: readonly { value: T; label: string; title?: string; disabled?: boolean }[];
+  onChange: (next: T) => void;
+  size?: "sm" | "md";
+  ariaLabel?: string;
+}) {
+  const heightCls = size === "md" ? "h-8" : "h-7";
+  return (
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className={`inline-flex ${heightCls} items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5`}
+    >
+      {options.map((opt) => {
+        const active = opt.value === value;
+        return (
+          <button
+            key={String(opt.value)}
+            type="button"
+            title={opt.title}
+            disabled={opt.disabled}
+            onClick={() => onChange(opt.value)}
+            className={`h-full rounded-xs px-2 text-xs transition-colors disabled:opacity-25 ${
+              active
+                ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs"
+                : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            }`}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Unified h-7 (28px) integrated `[Lv. 80]` input box.
+ * Eliminates floating label baseline drift and OS spinbutton padding offset.
+ */
+export function LevelInput({
+  value,
+  min = 1,
+  max = 90,
+  ariaLabel,
+  onChange,
+  surface = "raised",
+}: {
+  value: number;
+  min?: number;
+  max?: number;
+  ariaLabel: string;
+  onChange: (nextLevel: number) => void;
+  surface?: "raised" | "subtle";
+}) {
+  const bg =
+    surface === "subtle" ? "bg-[var(--surface-subtle)]" : "bg-[var(--surface)]";
+  return (
+    <label
+      className={`inline-flex h-7 w-[68px] shrink-0 items-center justify-between rounded border border-[var(--border)] ${bg} px-2 focus-within:border-[var(--border-strong)]`}
+    >
+      <span className="select-none text-[11px] font-medium text-[var(--ink-muted)]">
+        Lv.
+      </span>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        aria-label={ariaLabel}
+        value={value}
+        onChange={(e) => {
+          const lv = Math.max(min, Math.min(max, Number(e.target.value) || min));
+          onChange(lv);
+        }}
+        className="w-8 bg-transparent text-right text-xs font-semibold tabular-nums text-[var(--ink)] focus:outline-none"
+      />
+    </label>
+  );
+}
+
+/**
+ * Custom popover dropdown menu with consistent h-7 / h-8 height, single crisp chevron,
+ * and zero OS-native `<select>` arrow or line-wrap artifacts.
+ */
+export function SelectMenu<T extends string | number>({
+  value,
+  options,
+  ariaLabel,
+  size = "sm",
+  surface = "raised",
+  highlighted = false,
+  className = "",
+  onChange,
+}: {
+  value: T;
+  options: readonly { value: T; label: string }[];
+  ariaLabel: string;
+  size?: "sm" | "md";
+  surface?: "raised" | "subtle";
+  highlighted?: boolean;
+  className?: string;
+  onChange: (next: T) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onEsc);
+    };
+  }, [open]);
+
+  const current = options.find((o) => o.value === value) ?? options[0];
+  const hCls = size === "md" ? "h-8" : "h-7";
+  const bgCls = highlighted
+    ? "border-[var(--accent)] bg-[var(--accent-bg)]"
+    : surface === "subtle"
+      ? "border-[var(--border)] bg-[var(--surface-subtle)]"
+      : "border-[var(--border)] bg-[var(--surface)]";
+
+  return (
+    <div ref={wrapRef} className={`relative inline-flex ${hCls} ${className}`}>
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex h-full w-full items-center justify-between gap-1 rounded border px-2 text-xs font-semibold tabular-nums whitespace-nowrap text-[var(--ink)] transition-colors hover:border-[var(--border-strong)] ${bgCls}`}
+      >
+        <span className="truncate">{current?.label ?? String(value)}</span>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label={ariaLabel}
+          className="absolute right-0 left-0 z-30 mt-1 max-h-56 min-w-[84px] overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-lg"
+        >
+          {options.map((opt) => {
+            const active = opt.value === value;
+            return (
+              <button
+                key={String(opt.value)}
+                type="button"
+                role="option"
+                aria-selected={active}
+                onClick={() => {
+                  onChange(opt.value);
+                  setOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs tabular-nums whitespace-nowrap transition-colors ${
+                  active
+                    ? "bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
+                    : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                }`}
+              >
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Shared h-7 (28px) skill level selector (`Lv.1` .. `专三`) built on SelectMenu.
+ */
+export function SkillLevelSelect({
+  value,
+  minLevel = 1,
+  maxLevel,
+  ariaLabel,
+  highlightMastery = false,
+  surface = "raised",
+  className = "",
+  onChange,
+}: {
+  value: number;
+  minLevel?: number;
+  maxLevel: number;
+  ariaLabel: string;
+  highlightMastery?: boolean;
+  surface?: "raised" | "subtle";
+  className?: string;
+  onChange: (nextLevel: number) => void;
+}) {
+  const hi = Math.max(minLevel, maxLevel);
+  const options = useMemo(
+    () =>
+      Array.from({ length: hi - minLevel + 1 }, (_, i) => {
+        const lv = minLevel + i;
+        return { value: lv, label: formatSkillLevel(lv) };
+      }),
+    [minLevel, hi]
+  );
+
+  return (
+    <SelectMenu
+      value={value}
+      options={options}
+      ariaLabel={ariaLabel}
+      surface={surface}
+      highlighted={highlightMastery && value >= 10}
+      className={className}
+      onChange={onChange}
+    />
+  );
+}
+
+/**
+ * Unified stage (`E0..E4` or `突0..突4`) + level (`[Lv. 80]` + optional milestone pills) control.
+ * Reused across UpgradePlanner (operator & weapon current/target) and RosterPage.
+ */
+export function StageLevelControl({
+  title,
+  stageLabels,
+  stage,
+  minStage = 0,
+  level,
+  minLevel = 1,
+  tone = "current",
+  showMilestones = true,
+  ariaLabelPrefix,
+  onChange,
+}: {
+  title?: string;
+  stageLabels: readonly string[];
+  stage: number;
+  minStage?: number;
+  level: number;
+  minLevel?: number;
+  tone?: "current" | "target";
+  showMilestones?: boolean;
+  ariaLabelPrefix: string;
+  onChange: (nextStage: number, nextLevel: number) => void;
+}) {
+  const activeCls =
+    tone === "target"
+      ? "bg-[var(--accent-bright)] text-[var(--accent-ink)]"
+      : "bg-[var(--ink)] text-[var(--surface)]";
+
+  const handleSelectStage = (s: number) => {
+    const nextLv =
+      tone === "current" && s === 0 && stage > 0
+        ? Math.max(minLevel, 1)
+        : Math.max(
+            minLevel,
+            ELITE_MIN_LEVEL[s],
+            Math.min(ELITE_MAX_LEVEL[s], level)
+          );
+    onChange(s, nextLv);
+  };
+
+  const handleSelectLevel = (lv: number) => {
+    const clamped = Math.max(minLevel, Math.min(90, lv));
+    const nextStage =
+      clamped > ELITE_MAX_LEVEL[stage] || clamped < ELITE_MIN_LEVEL[stage]
+        ? Math.max(minStage, minBreakForLevel(clamped))
+        : Math.max(minStage, stage);
+    onChange(nextStage, clamped);
+  };
+
+  if (!showMilestones) {
+    return (
+      <div className="flex items-center justify-between gap-2">
+        <div className="inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
+          {stageLabels.map((label, s) => (
+            <button
+              key={label}
+              type="button"
+              disabled={s < minStage}
+              onClick={() => handleSelectStage(s)}
+              className={`h-full rounded-xs px-2 text-[11px] font-semibold tabular-nums transition-colors disabled:opacity-25 ${
+                stage === s
+                  ? activeCls
+                  : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <LevelInput
+          value={level}
+          min={minLevel}
+          max={90}
+          surface="subtle"
+          ariaLabel={`${ariaLabelPrefix}等级`}
+          onChange={handleSelectLevel}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-2.5 space-y-2">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-semibold text-[var(--ink-secondary)]">{title}</span>
+        <div className="inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface)] p-0.5">
+          {stageLabels.map((label, s) => (
+            <button
+              key={label}
+              type="button"
+              disabled={s < minStage}
+              onClick={() => handleSelectStage(s)}
+              className={`h-full rounded-xs px-1.5 text-[11px] font-semibold tabular-nums transition-colors disabled:opacity-25 ${
+                stage === s
+                  ? activeCls
+                  : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <LevelInput
+          value={level}
+          min={minLevel}
+          max={90}
+          surface="raised"
+          ariaLabel={`${ariaLabelPrefix}等级`}
+          onChange={handleSelectLevel}
+        />
+        <div className="inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface)] p-0.5">
+          {LEVEL_MILESTONES.map((lv) => (
+            <button
+              key={lv}
+              type="button"
+              disabled={lv < minLevel}
+              onClick={() => handleSelectLevel(lv)}
+              className={`h-full min-w-[26px] rounded-xs px-1 text-[11px] font-semibold tabular-nums transition-colors disabled:opacity-25 ${
+                level === lv
+                  ? activeCls
+                  : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              {lv}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Shared visual weapon dropdown with real weapon icon, rarity star, and recommended tags.
+ * Reused identically in both RosterPage and UpgradePlanner.
+ */
+export function WeaponPicker({
+  operatorName,
+  weaponId,
+  fullWidth = false,
+  surface = "raised",
+  onChange,
+}: {
+  operatorName: string;
+  weaponId: string;
+  fullWidth?: boolean;
+  surface?: "raised" | "subtle";
+  onChange: (nextWeaponId: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  const op = PLANNER_CATALOG.operators[operatorName];
+  const recIds = useMemo(() => new Set(op?.recommendedWeapons ?? []), [op]);
+  const signatureId = op?.recommendedWeapons?.[0] ?? "";
+  const options = useMemo(() => weaponsForOperator(operatorName), [operatorName]);
+  const selected: CatalogWeapon | undefined =
+    PLANNER_CATALOG.weapons[weaponId] ?? options[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onEsc);
+    };
+  }, [open]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((w) => w.name.toLowerCase().includes(q));
+  }, [options, query]);
+
+  const bg =
+    surface === "subtle"
+      ? "bg-[var(--surface-subtle)]"
+      : "bg-[var(--surface-raised)]";
+
+  return (
+    <div ref={wrapRef} className={`relative ${fullWidth ? "min-w-0 flex-1" : ""}`}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex h-7 items-center gap-1.5 rounded border border-[var(--border)] ${bg} px-2 text-xs text-[var(--ink)] transition-colors hover:border-[var(--border-strong)] ${
+          fullWidth ? "w-full justify-between" : "max-w-full"
+        }`}
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          {selected && (
+            <img
+              src={selected.icon}
+              alt={selected.name}
+              className="h-4.5 w-4.5 shrink-0 rounded-xs object-contain"
+            />
+          )}
+          <span className="truncate font-semibold">
+            {selected ? selected.name : "选择武器"}
+          </span>
+          {selected && (
+            <span
+              className="shrink-0 text-[11px] font-semibold tabular-nums"
+              style={{ color: rarityColorVar(selected.rarity) }}
+            >
+              {selected.rarity}★
+            </span>
+          )}
+          {selected && selected.id === signatureId ? (
+            <span className="shrink-0 rounded-xs bg-[var(--accent-bg)] px-1 py-0.5 text-[10px] font-semibold leading-none text-[var(--ink)]">
+              首推
+            </span>
+          ) : selected && recIds.has(selected.id) ? (
+            <span className="shrink-0 rounded-xs bg-[var(--surface)] px-1 py-0.5 text-[10px] font-medium leading-none text-[var(--ink-secondary)]">
+              适配
+            </span>
+          ) : null}
+        </span>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 z-30 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-lg">
+          <div className="relative mb-1.5">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={`搜索${WEAPON_TYPE_LABEL[op?.weaponType ?? 1] ?? "武器"}...`}
+              className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface-subtle)] pl-7 pr-2 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
+            />
+          </div>
+          <div className="max-h-60 space-y-0.5 overflow-y-auto">
+            {filtered.map((w) => {
+              const active = w.id === selected?.id;
+              const isSig = w.id === signatureId;
+              const isRec = recIds.has(w.id);
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => {
+                    onChange(w.id);
+                    setOpen(false);
+                    setQuery("");
+                  }}
+                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
+                    active
+                      ? "bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
+                      : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                  }`}
+                >
+                  <img
+                    src={w.icon}
+                    alt={w.name}
+                    className="h-6 w-6 shrink-0 rounded-xs bg-[var(--surface-subtle)] object-contain"
+                  />
+                  <span className="min-w-0 flex-1 truncate">{w.name}</span>
+                  {isSig ? (
+                    <span className="shrink-0 rounded-xs bg-[var(--accent-bright)] px-1 py-0.5 text-[10px] font-bold text-[var(--accent-ink)]">
+                      首推
+                    </span>
+                  ) : isRec ? (
+                    <span className="shrink-0 rounded-xs border border-[var(--border)] bg-[var(--surface-subtle)] px-1 py-0.5 text-[10px] text-[var(--ink-secondary)]">
+                      推荐
+                    </span>
+                  ) : null}
+                  <span
+                    className="w-6 shrink-0 text-right text-[11px] font-semibold tabular-nums"
+                    style={{ color: rarityColorVar(w.rarity) }}
+                  >
+                    {w.rarity}★
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

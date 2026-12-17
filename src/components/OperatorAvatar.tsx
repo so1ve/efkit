@@ -13,15 +13,20 @@ const SIZE_CLASSES: Record<NonNullable<OperatorAvatarProps["size"]>, string> = {
   lg: "h-11 w-11 rounded-md",
 };
 
+const EXTRA_PORTRAITS: Record<string, string> = {
+  管理员: "/images/operators/portrait_chr_0002_endminm.png",
+};
+
 export function OperatorAvatar({
   name,
   size = "sm",
   className = "",
 }: OperatorAvatarProps) {
   const op = CATALOG_BY_NAME.get(name);
+  const portrait = op?.portrait ?? EXTRA_PORTRAITS[name];
   const sz = SIZE_CLASSES[size];
 
-  if (!op) {
+  if (!portrait) {
     return (
       <span
         aria-hidden
@@ -34,7 +39,7 @@ export function OperatorAvatar({
 
   return (
     <img
-      src={op.portrait}
+      src={portrait}
       alt={name}
       className={`shrink-0 object-cover bg-[var(--surface-subtle)] ${sz} ${className}`}
       decoding="sync"
