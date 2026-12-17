@@ -1,18 +1,26 @@
 import { driver, type DriveStep } from "driver.js";
 
-const TOUR_SEEN_KEY = "dijiang:tour_seen";
+export type TourPage = "dijiang" | "planner" | "roster" | "inventory";
 
-export function hasSeenTour(): boolean {
+const TOUR_SEEN_PREFIX = "efkit:tour_seen:";
+
+export function hasSeenTour(page: TourPage = "dijiang"): boolean {
   try {
-    return localStorage.getItem(TOUR_SEEN_KEY) === "1";
+    if (page === "dijiang" && localStorage.getItem("dijiang:tour_seen") === "1") {
+      return true;
+    }
+    return localStorage.getItem(`${TOUR_SEEN_PREFIX}${page}`) === "1";
   } catch {
     return true;
   }
 }
 
-export function markTourSeen(): void {
+export function markTourSeen(page: TourPage): void {
   try {
-    localStorage.setItem(TOUR_SEEN_KEY, "1");
+    localStorage.setItem(`${TOUR_SEEN_PREFIX}${page}`, "1");
+    if (page === "dijiang") {
+      localStorage.setItem("dijiang:tour_seen", "1");
+    }
   } catch {
     // ignore storage errors
   }
@@ -30,21 +38,135 @@ function findVisibleElement(selector: string): Element {
 }
 
 interface TourOptions {
+  page: TourPage;
   setMobileConfigOpen: (open: boolean) => void;
   onComplete?: () => void;
 }
 
-export function startOnboardingTour({ setMobileConfigOpen, onComplete }: TourOptions): void {
+export function startOnboardingTour({
+  page,
+  setMobileConfigOpen,
+  onComplete,
+}: TourOptions): void {
   const isCompact = window.innerWidth < 1024;
 
-  const begin = () => {
-    const steps: DriveStep[] = [
+  const buildSteps = (
+    moveNext: () => void,
+    movePrev: () => void
+  ): DriveStep[] => {
+    if (page === "planner") {
+      return [
+        {
+          element: () => findVisibleElement('[data-tour="nav-architecture"]'),
+          popover: {
+            title: "工具与底表自动互通",
+            description:
+              "左侧「帝江号排班 / 养成规划」是计算工具，右侧「干员名册 / 材料仓库」是你的账号底表。底表改一次，两边工具自动生效。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="planner-step1"]'),
+          popover: {
+            title: "第一步：添加干员并选定目标",
+            description:
+              "点「添加干员」加入队列（会自动带入干员名册里的当前等级）。日常直接点卡片上的「主力 80 / 80 精四专三 / 90 满配 / 基建精四」即可；需要单独指定某项技能或更换武器时，再点「细调」展开。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="planner-step2"]'),
+          popover: {
+            title: "第二步：扣减已有库存",
+            description:
+              "在右侧直接填入背包已有数量，或点每行右侧「✓」一键标为已齐，所有缺口与毕业天数会实时重算，并自动同步到「材料仓库」。",
+            side: isCompact ? "top" : "left",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="planner-views"]'),
+          popover: {
+            title: "第三步：查看刷本路线与达成归档",
+            description:
+              "切到「刷本路线」即可查看每个协议空间副本要刷几把、培养舱三类质料各需几天。游戏里练完某位干员后，点卡片上的「达成」，会自动更新干员名册并从仓库扣减材料。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+      ];
+    }
+
+    if (page === "roster") {
+      return [
+        {
+          element: () => findVisibleElement('[data-tour="roster-toolbar"]'),
+          popover: {
+            title: "第一步：快速建立你的干员底表",
+            description:
+              "老玩家可先点「全员设为精四 Lv.80」再取消未持有干员；开荒玩家可点「重置为初始状态」后逐个勾选。也可以随时在右上角导入/导出完整档案。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="roster-card"]'),
+          popover: {
+            title: "第二步：勾选持有与精阶（按需展开微调）",
+            description:
+              "默认只展示最常用的「持有状态 + 精阶 E0–E4 + 等级」，配置排班只需这几项。如果想精确记录四项战斗技能、当前武器或开关基建技能节点，点卡片底部的「展开微调」即可。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="roster-plan-btn"]'),
+          popover: {
+            title: "第三步：一键送入养成规划",
+            description:
+              "想练哪位干员，直接点卡片右上角的「+ 养成」，就会以当前名册状态为起点加入养成规划队列。",
+            side: "bottom",
+            align: "end",
+          },
+        },
+      ];
+    }
+
+    if (page === "inventory") {
+      return [
+        {
+          element: () => findVisibleElement('[data-tour="inventory-mode"]'),
+          popover: {
+            title: "第一步：聚焦「当前规划所需」",
+            description:
+              "有养成目标时，默认只列出当前队列用得到的材料，不必在 35 种材料里大海捞针；需要盘点整个背包时可切回「全部材料」。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="inventory-grid"]'),
+          popover: {
+            title: "第二步：快速录入库存",
+            description:
+              "直接输入数量或点「+10」步进。每项材料下方都会实时显示养成队列还需要多少，填完后切回「养成规划」即可看到最新毕业天数。",
+            side: "top",
+            align: "start",
+          },
+        },
+      ];
+    }
+
+    // Default: "dijiang" schedule solver tour
+    return [
       {
         element: () => findVisibleElement('[data-tour="roster"]'),
         popover: {
-          title: "第一步：配置你的干员名册",
+          title: "第一步：确认可用干员与中枢等级",
           description:
-            "点击「编辑干员与技能」勾选自己拥有的干员和精英化阶段；如果是全图鉴拉满，也可以直接点「全干员精四满级」或「导入 JSON」。",
+            "排班器自动读取「干员名册」中已持有的干员与精阶；可点「快速抽屉」就地勾选，或去顶栏「干员名册」集中维护。",
           side: isCompact ? "bottom" : "right",
           align: "start",
         },
@@ -52,9 +174,9 @@ export function startOnboardingTour({ setMobileConfigOpen, onComplete }: TourOpt
       {
         element: () => findVisibleElement('[data-tour="facilities"]'),
         popover: {
-          title: "第二步：设定舱室等级与产出",
+          title: "第二步：设定舱室等级与生产配方",
           description:
-            "直接点选总控中枢、会客室、制造舱和培养舱等级，切换制造舱的干员/武器经验类型，并分配培养位数量。",
+            "选择会客室、制造舱和培养舱等级，切换干员/武器经验配方与 9 个培养位配比。若有养成队列，也可点「按养成缺口填配比」一键对齐。",
           side: isCompact ? "top" : "right",
           align: "start",
         },
@@ -62,17 +184,17 @@ export function startOnboardingTour({ setMobileConfigOpen, onComplete }: TourOpt
       {
         element: () => findVisibleElement('[data-tour="strategy"]'),
         popover: {
-          title: "第三步：好友助力与排班偏好",
+          title: "第三步：好友助力与优先级（进阶项已收纳）",
           description:
-            "习惯每天通过好友拜访补 2 次心情（≤70% 时 +30%）可开启「启用好友助力」，排班器会自动给出多日轮转方案；下方可调整线索/经验/培养的优先级或自定义权重。",
+            "日常只需决定是否开启「好友助力」并调整四类产出的先后顺序；低频的自定义权重与线索产速容忍度收纳在「进阶策略微调」里，随用随开。",
           side: isCompact ? "top" : "right",
           align: isCompact ? "start" : "center",
           onNextClick: () => {
             if (isCompact) {
               setMobileConfigOpen(false);
-              requestAnimationFrame(() => tour.moveNext());
+              requestAnimationFrame(moveNext);
             } else {
-              tour.moveNext();
+              moveNext();
             }
           },
         },
@@ -81,16 +203,15 @@ export function startOnboardingTour({ setMobileConfigOpen, onComplete }: TourOpt
         element: () => findVisibleElement('[data-tour="generate"]'),
         popover: {
           title: "第四步：生成最优两班制排班",
-          description:
-            "改完配置或锁定了某些干员后，点这里重新计算最优排班方案。",
+          description: "改完配置或锁定干员位置后，点这里重新求解。",
           side: "bottom",
           align: "end",
           onPrevClick: () => {
             if (isCompact) {
               setMobileConfigOpen(true);
-              requestAnimationFrame(() => tour.movePrevious());
+              requestAnimationFrame(movePrev);
             } else {
-              tour.movePrevious();
+              movePrev();
             }
           },
         },
@@ -98,9 +219,9 @@ export function startOnboardingTour({ setMobileConfigOpen, onComplete }: TourOpt
       {
         element: () => findVisibleElement('[data-tour="quick-tweak"]'),
         popover: {
-          title: "临时缺线索：一键调班不迷路",
+          title: "临时缺某条线索：一键调班",
           description:
-            "平时保持「日常均衡」。临时缺哪条线索直接点「缺1–缺7」，可选「零损 / 轻倾 / 强捞」或勾选「只动会客室」，照着黄色「换入」角标换人，补齐后点「恢复日常」一键还原。",
+            "平时保持「日常均衡」。临时缺哪条线索直接点「缺1–缺7」，照着黄色「换入」角标换人，补齐后点「恢复日常」一键还原。",
           side: "bottom",
           align: "start",
         },
@@ -108,25 +229,17 @@ export function startOnboardingTour({ setMobileConfigOpen, onComplete }: TourOpt
       {
         element: () => findVisibleElement('[data-tour="board"]'),
         popover: {
-          title: "照表进驻、手动换人与锁定",
+          title: "照表进驻、手动换人与心情曲线",
           description:
-            "每个舱室右上角如 8h / 16h 表示 A 班与 B 班的轮换时长，绿标「稳态」代表长期轮换不红脸。点击任意干员头像可手动换人并实时重算；点击卡片右侧锁图标可固定该干员位置。",
+            "右上角如 12h / 12h 表示 A/B 两班换班时长，绿标「稳态」代表永不红脸。点击任意干员头像可手动换人，顶部标签还可查看 24h 心情曲线与线索分布。",
           side: "top",
           align: "start",
         },
       },
-      {
-        element: () => findVisibleElement('[data-tour="tabs"]'),
-        popover: {
-          title: "查看 24h 心情曲线与线索分布",
-          description:
-            "这里可以随时切换查看各舱室任意时刻的逐小时心情变化、好友助力注入点，以及线索 1–7 的日均期望产出分布。",
-          side: "bottom",
-          align: "start",
-        },
-      },
     ];
+  };
 
+  const begin = () => {
     const tour = driver({
       showProgress: true,
       allowClose: true,
@@ -140,22 +253,25 @@ export function startOnboardingTour({ setMobileConfigOpen, onComplete }: TourOpt
       popoverClass: "ef-tour-popover",
       nextBtnText: "下一步",
       prevBtnText: "上一步",
-      doneBtnText: "开始使用",
+      doneBtnText: "知道了",
       progressText: "{{current}} / {{total}}",
       onDestroyed: () => {
-        if (isCompact) {
+        if (page === "dijiang" && isCompact) {
           setMobileConfigOpen(false);
         }
-        markTourSeen();
+        markTourSeen(page);
         onComplete?.();
       },
-      steps,
+      steps: buildSteps(
+        () => tour.moveNext(),
+        () => tour.movePrevious()
+      ),
     });
 
     tour.drive();
   };
 
-  if (isCompact) {
+  if (page === "dijiang" && isCompact) {
     setMobileConfigOpen(true);
     requestAnimationFrame(() => requestAnimationFrame(begin));
   } else {

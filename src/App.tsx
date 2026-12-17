@@ -4,6 +4,8 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Download,
   Lock,
@@ -20,10 +22,12 @@ import {
 } from "lucide-react";
 import { ClueDistributionPanel } from "./components/ClueDistributionPanel";
 import { HelpTip } from "./components/HelpPopover";
+import { InventoryPage } from "./components/InventoryPage";
 import { MoodTimelineView } from "./components/MoodTimelineView";
 import { OperatorAvatar } from "./components/OperatorAvatar";
 import { QuickTweakBar } from "./components/QuickTweakBar";
 import { RosterDrawer } from "./components/RosterDrawer";
+import { RosterPage } from "./components/RosterPage";
 import { ScheduleBoard } from "./components/ScheduleBoard";
 import { UpgradePlanner } from "./components/UpgradePlanner";
 import {
@@ -32,6 +36,26 @@ import {
   createMaxedRoster,
   resolveOperatorForSolver,
 } from "./lib/game-data";
+import {
+  computeGoalCost,
+  computePlannerSummary,
+  loadPlannerState,
+  savePlannerState,
+  type PlannerState,
+  type UpgradeGoal,
+} from "./lib/planner-data";
+import {
+  createDefaultProfileRoster,
+  createGoalFromRosterEntry,
+  loadProfileRoster,
+  loadSharedInventory,
+  mergeSolverEntriesIntoProfile,
+  profileRosterToSolverEntries,
+  sanitizeProfileEntry,
+  saveProfileRoster,
+  saveSharedInventory,
+  type OperatorProfileEntry,
+} from "./lib/profile";
 import {
   downloadJson,
   loadWorkspace,
@@ -43,6 +67,7 @@ import type {
   Category,
   ClueSnipeMode,
   EvaluateInput,
+  GrowAllocation,
   ManualRoomAssignment,
   MfgKind,
   OperatorInput,
@@ -52,12 +77,15 @@ import type {
   WorkspaceConfig,
 } from "./lib/types";
 
-type ActiveTool = "dijiang" | "planner";
+type ActiveTool = "dijiang" | "planner" | "roster" | "inventory";
 type ActiveTab = "schedule" | "mood" | "clues";
 
 function readInitialTool(): ActiveTool {
-  if (typeof window !== "undefined" && window.location.hash === "#planner") {
-    return "planner";
+  if (typeof window !== "undefined") {
+    const h = window.location.hash;
+    if (h === "#planner") return "planner";
+    if (h === "#roster") return "roster";
+    if (h === "#inventory") return "inventory";
   }
   return "dijiang";
 }
@@ -72,7 +100,22 @@ const CAT_COLOR_VAR: Record<Category, string> = {
 const CATALOG_RARITY = new Map(CATALOG.map((op) => [op.name, op.rarity]));
 
 export function App() {
-  const [config, setConfig] = useState<WorkspaceConfig>(() => loadWorkspace());
+  const [profileRoster, setProfileRoster] = useState<
+    Record<string, OperatorProfileEntry>
+  >(() => loadProfileRoster());
+  const [sharedInventory, setSharedInventory] = useState<Record<string, number>>(
+    () => loadSharedInventory()
+  );
+  const [plannerState, setPlannerState] = useState<PlannerState>(() =>
+    loadPlannerState()
+  );
+  const [config, setConfig] = useState<WorkspaceConfig>(() => {
+    const ws = loadWorkspace();
+    return {
+      ...ws,
+      operators: profileRosterToSolverEntries(loadProfileRoster()),
+    };
+  });
   const [result, setResult] = useState<SolveOutput | null>(null);
   const [baseline, setBaseline] = useState<SolveOutput | null>(null);
   const [keepOtherRooms, setKeepOtherRooms] = useState(false);
@@ -84,7 +127,15 @@ export function App() {
   const [selectedCurveRoom, setSelectedCurveRoom] = useState<string>("guest");
   const [rosterOpen, setRosterOpen] = useState(false);
   const [mobileConfigOpen, setMobileConfigOpen] = useState(false);
-  const [tourSeen, setTourSeen] = useState<boolean>(() => hasSeenTour());
+  const [advancedStrategyOpen, setAdvancedStrategyOpen] = useState<boolean>(
+    () =>
+      config.objective === "weighted" || config.cluePolicy.mode !== "balanced16"
+  );
+  const [tourVersion, setTourVersion] = useState(0);
+  const tourSeenForActive = useMemo(() => {
+    void tourVersion;
+    return hasSeenTour(activeTool);
+  }, [activeTool, tourVersion]);
   const [dark, setDark] = useState<boolean>(() => {
     try {
       return localStorage.getItem("dijiang:theme") === "dark";
@@ -109,11 +160,19 @@ export function App() {
   }, [dark]);
 
   useEffect(() => {
-    document.title =
-      activeTool === "planner" ? "efkit - 干员与武器养成规划" : "efkit - 帝江号基建排班";
+    const titles: Record<ActiveTool, string> = {
+      dijiang: "efkit - 帝江号排班",
+      planner: "efkit - 养成规划",
+      roster: "efkit - 干员名册",
+      inventory: "efkit - 材料仓库",
+    };
+    document.title = titles[activeTool];
     if (typeof window !== "undefined") {
-      const targetHash = activeTool === "planner" ? "#planner" : "#dijiang";
-      if (window.location.hash !== targetHash && (window.location.hash || activeTool === "planner")) {
+      const targetHash = `#${activeTool}`;
+      if (
+        window.location.hash !== targetHash &&
+        (window.location.hash || activeTool !== "dijiang")
+      ) {
         window.history.replaceState(null, "", targetHash);
       }
     }
@@ -130,6 +189,140 @@ export function App() {
   useEffect(() => {
     saveWorkspace(config);
   }, [config]);
+
+  useEffect(() => {
+    saveProfileRoster(profileRoster);
+  }, [profileRoster]);
+
+  useEffect(() => {
+    saveSharedInventory(sharedInventory);
+  }, [sharedInventory]);
+
+  useEffect(() => {
+    savePlannerState({ ...plannerState, inventory: sharedInventory });
+  }, [plannerState, sharedInventory]);
+
+  const updateProfileRosterAndSync = useCallback(
+    (nextRoster: Record<string, OperatorProfileEntry>) => {
+      setProfileRoster(nextRoster);
+      setConfig((prev) => ({
+        ...prev,
+        operators: profileRosterToSolverEntries(nextRoster),
+      }));
+    },
+    []
+  );
+
+  const plannerSummary = useMemo(() => {
+    const useBase = plannerState.includeBaseOutput !== false;
+    const baseOpExpDaily = useBase ? (result?.production.op_exp_daily ?? 0) : 0;
+    const baseWpExpDaily = useBase ? (result?.production.wp_exp_daily ?? 0) : 0;
+    const growDailyEqHoursTotal = (result?.production.grow_items ?? []).reduce(
+      (sum, item) => sum + item.eq_hours,
+      0
+    );
+    return computePlannerSummary(
+      { ...plannerState, inventory: sharedInventory },
+      baseOpExpDaily,
+      baseWpExpDaily,
+      config.mfg,
+      config.grow,
+      Math.max(3, config.levels.grow * 3),
+      growDailyEqHoursTotal
+    );
+  }, [plannerState, sharedInventory, result, config.mfg, config.grow, config.levels.grow]);
+
+  const demandByItem = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const row of [
+      ...plannerSummary.materials.currencyExp,
+      ...plannerSummary.materials.growCabin,
+      ...plannerSummary.materials.dungeon,
+      ...plannerSummary.materials.rare,
+    ]) {
+      if (row.gross > 0) map[row.item.id] = row.gross;
+    }
+    return map;
+  }, [plannerSummary.materials]);
+
+  const plannedOperatorNames = useMemo(
+    () => new Set(plannerState.goals.map((g) => g.operatorName)),
+    [plannerState.goals]
+  );
+
+  const handleQuickPlanFromRoster = useCallback(
+    (operatorName: string) => {
+      const entry = profileRoster[operatorName];
+      const preset = entry && entry.elite >= 4 ? "grad_90" : "core_m3";
+      const goal = createGoalFromRosterEntry(operatorName, preset, entry);
+      setPlannerState((prev) => ({
+        ...prev,
+        goals: [goal, ...prev.goals.filter((g) => g.operatorName !== operatorName)],
+      }));
+      setNotice(`已将「${operatorName}」加入养成规划队列`);
+    },
+    [profileRoster]
+  );
+
+  const handleGraduateGoal = useCallback(
+    (goal: UpgradeGoal) => {
+      const cost = computeGoalCost(goal);
+      const prevEntry = profileRoster[goal.operatorName];
+      const nextEntry = sanitizeProfileEntry({
+        ...prevEntry,
+        name: goal.operatorName,
+        owned: true,
+        elite: Math.max(prevEntry?.elite ?? 0, goal.targetElite),
+        level: Math.max(prevEntry?.level ?? 1, goal.targetLevel),
+        skills: [
+          Math.max(prevEntry?.skills[0] ?? 1, goal.targetSkills[0]),
+          Math.max(prevEntry?.skills[1] ?? 1, goal.targetSkills[1]),
+          Math.max(prevEntry?.skills[2] ?? 1, goal.targetSkills[2]),
+          Math.max(prevEntry?.skills[3] ?? 1, goal.targetSkills[3]),
+        ],
+        ...(goal.includeWeapon
+          ? {
+              weaponId: goal.weaponId,
+              weaponBreak: Math.max(
+                prevEntry?.weaponBreak ?? 0,
+                goal.targetWeaponBreak
+              ),
+              weaponLevel: Math.max(
+                prevEntry?.weaponLevel ?? 1,
+                goal.targetWeaponLevel
+              ),
+            }
+          : {}),
+      });
+      const nextRoster = { ...profileRoster, [goal.operatorName]: nextEntry };
+      updateProfileRosterAndSync(nextRoster);
+
+      const nextInv = { ...sharedInventory };
+      const deduct = (itemId: string, amount: number) => {
+        if (amount <= 0) return;
+        const rem = Math.max(
+          0,
+          Math.round(((nextInv[itemId] ?? 0) - amount) * 10) / 10
+        );
+        if (rem <= 0) delete nextInv[itemId];
+        else nextInv[itemId] = rem;
+      };
+      deduct("item_expcard_stage1_high", Math.ceil(cost.combatExp / 10_000));
+      deduct("item_expcard_stage2_high", Math.ceil(cost.cognitiveExp / 10_000));
+      deduct("item_weapon_expcard_high", Math.ceil(cost.weaponExp / 10_000));
+      deduct("item_gold", Math.round((cost.tcreds / 10_000) * 10) / 10);
+      for (const [iid, cnt] of Object.entries(cost.items)) {
+        deduct(iid, cnt);
+      }
+      setSharedInventory(nextInv);
+      setPlannerState((prev) => ({
+        ...prev,
+        goals: prev.goals.filter((g) => g.id !== goal.id),
+      }));
+      setNotice(`「${goal.operatorName}」已达成目标，已同步至干员名册并扣减仓库库存`);
+    },
+    [profileRoster, sharedInventory, updateProfileRosterAndSync]
+  );
 
   const resolvedOperators = useMemo<OperatorInput[]>(() => {
     return config.operators
@@ -347,13 +540,71 @@ export function App() {
     setConfig((prev) => ({ ...prev, priority: next }));
   };
 
+  const handleExportArchive = () => {
+    downloadJson("efkit-profile.json", {
+      kind: "efkit-archive",
+      version: 1,
+      dijiang: config,
+      roster: profileRoster,
+      inventory: sharedInventory,
+      planner: {
+        goals: plannerState.goals,
+        dailySanity: plannerState.dailySanity,
+        includeBaseOutput: plannerState.includeBaseOutput,
+      },
+    });
+  };
+
   const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
     try {
       const text = await file.text();
+      const raw = JSON.parse(text) as Record<string, unknown>;
+      if (raw && typeof raw === "object" && raw.kind === "efkit-archive") {
+        let nextCfg = config;
+        if (raw.dijiang && typeof raw.dijiang === "object") {
+          nextCfg = parseImportedJson(JSON.stringify(raw.dijiang), config).config;
+        }
+        if (raw.roster && typeof raw.roster === "object") {
+          const nextRoster = createDefaultProfileRoster("maxed");
+          for (const [name, val] of Object.entries(
+            raw.roster as Record<string, Partial<OperatorProfileEntry>>
+          )) {
+            if (nextRoster[name]) {
+              nextRoster[name] = sanitizeProfileEntry({ ...val, name });
+            }
+          }
+          setProfileRoster(nextRoster);
+          nextCfg = {
+            ...nextCfg,
+            operators: profileRosterToSolverEntries(nextRoster),
+          };
+        }
+        if (raw.inventory && typeof raw.inventory === "object") {
+          setSharedInventory(raw.inventory as Record<string, number>);
+        }
+        if (raw.planner && typeof raw.planner === "object") {
+          const pl = raw.planner as Partial<PlannerState>;
+          setPlannerState((prev) => ({
+            ...prev,
+            goals: Array.isArray(pl.goals) ? pl.goals : prev.goals,
+            dailySanity: Number(pl.dailySanity) || prev.dailySanity,
+            includeBaseOutput: pl.includeBaseOutput !== false,
+          }));
+        }
+        setConfig(nextCfg);
+        setNotice("已导入 efkit 完整档案（名册、材料仓库、养成规划与基建配置）");
+        setErrorMsg(null);
+        runSolve(nextCfg);
+        return;
+      }
+
       const { config: imported, summary } = parseImportedJson(text, config);
+      setProfileRoster((prev) =>
+        mergeSolverEntriesIntoProfile(prev, imported.operators)
+      );
       setConfig(imported);
       setNotice(summary);
       setErrorMsg(null);
@@ -588,15 +839,34 @@ export function App() {
     runSolve(nextCfg);
   };
 
+  const handleApplyRecommendedGrow = (nextGrow: GrowAllocation) => {
+    const neededPlots = nextGrow.crystal + nextGrow.fungus + nextGrow.mineral;
+    const minLevel = Math.min(3, Math.max(config.levels.grow, Math.ceil(neededPlots / 3)));
+    const nextLevels =
+      minLevel !== config.levels.grow
+        ? { ...config.levels, grow: minLevel, center: Math.max(config.levels.center, 5) }
+        : config.levels;
+    const nextCfg: WorkspaceConfig = {
+      ...config,
+      levels: nextLevels,
+      grow: nextGrow,
+    };
+    setConfig(nextCfg);
+    setNotice(
+      `已按养成缺口将培养舱调整为「晶植 ${nextGrow.crystal} / 菌类 ${nextGrow.fungus} / 矿物 ${nextGrow.mineral}」并重新计算排班`
+    );
+    runSolve(nextCfg);
+  };
+
   const handleStartTour = () => {
     const launch = () =>
       startOnboardingTour({
+        page: activeTool,
         setMobileConfigOpen,
-        onComplete: () => setTourSeen(true),
+        onComplete: () => setTourVersion((v) => v + 1),
       });
 
-    if (activeTool !== "dijiang" || activeTab !== "schedule") {
-      setActiveTool("dijiang");
+    if (activeTool === "dijiang" && activeTab !== "schedule") {
       setActiveTab("schedule");
       requestAnimationFrame(() => requestAnimationFrame(launch));
     } else {
@@ -604,14 +874,26 @@ export function App() {
     }
   };
 
+  const totalOwnedRoster = useMemo(
+    () => Object.values(profileRoster).filter((e) => e.owned).length,
+    [profileRoster]
+  );
+  const hasNonDefaultAdvanced =
+    config.objective === "weighted" || config.cluePolicy.mode !== "balanced16";
+
   const configSections = (
     <div className="divide-y divide-[var(--border-subtle)]">
-      {/* Roster Section */}
+      {/* Step 1: Roster Section */}
       <section data-tour="roster" className="p-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            干员名册
-          </h2>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[var(--ink)] text-[10px] font-bold tabular-nums text-[var(--surface)]">
+              1
+            </span>
+            <h2 className="text-xs font-semibold text-[var(--ink)]">
+              可用干员
+            </h2>
+          </div>
           <span className="font-display-num text-sm font-semibold text-[var(--ink)]">
             {resolvedOperators.length} / {CATALOG.length}
           </span>
@@ -630,21 +912,46 @@ export function App() {
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => setRosterOpen(true)}
-          className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg)] sm:py-1.5"
-        >
-          <Users className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-          编辑干员与技能
-        </button>
+        <div className="mt-3 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTool("roster")}
+            className="flex items-center justify-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg)] sm:py-1.5"
+          >
+            <Users className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+            打开名册页
+          </button>
+          <button
+            type="button"
+            onClick={() => setRosterOpen(true)}
+            className="flex items-center justify-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-2 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:py-1.5"
+          >
+            快速抽屉
+          </button>
+        </div>
       </section>
 
-      {/* Facilities & Production Section */}
+      {/* Step 2: Facilities & Production Section */}
       <section data-tour="facilities" className="p-4 space-y-3.5">
-        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-          设施等级与生产
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[var(--ink)] text-[10px] font-bold tabular-nums text-[var(--surface)]">
+              2
+            </span>
+            <h2 className="text-xs font-semibold text-[var(--ink)]">
+              舱室等级与配方
+            </h2>
+          </div>
+          {plannerSummary.recommendedMfg && (
+            <button
+              type="button"
+              onClick={() => handleApplyRecommendedMfg(plannerSummary.recommendedMfg!)}
+              className="text-[11px] font-medium text-[var(--ink-secondary)] underline decoration-[var(--border-strong)] underline-offset-2 hover:text-[var(--ink)]"
+            >
+              按养成缺口设制造舱
+            </button>
+          )}
+        </div>
 
         {/* Center Level */}
         <div className="flex items-center justify-between gap-2 text-xs">
@@ -880,19 +1187,35 @@ export function App() {
               })}
               <div className="flex items-center justify-between pt-0.5 text-[11px] tabular-nums text-[var(--ink-muted)]">
                 <span>已分配培养位</span>
-                <span>
-                  {usedPlots} / {maxPlots}
-                </span>
+                <div className="flex items-center gap-2">
+                  {plannerSummary.recommendedGrow && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleApplyRecommendedGrow(plannerSummary.recommendedGrow!)
+                      }
+                      className="font-medium text-[var(--ink-secondary)] underline decoration-[var(--border-strong)] underline-offset-2 hover:text-[var(--ink)]"
+                    >
+                      按养成缺口填配比
+                    </button>
+                  )}
+                  <span>
+                    {usedPlots} / {maxPlots}
+                  </span>
+                </div>
               </div>
             </div>
           )}
         </div>
       </section>
 
-      {/* Solver Strategy Section */}
-      <section data-tour="strategy" className="p-4 space-y-3.5">
-        <div className="flex items-center gap-1.5">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+      {/* Step 3: Solver Strategy Section */}
+      <section data-tour="strategy" className="p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[var(--ink)] text-[10px] font-bold tabular-nums text-[var(--surface)]">
+            3
+          </span>
+          <h2 className="text-xs font-semibold text-[var(--ink)]">
             排班偏好
           </h2>
           <HelpTip title="排班目标怎么选">
@@ -900,7 +1223,7 @@ export function App() {
               <strong className="text-[var(--ink)]">按优先级排序</strong>：严格先把排第 1 的产出拉到最高，再在同等上限下依次拉满第 2、3、4 项。
             </p>
             <p>
-              <strong className="text-[var(--ink)]">自定义权重</strong>：按滑块比例综合平衡各项产出，适合想同时兼顾线索与经验的玩家。
+              <strong className="text-[var(--ink)]">自定义权重</strong>：在下方「进阶策略微调」中按滑块比例综合平衡各项产出。
             </p>
           </HelpTip>
         </div>
@@ -945,30 +1268,7 @@ export function App() {
           </button>
         </div>
 
-        {/* Objective Mode */}
-        <div className="grid grid-cols-2 rounded-sm border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
-          {(
-            [
-              ["lexicographic", "按优先级排序"],
-              ["weighted", "自定义权重"],
-            ] as const
-          ).map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => setConfig((prev) => ({ ...prev, objective: mode }))}
-              className={`rounded-[2px] py-1.5 sm:py-1 text-xs font-medium transition-colors ${
-                config.objective === mode
-                  ? "bg-[var(--surface)] text-[var(--ink)] font-semibold shadow-2xs"
-                  : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {config.objective === "lexicographic" ? (
+        {config.objective === "lexicographic" && (
           <div className="divide-y divide-[var(--border-subtle)] rounded-md border border-[var(--border)] bg-[var(--surface-raised)]">
             {config.priority.map((cat, idx) => (
               <div
@@ -1008,106 +1308,163 @@ export function App() {
               </div>
             ))}
           </div>
-        ) : (
-          <div className="space-y-2 text-xs">
-            {(
-              [
-                ["clue", "线索权重"],
-                ["op_exp", "干员经验权重"],
-                ["wp_exp", "武器经验权重"],
-                ["grow", "培养权重"],
-              ] as [Category, string][]
-            ).map(([cat, label]) => (
-              <div key={cat} className="space-y-1">
-                <div className="flex justify-between">
-                  <span className="text-[var(--ink-muted)]">{label}</span>
-                  <span className="font-semibold tabular-nums">
-                    {config.weights[cat].toFixed(1)}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={3}
-                  step={0.1}
-                  value={config.weights[cat]}
-                  onChange={(e) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      weights: { ...prev.weights, [cat]: Number(e.target.value) },
-                    }))
-                  }
-                  className="w-full accent-[var(--accent)]"
-                />
-              </div>
-            ))}
-          </div>
         )}
 
-        {/* Quick Clue Preset */}
-        <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink)]">
-              <span>线索偏好</span>
-              <HelpTip title="为什么要避开线索 7？">
-                <p>
-                  线索 7（塞什卡）在日常收集中更容易溢出。选「1–6 均衡（避 7）」会在保证总产速的同时尽量让线索 1–6 产出更平均，并避开带线索 7 概率加成的干员。
-                </p>
-              </HelpTip>
+        {/* Progressive Disclosure: Advanced Weights & Clue Preference */}
+        <div className="border-t border-[var(--border-subtle)] pt-2.5">
+          <button
+            type="button"
+            onClick={() => setAdvancedStrategyOpen((v) => !v)}
+            className="flex w-full items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <span>进阶策略微调</span>
+              {hasNonDefaultAdvanced && (
+                <span className="rounded-xs bg-[var(--accent-bg)] px-1 py-0.5 text-[10px] font-semibold text-[var(--ink)]">
+                  已自定义
+                </span>
+              )}
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileConfigOpen(false);
-                setActiveTab("clues");
-              }}
-              className="text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] hover:underline"
-            >
-              详细权重
-            </button>
-          </div>
-          <div className="grid grid-cols-2 rounded-sm border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
-            <button
-              type="button"
-              onClick={() =>
-                setConfig((prev) => ({
-                  ...prev,
-                  cluePolicy: {
-                    ...prev.cluePolicy,
-                    mode: "balanced16",
-                    weights: [1, 1, 1, 1, 1, 1, 0],
-                  },
-                }))
-              }
-              className={`rounded-[2px] py-1.5 sm:py-1 text-xs font-medium transition-colors ${
-                config.cluePolicy.mode === "balanced16"
-                  ? "bg-[var(--surface)] text-[var(--ink)] font-semibold shadow-2xs"
-                  : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
-              }`}
-            >
-              1–6 均衡（避 7）
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setConfig((prev) => ({
-                  ...prev,
-                  cluePolicy: {
-                    ...prev.cluePolicy,
-                    mode: "balanced17",
-                    weights: [1, 1, 1, 1, 1, 1, 1],
-                  },
-                }))
-              }
-              className={`rounded-[2px] py-1.5 sm:py-1 text-xs font-medium transition-colors ${
-                config.cluePolicy.mode === "balanced17"
-                  ? "bg-[var(--surface)] text-[var(--ink)] font-semibold shadow-2xs"
-                  : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
-              }`}
-            >
-              1–7 均衡
-            </button>
-          </div>
+            {advancedStrategyOpen ? (
+              <ChevronUp className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+            )}
+          </button>
+
+          {advancedStrategyOpen && (
+            <div className="mt-2.5 space-y-3">
+              {/* Objective Mode */}
+              <div className="grid grid-cols-2 rounded-sm border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
+                {(
+                  [
+                    ["lexicographic", "按优先级排序"],
+                    ["weighted", "自定义权重"],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() =>
+                      setConfig((prev) => ({ ...prev, objective: mode }))
+                    }
+                    className={`rounded-[2px] py-1.5 sm:py-1 text-xs font-medium transition-colors ${
+                      config.objective === mode
+                        ? "bg-[var(--surface)] text-[var(--ink)] font-semibold shadow-2xs"
+                        : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {config.objective === "weighted" && (
+                <div className="space-y-2 text-xs">
+                  {(
+                    [
+                      ["clue", "线索权重"],
+                      ["op_exp", "干员经验权重"],
+                      ["wp_exp", "武器经验权重"],
+                      ["grow", "培养权重"],
+                    ] as [Category, string][]
+                  ).map(([cat, label]) => (
+                    <div key={cat} className="space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-[var(--ink-muted)]">{label}</span>
+                        <span className="font-semibold tabular-nums">
+                          {config.weights[cat].toFixed(1)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={3}
+                        step={0.1}
+                        value={config.weights[cat]}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            weights: {
+                              ...prev.weights,
+                              [cat]: Number(e.target.value),
+                            },
+                          }))
+                        }
+                        className="w-full accent-[var(--accent)]"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Quick Clue Preset */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink)]">
+                    <span>线索偏好</span>
+                    <HelpTip title="为什么要避开线索 7？">
+                      <p>
+                        线索 7（塞什卡）在日常收集中更容易溢出。选「1–6 均衡（避 7）」会在保证总产速的同时尽量让线索 1–6 产出更平均，并避开带线索 7 概率加成的干员。
+                      </p>
+                    </HelpTip>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileConfigOpen(false);
+                      setActiveTab("clues");
+                    }}
+                    className="text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] hover:underline"
+                  >
+                    详细权重
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 rounded-sm border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        cluePolicy: {
+                          ...prev.cluePolicy,
+                          mode: "balanced16",
+                          weights: [1, 1, 1, 1, 1, 1, 0],
+                        },
+                      }))
+                    }
+                    className={`rounded-[2px] py-1.5 sm:py-1 text-xs font-medium transition-colors ${
+                      config.cluePolicy.mode === "balanced16"
+                        ? "bg-[var(--surface)] text-[var(--ink)] font-semibold shadow-2xs"
+                        : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    1–6 均衡（避 7）
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        cluePolicy: {
+                          ...prev.cluePolicy,
+                          mode: "balanced17",
+                          weights: [1, 1, 1, 1, 1, 1, 1],
+                        },
+                      }))
+                    }
+                    className={`rounded-[2px] py-1.5 sm:py-1 text-xs font-medium transition-colors ${
+                      config.cluePolicy.mode === "balanced17"
+                        ? "bg-[var(--surface)] text-[var(--ink)] font-semibold shadow-2xs"
+                        : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    1–7 均衡
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Active Locks Summary */}
@@ -1156,33 +1513,90 @@ export function App() {
               aria-hidden="true"
             />
             <nav
-              aria-label="efkit 工具切换"
-              className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5"
+              data-tour="nav-architecture"
+              aria-label="efkit 功能切换"
+              className="flex items-center gap-1.5 sm:gap-2"
             >
-              {(
-                [
-                  ["dijiang", "帝江号排班", "排班"],
-                  ["planner", "养成规划", "养成"],
-                ] as const
-              ).map(([toolId, desktopLabel, mobileLabel]) => {
-                const isActive = activeTool === toolId;
-                return (
-                  <button
-                    key={toolId}
-                    type="button"
-                    aria-current={isActive ? "page" : undefined}
-                    onClick={() => setActiveTool(toolId)}
-                    className={`rounded-[4px] px-2 py-1 sm:px-2.5 text-xs transition-colors ${
-                      isActive
-                        ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs"
-                        : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                    }`}
-                  >
-                    <span className="hidden sm:inline">{desktopLabel}</span>
-                    <span className="sm:hidden">{mobileLabel}</span>
-                  </button>
-                );
-              })}
+              {/* Group 1: Planning & Solver Tools */}
+              <div className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
+                {(
+                  [
+                    ["dijiang", "帝江号排班", "排班", null],
+                    [
+                      "planner",
+                      "养成规划",
+                      "养成",
+                      plannerSummary.activeGoalCount > 0
+                        ? plannerSummary.activeGoalCount
+                        : null,
+                    ],
+                  ] as const
+                ).map(([toolId, desktopLabel, mobileLabel, badge]) => {
+                  const isActive = activeTool === toolId;
+                  return (
+                    <button
+                      key={toolId}
+                      type="button"
+                      aria-current={isActive ? "page" : undefined}
+                      onClick={() => setActiveTool(toolId)}
+                      className={`inline-flex items-center gap-1 rounded-[4px] px-2 py-1 sm:px-2.5 text-xs transition-colors ${
+                        isActive
+                          ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs"
+                          : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      <span className="hidden sm:inline">{desktopLabel}</span>
+                      <span className="sm:hidden">{mobileLabel}</span>
+                      {badge != null && (
+                        <span className="rounded-xs bg-[var(--accent-bg)] px-1 text-[10px] font-bold tabular-nums text-[var(--ink)]">
+                          {badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span
+                className="hidden h-3.5 w-px shrink-0 bg-[var(--border)] md:inline-block"
+                aria-hidden="true"
+              />
+
+              {/* Group 2: Account Data Base Tables */}
+              <div className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
+                <span className="hidden px-1.5 text-[10px] font-semibold text-[var(--ink-muted)] lg:inline">
+                  底表
+                </span>
+                {(
+                  [
+                    ["roster", "干员名册", "名册", totalOwnedRoster],
+                    ["inventory", "材料仓库", "仓库", null],
+                  ] as const
+                ).map(([toolId, desktopLabel, mobileLabel, badge]) => {
+                  const isActive = activeTool === toolId;
+                  return (
+                    <button
+                      key={toolId}
+                      type="button"
+                      aria-current={isActive ? "page" : undefined}
+                      onClick={() => setActiveTool(toolId)}
+                      className={`inline-flex items-center gap-1 rounded-[4px] px-2 py-1 sm:px-2.5 text-xs transition-colors ${
+                        isActive
+                          ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs"
+                          : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      <span className="hidden sm:inline">{desktopLabel}</span>
+                      <span className="sm:hidden">{mobileLabel}</span>
+                      {badge != null && (
+                        <span className="hidden rounded-xs bg-[var(--surface)] px-1 text-[10px] font-semibold tabular-nums text-[var(--ink-muted)] sm:inline">
+                          {badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </nav>
             {activeTool === "dijiang" && (
               <>
@@ -1209,6 +1623,8 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => {
+                    const maxed = createDefaultProfileRoster("maxed");
+                    setProfileRoster(maxed);
                     const next: WorkspaceConfig = {
                       ...config,
                       operators: createMaxedRoster(),
@@ -1218,40 +1634,10 @@ export function App() {
                     setNotice(`已切换全 ${CATALOG.length} 名干员（含米米诺、小刻）精四满技能 + 全设施满级`);
                     runSolve(next);
                   }}
-                  className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                  className="hidden xl:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
                   全干员精四满级
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  导入 JSON
-                </button>
-                <button
-                  type="button"
-                  onClick={() => downloadJson("efkit-dijiang-workspace.json", config)}
-                  className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  导出
-                </button>
-                <button
-                  type="button"
-                  onClick={handleStartTour}
-                  className="hidden lg:inline-flex relative items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                >
-                  <Compass className="h-3.5 w-3.5 text-[var(--cat-clue)]" />
-                  新手引导
-                  {!tourSeen && (
-                    <span
-                      aria-hidden="true"
-                      className="h-1.5 w-1.5 rounded-full bg-[var(--accent-bright)]"
-                    />
-                  )}
                 </button>
 
                 {/* Mobile / Tablet Config Drawer Trigger */}
@@ -1271,6 +1657,39 @@ export function App() {
                 </button>
               </>
             )}
+
+            {/* Page-Aware Interactive Guide — available on ALL 4 pages */}
+            <button
+              type="button"
+              onClick={handleStartTour}
+              className="inline-flex relative h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            >
+              <Compass className="h-3.5 w-3.5 text-[var(--cat-clue)]" />
+              <span>导引</span>
+              {!tourSeenForActive && (
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--accent-bright)]"
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              导入
+            </button>
+            <button
+              type="button"
+              onClick={handleExportArchive}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              导出
+            </button>
 
             <button
               type="button"
@@ -1318,11 +1737,27 @@ export function App() {
 
         {activeTool === "planner" ? (
           <UpgradePlanner
-            scheduleResult={result}
-            currentMfg={config.mfg}
-            solvingSchedule={solving}
-            onApplyRecommendedMfg={handleApplyRecommendedMfg}
-            onGoToDijiang={() => setActiveTool("dijiang")}
+            state={plannerState}
+            summary={plannerSummary}
+            inventory={sharedInventory}
+            roster={profileRoster}
+            currentGrow={config.grow}
+            onChangeState={(updater) => setPlannerState(updater)}
+            onChangeInventory={setSharedInventory}
+            onGraduateGoal={handleGraduateGoal}
+          />
+        ) : activeTool === "roster" ? (
+          <RosterPage
+            roster={profileRoster}
+            onChangeRoster={updateProfileRosterAndSync}
+            plannedOperatorNames={plannedOperatorNames}
+            onQuickPlanOperator={handleQuickPlanFromRoster}
+          />
+        ) : activeTool === "inventory" ? (
+          <InventoryPage
+            inventory={sharedInventory}
+            onChangeInventory={setSharedInventory}
+            demandByItem={demandByItem}
           />
         ) : (
         <div className="grid grid-cols-1 gap-4 lg:gap-5 lg:grid-cols-12">
@@ -1644,11 +2079,11 @@ export function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => downloadJson("efkit-dijiang-workspace.json", config)}
+                  onClick={handleExportArchive}
                   className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--ink)]"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  导出配置
+                  导出档案
                 </button>
               </div>
 
@@ -1678,7 +2113,10 @@ export function App() {
         open={rosterOpen}
         onClose={() => setRosterOpen(false)}
         operators={config.operators}
-        onChangeOperators={(operators) => setConfig((prev) => ({ ...prev, operators }))}
+        onChangeOperators={(operators) => {
+          setProfileRoster((prev) => mergeSolverEntriesIntoProfile(prev, operators));
+          setConfig((prev) => ({ ...prev, operators }));
+        }}
         onTriggerImport={() => fileInputRef.current?.click()}
       />
     </div>
