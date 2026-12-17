@@ -36,7 +36,7 @@ import {
   selectRosterWeaponIds,
   type AppSnapshot,
 } from "./lib/account-store";
-import type { CombatPlannerState } from "./lib/combat-data";
+import type { CombatPlannerState } from "./lib/combat";
 import {
   ESSENCE_CATALOG,
   type EssencePlannerState,

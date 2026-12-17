@@ -1,26 +1,26 @@
 import {
   COMBAT_CATALOG,
-  computeOperatorPanelStats,
   EQUIP_BY_ID,
-  getSkillBlackboard,
-  getSkillCooldown,
-  recommendGearForRole,
-  resolveMainControlOp,
-  resolvePrimaryCarryLoadout,
-  weaponRanksFromRefine,
   type CombatElement,
-  type CombatPlannerState,
-  type OperatorCombatLoadout,
-  type OperatorPanelStats,
   type RotationStepSpec,
   type TimelineActionKind,
-} from "./combat-data";
-import { buildEquipCandidatesForSlot } from "./combat-simulator";
+} from "./catalog";
+import {
+  buildEquipCandidatesForSlot,
+  prepareWorkingSquadForTier,
+  resolveMainControlOp,
+  resolvePrimaryCarryLoadout,
+  type CombatPlannerState,
+} from "./loadout";
+import {
+  compileOperatorSkillSpec,
+  computeOperatorPanelStats,
+  type CompiledSkillCoeffs,
+  type OperatorCombatLoadout,
+  type OperatorPanelStats,
+} from "./panel";
 
-export type CombatWasmMode =
-  | "optimize_gear"
-  | "beam_search_rotation"
-  | "joint_gear_and_beam";
+export type CombatWasmMode = "optimize_gear" | "beam_search_rotation";
 
 export interface RustPanelSpec {
   base_atk_total: number;
@@ -71,66 +71,9 @@ export interface RustOperatorSlotSpec {
   potential: number;
   level: number;
   battle_tags_mask: number;
-  attack_phys: boolean;
-  battle_phys: boolean;
-  combo_phys: boolean;
-  ult_phys: boolean;
-  attack_mult: number;
-  attack_poise: number;
-  attack_atb: number;
-  plunge_mult: number;
-  battle_sp_cost: number;
-  battle_mult: number;
-  battle_poise: number;
-  battle_vals: [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-  ];
-  combo_base_cd: number;
-  combo_mult: number;
-  combo_poise: number;
-  combo_usp: number;
-  combo_atb: number;
-  combo_vals: [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-  ];
-  ult_base_cost: number;
-  ult_cd: number;
-  ult_mult: number;
-  ult_poise: number;
-  ult_atb: number;
-  ult_vals: [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-  ];
+  skills: CompiledSkillCoeffs;
   current_cand_idx: number;
   candidates: RustEquipCandidateSpec[];
-  non_charge_swaps: RustEquipCandidateSpec[];
 }
 
 export interface RustCombatSolveRequest {
@@ -451,30 +394,6 @@ function encodeBattleTagsMask(tags: readonly string[]): number {
   return m;
 }
 
-export function prepareWorkingSquadForTier(
-  squad: CombatPlannerState["squad"],
-  presetTier?: "0+1" | "5+6"
-): CombatPlannerState["squad"] {
-  return squad.map((slot) => {
-    if (!presetTier) {
-      return { ...slot, equipForge: 3 as const };
-    }
-    const isMax = presetTier === "5+6";
-    const rec = recommendGearForRole(slot.operatorName, slot.role);
-    return {
-      ...slot,
-      elite: 4,
-      level: 90,
-      potential: (isMax ? 5 : 0) as 0 | 1 | 2 | 3 | 4 | 5,
-      skillLevels: [12, 12, 12, 12] as [number, number, number, number],
-      weaponId: rec.weaponId || slot.weaponId,
-      weaponLevel: 90,
-      weaponRanks: weaponRanksFromRefine(isMax ? 6 : 1),
-      equipForge: 3 as const,
-    };
-  }) as CombatPlannerState["squad"];
-}
-
 export function buildCombatSolveRequest(
   state: CombatPlannerState,
   opts: {
@@ -507,323 +426,23 @@ export function buildCombatSolveRequest(
   const enemy =
     COMBAT_CATALOG.enemies.find((e) => e.id === state.target.enemyId) ??
     COMBAT_CATALOG.enemies[0];
-  const needCandidates =
-    opts.mode === "optimize_gear" || opts.mode === "joint_gear_and_beam";
+  const needCandidates = opts.mode === "optimize_gear";
 
   const slots: RustOperatorSlotSpec[] = activeSlots.map((slot) => {
     const opName = slot.operatorName;
     const op = COMBAT_CATALOG.operators[opName];
-    const pot = slot.potential ?? 0;
-
-    // 1. Attack chain & plunge coefficients
-    const atkLvIdx = Math.max(0, Math.min(11, slot.skillLevels[0] - 1));
-    let attackMult = 0;
-    let attackPoise = 17;
-    let attackAtb = 19;
-    let plungeMult = 1.8;
-    for (const sub of op.skills.attack.subSkills) {
-      const sbb = sub.levels[atkLvIdx] ?? {};
-      if (sub.id.includes("plunging")) {
-        plungeMult = sbb.display_atk_scale ?? sbb.atk_scale ?? 1.8;
-        continue;
-      }
-      if (sub.id.includes("power")) continue;
-      attackMult += sbb.display_atk_scale ?? sbb.atk_scale ?? 0;
-      if (sbb.poise || sbb.attack_poise) {
-        attackPoise = sbb.poise ?? sbb.attack_poise;
-      }
-      if (sbb.atb) attackAtb = sbb.atb;
-    }
-    if (attackMult <= 0) attackMult = 3.2;
-
-    // 2. Battle skill coefficients
-    const bLv = slot.skillLevels[1];
-    const bbb = getSkillBlackboard(
-      op.skills.battle,
-      0,
-      bLv,
-      opName,
-      pot,
-      "battle"
-    );
-    let battleMult =
-      bbb.atk_scale_display ??
-      bbb.display_atk_scale ??
-      (bbb.atk_scale ?? 0) + (bbb.atk_scale2 ?? 0) + (bbb.atk_scale_1 ?? 0);
-    const battleVals: [
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-    ] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-
-    if (opName === "小刻") {
-      battleVals[0] = bbb.atk_scale_display ?? 3.0;
-      battleVals[1] = bbb.atk_scale_per_weapon ?? 1.0;
-    } else if (opName === "莱万汀") {
-      const bUlt = getSkillBlackboard(
-        op.skills.battle,
-        1,
-        bLv,
-        opName,
-        pot,
-        "battle"
-      );
-      battleVals[0] = (bbb.atk_scale ?? 1.4) + (bbb.atk_scale_2 ?? 0.14) * 10;
-      battleVals[1] = bbb.atk_scale_3 ?? 7.7;
-      battleVals[2] = bbb.extra_usp ?? 100;
-      battleVals[3] = (bUlt.atk_scale ?? 3.3) + (bUlt.atk_scale_2 ?? 3.7);
-      battleVals[4] = bUlt.atk_scale_3 ?? 9.0;
-    } else if (opName === "提弗洛斯") {
-      const f1 = getSkillBlackboard(op.skills.battle, 3, bLv);
-      const f5 = getSkillBlackboard(op.skills.battle, 7, bLv);
-      battleVals[0] =
-        0.5 + (f1.atk_scale_base ?? 0.65) * 4 + (f5.atk_scale_base ?? 1.0);
-      battleVals[1] = f5.atb ?? 23;
-      battleVals[2] = f1.usp_recover ?? 12;
-      battleVals[3] = f1.enchence_burst_damage_rate ?? 1.3;
-    } else if (opName === "诀") {
-      battleVals[0] = bbb.atk_scale_wisd ?? 5.0;
-      battleVals[1] = bbb.atk_scale_will ?? 3.0;
-    } else if (opName === "庄方宜") {
-      const bUlt = getSkillBlackboard(
-        op.skills.battle,
-        1,
-        bLv,
-        opName,
-        pot,
-        "battle"
-      );
-      battleVals[0] = bbb.atk_scale ?? 0.45;
-      battleVals[1] = bUlt.atk_scale ?? 0.45;
-      battleVals[2] = bbb.final_rate ?? 6.0;
-      battleVals[3] = bbb.atb_return ?? 0;
-    } else if (opName === "伊冯") {
-      battleVals[0] = (bbb.atk_scale ?? 2.5) + (bbb.atk_scale2 ?? 1.5);
-      battleVals[1] = bbb.atk_scale_layer ?? 2.0;
-    } else if (opName === "汤汤") {
-      battleVals[0] = bbb.display_atk_scale1 ?? 1.8;
-      battleVals[1] = bbb.display_atk_scale2 ?? 3.0;
-      battleVals[2] = (bbb.rate_spellvulnerable ?? 0.05) + 0.05;
-      battleVals[3] = (bbb.rate_spellvulnerable_02 ?? 0.1) + 0.05;
-    } else if (opName === "艾尔黛拉") {
-      battleVals[0] = bbb.rate_vul_base ?? 0.2;
-    } else if (opName === "洁尔佩塔") {
-      battleMult =
-        (bbb.display_atk_scale_pull ?? 2.19) +
-        (bbb.atk_scale_explosion ?? 1.3);
-    } else if (opName === "安塔尔") {
-      battleVals[0] = bbb.rate ?? 0.1;
-    } else if (opName === "赛希") {
-      battleVals[0] = bbb.atk_up ?? 0.15;
-    } else if (opName === "梨诺") {
-      battleVals[0] = bbb.atk_up ?? 0.1;
-    } else if (opName === "祀") {
-      battleVals[0] = bbb.ink_damage_rate ?? 0.13;
-    } else if (opName === "别礼") {
-      battleMult = bbb.atk_scale ?? 3.2;
-      battleVals[0] = bbb.atb ?? 30;
-      battleVals[1] = bbb.usp ?? 16;
-    } else if (opName === "弧光") {
-      battleVals[0] = (bbb.atk_scale ?? 1.01) + (bbb.atk_scale2 ?? 4.05);
-    } else if (opName === "狼卫") {
-      battleVals[0] =
-        (bbb.display_atk_scale ?? 2.3) + (bbb.atk_scale_plus ?? 8.5);
-    } else if (opName === "骏卫") {
-      battleMult = (bbb.atk_scale ?? 1.92) + (bbb.atk_scale2 ?? 2.38);
-      battleVals[0] = bbb.atb_return ?? 0;
-    } else if (opName === "黎风") {
-      battleMult = (bbb.atk_scale ?? 0.86) * 2 + (bbb.atk_scale2 ?? 2.68);
-      battleVals[0] = bbb.phy_resist_down ?? 0.12;
-    } else if (opName === "卡缪") {
-      battleVals[0] = bbb.vulnerable_scale ?? 0.07;
-    }
-
-    // 3. Combo skill coefficients
-    const cLv = slot.skillLevels[2];
-    const cbb = getSkillBlackboard(
-      op.skills.combo,
-      0,
-      cLv,
-      opName,
-      pot,
-      "combo"
-    );
-    let comboMult =
-      cbb.display_atk_scale ??
-      cbb.atk_scale_display ??
-      (cbb.atk_scale ?? 0) + (cbb.atk_scale2 ?? 0) + (cbb.atk_scale_boom ?? 0);
-    let comboUsp = cbb.usp ?? 10;
-    let comboAtb = cbb.atb ?? 0;
-    const comboVals: [
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-    ] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-
-    if (opName === "提弗洛斯") {
-      comboMult = (cbb.atk_scale ?? 2.0) + (cbb.atk_scale_persistent ?? 1.0) * 3;
-    } else if (opName === "诀") {
-      comboVals[0] =
-        (cbb.atk_scale_boom ?? 1.2) + (cbb.display_atk_scale_laser_wisd ?? 5.0);
-      comboVals[1] = cbb.atk_scale_touch ?? 0.8;
-      comboVals[2] = cbb.atk_scale_boom ?? 1.2;
-    } else if (opName === "祀") {
-      comboVals[0] = (cbb.atk_scale ?? 0.4) * 10 + (cbb.atk_scale2 ?? 3.5);
-      comboVals[1] = cbb.atk_scale2_1 ?? 1.0;
-      comboVals[2] = cbb.potential2_base ?? 0;
-      comboVals[3] = cbb.potential2_enhance ?? 0.03;
-    } else if (opName === "卡缪") {
-      comboAtb = Math.round((cbb.atb ?? 20) * 10) / 10;
-      const cbb2 = getSkillBlackboard(
-        op.skills.combo,
-        1,
-        cLv,
-        opName,
-        pot,
-        "combo"
-      );
-      comboVals[0] = cbb2.display_atk_scale_2 ?? 5.0;
-      comboVals[1] =
-        Math.round(((cbb2.atb ?? 20) + (cbb2.atb_ex ?? 20)) * 10) / 10;
-    } else if (opName === "莱万汀") {
-      comboMult = cbb.atk_scale ?? 5.4;
-      comboUsp = cbb.usp_1_display ?? 25;
-    } else if (opName === "艾尔黛拉") {
-      comboMult = (cbb.atk_scale ?? 1.0) + (cbb.atk_scale_boom ?? 2.5);
-    } else if (opName === "庄方宜") {
-      comboMult = cbb.atk_scale ?? 3.6;
-      comboVals[0] = 5.4;
-    } else if (opName === "伊冯") {
-      comboMult =
-        (cbb.atk_scale_tick ?? 1.0) * 4 + (cbb.atk_scale_boom ?? 2.0);
-      comboUsp = (cbb.usp ?? 10) + (cbb.usp_extra ?? 10);
-    } else if (opName === "别礼") {
-      comboVals[0] = cbb.usp_base ?? 40;
-      comboVals[1] = cbb.usp ?? 15;
-      comboVals[2] = (cbb.atk_scale ?? 1.6) + (cbb.atk_scale2 ?? 1.6);
-      comboVals[3] = cbb.atk_scale3 ?? 2.4;
-    } else if (opName === "骏卫") {
-      comboMult =
-        (cbb.atk_scale ?? 0.95) +
-        (cbb.atk_scale2 ?? 1.22) +
-        (cbb.atk_scale4 ?? 2.97);
-      comboAtb = Math.round((cbb.atb4 ?? 23) * (cbb.atb_ratio ?? 1));
-    } else if (opName === "黎风") {
-      comboMult = (cbb.atk_scale ?? 1.05) + (cbb.atk_scale2 ?? 3.75);
-    }
-
-    // 4. Ultimate skill coefficients
-    const uLv = slot.skillLevels[3];
-    const ubb = getSkillBlackboard(
-      op.skills.ultimate,
-      0,
-      uLv,
-      opName,
-      pot,
-      "ultimate"
-    );
-    let ultMult =
-      ubb.display_atk_scale ??
-      (ubb.atk_scale ?? 0) +
-        (ubb.atk_scale_1 ?? 0) +
-        (ubb.atk_scale_2 ?? 0) +
-        (ubb.atk_scale_3 ?? 0) +
-        (ubb.atk_scale1 ?? 0) +
-        (ubb.atk_scale2 ?? 0) +
-        (ubb.atk_scale3 ?? 0) +
-        (ubb.atk_scale4 ?? 0);
-    const ultVals: [
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-    ] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-
-    if (opName === "小刻") {
-      ultMult =
-        (ubb.atk_scale ?? 1.6) +
-        (ubb.atk_scale_2 ?? 2.0) +
-        (ubb.atk_scale_3 ?? 2.4);
-    } else if (opName === "提弗洛斯") {
-      ultMult =
-        (ubb.atk_scale_main ?? 3.0) +
-        (ubb.atk_scale_center ?? 2.0) * 5.5;
-    } else if (opName === "莱万汀") {
-      ultMult = 0;
-    } else if (opName === "管理员") {
-      ultMult = ubb.atk_scale ?? 8.0;
-      ultVals[0] = ubb.originum_ult_break_scale ?? 6.0;
-    } else if (opName === "诀") {
-      ultMult = ubb.atk_scale ?? 1.8;
-      ultVals[0] = ubb.display_atk_scale_laser ?? 3.6;
-      const ubb2 = getSkillBlackboard(
-        op.skills.ultimate,
-        1,
-        uLv,
-        opName,
-        pot,
-        "ultimate"
-      );
-      ultVals[3] = ubb2.atk_scale ?? 14.4;
-      ultVals[4] = ubb2.atk_scale_will ?? 3.6;
-    } else if (opName === "汤汤") {
-      ultVals[0] = ubb.display_atk_scale ?? 3.2;
-      ultVals[1] = ubb.atk_scale_2 ?? 4.0;
-      const ubb2 = getSkillBlackboard(
-        op.skills.ultimate,
-        1,
-        uLv,
-        opName,
-        pot,
-        "ultimate"
-      );
-      ultVals[2] = ubb2.atk_scale ?? 7.0;
-    } else if (opName === "萤石") {
-      ultMult =
-        (ubb.atk_scale1 ?? 2.5) +
-        (ubb.atk_scale2 ?? 2.5) +
-        (ubb.atk_scale3 ?? 2.5) +
-        (ubb.atk_scale4 ?? 2.5);
-    } else if (opName === "梨诺") {
-      ultMult = (ubb.atk_scale_2 ?? 6.4) + (ubb.display_atk_scale ?? 3.2);
-    } else if (opName === "祀") {
-      ultMult = (ubb.atk_scale ?? 0.4) * 8 + (ubb.atk_scale_2 ?? 1.8);
-      ultVals[0] = ubb.enhance_final ?? 0.36;
-    } else if (opName === "别礼") {
-      ultMult = (ubb.atk_scale ?? 4.0) * 2 + (ubb.atk_scale2 ?? 8.0);
-    } else if (opName === "弧光") {
-      ultMult = (ubb.atk_scale1 ?? 3.5) + (ubb.atk_scale2 ?? 5.5);
-    } else if (opName === "伊冯") {
-      ultVals[0] = 4.0 + (ubb.atk_scale2 ?? 3.0);
-      ultVals[1] = ubb.atk_scale_extra ?? 6.0;
-    }
-
-    // 5. Candidates (full 64-step candidate lattice when solving gear; single current panel when pure beam-search!)
     const curPanel = computeOperatorPanelStats(slot, activeSlots);
+    const skills = compileOperatorSkillSpec(slot, curPanel);
+
     const rawCands = needCandidates
       ? buildEquipCandidatesForSlot(slot, activeSlots)
       : curPanel
-        ? [{ equipIds: [...slot.equipIds] as [string, string, string, string], panel: curPanel }]
+        ? [
+            {
+              equipIds: [...slot.equipIds] as [string, string, string, string],
+              panel: curPanel,
+            },
+          ]
         : [];
 
     if (
@@ -841,11 +460,6 @@ export function buildCombatSolveRequest(
       rawCands.findIndex(
         (c) => c.equipIds.join(",") === slot.equipIds.join(",")
       )
-    );
-    const baseComboCd = Math.max(
-      1.5,
-      getSkillCooldown(op.skills.combo, cLv) +
-        (curPanel?.potentialComboCdDelta ?? 0)
     );
 
     const candidates: RustEquipCandidateSpec[] = rawCands.map((c) => ({
@@ -866,36 +480,12 @@ export function buildCombatSolveRequest(
             ? 2
             : 0,
       ult_rule: slot.ultRule === "asap" ? 1 : 0,
-      potential: pot,
+      potential: slot.potential ?? 0,
       level: slot.level,
       battle_tags_mask: encodeBattleTagsMask(op.skills.battle.tags),
-      attack_phys: op.skills.attack.desc.includes("物理伤害"),
-      battle_phys: op.skills.battle.desc.includes("物理伤害"),
-      combo_phys: op.skills.combo.desc.includes("物理伤害"),
-      ult_phys: op.skills.ultimate.desc.includes("物理伤害"),
-      attack_mult: attackMult,
-      attack_poise: attackPoise,
-      attack_atb: attackAtb,
-      plunge_mult: plungeMult,
-      battle_sp_cost: op.skills.battle.spCost || 100,
-      battle_mult: battleMult,
-      battle_poise: bbb.poise ?? 10,
-      battle_vals: battleVals,
-      combo_base_cd: baseComboCd,
-      combo_mult: comboMult,
-      combo_poise: cbb.poise ?? 8,
-      combo_usp: comboUsp,
-      combo_atb: comboAtb,
-      combo_vals: comboVals,
-      ult_base_cost: Math.max(60, op.skills.ultimate.ultCost || 100),
-      ult_cd: op.skills.ultimate.cd || 15,
-      ult_mult: ultMult,
-      ult_poise: ubb.poise ?? 15,
-      ult_atb: ubb.atb ?? 0,
-      ult_vals: ultVals,
+      skills,
       current_cand_idx: curIdx,
       candidates,
-      non_charge_swaps: [],
     };
   });
 

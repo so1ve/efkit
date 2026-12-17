@@ -1,12 +1,12 @@
 import init, { solve_combat_json } from "../wasm/endfield_solver.js";
-import type { CombatPlannerState, RotationStepSpec } from "../lib/combat-data";
-import { optimizeSquadGearForThreshold } from "../lib/combat-simulator";
 import {
   applyRustCombatResponseToSquad,
   buildCombatSolveRequest,
+  type CombatPlannerState,
   type CombatWasmMode,
+  type RotationStepSpec,
   type RustCombatSolveResponse,
-} from "../lib/combat-wasm-bridge";
+} from "../lib/combat";
 
 let initialized: Promise<unknown> | null = null;
 
@@ -40,7 +40,6 @@ export interface CombatWorkerSuccess {
   totalElapsedMs: number;
   simsEvaluated: number;
   nodesVisited: number;
-  backend: "rust-wasm" | "ts-fallback";
 }
 
 export interface CombatWorkerFailure {
@@ -83,34 +82,9 @@ self.onmessage = async (event: MessageEvent<CombatWorkerRequest>) => {
       totalElapsedMs,
       simsEvaluated: parsed.sims_evaluated,
       nodesVisited: parsed.nodes_visited,
-      backend: "rust-wasm",
     };
     self.postMessage(msg);
   } catch (err) {
-    // Graceful pruned-TS fallback inside Worker if WASM fails to instantiate
-    try {
-      if (mode === "optimize_gear" || mode === "joint_gear_and_beam") {
-        const squad = optimizeSquadGearForThreshold(state, { presetTier });
-        const totalElapsedMs =
-          Math.round((performance.now() - tStart) * 10) / 10;
-        const msg: CombatWorkerSuccess = {
-          id,
-          ok: true,
-          mode,
-          squad,
-          timeline: null,
-          wasmElapsedMs: totalElapsedMs,
-          totalElapsedMs,
-          simsEvaluated: 0,
-          nodesVisited: 0,
-          backend: "ts-fallback",
-        };
-        self.postMessage(msg);
-        return;
-      }
-    } catch {
-      // Fall through to error message
-    }
     const fail: CombatWorkerFailure = {
       id,
       ok: false,

@@ -3,7 +3,7 @@ import {
   sanitizeCombatState,
   saveCombatState,
   type CombatPlannerState,
-} from "./combat-data";
+} from "./combat";
 import {
   ESSENCE_CATALOG,
   loadEssenceState,

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CombatPlannerState, RotationStepSpec } from "./combat-data";
-import type { CombatWasmMode } from "./combat-wasm-bridge";
+import type {
+  CombatPlannerState,
+  CombatWasmMode,
+  RotationStepSpec,
+} from "./combat";
 import type {
   CombatWorkerMessage,
   CombatWorkerRequest,
@@ -13,7 +16,6 @@ export interface CombatSolveStats {
   totalElapsedMs: number;
   simsEvaluated: number;
   nodesVisited: number;
-  backend: "rust-wasm" | "ts-fallback";
 }
 
 export function useCombatWorker() {
@@ -63,7 +65,6 @@ export function useCombatWorker() {
           totalElapsedMs: okData.totalElapsedMs,
           simsEvaluated: okData.simsEvaluated,
           nodesVisited: okData.nodesVisited,
-          backend: okData.backend,
         };
         setWorkerError(null);
         setLastStats(stats);
