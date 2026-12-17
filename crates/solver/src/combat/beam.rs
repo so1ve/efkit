@@ -5,11 +5,11 @@ use super::sim::{FastSimState, SimSummary, StepCompact};
 use super::{
     ACT_ATTACK_CHAIN, ACT_BATTLE_SKILL, ACT_COMBO_SKILL, ACT_FIELD_PICKUP, ACT_LIINO_TOGGLE,
     ACT_PLUNGING_ATTACK, ACT_STANCE_CANCEL, ACT_ULTIMATE_P2, ACT_ULTIMATE_SKILL, ACT_WAIT_SP,
-    CombatSolveRequest, ELEM_CRYST, ELEM_FIRE, OP_CAMILLE, OP_JSSPSI, OP_JUE, OP_LAEVAT,
-    OP_LASTRITE, OP_LIINO, OP_MIFU, OP_SWEETPIE, OP_TANGTANG, OP_WULFGARD, OP_YVONNE, OP_ZHUANG,
-    PH_BURST, PH_CHARGE, PH_READY, PH_SETUP, PanelSpec, ROLE_BATTERY, ROLE_SUPPORT,
-    SP_NATURAL_REGEN_PER_SEC, TAG_FIRE_INFLICT, TAG_NATURAL_INFLICT, TAG_PULSE_INFLICT,
-    ULT_ALIGN_BURST, ULT_ASAP,
+    CombatSolveRequest, ELEM_CRYST, ELEM_FIRE, OP_CAMILLE, OP_DAPAN, OP_JSSPSI, OP_JUE, OP_LAEVAT,
+    OP_LASTRITE, OP_LIINO, OP_MIFU, OP_MIMINO, OP_POGRANI, OP_ROSSI, OP_SWEETPIE, OP_TANGTANG,
+    OP_WULFGARD, OP_YVONNE, OP_ZHUANG, PH_BURST, PH_CHARGE, PH_READY, PH_SETUP, PanelSpec,
+    ROLE_BATTERY, ROLE_SUPPORT, SP_NATURAL_REGEN_PER_SEC, TAG_FIRE_INFLICT, TAG_NATURAL_INFLICT,
+    TAG_PULSE_INFLICT, ULT_ALIGN_BURST, ULT_ASAP,
 };
 
 #[derive(Clone)]
@@ -45,7 +45,11 @@ fn state_dedup_signature(node: &BeamNode, n: usize) -> u64 {
         | (u64::from(rt.jsspsi_ink_until > rt.t) << 2)
         | (u64::from(rt.lastrite_infusion_until > rt.t) << 3)
         | (u64::from(rt.tang_graphic_until > rt.t) << 4)
-        | (u64::from(rt.jue_array_until > rt.t) << 5);
+        | (u64::from(rt.jue_array_until > rt.t) << 5)
+        | (u64::from(rt.yvonne_ult_until > rt.t) << 6)
+        | (u64::from(rt.rossi_combo2_until > rt.t) << 7)
+        | (u64::from(rt.minghe_enhanced_until > rt.t) << 8)
+        | ((rt.mifu_stage as u64 & 0x3) << 9);
 
     t_b | (sp_b << 9) | (inf_b << 14) | (stk_b << 20) | (ult_b << 32) | (flags << 48)
 }
@@ -112,8 +116,8 @@ pub(super) fn beam_search_optimal_rotation(
         req.horizon_seconds
     };
 
-    let eval_terminal_obj = |dps: f64, total_dmg: f64, burst_dmg: f64, heavies: u8| -> f64 {
-        dps * 155.0 + total_dmg * 0.90 + burst_dmg * 0.18 - (heavies as f64) * 18_000.0
+    let eval_terminal_obj = |dps: f64, _total_dmg: f64, burst_dmg: f64, heavies: u8| -> f64 {
+        dps * 280.0 + burst_dmg * 0.12 - (heavies as f64) * 15_000.0
     };
 
     let baseline_heavies = baseline
@@ -156,7 +160,9 @@ pub(super) fn beam_search_optimal_rotation(
                 ls
             } else if let Some(zs) = zhuang_slot.filter(|_| rt.zhuang_ult_until > rt.t) {
                 zs
-            } else if let Some(ys) = yvonne_slot.filter(|_| rt.yvonne_instant_heavy) {
+            } else if let Some(ys) =
+                yvonne_slot.filter(|_| rt.yvonne_ult_until > rt.t || rt.yvonne_instant_heavy)
+            {
                 ys
             } else {
                 req.main_control_slot.min(n - 1)
@@ -209,7 +215,20 @@ pub(super) fn beam_search_optimal_rotation(
                             PH_CHARGE
                         };
                         branch_actions.push((i, ACT_COMBO_SKILL, ph, None));
-                        if !(req.slots[i].op_code == OP_LASTRITE && rt.inflict_stacks == 3) {
+                        let opc = req.slots[i].op_code;
+                        let can_hold_for_more_stacks = (opc == OP_LASTRITE
+                            && rt.inflict_stacks < 4)
+                            || (opc == OP_JSSPSI && rt.inflict_stacks > 0 && rt.inflict_stacks < 4)
+                            || (opc == OP_YVONNE
+                                && rt.inflict_stacks < 4
+                                && rt.frozen_until <= rt.t)
+                            || (opc == OP_ROSSI
+                                && rt.rossi_combo2_until > rt.t
+                                && rt.inflict_stacks > 0
+                                && rt.inflict_stacks < 4)
+                            || ((opc == OP_POGRANI || opc == OP_DAPAN)
+                                && rt.armor_break_stacks < 4);
+                        if !can_hold_for_more_stacks {
                             any_non_hold_combo = true;
                         }
                     }
@@ -263,7 +282,10 @@ pub(super) fn beam_search_optimal_rotation(
                         let opc = op.op_code;
                         let needed = if opc == OP_LIINO {
                             25.0
-                        } else if opc == OP_MIFU && rt.mifu_stage > 1 {
+                        } else if opc == OP_MIFU && rt.mifu_stage > 1 && rt.mifu_stage_until > rt.t
+                        {
+                            50.0
+                        } else if opc == OP_MIMINO && rt.mimino_unit_until > rt.t {
                             50.0
                         } else if opc == OP_ZHUANG
                             && rt.zhuang_ult_until > rt.t
@@ -274,6 +296,9 @@ pub(super) fn beam_search_optimal_rotation(
                             100.0
                         };
                         if rt.sp < needed {
+                            continue;
+                        }
+                        if opc == OP_MIMINO && rt.mimino_unit_until > rt.t {
                             continue;
                         }
                         if opc == OP_LIINO
@@ -328,6 +353,7 @@ pub(super) fn beam_search_optimal_rotation(
                     }
 
                     let tactical_heavy = rt.lastrite_infusion_until > rt.t
+                        || rt.yvonne_ult_until > rt.t
                         || rt.yvonne_instant_heavy
                         || rt.xaihi_crystal_charges > 0
                         || (rt.jue_array_until > rt.t && rt.jue_cluster_hits < 2)
@@ -466,7 +492,8 @@ pub(super) fn beam_search_optimal_rotation(
                     && (next_rt.jue_array_until <= next_rt.t
                         || !req.micro.jue_prison_pull_and_detonate)
                     && next_rt.tang_graphic_until <= next_rt.t
-                    && next_rt.laevat_ult_until <= next_rt.t + 6.0
+                    && next_rt.laevat_ult_until <= next_rt.t + 0.5
+                    && next_rt.yvonne_ult_until <= next_rt.t + 0.2
                     && next_rt.zhuang_ult_until <= next_rt.t + 17.0;
 
                 if (single_cycle && all_align_ults_done)
@@ -518,6 +545,8 @@ pub(super) fn beam_search_optimal_rotation(
                 }
                 let stack_prog = (next_rt.zhuang_swords as f64) * 28_000.0
                     + (next_rt.laevat_molten as f64) * 32_000.0
+                    + (next_rt.yvonne_ult_stacks as f64) * 18_000.0
+                    + (next_rt.minghe_yinlei_stacks as f64) * 22_000.0
                     + (next_rt.inflict_stacks as f64) * 16_000.0;
                 let time_cost = next_rt.t * 24_000.0 + (next_rt.heavy_count as f64) * 14_000.0;
                 let opt_sc = next_rt.total_damage + energy_prog + stack_prog - time_cost;

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { AlertTriangle, ArrowRight, CheckCircle2, Shield, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Sparkles } from "lucide-react";
 import {
   COMBAT_CATALOG,
   ELEMENT_COLORS,
@@ -14,6 +14,7 @@ import {
   type SquadSynergyReport,
   type StartMode,
 } from "../lib/combat";
+import { EnemyAvatar, resolveEnemyAvatar } from "./EnemyAvatar";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   formatWan,
@@ -55,6 +56,7 @@ export function CombatAnalyticsPanel({
       COMBAT_CATALOG.enemies.map((e) => ({
         value: e.id,
         label: `${e.tier === "boss" ? "[首领] " : e.tier === "dummy" ? "[木桩] " : "[精英] "}${e.name}`,
+        icon: resolveEnemyAvatar(e.id),
       })),
     []
   );
@@ -108,8 +110,12 @@ export function CombatAnalyticsPanel({
         className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
-          <div className="flex items-center gap-1.5">
-            <Shield className="h-4 w-4 text-[var(--ink-muted)]" />
+          <div className="flex items-center gap-2">
+            <EnemyAvatar
+              enemyId={selectedEnemy.id}
+              name={selectedEnemy.name}
+              size="sm"
+            />
             <h2 className="text-sm font-bold text-[var(--ink)]">
               靶场首领与抗性配置
             </h2>

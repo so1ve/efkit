@@ -5,15 +5,15 @@ use super::{
     ELEM_PULSE, ELEM_SPELL, OP_AKEKURI, OP_ALESH, OP_ANTAL, OP_ARCLIGHT, OP_ARDELIA, OP_AVYWENNA,
     OP_BOUNDA, OP_CAMILLE, OP_CHEN, OP_DAPAN, OP_ENDMIN, OP_ESTELLA, OP_GILBERTA, OP_JSSPSI,
     OP_JUE, OP_LAEVAT, OP_LASTRITE, OP_LIFENG, OP_LIINO, OP_MIFU, OP_MIMINO, OP_MINGHE,
-    OP_PERLICA, OP_POGRANI, OP_ROSSI, OP_SWEETPIE, OP_TANGTANG, OP_TYPHOEA, OP_WULFGARD, OP_XAIHI,
-    OP_YVONNE, OP_ZHUANG, OperatorSlotSpec, PH_BURST, PH_SETUP, PanelSpec,
+    OP_PERLICA, OP_POGRANI, OP_PURRCHE, OP_ROSSI, OP_SWEETPIE, OP_TANGTANG, OP_TYPHOEA,
+    OP_WULFGARD, OP_XAIHI, OP_YVONNE, OP_ZHUANG, OperatorSlotSpec, PH_BURST, PH_SETUP, PanelSpec,
     SP_NATURAL_REGEN_PER_SEC, SUIT_ATB01, SUIT_ATK01, SUIT_ATK02, SUIT_ATTRI01, SUIT_BURST01,
     SUIT_COMBO_CD01, SUIT_CRUSH_FRACTURE, SUIT_FIRE_NATR01, SUIT_POISE01, SUIT_PULSE_CRYST01,
     SUIT_SPELLBURST, SUIT_USP01, SUIT_USP02, TAG_AIRBORNE, TAG_CRYST_INFLICT, TAG_FIRE_INFLICT,
     TAG_KNOCKDOWN, TAG_NATURAL_INFLICT, TAG_NOGUARD, TAG_PULSE_INFLICT, TAG_RETURN,
 };
 
-const MAX_TIMED_BUFFS: usize = 20;
+const MAX_TIMED_BUFFS: usize = 28;
 
 // Buff IDs checked by rotation planner
 pub(super) const BUFF_TANG_VULN: u16 = 730;
@@ -89,6 +89,7 @@ const BK_ENEMY_RES: u8 = 6;
 const BK_SELF_ARTS: u8 = 7;
 const BK_SELF_CRIT: u8 = 8;
 const BK_SELF_NORMAL_ATK: u8 = 9;
+const BK_SELF_CRIT_DMG: u8 = 10;
 
 #[derive(Clone, Copy)]
 struct TimedBuff {
@@ -161,9 +162,11 @@ pub(super) struct FastSimState {
     pub(super) laevat_molten: u8,
     pub(super) laevat_ult_until: f64,
     laevat_ignore_fire_until: f64,
+    laevat_ignore_fire_val: f64,
 
     typhoea_rev: u8,
     pub(super) typhoea_arrows: u8,
+    typhoea_ult_rain_charges: u8,
 
     pub(super) avywen_lances: u8,
     avywen_strong_lance: bool,
@@ -178,8 +181,22 @@ pub(super) struct FastSimState {
     tang_natural_wave_pending: bool,
 
     pograni_oaths: u8,
+    pograni_sp_bank: f64,
     pub(super) mifu_stage: u8,
-    pub(super) minghe_enhanced: bool,
+    pub(super) mifu_stage_until: f64,
+    pub(super) minghe_enhanced_until: f64,
+    pub(super) minghe_yinlei_stacks: u8,
+    pub(super) minghe_yinlei_until: f64,
+    pub(super) minghe_omni_conduct_until: f64,
+    pub(super) rossi_combo2_until: f64,
+    pub(super) rossi_claw_until: f64,
+    rossi_claw_ticked_until: f64,
+    pub(super) purrche_counter_until: f64,
+    dapan_prep_charges: u8,
+    dapan_prep_until: f64,
+    chen_slash_stacks: u8,
+    chen_slash_until: f64,
+    antal_last_trig: u8,
     pub(super) endmin_crystal: bool,
 
     pub(super) jue_prison_until: f64,
@@ -211,6 +228,9 @@ pub(super) struct FastSimState {
     pub(super) lastrite_infusion_until: f64,
     pub(super) xaihi_crystal_charges: u8,
     pub(super) yvonne_instant_heavy: bool,
+    pub(super) yvonne_ult_until: f64,
+    pub(super) yvonne_ult_stacks: u8,
+    pub(super) yvonne_ult_stage: u8,
     last_applied_spell_elem: u8,
 
     yuzhong_next_combo: [f64; 4],
@@ -296,8 +316,10 @@ impl FastSimState {
             laevat_molten: 0,
             laevat_ult_until: 0.0,
             laevat_ignore_fire_until: 0.0,
+            laevat_ignore_fire_val: 20.0,
             typhoea_rev: 4,
             typhoea_arrows: 0,
+            typhoea_ult_rain_charges: 0,
             avywen_lances: 0,
             avywen_strong_lance: false,
             zhuang_swords: 0,
@@ -308,8 +330,22 @@ impl FastSimState {
             tang_graphic_until: 0.0,
             tang_natural_wave_pending: false,
             pograni_oaths: 0,
+            pograni_sp_bank: 0.0,
             mifu_stage: 1,
-            minghe_enhanced: false,
+            mifu_stage_until: 0.0,
+            minghe_enhanced_until: 0.0,
+            minghe_yinlei_stacks: 0,
+            minghe_yinlei_until: 0.0,
+            minghe_omni_conduct_until: 0.0,
+            rossi_combo2_until: 0.0,
+            rossi_claw_until: 0.0,
+            rossi_claw_ticked_until: 0.0,
+            purrche_counter_until: 0.0,
+            dapan_prep_charges: 0,
+            dapan_prep_until: 0.0,
+            chen_slash_stacks: 0,
+            chen_slash_until: 0.0,
+            antal_last_trig: 0,
             endmin_crystal: false,
             jue_prison_until: 0.0,
             jue_array_until: 0.0,
@@ -335,6 +371,9 @@ impl FastSimState {
             lastrite_infusion_until: 0.0,
             xaihi_crystal_charges: 0,
             yvonne_instant_heavy: false,
+            yvonne_ult_until: 0.0,
+            yvonne_ult_stacks: 0,
+            yvonne_ult_stage: 0,
             last_applied_spell_elem: ELEM_NONE,
             yuzhong_next_combo: [0.0; 4],
             hongyuan_next_skill: [0.0; 4],
@@ -513,6 +552,15 @@ impl FastSimState {
         }
         self.t = ((self.t + dt) * 100.0).round() / 100.0;
         self.sp = (self.sp + dt * SP_NATURAL_REGEN_PER_SEC).min(300.0);
+        if self.mifu_stage > 1 && self.mifu_stage_until > 0.0 && self.t >= self.mifu_stage_until {
+            self.mifu_stage = 1;
+            self.mifu_stage_until = 0.0;
+        }
+        if self.yvonne_ult_until > 0.0 && self.t >= self.yvonne_ult_until {
+            self.yvonne_ult_until = 0.0;
+            self.yvonne_ult_stacks = 0;
+            self.yvonne_ult_stage = 0;
+        }
     }
 
     #[inline]
@@ -643,6 +691,72 @@ impl FastSimState {
         (op_code == OP_LIINO && self.liino_high_song_until > self.t)
             || (op_code == OP_LAEVAT && self.laevat_ult_until > self.t)
             || (op_code == OP_ZHUANG && self.zhuang_ult_until > self.t)
+            || (op_code == OP_YVONNE && self.yvonne_ult_until > self.t)
+    }
+
+    #[inline]
+    fn record_pograni_sp_recovery(
+        &mut self,
+        sp_amount: f64,
+        slot_idx: usize,
+        op: &OperatorSlotSpec,
+    ) {
+        if sp_amount <= 0.0 || op.level < 20 {
+            return;
+        }
+        let threshold = if op.potential >= 3 { 60.0 } else { 80.0 };
+        let max_stacks = if op.potential >= 3 { 5 } else { 3 };
+        self.pograni_sp_bank += sp_amount;
+        let gained = (self.pograni_sp_bank / threshold).floor() as u8;
+        if gained == 0 {
+            return;
+        }
+        self.pograni_sp_bank -= (gained as f64) * threshold;
+        let step_atk = if op.level >= 40 { 0.08 } else { 0.05 };
+        let step_em = if op.level >= 40 { 8.0 } else { 5.0 };
+        let prev = self.find_buff_val(885 + slot_idx as u16);
+        let prev_stacks = (prev / step_atk).round() as u8;
+        let next_stacks = (prev_stacks + gained).min(max_stacks);
+        self.upsert_buff(TimedBuff {
+            id: 885 + slot_idx as u16,
+            kind: BK_SELF_ATK,
+            owner: slot_idx as u8,
+            elem: ELEM_ALL,
+            value: step_atk * (next_stacks as f64),
+            expires_at: self.t + 20.0,
+        });
+        self.upsert_buff(TimedBuff {
+            id: 890 + slot_idx as u16,
+            kind: BK_SELF_ARTS,
+            owner: slot_idx as u8,
+            elem: ELEM_ALL,
+            value: step_em * (next_stacks as f64),
+            expires_at: self.t + 20.0,
+        });
+    }
+
+    #[inline]
+    fn stack_chen_zhanfeng(&mut self, slot_idx: usize, op: &OperatorSlotSpec, force_max: bool) {
+        if op.op_code != OP_CHEN || op.level < 20 {
+            return;
+        }
+        let step_v = if op.level >= 40 { 0.08 } else { 0.05 };
+        self.chen_slash_stacks = if force_max {
+            5
+        } else if self.chen_slash_until > self.t {
+            (self.chen_slash_stacks + 1).min(5)
+        } else {
+            1
+        };
+        self.chen_slash_until = self.t + 10.0;
+        self.upsert_buff(TimedBuff {
+            id: 892 + slot_idx as u16,
+            kind: BK_SELF_ATK,
+            owner: slot_idx as u8,
+            elem: ELEM_ALL,
+            value: step_v * (self.chen_slash_stacks as f64),
+            expires_at: self.chen_slash_until,
+        });
     }
 
     #[inline]
@@ -739,6 +853,25 @@ impl FastSimState {
 
         let mut runtime_atk_pct = panel.permanent_atk_pct;
         let mut extra_crit_rate = 0.0;
+        let mut c_dmg_extra = extra_crit_dmg;
+        if op.op_code == OP_YVONNE {
+            let cold_crit = op.skills.yvonne_cryst_crit_dmg;
+            if cold_crit > 0.0 {
+                if self.frozen_until > now {
+                    c_dmg_extra += cold_crit * 2.0;
+                } else if self.inflict_elem == ELEM_CRYST && self.inflict_stacks > 0 {
+                    c_dmg_extra += cold_crit;
+                }
+            }
+            if self.yvonne_ult_until > now {
+                runtime_atk_pct += op.skills.yvonne_ult_p5_atk_up;
+                extra_crit_rate += 0.06 * (self.yvonne_ult_stacks as f64);
+                if self.yvonne_ult_stacks >= 10 {
+                    c_dmg_extra += 0.30;
+                }
+                c_dmg_extra += op.skills.yvonne_ult_p5_crit_dmg;
+            }
+        }
         let mut dmg_bonus =
             panel.elem_dmg_bonus[hit_elem as usize] + panel.all_dmg_bonus + extra_dmg_bonus;
         if is_spell {
@@ -753,7 +886,13 @@ impl FastSimState {
         if !is_reaction {
             if skill_kind == 0 {
                 dmg_bonus += panel.normal_atk_bonus;
-            } else {
+                if op.op_code == OP_YVONNE
+                    && self.yvonne_ult_until > now
+                    && self.yvonne_ult_stacks > 0
+                {
+                    dmg_bonus += 0.03 * (self.yvonne_ult_stacks as f64);
+                }
+            } else if skill_kind != 4 {
                 dmg_bonus += panel.all_skill_bonus;
                 match skill_kind {
                     1 => dmg_bonus += panel.battle_dmg_bonus,
@@ -786,6 +925,11 @@ impl FastSimState {
                 BK_SELF_CRIT => {
                     if b.owner == slot_idx as u8 {
                         extra_crit_rate += b.value;
+                    }
+                }
+                BK_SELF_CRIT_DMG => {
+                    if b.owner == slot_idx as u8 {
+                        c_dmg_extra += b.value;
                     }
                 }
                 BK_SELF_DMG => {
@@ -858,10 +1002,13 @@ impl FastSimState {
         }
 
         let mut status_taken = 0.0;
+        if hit_elem == ELEM_PHYSICAL && self.endmin_crystal {
+            vuln += 0.2;
+        }
         if hit_elem == ELEM_PHYSICAL && self.fracture_until > now {
             status_taken += self.fracture_bonus;
         }
-        if is_spell && self.conduct_until > now {
+        if (is_spell || self.minghe_omni_conduct_until > now) && self.conduct_until > now {
             status_taken += self.conduct_bonus;
         }
         if hit_elem == ELEM_FIRE && self.burning_until > now {
@@ -872,7 +1019,7 @@ impl FastSimState {
             shred += self.corrupt_res_shred;
         }
         if op.op_code == OP_LAEVAT && hit_elem == ELEM_FIRE && self.laevat_ignore_fire_until > now {
-            shred += 20.0;
+            shred += self.laevat_ignore_fire_val.max(10.0);
         }
         if op.op_code == OP_ZHUANG
             && hit_elem == ELEM_PULSE
@@ -899,7 +1046,7 @@ impl FastSimState {
             1.0
         };
         let c_rate = (panel.crit_rate + extra_crit_rate).clamp(0.0, 1.0);
-        let crit_mult = 1.0 + c_rate * (panel.crit_dmg + extra_crit_dmg);
+        let crit_mult = 1.0 + c_rate * (panel.crit_dmg + c_dmg_extra);
         let dmg_bonus_mult = 1.0 + dmg_bonus;
         let amp_mult = 1.0 + amp;
         let vuln_mult = (1.0 + vuln) * (1.0 + status_taken);
@@ -1390,6 +1537,7 @@ impl FastSimState {
         anomaly: u8,
         dur_sec: f64,
         enh_rate: f64,
+        extra_levels: u8,
     ) -> f64 {
         let now = self.t;
         let s = slot_idx as u8;
@@ -1437,6 +1585,16 @@ impl FastSimState {
                 self.burning_until = self.burning_until.max(now + dur_sec);
                 self.burning_bonus = 0.12 * (1.0 + enh);
                 self.recent_events |= EV_BURNING;
+                if op.op_code == OP_WULFGARD && op.level >= 20 {
+                    self.upsert_buff(TimedBuff {
+                        id: 615 + s as u16,
+                        kind: BK_SELF_DMG,
+                        owner: s,
+                        elem: ELEM_FIRE,
+                        value: if op.level >= 40 { 0.3 } else { 0.2 },
+                        expires_at: now + 10.0,
+                    });
+                }
                 if panel.suit_code == SUIT_FIRE_NATR01 {
                     self.upsert_buff(TimedBuff {
                         id: 610 + s as u16,
@@ -1456,19 +1614,46 @@ impl FastSimState {
                     });
                 }
                 self.compute_damage(
-                    slot_idx, op, panel, req, ELEM_FIRE, 2.2, 4, true, 0.0, 0.0, false,
+                    slot_idx,
+                    op,
+                    panel,
+                    req,
+                    ELEM_FIRE,
+                    2.2 * enh_rate,
+                    4,
+                    true,
+                    0.0,
+                    0.0,
+                    false,
                 )
             }
             1 => {
+                let step_lv = (1 + extra_levels).max(1);
                 self.conduct_level = if self.conduct_until > now {
-                    (self.conduct_level + 1).min(4)
+                    (self.conduct_level + step_lv).min(4)
                 } else {
-                    1
+                    step_lv.min(4)
                 };
-                self.conduct_until = self.conduct_until.max(now + dur_sec);
+                let eff_dur = if op.op_code == OP_MINGHE {
+                    op.skills.minghe_conduct_dur.max(dur_sec)
+                } else {
+                    dur_sec
+                };
+                self.conduct_until = self.conduct_until.max(now + eff_dur);
                 self.conduct_bonus =
                     (0.12 + 0.04 * (self.conduct_level as f64 - 1.0)) * (1.0 + enh);
                 self.recent_events |= EV_CONDUCT;
+                if op.op_code == OP_MINGHE && op.level >= 20 {
+                    self.minghe_omni_conduct_until =
+                        self.minghe_omni_conduct_until.max(self.conduct_until);
+                    let prev_yl = if self.minghe_yinlei_until > now {
+                        self.minghe_yinlei_stacks
+                    } else {
+                        0
+                    };
+                    self.minghe_yinlei_stacks = (prev_yl + self.conduct_level).min(12);
+                    self.minghe_yinlei_until = now + 60.0;
+                }
                 if op.op_code == OP_PERLICA && op.potential >= 3 {
                     let prev = self.find_buff_val(630 + s as u16);
                     self.upsert_buff(TimedBuff {
@@ -1575,6 +1760,7 @@ impl FastSimState {
         let now = self.t;
         let s = slot_idx as u8;
         self.last_applied_spell_elem = elem;
+        self.antal_last_trig = 1;
         self.recent_events |= EV_SPELL_INFLICT;
         match elem {
             ELEM_FIRE => self.recent_events |= EV_FIRE_INFLICT,
@@ -1639,25 +1825,28 @@ impl FastSimState {
             self.recent_events |= EV_CRYST_CONSUMED;
         }
         match elem {
-            ELEM_FIRE => self.trigger_forced_anomaly(slot_idx, op, panel, req, 0, 10.0, 1.0),
-            ELEM_PULSE => self.trigger_forced_anomaly(slot_idx, op, panel, req, 1, 10.0, 1.0),
-            ELEM_CRYST => self.trigger_forced_anomaly(slot_idx, op, panel, req, 2, 6.0, 1.0),
-            _ => self.trigger_forced_anomaly(slot_idx, op, panel, req, 3, 12.0, 1.0),
+            ELEM_FIRE => self.trigger_forced_anomaly(slot_idx, op, panel, req, 0, 10.0, 1.0, 0),
+            ELEM_PULSE => self.trigger_forced_anomaly(slot_idx, op, panel, req, 1, 10.0, 1.0, 0),
+            ELEM_CRYST => self.trigger_forced_anomaly(slot_idx, op, panel, req, 2, 6.0, 1.0, 0),
+            _ => self.trigger_forced_anomaly(slot_idx, op, panel, req, 3, 12.0, 1.0, 0),
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_phys_anomaly(
         &mut self,
         slot_idx: usize,
         op: &OperatorSlotSpec,
         panel: &PanelSpec,
         req: &CombatSolveRequest,
+        panels: &[PanelSpec; 4],
         kind: u8,
         applied_cc: bool,
     ) -> f64 {
         let now = self.t;
         let s = slot_idx as u8;
         let enh = arts_anomaly_enhance(self.runtime_arts_intensity(slot_idx, panel));
+        self.antal_last_trig = 2;
         if applied_cc {
             self.recent_events |= EV_CC_CONTROL;
         }
@@ -1680,12 +1869,83 @@ impl FastSimState {
                 false,
             );
         }
+
+        let mut extra_dmg = 0.0;
         if self.endmin_crystal {
             self.endmin_crystal = false;
             self.recent_events |= EV_CONSUME;
+            if let Some(es) = req.slots.iter().position(|x| x.op_code == OP_ENDMIN) {
+                self.upsert_buff(TimedBuff {
+                    id: 895 + es as u16,
+                    kind: BK_SELF_ATK,
+                    owner: es as u8,
+                    elem: ELEM_ALL,
+                    value: 0.3,
+                    expires_at: now + 15.0,
+                });
+                if op.op_code != OP_ENDMIN {
+                    extra_dmg += self.compute_damage(
+                        es,
+                        &req.slots[es],
+                        &panels[es],
+                        req,
+                        ELEM_PHYSICAL,
+                        4.0,
+                        2,
+                        false,
+                        0.0,
+                        0.0,
+                        false,
+                    );
+                }
+            }
         }
 
-        if kind == 0 {
+        if self.pograni_oaths > 0 && op.op_code != OP_POGRANI {
+            self.pograni_oaths -= 1;
+            let is_final = self.pograni_oaths == 0;
+            let oath_sp = if is_final { 40.0 } else { 10.0 };
+            if let Some(ps) = req.slots.iter().position(|x| x.op_code == OP_POGRANI) {
+                self.add_sp(oath_sp, ps, &panels[ps]);
+                self.record_pograni_sp_recovery(oath_sp, ps, &req.slots[ps]);
+                extra_dmg += self.compute_damage(
+                    ps,
+                    &req.slots[ps],
+                    &panels[ps],
+                    req,
+                    ELEM_PHYSICAL,
+                    if is_final { 4.5 } else { 1.0 },
+                    3,
+                    false,
+                    0.0,
+                    0.0,
+                    false,
+                );
+                if req.slots[ps].level >= 60 {
+                    self.upsert_buff(TimedBuff {
+                        id: 900 + s as u16,
+                        kind: BK_SELF_ATK,
+                        owner: s,
+                        elem: ELEM_ALL,
+                        value: 0.08,
+                        expires_at: now + 10.0,
+                    });
+                    self.upsert_buff(TimedBuff {
+                        id: 904 + s as u16,
+                        kind: BK_SELF_ARTS,
+                        owner: s,
+                        elem: ELEM_ALL,
+                        value: 8.0,
+                        expires_at: now + 10.0,
+                    });
+                }
+            } else {
+                self.add_sp(oath_sp, slot_idx, panel);
+            }
+        }
+
+        // Official Endfield rule: 0-Break enemy hit by any physical anomaly enters 1 stack Break
+        if kind == 0 || self.armor_break_stacks == 0 {
             self.armor_break_stacks = (self.armor_break_stacks + 1).min(4);
             self.recent_events |= EV_NOGUARD;
             if panel.suit_code == SUIT_POISE01 {
@@ -1704,12 +1964,24 @@ impl FastSimState {
                     expires_at: now + 15.0,
                 });
             }
-            return shatter;
+            return shatter + extra_dmg;
         }
 
         let consumed = self.armor_break_stacks.max(1);
         self.armor_break_stacks = 0;
         self.recent_events |= EV_CONSUME_NOGUARD | EV_CONSUME;
+
+        if op.op_code == OP_DAPAN && op.level >= 20 {
+            let step_v = if op.level >= 40 { 0.06 } else { 0.04 };
+            self.upsert_buff(TimedBuff {
+                id: 685 + s as u16,
+                kind: BK_SELF_DMG,
+                owner: s,
+                elem: ELEM_PHYSICAL,
+                value: step_v * (consumed.min(4) as f64),
+                expires_at: now + 10.0,
+            });
+        }
 
         if panel.suit_code == SUIT_CRUSH_FRACTURE {
             let has_sp = self.stagger_until > now || self.endmin_crystal || self.has_phys_vuln();
@@ -1727,6 +1999,7 @@ impl FastSimState {
             self.fracture_until = now + 15.0;
             self.fracture_bonus = (0.12 + 0.04 * (consumed as f64 - 1.0)) * (1.0 + enh);
             return shatter
+                + extra_dmg
                 + self.compute_damage(
                     slot_idx,
                     op,
@@ -1742,10 +2015,36 @@ impl FastSimState {
                 );
         }
 
-        let crush_m =
-            1.5 * (1.0 + consumed as f64) * if op.op_code == OP_DAPAN { 1.2 } else { 1.0 };
+        let mut crush_amp = 1.0;
+        let mut yinlei_dmg = 0.0;
+        if self.minghe_yinlei_stacks > 0 && self.minghe_yinlei_until > now {
+            let yl_cnt = self.minghe_yinlei_stacks;
+            self.minghe_yinlei_stacks = 0;
+            self.minghe_yinlei_until = 0.0;
+            if let Some(ms) = req.slots.iter().position(|x| x.op_code == OP_MINGHE) {
+                let m_op = &req.slots[ms];
+                let m_panel = &panels[ms];
+                crush_amp = 1.0 + m_op.skills.minghe_crush_amp;
+                let m_em = self.runtime_arts_intensity(ms, m_panel);
+                let yl_mult = (yl_cnt as f64)
+                    * m_op.skills.minghe_yinlei_mult
+                    * (1.0 + m_em * m_op.skills.minghe_arts_yinlei_rate);
+                if yl_mult > 0.0 {
+                    yinlei_dmg = self.compute_damage(
+                        ms, m_op, m_panel, req, ELEM_PULSE, yl_mult, 4, false, 0.0, 0.0, false,
+                    );
+                }
+            }
+        }
+
+        let crush_m = 1.5
+            * (1.0 + consumed as f64)
+            * if op.op_code == OP_DAPAN { 1.2 } else { 1.0 }
+            * crush_amp;
 
         shatter
+            + extra_dmg
+            + yinlei_dmg
             + self.compute_damage(
                 slot_idx,
                 op,
@@ -1767,10 +2066,13 @@ impl FastSimState {
         req: &CombatSolveRequest,
         panels: &[PanelSpec; 4],
     ) -> bool {
+        let op = &req.slots[slot_idx];
+        if op.op_code == OP_ROSSI && self.rossi_combo2_until > self.t + 0.01 {
+            return true;
+        }
         if self.combo_ready_at[slot_idx] > self.t + 0.01 {
             return false;
         }
-        let op = &req.slots[slot_idx];
         let ev = self.recent_events;
         match op.op_code {
             OP_ENDMIN => (ev & EV_OTHER_COMBO) != 0,
@@ -1824,17 +2126,30 @@ impl FastSimState {
                     && self.inflict_stacks >= 2
             }
             OP_CHEN | OP_MINGHE => (ev & EV_NOGUARD) != 0 || self.armor_break_stacks >= 1,
-            OP_MIFU | OP_DAPAN => self.armor_break_stacks >= 3,
+            OP_MIFU => self.armor_break_stacks >= 3,
+            OP_DAPAN => self.armor_break_stacks >= 4,
             OP_POGRANI => (ev & EV_CONSUME_NOGUARD) != 0,
             OP_LIFENG => {
                 (ev & EV_LAST_COMBO) != 0 && (self.fracture_until > self.t || self.has_phys_vuln())
             }
             OP_ROSSI => self.armor_break_stacks >= 1 && self.inflict_stacks >= 1,
-            OP_CAMILLE => (ev & (EV_FIRE_CONSUMED | EV_BURNING)) != 0,
-            OP_JSSPSI => {
-                (ev & (EV_CONSUME | EV_CRYST_CONSUMED | EV_FIRE_CONSUMED | EV_SPELL_STATUS)) != 0
+            OP_CAMILLE => (ev & EV_FIRE_CONSUMED) != 0,
+            OP_JSSPSI => (ev & (EV_CRYST_CONSUMED | EV_FIRE_CONSUMED)) != 0,
+            OP_ALESH => (ev & EV_CONSUME) != 0,
+            OP_WULFGARD => (ev & EV_SPELL_INFLICT) != 0,
+            OP_ANTAL => {
+                (ev & EV_SPELL_INFLICT) != 0
+                    || (ev & (EV_NOGUARD | EV_CONSUME_NOGUARD)) != 0
+                    || self.antal_last_trig == 2
             }
-            OP_MIMINO => (ev & (EV_NOGUARD | EV_CONSUME_NOGUARD)) != 0,
+            OP_MIMINO => {
+                self.mimino_unit_until > self.t
+                    && ((ev & EV_CC_CONTROL) != 0
+                        || self.frozen_until > self.t
+                        || self.immobilize_until > self.t)
+            }
+            OP_AKEKURI => self.stagger_until > self.t,
+            OP_PURRCHE => (ev & EV_LAST_COMBO) != 0,
             _ => false,
         }
     }
@@ -1977,7 +2292,7 @@ impl FastSimState {
                         expires_at: self.t + 15.0,
                     });
                     self.trigger_changxi(panel);
-                    step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 0, false);
+                    step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, false);
                     step_dmg += self.compute_damage(
                         slot_idx,
                         op,
@@ -2172,36 +2487,119 @@ impl FastSimState {
         let sk = &op.skills;
         let mut step_dmg = 0.0;
 
-        self.heavy_count = self.heavy_count.saturating_add(1);
         let in_laevat = op.op_code == OP_LAEVAT && self.laevat_ult_until > self.t;
         let in_zhuang = op.op_code == OP_ZHUANG && self.zhuang_ult_until > self.t;
+        let in_yvonne = op.op_code == OP_YVONNE && self.yvonne_ult_until > self.t;
+        let is_yv_finisher =
+            in_yvonne && (self.yvonne_ult_stage >= 3 || self.yvonne_ult_until - self.t <= 2.3);
+
+        if in_yvonne && !is_yv_finisher {
+            self.yvonne_ult_stacks = (self.yvonne_ult_stacks + 5).min(10);
+            self.yvonne_ult_stage += 1;
+            step_dmg += self.compute_damage(
+                slot_idx,
+                op,
+                panel,
+                req,
+                ELEM_CRYST,
+                sk.yvonne_ult_shot_mult * 8.0,
+                0,
+                false,
+                0.0,
+                0.0,
+                false,
+            );
+            self.advance_time(1.65, zhuang_slot);
+            self.add_sp(12.0, slot_idx, panel);
+            self.add_poise(8.0, panel, has_sweetpie);
+            return step_dmg;
+        }
+
+        if is_yv_finisher {
+            self.heavy_count = self.heavy_count.saturating_add(1);
+            self.yvonne_ult_stacks = 10;
+            let has_frz = self.frozen_until > self.t;
+            step_dmg += self.compute_damage(
+                slot_idx,
+                op,
+                panel,
+                req,
+                ELEM_CRYST,
+                sk.yvonne_ult_shot_mult * 4.0,
+                0,
+                false,
+                0.0,
+                0.0,
+                false,
+            );
+            let fin_m = sk.yvonne_ult_finisher_mult
+                + if has_frz {
+                    sk.yvonne_frozen_bonus_mult
+                } else {
+                    0.0
+                };
+            step_dmg += self.compute_damage(
+                slot_idx,
+                op,
+                panel,
+                req,
+                ELEM_CRYST,
+                fin_m,
+                3,
+                false,
+                0.0,
+                0.0,
+                false,
+            );
+            step_dmg += self.try_trigger_jue_cluster(req, panels);
+            self.recent_events |= EV_LAST_COMBO;
+            if has_frz {
+                self.recent_events |= EV_FROZEN | EV_CONSUME;
+                self.frozen_until = 0.0;
+            }
+            self.yvonne_ult_until = 0.0;
+            self.yvonne_ult_stacks = 0;
+            self.yvonne_ult_stage = 0;
+            self.advance_time(1.85, zhuang_slot);
+            self.add_sp(17.0, slot_idx, panel);
+            self.add_poise(20.0, panel, has_sweetpie);
+            return step_dmg;
+        }
+
+        if !in_laevat && !in_zhuang {
+            self.heavy_count = self.heavy_count.saturating_add(1);
+        }
         let is_yv_quick = op.op_code == OP_YVONNE && self.yvonne_instant_heavy;
         if is_yv_quick {
             self.yvonne_instant_heavy = false;
         }
         let dur = if is_yv_quick {
-            0.9
+            1.05
         } else if in_laevat {
-            1.85
+            2.45
+        } else if in_zhuang {
+            2.25
+        } else if sk.attack_dur > 0.5 {
+            sk.attack_dur
         } else {
-            2.1
+            2.85
         };
         let (mut total_m, mut poise, mut atb_gain) =
             (sk.attack_mult, sk.attack_poise, sk.attack_atb);
         if in_laevat {
-            let p5 = if op.potential >= 5 { 1.2 } else { 1.0 };
-            total_m = (1.46 + 1.82 + 2.6 + 4.56) * p5;
+            total_m = sk.laevat_ult_attack_mult;
             poise = 24.0;
             atb_gain = 22.0;
+            self.laevat_ignore_fire_val = sk.laevat_ignore_fire_res;
             step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, ELEM_FIRE);
         } else if in_zhuang {
-            total_m = 6.6;
+            total_m = sk.zhuang_ult_attack_mult;
             poise = 18.0;
             atb_gain = 20.0;
         } else if is_yv_quick {
             total_m = (total_m * 0.75).max(2.2);
         }
-        let atk_elem = if in_laevat || !sk.attack_phys {
+        let atk_elem = if in_laevat || in_zhuang || !sk.attack_phys {
             op.element
         } else {
             ELEM_PHYSICAL
@@ -2216,7 +2614,7 @@ impl FastSimState {
             0,
             false,
             0.0,
-            if is_yv_quick { 0.5 } else { 0.0 },
+            if is_yv_quick && op.level >= 60 { 0.5 } else { 0.0 },
             false,
         );
 
@@ -2272,18 +2670,18 @@ impl FastSimState {
             }
         }
 
-        if req.slots.iter().any(|s| s.op_code == OP_LAEVAT)
-            && self.inflict_elem == ELEM_FIRE
-            && self.inflict_stacks > 0
-        {
-            self.last_consumed_stacks = self.inflict_stacks;
-            self.laevat_molten = (self.laevat_molten + self.inflict_stacks).min(4);
-            if self.laevat_molten >= 4 {
-                self.laevat_ignore_fire_until = self.t + 20.0;
+        if let Some(ls) = req.slots.iter().position(|s| s.op_code == OP_LAEVAT) {
+            if self.inflict_elem == ELEM_FIRE && self.inflict_stacks > 0 {
+                self.laevat_ignore_fire_val = req.slots[ls].skills.laevat_ignore_fire_res;
+                self.last_consumed_stacks = self.inflict_stacks;
+                self.laevat_molten = (self.laevat_molten + self.inflict_stacks).min(4);
+                if self.laevat_molten >= 4 {
+                    self.laevat_ignore_fire_until = self.t + 20.0;
+                }
+                self.inflict_elem = ELEM_NONE;
+                self.inflict_stacks = 0;
+                self.recent_events |= EV_CONSUME | EV_FIRE_CONSUMED;
             }
-            self.inflict_elem = ELEM_NONE;
-            self.inflict_stacks = 0;
-            self.recent_events |= EV_CONSUME | EV_FIRE_CONSUMED;
         }
 
         step_dmg += self.try_trigger_jue_cluster(req, panels);
@@ -2316,8 +2714,7 @@ impl FastSimState {
             && req.micro.early_bomb_and_derived_tech
         {
             self.camille_hunt_until = 0.0;
-            let p3 = if op.potential >= 3 { 1.3 } else { 1.0 };
-            let mult = sk.camille_hunt_mult * p3;
+            let mult = sk.camille_hunt_mult;
             let sp_gain = sk.camille_hunt_atb;
             self.lifeng_combo_buff = true;
             self.camille_blood_stacks = (self.camille_blood_stacks + 2).min(5);
@@ -2374,6 +2771,72 @@ impl FastSimState {
             return 0.0;
         }
 
+        if op.op_code == OP_PURRCHE && self.purrche_counter_until > self.t {
+            self.purrche_counter_until = 0.0;
+            self.apply_weapon_and_suit_on_cast(slot_idx, panel, 1);
+            step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, ELEM_NATURAL);
+            step_dmg += self.compute_damage(
+                slot_idx,
+                op,
+                panel,
+                req,
+                ELEM_NATURAL,
+                sk.purrche_counter_mult,
+                1,
+                false,
+                0.0,
+                0.0,
+                true,
+            );
+            self.advance_time(0.85, zhuang_slot);
+            self.add_poise(20.0, panel, has_sweetpie);
+            return step_dmg;
+        }
+
+        if op.op_code == OP_MIMINO && self.mimino_unit_until > self.t {
+            self.mimino_unit_until = 0.0;
+            if self.sp < 50.0 {
+                self.advance_time(
+                    ((50.0 - self.sp) / SP_NATURAL_REGEN_PER_SEC).min(4.0),
+                    zhuang_slot,
+                );
+            }
+            self.sp = (self.sp - 50.0).max(0.0);
+            self.apply_weapon_and_suit_on_cast(slot_idx, panel, 1);
+            self.upsert_buff(TimedBuff {
+                id: 720,
+                kind: BK_TEAM_AMP,
+                owner: 255,
+                elem: ELEM_PHYSICAL,
+                value: sk.mimino_cancel_amp,
+                expires_at: self.t + 15.0,
+            });
+            self.trigger_changxi(panel);
+            step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, false);
+            step_dmg += self.compute_damage(
+                slot_idx,
+                op,
+                panel,
+                req,
+                ELEM_PHYSICAL,
+                sk.mimino_cancel_mult,
+                1,
+                false,
+                0.0,
+                0.0,
+                true,
+            );
+            self.distribute_team_sp_charge(50.0, req, panels, true, in_charge_axis);
+            self.advance_time(0.75, zhuang_slot);
+            self.add_poise(sk.mimino_cancel_poise, panel, has_sweetpie);
+            return step_dmg;
+        }
+
+        if op.op_code == OP_MIFU && self.mifu_stage > 1 && self.mifu_stage_until <= self.t {
+            self.mifu_stage = 1;
+            self.mifu_stage_until = 0.0;
+        }
+
         let mut dur = 1.1;
         let mut raw_cost = sk.battle_sp_cost;
         if op.op_code == OP_LIINO {
@@ -2417,6 +2880,11 @@ impl FastSimState {
             self.liino_refund_ready_until = 0.0;
             refund_sp += 10.0;
         }
+        let mut primary_skill_kind = 1u8;
+        let mut battle_poise = sk.battle_poise;
+        let mut follow_up_dmg = 0.0;
+
+        self.stack_chen_zhanfeng(slot_idx, op, false);
         self.apply_weapon_and_suit_on_cast(slot_idx, panel, 1);
 
         match op.op_code {
@@ -2462,11 +2930,13 @@ impl FastSimState {
                         0,
                         sk.sweetpie_burn_dur,
                         1.0,
+                        0,
                     );
                 }
             }
             OP_LAEVAT => {
                 let in_ult = self.laevat_ult_until > self.t;
+                self.laevat_ignore_fire_val = sk.laevat_ignore_fire_res;
                 if in_ult {
                     self.laevat_ult_until += dur;
                 }
@@ -2478,16 +2948,15 @@ impl FastSimState {
                 };
                 if had_four {
                     self.laevat_ignore_fire_until = self.t + 20.0;
-                    let p1 = if op.potential >= 1 { 1.2 } else { 1.0 };
-                    if !in_ult && op.potential >= 1 {
-                        refund_sp += 20.0;
+                    if sk.laevat_sp_return > 0.0 {
+                        refund_sp += sk.laevat_sp_return;
                     }
                     let extra_m = if in_ult {
                         sk.laevat_ult_molten_mult
                     } else {
                         sk.laevat_molten_mult
                     };
-                    mult = base_m + extra_m * p1;
+                    mult = base_m + extra_m;
                     self.laevat_molten = 0;
                     if !in_ult {
                         extra_self_usp += sk.laevat_molten_usp;
@@ -2499,7 +2968,8 @@ impl FastSimState {
                         req,
                         0,
                         sk.laevat_burn_dur,
-                        1.0,
+                        sk.laevat_burn_extra_scaling,
+                        0,
                     );
                 } else {
                     self.laevat_molten = (self.laevat_molten + 1).min(4);
@@ -2511,7 +2981,28 @@ impl FastSimState {
             }
             OP_TYPHOEA => {
                 dur = 2.4;
-                mult = sk.typhoea_battle_mult;
+                if sk.typhoea_float_atk_up > 0.0 {
+                    self.upsert_buff(TimedBuff {
+                        id: 755 + slot_idx as u16,
+                        kind: BK_SELF_ATK,
+                        owner: slot_idx as u8,
+                        elem: ELEM_ALL,
+                        value: sk.typhoea_float_atk_up,
+                        expires_at: self.t + 4.0,
+                    });
+                }
+                let arrows_used = self.typhoea_arrows.min(4);
+                self.typhoea_arrows = self.typhoea_arrows.saturating_sub(arrows_used);
+                let enh_shots = (arrows_used + 1).min(5);
+                let norm_shots = 5 - enh_shots;
+                let per_shot = (sk.typhoea_battle_mult - 0.5) / 5.0;
+                mult = 0.5
+                    + per_shot * (norm_shots as f64)
+                    + per_shot * (enh_shots as f64) * sk.typhoea_arrow_enhance;
+                if self.typhoea_ult_rain_charges > 0 {
+                    mult += sk.typhoea_ult_rain_mult;
+                    self.typhoea_ult_rain_charges = 0;
+                }
                 recover_sp += sk.typhoea_battle_atb;
                 extra_self_usp += sk.typhoea_base_usp;
                 let mut consumed_nat = false;
@@ -2525,16 +3016,14 @@ impl FastSimState {
                     extra_self_usp += (c as f64) * sk.typhoea_per_stack_usp;
                     consumed_nat = true;
                 }
-                let bursts = (self.typhoea_arrows + 1).clamp(1, 3);
-                self.typhoea_arrows = self.typhoea_arrows.saturating_sub(bursts - 1);
-                let rate = if consumed_nat {
+                let rate = (if consumed_nat {
                     sk.typhoea_burst_rate
                 } else {
                     1.0
-                };
-                for _ in 0..bursts {
+                }) * sk.typhoea_arrow_enhance;
+                for _ in 0..enh_shots {
                     step_dmg +=
-                        self.trigger_forced_anomaly(slot_idx, op, panel, req, 4, 10.0, rate);
+                        self.trigger_forced_anomaly(slot_idx, op, panel, req, 4, 10.0, rate, 0);
                 }
                 step_dmg += self.try_trigger_jue_cluster(req, panels);
                 self.recent_events |= EV_LAST_COMBO;
@@ -2623,6 +3112,10 @@ impl FastSimState {
                 }
             }
             OP_AVYWENNA => {
+                let recalled = self.avywen_lances + u8::from(self.avywen_strong_lance);
+                if op.level >= 20 && recalled > 0 {
+                    extra_self_usp += 4.0 * (recalled as f64);
+                }
                 let lances = self.avywen_lances.max(1) as f64;
                 mult = sk.avywen_base_mult
                     + lances * sk.avywen_per_lance_mult
@@ -2638,6 +3131,9 @@ impl FastSimState {
                 self.avywen_strong_lance = false;
             }
             OP_YVONNE => {
+                if sk.yvonne_sp_return > 0.0 {
+                    refund_sp += sk.yvonne_sp_return;
+                }
                 if (self.inflict_elem == ELEM_CRYST || self.inflict_elem == ELEM_NATURAL)
                     && self.inflict_stacks > 0
                 {
@@ -2650,12 +3146,24 @@ impl FastSimState {
                     if was_c {
                         self.recent_events |= EV_CRYST_CONSUMED;
                     }
-                    self.yvonne_instant_heavy = true;
+                    if self.yvonne_ult_until <= self.t {
+                        self.yvonne_instant_heavy = true;
+                    }
                     mult = sk.yvonne_consume_base_mult + (l as f64) * sk.yvonne_per_layer_mult;
                     extra_self_usp += sk.yvonne_usp_base + (l as f64) * sk.yvonne_usp_per_layer;
-                    step_dmg += self.trigger_forced_anomaly(slot_idx, op, panel, req, 2, 6.0, 1.0);
+                    step_dmg +=
+                        self.trigger_forced_anomaly(slot_idx, op, panel, req, 2, 6.0, 1.0, 0);
+                    if let Some(als) = req.slots.iter().position(|x| x.op_code == OP_ALESH) {
+                        self.add_ult_energy(
+                            als,
+                            OP_ALESH,
+                            4.0,
+                            &panels[als],
+                            in_charge_axis,
+                            als == req.primary_carry_slot,
+                        );
+                    }
                 } else {
-                    mult = 2.5;
                     step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, ELEM_CRYST);
                 }
             }
@@ -2709,7 +3217,15 @@ impl FastSimState {
                     id: BUFF_ANTAL_VULN,
                     kind: BK_ENEMY_VULN,
                     owner: 255,
-                    elem: ELEM_ALL,
+                    elem: ELEM_PULSE,
+                    value: sk.antal_vuln,
+                    expires_at: self.t + 60.0,
+                });
+                self.upsert_buff(TimedBuff {
+                    id: BUFF_ANTAL_VULN + 1,
+                    kind: BK_ENEMY_VULN,
+                    owner: 255,
+                    elem: ELEM_FIRE,
                     value: sk.antal_vuln,
                     expires_at: self.t + 60.0,
                 });
@@ -2785,8 +3301,13 @@ impl FastSimState {
                     self.inflict_elem = ELEM_NONE;
                     self.inflict_stacks = 0;
                     self.recent_events |= EV_CONSUME | EV_CRYST_CONSUMED;
-                    recover_sp += [0.0, 15.0, 25.0, 35.0, 45.0][l];
-                    step_dmg += self.trigger_forced_anomaly(slot_idx, op, panel, req, 2, 6.0, 1.0);
+                    recover_sp +=
+                        [0.0, 15.0, 25.0, 35.0, 45.0][l] + if op.potential >= 1 { 10.0 } else { 0.0 };
+                    if op.level >= 20 {
+                        extra_self_usp += if op.level >= 40 { 12.0 } else { 9.0 };
+                    }
+                    step_dmg +=
+                        self.trigger_forced_anomaly(slot_idx, op, panel, req, 2, 6.0, 1.0, 0);
                 }
             }
             OP_ARCLIGHT => {
@@ -2806,6 +3327,9 @@ impl FastSimState {
                     self.burning_until = 0.0;
                     self.conduct_until = 0.0;
                     self.recent_events |= EV_CONSUME;
+                    if op.level >= 40 {
+                        refund_sp += 10.0;
+                    }
                     mult = sk.wulfgard_consume_mult;
                 } else {
                     step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, ELEM_FIRE);
@@ -2815,9 +3339,13 @@ impl FastSimState {
                 if sk.pograni_sp_return > 0.0 {
                     refund_sp += sk.pograni_sp_return;
                 }
-                let l = self.armor_break_stacks.clamp(1, 4) as usize;
-                recover_sp += [0.0, 5.0, 15.0, 25.0, 35.0][l];
-                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 2, false);
+                if self.armor_break_stacks > 0 {
+                    let l = self.armor_break_stacks.min(4) as usize;
+                    let gained = [0.0, 5.0, 15.0, 25.0, 35.0][l];
+                    recover_sp += gained;
+                    self.record_pograni_sp_recovery(gained, slot_idx, op);
+                }
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 2, false);
             }
             OP_ENDMIN => {
                 if self.endmin_crystal {
@@ -2826,10 +3354,10 @@ impl FastSimState {
                         refund_sp += 50.0;
                     }
                 }
-                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 1, false);
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 1, false);
             }
             OP_LIFENG => {
-                if self.armor_break_stacks == 0 {
+                if (self.armor_break_stacks as f64) <= sk.lifeng_vuln_max_break + 1e-6 {
                     self.upsert_buff(TimedBuff {
                         id: BUFF_LIFENG_VULN,
                         kind: BK_ENEMY_VULN,
@@ -2838,55 +3366,162 @@ impl FastSimState {
                         value: sk.lifeng_vuln,
                         expires_at: self.t + 12.0,
                     });
+                    self.trigger_changxi(panel);
                 }
-                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 0, true);
+                mult += sk.lifeng_knockdown_proc_mult;
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
             }
             OP_MIFU => {
                 if self.mifu_stage == 1 {
-                    mult = 1.5;
+                    mult = sk.mifu_s1_mult;
                     refund_sp += 50.0;
                     self.mifu_stage = 2;
+                    self.mifu_stage_until = self.t + 12.0;
                 } else if self.mifu_stage == 2 {
-                    mult = 2.0;
+                    mult = sk.mifu_s2_mult;
+                    battle_poise = 5.0;
                     let can_sky = self.armor_break_stacks >= 3;
-                    step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 1, false);
+                    step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 1, false);
                     self.mifu_stage = if can_sky { 3 } else { 1 };
+                    self.mifu_stage_until = if can_sky { self.t + 12.0 } else { 0.0 };
                 } else {
                     let has_v = self.stagger_until > self.t
                         || self.fracture_until > self.t
                         || self.has_phys_vuln();
-                    mult = 6.0 * if has_v { 1.2 } else { 1.0 };
+                    mult = sk.mifu_s3_mult * if has_v { sk.mifu_s3_talent_mult } else { 1.0 };
+                    primary_skill_kind = 4;
+                    battle_poise = 10.0;
                     self.mifu_stage = 1;
+                    self.mifu_stage_until = 0.0;
                 }
             }
             OP_MINGHE => {
-                if self.minghe_enhanced {
+                if self.minghe_enhanced_until > self.t {
+                    self.minghe_enhanced_until = 0.0;
                     mult = sk.minghe_enhanced_mult;
                     hit_elem = ELEM_PULSE;
-                    self.minghe_enhanced = false;
-                    if self.inflict_elem == ELEM_PULSE {
+                    if sk.minghe_team_arts > 0.0 {
+                        let n = req.slots.len().min(4);
+                        for ally in 0..n {
+                            self.upsert_buff(TimedBuff {
+                                id: 920 + ally as u16,
+                                kind: BK_SELF_ARTS,
+                                owner: ally as u8,
+                                elem: ELEM_ALL,
+                                value: sk.minghe_team_arts,
+                                expires_at: self.t + 20.0,
+                            });
+                        }
+                    }
+                    let consumed_p = if self.inflict_elem == ELEM_PULSE {
+                        self.inflict_stacks
+                    } else {
+                        0
+                    };
+                    if consumed_p > 0 {
+                        self.last_consumed_stacks = consumed_p;
                         self.inflict_elem = ELEM_NONE;
                         self.inflict_stacks = 0;
                         self.recent_events |= EV_CONSUME;
-                        self.armor_break_stacks = (self.armor_break_stacks + 1).min(4);
+                        if op.potential >= 3 {
+                            let prev = self.find_buff_val(930 + slot_idx as u16);
+                            self.upsert_buff(TimedBuff {
+                                id: 930 + slot_idx as u16,
+                                kind: BK_SELF_DMG,
+                                owner: slot_idx as u8,
+                                elem: ELEM_PULSE,
+                                value: (prev + 0.06 * (consumed_p as f64)).min(0.36),
+                                expires_at: self.t + 25.0,
+                            });
+                        }
                     }
-                    step_dmg +=
-                        self.trigger_forced_anomaly(slot_idx, op, panel, req, 1, 10.0, 1.0);
+                    step_dmg += self.trigger_forced_anomaly(
+                        slot_idx, op, panel, req, 1, 10.0, 1.0, consumed_p,
+                    );
+                    if consumed_p > 0 {
+                        step_dmg +=
+                            self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, false);
+                    }
                 } else {
                     hit_elem = ELEM_PHYSICAL;
-                    step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 0, false);
+                    step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
                 }
             }
             OP_ROSSI => {
                 let hb = self.armor_break_stacks > 0;
-                mult = sk.rossi_base_mult
-                    + if hb {
-                        sk.rossi_break_bonus_mult
-                    } else {
-                        0.0
-                    };
-                extra_self_usp += sk.rossi_base_usp + if hb { sk.rossi_break_usp } else { 0.0 };
-                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 0, false);
+                mult = sk.rossi_base_mult;
+                hit_elem = ELEM_PHYSICAL;
+                extra_self_usp += sk.rossi_base_usp;
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
+                if hb {
+                    extra_self_usp += sk.rossi_break_usp;
+                    if sk.rossi_sp_return > 0.0 {
+                        refund_sp += sk.rossi_sp_return;
+                    }
+                    battle_poise += 15.0;
+                    if sk.rossi_claw_vuln > 0.0 {
+                        let claw_end = self.t + sk.rossi_claw_dur;
+                        self.rossi_claw_until = claw_end;
+                        self.upsert_buff(TimedBuff {
+                            id: 940,
+                            kind: BK_ENEMY_VULN,
+                            owner: 255,
+                            elem: ELEM_PHYSICAL,
+                            value: sk.rossi_claw_vuln,
+                            expires_at: claw_end,
+                        });
+                        self.upsert_buff(TimedBuff {
+                            id: 941,
+                            kind: BK_ENEMY_VULN,
+                            owner: 255,
+                            elem: ELEM_FIRE,
+                            value: sk.rossi_claw_vuln,
+                            expires_at: claw_end,
+                        });
+                        self.trigger_changxi(panel);
+                        let bleed_start = self.t.max(self.rossi_claw_ticked_until);
+                        let bleed_sec = (claw_end - bleed_start).clamp(0.0, 8.0);
+                        if bleed_sec > 0.0 && sk.rossi_claw_dot_mult > 0.0 {
+                            self.rossi_claw_ticked_until = bleed_start + bleed_sec;
+                            follow_up_dmg += self.compute_damage(
+                                slot_idx,
+                                op,
+                                panel,
+                                req,
+                                ELEM_PHYSICAL,
+                                sk.rossi_claw_dot_mult * bleed_sec,
+                                1,
+                                false,
+                                0.0,
+                                0.0,
+                                false,
+                            );
+                        }
+                    }
+                    let mut wolf_m = sk.rossi_break_bonus_mult;
+                    if self.rossi_claw_until > self.t && sk.rossi_boil_mult > 0.0 {
+                        let eff_c =
+                            (panel.crit_rate + self.find_buff_val(835 + slot_idx as u16)).clamp(0.0, 1.0);
+                        wolf_m += eff_c
+                            * sk.rossi_boil_mult
+                            * if self.burning_until > self.t {
+                                1.5
+                            } else {
+                                1.0
+                            };
+                    }
+                    follow_up_dmg += self.compute_damage(
+                        slot_idx, op, panel, req, ELEM_FIRE, wolf_m, 1, false, 0.0, 0.0, false,
+                    );
+                }
+            }
+            OP_PURRCHE => {
+                mult = 0.0;
+                refund_sp += 40.0;
+                if op.level >= 20 {
+                    extra_self_usp += if op.level >= 40 { 10.0 } else { 6.0 };
+                }
+                self.purrche_counter_until = self.t + 10.0;
             }
             OP_MIMINO => {
                 refund_sp += 50.0;
@@ -2902,6 +3537,7 @@ impl FastSimState {
                         op,
                         panel,
                         req,
+                        panels,
                         0,
                         (op.battle_tags_mask & (TAG_AIRBORNE | TAG_KNOCKDOWN)) != 0,
                     );
@@ -2930,9 +3566,20 @@ impl FastSimState {
 
         if mult > 0.0 {
             step_dmg += self.compute_damage(
-                slot_idx, op, panel, req, hit_elem, mult, 1, false, 0.0, 0.0, true,
+                slot_idx,
+                op,
+                panel,
+                req,
+                hit_elem,
+                mult,
+                primary_skill_kind,
+                false,
+                0.0,
+                0.0,
+                primary_skill_kind == 1,
             );
         }
+        step_dmg += follow_up_dmg;
         let net_sp = (raw_cost - refund_sp).max(0.0);
         self.distribute_team_sp_charge(net_sp, req, panels, true, in_charge_axis);
         if extra_self_usp > 0.0 {
@@ -2952,7 +3599,7 @@ impl FastSimState {
         if recover_sp > 0.0 {
             self.add_sp(recover_sp, slot_idx, panel);
         }
-        self.add_poise(sk.battle_poise, panel, has_sweetpie);
+        self.add_poise(battle_poise, panel, has_sweetpie);
 
         step_dmg
     }
@@ -2963,6 +3610,7 @@ impl FastSimState {
             op,
             panel,
             req,
+            panels,
             zhuang_slot,
             has_sweetpie,
             in_charge_axis,
@@ -2972,12 +3620,23 @@ impl FastSimState {
         let sk = &op.skills;
         let mut step_dmg = 0.0;
 
+        let is_rossi_p2 = op.op_code == OP_ROSSI && self.rossi_combo2_until > self.t;
         let mut base_cd = sk.combo_base_cd.max(1.5);
         if op.op_code == OP_JUE && !panel.stance_is_will {
             base_cd = (base_cd - 6.0).max(6.0);
         }
-        let eff_cd = (base_cd * (1.0 - panel.combo_cd_reduction)).max(1.5);
-        self.combo_ready_at[slot_idx] = self.t + eff_cd;
+        let mut eff_cd = (base_cd * (1.0 - panel.combo_cd_reduction)).max(1.5);
+        if !is_rossi_p2 {
+            if op.op_code == OP_DAPAN
+                && self.dapan_prep_charges > 0
+                && self.dapan_prep_until > self.t
+            {
+                self.dapan_prep_charges -= 1;
+                eff_cd *= 0.6;
+            }
+            self.combo_ready_at[slot_idx] = self.t + eff_cd;
+        }
+        self.stack_chen_zhanfeng(slot_idx, op, false);
         self.apply_weapon_and_suit_on_cast(slot_idx, panel, 2);
 
         let mut mult = sk.combo_mult;
@@ -2988,6 +3647,8 @@ impl FastSimState {
         };
         let mut usp_gain = sk.combo_usp;
         let mut sp_gain = sk.combo_atb;
+        let mut combo_poise = sk.combo_poise;
+        let mut follow_up_dmg = 0.0;
 
         match op.op_code {
             OP_SWEETPIE => {
@@ -2998,7 +3659,8 @@ impl FastSimState {
                     self.sweetpie_weapons_held = self.sweetpie_weapons_held.max(1);
                     self.sweetpie_weapons_field = 0;
                 }
-                step_dmg += self.trigger_forced_anomaly(slot_idx, op, panel, req, 4, 10.0, 1.0);
+                step_dmg +=
+                    self.trigger_forced_anomaly(slot_idx, op, panel, req, 4, 10.0, 1.0, 0);
             }
             OP_TYPHOEA => {
                 let gain = (self.typhoea_rev / 2).max(1);
@@ -3087,23 +3749,36 @@ impl FastSimState {
                         expires_at: self.t + 15.0,
                     });
                     self.trigger_changxi(panel);
-                    step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 0, false);
+                    step_dmg +=
+                        self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, false);
                 }
             }
             OP_MIFU => {
                 self.mifu_stage = 2;
+                self.mifu_stage_until = self.t + 12.0;
                 self.upsert_buff(TimedBuff {
                     id: 820,
                     kind: BK_ENEMY_VULN,
                     owner: 255,
                     elem: ELEM_PHYSICAL,
                     value: sk.mifu_vuln,
-                    expires_at: self.t + 10.0,
+                    expires_at: self.t + sk.mifu_vuln_dur,
                 });
+                self.trigger_changxi(panel);
+                if sk.mifu_p3_atk_up > 0.0 {
+                    self.upsert_buff(TimedBuff {
+                        id: 822 + slot_idx as u16,
+                        kind: BK_SELF_ATK,
+                        owner: slot_idx as u8,
+                        elem: ELEM_ALL,
+                        value: sk.mifu_p3_atk_up,
+                        expires_at: self.t + 20.0,
+                    });
+                }
             }
             OP_CAMILLE => {
                 let p3 = if op.potential >= 3 { 1.3 } else { 1.0 };
-                mult = sk.combo_mult * p3;
+                mult = sk.combo_mult;
                 if self.has_active_buff(BUFF_CAMILLE_VULN) {
                     mult += 1.0 * p3;
                     self.lifeng_combo_buff = true;
@@ -3117,12 +3792,21 @@ impl FastSimState {
                         value: bps * (self.camille_blood_stacks as f64),
                         expires_at: self.t + 40.0,
                     });
+                    self.upsert_buff(TimedBuff {
+                        id: 765,
+                        kind: BK_TEAM_DMG,
+                        owner: 255,
+                        elem: ELEM_FIRE,
+                        value: bps * 0.25 * (self.camille_blood_stacks as f64),
+                        expires_at: self.t + 40.0,
+                    });
                 }
             }
             OP_LAEVAT => {
                 if self.laevat_ult_until > self.t {
                     self.laevat_ult_until += 0.55;
                 }
+                self.laevat_ignore_fire_val = sk.laevat_ignore_fire_res;
                 self.laevat_molten = (self.laevat_molten + 1).min(4);
                 if self.laevat_molten >= 4 {
                     self.laevat_ignore_fire_until = self.t + 20.0;
@@ -3130,12 +3814,25 @@ impl FastSimState {
             }
             OP_ENDMIN => {
                 self.endmin_crystal = true;
+                if let Some(als) = req.slots.iter().position(|x| x.op_code == OP_ALESH) {
+                    self.add_ult_energy(
+                        als,
+                        OP_ALESH,
+                        4.0,
+                        &panels[als],
+                        in_charge_axis,
+                        als == req.primary_carry_slot,
+                    );
+                }
             }
             OP_GILBERTA => {
                 hit_elem = ELEM_NATURAL;
-                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 0, true);
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
             }
             OP_PERLICA => {
+                if self.armor_break_stacks > 0 && op.level >= 40 {
+                    mult *= 1.5;
+                }
                 step_dmg += self.trigger_forced_anomaly(
                     slot_idx,
                     op,
@@ -3144,13 +3841,18 @@ impl FastSimState {
                     1,
                     sk.perlica_conduct_dur,
                     1.0,
+                    0,
                 );
             }
             OP_ARDELIA => {
-                step_dmg += self.trigger_forced_anomaly(slot_idx, op, panel, req, 3, 7.0, 1.0);
+                step_dmg +=
+                    self.trigger_forced_anomaly(slot_idx, op, panel, req, 3, 7.0, 1.0, 0);
             }
             OP_AVYWENNA => {
                 self.avywen_lances = (self.avywen_lances + 3).min(6);
+                if op.level >= 20 {
+                    usp_gain += 12.0;
+                }
             }
             OP_ZHUANG => {
                 let in_ult = self.zhuang_ult_until > self.t;
@@ -3165,13 +3867,25 @@ impl FastSimState {
                     self.inflict_stacks = 0;
                     self.recent_events |= EV_CONSUME;
                 }
-                step_dmg += self.trigger_forced_anomaly(slot_idx, op, panel, req, 1, 10.0, 1.0);
+                step_dmg +=
+                    self.trigger_forced_anomaly(slot_idx, op, panel, req, 1, 10.0, 1.0, 0);
             }
             OP_TANGTANG => {
                 self.tang_vortex = (self.tang_vortex + 1).min(2);
             }
             OP_YVONNE => {
-                step_dmg += self.trigger_forced_anomaly(slot_idx, op, panel, req, 2, 6.0, 1.0);
+                step_dmg +=
+                    self.trigger_forced_anomaly(slot_idx, op, panel, req, 2, 6.0, 1.0, 0);
+                if let Some(als) = req.slots.iter().position(|x| x.op_code == OP_ALESH) {
+                    self.add_ult_energy(
+                        als,
+                        OP_ALESH,
+                        4.0,
+                        &panels[als],
+                        in_charge_axis,
+                        als == req.primary_carry_slot,
+                    );
+                }
             }
             OP_XAIHI => {
                 hit_elem = ELEM_CRYST;
@@ -3207,7 +3921,7 @@ impl FastSimState {
                     + ((layers.saturating_sub(2)) as f64) * sk.lastrite_combo_usp_per_layer;
             }
             OP_DAPAN => {
-                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 1, false);
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 1, false);
             }
             OP_POGRANI => {
                 if self.pograni_oaths > 0 {
@@ -3215,31 +3929,75 @@ impl FastSimState {
                     mult += if self.pograni_oaths == 0 { 4.5 } else { 1.0 };
                     sp_gain += if self.pograni_oaths == 0 { 40.0 } else { 10.0 };
                 }
+                self.record_pograni_sp_recovery(sp_gain, slot_idx, op);
             }
             OP_LIFENG => {
                 self.lifeng_combo_buff = true;
             }
             OP_ROSSI => {
-                let layers = self.inflict_stacks.max(1);
-                self.last_consumed_stacks = layers;
-                self.inflict_elem = ELEM_NONE;
-                self.inflict_stacks = 0;
-                self.recent_events |= EV_CONSUME;
-                mult = 4.5 + 0.6 * (layers as f64);
-                usp_gain = 20.0;
-                self.armor_break_stacks = (self.armor_break_stacks + 1).min(4);
-                self.upsert_buff(TimedBuff {
-                    id: 835 + slot_idx as u16,
-                    kind: BK_SELF_CRIT,
-                    owner: slot_idx as u8,
-                    elem: ELEM_ALL,
-                    value: 0.25,
-                    expires_at: self.t + 15.0,
-                });
+                if is_rossi_p2 {
+                    self.rossi_combo2_until = 0.0;
+                    let prev_e = self.inflict_elem;
+                    let layers = self.inflict_stacks.max(1);
+                    if self.inflict_stacks > 0 {
+                        self.last_consumed_stacks = self.inflict_stacks;
+                        self.inflict_elem = ELEM_NONE;
+                        self.inflict_stacks = 0;
+                        self.recent_events |= EV_CONSUME;
+                        if prev_e == ELEM_FIRE {
+                            self.recent_events |= EV_FIRE_CONSUMED;
+                        }
+                        if prev_e == ELEM_CRYST {
+                            self.recent_events |= EV_CRYST_CONSUMED;
+                        }
+                    }
+                    mult = sk.rossi_combo2_base_mult
+                        + (layers as f64) * sk.rossi_combo2_per_layer_mult;
+                    usp_gain = 10.0;
+                    combo_poise = 10.0;
+                    self.upsert_buff(TimedBuff {
+                        id: 835 + slot_idx as u16,
+                        kind: BK_SELF_CRIT,
+                        owner: slot_idx as u8,
+                        elem: ELEM_ALL,
+                        value: sk.rossi_combo2_crit_rate,
+                        expires_at: self.t + 15.0,
+                    });
+                    self.upsert_buff(TimedBuff {
+                        id: 839 + slot_idx as u16,
+                        kind: BK_SELF_CRIT_DMG,
+                        owner: slot_idx as u8,
+                        elem: ELEM_ALL,
+                        value: sk.rossi_combo2_crit_dmg,
+                        expires_at: self.t + 15.0,
+                    });
+                    step_dmg +=
+                        self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
+                    self.armor_break_stacks = (self.armor_break_stacks + 1).min(4);
+                    self.recent_events |= EV_NOGUARD;
+                    if self.rossi_claw_until > self.t && sk.rossi_boil_mult > 0.0 {
+                        let eff_c = (panel.crit_rate + sk.rossi_combo2_crit_rate).clamp(0.0, 1.0);
+                        let bm = eff_c
+                            * sk.rossi_boil_mult
+                            * if self.burning_until > self.t {
+                                1.5
+                            } else {
+                                1.0
+                            };
+                        follow_up_dmg += self.compute_damage(
+                            slot_idx, op, panel, req, ELEM_FIRE, bm, 2, false, 0.0, 0.0, false,
+                        );
+                    }
+                } else {
+                    self.rossi_combo2_until = self.t + 4.5;
+                    mult = sk.rossi_combo1_mult;
+                    usp_gain = 10.0;
+                    combo_poise = 0.0;
+                }
             }
             OP_MINGHE => {
                 hit_elem = ELEM_PULSE;
-                self.minghe_enhanced = true;
+                self.minghe_enhanced_until = self.t + 15.0;
                 step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, ELEM_PULSE);
             }
             OP_ESTELLA => {
@@ -3257,10 +4015,10 @@ impl FastSimState {
                     value: sk.estella_vuln,
                     expires_at: self.t + 6.0,
                 });
-                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 0, false);
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
             }
             OP_CHEN => {
-                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 0, true);
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
             }
             OP_WULFGARD => {
                 step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, ELEM_FIRE);
@@ -3273,8 +4031,28 @@ impl FastSimState {
                 };
                 step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, elem_apply);
             }
+            OP_AKEKURI => {
+                if op.level >= 20 {
+                    let cap = if op.level >= 40 { 0.75 } else { 0.50 };
+                    let per10 = if op.level >= 40 { 0.015 } else { 0.01 };
+                    let ratio = ((panel.wisd / 10.0).floor() * per10).min(cap);
+                    sp_gain = (sp_gain * (1.0 + ratio) * 10.0).round() / 10.0;
+                }
+            }
             OP_ANTAL => {
-                step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, ELEM_PULSE);
+                if self.antal_last_trig == 2 && self.inflict_elem == ELEM_NONE {
+                    step_dmg +=
+                        self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, false);
+                } else {
+                    let copy_e = if self.inflict_elem != ELEM_NONE {
+                        self.inflict_elem
+                    } else if self.last_applied_spell_elem != ELEM_NONE {
+                        self.last_applied_spell_elem
+                    } else {
+                        ELEM_PULSE
+                    };
+                    step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, copy_e);
+                }
             }
             _ => {}
         }
@@ -3284,6 +4062,7 @@ impl FastSimState {
                 slot_idx, op, panel, req, hit_elem, mult, 2, false, 0.0, 0.0, false,
             );
         }
+        step_dmg += follow_up_dmg;
         self.add_ult_energy(
             slot_idx,
             op.op_code,
@@ -3296,7 +4075,7 @@ impl FastSimState {
         if sp_gain > 0.0 {
             self.add_sp(sp_gain, slot_idx, panel);
         }
-        self.add_poise(sk.combo_poise, panel, has_sweetpie);
+        self.add_poise(combo_poise, panel, has_sweetpie);
         self.recent_events |= EV_OTHER_COMBO;
 
         step_dmg
@@ -3308,6 +4087,7 @@ impl FastSimState {
             op,
             panel,
             req,
+            panels,
             zhuang_slot,
             has_sweetpie,
             ..
@@ -3319,6 +4099,7 @@ impl FastSimState {
         self.ult_energy[slot_idx] = 0.0;
         self.ult_cd_ready_at[slot_idx] = self.t + sk.ult_cd.max(15.0);
         self.ult_casts[slot_idx] = self.ult_casts[slot_idx].saturating_add(1);
+        self.stack_chen_zhanfeng(slot_idx, op, true);
         self.apply_weapon_and_suit_on_cast(slot_idx, panel, 3);
 
         let mut mult = sk.ult_mult;
@@ -3329,6 +4110,7 @@ impl FastSimState {
         };
         let mut sp_gain = sk.ult_atb;
         let mut extra_crit_dmg = 0.0;
+        let mut follow_up_dmg = 0.0;
 
         match op.op_code {
             OP_SWEETPIE => {
@@ -3343,15 +4125,36 @@ impl FastSimState {
             OP_TYPHOEA => {
                 let given = (sk.typhoea_arrows_given.round() as u8).max(1);
                 self.typhoea_arrows = (self.typhoea_arrows + given).min(4);
+                self.typhoea_ult_rain_charges = 5;
+                if sk.typhoea_float_atk_up > 0.0 {
+                    self.upsert_buff(TimedBuff {
+                        id: 755 + slot_idx as u16,
+                        kind: BK_SELF_ATK,
+                        owner: slot_idx as u8,
+                        elem: ELEM_ALL,
+                        value: sk.typhoea_float_atk_up,
+                        expires_at: self.t + 8.0,
+                    });
+                }
             }
             OP_LAEVAT => {
-                self.laevat_ult_until = self.t + sk.laevat_ult_dur;
+                dur = 1.1;
+                self.laevat_ult_until = self.t + dur + sk.laevat_ult_dur;
+                self.laevat_ignore_fire_val = sk.laevat_ignore_fire_res;
                 mult = 0.0;
             }
             OP_ENDMIN => {
                 if self.endmin_crystal {
                     self.endmin_crystal = false;
                     self.recent_events |= EV_CONSUME;
+                    self.upsert_buff(TimedBuff {
+                        id: 895 + slot_idx as u16,
+                        kind: BK_SELF_ATK,
+                        owner: slot_idx as u8,
+                        elem: ELEM_ALL,
+                        value: 0.3,
+                        expires_at: self.t + 15.0,
+                    });
                     mult += sk.endmin_crystal_break_mult;
                     if op.potential >= 3 {
                         self.ult_energy[slot_idx] =
@@ -3394,6 +4197,7 @@ impl FastSimState {
                         3,
                         sk.jue_corrupt_dur,
                         1.0,
+                        0,
                     );
                 } else {
                     let vul = (panel.will * 0.0002).min(0.128);
@@ -3459,7 +4263,13 @@ impl FastSimState {
             }
             OP_MIFU => {
                 self.mifu_stage = 2;
-                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 0, true);
+                self.mifu_stage_until = self.t + 12.0;
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
+            }
+            OP_MINGHE => {
+                hit_elem = ELEM_PULSE;
+                step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, ELEM_PULSE);
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 1, false);
             }
             OP_XAIHI => {
                 mult = 0.0;
@@ -3495,7 +4305,8 @@ impl FastSimState {
                     expires_at: self.t + sk.liino_high_song_dur,
                 });
                 self.trigger_changxi(panel);
-                step_dmg += self.trigger_forced_anomaly(slot_idx, op, panel, req, 1, 10.0, 1.0);
+                step_dmg +=
+                    self.trigger_forced_anomaly(slot_idx, op, panel, req, 1, 10.0, 1.0, 0);
             }
             OP_ANTAL => {
                 mult = 0.0;
@@ -3543,8 +4354,9 @@ impl FastSimState {
                 );
             }
             OP_ZHUANG => {
+                dur = 1.0;
                 mult = 0.0;
-                self.zhuang_ult_until = self.t + sk.zhuang_ult_dur;
+                self.zhuang_ult_until = self.t + dur + sk.zhuang_ult_dur;
                 self.zhuang_free_battle_ready = true;
             }
             OP_ARCLIGHT => {
@@ -3554,10 +4366,25 @@ impl FastSimState {
                     self.inflict_stacks = 0;
                     self.recent_events |= EV_CONSUME;
                 }
-                step_dmg += self.trigger_forced_anomaly(slot_idx, op, panel, req, 1, 10.0, 1.0);
+                step_dmg +=
+                    self.trigger_forced_anomaly(slot_idx, op, panel, req, 1, 10.0, 1.0, 0);
             }
             OP_AVYWENNA => {
                 self.avywen_strong_lance = true;
+                if op.level >= 20 {
+                    self.add_ult_energy(slot_idx, op.op_code, 4.0, panel, false, false);
+                }
+                if op.level >= 40 {
+                    self.upsert_buff(TimedBuff {
+                        id: 874,
+                        kind: BK_ENEMY_VULN,
+                        owner: 255,
+                        elem: ELEM_PULSE,
+                        value: 0.1,
+                        expires_at: self.t + 10.0,
+                    });
+                    self.trigger_changxi(panel);
+                }
                 self.upsert_buff(TimedBuff {
                     id: 875,
                     kind: BK_ENEMY_RES,
@@ -3568,20 +4395,11 @@ impl FastSimState {
                 });
             }
             OP_YVONNE => {
-                dur = 2.6;
-                let hf = self.frozen_until > self.t;
-                if hf {
-                    self.frozen_until = 0.0;
-                    self.recent_events |= EV_CONSUME;
-                }
-                mult = sk.yvonne_base_ult_mult
-                    + if hf {
-                        sk.yvonne_frozen_bonus_mult
-                    } else {
-                        0.0
-                    };
-                extra_crit_dmg = 0.4;
-                self.recent_events |= EV_LAST_COMBO;
+                dur = 0.75;
+                mult = 0.0;
+                self.yvonne_ult_until = self.t + dur + sk.yvonne_ult_dur;
+                self.yvonne_ult_stacks = 0;
+                self.yvonne_ult_stage = 1;
             }
             OP_LIFENG => {
                 mult = sk.ult_mult
@@ -3589,20 +4407,59 @@ impl FastSimState {
                         sk.lifeng_combo_bonus_mult
                     } else {
                         0.0
-                    };
-                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 0, true);
+                    }
+                    + sk.lifeng_knockdown_proc_mult * 2.0;
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
+            }
+            OP_DAPAN => {
+                self.dapan_prep_charges = 1;
+                self.dapan_prep_until = self.t + 20.0;
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
             }
             OP_POGRANI => {
                 self.pograni_oaths = 5;
-                sp_gain += 20.0;
+            }
+            OP_ALESH => {
+                hit_elem = ELEM_CRYST;
+                sp_gain = sk.ult_atb;
+                step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, ELEM_CRYST);
             }
             OP_ROSSI => {
                 extra_crit_dmg = sk.rossi_ult_crit_dmg;
                 step_dmg += self.apply_arts_infliction(slot_idx, op, panel, req, ELEM_FIRE);
+                if self.rossi_claw_until > self.t && sk.rossi_boil_mult > 0.0 {
+                    let eff_c =
+                        (panel.crit_rate + self.find_buff_val(835 + slot_idx as u16)).clamp(0.0, 1.0);
+                    let bm = eff_c
+                        * sk.rossi_boil_mult
+                        * if self.burning_until > self.t {
+                            1.5
+                        } else {
+                            1.0
+                        };
+                    follow_up_dmg += self.compute_damage(
+                        slot_idx, op, panel, req, ELEM_FIRE, bm, 3, false, 0.0, 0.0, false,
+                    );
+                }
             }
             OP_AKEKURI => {
                 mult = 0.0;
                 sp_gain = sk.akekuri_ult_atb;
+                if op.level >= 60 {
+                    self.lifeng_combo_buff = true;
+                }
+                if op.potential >= 3 {
+                    self.upsert_buff(TimedBuff {
+                        id: 878,
+                        kind: BK_TEAM_ATK,
+                        owner: 255,
+                        elem: ELEM_ALL,
+                        value: 0.1,
+                        expires_at: self.t + 8.0,
+                    });
+                }
             }
             OP_MIMINO => {
                 let vul = (sk.mimino_vuln_base + panel.will * sk.mimino_vuln_per_will)
@@ -3616,10 +4473,11 @@ impl FastSimState {
                     expires_at: self.t + 12.0,
                 });
                 self.trigger_changxi(panel);
-                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, 0, true);
+                step_dmg += self.apply_phys_anomaly(slot_idx, op, panel, req, panels, 0, true);
             }
             OP_WULFGARD => {
-                step_dmg += self.trigger_forced_anomaly(slot_idx, op, panel, req, 0, 5.0, 1.0);
+                step_dmg +=
+                    self.trigger_forced_anomaly(slot_idx, op, panel, req, 0, 5.0, 1.0, 0);
             }
             _ => {}
         }
@@ -3639,6 +4497,7 @@ impl FastSimState {
                 true,
             );
         }
+        step_dmg += follow_up_dmg;
         self.advance_time(dur, zhuang_slot);
         if sp_gain > 0.0 {
             self.add_sp(sp_gain, slot_idx, panel);
@@ -3717,7 +4576,9 @@ impl FastSimState {
                 || (op.op_code == OP_JSSPSI
                     && self.jsspsi_stage == 1
                     && self.jsspsi_ink_until > self.t
-                    && req.micro.jsspsi_ink_soul_detonate));
+                    && req.micro.jsspsi_ink_soul_detonate)
+                || (op.op_code == OP_PURRCHE && self.purrche_counter_until > self.t)
+                || (op.op_code == OP_MIMINO && self.mimino_unit_until > self.t));
         if step.kind == ACT_ATTACK_CHAIN || (step.kind == ACT_BATTLE_SKILL && !is_derived_battle) {
             self.recent_events = 0;
         }

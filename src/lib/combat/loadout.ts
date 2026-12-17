@@ -54,28 +54,28 @@ export const MICRO_TECH_ITEMS: ReadonlyArray<{
     operatorHint: "梨诺",
     title: "梨诺 开关战技穿插充能",
     detail:
-      "后台零卡手穿插「姿态中止 0技力 → 闪耀焦点 25技力」精确补齐终结能量、叠曜夜的首演/50式应龙，爆发后提前关高歌解锁下轮充能",
+      "后台零卡手穿插「姿态中止 0技力 → 闪耀焦点 0.25格技力」精确补齐终结能量、叠曜夜的首演/50式应龙，爆发后提前关高歌解锁下轮充能",
   },
   {
     key: "juePrisonPullAndDetonate",
     operatorHint: "诀",
     title: "诀 拉球聚怪 / 提前引爆囹圄 / 破晦诀明",
     detail:
-      "阵诀 意拉球牵引双挂附着；阵诀 智战技命中囹圄提前引爆 500% 激光并返 30 技力；破晦阵 2 次重击后立即施放 1440% 二段破晦诀明",
+      "阵诀 意拉球牵引双挂附着；阵诀 智战技命中囹圄提前引爆 500% 激光并返 0.3 格技力；破晦阵 2 次重击后立即施放 1440% 二段破晦诀明",
   },
   {
     key: "tangPlungeDetonate",
     operatorHint: "汤汤",
     title: "汤汤 下落攻击提前爆浪 (+1层寒冷附着)",
     detail:
-      "古老图形期间主控穿插下落攻击提前结算 700% 强化巨浪（原 400%），触发呼风唤浪卷起 +60% 增伤水龙卷并施加 1 层寒冷附着（多水龙卷额外挂法脆）",
+      "古老图形期间主控穿插下落攻击提前结算 700% 强化巨浪（原 400%），触发呼风唤浪卷起 +60% 增伤水龙卷并施加 1 层寒冷附着（多水龙卷额外挂法术脆弱）",
   },
   {
     key: "jsspsiInkSoulDetonate",
     operatorHint: "祀",
     title: "祀 起墨拉魂 + 收笔 0技力提前引爆",
     detail:
-      "河山共影后穿插 15 技力起墨拉出墨魂传导伤害，爆发收尾施放 0 技力收笔提前引爆笔意记录的 13% 固定真伤",
+      "河山共影后穿插 0.15 格技力起墨拉出墨魂传导伤害，爆发收尾施放 0 技力收笔提前引爆笔意记录的 13% 固定真伤",
   },
   {
     key: "sweetpieFieldPickup",
@@ -89,17 +89,24 @@ export const MICRO_TECH_ITEMS: ReadonlyArray<{
     operatorHint: "萤石 / 卡缪 / 米米诺",
     title: "黏附炸弹提前引爆与 0技力派生技",
     detail:
-      "萤石大招提前引爆自制炸弹(+30%)、卡缪大招后自动衔接 0 技力追猎连携(回 40 技力)、米米诺守备单元连携击落/肃清引爆",
+      "萤石大招提前引爆自制炸弹(+30%)、卡缪大招后自动衔接 0 技力追猎连携(回 0.4 格技力)、米米诺守备单元连携击落/肃清引爆",
   },
 ];
 
 export interface CombatPlannerState {
-  version: 1 | 2 | 3 | 4 | 5 | 6;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   presetId: string;
   startMode: StartMode;
   horizonSeconds: number;
   /** 0 = 自动最优充能轮数 (1..3轮满能即进爆发); 1..3 = 指定重复 N 轮充能小循环后打一套爆发 */
   chargeRounds: 0 | 1 | 2 | 3;
+  /**
+   * Allowed theoretical DPS concession budget (0..25, unit: %) in exchange for
+   * fewer stationary heavies, higher round-to-round regularity, dodge timing buffer,
+   * and anti-desync charge efficiency headroom.
+   * 0 = 极限理论上限轴.
+   */
+  tolerancePct: number;
   /** Explicit on-field player-controlled operator (实战主控干员, decoupled from 01号位 formation slot) */
   mainControlOp: string;
   squad: [
@@ -177,12 +184,9 @@ export function isFixedUtilityOperator(operatorName: string): boolean {
 }
 
 export function allowedRolesForOperator(
-  operatorName: string
+  _operatorName: string
 ): readonly CombatRole[] {
-  if (FIXED_UTILITY_OPERATORS.has(operatorName)) {
-    return ["support", "battery"];
-  }
-  return ["main_dps", "sub_dps", "battery", "support"];
+  return ["main_dps", "sub_dps", "support", "battery"];
 }
 
 export function recommendRoleForOperator(operatorName: string): CombatRole {
@@ -728,12 +732,22 @@ export function buildEquipCandidatesForSlot(
           ? "Wisd"
           : "Will";
 
+  const isUtilityRole = slot.role === "support" || slot.role === "battery";
   let suitPool: string[];
   if (isJueSupport) {
     suitPool = ["suit_usp02", "suit_usp01", "suit_atb01", "suit_will01"];
-  } else if (PURE_UTILITY_SUIT_OPERATORS.has(slot.operatorName)) {
-    suitPool = ["suit_usp02", "suit_atb01", "suit_usp01", "suit_combo_cd01"];
-  } else if (slot.role === "support" || slot.role === "battery") {
+  } else if (
+    isUtilityRole &&
+    PURE_UTILITY_SUIT_OPERATORS.has(slot.operatorName)
+  ) {
+    suitPool = [
+      "suit_usp02",
+      "suit_atb01",
+      "suit_usp01",
+      "suit_combo_cd01",
+      "suit_atk02",
+    ];
+  } else if (isUtilityRole) {
     suitPool = [
       "suit_usp02",
       "suit_atb01",
@@ -749,15 +763,20 @@ export function buildEquipCandidatesForSlot(
       "suit_poise01",
       "suit_phy01",
       "suit_atk01",
+      "suit_atk02",
       "suit_attri01",
+      "suit_atb01",
       "suit_usp01",
     ];
   } else if (op.element === "Fire") {
     suitPool = [
       "suit_fire_natr01",
       "suit_burst01",
+      "suit_spellburst",
       "suit_atk01",
+      "suit_atk02",
       "suit_attri01",
+      "suit_atb01",
       "suit_usp01",
     ];
   } else if (op.element === "Cryst" || op.element === "Pulse") {
@@ -768,6 +787,8 @@ export function buildEquipCandidatesForSlot(
       "suit_atk01",
       "suit_atk02",
       "suit_attri01",
+      "suit_atb01",
+      "suit_usp02",
       "suit_usp01",
     ];
   } else {
@@ -777,6 +798,9 @@ export function buildEquipCandidatesForSlot(
       "suit_burst01",
       "suit_atk01",
       "suit_atk02",
+      "suit_attri01",
+      "suit_atb01",
+      "suit_usp02",
       "suit_usp01",
     ];
   }
@@ -960,6 +984,20 @@ export function buildEquipCandidatesForSlot(
     }
   }
 
+  // Also include high-charge & high-stat 2+2 / mixed off-piece combinations (no 3-piece lock-in)
+  const mixedBodies = [...new Set([...topChgBodies, ...topOffBodies.slice(0, 2)])];
+  const mixedHands = [...new Set([...topChgHands, ...topOffHands.slice(0, 2)])];
+  const mixedEdcs = [...new Set([...topChgEdcs, ...topOffEdcs.slice(0, 3)])];
+  for (const b of mixedBodies) {
+    for (const h of mixedHands) {
+      for (let i = 0; i < mixedEdcs.length; i++) {
+        for (let j = i; j < mixedEdcs.length; j++) {
+          rawCombos.push([b, h, mixedEdcs[i], mixedEdcs[j]]);
+        }
+      }
+    }
+  }
+
   const seen = new Set<string>();
   const bestBySuitAndChargeStep = new Map<
     string,
@@ -980,7 +1018,7 @@ export function buildEquipCandidatesForSlot(
     seen.add(eqKey);
 
     const panel = computeOperatorPanelStats({ ...slot, equipIds: eqIds }, squad);
-    if (!panel || !panel.activeSuit) continue;
+    if (!panel) continue;
     if (isJueSupport && panel.activeStance !== "阵诀 意") continue;
     if (isJueDps && panel.activeStance !== "阵诀 智") continue;
 
@@ -999,8 +1037,9 @@ export function buildEquipCandidatesForSlot(
       1 +
       panel.artsIntensity *
         (slot.role === "support" || slot.role === "battery" ? 0.0032 : 0.0018);
+    const suitBonusHint = panel.activeSuit ? 1.06 : 1.0;
     const utilityScore =
-      panel.panelAtk * critFactor * bonusFactor * artsFactor +
+      panel.panelAtk * critFactor * bonusFactor * artsFactor * suitBonusHint +
       (isJueSupport ? Math.min(640, panel.will) * 12 + panel.will * 3 : 0);
 
     const chargeStep = Math.round(panel.ultChargeEff * 1000);
@@ -1016,7 +1055,8 @@ export function buildEquipCandidatesForSlot(
                 ? "atk"
                 : "gen"
         : "chg";
-    const chargeStepKey = `${panel.activeSuit.id}@${chargeStep}@${focusTag}`;
+    const suitKeyForBucket = panel.activeSuit?.id ?? "__mixed__";
+    const chargeStepKey = `${suitKeyForBucket}@${chargeStep}@${focusTag}`;
     const prevBest = bestBySuitAndChargeStep.get(chargeStepKey);
     if (!prevBest || utilityScore > prevBest.utilityScore) {
       bestBySuitAndChargeStep.set(chargeStepKey, {
@@ -1071,7 +1111,7 @@ export const COMBAT_SQUAD_PRESETS: readonly CombatSquadPreset[] = [
     name: "祀别汤诀 冰队",
     tag: "01祀主控 + 三充一爆",
     description:
-      "01号位祀（实战中距离安全主控/开大自减20s连携CD打双墨龙+笔意20s结算13%真伤）+ 别礼（3潮涌零充能三轮噬冬满能+低温脆性1.5倍寒脆核爆）+ 汤汤（3碾骨/涡流返技力+大招下落爆浪补冰）+ 诀（阵诀 意 3长息640+意志双技能复制寒附着）",
+      "01号位祀（实战中距离安全主控/开大自减20s连携CD打双墨龙+笔意20s结算13%真伤）+ 别礼（3潮涌零充能三轮噬冬满能+低温脆性1.5倍寒冷脆弱核爆）+ 汤汤（3碾骨/涡流返技力+大招下落爆浪补冰）+ 诀（阵诀 意 3长息640+意志双技能复制寒冷附着）",
     mainControlOp: "祀",
     buildSquad: (r) => [
       createOperatorLoadout("祀", r?.["祀"], "support"),
@@ -1085,7 +1125,7 @@ export const COMBAT_SQUAD_PRESETS: readonly CombatSquadPreset[] = [
     name: "莱万汀 火队",
     tag: "01火位转祀挂火",
     description:
-      "01号位莱万汀（主控/激活祀战技转挂灼热附着+开大减沸腾CD）+ 祀（挂火+36%火增幅+笔意真伤）+ 卡缪（吸火回20技力+大招0技力追猎回40技力）+ 诀（阵诀 意 复制火附着一击吸满熔火）",
+      "01号位莱万汀（主控/激活祀战技转挂灼热附着+开大减沸腾CD）+ 祀（挂火+36%灼热增幅+笔意真伤）+ 卡缪（吸火回0.2格技力+大招0技力追猎回0.4格技力）+ 诀（阵诀 意 复制灼热附着一击吸满熔火）",
     mainControlOp: "莱万汀",
     buildSquad: (r) => [
       createOperatorLoadout("莱万汀", r?.["莱万汀"], "main_dps"),
@@ -1099,7 +1139,7 @@ export const COMBAT_SQUAD_PRESETS: readonly CombatSquadPreset[] = [
     name: "小刻 J.E.T.",
     tag: "邪修双核 + 意诀拐",
     description:
-      "提弗洛斯主控 + 小刻（J.E.T. + 动火套邪修副C，满3武强制燃烧点亮双乘区）+ 诀（阵诀 意 专武肃阵+长息复制自然附着速叠启示）+ 梨诺（25技力穿插开关战技刷充能）",
+      "提弗洛斯主控 + 小刻（J.E.T. + 动火套邪修副C，满3武强制燃烧点亮双乘区）+ 诀（阵诀 意 专武肃阵+长息复制自然附着速叠启示）+ 梨诺（0.25格技力穿插开关战技刷充能）",
     mainControlOp: "提弗洛斯",
     buildSquad: (r) => [
       createOperatorLoadout("提弗洛斯", r?.["提弗洛斯"], "main_dps"),
@@ -1113,7 +1153,7 @@ export const COMBAT_SQUAD_PRESETS: readonly CombatSquadPreset[] = [
     name: "智诀主C",
     tag: "阵诀 智 1号位主控",
     description:
-      "01号位诀（实战主控/阵诀 智 高频战技提前引爆囹圄返30技力+强制25s腐蚀+1440%破晦诀明）+ 小刻（J.E.T.邪修副C回技力）+ 洁尔佩塔（信使充能+重力场法脆）+ 梨诺（开关战技补能+高歌自然增幅）",
+      "01号位诀（实战主控/阵诀 智 高频战技提前引爆囹圄返0.3格技力+强制25s腐蚀+1440%破晦诀明）+ 小刻（J.E.T.邪修副C回技力）+ 洁尔佩塔（信使充能+重力场法术脆弱）+ 梨诺（开关战技补能+高歌自然增幅）",
     mainControlOp: "诀",
     buildSquad: (r) => [
       createOperatorLoadout("诀", r?.["诀"], "main_dps"),
@@ -1141,7 +1181,7 @@ export const COMBAT_SQUAD_PRESETS: readonly CombatSquadPreset[] = [
     name: "伊冯 碎冰",
     tag: "冻结重击 + 下落爆浪",
     description:
-      "伊冯主控（冰冰弹消多层寒强制冻结高额回能+冷冻射手碎冰核爆）+ 汤汤（下落提前引爆700%巨浪+1层寒+水龙卷法脆）+ 赛希（2重击晶体法术增幅+寒伤加深）+ 诀（阵诀 意 复制寒附着+寒冷脆弱）",
+      "伊冯主控（冰冰弹消多层冰强制冻结高额回能+冷冻射手碎冰核爆）+ 汤汤（下落提前引爆700%巨浪+1层冰+水龙卷法术脆弱）+ 赛希（2重击晶体法术增幅+寒伤加深）+ 诀（阵诀 意 复制寒冷附着+寒冷脆弱）",
     mainControlOp: "伊冯",
     buildSquad: (r) => [
       createOperatorLoadout("伊冯", r?.["伊冯"], "main_dps"),
@@ -1174,11 +1214,12 @@ export function createDefaultCombatState(
   const defaultEnemy = COMBAT_CATALOG.enemies[0];
   const defaultPreset = COMBAT_SQUAD_PRESETS[0];
   return {
-    version: 6,
+    version: 7,
     presetId: defaultPreset.id,
     startMode: "cold",
     horizonSeconds: 0,
     chargeRounds: 0,
+    tolerancePct: 0,
     mainControlOp: defaultPreset.mainControlOp,
     squad: defaultPreset.buildSquad(roster),
     target: {
@@ -1304,6 +1345,11 @@ export function sanitizeCombatState(
   const chargeRounds: 0 | 1 | 2 | 3 =
     rawRounds === 1 || rawRounds === 2 || rawRounds === 3 ? rawRounds : 0;
 
+  const rawTolerance = Number(raw.tolerancePct ?? 0);
+  const tolerancePct = Number.isFinite(rawTolerance)
+    ? Math.max(0, Math.min(25, Math.round(rawTolerance * 10) / 10))
+    : 0;
+
   const rawMainCtrl =
     (raw.version ?? 1) < 5 &&
     raw.presetId === "cryst_jsspsi_lastrite" &&
@@ -1318,12 +1364,13 @@ export function sanitizeCombatState(
     Math.max(-80, Math.min(90, Number(val ?? defVal)));
 
   return {
-    version: 6,
+    version: 7,
     presetId:
       typeof raw.presetId === "string" ? raw.presetId : fallback.presetId,
     startMode: raw.startMode === "hot" ? "hot" : "cold",
     horizonSeconds,
     chargeRounds,
+    tolerancePct,
     mainControlOp,
     squad,
     target: {

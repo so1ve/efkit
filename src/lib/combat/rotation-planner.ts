@@ -15,6 +15,7 @@ import type { OperatorCombatLoadout, OperatorPanelStats } from "./panel";
 import {
   activeEffects,
   checkComboTriggerReady,
+  cloneSimRuntime,
   initRuntime,
   SP_NATURAL_REGEN_PER_SEC,
   type RotationPhase,
@@ -31,6 +32,46 @@ export type TeamReactionContract =
   | "natural_burst"
   | "physical_break"
   | "general";
+
+/**
+ * 0 = 极限上限 (full micro-techs, filler heavies, tight 0.05s transitions)
+ * 1 = 实战稳健 (no filler heavies, dodge timing buffer, no background toggle spam)
+ * 2 = 省心规整 (1-milestone regular charge rounds, SP cushion, no charge-phase jump-plunge)
+ * 3 = 轮椅防乱轴 (zero tight micro-cancels, full partner Ult alignment & generous SP/dodge cushion)
+ */
+export type PlannerSimplicityLevel = 0 | 1 | 2 | 3;
+
+export function effectiveMicroForSimplicity(
+  base: CombatMicroTechConfig,
+  level: PlannerSimplicityLevel
+): CombatMicroTechConfig {
+  if (level <= 0) return base;
+  if (level === 1) {
+    return {
+      ...base,
+      liinoToggleCharge: false,
+      sweetpieFieldPickup: false,
+      jsspsiInkSoulDetonate: false,
+    };
+  }
+  if (level === 2) {
+    return {
+      ...base,
+      liinoToggleCharge: false,
+      sweetpieFieldPickup: false,
+      jsspsiInkSoulDetonate: false,
+      earlyBombAndDerivedTech: false,
+    };
+  }
+  return {
+    ...base,
+    liinoToggleCharge: false,
+    sweetpieFieldPickup: false,
+    jsspsiInkSoulDetonate: false,
+    earlyBombAndDerivedTech: false,
+    tangPlungeDetonate: false,
+  };
+}
 
 export interface PlannedStepMeta {
   spec: RotationStepSpec;
@@ -104,6 +145,7 @@ interface PlannerContext {
   state: CombatPlannerState;
   panels: Record<string, OperatorPanelStats>;
   micro: CombatMicroTechConfig;
+  simplicityLevel: PlannerSimplicityLevel;
   rt: SimRuntime;
   enemyBreakAtb: number;
   activeSquad: OperatorCombatLoadout[];
@@ -150,7 +192,9 @@ function getCurrentDriver(ctx: PlannerContext): string {
   const { rt } = ctx;
   if (ctx.hasLaevat && rt.laevatUltUntil > rt.t) return "莱万汀";
   if (ctx.hasZhuang && rt.zhuangUltUntil > rt.t) return "庄方宜";
-  if (ctx.hasYvonne && rt.yvonneInstantHeavy) return "伊冯";
+  if (ctx.hasYvonne && (rt.yvonneUltUntil > rt.t || rt.yvonneInstantHeavy)) {
+    return "伊冯";
+  }
   return ctx.configuredDriverName;
 }
 
@@ -265,6 +309,26 @@ function shouldHoldComboForMarginalGain(
 ): boolean {
   const { rt } = ctx;
   if (
+    opName === "洛茜" &&
+    rt.rossiCombo2Until > rt.t + 1.8 &&
+    rt.inflictStacks > 0 &&
+    rt.inflictStacks < 4
+  ) {
+    const allyCanAddInflictCombo = ctx.activeSquad.some((s) => {
+      const ally = s.operatorName;
+      if (ally === "洛茜") return false;
+      if (!checkComboTriggerReady(rt, ally, ctx.panels)) return false;
+      return (
+        ally === "狼卫" ||
+        (ally === "诀" && ctx.isJueWill) ||
+        ally === "萤石" ||
+        ally === "安塔尔" ||
+        ally === "赛希"
+      );
+    });
+    if (allyCanAddInflictCombo) return true;
+  }
+  if (
     opName === "别礼" &&
     !ctx.burstCycleArmed &&
     rt.inflictElem === "Cryst" &&
@@ -317,7 +381,8 @@ function tryScheduleMicroPriorityStep(
   if (
     micro.tangPlungeDetonate &&
     rt.tangGraphicUntil > rt.t &&
-    !holdPlungeForJueCryoStack
+    !holdPlungeForJueCryoStack &&
+    (ctx.simplicityLevel < 2 || ctx.burstCycleArmed)
   ) {
     pushAndExec(
       ctx,
@@ -360,6 +425,52 @@ function tryScheduleMicroPriorityStep(
     pushAndExec(
       ctx,
       "祀",
+      "battle_skill",
+      ctx.burstCycleArmed ? "setup" : "charge"
+    );
+    return true;
+  }
+
+  // 0e. 弭弗 清波三艺终式「开天」已解锁 -> 趁物理脆弱/失衡立即打完 0.5 格猛击终式
+  if (
+    ctx.activeSquad.some((s) => s.operatorName === "弭弗") &&
+    rt.mifuStage === 3 &&
+    rt.mifuStageUntil > rt.t &&
+    rt.sp >= 50
+  ) {
+    pushAndExec(
+      ctx,
+      "弭弗",
+      "battle_skill",
+      ctx.burstCycleArmed ? "burst" : "charge"
+    );
+    return true;
+  }
+
+  // 0f. 洛茜 燎影时刻二段窗口即将结束 -> 保底衔接二段连携
+  if (
+    ctx.activeSquad.some((s) => s.operatorName === "洛茜") &&
+    rt.rossiCombo2Until > rt.t &&
+    rt.rossiCombo2Until - rt.t <= 1.6
+  ) {
+    pushAndExec(
+      ctx,
+      "洛茜",
+      "combo_skill",
+      ctx.burstCycleArmed ? "burst" : "charge"
+    );
+    return true;
+  }
+
+  // 0g. 噗切娜 立盾派生 0 技力头槌反击（不跨属性污染主C已叠附着时免费打出）
+  if (
+    ctx.activeSquad.some((s) => s.operatorName === "噗切娜") &&
+    rt.purrcheCounterUntil > rt.t &&
+    (!rt.inflictElem || rt.inflictElem === "Natural" || rt.inflictStacks < 2)
+  ) {
+    pushAndExec(
+      ctx,
+      "噗切娜",
       "battle_skill",
       ctx.burstCycleArmed ? "setup" : "charge"
     );
@@ -423,7 +534,20 @@ function tryTransitionToBurstOrNextRound(
     crystRoundClean &&
     !ctx.burstCycleArmed
   ) {
+    const partnerMinPct =
+      ctx.simplicityLevel >= 3
+        ? 0.62
+        : ctx.simplicityLevel >= 2
+          ? 0.72
+          : 0.78;
+    const maxAlignWaitSec =
+      ctx.simplicityLevel >= 3
+        ? 6.2
+        : ctx.simplicityLevel >= 2
+          ? 4.8
+          : 3.6;
     const crystBurstSetupWillTopOff =
+      ctx.simplicityLevel < 2 &&
       ctx.contract === "cryst_stack" &&
       ctx.hasTang &&
       ctx.activeSquad.every((s) => {
@@ -446,7 +570,7 @@ function tryTransitionToBurstOrNextRound(
           const pct =
             (rt.ultEnergy[s.operatorName] ?? 0) /
             (rt.ultMax[s.operatorName] ?? 100);
-          return pct >= 0.78 && pct < 1.0;
+          return pct >= partnerMinPct && pct < 1.0;
         });
     if (nearlyReadyPartner && ctx.alignWaitSince == null) {
       ctx.alignWaitSince = rt.t;
@@ -454,27 +578,42 @@ function tryTransitionToBurstOrNextRound(
     const shouldWaitBriefly =
       nearlyReadyPartner &&
       ctx.alignWaitSince != null &&
-      rt.t - ctx.alignWaitSince < 3.6;
+      rt.t - ctx.alignWaitSince < maxAlignWaitSec;
 
     if (!shouldWaitBriefly) {
+      const dodgePad =
+        ctx.simplicityLevel === 0
+          ? 0.05
+          : ctx.simplicityLevel === 1
+            ? 0.4
+            : ctx.simplicityLevel === 2
+              ? 0.65
+              : 0.9;
+      const preBurstSpTarget =
+        ctx.simplicityLevel === 0
+          ? 100
+          : ctx.simplicityLevel === 1
+            ? 112
+            : ctx.simplicityLevel === 2
+              ? 122
+              : 135;
       if (
-        ctx.contract === "cryst_stack" &&
-        ctx.hasTang &&
-        !rt.inflictElem &&
+        (ctx.contract === "cryst_stack" && ctx.hasTang && !rt.inflictElem ||
+          (ctx.simplicityLevel >= 1 && rt.sp < preBurstSpTarget)) &&
         rt.t + 6 < ctx.maxTimeLimit
       ) {
         const spWait = Math.max(
           0,
-          (100 - rt.sp) / SP_NATURAL_REGEN_PER_SEC
+          (preBurstSpTarget - rt.sp) / SP_NATURAL_REGEN_PER_SEC
         );
         const rawTangRem =
-          rt.tangVortex === 0
+          ctx.contract === "cryst_stack" && ctx.hasTang && rt.tangVortex === 0
             ? Math.max(0, (rt.comboReadyAt["汤汤"] ?? 0) - rt.t - 1.05)
             : 0;
         const tangCdWait = rawTangRem <= 3.5 ? rawTangRem : 0;
         const preBurstWait = Math.max(spWait, tangCdWait);
         if (preBurstWait > 0.2) {
-          pushAndExec(ctx, driver, "wait_sp", "ready", preBurstWait + 0.05);
+          pushAndExec(ctx, driver, "wait_sp", "ready", preBurstWait + dodgePad);
           return true;
         }
       }
@@ -493,6 +632,14 @@ function tryTransitionToBurstOrNextRound(
   }
 
   if (!ctx.burstCycleArmed && ctx.roundMilestonePending && !carryReadyNow) {
+    const roundPad =
+      ctx.simplicityLevel === 0
+        ? 0.12
+        : ctx.simplicityLevel === 1
+          ? 0.42
+          : ctx.simplicityLevel === 2
+            ? 0.65
+            : 0.9;
     if (ctx.contract === "cryst_stack") {
       const lastriteCdRem = ctx.hasLastRite
         ? Math.max(0, (rt.comboReadyAt["别礼"] ?? 0) - rt.t - 2.5)
@@ -500,12 +647,16 @@ function tryTransitionToBurstOrNextRound(
       const tangCdRem = ctx.hasTang
         ? Math.max(0, (rt.comboReadyAt["汤汤"] ?? 0) - rt.t - 2.5)
         : 0;
-      const targetNextRoundSp =
+      const baseRoundSp =
         ctx.hasJsspsi &&
         ctx.jsspsiBattleElem === "Cryst" &&
         rt.jsspsiInkUntil <= rt.t + 1.5
           ? 175
           : 100;
+      const targetNextRoundSp = Math.min(
+        245,
+        baseRoundSp + ctx.simplicityLevel * 18
+      );
       const spRem = Math.max(
         0,
         (targetNextRoundSp - rt.sp) / SP_NATURAL_REGEN_PER_SEC
@@ -515,7 +666,17 @@ function tryTransitionToBurstOrNextRound(
         waitNextRound > 0.25 &&
         rt.t + waitNextRound < ctx.maxTimeLimit - 4
       ) {
-        pushAndExec(ctx, driver, "wait_sp", "charge", waitNextRound + 0.12);
+        pushAndExec(ctx, driver, "wait_sp", "charge", waitNextRound + roundPad);
+        return true;
+      }
+    } else if (ctx.simplicityLevel >= 1) {
+      const targetNextRoundSp = 100 + ctx.simplicityLevel * 18;
+      const spRem = Math.max(
+        0,
+        (targetNextRoundSp - rt.sp) / SP_NATURAL_REGEN_PER_SEC
+      );
+      if (spRem > 0.25 && rt.t + spRem < ctx.maxTimeLimit - 4) {
+        pushAndExec(ctx, driver, "wait_sp", "charge", spRem + roundPad);
         return true;
       }
     }
@@ -551,6 +712,7 @@ function trySchedulePreBattleWeaveStep(
 
   // 2c. 诀 阵诀 智 囹圄已挂上且技力>=100 -> 施放战技提前引爆囹圄
   if (
+    ctx.simplicityLevel < 3 &&
     ctx.hasJue &&
     !ctx.isJueWill &&
     micro.juePrisonPullAndDetonate &&
@@ -562,6 +724,22 @@ function trySchedulePreBattleWeaveStep(
   }
 
   // 2d. Tactical Heavy-Strike Weaves
+  if (ctx.hasYvonne && rt.yvonneUltUntil > rt.t) {
+    const isFinalShot =
+      rt.yvonneUltStage >= 3 || rt.yvonneUltUntil - rt.t <= 2.3;
+    if (
+      isFinalShot &&
+      rt.frozenUntil <= rt.t &&
+      (rt.inflictElem === "Cryst" || rt.inflictElem === "Natural") &&
+      rt.inflictStacks >= 1 &&
+      rt.sp >= 100
+    ) {
+      pushAndExec(ctx, "伊冯", "battle_skill", "burst");
+      return true;
+    }
+    pushAndExec(ctx, "伊冯", "attack_chain", "burst");
+    return true;
+  }
   if (rt.lastriteInfusionUntil > rt.t) {
     pushAndExec(ctx, driver, "attack_chain", activePhase);
     return true;
@@ -772,12 +950,20 @@ function runBurstAxisStep(
   if (
     ctx.primaryCarry.operatorName === "伊冯" &&
     isUltReady(ctx, "伊冯") &&
+    !rt.inflictElem &&
     rt.frozenUntil <= rt.t &&
-    (rt.inflictElem === "Cryst" || rt.inflictElem === "Natural") &&
-    rt.inflictStacks >= 1 &&
+    rt.sp >= 180
+  ) {
+    const crystStarter = ctx.hasTang ? "汤汤" : "伊冯";
+    pushAndExec(ctx, crystStarter, "battle_skill", "setup");
+    return "stepped";
+  }
+  if (
+    ctx.activeSquad.some((s) => s.operatorName === "明河") &&
+    rt.mingheEnhancedUntil > rt.t &&
     rt.sp >= 100
   ) {
-    pushAndExec(ctx, "伊冯", "battle_skill", "setup");
+    pushAndExec(ctx, "明河", "battle_skill", "setup");
     return "stepped";
   }
   if (
@@ -850,18 +1036,56 @@ function runBurstAxisStep(
       return "stepped";
     }
   }
-  if (ctx.hasLaevat && rt.laevatUltUntil > rt.t) {
+  if (ctx.hasYvonne && rt.yvonneUltUntil > rt.t) {
+    const isFinalShot =
+      rt.yvonneUltStage >= 3 || rt.yvonneUltUntil - rt.t <= 2.3;
+    if (
+      isFinalShot &&
+      rt.frozenUntil <= rt.t &&
+      (rt.inflictElem === "Cryst" || rt.inflictElem === "Natural") &&
+      rt.inflictStacks >= 1 &&
+      rt.sp >= 100
+    ) {
+      pushAndExec(ctx, "伊冯", "battle_skill", "burst");
+      return "stepped";
+    }
+    pushAndExec(ctx, "伊冯", "attack_chain", "burst");
+    return "stepped";
+  }
+  if (ctx.hasLaevat && rt.laevatUltUntil > rt.t + 0.25) {
     const laevatBurstSteps = ctx.planned.filter(
       (p) => p.phase === "burst" && p.spec.operatorName === "莱万汀"
     ).length;
-    if (laevatBurstSteps < 5) {
-      if (rt.sp >= 100 && (rt.laevatMolten >= 4 || laevatBurstSteps >= 4)) {
+    if (laevatBurstSteps < 12) {
+      const remUlt = rt.laevatUltUntil - rt.t;
+      if (
+        rt.sp >= 100 &&
+        (rt.laevatMolten >= 4 || (remUlt <= 2.5 && rt.laevatMolten >= 2))
+      ) {
         pushAndExec(ctx, "莱万汀", "battle_skill", "burst");
       } else {
         pushAndExec(ctx, "莱万汀", "attack_chain", "burst");
       }
       return "stepped";
     }
+  }
+  if (
+    ctx.activeSquad.some((s) => s.operatorName === "明河") &&
+    rt.mingheEnhancedUntil > rt.t &&
+    rt.sp >= 100
+  ) {
+    pushAndExec(ctx, "明河", "battle_skill", "burst");
+    return "stepped";
+  }
+  if (
+    ctx.activeSquad.some((s) => s.operatorName === "弭弗") &&
+    rt.mifuStage === 2 &&
+    rt.mifuStageUntil > rt.t &&
+    rt.sp >= 50 &&
+    (rt.armorBreakStacks >= 3 || rt.mifuStageUntil - rt.t <= 3.0)
+  ) {
+    pushAndExec(ctx, "弭弗", "battle_skill", "burst");
+    return "stepped";
   }
   if (
     ctx.primaryCarry.operatorName === "提弗洛斯" &&
@@ -918,6 +1142,117 @@ function runBurstAxisStep(
   return ctx.singleCycleAuto ? "break" : "fallthrough";
 }
 
+function scoreBattleByLookahead(
+  ctx: PlannerContext,
+  slot: OperatorCombatLoadout
+): number | null {
+  const { rt } = ctx;
+  const nm = slot.operatorName;
+  const simClone = cloneSimRuntime(rt);
+  const preReadyCombos = new Set<string>();
+  for (const s of ctx.activeSquad) {
+    if (checkComboTriggerReady(rt, s.operatorName, ctx.panels)) {
+      preReadyCombos.add(s.operatorName);
+    }
+  }
+  const preActiveVulns = activeEffects(rt.enemyVulnDebuffs, rt.t).length;
+  const preActiveAmps = activeEffects(rt.teamAmpBuffs, rt.t).length;
+  const preActiveShreds = activeEffects(rt.enemyResShreds, rt.t).length;
+
+  const trialStep = executeStepOnRuntime(
+    simClone,
+    { id: "lookahead", operatorName: nm, kind: "battle_skill" },
+    "charge",
+    ctx.activeSquad,
+    ctx.panels,
+    ctx.state.target,
+    ctx.micro,
+    ctx.enemyBreakAtb,
+    ctx.planned.length,
+    0,
+    ctx.configuredDriverName,
+    `charge-${ctx.currentChargeRound}`,
+    `充能第 ${ctx.currentChargeRound} 轮`
+  );
+
+  // Never cross-element wipe a 2+ stack carrier element during charge unless triggering carry anomaly intentionally
+  if (simClone.stepCrossElemWiped && simClone.stepCrossElemWiped.prevStacks >= 2) {
+    return null;
+  }
+
+  let newlyUnlockedCombos = 0;
+  for (const s of ctx.activeSquad) {
+    if (
+      !preReadyCombos.has(s.operatorName) &&
+      checkComboTriggerReady(simClone, s.operatorName, ctx.panels)
+    ) {
+      newlyUnlockedCombos += 1;
+    }
+  }
+
+  let value = 68;
+  value += newlyUnlockedCombos * 15;
+
+  if (
+    simClone.inflictElem &&
+    (!rt.inflictElem ||
+      (simClone.inflictElem === rt.inflictElem &&
+        simClone.inflictStacks > rt.inflictStacks))
+  ) {
+    value += 10;
+  }
+  if (simClone.armorBreakStacks > rt.armorBreakStacks) {
+    value += 10;
+  }
+  if (
+    (simClone.corruptUntil > simClone.t && rt.corruptUntil <= rt.t) ||
+    (simClone.conductUntil > simClone.t && rt.conductUntil <= rt.t) ||
+    (simClone.burningUntil > simClone.t && rt.burningUntil <= rt.t) ||
+    (simClone.frozenUntil > simClone.t && rt.frozenUntil <= rt.t) ||
+    (simClone.fractureUntil > simClone.t && rt.fractureUntil <= rt.t)
+  ) {
+    value += 13;
+  }
+
+  const postActiveVulns = activeEffects(
+    simClone.enemyVulnDebuffs,
+    simClone.t
+  ).length;
+  const postActiveAmps = activeEffects(simClone.teamAmpBuffs, simClone.t).length;
+  const postActiveShreds = activeEffects(
+    simClone.enemyResShreds,
+    simClone.t
+  ).length;
+  if (
+    postActiveVulns > preActiveVulns ||
+    postActiveAmps > preActiveAmps ||
+    postActiveShreds > preActiveShreds ||
+    (simClone.jsspsiInkUntil > simClone.t && rt.jsspsiInkUntil <= rt.t) ||
+    (simClone.miminoUnitUntil > simClone.t && rt.miminoUnitUntil <= rt.t) ||
+    (simClone.boundaBombUntil > simClone.t && rt.boundaBombUntil <= rt.t) ||
+    (simClone.xaihiCrystalCharges > 0 && rt.xaihiCrystalCharges === 0)
+  ) {
+    value += 11;
+  }
+
+  // SP refund efficiency (e.g. skills that refund 20~50 SP or cost 50 SP)
+  const netSpUsed = Math.max(0, rt.sp - simClone.sp);
+  if (netSpUsed < 95) {
+    value += (100 - netSpUsed) * 0.14;
+  }
+
+  // Direct + reaction damage scaling
+  const refAtk = Math.max(
+    2500,
+    ctx.panels[ctx.primaryCarry.operatorName]?.panelAtk ?? 5000
+  );
+  value += Math.min(14, trialStep.totalDamage / (refAtk * 2.2));
+
+  if (nm === ctx.primaryCarry.operatorName) value += 4;
+  else if (slot.role === "sub_dps") value += 2;
+
+  return Math.min(93, Math.round(value * 10) / 10);
+}
 function scoreChargeBattleCandidate(
   ctx: PlannerContext,
   slot: OperatorCombatLoadout
@@ -925,8 +1260,18 @@ function scoreChargeBattleCandidate(
   const { rt } = ctx;
   const nm = slot.operatorName;
   if (nm === "梨诺") return null;
-  const neededSp = nm === "弭弗" && rt.mifuStage > 1 ? 50 : 100;
+  const mifuActiveStage =
+    nm === "弭弗" && rt.mifuStage > 1 && rt.mifuStageUntil > rt.t
+      ? rt.mifuStage
+      : 1;
+  const neededSp =
+    nm === "弭弗" && mifuActiveStage > 1
+      ? 50
+      : nm === "米米诺" && rt.miminoUnitUntil > rt.t
+        ? 50
+        : 100;
   if (rt.sp < neededSp) return null;
+  if (nm === "米米诺" && rt.miminoUnitUntil > rt.t) return null;
 
   const opMeta = COMBAT_CATALOG.operators[nm];
   if (!opMeta) return null;
@@ -1029,10 +1374,20 @@ function scoreChargeBattleCandidate(
       nm === "别礼" &&
       rt.lastriteInfusionUntil <= rt.t &&
       (lastriteBattleInRound === 0 ||
-        (rt.inflictElem === "Cryst" &&
+        (ctx.simplicityLevel < 2 &&
+          rt.inflictElem === "Cryst" &&
           rt.inflictStacks === 2 &&
           rt.tangVortex === 0 &&
           rt.jsspsiInkUntil > rt.t + 1.5)) &&
+      !(
+        ctx.simplicityLevel >= 3 &&
+        ctx.hasTang &&
+        ctx.hasJsspsi &&
+        ctx.jsspsiBattleElem === "Cryst" &&
+        (rt.ultEnergy["别礼"] ?? 0) +
+          55 * (ctx.panels["别礼"]?.ultChargeEff ?? 1) >=
+          (rt.ultMax["别礼"] ?? 240)
+      ) &&
       (!rt.inflictElem ||
         (rt.inflictElem === "Cryst" && rt.inflictStacks <= 2)) &&
       (rt.ultEnergy["别礼"] ?? 0) < (rt.ultMax["别礼"] ?? 240)
@@ -1055,6 +1410,7 @@ function scoreChargeBattleCandidate(
     ) {
       score = 88;
     } else if (
+      ctx.simplicityLevel < 2 &&
       nm === "别礼" &&
       rt.lastriteInfusionUntil <= rt.t &&
       (!ctx.hasTang || rt.sp >= 190) &&
@@ -1200,8 +1556,8 @@ function scoreChargeBattleCandidate(
       score = 92;
     } else if (nm === "弧光" && ctx.hasZhuang && rt.conductUntil <= rt.t) {
       return null;
-    } else if (nm === "明河" && rt.mingheEnhanced) {
-      score = 91;
+    } else if (nm === "明河" && rt.mingheEnhancedUntil > rt.t) {
+      score = rt.inflictElem === "Pulse" ? 95 : 91;
     } else if (nm === "艾维文娜" && rt.avywenLances >= 3) {
       score = 89;
     } else if (
@@ -1220,8 +1576,19 @@ function scoreChargeBattleCandidate(
       score = 84;
     }
   } else if (ctx.contract === "physical_break") {
-    if (nm === "弭弗" && rt.mifuStage > 1) score = 94;
-    else if (nm === "米米诺" && rt.miminoUnitUntil <= rt.t) score = 91;
+    if (nm === "明河" && rt.mingheEnhancedUntil > rt.t) {
+      score = rt.inflictElem === "Pulse" ? 96 : 93;
+    } else if (nm === "弭弗" && mifuActiveStage === 3) {
+      score = 99;
+    } else if (nm === "弭弗" && mifuActiveStage === 2) {
+      if (rt.armorBreakStacks >= 3) {
+        score = 97;
+      } else if (rt.mifuStageUntil - rt.t <= 2.8 && rt.armorBreakStacks >= 1) {
+        score = 85;
+      } else {
+        return null;
+      }
+    } else if (nm === "米米诺" && rt.miminoUnitUntil <= rt.t) score = 91;
     else if (
       nm === "黎风" &&
       (rt.armorBreakStacks === 0 ||
@@ -1236,16 +1603,24 @@ function scoreChargeBattleCandidate(
       rt.fractureUntil <= rt.t + 2
     ) {
       score = 93;
+    } else if (
+      nm === "洛茜" &&
+      rt.armorBreakStacks >= 1 &&
+      rt.rossiClawMarkUntil <= rt.t + 3
+    ) {
+      score = 93;
     } else if (nm === "陈千语" && rt.armorBreakStacks < 3) {
+      score = 86;
+    } else if (nm === "明河" && rt.armorBreakStacks < 3) {
       score = 86;
     } else if (nm === "黎风" && rt.armorBreakStacks < 3) {
       score = 84;
     } else if (
       nm === "管理员" &&
-      rt.armorBreakStacks >= 3 &&
+      (rt.armorBreakStacks >= 3 || rt.mingheYinleiStacks >= 2) &&
       (!isUltReady(ctx, "管理员") || !rt.endminCrystal)
     ) {
-      score = 88;
+      score = rt.mingheYinleiStacks >= 2 ? 95 : 88;
     } else if (nm === "骏卫" && rt.armorBreakStacks >= 2) {
       score = 82;
     } else if (nm === "洛茜") {
@@ -1254,7 +1629,22 @@ function scoreChargeBattleCandidate(
   }
 
   if (score < 0) {
-    if (
+    if (nm === "明河" && rt.mingheEnhancedUntil > rt.t) {
+      score = rt.inflictElem === "Pulse" ? 95 : 91;
+    } else if (nm === "弭弗" && mifuActiveStage === 3) {
+      score = 99;
+    } else if (nm === "弭弗" && mifuActiveStage === 2) {
+      if (rt.armorBreakStacks >= 3) score = 97;
+      else if (rt.mifuStageUntil - rt.t <= 2.8 && rt.armorBreakStacks >= 1) {
+        score = 85;
+      } else return null;
+    } else if (
+      nm === "洛茜" &&
+      rt.armorBreakStacks >= 1 &&
+      rt.rossiClawMarkUntil <= rt.t + 3
+    ) {
+      score = 92;
+    } else if (
       nm === "小刻" &&
       rt.sweetpieHotNature + rt.sweetpieWeaponsOnField >= 3
     ) {
@@ -1289,7 +1679,7 @@ function scoreChargeBattleCandidate(
     } else if (
       nm === "安塔尔" &&
       !activeEffects(rt.enemyVulnDebuffs, rt.t).some(
-        (b) => b.id === "vuln:antal_pf"
+        (b) => b.id === "vuln:antal_pulse"
       )
     ) {
       score = 84;
@@ -1300,10 +1690,8 @@ function scoreChargeBattleCandidate(
       !rt.inflictElem
     ) {
       score = 87;
-    } else if (nm === ctx.primaryCarry.operatorName) {
-      score = 62;
-    } else if (slot.role === "sub_dps") {
-      score = 54;
+    } else {
+      return scoreBattleByLookahead(ctx, slot);
     }
   }
 
@@ -1315,6 +1703,7 @@ function pickChargeBattleSkillOp(ctx: PlannerContext): string | null {
   const mifuReady50 =
     ctx.activeSquad.some((s) => s.operatorName === "弭弗") &&
     rt.mifuStage > 1 &&
+    rt.mifuStageUntil > rt.t &&
     rt.sp >= 50;
   if (rt.sp < 100 && !mifuReady50) return null;
 
@@ -1414,12 +1803,13 @@ function scheduleChargeOrWaitStep(
     return "stepped";
   }
 
-  // 7. Realistic On-Field Pacing
+  // 7. Realistic On-Field Pacing (at simplicityLevel >= 1, skip non-essential stationary filler heavy chains)
   const prevPlanned = ctx.planned[ctx.planned.length - 1];
   const prevWasHeavyOrWait =
     prevPlanned?.spec.kind === "attack_chain" ||
     prevPlanned?.spec.kind === "wait_sp";
   if (
+    ctx.simplicityLevel === 0 &&
     ctx.contract !== "cryst_stack" &&
     !prevWasHeavyOrWait &&
     rt.sp < 72
@@ -1428,8 +1818,16 @@ function scheduleChargeOrWaitStep(
     return "stepped";
   }
 
+  const waitPad =
+    ctx.simplicityLevel === 0
+      ? 0.08
+      : ctx.simplicityLevel === 1
+        ? 0.35
+        : ctx.simplicityLevel === 2
+          ? 0.55
+          : 0.8;
   const spDeficitWait =
-    rt.sp < 100 ? (100 - rt.sp) / SP_NATURAL_REGEN_PER_SEC + 0.08 : 0;
+    rt.sp < 100 ? (100 - rt.sp) / SP_NATURAL_REGEN_PER_SEC + waitPad : 0;
   let cdWait = 0;
   if (rt.sp >= 100) {
     const upcomingCds: number[] = [];
@@ -1442,7 +1840,7 @@ function scheduleChargeOrWaitStep(
       if (inkRem <= 12) upcomingCds.push(inkRem);
     }
     cdWait =
-      upcomingCds.length > 0 ? Math.min(...upcomingCds) + 0.08 : 1.6;
+      upcomingCds.length > 0 ? Math.min(...upcomingCds) + waitPad : 1.6;
   }
   const waitDur = Math.max(
     0.5,
@@ -1466,9 +1864,11 @@ export function planAutoRotation(
   state: CombatPlannerState,
   panels: Record<string, OperatorPanelStats>,
   mode: StartMode,
-  overrideMicroTechs?: CombatMicroTechConfig
+  overrideMicroTechs?: CombatMicroTechConfig,
+  simplicityLevel: PlannerSimplicityLevel = 0
 ): PlannedStepMeta[] {
-  const micro = overrideMicroTechs ?? state.microTechs;
+  const baseMicro = overrideMicroTechs ?? state.microTechs;
+  const micro = effectiveMicroForSimplicity(baseMicro, simplicityLevel);
   const rt = initRuntime(state, panels, mode);
   const enemy =
     COMBAT_CATALOG.enemies.find((e) => e.id === state.target.enemyId) ??
@@ -1496,6 +1896,7 @@ export function planAutoRotation(
     state,
     panels,
     micro,
+    simplicityLevel,
     rt,
     enemyBreakAtb: enemy.breakAtb || 100,
     activeSquad,

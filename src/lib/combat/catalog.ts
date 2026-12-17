@@ -71,17 +71,33 @@ export const ROLE_LABELS: Record<CombatRole, string> = {
 
 export const TIMELINE_ACTION_LABELS: Record<TimelineActionKind, string> = {
   attack_chain: "普攻连段 + 重击",
-  plunging_attack: "下落攻击（可引爆古老图形）",
-  battle_skill: "战技（含派生段）",
-  liino_toggle: "穿插开关战技（0+25技力刷充能）",
-  stance_cancel: "姿态中止 / 提前引爆收尾",
+  plunging_attack: "下落攻击（引爆水阵）",
+  battle_skill: "战技",
+  liino_toggle: "开关战技（耗0.25格刷充能）",
+  stance_cancel: "收笔 / 提前引爆",
   combo_skill: "连携技",
   ultimate_skill: "终结技",
-  ultimate_p2: "二段终结技（破晦诀明）",
-  field_pickup: "场地拾武 / 拾取蜜饼点心",
+  ultimate_p2: "二段大招（破晦诀明）",
+  field_pickup: "顺路拾武 / 捡点心",
   finisher: "失衡处决",
-  wait_sp: "走位回技 / 等状态结算",
+  wait_sp: "走位攒技力 / 等CD",
 };
+
+/**
+ * Formats internal 0..300 SP points into Endfield HUD SP bars (`1 格 = 100 技力`, max `3 格`).
+ */
+export function formatSpBars(spPoints: number, withUnit = true): string {
+  const bars = Math.max(0, spPoints) / 100;
+  let numStr: string;
+  if (Math.abs(bars - Math.round(bars)) < 0.04) {
+    numStr = String(Math.round(bars));
+  } else if (Math.abs(bars * 4 - Math.round(bars * 4)) < 0.04 && bars < 1) {
+    numStr = bars.toFixed(2).replace(/0$/, "");
+  } else {
+    numStr = bars.toFixed(1).replace(/\.0$/, "");
+  }
+  return withUnit ? `${numStr}格` : numStr;
+}
 
 export interface CombatSubSkill {
   id: string;
@@ -367,9 +383,33 @@ export function resolveStepSkillIcon(
     );
   }
   if (kind === "battle_skill") {
+    if (operatorName === "弭弗") {
+      if (
+        actionLabel?.startsWith("清波 追形") ||
+        (actionLabel?.includes("追形") && !actionLabel?.startsWith("清波 开天"))
+      ) {
+        return (
+          op.skills.battle.subSkills[1]?.icon ??
+          "/images/skills/icon_skill_mifu_02.png"
+        );
+      }
+      if (actionLabel?.includes("开天")) {
+        return (
+          op.skills.battle.subSkills[2]?.icon ??
+          "/images/skills/icon_skill_mifu_03.png"
+        );
+      }
+    }
+    if (operatorName === "卡缪" && actionLabel?.includes("追猎")) {
+      return op.skills.combo.icon;
+    }
     if (
-      (operatorName === "莱万汀" && actionLabel?.includes("强化")) ||
-      (operatorName === "祀" && actionLabel?.includes("起墨"))
+      (operatorName === "莱万汀" &&
+        (actionLabel?.includes("强化") || actionLabel?.includes("黄昏"))) ||
+      (operatorName === "明河" && actionLabel?.includes("奔霆")) ||
+      (operatorName === "祀" && actionLabel?.includes("起墨")) ||
+      (operatorName === "米米诺" && actionLabel?.includes("区域肃清")) ||
+      (operatorName === "噗切娜" && actionLabel?.includes("离我的朋友远点"))
     ) {
       return (
         op.skills.battle.subSkills.find((s) => s.icon)?.icon ??

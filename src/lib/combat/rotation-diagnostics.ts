@@ -1,4 +1,5 @@
 import {
+  formatSpBars,
   TIMELINE_ACTION_LABELS,
   type StartMode,
   type TimelineActionKind,
@@ -164,8 +165,8 @@ export function auditRotation(
         stepIndex: consecutiveHeavyStart,
         timeSec: firstStep?.timeStart,
         operatorName: firstStep?.operatorName,
-        title: `#${consecutiveHeavyStart + 1}–#${endIdx + 1} 连续 ${consecutiveHeavyCount} 次驻场重击（耗时 ${consecutiveHeavyDur.toFixed(1)}s）`,
-        detail: `连续打 ${consecutiveHeavyCount} 套完整普攻连段易被高压首领多动打断，且不如在重击间穿插战技/连携攒能效率高。`,
+        title: `#${consecutiveHeavyStart + 1}–#${endIdx + 1} 连打 ${consecutiveHeavyCount} 套普攻重击（耗时 ${consecutiveHeavyDur.toFixed(1)}s）`,
+        detail: `连打 ${consecutiveHeavyCount} 套普攻太拖沓，实战容易被首领多动打断，中间穿插战技或连携攒能更快。`,
         fixKind: "apply_optimal",
       });
     }
@@ -175,7 +176,13 @@ export function auditRotation(
   };
 
   simResult.steps.forEach((step, idx) => {
-    if (step.kind === "attack_chain") {
+    const isEnhancedUltAttack =
+      step.kind === "attack_chain" &&
+      (step.actionLabel.includes("小嘀嗒") ||
+        step.actionLabel.includes("冷冻终结") ||
+        step.actionLabel.includes("魔剑") ||
+        step.actionLabel.includes("天理合真"));
+    if (step.kind === "attack_chain" && !isEnhancedUltAttack) {
       if (consecutiveHeavyCount === 0) consecutiveHeavyStart = idx;
       consecutiveHeavyCount += 1;
       consecutiveHeavyDur += Math.max(0, step.timeEnd - step.timeStart);
@@ -197,8 +204,8 @@ export function auditRotation(
         stepIndex: idx,
         timeSec: step.timeStart,
         operatorName: op,
-        title: `#${stepNo} ${op} 连携技：未满足触发条件`,
-        detail: `${d.missingComboReason}。实战中此时连携窗口不会亮起，需在前序步骤补足附着/异常或重击前置。`,
+        title: `#${stepNo} ${op} 连携技：触发条件没凑够`,
+        detail: `${d.missingComboReason}。实战里这时连携图标不会亮，需要先在前面垫够附着/异常或重击。`,
         fixKind: "apply_optimal",
       });
     }
@@ -271,8 +278,8 @@ export function auditRotation(
         stepIndex: idx,
         timeSec: step.timeStart,
         operatorName: op,
-        title: `#${stepNo} ${op} 战技：缺 ${d.spDeficit ?? 0} 技力，被迫空等 ${d.forcedSpWaitSec.toFixed(1)}s`,
-        detail: `施放前技力枯竭，全队被动等待自然回转 ${d.forcedSpWaitSec.toFixed(1)}s 才放出战技；在此步前穿插主控重击或回技连携可消除空转。`,
+        title: `#${stepNo} ${op} 战技：差 ${formatSpBars(d.spDeficit ?? 0)}技力，卡手硬等了 ${d.forcedSpWaitSec.toFixed(1)}s`,
+        detail: `按战技时技力不够，干等回技 ${d.forcedSpWaitSec.toFixed(1)}s；前面补一套平A重击或回技连携就能顺畅按出。`,
         fixKind: "apply_optimal",
       });
     }
@@ -315,8 +322,8 @@ export function auditRotation(
         stepIndex: idx,
         timeSec: step.timeStart,
         operatorName: op,
-        title: `#${stepNo} ${op} ${kindText}：技力触顶 300 溢出浪费 ${d.spOverflow} 点`,
-        detail: `回技后超出 300 上限损失 ${d.spOverflow} 点技力，少转化了全队终结能量；建议提前穿插战技泄掉高水位技力。`,
+        title: `#${stepNo} ${op} ${kindText}：满 3 格技力溢出浪费 ${formatSpBars(d.spOverflow)}`,
+        detail: `回技超出 3 格上限白白丢了 ${formatSpBars(d.spOverflow)}技力，少转了全队大招能量；建议提前开一次战技把技力用掉。`,
       });
     }
   });

@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  GripVertical,
   RotateCcw,
   SlidersHorizontal,
   X,
@@ -28,7 +29,18 @@ import {
   type OperatorPanelStats,
   type StartMode,
 } from "../lib/combat";
+import {
+  clearEfkitDrag,
+  startEfkitDrag,
+  type CombatEquipPieceDragPayload,
+  type CombatMainControlDragPayload,
+  type CombatOperatorDragPayload,
+  type CombatSquadSlotDragPayload,
+  type CombatSuitDragPayload,
+  type CombatWeaponDragPayload,
+} from "../lib/dnd";
 import type { OperatorProfileEntry } from "../lib/profile";
+import { useActiveDrag, useDraggable, useDropZone } from "./dnd";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   ELITE_LABELS,
@@ -137,16 +149,16 @@ function formatEquipMods(
     const pct = `${(val * 100).toFixed(1).replace(/\.0$/, "")}%`;
     switch (m.attr) {
       case "Str":
-        parts.push(`力+${Math.round(val)}`);
+        parts.push(`力量+${Math.round(val)}`);
         break;
       case "Agi":
-        parts.push(`敏+${Math.round(val)}`);
+        parts.push(`敏捷+${Math.round(val)}`);
         break;
       case "Wisd":
-        parts.push(`智+${Math.round(val)}`);
+        parts.push(`智识+${Math.round(val)}`);
         break;
       case "Will":
-        parts.push(`意+${Math.round(val)}`);
+        parts.push(`意志+${Math.round(val)}`);
         break;
       case "Main":
         parts.push(
@@ -159,10 +171,10 @@ function formatEquipMods(
         );
         break;
       case "Atk":
-        parts.push(val < 2 ? `攻+${pct}` : `攻+${Math.round(val)}`);
+        parts.push(val < 2 ? `攻击+${pct}` : `攻击+${Math.round(val)}`);
         break;
       case "MaxHp":
-        parts.push(val < 5 ? `生+${pct}` : `生+${Math.round(val)}`);
+        parts.push(val < 5 ? `生命+${pct}` : `生命+${Math.round(val)}`);
         break;
       case "CriticalRate":
         parts.push(`暴击+${pct}`);
@@ -192,13 +204,13 @@ function formatEquipMods(
         parts.push(`法术+${pct}`);
         break;
       case "PhysicalDamageIncrease":
-        parts.push(`物伤+${pct}`);
+        parts.push(`物理+${pct}`);
         break;
       case "FireAndNaturalDamageIncrease":
-        parts.push(`火/自+${pct}`);
+        parts.push(`灼热/自然+${pct}`);
         break;
       case "CrystAndPulseDamageIncrease":
-        parts.push(`冰/电+${pct}`);
+        parts.push(`寒冷/电磁+${pct}`);
         break;
       case "DamageToBrokenUnitIncrease":
         parts.push(`破防伤+${pct}`);
@@ -324,16 +336,25 @@ function CombatOperatorPicker({
                 <button
                   key={op.id}
                   type="button"
-                  disabled={inSquadOther}
+                  draggable
+                  onDragStart={(e) =>
+                    startEfkitDrag(e, {
+                      channel: "combat-operator",
+                      operatorName: op.name,
+                    })
+                  }
+                  onDragEnd={clearEfkitDrag}
                   onClick={() => {
                     onSelect(op.name);
                     setOpen(false);
                     setQuery("");
                   }}
-                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors disabled:opacity-45 ${
+                  className={`flex w-full cursor-grab items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors active:cursor-grabbing ${
                     isCurrent
                       ? "bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
-                      : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                      : inSquadOther
+                        ? "text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)]"
+                        : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
                   }`}
                 >
                   <OperatorAvatar name={op.name} size="sm" />
@@ -354,7 +375,7 @@ function CombatOperatorPicker({
                   </span>
                   {inSquadOther && (
                     <span className="shrink-0 rounded-xs bg-[var(--surface-subtle)] px-1 py-0.5 text-[10px] text-[var(--ink-muted)]">
-                      在队
+                      互换
                     </span>
                   )}
                 </button>
@@ -367,19 +388,32 @@ function CombatOperatorPicker({
   );
 }
 
+type SquadCardDropPayload =
+  | CombatSquadSlotDragPayload
+  | CombatMainControlDragPayload
+  | CombatOperatorDragPayload
+  | CombatWeaponDragPayload
+  | CombatSuitDragPayload
+  | CombatEquipPieceDragPayload;
+
 export function CombatSquadCard({
   slotIndex,
   loadout,
   panel,
   startMode,
   requiredChargeEff,
+  tolerantChargeEff,
   squadNames,
   isMainControl,
   isFineTuning,
   onChangeSlot,
-  onSelectOperator,
   onSetMainControl,
   onMoveSlot,
+  onSwapSquadSlot,
+  onDropOperator,
+  onDropWeapon,
+  onDropSuit,
+  onDropEquipPiece,
   onToggleFineTune,
   onInspectTheorycraft,
 }: {
@@ -388,18 +422,144 @@ export function CombatSquadCard({
   panel: OperatorPanelStats | undefined;
   startMode: StartMode;
   requiredChargeEff?: number;
+  tolerantChargeEff?: number;
   squadNames: readonly string[];
   isMainControl: boolean;
   isFineTuning: boolean;
   onChangeSlot: (next: OperatorCombatLoadout) => void;
-  onSelectOperator: (nextOperatorName: string) => void;
+  onSelectOperator?: (nextOperatorName: string) => void;
   onSetMainControl: () => void;
   onMoveSlot: (delta: -1 | 1) => void;
+  onSwapSquadSlot: (fromSlotIndex: number) => void;
+  onDropOperator: (operatorName: string) => void;
+  onDropWeapon: (payload: CombatWeaponDragPayload) => void;
+  onDropSuit: (payload: CombatSuitDragPayload) => void;
+  onDropEquipPiece: (payload: CombatEquipPieceDragPayload) => void;
   onToggleFineTune: () => void;
   onInspectTheorycraft?: () => void;
 }) {
   const op = COMBAT_CATALOG.operators[loadout.operatorName];
+  const currentWeapon = COMBAT_CATALOG.weapons[loadout.weaponId];
   const currentSuitId = panel?.activeSuit?.id ?? "__custom__";
+  const currentSuitLabel = panel?.activeSuit
+    ? `${panel.activeSuit.name} 3件`
+    : `${loadout.operatorName}散件`;
+  const activeDrag = useActiveDrag();
+
+  const { isDragging: isSlotDragging, dragProps: slotDragProps } = useDraggable({
+    payload: {
+      channel: "combat-squad-slot",
+      fromSlotIndex: slotIndex,
+      operatorName: loadout.operatorName,
+    },
+  });
+
+  const { dragProps: mainControlDragProps } = useDraggable({
+    disabled: !isMainControl,
+    stopPropagation: true,
+    payload: {
+      channel: "combat-main-control",
+      fromOperatorName: loadout.operatorName,
+    },
+  });
+
+  const { dragProps: weaponDragProps } = useDraggable({
+    disabled: !currentWeapon || !op,
+    stopPropagation: true,
+    payload: {
+      channel: "combat-weapon",
+      weaponId: loadout.weaponId,
+      weaponName: currentWeapon?.name.replace(/\u00b7/g, " ") ?? loadout.weaponId,
+      weaponType: op?.weaponType ?? 1,
+      weaponRanks: [...loadout.weaponRanks],
+      fromSlotIndex: slotIndex,
+    },
+    ghost: {
+      kind: "pill",
+      badge: "武器",
+      label: currentWeapon?.name.replace(/\u00b7/g, " ") ?? loadout.weaponId,
+      iconUrl: currentWeapon?.icon,
+    },
+  });
+
+  const { dragProps: suitDragProps } = useDraggable({
+    stopPropagation: true,
+    payload: {
+      channel: "combat-suit",
+      suitId: currentSuitId,
+      suitName: currentSuitLabel,
+      equipIds: [...loadout.equipIds],
+      fromSlotIndex: slotIndex,
+    },
+  });
+
+  const { isOver, canAccept, dropProps } = useDropZone<SquadCardDropPayload>({
+    accept: (p): p is SquadCardDropPayload => {
+      switch (p.channel) {
+        case "combat-squad-slot":
+          return p.fromSlotIndex !== slotIndex;
+        case "combat-main-control":
+          return !isMainControl;
+        case "combat-operator":
+          return p.operatorName !== loadout.operatorName;
+        case "combat-weapon":
+          return (
+            Boolean(op && op.weaponType === p.weaponType) &&
+            p.fromSlotIndex !== slotIndex
+          );
+        case "combat-suit":
+          return p.fromSlotIndex !== slotIndex;
+        case "combat-equip-piece":
+          return p.fromSlotIndex !== slotIndex;
+        default:
+          return false;
+      }
+    },
+    onDrop: (p) => {
+      switch (p.channel) {
+        case "combat-squad-slot":
+          onSwapSquadSlot(p.fromSlotIndex);
+          break;
+        case "combat-main-control":
+          onSetMainControl();
+          break;
+        case "combat-operator":
+          onDropOperator(p.operatorName);
+          break;
+        case "combat-weapon":
+          onDropWeapon(p);
+          break;
+        case "combat-suit":
+          onDropSuit(p);
+          break;
+        case "combat-equip-piece":
+          onDropEquipPiece(p);
+          break;
+      }
+    },
+  });
+
+  const dropHintLabel = useMemo(() => {
+    if (!canAccept || !activeDrag) return null;
+    switch (activeDrag.channel) {
+      case "combat-squad-slot":
+        return `与 0${activeDrag.fromSlotIndex + 1} 互换站位`;
+      case "combat-main-control":
+        return "松开设为主控";
+      case "combat-operator":
+        return squadNames.includes(activeDrag.operatorName)
+          ? "互换干员站位"
+          : `换入 ${activeDrag.operatorName}`;
+      case "combat-weapon":
+        return activeDrag.fromSlotIndex != null ? "互换武器" : "换装此武器";
+      case "combat-suit":
+        return activeDrag.fromSlotIndex != null ? "互换全套金装" : "套用此配装";
+      case "combat-equip-piece":
+        return "装入对应部位";
+      default:
+        return null;
+    }
+  }, [canAccept, activeDrag, squadNames]);
 
   const roleOptions = useMemo(() => {
     const allowed = allowedRolesForOperator(loadout.operatorName);
@@ -407,7 +567,9 @@ export function CombatSquadCard({
   }, [loadout.operatorName]);
 
   const suitOptions = useMemo(() => {
-    const pureUtility = PURE_UTILITY_SUIT_OPERATORS.has(loadout.operatorName);
+    const pureUtility =
+      (loadout.role === "support" || loadout.role === "battery") &&
+      PURE_UTILITY_SUIT_OPERATORS.has(loadout.operatorName);
     const selfishDpsSuits = new Set([
       "suit_fire_natr01",
       "suit_pulse_cryst01",
@@ -445,7 +607,7 @@ export function CombatSquadCard({
       },
       ...suits,
     ];
-  }, [loadout.operatorName, currentSuitId]);
+  }, [loadout.operatorName, loadout.role, currentSuitId]);
 
   const rankPresetVal = useMemo(() => {
     const key = loadout.weaponRanks.join("-");
@@ -504,21 +666,40 @@ export function CombatSquadCard({
 
   return (
     <div
-      className={`flex flex-col gap-1.5 rounded-md border bg-[var(--surface)] p-2.5 ${
-        isMainControl ? "border-[var(--accent)]" : "border-[var(--border)]"
+      data-testid={`combat-squad-card-${slotIndex}`}
+      {...dropProps}
+      className={`relative flex flex-col gap-1.5 rounded-md border bg-[var(--surface)] p-2.5 transition-all ${
+        isSlotDragging ? "opacity-55" : ""
+      } ${
+        isOver
+          ? "border-[var(--accent)] ring-2 ring-[var(--accent-bright)]"
+          : canAccept
+            ? "border-dashed border-[var(--accent)]"
+            : isMainControl
+              ? "border-[var(--accent)]"
+              : "border-[var(--border)]"
       }`}
     >
-      {/* Row 1: Slot Reorder + 01 Linkage + Main Control */}
+      {isOver && dropHintLabel && (
+        <span className="pointer-events-none absolute -top-2.5 right-2 z-20 rounded bg-[var(--accent-bright)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-ink)] shadow-xs">
+          {dropHintLabel}
+        </span>
+      )}
+
+      {/* Row 1: Draggable Slot Handle + Reorder Chevrons + 01 Linkage + Draggable Main Control Token */}
       <div className="flex h-5 items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1">
           <span
-            className={`inline-flex h-5 shrink-0 items-center rounded px-1.5 font-display-num text-[11px] font-bold ${
+            {...slotDragProps}
+            title="按住拖动可与其他号位互换干员站位"
+            className={`inline-flex h-5 shrink-0 cursor-grab select-none items-center gap-0.5 rounded px-1.5 font-display-num text-[11px] font-bold active:cursor-grabbing ${
               slotIndex === 0
                 ? "bg-[var(--ink)] text-[var(--surface)]"
-                : "bg-[var(--surface-subtle)] text-[var(--ink-secondary)]"
+                : "bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
             }`}
           >
-            0{slotIndex + 1}
+            <GripVertical className="h-3 w-3 opacity-70" />
+            <span>0{slotIndex + 1}</span>
           </span>
           <div className="inline-flex shrink-0 items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)]">
             <button
@@ -554,15 +735,21 @@ export function CombatSquadCard({
 
         <button
           type="button"
+          {...mainControlDragProps}
           onClick={onSetMainControl}
-          title="场上主控平A、重击与下落攻击的干员"
-          className={`inline-flex h-5 shrink-0 items-center rounded px-2 text-[11px] font-bold transition-colors ${
+          title={
             isMainControl
-              ? "bg-[var(--accent-bright)] text-[var(--accent-ink)]"
+              ? "按住可将「实战主控」拖给其他干员"
+              : "点击或拖入「实战主控」切换场上主控"
+          }
+          className={`inline-flex h-5 shrink-0 select-none items-center gap-0.5 rounded px-1.5 text-[11px] font-bold transition-colors ${
+            isMainControl
+              ? "cursor-grab bg-[var(--accent-bright)] text-[var(--accent-ink)] active:cursor-grabbing"
               : "border border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
           }`}
         >
-          {isMainControl ? "实战主控" : "设为主控"}
+          {isMainControl && <GripVertical className="h-3 w-3 opacity-75" />}
+          <span>{isMainControl ? "实战主控" : "设为主控"}</span>
         </button>
       </div>
 
@@ -571,7 +758,7 @@ export function CombatSquadCard({
         <CombatOperatorPicker
           currentName={loadout.operatorName}
           squadNames={squadNames}
-          onSelect={onSelectOperator}
+          onSelect={onDropOperator}
         />
         <SelectMenu
           value={loadout.role}
@@ -594,8 +781,15 @@ export function CombatSquadCard({
         />
       </div>
 
-      {/* Row 3: Direct Weapon Picker + Potential (0潜..5潜) + Refine (精1..精6) */}
+      {/* Row 3: Draggable Weapon Handle + Direct Weapon Picker + Potential + Refine */}
       <div className="flex h-7 items-center gap-1">
+        <span
+          {...weaponDragProps}
+          title="拖动可与同武器类型队友互换武器"
+          className="inline-flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] active:cursor-grabbing"
+        >
+          <GripVertical className="h-3 w-3" />
+        </span>
         <WeaponPicker
           operatorName={loadout.operatorName}
           weaponId={loadout.weaponId}
@@ -630,8 +824,15 @@ export function CombatSquadCard({
         />
       </div>
 
-      {/* Row 4: Direct 3-Piece Suit Selector + Per-Piece / Level Drawer Button */}
+      {/* Row 4: Draggable 4-Piece Gear Handle + Direct 3-Piece Suit Selector + Per-Piece / Level Drawer Button */}
       <div className="flex h-7 items-center gap-1">
+        <span
+          {...suitDragProps}
+          title="拖动可与其他队友互换整套金装搭配"
+          className="inline-flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] active:cursor-grabbing"
+        >
+          <GripVertical className="h-3 w-3" />
+        </span>
         <SelectMenu
           value={currentSuitId}
           options={suitOptions}
@@ -668,11 +869,11 @@ export function CombatSquadCard({
               攻 {Math.round(panel.panelAtk).toLocaleString()}
             </span>
             <span className="truncate text-[var(--ink-secondary)]">
-              {ATTR_LABELS[op.mainAttr].slice(0, 1)} {panel.mainStatVal} /{" "}
-              {ATTR_LABELS[op.subAttr].slice(0, 1)} {panel.subStatVal}
+              {ATTR_LABELS[op.mainAttr]} {panel.mainStatVal} /{" "}
+              {ATTR_LABELS[op.subAttr]} {panel.subStatVal}
               {panel.artsIntensity > 0
                 ? ` / 技艺 ${panel.artsIntensity}`
-                : ` / 暴 ${(panel.critRate * 100).toFixed(0)}%`}
+                : ` / 暴击 ${(panel.critRate * 100).toFixed(0)}%`}
             </span>
           </div>
 
@@ -701,13 +902,29 @@ export function CombatSquadCard({
               className="shrink-0 cursor-pointer rounded px-1 hover:bg-[var(--surface)]"
             >
               {requiredChargeEff != null ? (
-                panel.ultChargeEff + 1e-6 >= requiredChargeEff ? (
-                  <span className="font-semibold text-[var(--ok)]">
-                    阈值 {(requiredChargeEff * 100).toFixed(1)}% 达标
-                  </span>
-                ) : (
+                panel.ultChargeEff + 1e-6 < requiredChargeEff ? (
                   <span className="font-semibold text-[var(--warn)]">
                     差 {((requiredChargeEff - panel.ultChargeEff) * 100).toFixed(1)}%
+                  </span>
+                ) : tolerantChargeEff != null &&
+                  tolerantChargeEff > requiredChargeEff + 1e-4 &&
+                  panel.ultChargeEff + 1e-6 < tolerantChargeEff ? (
+                  <span
+                    title={`已达极限阈值 ${(requiredChargeEff * 100).toFixed(1)}%，距当前防乱轴容错目标 ${(tolerantChargeEff * 100).toFixed(1)}% 差 ${((tolerantChargeEff - panel.ultChargeEff) * 100).toFixed(1)}%`}
+                    className="font-semibold text-[var(--warn)]"
+                  >
+                    卡线 (容错差{" "}
+                    {((tolerantChargeEff - panel.ultChargeEff) * 100).toFixed(1)}
+                    %)
+                  </span>
+                ) : tolerantChargeEff != null &&
+                  tolerantChargeEff > requiredChargeEff + 1e-4 ? (
+                  <span className="font-semibold text-[var(--ok)]">
+                    容错 {(tolerantChargeEff * 100).toFixed(1)}% 达标
+                  </span>
+                ) : (
+                  <span className="font-semibold text-[var(--ok)]">
+                    阈值 {(requiredChargeEff * 100).toFixed(1)}% 达标
                   </span>
                 )
               ) : startMode === "hot" ? (
@@ -725,12 +942,198 @@ export function CombatSquadCard({
   );
 }
 
+type FineTuneTabDropPayload =
+  | CombatSquadSlotDragPayload
+  | CombatWeaponDragPayload
+  | CombatSuitDragPayload
+  | CombatEquipPieceDragPayload;
+
+function FineTuneOperatorTab({
+  slot,
+  slotIdx,
+  active,
+  onSelect,
+  onSwapSquadSlots,
+  onDropWeaponOnSlot,
+  onDropSuitOnSlot,
+  onDropEquipPieceOnSlot,
+}: {
+  slot: OperatorCombatLoadout;
+  slotIdx: number;
+  active: boolean;
+  onSelect: () => void;
+  onSwapSquadSlots: (fromIdx: number, toIdx: number) => void;
+  onDropWeaponOnSlot: (idx: number, payload: CombatWeaponDragPayload) => void;
+  onDropSuitOnSlot: (idx: number, payload: CombatSuitDragPayload) => void;
+  onDropEquipPieceOnSlot: (
+    idx: number,
+    payload: CombatEquipPieceDragPayload
+  ) => void;
+}) {
+  const op = COMBAT_CATALOG.operators[slot.operatorName];
+  const { dragProps } = useDraggable({
+    payload: {
+      channel: "combat-squad-slot",
+      fromSlotIndex: slotIdx,
+      operatorName: slot.operatorName,
+    },
+  });
+  const { isOver, canAccept, dropProps } = useDropZone<FineTuneTabDropPayload>({
+    accept: (p): p is FineTuneTabDropPayload => {
+      if (p.channel === "combat-squad-slot") return p.fromSlotIndex !== slotIdx;
+      if (p.channel === "combat-weapon") {
+        return (
+          Boolean(op && op.weaponType === p.weaponType) &&
+          p.fromSlotIndex !== slotIdx
+        );
+      }
+      if (p.channel === "combat-suit") return p.fromSlotIndex !== slotIdx;
+      if (p.channel === "combat-equip-piece") return p.fromSlotIndex !== slotIdx;
+      return false;
+    },
+    onDrop: (p) => {
+      if (p.channel === "combat-squad-slot") {
+        onSwapSquadSlots(p.fromSlotIndex, slotIdx);
+      } else if (p.channel === "combat-weapon") {
+        onDropWeaponOnSlot(slotIdx, p);
+      } else if (p.channel === "combat-suit") {
+        onDropSuitOnSlot(slotIdx, p);
+      } else if (p.channel === "combat-equip-piece") {
+        onDropEquipPieceOnSlot(slotIdx, p);
+      }
+    },
+  });
+
+  return (
+    <button
+      type="button"
+      {...dragProps}
+      {...dropProps}
+      onClick={onSelect}
+      title="点击切换干员；拖动可调换站位，或把散件/套装拖到此标签给该队友穿上"
+      className={`inline-flex h-7 cursor-grab select-none items-center gap-1.5 rounded border px-2 text-xs transition-all active:cursor-grabbing ${
+        isOver
+          ? "border-[var(--accent)] bg-[var(--accent-bg)] ring-2 ring-[var(--accent-bright)] font-bold text-[var(--ink)]"
+          : canAccept
+            ? "border-dashed border-[var(--accent)] bg-[var(--surface-subtle)] font-semibold text-[var(--ink)]"
+            : active
+              ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
+              : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+      }`}
+    >
+      <GripVertical className="h-3 w-3 opacity-60" />
+      <span className="font-display-num text-[11px] text-[var(--ink-muted)]">
+        0{slotIdx + 1}
+      </span>
+      <OperatorAvatar name={slot.operatorName} size="xs" />
+      <span>{slot.operatorName}</span>
+    </button>
+  );
+}
+
+function EquippedPieceSlot({
+  operatorSlotIndex,
+  operatorName,
+  equipSlotIndex,
+  part,
+  label,
+  currentEquipId,
+  suitName,
+  options,
+  onSelectEquip,
+  onDropPiece,
+}: {
+  operatorSlotIndex: number;
+  operatorName: string;
+  equipSlotIndex: 0 | 1 | 2 | 3;
+  part: 0 | 1 | 2;
+  label: string;
+  currentEquipId: string;
+  suitName: string | null;
+  options: readonly { value: string; label: string; triggerLabel?: string }[];
+  onSelectEquip: (nextId: string) => void;
+  onDropPiece: (payload: CombatEquipPieceDragPayload) => void;
+}) {
+  const eq = EQUIP_BY_ID.get(currentEquipId);
+  const { dragProps } = useDraggable({
+    disabled: !eq,
+    payload: {
+      channel: "combat-equip-piece",
+      equipId: currentEquipId,
+      equipName: eq?.name ?? currentEquipId,
+      part,
+      fromSlotIndex: operatorSlotIndex,
+      fromEquipSlot: equipSlotIndex,
+    },
+  });
+
+  const { isOver, canAccept, dropProps } =
+    useDropZone<CombatEquipPieceDragPayload>({
+      accept: (p): p is CombatEquipPieceDragPayload =>
+        p.channel === "combat-equip-piece" &&
+        p.part === part &&
+        !(
+          p.fromSlotIndex === operatorSlotIndex &&
+          p.fromEquipSlot === equipSlotIndex
+        ),
+      onDrop: (p) => onDropPiece(p),
+    });
+
+  return (
+    <div
+      data-testid={`fine-tune-equip-slot-${equipSlotIndex}`}
+      {...dropProps}
+      className={`space-y-0.5 rounded border p-1 transition-all ${
+        isOver
+          ? "border-[var(--accent)] bg-[var(--accent-bg)]/55 ring-1 ring-[var(--accent-bright)]"
+          : canAccept
+            ? "border-dashed border-[var(--accent)] bg-[var(--surface)]/70"
+            : "border-transparent"
+      }`}
+    >
+      <span
+        {...dragProps}
+        title="按住拖动可互换配件 1/2，或拖给其他队友标签页穿上"
+        className="flex cursor-grab select-none items-center justify-between text-[10px] text-[var(--ink-muted)] active:cursor-grabbing"
+      >
+        <span className="inline-flex items-center gap-0.5 font-medium text-[var(--ink-secondary)]">
+          <GripVertical className="h-3 w-3 opacity-70" />
+          <span>{label}</span>
+        </span>
+        {suitName && (
+          <span className="font-semibold text-[var(--ink-secondary)]">
+            {suitName}
+          </span>
+        )}
+      </span>
+      <SelectMenu
+        value={currentEquipId}
+        options={options}
+        ariaLabel={`${operatorName} ${label}`}
+        surface="raised"
+        className="w-full"
+        onChange={onSelectEquip}
+      />
+    </div>
+  );
+}
+
+const PIECE_TRAY_PARTS: readonly { value: 0 | 1 | 2; label: string }[] = [
+  { value: 0, label: "护甲" },
+  { value: 1, label: "护手" },
+  { value: 2, label: "配件" },
+];
+
 export function CombatFineTuneDrawer({
   squad,
   activeSlotIndex,
   panel,
   roster,
   onSelectSlot,
+  onSwapSquadSlots,
+  onDropWeaponOnSlot,
+  onDropSuitOnSlot,
+  onDropEquipPieceOnSlot,
   onChangeSlot,
   onClose,
 }: {
@@ -739,15 +1142,40 @@ export function CombatFineTuneDrawer({
   panel?: OperatorPanelStats;
   roster: Record<string, OperatorProfileEntry>;
   onSelectSlot: (idx: number) => void;
+  onSwapSquadSlots: (fromIdx: number, toIdx: number) => void;
+  onDropWeaponOnSlot: (idx: number, payload: CombatWeaponDragPayload) => void;
+  onDropSuitOnSlot: (idx: number, payload: CombatSuitDragPayload) => void;
+  onDropEquipPieceOnSlot: (
+    idx: number,
+    payload: CombatEquipPieceDragPayload,
+    explicitEquipSlot?: 0 | 1 | 2 | 3
+  ) => void;
   onChangeSlot: (idx: number, next: OperatorCombatLoadout) => void;
   onClose: () => void;
 }) {
+  const [showPieceTray, setShowPieceTray] = useState(false);
+  const [trayPart, setTrayPart] = useState<0 | 1 | 2>(2);
   const loadout = squad[activeSlotIndex];
   const op = loadout ? COMBAT_CATALOG.operators[loadout.operatorName] : undefined;
   const rosterEntry = loadout ? roster[loadout.operatorName] : undefined;
-  const mainLabel = op ? ATTR_LABELS[op.mainAttr].slice(0, 1) : "主";
-  const subLabel = op ? ATTR_LABELS[op.subAttr].slice(0, 1) : "副";
+  const mainLabel = op ? ATTR_LABELS[op.mainAttr] : "主能力";
+  const subLabel = op ? ATTR_LABELS[op.subAttr] : "副能力";
   const forge = loadout?.equipForge ?? 3;
+
+  const allSuits = useMemo(() => Object.values(COMBAT_CATALOG.suits), []);
+
+  const trayPieces = useMemo(
+    () =>
+      EQUIPS_BY_PART[trayPart].map((eq) => ({
+        eq,
+        mods: formatEquipMods(eq, forge, mainLabel, subLabel),
+        suitName:
+          eq.suitId && COMBAT_CATALOG.suits[eq.suitId]
+            ? COMBAT_CATALOG.suits[eq.suitId].name
+            : null,
+      })),
+    [trayPart, forge, mainLabel, subLabel]
+  );
 
   const bodyEquipOptions = useMemo(
     () =>
@@ -803,27 +1231,21 @@ export function CombatFineTuneDrawer({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          {squad.map((slot, idx) => {
-            const active = idx === activeSlotIndex;
-            return (
-              <button
-                key={`ft-tab-${idx}`}
-                type="button"
-                onClick={() => onSelectSlot(idx)}
-                className={`inline-flex h-7 items-center gap-1.5 rounded border px-2.5 text-xs transition-colors ${
-                  active
-                    ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
-                    : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                }`}
-              >
-                <span className="font-display-num text-[11px] text-[var(--ink-muted)]">
-                  0{idx + 1}
-                </span>
-                <OperatorAvatar name={slot.operatorName} size="xs" />
-                <span>{slot.operatorName}</span>
-              </button>
-            );
-          })}
+          {squad.map((slot, idx) => (
+            <FineTuneOperatorTab
+              key={`ft-tab-${idx}`}
+              slot={slot}
+              slotIdx={idx}
+              active={idx === activeSlotIndex}
+              onSelect={() => onSelectSlot(idx)}
+              onSwapSquadSlots={onSwapSquadSlots}
+              onDropWeaponOnSlot={onDropWeaponOnSlot}
+              onDropSuitOnSlot={onDropSuitOnSlot}
+              onDropEquipPieceOnSlot={(tIdx, p) =>
+                onDropEquipPieceOnSlot(tIdx, p)
+              }
+            />
+          ))}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -898,7 +1320,7 @@ export function CombatFineTuneDrawer({
         {/* Col 1: 4 T4 Gold Pieces with Full Stat Readouts */}
         <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/45 p-2.5 lg:col-span-6">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <span className="font-bold text-[var(--ink)]">金装散件搭配</span>
               {panel?.activeSuit ? (
                 <span className="rounded bg-[var(--accent-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--ink)]">
@@ -909,6 +1331,18 @@ export function CombatFineTuneDrawer({
                   未激活 3 件套
                 </span>
               )}
+              <button
+                type="button"
+                aria-expanded={showPieceTray}
+                onClick={() => setShowPieceTray((v) => !v)}
+                className={`inline-flex h-6 items-center gap-1 rounded border px-2 text-[11px] font-semibold transition-colors ${
+                  showPieceTray
+                    ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
+                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <span>{showPieceTray ? "收起拖拽库" : "套装/散件拖拽库"}</span>
+              </button>
             </div>
             <SegmentedControl
               value={loadout.equipForge}
@@ -920,15 +1354,15 @@ export function CombatFineTuneDrawer({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {(
               [
-                [0, "护甲", bodyEquipOptions],
-                [1, "护手", handEquipOptions],
-                [2, "配件 1", edcEquipOptions],
-                [3, "配件 2", edcEquipOptions],
+                [0, 0, "护甲", bodyEquipOptions],
+                [1, 1, "护手", handEquipOptions],
+                [2, 2, "配件 1", edcEquipOptions],
+                [3, 2, "配件 2", edcEquipOptions],
               ] as const
-            ).map(([idx, label, opts]) => {
+            ).map(([idx, part, label, opts]) => {
               const curId = loadout.equipIds[idx];
               const eq = EQUIP_BY_ID.get(curId);
               const suitName =
@@ -936,36 +1370,153 @@ export function CombatFineTuneDrawer({
                   ? COMBAT_CATALOG.suits[eq.suitId].name
                   : null;
               return (
-                <div key={label} className="space-y-0.5">
-                  <span className="flex items-center justify-between text-[10px] text-[var(--ink-muted)]">
-                    <span>{label}</span>
-                    {suitName && (
-                      <span className="font-semibold text-[var(--ink-secondary)]">
-                        {suitName}
-                      </span>
-                    )}
-                  </span>
-                  <SelectMenu
-                    value={curId}
-                    options={opts}
-                    ariaLabel={`${loadout.operatorName} ${label}`}
-                    surface="raised"
-                    className="w-full"
-                    onChange={(nextId) => {
-                      const nextEquips: [string, string, string, string] = [
-                        ...loadout.equipIds,
-                      ];
-                      nextEquips[idx] = nextId;
-                      onChangeSlot(activeSlotIndex, {
-                        ...loadout,
-                        equipIds: nextEquips,
-                      });
-                    }}
-                  />
-                </div>
+                <EquippedPieceSlot
+                  key={label}
+                  operatorSlotIndex={activeSlotIndex}
+                  operatorName={loadout.operatorName}
+                  equipSlotIndex={idx}
+                  part={part}
+                  label={label}
+                  currentEquipId={curId}
+                  suitName={suitName}
+                  options={opts}
+                  onSelectEquip={(nextId) => {
+                    const nextEquips: [string, string, string, string] = [
+                      ...loadout.equipIds,
+                    ];
+                    nextEquips[idx] = nextId;
+                    onChangeSlot(activeSlotIndex, {
+                      ...loadout,
+                      equipIds: nextEquips,
+                    });
+                  }}
+                  onDropPiece={(payload) =>
+                    onDropEquipPieceOnSlot(activeSlotIndex, payload, idx)
+                  }
+                />
               );
             })}
           </div>
+
+          {showPieceTray && (
+            <div className="mt-2 space-y-2 rounded border border-[var(--border)] bg-[var(--surface)] p-2">
+              {/* Draggable 3-Piece Suit Shelf */}
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="mr-1 text-[10px] font-bold text-[var(--ink-muted)]">
+                  3件套拖入
+                </span>
+                {allSuits.map((suit) => {
+                  const isActiveSuit = panel?.activeSuit?.id === suit.id;
+                  return (
+                    <button
+                      key={suit.id}
+                      type="button"
+                      draggable
+                      onDragStart={(e) =>
+                        startEfkitDrag(e, {
+                          channel: "combat-suit",
+                          suitId: suit.id,
+                          suitName: `${suit.name} 3件套`,
+                        })
+                      }
+                      onDragEnd={clearEfkitDrag}
+                      onClick={() =>
+                        onDropSuitOnSlot(activeSlotIndex, {
+                          channel: "combat-suit",
+                          suitId: suit.id,
+                          suitName: `${suit.name} 3件套`,
+                        })
+                      }
+                      className={`inline-flex h-6 cursor-grab select-none items-center gap-1 rounded border px-1.5 text-[11px] font-semibold transition-colors active:cursor-grabbing ${
+                        isActiveSuit
+                          ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
+                          : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      <GripVertical className="h-2.5 w-2.5 opacity-60" />
+                      <span>{suit.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Draggable T4 Single-Piece Shelf */}
+              <div className="border-t border-[var(--border-subtle)] pt-1.5">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold text-[var(--ink-muted)]">
+                    T4 散件拖入部位槽或点击换上
+                  </span>
+                  <SegmentedControl
+                    value={trayPart}
+                    options={PIECE_TRAY_PARTS}
+                    ariaLabel="切换散件部位"
+                    onChange={setTrayPart}
+                  />
+                </div>
+                <div className="grid max-h-36 grid-cols-1 gap-1 overflow-y-auto pr-0.5 sm:grid-cols-2">
+                  {trayPieces.map(({ eq, mods, suitName }) => {
+                    const equippedInCurrent = loadout.equipIds.includes(eq.id);
+                    return (
+                      <button
+                        key={eq.id}
+                        type="button"
+                        draggable
+                        onDragStart={(e) =>
+                          startEfkitDrag(e, {
+                            channel: "combat-equip-piece",
+                            equipId: eq.id,
+                            equipName: eq.name,
+                            part: trayPart,
+                          })
+                        }
+                        onDragEnd={clearEfkitDrag}
+                        onClick={() => {
+                          const targetEquipSlot: 0 | 1 | 2 | 3 =
+                            trayPart === 0
+                              ? 0
+                              : trayPart === 1
+                                ? 1
+                                : loadout.equipIds[2] === eq.id
+                                  ? 3
+                                  : 2;
+                          onDropEquipPieceOnSlot(
+                            activeSlotIndex,
+                            {
+                              channel: "combat-equip-piece",
+                              equipId: eq.id,
+                              equipName: eq.name,
+                              part: trayPart,
+                            },
+                            targetEquipSlot
+                          );
+                        }}
+                        className={`flex cursor-grab select-none items-center justify-between gap-1.5 rounded border px-2 py-1 text-left text-[11px] transition-colors active:cursor-grabbing ${
+                          equippedInCurrent
+                            ? "border-[var(--accent)] bg-[var(--accent-bg)]/60 font-semibold text-[var(--ink)]"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 text-[var(--ink)] hover:border-[var(--border-strong)]"
+                        }`}
+                      >
+                        <span className="inline-flex min-w-0 items-center gap-1">
+                          <GripVertical className="h-3 w-3 shrink-0 opacity-55" />
+                          <span className="truncate font-semibold">
+                            {eq.name}
+                          </span>
+                          {suitName && (
+                            <span className="shrink-0 text-[10px] text-[var(--ink-muted)]">
+                              [{suitName}]
+                            </span>
+                          )}
+                        </span>
+                        <span className="shrink-0 font-display-num text-[10px] tabular-nums text-[var(--ink-secondary)]">
+                          {mods}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Col 2: Levels & Skill Masteries */}

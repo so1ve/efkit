@@ -11,6 +11,8 @@ import {
 } from "./evaluate";
 import {
   buildEquipCandidatesForSlot,
+  prepareWorkingSquadForTier,
+  resolvePrimaryCarryLoadout,
   type CombatPlannerState,
 } from "./loadout";
 import {
@@ -19,6 +21,11 @@ import {
   type OperatorCombatLoadout,
   type OperatorPanelStats,
 } from "./panel";
+import {
+  planAutoRotation,
+  type PlannerSimplicityLevel,
+} from "./rotation-planner";
+import { computeTolerantChargeThreshold } from "./tolerance";
 
 export interface ChargeGearTierRow {
   key: string;
@@ -865,4 +872,275 @@ export function formatTheorycraftMarkdown(opts: {
   }
 
   return lines.join("\n");
+}
+
+const SYNERGY_WEAPON_CANDIDATES: readonly string[] = [
+  "wpn_pistol_0013", // 明日之星
+  "wpn_funnel_0004", // 迷失荒野
+  "wpn_sword_0026", // 遥望
+  "wpn_sword_0012", // 热熔切割器
+  "wpn_sword_0020", // 逐鳞3.0
+  "wpn_lance_0014", // 曜夜的首演
+  "wpn_lance_0011", // J.E.T.
+  "wpn_lance_0016", // 黄金时代
+  "wpn_lance_0017", // 甜美交易
+  "wpn_lance_0018", // 突击流星
+  "wpn_funnel_0016", // 四二式 肃阵
+  "wpn_funnel_0018", // 联结点
+];
+
+function buildWeaponPoolForOptimizer(
+  slot: OperatorCombatLoadout,
+  includeWeapons: boolean
+): string[] {
+  if (!includeWeapons) return [slot.weaponId];
+  const op = COMBAT_CATALOG.operators[slot.operatorName];
+  if (!op) return [slot.weaponId];
+
+  const pool = new Set<string>([slot.weaponId]);
+  for (const wid of op.recommendedWeapons) {
+    if (COMBAT_CATALOG.weapons[wid]) pool.add(wid);
+  }
+  for (const wid of SYNERGY_WEAPON_CANDIDATES) {
+    const w = COMBAT_CATALOG.weapons[wid];
+    if (w && w.weaponType === op.weaponType) pool.add(wid);
+  }
+  const topMatching = Object.values(COMBAT_CATALOG.weapons)
+    .filter((w) => w.weaponType === op.weaponType && w.rarity >= 5)
+    .sort((a, b) => b.rarity - a.rarity)
+    .slice(0, 4);
+  for (const w of topMatching) pool.add(w.id);
+
+  return [...pool];
+}
+
+function simplicityLevelForTolerance(tolerancePct: number): PlannerSimplicityLevel {
+  if (tolerancePct >= 14) return 3;
+  if (tolerancePct >= 8) return 2;
+  if (tolerancePct >= 3) return 1;
+  return 0;
+}
+
+function scoreSquadOnSimulation(
+  squad: readonly OperatorCombatLoadout[],
+  panels: Record<string, OperatorPanelStats>,
+  sim: SingleModeSimulationResult,
+  primaryCarryName: string,
+  isHot: boolean,
+  tolerancePct = 0,
+  dpsFloor = 0
+): number {
+  const carryContrib = sim.byOperator.find(
+    (c) => c.operatorName === primaryCarryName
+  );
+  const carryFiredUlt = (carryContrib?.casts.ult ?? 0) > 0;
+  let metThresholds = 0;
+  let metTolerantThresholds = 0;
+  let headroomProgressBonus = 0;
+  let tolerantShortfallPenalty = 0;
+  let shortfallPenalty = 0;
+  let excessChargePenalty = 0;
+  let usp02Cnt = 0;
+  let atb01Cnt = 0;
+
+  for (const slot of squad) {
+    const nm = slot.operatorName;
+    const p = panels[nm];
+    if (!p) continue;
+    if (p.activeSuit?.id === "suit_usp02") usp02Cnt += 1;
+    else if (p.activeSuit?.id === "suit_atb01") atb01Cnt += 1;
+
+    const contrib = sim.byOperator.find((c) => c.operatorName === nm);
+    const uCasts = contrib?.casts.ult ?? 0;
+    const reqEff = isHot ? 1.0 : (sim.requiredChargeEffByOp[nm] ?? 1.0);
+    const tolReqEff = isHot
+      ? 1.0
+      : computeTolerantChargeThreshold(
+          sim.chargeBreakdownByOp[nm],
+          reqEff,
+          tolerancePct,
+          "cold"
+        );
+
+    if (uCasts === 0 && !isHot && nm !== primaryCarryName) {
+      const excess = Math.max(0, p.ultChargeEff - 1.0);
+      excessChargePenalty += excess * 40_000;
+      continue;
+    }
+
+    if (p.ultChargeEff + 1e-6 >= reqEff && (uCasts > 0 || isHot)) {
+      metThresholds += 1;
+      if (tolerancePct > 0 && !isHot) {
+        if (p.ultChargeEff + 1e-6 >= tolReqEff) {
+          metTolerantThresholds += 1;
+          headroomProgressBonus += 3_200_000;
+        } else if (tolReqEff > reqEff + 1e-6) {
+          const tolGap = tolReqEff - p.ultChargeEff;
+          tolerantShortfallPenalty += tolGap * 1.8e7;
+          const ratio =
+            (p.ultChargeEff - reqEff) / Math.max(0.01, tolReqEff - reqEff);
+          headroomProgressBonus += Math.max(0, Math.min(1, ratio)) * 1_200_000;
+        }
+      }
+      // Do not penalize safety charge headroom up to tolReqEff
+      const excessAboveSafe = Math.max(0, p.ultChargeEff - tolReqEff);
+      excessChargePenalty += excessAboveSafe * 65_000;
+    } else {
+      const gap = Math.max(0, reqEff - p.ultChargeEff);
+      const w = nm === primaryCarryName ? 6e7 : 1.2e7;
+      shortfallPenalty += gap * w + (uCasts === 0 ? 5e6 : 0);
+    }
+  }
+
+  const dupAura =
+    (Math.max(0, usp02Cnt - 1) + Math.max(0, atb01Cnt - 1)) * 220_000;
+
+  const belowFloorPenalty =
+    tolerancePct > 0 && dpsFloor > 0 && sim.dps + 1e-6 < dpsFloor
+      ? (dpsFloor - sim.dps) * 2400 + 8_000_000
+      : 0;
+
+  return (
+    (carryFiredUlt || isHot ? 1e9 : 0) +
+    metThresholds * 2.5e7 +
+    metTolerantThresholds * 2.8e6 +
+    headroomProgressBonus -
+    tolerantShortfallPenalty -
+    shortfallPenalty -
+    belowFloorPenalty +
+    sim.dps * 280 +
+    sim.burstAxis.dps * 12 -
+    excessChargePenalty -
+    dupAura
+  );
+}
+
+/**
+ * Flexible coordinate-descent optimizer supporting:
+ * 1) Custom/imported rotation gear optimization (matching exact thresholds of `state.customTimeline`)
+ * 2) Joint weapon + 4-piece gear optimization (including 3-piece suits and 2+2 mixed off-pieces)
+ * 3) Anti-desync fault-tolerant gear headroom allocation bounded by `state.tolerancePct`
+ */
+export function optimizeSquadLoadoutsDirect(
+  state: CombatPlannerState,
+  opts: {
+    presetTier?: "0+1" | "5+6";
+    includeWeapons?: boolean;
+    respectCustomTimeline?: boolean;
+    ceilingSeedSquad?: CombatPlannerState["squad"];
+  } = {}
+): CombatPlannerState["squad"] {
+  const working = opts.ceilingSeedSquad
+    ? ([...opts.ceilingSeedSquad] as CombatPlannerState["squad"])
+    : prepareWorkingSquadForTier(state.squad, opts.presetTier);
+  const tolerancePct = Math.max(0, Math.min(25, state.tolerancePct ?? 0));
+  const simLevel = simplicityLevelForTolerance(tolerancePct);
+  const useCustom =
+    Boolean(opts.respectCustomTimeline) &&
+    state.customTimeline !== null &&
+    state.customTimeline.length > 0;
+  const fixedCustomMeta = useCustom
+    ? normalizeCustomTimelineMeta(state.customTimeline!, state.startMode)
+    : null;
+
+  const primaryCarryName = resolvePrimaryCarryLoadout(working).operatorName;
+  const slotOrder = [0, 1, 2, 3].sort((a, b) => {
+    const prio = (s: OperatorCombatLoadout) =>
+      s.operatorName === primaryCarryName
+        ? 0
+        : s.role === "sub_dps"
+          ? 1
+          : s.role === "battery"
+            ? 2
+            : 3;
+    return prio(working[a]) - prio(working[b]);
+  });
+
+  // Measure baseline 0%-tolerance DPS floor from the seed squad
+  const seedPanels = buildPanelsForSquad(working);
+  const seedTrialState: CombatPlannerState = { ...state, squad: working };
+  const seedMeta =
+    fixedCustomMeta ??
+    planAutoRotation(seedTrialState, seedPanels, state.startMode, undefined, 0);
+  const seedSim = simulateMode(
+    seedTrialState,
+    seedPanels,
+    seedMeta,
+    state.startMode
+  );
+  const dpsFloor =
+    tolerancePct > 0 ? seedSim.dps * (1 - tolerancePct / 100) : 0;
+
+  const evalSquad = (candSquad: CombatPlannerState["squad"]): number => {
+    const panels = buildPanelsForSquad(candSquad);
+    const trialState: CombatPlannerState = { ...state, squad: candSquad };
+    const meta =
+      fixedCustomMeta ??
+      planAutoRotation(
+        trialState,
+        panels,
+        state.startMode,
+        undefined,
+        simLevel
+      );
+    const sim = simulateMode(trialState, panels, meta, state.startMode);
+    return scoreSquadOnSimulation(
+      candSquad,
+      panels,
+      sim,
+      primaryCarryName,
+      state.startMode === "hot",
+      tolerancePct,
+      dpsFloor
+    );
+  };
+
+  let bestSquad = [...working] as CombatPlannerState["squad"];
+  let bestScore = evalSquad(bestSquad);
+
+  for (let pass = 0; pass < 2; pass++) {
+    let improved = false;
+    for (const sIdx of slotOrder) {
+      const baseSlot = bestSquad[sIdx];
+      const weapons = buildWeaponPoolForOptimizer(
+        baseSlot,
+        Boolean(opts.includeWeapons)
+      );
+      let slotBest = baseSlot;
+      let slotBestScore = bestScore;
+
+      for (const wid of weapons) {
+        const wSlot: OperatorCombatLoadout = {
+          ...baseSlot,
+          weaponId: wid,
+          weaponLevel: Math.max(80, baseSlot.weaponLevel),
+        };
+        const equipCands = buildEquipCandidatesForSlot(wSlot, bestSquad);
+        const sampledCands =
+          weapons.length > 1 && equipCands.length > 20
+            ? equipCands.filter((_, idx) => idx < 12 || idx % 2 === 0)
+            : equipCands;
+
+        for (const c of sampledCands) {
+          const trialSquad = [...bestSquad] as CombatPlannerState["squad"];
+          trialSquad[sIdx] = { ...wSlot, equipIds: c.equipIds };
+          const sc = evalSquad(trialSquad);
+          if (sc > slotBestScore + 1) {
+            slotBestScore = sc;
+            slotBest = trialSquad[sIdx];
+          }
+        }
+      }
+
+      if (slotBest !== baseSlot) {
+        bestSquad = [...bestSquad] as CombatPlannerState["squad"];
+        bestSquad[sIdx] = slotBest;
+        bestScore = slotBestScore;
+        improved = true;
+      }
+    }
+    if (!improved) break;
+  }
+
+  return bestSquad;
 }

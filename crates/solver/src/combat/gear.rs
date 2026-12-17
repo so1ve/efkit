@@ -36,7 +36,7 @@ fn score_squad_eval(req: &CombatSolveRequest, panels: &[PanelSpec; 4], sim: &Sim
         if p.ult_charge_eff + 1e-6 >= req_eff && u_casts > 0 {
             met_thresholds += 1;
             let excess = (p.ult_charge_eff - req_eff).max(0.0);
-            excess_charge_penalty += excess * 260_000.0;
+            excess_charge_penalty += excess * 65_000.0;
         } else {
             let gap = (req_eff - p.ult_charge_eff).max(0.0);
             let w = if i == req.primary_carry_slot {
@@ -58,10 +58,15 @@ fn score_squad_eval(req: &CombatSolveRequest, panels: &[PanelSpec; 4], sim: &Sim
 
     let dup_aura = (usp02_cnt.saturating_sub(1) + atb01_cnt.saturating_sub(1)) as f64 * 220_000.0;
 
+    let burst_dps_bonus = if sim.duration_seconds > 1.0 {
+        (sim.burst_damage / sim.duration_seconds.max(10.0)) * 35.0
+    } else {
+        0.0
+    };
+
     (if carry_ult_fired { 1e9 } else { 0.0 }) + (met_thresholds as f64) * 2.5e7 - shortfall_penalty
-        + sim.dps * 140.0
-        + sim.total_damage * 0.85
-        + sim.burst_damage * 0.12
+        + sim.dps * 280.0
+        + burst_dps_bonus
         - excess_charge_penalty
         - dup_aura
         + arts_utility_bonus
@@ -111,10 +116,11 @@ pub(super) fn solve_optimal_gear(req: &CombatSolveRequest) -> ([usize; 4], usize
         sc
     };
 
-    // 3 Seeds: Charge-Headroom, Zero-Charge Offense, Current/Recommended
+    // 4 Seeds: Support-Headroom, Zero-Charge Offense, Current/Recommended, and Carry Fast-Cycle Charge
     let mut seed_a = [0usize; 4];
     let mut seed_b = [0usize; 4];
     let mut seed_c = [0usize; 4];
+    let mut seed_d = [0usize; 4];
     for i in 0..n {
         let len = req.slots[i].candidates.len();
         seed_c[i] = req.slots[i].current_cand_idx.min(len - 1);
@@ -130,12 +136,14 @@ pub(super) fn solve_optimal_gear(req: &CombatSolveRequest) -> ([usize; 4], usize
         } else {
             0
         };
+        // Mid-charge seed explores 1-piece / 2-piece charge compression (fewer charge rounds -> higher DPS)
+        seed_d[i] = ((len as f64 * 0.55) as usize).min(len - 1);
     }
 
     let mut best_global_idxs = seed_c;
     let mut best_global_score = f64::NEG_INFINITY;
 
-    for seed in [seed_a, seed_b, seed_c] {
+    for seed in [seed_a, seed_b, seed_c, seed_d] {
         let mut cur = seed;
         let mut cur_sc = eval_indices(&cur);
 

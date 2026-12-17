@@ -1,9 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
   Check,
   ClipboardPaste,
   Clock,
@@ -11,21 +8,28 @@ import {
   CopyPlus,
   Eraser,
   Flame,
-  Minus,
   Package,
+  Play,
   Plus,
   RotateCcw,
-  Scissors,
   Trash2,
   X,
   Zap,
 } from "lucide-react";
 import {
+  COMBAT_CATALOG,
   formatRotationBlueprint,
+  formatSpBars,
+  interpolatePlaybackFrame,
+  resolveOfficialSubNoteIcon,
+  resolvePlaybackWindow,
   resolveStepSkillIcon,
+  type CombatElement,
   type OperatorCombatLoadout,
+  type PlaybackSpeed,
   type RotationAuditReport,
   type RotationAxis,
+  type RotationErgonomicsReport,
   type RotationPhase,
   type RotationStepSpec,
   type SimulatedTimelineStep,
@@ -34,11 +38,15 @@ import {
   type TimelineActionKind,
 } from "../lib/combat";
 import {
-  clearActiveCombatDrag,
-  readActiveCombatDrag,
-  setActiveCombatDrag,
-  type CombatDragPayload,
-} from "./combat-dnd";
+  clearEfkitDrag,
+  computeLinearDropPosition,
+  readEfkitDrag,
+  startEfkitDrag,
+  type CombatStepDragPayload,
+} from "../lib/dnd";
+import { CATALOG_BY_NAME } from "../lib/game-data";
+import { CombatPlaybackHud } from "./CombatPlaybackBar";
+import { CombatStepInspector } from "./CombatStepInspector";
 import { OperatorAvatar } from "./OperatorAvatar";
 import { formatWan, SegmentedControl, SlashDivider } from "./OperatorControls";
 
@@ -61,37 +69,95 @@ export interface InsertionCursor {
   beforeIndex?: number;
 }
 
+const ORB_ELEM_GLOW_HEX: Record<CombatElement, string> = {
+  Physical: "#94a3b8",
+  Fire: "#ff5e36",
+  Pulse: "#f2c61f",
+  Cryst: "#22c7dc",
+  Natural: "#92dc2e",
+};
+
+function resolveOrbOperatorPortrait(name: string): string {
+  if (name === "管理员") {
+    return "/images/operators/portrait_chr_0002_endminm.png";
+  }
+  return CATALOG_BY_NAME.get(name)?.portrait ?? "";
+}
+
+function resolveOrbBackgroundStyle(
+  kind: TimelineActionKind,
+  operatorName: string
+): React.CSSProperties | undefined {
+  const elem = COMBAT_CATALOG.operators[operatorName]?.element ?? "Physical";
+  const glowHex = ORB_ELEM_GLOW_HEX[elem];
+  if (kind === "ultimate_skill" || kind === "ultimate_p2") {
+    return {
+      background: `radial-gradient(circle at 50% 78%, ${glowHex}a8 0%, #1d2129 74%)`,
+    };
+  }
+  if (kind === "battle_skill") {
+    return {
+      background: `linear-gradient(180deg, #1d222b 46%, ${glowHex}85 100%)`,
+    };
+  }
+  if (
+    kind === "plunging_attack" ||
+    kind === "liino_toggle" ||
+    kind === "stance_cancel" ||
+    kind === "field_pickup"
+  ) {
+    return {
+      background: "linear-gradient(180deg, #222024 45%, #a8521dcc 100%)",
+    };
+  }
+  if (kind === "attack_chain") {
+    return {
+      background: "linear-gradient(180deg, #262930 50%, #3b3f49 100%)",
+    };
+  }
+  return undefined;
+}
+
 function orbVisualMeta(kind: TimelineActionKind): {
   shortKind: string;
   sphereCls: string;
+  paletteChipCls: string;
   kindTextCls: string;
 } {
   if (kind === "ultimate_skill" || kind === "ultimate_p2") {
     return {
       shortKind: kind === "ultimate_p2" ? "二段" : "终结",
       sphereCls:
-        "border-[var(--accent-bright)] bg-[#23201b] text-white shadow-[0_0_0_1px_var(--accent)]",
+        "border-[#f2ca27] bg-[#1d2129] text-white ring-1 ring-inset ring-white/25 shadow-[0_0_0_1px_rgba(242,202,39,0.4)]",
+      paletteChipCls:
+        "border-[#d4ab17] bg-[#1f2229] text-[#f8db53] shadow-2xs",
       kindTextCls: "text-[var(--ink)]",
     };
   }
   if (kind === "combo_skill") {
     return {
       shortKind: "连携",
-      sphereCls: "border-[#15533b] bg-[#1e7151] text-white",
+      sphereCls:
+        "border-[#2ebd85] bg-[#192228] text-white ring-1 ring-inset ring-white/30",
+      paletteChipCls: "border-[#1b6b4c] bg-[#194d39] text-white",
       kindTextCls: "text-[var(--ok)]",
     };
   }
   if (kind === "battle_skill") {
     return {
       shortKind: "战技",
-      sphereCls: "border-[#1d436b] bg-[#29598a] text-white",
+      sphereCls:
+        "border-[#4d7bb0] bg-[#1d222b] text-white ring-1 ring-inset ring-white/22",
+      paletteChipCls: "border-[#2a5483] bg-[#213a57] text-white",
       kindTextCls: "text-[var(--cat-op)]",
     };
   }
   if (kind === "plunging_attack") {
     return {
       shortKind: "下落",
-      sphereCls: "border-[#743613] bg-[#9b4b1d] text-white",
+      sphereCls:
+        "border-[#c7672c] bg-[#251f1e] text-white ring-1 ring-inset ring-white/20",
+      paletteChipCls: "border-[#8a4519] bg-[#5c3016] text-white",
       kindTextCls: "text-[var(--warn)]",
     };
   }
@@ -102,20 +168,25 @@ function orbVisualMeta(kind: TimelineActionKind): {
   ) {
     return {
       shortKind: "派生",
-      sphereCls: "border-[#743613] bg-[#9b4b1d] text-white",
+      sphereCls:
+        "border-[#c7672c] bg-[#251f1e] text-white ring-1 ring-inset ring-white/20",
+      paletteChipCls: "border-[#8a4519] bg-[#5c3016] text-white",
       kindTextCls: "text-[var(--warn)]",
     };
   }
   if (kind === "wait_sp") {
     return {
-      shortKind: "走位",
+      shortKind: "攒技",
       sphereCls: "border-dashed border-[#706c63] bg-[#7c776d] text-white",
+      paletteChipCls: "border-dashed border-[#706c63] bg-[#7c776d] text-white",
       kindTextCls: "text-[var(--ink-muted)]",
     };
   }
   return {
     shortKind: "重击",
-    sphereCls: "border-[#3d3b36] bg-[#55524c] text-white",
+    sphereCls:
+      "border-[#555963] bg-[#282b32] text-white ring-1 ring-inset ring-white/18",
+    paletteChipCls: "border-[#454850] bg-[#30333b] text-white",
     kindTextCls: "text-[var(--ink-secondary)]",
   };
 }
@@ -204,9 +275,9 @@ function SkillPaletteRows({
         return (
           <div
             key={`palette-${opName}`}
-            className="inline-flex items-center gap-1"
+            className="inline-flex flex-wrap items-center gap-1"
           >
-            <span className="inline-flex items-center gap-1 pr-0.5 text-xs font-bold text-[var(--ink)]">
+            <span className="inline-flex shrink-0 items-center gap-1 pr-0.5 text-xs font-bold text-[var(--ink)]">
               <OperatorAvatar name={opName} size="xs" />
               <span>{opName}</span>
             </span>
@@ -221,26 +292,27 @@ function SkillPaletteRows({
                   onDragStart={
                     allowDrag
                       ? (e) =>
-                          setActiveCombatDrag(
+                          startEfkitDrag(
                             e,
                             {
-                              type: "new",
+                              channel: "combat-step",
+                              mode: "new",
                               operatorName: opName,
                               kind: act.kind,
                             },
-                            act.kind
+                            { kind: "orb", actionKind: act.kind }
                           )
                       : undefined
                   }
-                  onDragEnd={allowDrag ? clearActiveCombatDrag : undefined}
+                  onDragEnd={allowDrag ? clearEfkitDrag : undefined}
                   onClick={() => onInsertSkill(opName, act.kind)}
                   title={`${opName} ${act.label}`}
                   aria-label={`插入 ${opName} ${act.label}`}
-                  className={`inline-flex h-7 select-none items-center gap-1 rounded-full border px-2 text-[11px] font-bold transition-transform hover:brightness-110 active:scale-95 ${
+                  className={`inline-flex h-7 shrink-0 select-none items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[11px] font-bold transition-transform hover:brightness-110 active:scale-95 ${
                     allowDrag
                       ? "cursor-grab active:cursor-grabbing"
                       : "cursor-pointer"
-                  } ${meta.sphereCls}`}
+                  } ${meta.paletteChipCls}`}
                 >
                   {act.kind === "field_pickup" ? (
                     <Package className="h-3.5 w-3.5" />
@@ -269,19 +341,20 @@ function SkillPaletteRows({
             onDragStart={
               allowDrag
                 ? (e) =>
-                    setActiveCombatDrag(
+                    startEfkitDrag(
                       e,
                       {
-                        type: "new",
+                        channel: "combat-step",
+                        mode: "new",
                         operatorName: "祀",
                         kind: "wait_sp",
                         waitSeconds: 0,
                       },
-                      "wait_sp"
+                      { kind: "orb", actionKind: "wait_sp" }
                     )
                 : undefined
             }
-            onDragEnd={allowDrag ? clearActiveCombatDrag : undefined}
+            onDragEnd={allowDrag ? clearEfkitDrag : undefined}
             onClick={onInsertInkWait}
             title="等待当前笔意 20s 到期结算"
             className={`inline-flex h-7 select-none items-center gap-1 rounded-full border border-[var(--cat-op)]/65 bg-[var(--surface)] px-2 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--cat-op)] ${
@@ -301,26 +374,27 @@ function SkillPaletteRows({
           onDragStart={
             allowDrag
               ? (e) =>
-                  setActiveCombatDrag(
+                  startEfkitDrag(
                     e,
                     {
-                      type: "new",
+                      channel: "combat-step",
+                      mode: "new",
                       operatorName: mainControlOp,
                       kind: "wait_sp",
                       waitSeconds: 1.5,
                     },
-                    "wait_sp"
+                    { kind: "orb", actionKind: "wait_sp" }
                   )
               : undefined
           }
-          onDragEnd={allowDrag ? clearActiveCombatDrag : undefined}
+          onDragEnd={allowDrag ? clearEfkitDrag : undefined}
           onClick={() => onInsertSkill(mainControlOp, "wait_sp", 1.5)}
           className={`inline-flex h-7 select-none items-center gap-1 rounded-full border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] ${
             allowDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
           }`}
         >
           <Clock className="h-3 w-3" />
-          <span>+走位</span>
+          <span>+攒技/走位</span>
         </button>
 
         {showAddChargeRound && onAddChargeRound && (
@@ -342,6 +416,12 @@ export function CombatHorizontalTrack({
   squad,
   mainControlOp,
   startMode,
+  tolerancePct = 0,
+  ergonomics,
+  ceilingErgonomics,
+  enemyId,
+  enemyName,
+  enemyLevel,
   simResult,
   audit,
   editableTimeline,
@@ -354,6 +434,7 @@ export function CombatHorizontalTrack({
   onChangeInsertCursor,
   onOpenImportModal,
   onResetRecommended,
+  onOptimizeGearForTolerance,
   onClearScratch,
   onDropOnTrack,
   onQuickInsertSkill,
@@ -370,6 +451,12 @@ export function CombatHorizontalTrack({
   squad: readonly OperatorCombatLoadout[];
   mainControlOp: string;
   startMode: StartMode;
+  tolerancePct?: number;
+  ergonomics?: RotationErgonomicsReport;
+  ceilingErgonomics?: RotationErgonomicsReport;
+  enemyId: string;
+  enemyName: string;
+  enemyLevel: number;
   simResult: SingleModeSimulationResult;
   audit: RotationAuditReport;
   editableTimeline: readonly RotationStepSpec[];
@@ -382,8 +469,12 @@ export function CombatHorizontalTrack({
   onChangeInsertCursor: (cursor: InsertionCursor | null) => void;
   onOpenImportModal: () => void;
   onResetRecommended: () => void;
+  onOptimizeGearForTolerance?: () => void;
   onClearScratch: () => void;
-  onDropOnTrack: (payload: CombatDragPayload, target: TrackDropTarget) => void;
+  onDropOnTrack: (
+    payload: CombatStepDragPayload,
+    target: TrackDropTarget
+  ) => void;
   onQuickInsertSkill: (
     operatorName: string,
     kind: TimelineActionKind,
@@ -417,6 +508,292 @@ export function CombatHorizontalTrack({
   const [inlineInsertRoundKey, setInlineInsertRoundKey] = useState<
     string | null
   >(null);
+
+  // Live Rotation Playback State & Bidirectional Step Inspector Linkage
+  const [isPlayerOpen, setIsPlayerOpen] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playTimeSec, setPlayTimeSec] = useState(0);
+  const [playSpeed, setPlaySpeed] = useState<PlaybackSpeed>(1);
+  const [playLoop, setPlayLoop] = useState(false);
+  const [followInspect, setFollowInspect] = useState(true);
+  const playTimeRef = useRef(0);
+  playTimeRef.current = playTimeSec;
+  const trackContainerRef = useRef<HTMLDivElement>(null);
+
+  const postStepPlaybackTime = (st: SimulatedTimelineStep): number => {
+    const targetT = Math.max(st.timeStart, st.timeEnd - 0.01);
+    return Math.max(
+      playbackWindow.startSec,
+      Math.min(playbackWindow.endSec, targetT)
+    );
+  };
+
+  const playbackWindow = useMemo(
+    () => resolvePlaybackWindow(simResult, axisFilter),
+    [simResult, axisFilter]
+  );
+
+  const playbackFrame = useMemo(
+    () =>
+      interpolatePlaybackFrame(
+        simResult,
+        playbackWindow,
+        squad,
+        startMode,
+        mainControlOp,
+        playTimeSec
+      ),
+    [simResult, playbackWindow, squad, startMode, mainControlOp, playTimeSec]
+  );
+
+  const isAtPlaybackEnd =
+    playbackWindow.steps.length > 0 &&
+    playTimeSec >= playbackWindow.endSec - 0.02;
+
+  useEffect(() => {
+    if (playbackWindow.steps.length === 0) {
+      setIsPlaying(false);
+      setPlayTimeSec(0);
+      return;
+    }
+    setPlayTimeSec((prev) =>
+      Math.max(playbackWindow.startSec, Math.min(playbackWindow.endSec, prev))
+    );
+  }, [
+    playbackWindow.steps.length,
+    playbackWindow.startSec,
+    playbackWindow.endSec,
+  ]);
+
+  useEffect(() => {
+    if (!isPlaying || playbackWindow.steps.length === 0) return;
+    let rafId = 0;
+    let lastTs: number | null = null;
+    const tick = (ts: number) => {
+      if (lastTs == null) {
+        lastTs = ts;
+      }
+      const dtSec = Math.min(0.1, Math.max(0, (ts - lastTs) / 1000));
+      lastTs = ts;
+      const next = playTimeRef.current + dtSec * playSpeed;
+      if (next >= playbackWindow.endSec) {
+        if (playLoop) {
+          const wrapped =
+            playbackWindow.startSec +
+            ((next - playbackWindow.startSec) %
+              Math.max(0.05, playbackWindow.durationSec));
+          playTimeRef.current = wrapped;
+          setPlayTimeSec(wrapped);
+          rafId = window.requestAnimationFrame(tick);
+        } else {
+          playTimeRef.current = playbackWindow.endSec;
+          setPlayTimeSec(playbackWindow.endSec);
+          setIsPlaying(false);
+        }
+        return;
+      }
+      playTimeRef.current = next;
+      setPlayTimeSec(next);
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying, playSpeed, playLoop, playbackWindow]);
+
+  const activePlayStepIndex = isPlayerOpen
+    ? (playbackFrame.activeStep?.index ?? null)
+    : null;
+
+  // Live playback -> Step State Inspector linkage (strictly while actively playing & activePlayStepIndex transitions)
+  const prevPlayStepRef = useRef<number | null>(activePlayStepIndex);
+  useEffect(() => {
+    if (prevPlayStepRef.current === activePlayStepIndex) return;
+    prevPlayStepRef.current = activePlayStepIndex;
+    if (!isPlayerOpen || !isPlaying || !followInspect || activePlayStepIndex == null) {
+      return;
+    }
+    onSelectStep(activePlayStepIndex);
+  }, [isPlayerOpen, isPlaying, followInspect, activePlayStepIndex, onSelectStep]);
+
+  // External step selection (e.g. from Audit or Multiplier Table) -> one-shot sync paused player stage
+  const prevSelectedStepRef = useRef<number | null>(selectedStepIndex);
+  useEffect(() => {
+    if (prevSelectedStepRef.current === selectedStepIndex) return;
+    prevSelectedStepRef.current = selectedStepIndex;
+    if (!isPlayerOpen || isPlaying || selectedStepIndex == null) return;
+    const inWindow = playbackWindow.steps.find(
+      (s) => s.index === selectedStepIndex
+    );
+    if (!inWindow) return;
+    const targetT = Math.max(
+      playbackWindow.startSec,
+      Math.min(
+        playbackWindow.endSec,
+        Math.max(inWindow.timeStart, inWindow.timeEnd - 0.01)
+      )
+    );
+    playTimeRef.current = targetT;
+    setPlayTimeSec(targetT);
+  }, [
+    isPlayerOpen,
+    isPlaying,
+    selectedStepIndex,
+    playbackWindow.steps,
+    playbackWindow.startSec,
+    playbackWindow.endSec,
+  ]);
+
+  // Keep currently playing orb horizontally visible inside its round row without scrolling the page vertically
+  useEffect(() => {
+    if (!isPlayerOpen || activePlayStepIndex == null) return;
+    const root = trackContainerRef.current;
+    if (!root) return;
+    const orbEl = root.querySelector<HTMLElement>(
+      `[data-playback-orb="${activePlayStepIndex}"]`
+    );
+    const scroller = orbEl?.closest<HTMLElement>("[data-round-scroller]");
+    if (!orbEl || !scroller) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const orbRect = orbEl.getBoundingClientRect();
+    const pad = 28;
+    if (orbRect.right > scrollerRect.right - pad) {
+      scroller.scrollTo({
+        left:
+          scroller.scrollLeft + (orbRect.right - scrollerRect.right) + pad * 2,
+        behavior: "smooth",
+      });
+    } else if (orbRect.left < scrollerRect.left + pad) {
+      scroller.scrollTo({
+        left: Math.max(
+          0,
+          scroller.scrollLeft - (scrollerRect.left - orbRect.left) - pad * 2
+        ),
+        behavior: "smooth",
+      });
+    }
+  }, [isPlayerOpen, activePlayStepIndex]);
+
+  const handleTogglePlay = () => {
+    if (playbackWindow.steps.length === 0) return;
+    setInlineInsertRoundKey(null);
+    if (!isPlayerOpen) {
+      const startFrom =
+        selectedStepIndex != null && simResult.steps[selectedStepIndex]
+          ? Math.max(
+              playbackWindow.startSec,
+              Math.min(
+                playbackWindow.endSec - 0.05,
+                simResult.steps[selectedStepIndex].timeStart
+              )
+            )
+          : playbackWindow.startSec;
+      if (selectedStepIndex != null) {
+        setFollowInspect(true);
+      }
+      playTimeRef.current = startFrom;
+      setPlayTimeSec(startFrom);
+      setIsPlayerOpen(true);
+      setIsPlaying(true);
+      return;
+    }
+    if (isPlaying) {
+      setIsPlaying(false);
+      if (followInspect && playbackFrame.activeStep) {
+        onSelectStep(playbackFrame.activeStep.index);
+      }
+      return;
+    }
+    if (isAtPlaybackEnd) {
+      playTimeRef.current = playbackWindow.startSec;
+      setPlayTimeSec(playbackWindow.startSec);
+    }
+    setIsPlaying(true);
+  };
+
+  const handleStepJump = (delta: -1 | 1) => {
+    if (playbackWindow.steps.length === 0) return;
+    setIsPlaying(false);
+    const curGlobalIdx =
+      selectedStepIndex ?? playbackFrame.activeStep?.index ?? 0;
+    const localPos = playbackWindow.steps.findIndex(
+      (s) => s.index === curGlobalIdx
+    );
+    const basePos = localPos >= 0 ? localPos : 0;
+    const targetStep =
+      playbackWindow.steps[
+        Math.max(0, Math.min(playbackWindow.steps.length - 1, basePos + delta))
+      ];
+    if (targetStep) {
+      const postT = postStepPlaybackTime(targetStep);
+      playTimeRef.current = postT;
+      setPlayTimeSec(postT);
+      onSelectStep(targetStep.index);
+    }
+  };
+
+  const handleSelectAndSyncStep = (nextStepIndex: number | null) => {
+    setInlineInsertRoundKey(null);
+    onSelectStep(nextStepIndex);
+    if (nextStepIndex != null && isPlayerOpen && !isPlaying) {
+      const st = simResult.steps[nextStepIndex];
+      if (st) {
+        const postT = postStepPlaybackTime(st);
+        playTimeRef.current = postT;
+        setPlayTimeSec(postT);
+      }
+    }
+  };
+
+  const handleSyncStagePostStep = (st: SimulatedTimelineStep) => {
+    setInlineInsertRoundKey(null);
+    setIsPlaying(false);
+    const postT = postStepPlaybackTime(st);
+    playTimeRef.current = postT;
+    setPlayTimeSec(postT);
+    setIsPlayerOpen(true);
+    onSelectStep(st.index);
+  };
+
+  const handlePlayFromStep = (st: SimulatedTimelineStep) => {
+    setInlineInsertRoundKey(null);
+    const startT = Math.max(
+      playbackWindow.startSec,
+      Math.min(playbackWindow.endSec - 0.05, st.timeStart)
+    );
+    playTimeRef.current = startT;
+    setPlayTimeSec(startT);
+    setFollowInspect(true);
+    setIsPlayerOpen(true);
+    setIsPlaying(true);
+  };
+
+  useEffect(() => {
+    if (!isPlayerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || e.altKey || e.ctrlKey || e.metaKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        tag === "BUTTON"
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (isPlaying) {
+        setIsPlaying(false);
+      } else {
+        if (playTimeRef.current >= playbackWindow.endSec - 0.02) {
+          playTimeRef.current = playbackWindow.startSec;
+          setPlayTimeSec(playbackWindow.startSec);
+        }
+        setIsPlaying(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isPlayerOpen, isPlaying, playbackWindow.startSec, playbackWindow.endSec]);
 
   const squadNames = useMemo(
     () => squad.map((s) => s.operatorName).filter(Boolean),
@@ -542,7 +919,7 @@ export function CombatHorizontalTrack({
         selectedSpec.operatorName === mainControlOp,
         hasTangInSquad
       ),
-      { kind: "wait_sp" as const, label: "走位" },
+      { kind: "wait_sp" as const, label: "攒技/走位" },
     ];
   }, [selectedSpec, mainControlOp, hasTangInSquad]);
 
@@ -622,6 +999,7 @@ export function CombatHorizontalTrack({
   }, [selectedStepIndex, insertCursor]);
 
   const openInlineInserter = (cursor: InsertionCursor) => {
+    setIsPlaying(false);
     onSelectStep(null);
     onChangeInsertCursor(cursor);
     setInlineInsertRoundKey(cursor.roundKey);
@@ -643,13 +1021,19 @@ export function CombatHorizontalTrack({
     }
   };
 
+  const isStepDrag = (e?: React.DragEvent): boolean => {
+    const p = readEfkitDrag(e);
+    return p?.channel === "combat-step";
+  };
+
   const commitDrop = (e: React.DragEvent, target: TrackDropTarget) => {
+    const payload = readEfkitDrag(e);
+    if (!payload || payload.channel !== "combat-step") return;
     e.preventDefault();
     e.stopPropagation();
-    const payload = readActiveCombatDrag(e);
     setDropTarget(null);
-    clearActiveCombatDrag();
-    if (!payload) return;
+    clearEfkitDrag();
+    setIsPlaying(false);
     setInlineInsertRoundKey(null);
     onDropOnTrack(payload, target);
   };
@@ -683,11 +1067,143 @@ export function CombatHorizontalTrack({
             className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
               isCustom
                 ? "bg-[var(--warn-bg)] text-[var(--warn)]"
-                : "bg-[var(--accent-bg)] text-[var(--ink)]"
+                : tolerancePct > 0
+                  ? "bg-[var(--ok-bg)] text-[var(--ok)]"
+                  : "bg-[var(--accent-bg)] text-[var(--ink)]"
             }`}
           >
-            {isCustom ? "自定义" : "推荐轴"}
+            {isCustom
+              ? "自定义"
+              : tolerancePct > 0 && ergonomics
+                ? `${ergonomics.profileTag} (${tolerancePct}%容错)`
+                : "推荐轴"}
           </span>
+
+          {ergonomics && (
+            <span
+              data-testid="combat-ergonomics-strip"
+              className="inline-flex flex-wrap items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] tabular-nums text-[var(--ink-secondary)]"
+            >
+              {ergonomics.dpsLossPct >= 0.1 ? (
+                <span title="相对 0% 极限理论上限轴的秒伤保留比例">
+                  输出{" "}
+                  <strong className="font-semibold text-[var(--ink)]">
+                    -{ergonomics.dpsLossPct.toFixed(1)}%
+                  </strong>
+                </span>
+              ) : (
+                <span>
+                  输出{" "}
+                  <strong className="font-semibold text-[var(--ink)]">
+                    100%上限
+                  </strong>
+                </span>
+              )}
+              <SlashDivider />
+              <span>
+                重击{" "}
+                <strong className="font-semibold text-[var(--ink)]">
+                  {ceilingErgonomics &&
+                  !isCustom &&
+                  ceilingErgonomics.heavyChainCount !==
+                    ergonomics.heavyChainCount
+                    ? `${ceilingErgonomics.heavyChainCount}→${ergonomics.heavyChainCount}`
+                    : ergonomics.heavyChainCount}
+                </strong>
+                次
+              </span>
+              {ceilingErgonomics &&
+                !isCustom &&
+                ceilingErgonomics.microStepCount > ergonomics.microStepCount && (
+                  <>
+                    <SlashDivider />
+                    <span>
+                      微操{" "}
+                      <strong className="font-semibold text-[var(--ok)]">
+                        {ceilingErgonomics.microStepCount}→
+                        {ergonomics.microStepCount}
+                      </strong>
+                    </span>
+                  </>
+                )}
+              {startMode === "cold" && chargeRoundCount >= 2 && (
+                <>
+                  <SlashDivider />
+                  <span title="各轮充能按键序列的重复规整程度（100% 代表每轮操作顺序完全一致）">
+                    规整{" "}
+                    <strong
+                      className={`font-semibold ${
+                        ergonomics.roundRegularityPct >= 90
+                          ? "text-[var(--ok)]"
+                          : "text-[var(--ink)]"
+                      }`}
+                    >
+                      {ergonomics.roundRegularityPct}%
+                    </strong>
+                  </span>
+                </>
+              )}
+              {startMode === "cold" && (
+                <>
+                  <SlashDivider />
+                  <span title="全队开大干员的最低充能溢出余量">
+                    充能余量{" "}
+                    <strong
+                      className={`font-semibold ${
+                        ergonomics.minChargeSurplusPct < -0.05
+                          ? "text-[var(--danger)]"
+                          : tolerancePct > 0 && !ergonomics.meetsTolerantCharge
+                            ? "text-[var(--warn)]"
+                            : "text-[var(--ok)]"
+                      }`}
+                    >
+                      {ergonomics.minChargeSurplusPct >= 0 ? "+" : ""}
+                      {ergonomics.minChargeSurplusPct.toFixed(1)}%
+                    </strong>
+                  </span>
+                </>
+              )}
+            </span>
+          )}
+
+          {startMode === "cold" &&
+            tolerancePct > 0 &&
+            ergonomics &&
+            !ergonomics.meetsTolerantCharge &&
+            onOptimizeGearForTolerance && (
+              <button
+                type="button"
+                onClick={onOptimizeGearForTolerance}
+                title={`当前配装处于卡线状态，点击在 ${tolerancePct}% 输出让渡内自动换上防乱轴充能散件`}
+                className="inline-flex h-6 items-center gap-1 rounded border border-[var(--warn)]/55 bg-[var(--warn-bg)] px-2 text-[11px] font-bold text-[var(--warn)] hover:brightness-95"
+              >
+                <span>配装补容错</span>
+              </button>
+            )}
+
+          {!isPlayerOpen ? (
+            <button
+              type="button"
+              disabled={playbackWindow.steps.length === 0}
+              onClick={handleTogglePlay}
+              className="inline-flex h-7 items-center gap-1 rounded border border-transparent bg-[var(--accent-bright)] px-2.5 text-xs font-bold text-[var(--accent-ink)] transition-all hover:brightness-95 disabled:opacity-45"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              <span>播放轴</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setIsPlaying(false);
+                setIsPlayerOpen(false);
+              }}
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-2 text-xs font-bold text-[var(--ink)] transition-colors hover:brightness-95"
+            >
+              <X className="h-3 w-3" />
+              <span>收起播放</span>
+            </button>
+          )}
 
           {problemStepIndices.length > 0 && (
             <button
@@ -743,6 +1259,7 @@ export function CombatHorizontalTrack({
           <button
             type="button"
             onClick={() => {
+              setIsPlaying(false);
               setInlineInsertRoundKey(null);
               onClearScratch();
             }}
@@ -756,6 +1273,7 @@ export function CombatHorizontalTrack({
             <button
               type="button"
               onClick={() => {
+                setIsPlaying(false);
                 setInlineInsertRoundKey(null);
                 onResetRecommended();
               }}
@@ -775,8 +1293,8 @@ export function CombatHorizontalTrack({
         </div>
       </div>
 
-      {/* Top Draggable & Clickable Skill Dock */}
-      <div className="mt-2.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 px-2.5 py-1.5">
+      {/* Top Draggable & Clickable Skill Dock (Placed above player so Playback Stage sits directly adjacent to Rotation Orbs!) */}
+      <div className="mt-2 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 px-2.5 py-1.5">
         <SkillPaletteRows
           squadNames={squadNames}
           mainControlOp={mainControlOp}
@@ -784,15 +1302,91 @@ export function CombatHorizontalTrack({
           hasJsspsiInSquad={hasJsspsiInSquad}
           allowDrag
           showAddChargeRound={startMode === "cold"}
-          onInsertSkill={onQuickInsertSkill}
-          onInsertInkWait={onQuickInsertInkWait}
-          onAddChargeRound={onAddChargeRound}
+          onInsertSkill={(op, kind, waitSec) => {
+            setIsPlaying(false);
+            onQuickInsertSkill(op, kind, waitSec);
+          }}
+          onInsertInkWait={() => {
+            setIsPlaying(false);
+            onQuickInsertInkWait();
+          }}
+          onAddChargeRound={() => {
+            setIsPlaying(false);
+            onAddChargeRound();
+          }}
         />
       </div>
 
+      {/* Live Rotation Playback HUD & Stage — Positioned directly above the Rotation Orbs Track */}
+      {isPlayerOpen && (
+        <CombatPlaybackHud
+          squad={squad}
+          mainControlOp={mainControlOp}
+          enemyId={enemyId}
+          enemyName={enemyName}
+          enemyLevel={enemyLevel}
+          window={playbackWindow}
+          frame={playbackFrame}
+          isPlaying={isPlaying}
+          isAtEnd={isAtPlaybackEnd}
+          speed={playSpeed}
+          loop={playLoop}
+          followInspect={followInspect}
+          isInspectingActiveStep={
+            playbackFrame.activeStep != null &&
+            selectedStepIndex === playbackFrame.activeStep.index
+          }
+          onTogglePlay={handleTogglePlay}
+          onRestart={() => {
+            playTimeRef.current = playbackWindow.startSec;
+            setPlayTimeSec(playbackWindow.startSec);
+          }}
+          onStepPrev={() => handleStepJump(-1)}
+          onStepNext={() => handleStepJump(1)}
+          onSeekTime={(t) => {
+            playTimeRef.current = t;
+            setPlayTimeSec(t);
+            if (followInspect && playbackWindow.steps.length > 0) {
+              let matched = playbackWindow.steps[0];
+              for (const st of playbackWindow.steps) {
+                if (st.timeStart <= t + 1e-5) {
+                  matched = st;
+                } else {
+                  break;
+                }
+              }
+              prevSelectedStepRef.current = matched.index;
+              onSelectStep(matched.index);
+            }
+          }}
+          onChangeSpeed={setPlaySpeed}
+          onToggleLoop={() => setPlayLoop((v) => !v)}
+          onToggleFollowInspect={() => {
+            setFollowInspect((prev) => {
+              const next = !prev;
+              if (next && playbackFrame.activeStep) {
+                onSelectStep(playbackFrame.activeStep.index);
+              }
+              return next;
+            });
+          }}
+          onInspectActiveStep={() => {
+            setIsPlaying(false);
+            if (playbackFrame.activeStep) {
+              handleSyncStagePostStep(playbackFrame.activeStep);
+            }
+          }}
+          onClose={() => {
+            setIsPlaying(false);
+            setIsPlayerOpen(false);
+          }}
+        />
+      )}
+
       {/* Multi-Round Orb Tracks with In-Place Insert & In-Place Step Editing */}
       <div
-        className="mt-2.5 space-y-2"
+        ref={trackContainerRef}
+        className="mt-2 space-y-1.5"
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
             setDropTarget(null);
@@ -818,24 +1412,25 @@ export function CombatHorizontalTrack({
           const showInlineInsertHere =
             inlineInsertRoundKey === group.roundKey &&
             selectedStepIndex == null;
-          const showSelectedEditorHere =
-            selectedSimStep != null &&
-            selectedSpec != null &&
-            selectedStepIndex != null &&
-            selectedSimStep.roundKey === group.roundKey;
+          const isPlayingThisRound =
+            isPlayerOpen &&
+            playbackFrame.activeStep?.roundKey === group.roundKey;
 
           return (
             <div
               key={`${group.roundKey}-${gIdx}`}
               data-rotation-round-row={group.roundKey}
               className={`rounded border transition-colors ${
-                isBurst
-                  ? "border-[var(--accent)] bg-[var(--accent-bg)]/25"
-                  : "border-[var(--border)] bg-[var(--surface-subtle)]/40"
+                isPlayingThisRound
+                  ? "border-[var(--accent)] bg-[var(--accent-bg)]/30 ring-1 ring-[var(--accent)]/60"
+                  : isBurst
+                    ? "border-[var(--accent)] bg-[var(--accent-bg)]/25"
+                    : "border-[var(--border)] bg-[var(--surface-subtle)]/40"
               }`}
             >
               <div
                 onDragOver={(e) => {
+                  if (!isStepDrag(e)) return;
                   e.preventDefault();
                   if (e.target === e.currentTarget) {
                     setDropTarget({
@@ -886,7 +1481,7 @@ export function CombatHorizontalTrack({
                       });
                     }
                   }}
-                  className={`flex shrink-0 cursor-pointer items-center justify-between gap-2 border-b px-3 py-2 sm:w-40 sm:flex-col sm:items-start sm:justify-center sm:gap-1 sm:border-r sm:border-b-0 ${
+                  className={`flex shrink-0 cursor-pointer items-center justify-between gap-2 border-b px-2.5 py-1.5 sm:w-32 sm:flex-col sm:items-start sm:justify-center sm:gap-0.5 sm:border-r sm:border-b-0 ${
                     isBurst
                       ? "border-[var(--accent)]/45 bg-[var(--accent-bg)]/45"
                       : "border-[var(--border-subtle)] bg-[var(--surface)]"
@@ -945,8 +1540,10 @@ export function CombatHorizontalTrack({
 
                 {/* Right Orb Sequence */}
                 <div
-                  className="min-w-0 flex-1 overflow-x-auto px-2 py-2"
+                  data-round-scroller={group.roundKey}
+                  className="min-w-0 flex-1 overflow-x-auto px-1.5 py-1.5"
                   onDragOver={(e) => {
+                    if (!isStepDrag(e)) return;
                     e.preventDefault();
                     if (e.target === e.currentTarget) {
                       setDropTarget({
@@ -959,7 +1556,15 @@ export function CombatHorizontalTrack({
                     }
                   }}
                 >
-                  <div className="inline-flex min-w-max items-stretch">
+                  <div className="relative inline-flex min-w-max items-stretch">
+                      {/* Continuous Horizontal Connecting Timeline Hairline Behind Orbs */}
+                    {group.steps.length > 1 && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-[26px] right-10 left-3 h-px bg-[var(--border-strong)]/70"
+                      />
+                    )}
+
                     {/* Leading Gap Before First Orb in Round */}
                     {firstStepInGroup && (
                       <button
@@ -976,7 +1581,7 @@ export function CombatHorizontalTrack({
                             beforeIndex: firstStepInGroup.index,
                           });
                         }}
-                        className="group/gap flex w-3.5 shrink-0 cursor-pointer items-center justify-center focus:outline-none"
+                        className="group/gap relative z-10 -mx-0.5 flex w-2.5 shrink-0 cursor-pointer items-center justify-center focus:outline-none"
                       >
                         {activeInsertBeforeIndex === firstStepInGroup.index ? (
                           <span className="h-14 w-1.5 rounded-full bg-[var(--accent-bright)] ring-1 ring-[var(--ink)]/40" />
@@ -991,11 +1596,14 @@ export function CombatHorizontalTrack({
                     {group.steps.map((step) => {
                       const meta = orbVisualMeta(step.kind);
                       const isSelected = selectedStepIndex === step.index;
+                      const isPlayActive = activePlayStepIndex === step.index;
+                      const isPlayPast =
+                        activePlayStepIndex != null &&
+                        step.index < activePlayStepIndex;
                       const sev = audit.stepSeverityByIndex[step.index];
                       const isInkSettlementWait =
                         step.kind === "wait_sp" && step.orbHint === "笔意结算";
-                      const subNote =
-                        step.orbHint ?? `${step.timeStart.toFixed(1)}s`;
+                      const subNote = step.orbHint ?? "衔接动作";
                       const iconSrc = resolveStepSkillIcon(
                         step.operatorName,
                         step.kind,
@@ -1013,26 +1621,25 @@ export function CombatHorizontalTrack({
                         dropTarget == null &&
                         activeInsertAfterIndex === step.index;
 
-                      const tileFrameCls = isSelected
-                        ? sev === "error"
-                          ? "border-[var(--danger)] bg-[var(--danger-bg)] shadow-[0_0_0_2px_var(--ink)]"
-                          : sev === "warn"
-                            ? "border-[var(--warn)] bg-[var(--warn-bg)] shadow-[0_0_0_2px_var(--ink)]"
-                            : "border-[var(--ink)] bg-[var(--accent-bg)] shadow-[0_0_0_1px_var(--ink)]"
-                        : sev === "error"
-                          ? "border-[var(--danger)] bg-[var(--danger-bg)]/80"
-                          : sev === "warn"
-                            ? "border-[var(--warn)] bg-[var(--warn-bg)]/85"
-                            : "border-transparent hover:border-[var(--border)] hover:bg-[var(--surface)]/75";
+                      const tileFrameCls = isPlayActive
+                        ? "border-[var(--accent-bright)] bg-[var(--accent-bg)] shadow-[0_0_0_1.5px_var(--accent)]"
+                        : isSelected
+                          ? sev === "error"
+                            ? "border-[var(--danger)] bg-[var(--danger-bg)] shadow-[0_0_0_2px_var(--ink)]"
+                            : sev === "warn"
+                              ? "border-[var(--warn)] bg-[var(--warn-bg)] shadow-[0_0_0_2px_var(--ink)]"
+                              : "border-[var(--ink)] bg-[var(--accent-bg)] shadow-[0_0_0_1px_var(--ink)]"
+                          : sev === "error"
+                            ? "border-[var(--danger)] bg-[var(--danger-bg)]/80"
+                            : sev === "warn"
+                              ? "border-[var(--warn)] bg-[var(--warn-bg)]/85"
+                              : "border-transparent hover:border-[var(--border)] hover:bg-[var(--surface)]/75";
 
                       const handleOrbDragOver = (e: React.DragEvent) => {
+                        if (!isStepDrag(e)) return;
                         e.preventDefault();
                         e.stopPropagation();
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const pos: "before" | "after" =
-                          e.clientX < rect.left + rect.width / 2
-                            ? "before"
-                            : "after";
+                        const pos = computeLinearDropPosition(e, "x");
                         setDropTarget({
                           roundKey: group.roundKey,
                           roundLabel: group.roundLabel,
@@ -1057,20 +1664,27 @@ export function CombatHorizontalTrack({
                           onDeleteStep(step.index);
                         } else if (e.key === "ArrowLeft" && step.index > 0) {
                           e.preventDefault();
-                          onSelectStep(step.index - 1);
+                          handleSelectAndSyncStep(step.index - 1);
                         } else if (
                           e.key === "ArrowRight" &&
                           step.index < simResult.steps.length - 1
                         ) {
                           e.preventDefault();
-                          onSelectStep(step.index + 1);
+                          handleSelectAndSyncStep(step.index + 1);
                         }
                       };
 
                       return (
                         <div
                           key={`orb-${step.index}`}
-                          className="flex items-stretch"
+                          data-playback-orb={step.index}
+                          className={`flex items-stretch transition-opacity motion-reduce:transition-none ${
+                            isPlayPast
+                              ? isPlaying
+                                ? "opacity-55"
+                                : "opacity-80"
+                              : "opacity-100"
+                          }`}
                           onDragOver={handleOrbDragOver}
                           onDrop={(e) =>
                             commitDrop(e, {
@@ -1095,44 +1709,70 @@ export function CombatHorizontalTrack({
                           {step.kind === "wait_sp" ? (
                             <div
                               className={`group/orb relative flex shrink-0 select-none items-center rounded-md border px-1.5 py-1 transition-colors ${
-                                isSelected
-                                  ? "border-[var(--ink)] bg-[var(--accent-bg)] shadow-[0_0_0_1px_var(--ink)]"
-                                  : isInkSettlementWait
-                                    ? "border-[var(--cat-op)]/65 bg-[var(--cat-op)]/12 hover:border-[var(--cat-op)]"
-                                    : "border-transparent hover:border-[var(--border)] hover:bg-[var(--surface)]/75"
+                                isPlayActive
+                                  ? "border-[var(--accent-bright)] bg-[var(--accent-bg)] shadow-[0_0_0_1.5px_var(--accent)]"
+                                  : isSelected
+                                    ? "border-[var(--ink)] bg-[var(--accent-bg)] shadow-[0_0_0_1px_var(--ink)]"
+                                    : isInkSettlementWait
+                                      ? "border-[var(--cat-op)]/65 bg-[var(--cat-op)]/12 hover:border-[var(--cat-op)]"
+                                      : "border-transparent hover:border-[var(--border)] hover:bg-[var(--surface)]/75"
                               }`}
                             >
                               <button
                                 type="button"
                                 draggable
                                 onDragStart={(e) =>
-                                  setActiveCombatDrag(
+                                  startEfkitDrag(
                                     e,
                                     {
-                                      type: "move",
+                                      channel: "combat-step",
+                                      mode: "move",
                                       fromIndex: step.index,
+                                      visualKind: "wait_sp",
                                     },
-                                    "wait_sp"
+                                    { kind: "orb", actionKind: "wait_sp" }
                                   )
                                 }
                                 onDragEnd={() => {
-                                  clearActiveCombatDrag();
+                                  clearEfkitDrag();
                                   setDropTarget(null);
                                 }}
                                 onClick={() => {
                                   setInlineInsertRoundKey(null);
+                                  if (isPlaying) {
+                                    playTimeRef.current = step.timeStart;
+                                    setPlayTimeSec(step.timeStart);
+                                    onSelectStep(step.index);
+                                    return;
+                                  }
+                                  if (isPlayerOpen) {
+                                    const postT = postStepPlaybackTime(step);
+                                    playTimeRef.current = postT;
+                                    setPlayTimeSec(postT);
+                                    onSelectStep(step.index);
+                                    return;
+                                  }
                                   onSelectStep(isSelected ? null : step.index);
                                 }}
                                 onKeyDown={handleOrbKeyDown}
                                 aria-label={`第 ${step.index + 1} 步 ${step.actionLabel}`}
                                 title={`#${step.index + 1} (${step.timeStart.toFixed(1)}s–${step.timeEnd.toFixed(1)}s) ${step.actionLabel}`}
-                                className={`flex cursor-grab select-none flex-col items-center rounded border px-2 py-1.5 text-center transition-colors focus:outline-none active:cursor-grabbing ${
+                                className={`relative flex cursor-grab select-none flex-col items-center overflow-hidden rounded border px-2.5 py-1.5 text-center transition-colors focus:outline-none active:cursor-grabbing ${
                                   isInkSettlementWait
                                     ? "border-[var(--cat-op)] bg-[var(--surface)] text-[var(--ink)]"
-                                    : "border-dashed border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)]"
+                                    : "border-dashed border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)]"
                                 }`}
                               >
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold tabular-nums">
+                                {isPlayActive && (
+                                  <span
+                                    aria-hidden="true"
+                                    style={{
+                                      width: `${playbackFrame.stepProgress * 100}%`,
+                                    }}
+                                    className="pointer-events-none absolute inset-y-0 left-0 bg-[var(--accent-bright)]/25"
+                                  />
+                                )}
+                                <span className="relative inline-flex items-center gap-1 text-[11px] leading-tight font-bold">
                                   {isInkSettlementWait ? (
                                     <OperatorAvatar
                                       name="祀"
@@ -1140,26 +1780,34 @@ export function CombatHorizontalTrack({
                                       className="!h-3.5 !w-3.5 !rounded-full"
                                     />
                                   ) : (
-                                    <Clock className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
+                                    <Zap className="h-3 w-3 shrink-0 text-[var(--accent)]" />
                                   )}
-                                  <span>
-                                    {Math.max(
-                                      0.1,
-                                      step.timeEnd - step.timeStart
-                                    ).toFixed(1)}
-                                    s
+                                  <span
+                                    className={
+                                      isInkSettlementWait
+                                        ? "text-[var(--cat-op)]"
+                                        : "text-[var(--ink)]"
+                                    }
+                                  >
+                                    {isInkSettlementWait
+                                      ? "等笔意炸"
+                                      : (step.orbHint ??
+                                        `攒至${formatSpBars(step.spAfter)}`)}
                                   </span>
                                 </span>
-                                <span
-                                  className={`mt-0.5 text-[10px] leading-none font-bold ${
-                                    isInkSettlementWait
-                                      ? "text-[var(--cat-op)]"
-                                      : "font-normal text-[var(--ink-muted)]"
-                                  }`}
-                                >
-                                  {isInkSettlementWait
-                                    ? `笔意结算 ${step.totalDamage > 0 ? formatWan(step.totalDamage) : ""}`
-                                    : (step.orbHint ?? "走位")}
+                                <span className="relative mt-0.5 text-[10px] leading-none tabular-nums text-[var(--ink-muted)]">
+                                  {isPlayActive
+                                    ? `还剩 ${playbackFrame.stepRemainingSec.toFixed(1)}s`
+                                    : isInkSettlementWait &&
+                                        step.totalDamage > 0
+                                      ? `${formatWan(step.totalDamage)} (${Math.max(
+                                          0.1,
+                                          step.timeEnd - step.timeStart
+                                        ).toFixed(1)}s)`
+                                      : `约 ${Math.max(
+                                          0.1,
+                                          step.timeEnd - step.timeStart
+                                        ).toFixed(1)}s`}
                                 </span>
                               </button>
                               <button
@@ -1176,12 +1824,35 @@ export function CombatHorizontalTrack({
                             </div>
                           ) : (
                             <div
-                              className={`group/orb relative flex w-[62px] shrink-0 select-none flex-col items-center rounded-md border px-1 py-1.5 transition-colors ${tileFrameCls}`}
+                              className={`group/orb relative z-[1] flex w-[60px] shrink-0 select-none flex-col items-center rounded-md border px-0.5 py-1 transition-colors ${tileFrameCls}`}
                             >
+                              {/* Active Playback Top Pointer Chevron (matches official rotation demo overlay) */}
+                              {isPlayActive && (
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute -top-1.5 left-1/2 z-20 -translate-x-1/2 text-[11px] leading-none font-black text-[var(--ink)]"
+                                >
+                                  ⌄
+                                </span>
+                              )}
+
                               <button
                                 type="button"
                                 onClick={() => {
                                   setInlineInsertRoundKey(null);
+                                  if (isPlaying) {
+                                    playTimeRef.current = step.timeStart;
+                                    setPlayTimeSec(step.timeStart);
+                                    onSelectStep(step.index);
+                                    return;
+                                  }
+                                  if (isPlayerOpen) {
+                                    const postT = postStepPlaybackTime(step);
+                                    playTimeRef.current = postT;
+                                    setPlayTimeSec(postT);
+                                    onSelectStep(step.index);
+                                    return;
+                                  }
                                   onSelectStep(isSelected ? null : step.index);
                                 }}
                                 onKeyDown={handleOrbKeyDown}
@@ -1194,26 +1865,71 @@ export function CombatHorizontalTrack({
                                 <span
                                   draggable
                                   onDragStart={(e) =>
-                                    setActiveCombatDrag(
+                                    startEfkitDrag(
                                       e,
                                       {
-                                        type: "move",
+                                        channel: "combat-step",
+                                        mode: "move",
                                         fromIndex: step.index,
+                                        visualKind: step.kind,
                                       },
-                                      step.kind
+                                      { kind: "orb", actionKind: step.kind }
                                     )
                                   }
                                   onDragEnd={() => {
-                                    clearActiveCombatDrag();
+                                    clearEfkitDrag();
                                     setDropTarget(null);
                                   }}
-                                  className={`relative flex h-11 w-11 cursor-grab items-center justify-center rounded-full border-2 transition-transform active:cursor-grabbing ${meta.sphereCls} ${
-                                    isSelected
-                                      ? "scale-105"
-                                      : "group-hover/orb:scale-103"
+                                  style={resolveOrbBackgroundStyle(
+                                    step.kind,
+                                    step.operatorName
+                                  )}
+                                  className={`relative flex h-10.5 w-10.5 cursor-grab items-center justify-center rounded-full border-2 transition-transform motion-reduce:transition-none active:cursor-grabbing ${meta.sphereCls} ${
+                                    isPlayActive
+                                      ? "scale-108 !border-white ring-2 ring-[var(--accent-bright)] motion-reduce:scale-100"
+                                      : isSelected
+                                        ? "scale-105"
+                                        : "group-hover/orb:scale-103"
                                   }`}
                                 >
-                                  {step.kind === "field_pickup" ? (
+                                  {step.kind === "combo_skill" ? (
+                                    <>
+                                      {/* Official Rotation Demo Style for Combo Skill: Large Circular Operator Portrait + Top Chain-Link Diamond + Corner Dark Combo Icon */}
+                                      <span className="pointer-events-none relative h-full w-full overflow-hidden rounded-full">
+                                        <img
+                                          src={resolveOrbOperatorPortrait(
+                                            step.operatorName
+                                          )}
+                                          alt=""
+                                          loading="lazy"
+                                          draggable={false}
+                                          data-combo-main-portrait="true"
+                                          className="h-full w-full select-none object-cover"
+                                        />
+                                        <span
+                                          aria-hidden="true"
+                                          style={{
+                                            background: `linear-gradient(180deg, transparent 52%, ${
+                                              ORB_ELEM_GLOW_HEX[
+                                                COMBAT_CATALOG.operators[
+                                                  step.operatorName
+                                                ]?.element ?? "Physical"
+                                              ]
+                                            }66 100%)`,
+                                          }}
+                                          className="absolute inset-0"
+                                        />
+                                      </span>
+
+                                      {/* Top 12 o'clock Tactical Chain-Link Diamond Mark */}
+                                      <span
+                                        aria-hidden="true"
+                                        className="pointer-events-none absolute -top-1.5 left-1/2 inline-flex h-3 w-3 -translate-x-1/2 rotate-45 items-center justify-center rounded-[2px] border border-white/75 bg-[#172126] shadow-2xs"
+                                      >
+                                        <span className="h-1 w-1 rounded-[1px] bg-[#4ade80]" />
+                                      </span>
+                                    </>
+                                  ) : step.kind === "field_pickup" ? (
                                     <Package
                                       aria-hidden="true"
                                       className="h-5 w-5 text-white"
@@ -1224,15 +1940,18 @@ export function CombatHorizontalTrack({
                                       alt=""
                                       loading="lazy"
                                       draggable={false}
-                                      className="h-7 w-7 select-none object-contain"
+                                      className="h-7 w-7 select-none object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]"
                                     />
                                   )}
 
+                                  {/* Top-Left Step Order Badge */}
                                   <span
-                                    className={`pointer-events-none absolute -top-1 -left-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full border px-0.5 font-display-num text-[9px] font-bold tabular-nums ${
-                                      isSelected
-                                        ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
-                                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)]"
+                                    className={`pointer-events-none absolute -top-1 -left-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full border px-0.5 font-display-num text-[9px] font-bold tabular-nums shadow-2xs ${
+                                      isPlayActive
+                                        ? "border-[var(--ink)] bg-[var(--accent-bright)] text-[var(--accent-ink)]"
+                                        : isSelected
+                                          ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
+                                          : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)]"
                                     }`}
                                   >
                                     {step.index + 1}
@@ -1250,13 +1969,26 @@ export function CombatHorizontalTrack({
                                     </span>
                                   )}
 
-                                  <span className="pointer-events-none absolute -right-1.5 -bottom-1 inline-flex h-5 w-5 items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] ring-2 ring-[var(--surface)] shadow-xs">
-                                    <OperatorAvatar
-                                      name={step.operatorName}
-                                      size="sm"
-                                      className="!h-5 !w-5 !rounded-full"
-                                    />
-                                  </span>
+                                  {/* Bottom-Right Corner Badge: Dark Official Combo Skill Icon on `combo_skill`, Operator Portrait on all other orbs */}
+                                  {step.kind === "combo_skill" ? (
+                                    <span className="pointer-events-none absolute -right-1.5 -bottom-1 inline-flex h-5.5 w-5.5 items-center justify-center rounded-full border border-white/80 bg-[#171b22] shadow-sm">
+                                      <img
+                                        src={iconSrc}
+                                        alt=""
+                                        loading="lazy"
+                                        draggable={false}
+                                        className="h-3.5 w-3.5 select-none object-contain"
+                                      />
+                                    </span>
+                                  ) : (
+                                    <span className="pointer-events-none absolute -right-1.5 -bottom-1 inline-flex h-5 w-5 items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] ring-1.5 ring-white/85 shadow-xs">
+                                      <OperatorAvatar
+                                        name={step.operatorName}
+                                        size="sm"
+                                        className="!h-5 !w-5 !rounded-full"
+                                      />
+                                    </span>
+                                  )}
                                 </span>
 
                                 <span
@@ -1265,31 +1997,118 @@ export function CombatHorizontalTrack({
                                       ? "text-[var(--danger)]"
                                       : sev === "warn"
                                         ? "text-[var(--warn)]"
-                                        : isSelected
+                                        : isPlayActive || isSelected
                                           ? "text-[var(--ink)]"
                                           : meta.kindTextCls
                                   }`}
                                 >
-                                  {step.kind === "stance_cancel" &&
-                                  step.operatorName === "祀"
-                                    ? "收笔"
-                                    : meta.shortKind}
+                                  {isPlayActive &&
+                                  step.kind === "attack_chain" &&
+                                  playbackFrame.activeBeat
+                                    ? playbackFrame.activeBeat.isHeavyFinal
+                                      ? "重击!"
+                                      : playbackFrame.activeBeat.motion ===
+                                          "heavy_windup"
+                                        ? "蓄势"
+                                        : playbackFrame.activeBeat.label
+                                    : isPlayActive &&
+                                        step.kind === "plunging_attack" &&
+                                        playbackFrame.activeBeat
+                                      ? playbackFrame.activeBeat.motion ===
+                                        "jump_rise"
+                                        ? "起跳"
+                                        : "下落!"
+                                      : isPlayActive &&
+                                          step.kind === "combo_skill"
+                                        ? "[E]连携"
+                                        : isPlayActive &&
+                                            step.kind === "battle_skill" &&
+                                            playbackFrame.operation
+                                          ? `[${playbackFrame.operation.slotNumber}]战技`
+                                          : step.kind === "stance_cancel" &&
+                                              step.operatorName === "祀"
+                                            ? "收笔"
+                                            : meta.shortKind}
                                 </span>
-                                <span
-                                  className={`mt-0.5 h-3.5 w-full select-none truncate text-[10px] leading-tight tabular-nums ${
-                                    sev === "error"
-                                      ? "font-semibold text-[var(--danger)]"
-                                      : sev === "warn"
-                                        ? "font-semibold text-[var(--warn)]"
-                                        : "text-[var(--ink-muted)]"
-                                  }`}
-                                >
-                                  {sev === "error"
-                                    ? "无法触发"
-                                    : sev === "warn"
-                                      ? "有亏损"
-                                      : subNote}
-                                </span>
+
+                                {/* Sub-note with Official Endfield Status / Infliction Mini-Icon when applicable */}
+                                {(() => {
+                                  const statusMiniIcon =
+                                    sev === "error" || sev === "warn"
+                                      ? null
+                                      : resolveOfficialSubNoteIcon(subNote);
+                                  return (
+                                    <span
+                                      className={`mt-0.5 -mx-0.5 inline-flex h-3.5 w-[calc(100%+4px)] select-none items-center justify-center gap-0.5 overflow-hidden text-[10px] leading-tight tabular-nums ${
+                                        sev === "error"
+                                          ? "font-semibold text-[var(--danger)]"
+                                          : sev === "warn"
+                                            ? "font-semibold text-[var(--warn)]"
+                                            : "text-[var(--ink-muted)]"
+                                      }`}
+                                    >
+                                      {statusMiniIcon && (
+                                        <img
+                                          src={statusMiniIcon}
+                                          alt=""
+                                          loading="lazy"
+                                          draggable={false}
+                                          className="h-3 w-3 shrink-0 object-contain"
+                                        />
+                                      )}
+                                      <span className="truncate">
+                                        {sev === "error"
+                                          ? "无法触发"
+                                          : sev === "warn"
+                                            ? "有亏损"
+                                            : subNote}
+                                      </span>
+                                    </span>
+                                  );
+                                })()}
+                                {isPlayActive &&
+                                step.kind === "attack_chain" &&
+                                playbackFrame.operation &&
+                                playbackFrame.operation.beats.length > 1 ? (
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-x-1 bottom-0.5 flex h-1 gap-0.5"
+                                  >
+                                    {playbackFrame.operation.beats
+                                      .filter((b) => b.motion !== "heavy_windup")
+                                      .map((b) => {
+                                        const hit =
+                                          playbackFrame.stepProgress >=
+                                          b.startFrac;
+                                        return (
+                                          <span
+                                            key={`orb-beat-${b.index}`}
+                                            className={`h-full flex-1 rounded-full ${
+                                              b.isHeavyFinal
+                                                ? hit
+                                                  ? "bg-[var(--accent-bright)]"
+                                                  : "bg-[var(--border)]"
+                                                : hit
+                                                  ? "bg-[var(--ink)]"
+                                                  : "bg-[var(--border)]"
+                                            }`}
+                                          />
+                                        );
+                                      })}
+                                  </span>
+                                ) : isPlayActive ? (
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-x-1 bottom-0.5 h-1 overflow-hidden rounded-full bg-[var(--border)]"
+                                  >
+                                    <span
+                                      style={{
+                                        width: `${playbackFrame.stepProgress * 100}%`,
+                                      }}
+                                      className="block h-full bg-[var(--accent-bright)]"
+                                    />
+                                  </span>
+                                ) : null}
                               </button>
 
                               <button
@@ -1320,7 +2139,7 @@ export function CombatHorizontalTrack({
                                 afterIndex: step.index,
                               });
                             }}
-                            className="group/gap flex w-4 shrink-0 cursor-pointer items-center justify-center focus:outline-none"
+                            className="group/gap relative z-10 -mx-0.5 flex w-2.5 shrink-0 cursor-pointer items-center justify-center focus:outline-none"
                           >
                             {showDropAfter ? (
                               <span className="h-14 w-1.5 rounded-full bg-[var(--accent-bright)] shadow-xs" />
@@ -1339,6 +2158,7 @@ export function CombatHorizontalTrack({
                     {/* End-of-Round `+` Button -> Opens In-Place Insert Tray Immediately */}
                     <div
                       onDragOver={(e) => {
+                        if (!isStepDrag(e)) return;
                         e.preventDefault();
                         e.stopPropagation();
                         setDropTarget({
@@ -1428,343 +2248,73 @@ export function CombatHorizontalTrack({
                 </div>
               )}
 
-              {/* In-Place Single-Step Editor Directly Below This Round */}
-              {showSelectedEditorHere &&
-                selectedSimStep &&
-                selectedSpec &&
-                selectedStepIndex != null && (
-                  <div className="border-t border-[var(--ink)]/25 bg-[var(--surface)] p-2.5 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded bg-[var(--ink)] px-1.5 py-0.5 font-display-num text-[11px] font-bold text-[var(--surface)]">
-                          #{selectedSimStep.index + 1}
-                        </span>
-                        <span className="font-display-num font-semibold tabular-nums text-[var(--ink-secondary)]">
-                          {selectedSimStep.timeStart.toFixed(1)}s–
-                          {selectedSimStep.timeEnd.toFixed(1)}s
-                        </span>
-                        <span className="font-bold text-[var(--ink)]">
-                          {selectedSimStep.operatorName}{" "}
-                          {selectedSimStep.actionLabel}
-                        </span>
-                        {selectedSimStep.totalDamage > 0 && (
-                          <span className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-display-num font-bold tabular-nums text-[var(--ink)]">
-                            {formatWan(selectedSimStep.totalDamage)}
-                          </span>
-                        )}
-                        <span className="text-[11px] tabular-nums text-[var(--ink-muted)]">
-                          技力 {selectedSimStep.spBefore} →{" "}
-                          {selectedSimStep.spAfter}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openInlineInserter({
-                              roundKey: group.roundKey,
-                              roundLabel: group.roundLabel,
-                              axis: group.axis,
-                              afterIndex: -1,
-                              beforeIndex: selectedStepIndex,
-                            })
-                          }
-                          className="inline-flex h-6 items-center gap-0.5 rounded border border-[var(--accent)]/65 bg-[var(--accent-bg)] px-2 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
-                        >
-                          <Plus className="h-3 w-3" />
-                          <span>前插</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openInlineInserter({
-                              roundKey: group.roundKey,
-                              roundLabel: group.roundLabel,
-                              axis: group.axis,
-                              afterIndex: selectedStepIndex,
-                            })
-                          }
-                          className="inline-flex h-6 items-center gap-0.5 rounded border border-[var(--accent)]/65 bg-[var(--accent-bg)] px-2 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
-                        >
-                          <Plus className="h-3 w-3" />
-                          <span>后插</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={selectedStepIndex === 0}
-                          onClick={() => onMoveStep(selectedStepIndex, -1)}
-                          className="inline-flex h-6 items-center gap-0.5 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35"
-                        >
-                          <ArrowLeft className="h-3 w-3" />
-                          <span>左移</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={
-                            selectedStepIndex >= simResult.steps.length - 1
-                          }
-                          onClick={() => onMoveStep(selectedStepIndex, 1)}
-                          className="inline-flex h-6 items-center gap-0.5 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35"
-                        >
-                          <span>右移</span>
-                          <ArrowRight className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDuplicateStep(selectedStepIndex)}
-                          className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-                        >
-                          <CopyPlus className="h-3 w-3" />
-                          <span>复制</span>
-                        </button>
-                        {selectedSimStep.axis === "charge" && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onSplitNewRoundFromStep(
-                                  selectedStepIndex,
-                                  false
-                                )
-                              }
-                              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-                            >
-                              <Scissors className="h-3 w-3" />
-                              <span>拆新轮</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onSplitNewRoundFromStep(selectedStepIndex, true)
-                              }
-                              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-                            >
-                              <Flame className="h-3 w-3 text-[var(--accent)]" />
-                              <span>划入爆发</span>
-                            </button>
-                          </>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onDeleteStep(selectedStepIndex)}
-                          className="inline-flex h-6 items-center gap-1 rounded border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-2 text-[11px] font-semibold text-[var(--danger)] hover:brightness-95"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          <span>删除</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSelectStep(null)}
-                          aria-label="关闭单步修改"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {selectedIssues.length > 0 && (
-                      <div className="mt-2 space-y-1">
-                        {selectedIssues.map((iss) => (
-                          <div
-                            key={iss.id}
-                            className={`flex items-start gap-1.5 rounded border px-2 py-1 text-[11px] ${
-                              iss.severity === "error"
-                                ? "border-[var(--danger)]/45 bg-[var(--danger-bg)] text-[var(--danger)]"
-                                : "border-[var(--warn)]/45 bg-[var(--warn-bg)] text-[var(--warn)]"
-                            }`}
-                          >
-                            {iss.severity === "error" ? (
-                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                            ) : (
-                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                            )}
-                            <span>
-                              <strong>{iss.title}：</strong>
-                              {iss.detail}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                      {selectedSpec.kind !== "wait_sp" && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
-                            换干员
-                          </span>
-                          {squadNames.map((nm) => {
-                            const active = selectedSpec.operatorName === nm;
-                            return (
-                              <button
-                                key={nm}
-                                type="button"
-                                onClick={() => {
-                                  const nextKind = normalizeKindForOperator(
-                                    selectedSpec.kind,
-                                    nm,
-                                    mainControlOp,
-                                    hasTangInSquad
-                                  );
-                                  onMutateStep(selectedStepIndex, {
-                                    operatorName: nm,
-                                    kind: nextKind,
-                                  });
-                                }}
-                                className={`inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[11px] transition-colors ${
-                                  active
-                                    ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
-                                    : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-                                }`}
-                              >
-                                <OperatorAvatar name={nm} size="xs" />
-                                <span>{nm}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
-                          改动作
-                        </span>
-                        {validKindsForSelectedOp.map((item) => {
-                          const active = selectedSpec.kind === item.kind;
-                          return (
-                            <button
-                              key={item.kind}
-                              type="button"
-                              onClick={() =>
-                                onMutateStep(selectedStepIndex, {
-                                  kind: item.kind,
-                                  ...(item.kind === "wait_sp"
-                                    ? {
-                                        waitSeconds:
-                                          selectedSpec.waitSeconds ?? 1.5,
-                                      }
-                                    : {}),
-                                })
-                              }
-                              className={`inline-flex h-6 items-center rounded border px-2 text-[11px] transition-colors ${
-                                active
-                                  ? "border-[var(--ink)] bg-[var(--ink)] font-bold text-[var(--surface)]"
-                                  : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-                              }`}
-                            >
-                              {item.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {selectedSpec.kind === "wait_sp" && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
-                            时长
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onMutateStep(selectedStepIndex, {
-                                waitSeconds: Math.max(
-                                  0.5,
-                                  Math.round(
-                                    ((selectedSpec.waitSeconds ?? 1.5) - 0.5) *
-                                      10
-                                  ) / 10
-                                ),
-                              })
-                            }
-                            className="inline-flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)]"
-                          >
-                            <Minus className="h-3 w-3" />
-                          </button>
-                          <span className="w-10 text-center font-display-num font-bold tabular-nums">
-                            {(selectedSpec.waitSeconds ?? 1.5).toFixed(1)}s
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onMutateStep(selectedStepIndex, {
-                                waitSeconds: Math.min(
-                                  12,
-                                  Math.round(
-                                    ((selectedSpec.waitSeconds ?? 1.5) + 0.5) *
-                                      10
-                                  ) / 10
-                                ),
-                              })
-                            }
-                            className="inline-flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)]"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
-                          {selectedStepIndex > 0 &&
-                            simResult.steps[selectedStepIndex - 1]
-                              ?.inkRemainingSec != null && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onMutateStep(selectedStepIndex, {
-                                    waitSeconds:
-                                      simResult.steps[selectedStepIndex - 1]
-                                        .inkRemainingSec,
-                                  })
-                                }
-                                className="inline-flex h-6 items-center rounded border border-[var(--accent)]/60 bg-[var(--accent-bg)] px-2 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
-                              >
-                                对齐笔意到期 (
-                                {simResult.steps[
-                                  selectedStepIndex - 1
-                                ].inkRemainingSec!.toFixed(1)}
-                                s)
-                              </button>
-                            )}
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
-                          归属轮次
-                        </span>
-                        {availableRoundButtons.map((rb) => {
-                          const active =
-                            selectedSimStep.roundKey === rb.roundKey;
-                          return (
-                            <button
-                              key={rb.roundKey}
-                              type="button"
-                              onClick={() =>
-                                onMutateStep(selectedStepIndex, {
-                                  roundKey: rb.roundKey,
-                                  roundLabel:
-                                    rb.roundKey === "burst"
-                                      ? "爆发轴"
-                                      : `充能第 ${rb.roundKey.replace("charge-", "")} 轮`,
-                                  phase: rb.phase,
-                                })
-                              }
-                              className={`inline-flex h-6 items-center rounded border px-2 text-[11px] transition-colors ${
-                                active
-                                  ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
-                                  : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-                              }`}
-                            >
-                              {rb.roundLabel}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                )}
             </div>
           );
         })}
       </div>
+
+      {/* Docked Post-Operation State Inspector & Step Editor (Zero Vertical Jump Across Rounds!) */}
+      {selectedSimStep && selectedSpec && selectedStepIndex != null && (
+        <CombatStepInspector
+          squad={squad}
+          mainControlOp={mainControlOp}
+          startMode={startMode}
+          enemyId={enemyId}
+          enemyName={enemyName}
+          enemyLevel={enemyLevel}
+          simResult={simResult}
+          step={selectedSimStep}
+          spec={selectedSpec}
+          issues={selectedIssues}
+          validKindsForSelectedOp={validKindsForSelectedOp}
+          availableRoundButtons={availableRoundButtons}
+          isPlayerOpen={isPlayerOpen}
+          isPlayerSyncedPostStep={
+            isPlayerOpen &&
+            !isPlaying &&
+            playbackFrame.activeStep?.index === selectedStepIndex
+          }
+          onSelectStep={handleSelectAndSyncStep}
+          onSyncStagePostStep={handleSyncStagePostStep}
+          onPlayFromStep={handlePlayFromStep}
+          onInsertBefore={() =>
+            openInlineInserter({
+              roundKey: selectedSimStep.roundKey,
+              roundLabel: selectedSimStep.roundLabel,
+              axis: selectedSimStep.axis,
+              afterIndex: -1,
+              beforeIndex: selectedStepIndex,
+            })
+          }
+          onInsertAfter={() =>
+            openInlineInserter({
+              roundKey: selectedSimStep.roundKey,
+              roundLabel: selectedSimStep.roundLabel,
+              axis: selectedSimStep.axis,
+              afterIndex: selectedStepIndex,
+            })
+          }
+          onMoveStep={(delta) => onMoveStep(selectedStepIndex, delta)}
+          onDuplicateStep={() => onDuplicateStep(selectedStepIndex)}
+          onDeleteStep={() => onDeleteStep(selectedStepIndex)}
+          onSplitNewRoundFromStep={(toBurst) =>
+            onSplitNewRoundFromStep(selectedStepIndex, toBurst)
+          }
+          onMutateStep={(patch) => onMutateStep(selectedStepIndex, patch)}
+          onChangeOperator={(nm) => {
+            const nextKind = normalizeKindForOperator(
+              selectedSpec.kind,
+              nm,
+              mainControlOp,
+              hasTangInSquad
+            );
+            onMutateStep(selectedStepIndex, {
+              operatorName: nm,
+              kind: nextKind,
+            });
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -2,6 +2,7 @@ import init, { solve_combat_json } from "../wasm/endfield_solver.js";
 import {
   applyRustCombatResponseToSquad,
   buildCombatSolveRequest,
+  optimizeSquadLoadoutsDirect,
   type CombatPlannerState,
   type CombatWasmMode,
   type RotationStepSpec,
@@ -67,10 +68,22 @@ self.onmessage = async (event: MessageEvent<CombatWorkerRequest>) => {
     if (!parsed.ok) {
       throw new Error(parsed.error ?? "Rust WASM 战斗求解返回异常");
     }
-    const { squad, timeline } = applyRustCombatResponseToSquad(
+    const { squad: wasmSquad, timeline } = applyRustCombatResponseToSquad(
       workingSquad,
       parsed
     );
+    const squad =
+      mode === "optimize_gear" &&
+      state.startMode === "cold" &&
+      (state.tolerancePct ?? 0) > 0
+        ? optimizeSquadLoadoutsDirect(
+            { ...state, squad: wasmSquad },
+            {
+              presetTier,
+              ceilingSeedSquad: wasmSquad,
+            }
+          )
+        : wasmSquad;
     const totalElapsedMs = Math.round((performance.now() - tStart) * 10) / 10;
     const msg: CombatWorkerSuccess = {
       id,

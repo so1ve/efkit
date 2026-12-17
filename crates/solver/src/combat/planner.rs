@@ -9,10 +9,11 @@ use super::{
     ELEM_NONE, ELEM_PHYSICAL, ELEM_PULSE, OP_ANTAL, OP_ARCLIGHT, OP_ARDELIA, OP_AVYWENNA,
     OP_BOUNDA, OP_CAMILLE, OP_CHEN, OP_DAPAN, OP_ENDMIN, OP_GILBERTA, OP_JSSPSI, OP_JUE,
     OP_LAEVAT, OP_LASTRITE, OP_LIFENG, OP_LIINO, OP_MIFU, OP_MIMINO, OP_MINGHE, OP_PERLICA,
-    OP_POGRANI, OP_ROSSI, OP_SWEETPIE, OP_TANGTANG, OP_TYPHOEA, OP_WULFGARD, OP_XAIHI, OP_YVONNE,
-    OP_ZHUANG, PH_BURST, PH_CHARGE, PH_READY, PH_SETUP, PanelSpec, ROLE_BATTERY, ROLE_MAIN_DPS,
-    ROLE_SUB_DPS, ROLE_SUPPORT, SP_NATURAL_REGEN_PER_SEC, TAG_CRUSH, TAG_FIRE_INFLICT,
-    TAG_FRACTURE, TAG_NATURAL_INFLICT, TAG_NOGUARD, TAG_PULSE_INFLICT, ULT_ALIGN_BURST, ULT_ASAP,
+    OP_POGRANI, OP_PURRCHE, OP_ROSSI, OP_SWEETPIE, OP_TANGTANG, OP_TYPHOEA, OP_WULFGARD,
+    OP_XAIHI, OP_YVONNE, OP_ZHUANG, PH_BURST, PH_CHARGE, PH_READY, PH_SETUP, PanelSpec,
+    ROLE_BATTERY, ROLE_MAIN_DPS, ROLE_SUB_DPS, ROLE_SUPPORT, SP_NATURAL_REGEN_PER_SEC, TAG_CRUSH,
+    TAG_FIRE_INFLICT, TAG_FRACTURE, TAG_NATURAL_INFLICT, TAG_NOGUARD, TAG_PULSE_INFLICT,
+    ULT_ALIGN_BURST, ULT_ASAP,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -111,6 +112,9 @@ struct StandardPlanner<'a> {
     ardelia_slot: Option<usize>,
     lifeng_slot: Option<usize>,
     mifu_slot: Option<usize>,
+    minghe_slot: Option<usize>,
+    rossi_slot: Option<usize>,
+    purrche_slot: Option<usize>,
 
     is_jue_will: bool,
     jsspsi_battle_elem: u8,
@@ -172,6 +176,9 @@ impl<'a> StandardPlanner<'a> {
             ardelia_slot: find_slot(OP_ARDELIA),
             lifeng_slot: find_slot(OP_LIFENG),
             mifu_slot: find_slot(OP_MIFU),
+            minghe_slot: find_slot(OP_MINGHE),
+            rossi_slot: find_slot(OP_ROSSI),
+            purrche_slot: find_slot(OP_PURRCHE),
             is_jue_will: jue_slot.map(|j| panels[j].stance_is_will).unwrap_or(false),
             jsspsi_battle_elem: if req.slots[0].element == ELEM_FIRE {
                 ELEM_FIRE
@@ -223,7 +230,10 @@ impl<'a> StandardPlanner<'a> {
             ls
         } else if let Some(zs) = self.zhuang_slot.filter(|_| self.rt.zhuang_ult_until > self.rt.t) {
             zs
-        } else if let Some(ys) = self.yvonne_slot.filter(|_| self.rt.yvonne_instant_heavy) {
+        } else if let Some(ys) = self
+            .yvonne_slot
+            .filter(|_| self.rt.yvonne_ult_until > self.rt.t || self.rt.yvonne_instant_heavy)
+        {
             ys
         } else {
             self.req.main_control_slot.min(self.n - 1)
@@ -386,6 +396,51 @@ impl<'a> StandardPlanner<'a> {
             }
         }
 
+        if let Some(ms) = self.mifu_slot {
+            if self.rt.mifu_stage == 3
+                && self.rt.mifu_stage_until > self.rt.t
+                && self.rt.sp >= 50.0
+            {
+                let ph = if self.burst_cycle_armed {
+                    PH_BURST
+                } else {
+                    PH_CHARGE
+                };
+                self.push_exec(ms, ACT_BATTLE_SKILL, ph, None);
+                return true;
+            }
+        }
+
+        if let Some(rs) = self.rossi_slot {
+            if self.rt.rossi_combo2_until > self.rt.t
+                && self.rt.rossi_combo2_until - self.rt.t <= 1.6
+            {
+                let ph = if self.burst_cycle_armed {
+                    PH_BURST
+                } else {
+                    PH_CHARGE
+                };
+                self.push_exec(rs, ACT_COMBO_SKILL, ph, None);
+                return true;
+            }
+        }
+
+        if let Some(ps) = self.purrche_slot {
+            if self.rt.purrche_counter_until > self.rt.t
+                && (self.rt.inflict_elem == ELEM_NONE
+                    || self.rt.inflict_elem == ELEM_NATURAL
+                    || self.rt.inflict_stacks < 2)
+            {
+                let ph = if self.burst_cycle_armed {
+                    PH_SETUP
+                } else {
+                    PH_CHARGE
+                };
+                self.push_exec(ps, ACT_BATTLE_SKILL, ph, None);
+                return true;
+            }
+        }
+
         false
     }
 
@@ -394,6 +449,26 @@ impl<'a> StandardPlanner<'a> {
         for i in 0..self.n {
             if !self.rt.check_combo_ready(i, self.req, self.panels) {
                 continue;
+            }
+            if self.req.slots[i].op_code == OP_ROSSI
+                && self.rt.rossi_combo2_until > self.rt.t + 1.8
+                && self.rt.inflict_stacks > 0
+                && self.rt.inflict_stacks < 4
+            {
+                let ally_can_pad = (0..self.n).any(|a| {
+                    if a == i || !self.rt.check_combo_ready(a, self.req, self.panels) {
+                        return false;
+                    }
+                    let ac = self.req.slots[a].op_code;
+                    ac == OP_WULFGARD
+                        || (ac == OP_JUE && self.is_jue_will)
+                        || ac == OP_BOUNDA
+                        || ac == OP_ANTAL
+                        || ac == OP_XAIHI
+                });
+                if ally_can_pad {
+                    continue;
+                }
             }
             if self.req.slots[i].op_code == OP_LASTRITE
                 && !self.burst_cycle_armed
@@ -567,6 +642,23 @@ impl<'a> StandardPlanner<'a> {
             }
         }
 
+        if let Some(ys) = self.yvonne_slot {
+            if self.rt.yvonne_ult_until > self.rt.t {
+                let is_final = self.rt.yvonne_ult_stage >= 3
+                    || self.rt.yvonne_ult_until - self.rt.t <= 2.3;
+                if is_final
+                    && self.rt.frozen_until <= self.rt.t
+                    && (self.rt.inflict_elem == ELEM_CRYST || self.rt.inflict_elem == ELEM_NATURAL)
+                    && self.rt.inflict_stacks >= 1
+                    && self.rt.sp >= 100.0
+                {
+                    self.push_exec(ys, ACT_BATTLE_SKILL, PH_BURST, None);
+                    return true;
+                }
+                self.push_exec(ys, ACT_ATTACK_CHAIN, PH_BURST, None);
+                return true;
+            }
+        }
         if self.rt.lastrite_infusion_until > self.rt.t {
             self.push_exec(driver, ACT_ATTACK_CHAIN, ph, None);
             return true;
@@ -754,18 +846,19 @@ impl<'a> StandardPlanner<'a> {
 
         if self.req.slots[self.req.primary_carry_slot].op_code == OP_YVONNE
             && self.is_ult_ready(self.req.primary_carry_slot)
+            && self.rt.inflict_elem == ELEM_NONE
             && self.rt.frozen_until <= self.rt.t
-            && (self.rt.inflict_elem == ELEM_CRYST || self.rt.inflict_elem == ELEM_NATURAL)
-            && self.rt.inflict_stacks >= 1
-            && self.rt.sp >= 100.0
+            && self.rt.sp >= 180.0
         {
-            self.push_exec(
-                self.req.primary_carry_slot,
-                ACT_BATTLE_SKILL,
-                PH_SETUP,
-                None,
-            );
+            let starter = self.tang_slot.unwrap_or(self.req.primary_carry_slot);
+            self.push_exec(starter, ACT_BATTLE_SKILL, PH_SETUP, None);
             return AxisStepResult::Stepped;
+        }
+        if let Some(mhs) = self.minghe_slot {
+            if self.rt.minghe_enhanced_until > self.rt.t && self.rt.sp >= 100.0 {
+                self.push_exec(mhs, ACT_BATTLE_SKILL, PH_SETUP, None);
+                return AxisStepResult::Stepped;
+            }
         }
         if let (Some(lrs), Some(ts)) = (self.lastrite_slot, self.tang_slot) {
             if self.req.primary_carry_slot == lrs
@@ -843,17 +936,36 @@ impl<'a> StandardPlanner<'a> {
                 }
             }
         }
+        if let Some(ys) = self.yvonne_slot {
+            if self.rt.yvonne_ult_until > self.rt.t {
+                let is_final = self.rt.yvonne_ult_stage >= 3
+                    || self.rt.yvonne_ult_until - self.rt.t <= 2.3;
+                if is_final
+                    && self.rt.frozen_until <= self.rt.t
+                    && (self.rt.inflict_elem == ELEM_CRYST || self.rt.inflict_elem == ELEM_NATURAL)
+                    && self.rt.inflict_stacks >= 1
+                    && self.rt.sp >= 100.0
+                {
+                    self.push_exec(ys, ACT_BATTLE_SKILL, PH_BURST, None);
+                    return AxisStepResult::Stepped;
+                }
+                self.push_exec(ys, ACT_ATTACK_CHAIN, PH_BURST, None);
+                return AxisStepResult::Stepped;
+            }
+        }
         if let Some(ls) = self.laevat_slot {
-            if self.rt.laevat_ult_until > self.rt.t {
+            if self.rt.laevat_ult_until > self.rt.t + 0.25 {
                 let l_steps = (0..self.step_len.min(64))
                     .filter(|&k| {
                         let st = self.recent_steps[k];
                         st.phase == PH_BURST && st.slot == ls as u8
                     })
                     .count();
-                if l_steps < 5 {
+                if l_steps < 12 {
+                    let rem_ult = self.rt.laevat_ult_until - self.rt.t;
                     let kind = if self.rt.sp >= 100.0
-                        && (self.rt.laevat_molten >= 4 || l_steps >= 4)
+                        && (self.rt.laevat_molten >= 4
+                            || (rem_ult <= 2.5 && self.rt.laevat_molten >= 2))
                     {
                         ACT_BATTLE_SKILL
                     } else {
@@ -862,6 +974,23 @@ impl<'a> StandardPlanner<'a> {
                     self.push_exec(ls, kind, PH_BURST, None);
                     return AxisStepResult::Stepped;
                 }
+            }
+        }
+        if let Some(mhs) = self.minghe_slot {
+            if self.rt.minghe_enhanced_until > self.rt.t && self.rt.sp >= 100.0 {
+                self.push_exec(mhs, ACT_BATTLE_SKILL, PH_BURST, None);
+                return AxisStepResult::Stepped;
+            }
+        }
+        if let Some(mfs) = self.mifu_slot {
+            if self.rt.mifu_stage == 2
+                && self.rt.mifu_stage_until > self.rt.t
+                && self.rt.sp >= 50.0
+                && (self.rt.armor_break_stacks >= 3
+                    || self.rt.mifu_stage_until - self.rt.t <= 3.0)
+            {
+                self.push_exec(mfs, ACT_BATTLE_SKILL, PH_BURST, None);
+                return AxisStepResult::Stepped;
             }
         }
         if self.req.slots[self.req.primary_carry_slot].op_code == OP_TYPHOEA
@@ -933,12 +1062,23 @@ impl<'a> StandardPlanner<'a> {
         if opc == OP_LIINO {
             return None;
         }
-        let needed = if opc == OP_MIFU && self.rt.mifu_stage > 1 {
+        let mifu_active = if opc == OP_MIFU
+            && self.rt.mifu_stage > 1
+            && self.rt.mifu_stage_until > self.rt.t
+        {
+            self.rt.mifu_stage
+        } else {
+            1
+        };
+        let needed = if opc == OP_MIFU && mifu_active > 1 {
             50.0
         } else {
             100.0
         };
         if self.rt.sp < needed {
+            return None;
+        }
+        if opc == OP_MIMINO && self.rt.mimino_unit_until > self.rt.t {
             return None;
         }
 
@@ -1190,8 +1330,12 @@ impl<'a> StandardPlanner<'a> {
                     && self.rt.conduct_until <= self.rt.t
                 {
                     return None;
-                } else if opc == OP_MINGHE && self.rt.minghe_enhanced {
-                    sc = 91;
+                } else if opc == OP_MINGHE && self.rt.minghe_enhanced_until > self.rt.t {
+                    sc = if self.rt.inflict_elem == ELEM_PULSE {
+                        95
+                    } else {
+                        91
+                    };
                 } else if opc == OP_AVYWENNA && self.rt.avywen_lances >= 3 {
                     sc = 89;
                 } else if (opc == OP_PERLICA || (op.battle_tags_mask & TAG_PULSE_INFLICT) != 0)
@@ -1213,8 +1357,24 @@ impl<'a> StandardPlanner<'a> {
                 }
             }
             TeamContract::PhysicalBreak => {
-                if opc == OP_MIFU && self.rt.mifu_stage > 1 {
-                    sc = 94;
+                if opc == OP_MINGHE && self.rt.minghe_enhanced_until > self.rt.t {
+                    sc = if self.rt.inflict_elem == ELEM_PULSE {
+                        96
+                    } else {
+                        93
+                    };
+                } else if opc == OP_MIFU && mifu_active == 3 {
+                    sc = 99;
+                } else if opc == OP_MIFU && mifu_active == 2 {
+                    if self.rt.armor_break_stacks >= 3 {
+                        sc = 97;
+                    } else if self.rt.mifu_stage_until - self.rt.t <= 2.8
+                        && self.rt.armor_break_stacks >= 1
+                    {
+                        sc = 85;
+                    } else {
+                        return None;
+                    }
                 } else if opc == OP_MIMINO && self.rt.mimino_unit_until <= self.rt.t {
                     sc = 91;
                 } else if opc == OP_LIFENG
@@ -1227,15 +1387,26 @@ impl<'a> StandardPlanner<'a> {
                     && self.rt.fracture_until <= self.rt.t + 2.0
                 {
                     sc = 93;
+                } else if opc == OP_ROSSI
+                    && self.rt.armor_break_stacks >= 1
+                    && self.rt.rossi_claw_until <= self.rt.t + 3.0
+                {
+                    sc = 93;
                 } else if opc == OP_CHEN && self.rt.armor_break_stacks < 3 {
+                    sc = 86;
+                } else if opc == OP_MINGHE && self.rt.armor_break_stacks < 3 {
                     sc = 86;
                 } else if opc == OP_LIFENG && self.rt.armor_break_stacks < 3 {
                     sc = 84;
                 } else if opc == OP_ENDMIN
-                    && self.rt.armor_break_stacks >= 3
+                    && (self.rt.armor_break_stacks >= 3 || self.rt.minghe_yinlei_stacks >= 2)
                     && (!self.is_ult_ready(slot_idx) || !self.rt.endmin_crystal)
                 {
-                    sc = 88;
+                    sc = if self.rt.minghe_yinlei_stacks >= 2 {
+                        95
+                    } else {
+                        88
+                    };
                 } else if opc == OP_POGRANI && self.rt.armor_break_stacks >= 2 {
                     sc = 82;
                 } else if opc == OP_ROSSI {
@@ -1246,7 +1417,30 @@ impl<'a> StandardPlanner<'a> {
         }
 
         if sc < 0 {
-            if opc == OP_SWEETPIE
+            if opc == OP_MINGHE && self.rt.minghe_enhanced_until > self.rt.t {
+                sc = if self.rt.inflict_elem == ELEM_PULSE {
+                    95
+                } else {
+                    91
+                };
+            } else if opc == OP_MIFU && mifu_active == 3 {
+                sc = 99;
+            } else if opc == OP_MIFU && mifu_active == 2 {
+                if self.rt.armor_break_stacks >= 3 {
+                    sc = 97;
+                } else if self.rt.mifu_stage_until - self.rt.t <= 2.8
+                    && self.rt.armor_break_stacks >= 1
+                {
+                    sc = 85;
+                } else {
+                    return None;
+                }
+            } else if opc == OP_ROSSI
+                && self.rt.armor_break_stacks >= 1
+                && self.rt.rossi_claw_until <= self.rt.t + 3.0
+            {
+                sc = 92;
+            } else if opc == OP_SWEETPIE
                 && self.rt.sweetpie_hot_nature + self.rt.sweetpie_weapons_field >= 3
             {
                 sc = 95;
@@ -1296,8 +1490,10 @@ impl<'a> StandardPlanner<'a> {
     }
 
     fn pick_charge_battle_skill(&self) -> Option<usize> {
-        let mifu_50 =
-            self.mifu_slot.is_some() && self.rt.mifu_stage > 1 && self.rt.sp >= 50.0;
+        let mifu_50 = self.mifu_slot.is_some()
+            && self.rt.mifu_stage > 1
+            && self.rt.mifu_stage_until > self.rt.t
+            && self.rt.sp >= 50.0;
         if self.rt.sp < 100.0 && !mifu_50 {
             return None;
         }

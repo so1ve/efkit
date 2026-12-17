@@ -101,6 +101,8 @@ export interface CompiledSkillCoeffs {
   attack_mult: number;
   attack_poise: number;
   attack_atb: number;
+  attack_segments: number;
+  attack_dur: number;
   plunge_mult: number;
   finisher_mult: number;
 
@@ -130,19 +132,27 @@ export interface CompiledSkillCoeffs {
   laevat_molten_usp: number;
   laevat_ult_base_mult: number;
   laevat_ult_molten_mult: number;
+  laevat_ult_attack_mult: number;
   laevat_burn_dur: number;
+  laevat_burn_extra_scaling: number;
+  laevat_sp_return: number;
+  laevat_ignore_fire_res: number;
 
   typhoea_battle_mult: number;
   typhoea_battle_atb: number;
   typhoea_base_usp: number;
   typhoea_per_stack_usp: number;
   typhoea_burst_rate: number;
+  typhoea_arrow_enhance: number;
+  typhoea_float_atk_up: number;
+  typhoea_ult_rain_mult: number;
 
   jue_wisd_battle_mult: number;
   jue_will_battle_mult: number;
 
   zhuang_per_hit: number;
   zhuang_ult_per_hit: number;
+  zhuang_ult_attack_mult: number;
   zhuang_conduct_bonus: number;
   zhuang_ult_conduct_bonus: number;
   zhuang_final_rate: number;
@@ -157,6 +167,13 @@ export interface CompiledSkillCoeffs {
   yvonne_per_layer_mult: number;
   yvonne_usp_base: number;
   yvonne_usp_per_layer: number;
+  yvonne_sp_return: number;
+  yvonne_ult_dur: number;
+  yvonne_ult_shot_mult: number;
+  yvonne_ult_finisher_mult: number;
+  yvonne_cryst_crit_dmg: number;
+  yvonne_ult_p5_atk_up: number;
+  yvonne_ult_p5_crit_dmg: number;
 
   tang_water_mult: number;
   tang_tornado_mult: number;
@@ -182,11 +199,36 @@ export interface CompiledSkillCoeffs {
   wulfgard_consume_mult: number;
   pograni_sp_return: number;
   lifeng_vuln: number;
+  lifeng_vuln_max_break: number;
+  lifeng_knockdown_proc_mult: number;
   minghe_enhanced_mult: number;
+  minghe_yinlei_mult: number;
+  minghe_crush_amp: number;
+  minghe_team_arts: number;
+  minghe_arts_yinlei_rate: number;
+  minghe_conduct_dur: number;
+  mifu_s1_mult: number;
+  mifu_s2_mult: number;
+  mifu_s3_mult: number;
+  mifu_s3_talent_mult: number;
+  mifu_vuln: number;
+  mifu_vuln_dur: number;
+  mifu_p3_atk_up: number;
   rossi_base_mult: number;
   rossi_break_bonus_mult: number;
   rossi_base_usp: number;
   rossi_break_usp: number;
+  rossi_sp_return: number;
+  rossi_claw_dot_mult: number;
+  rossi_claw_dur: number;
+  rossi_claw_vuln: number;
+  rossi_boil_mult: number;
+  rossi_combo1_mult: number;
+  rossi_combo2_base_mult: number;
+  rossi_combo2_per_layer_mult: number;
+  rossi_combo2_crit_rate: number;
+  rossi_combo2_crit_dmg: number;
+  purrche_counter_mult: number;
   mimino_combo_det_mult: number;
   mimino_combo_amp: number;
   mimino_cancel_mult: number;
@@ -217,7 +259,6 @@ export interface CompiledSkillCoeffs {
   camille_hunt_usp: number;
   camille_hunt_poise: number;
 
-  mifu_vuln: number;
   perlica_conduct_dur: number;
   zhuang_ult_combo_mult: number;
   zhuang_usp_per_pulse: number;
@@ -677,6 +718,17 @@ export function computeOperatorPanelStats(
   const will = Math.floor(rawAttrs.will * (1 + pctAttrs.will));
   const finalAttrs: Record<AttrKey, number> = { str, agi, wisd, will };
 
+  // Operator permanent passive panel talents
+  if (op.name === "黎风" && loadout.elite >= 1) {
+    const rate =
+      (loadout.elite >= 2 ? 0.0015 : 0.001) +
+      ((loadout.potential ?? 0) >= 3 ? 0.0005 : 0);
+    permanentAtkPct += (wisd + will) * rate;
+  }
+  if (op.name === "佩丽卡" && loadout.elite >= 1) {
+    brokenDmgBonus += loadout.elite >= 2 ? 0.3 : 0.2;
+  }
+
   const mainStatVal = finalAttrs[op.mainAttr];
   const subStatVal = finalAttrs[op.subAttr];
   const { atkRateOfMain, atkRateOfSub } = COMBAT_CATALOG.battleConst;
@@ -753,6 +805,7 @@ export function compileOperatorSkillSpec(
   let attackMult = 0;
   let attackPoise = 17;
   let attackAtb = 19;
+  let attackSegments = 0;
   let plungeMult = 1.8;
   let finisherMult = 9.0;
   if (op) {
@@ -766,6 +819,9 @@ export function compileOperatorSkillSpec(
         finisherMult = sbb.atk_scale ?? 9.0;
         continue;
       }
+      if (sub.id.startsWith("attack")) {
+        attackSegments += 1;
+      }
       attackMult += sbb.display_atk_scale ?? sbb.atk_scale ?? 0;
       if (sbb.poise || sbb.attack_poise) {
         attackPoise = sbb.poise ?? sbb.attack_poise;
@@ -773,12 +829,42 @@ export function compileOperatorSkillSpec(
       if (sbb.atb) attackAtb = sbb.atb;
     }
   }
+  if (attackSegments <= 0) attackSegments = 4;
   if (attackMult <= 0) attackMult = 3.2;
+
+  // Per-weapon-class & per-segment-count realistic Endfield normal attack chain + Final Strike duration
+  const wpnType = op?.weaponType ?? 1;
+  let attackDur = 2.85;
+  if (wpnType === 3) {
+    // Greatsword / Heavy Brush: weighty cleaves + heavy final strike
+    attackDur =
+      attackSegments <= 3
+        ? 2.95
+        : attackSegments === 4
+          ? attackPoise >= 22
+            ? 3.45
+            : 3.3
+          : 3.15;
+  } else if (wpnType === 5) {
+    // Polearm
+    attackDur = attackSegments <= 4 ? 2.85 : 3.05;
+  } else if (wpnType === 2) {
+    // Arts Unit
+    attackDur = attackSegments <= 4 ? 2.8 : 3.05;
+  } else if (wpnType === 6) {
+    // Dual Pistols / Rotary Gun
+    attackDur = attackSegments <= 4 ? 2.6 : 2.9;
+  } else {
+    // 1H Sword
+    attackDur =
+      attackSegments <= 3 ? 2.35 : attackSegments === 4 ? 2.55 : 2.8;
+  }
 
   // 2. Battle skill
   const bLv = loadout.skillLevels[1];
   const bbb = getSkillBlackboard(op?.skills.battle, 0, bLv, opName, pot, "battle");
   const bSub1 = getSkillBlackboard(op?.skills.battle, 1, bLv, opName, pot, "battle");
+  const bSub2 = getSkillBlackboard(op?.skills.battle, 2, bLv, opName, pot, "battle");
   let battleMult =
     bbb.atk_scale_display ??
     bbb.display_atk_scale ??
@@ -811,27 +897,35 @@ export function compileOperatorSkillSpec(
     battleMult = bbb.atk_scale ?? 3.5;
   } else if (opName === "明河") {
     battleMult = bbb.display_atk_scale ?? 3.5;
+  } else if (opName === "弭弗") {
+    battleMult = bbb.atk_scale ?? 1.5;
+  } else if (opName === "噗切娜") {
+    battleMult = 0;
   } else if (opName === "米米诺") {
     battleMult = bbb.atk_scale ?? 1.0;
   }
 
   const typhoeaF1 =
-    opName === "提弗洛斯" ? getSkillBlackboard(op?.skills.battle, 3, bLv) : {};
+    opName === "提弗洛斯"
+      ? getSkillBlackboard(op?.skills.battle, 3, bLv, opName, pot, "battle")
+      : {};
   const typhoeaF5 =
-    opName === "提弗洛斯" ? getSkillBlackboard(op?.skills.battle, 7, bLv) : {};
+    opName === "提弗洛斯"
+      ? getSkillBlackboard(op?.skills.battle, 7, bLv, opName, pot, "battle")
+      : {};
 
   // 3. Combo skill
   const cLv = loadout.skillLevels[2];
   const cbb = getSkillBlackboard(op?.skills.combo, 0, cLv, opName, pot, "combo");
   const cbb2 =
-    opName === "卡缪"
+    opName === "卡缪" || opName === "洛茜"
       ? getSkillBlackboard(op?.skills.combo, 1, cLv, opName, pot, "combo")
       : {};
   let comboMult =
     cbb.display_atk_scale ??
     cbb.atk_scale_display ??
     (cbb.atk_scale ?? 0) + (cbb.atk_scale2 ?? 0) + (cbb.atk_scale_boom ?? 0);
-  let comboUsp = cbb.usp ?? 10;
+  let comboUsp = cbb.usp ?? cbb.usp_normal ?? 10;
   let comboAtb = cbb.atb ?? 0;
 
   if (opName === "小刻") {
@@ -846,9 +940,9 @@ export function compileOperatorSkillSpec(
   } else if (opName === "米米诺") {
     comboMult = cbb.display_atk_scale ?? 3.2;
   } else if (opName === "弭弗") {
-    comboMult = cbb.atk_scale ?? 3.2;
+    comboMult = cbb.display_atk_scale ?? 2.5;
   } else if (opName === "卡缪") {
-    comboMult = cbb.display_atk_scale ?? 3.0;
+    comboMult = (cbb.display_atk_scale ?? 3.0) * (pot >= 3 ? 1.3 : 1.0);
     comboAtb = Math.round((cbb.atb ?? 20) * 10) / 10;
   } else if (opName === "莱万汀") {
     comboMult = cbb.atk_scale ?? 5.4;
@@ -868,7 +962,9 @@ export function compileOperatorSkillSpec(
   } else if (opName === "汤汤") {
     comboMult = cbb.atk_scale ?? 2.4;
   } else if (opName === "伊冯") {
-    comboMult = (cbb.atk_scale_tick ?? 1.0) * 4 + (cbb.atk_scale_boom ?? 2.0);
+    comboMult =
+      (cbb.atk_scale_tick ?? 1.0) * (cbb.maxcnt ?? 4) +
+      (cbb.atk_scale_boom ?? 2.0);
     comboUsp = (cbb.usp ?? 10) + (cbb.usp_extra ?? 10);
   } else if (opName === "赛希") {
     comboMult = cbb.atk_scale ?? 2.4;
@@ -888,6 +984,14 @@ export function compileOperatorSkillSpec(
     comboMult = (cbb.atk_scale ?? 1.05) + (cbb.atk_scale2 ?? 3.75);
   } else if (opName === "明河") {
     comboMult = cbb.display_atk_scale ?? 3.6;
+  } else if (opName === "洛茜") {
+    comboMult = cbb.atk_scale ?? 1.5;
+    comboUsp = cbb.usp ?? 10;
+  } else if (opName === "噗切娜") {
+    comboMult =
+      (cbb.atk_scale_boom ?? 3.0) * (pot >= 3 ? 1.2 : 1.0) +
+      (cbb.display_atk_scale_blackhole ?? 1.5) * 0.5;
+    comboUsp = cbb.usp ?? cbb.display_usp ?? 10;
   } else if (opName === "埃特拉") {
     comboMult = cbb.atk_scale ?? 3.6;
   } else if (opName === "陈千语") {
@@ -947,10 +1051,12 @@ export function compileOperatorSkillSpec(
       (ubb.atk_scale_3 ?? 2.4);
     ultAtb = ubb.atb ?? 30;
   } else if (opName === "提弗洛斯") {
+    const p5Mult = ubb.potential_damge_up ?? (pot >= 5 ? 1.2 : 1.0);
     ultMult =
-      (ubb.atk_scale_main ?? 3.0) + (ubb.atk_scale_center ?? 2.0) * 5.5;
+      ((ubb.atk_scale_main ?? 3.0) + (ubb.atk_scale_center ?? 2.0)) * p5Mult;
   } else if (
     opName === "莱万汀" ||
+    opName === "伊冯" ||
     opName === "赛希" ||
     opName === "安塔尔" ||
     opName === "庄方宜" ||
@@ -975,7 +1081,12 @@ export function compileOperatorSkillSpec(
     ultMult = ubb.display_atk_scale ?? 6.0;
     ultAtb = ubb.atb ?? 40;
   } else if (opName === "弭弗") {
-    ultMult = ubb.display_atk_scale ?? 8.0;
+    ultMult = (ubb.atk_scale ?? 2.03) + (ubb.atk_scale2 ?? 4.97);
+  } else if (opName === "明河") {
+    ultMult =
+      (ubb.display_atk_scale ?? 1.75) +
+      (ubb.atk_scale2 ?? 5.0) +
+      (ubb.atk_scale3 ?? 7.5);
   } else if (opName === "梨诺") {
     ultMult = (ubb.atk_scale_2 ?? 6.4) + (ubb.display_atk_scale ?? 3.2);
   } else if (opName === "祀") {
@@ -988,20 +1099,69 @@ export function compileOperatorSkillSpec(
     ultMult = ubb.atk_scale ?? 9.5;
   } else if (opName === "黎风") {
     ultMult = (ubb.atk_scale1 ?? 4.0) + (ubb.atk_scale2 ?? 4.0);
+  } else if (opName === "大潘") {
+    ultMult = (ubb.atk_scale_loop ?? 0.5) * 6 + (ubb.atk_scale_end ?? 4.0);
   } else if (opName === "骏卫") {
-    ultMult = (ubb.atk_scale_rush ?? 3.0) + 2.0;
+    ultMult = ubb.atk_scale_rush ?? 3.0;
   } else if (opName === "陈千语") {
     ultMult = (ubb.atk_scale1 ?? 0.81) * 6 + (ubb.atk_scale2 ?? 10.23);
   } else if (opName === "洛茜") {
     ultMult =
-      (ubb.display_atk_scale_1_max ?? 6.0) +
-      (ubb.atk_scale_2 ?? 2.5) +
-      (ubb.atk_scale_3 ?? 7.5);
+      ((ubb.display_atk_scale_1_max ?? 6.0) +
+        (ubb.atk_scale_2 ?? 2.5) +
+        (ubb.atk_scale_3 ?? 7.5)) *
+      (ubb.potential_5_damage_scale ?? 1.0);
   } else if (opName === "米米诺") {
-    ultMult = ubb.display_atk_scale ?? 13.2;
+    ultMult =
+      ((ubb.atk_scale ?? 2.4) + (ubb.display_atk_scale ?? 13.2)) *
+      (pot >= 5 ? 1.2 : 1.0);
+  } else if (opName === "阿列什") {
+    ultMult = ubb.atk_scale ?? 9.8;
+    ultAtb = ubb.atb ?? 25;
+  } else if (opName === "噗切娜") {
+    ultMult =
+      (ubb.atk_scale ?? 3.0) * 2 +
+      (ubb.atk_scale_ult ?? 6.0) * (pot >= 5 ? 1.2 : 1.0) * 0.5;
   } else if (opName === "狼卫") {
     ultMult = ubb.display_atk_scale ?? 3.6;
   }
+
+  let laevatUltAtkMult = 10.44;
+  if (opName === "莱万汀" && op) {
+    let sum = 0;
+    for (let i = 1; i <= 4; i++) {
+      const uSub = getSkillBlackboard(
+        op.skills.ultimate,
+        i,
+        uLv,
+        opName,
+        pot,
+        "ultimate"
+      );
+      sum += uSub.display_atk_scale ?? uSub.atk_scale ?? 0;
+    }
+    if (sum > 0) laevatUltAtkMult = sum * (pot >= 5 ? 1.2 : 1.0);
+  }
+
+  let zhuangUltAtkMult = 6.6;
+  if (opName === "庄方宜" && op) {
+    let sum = 0;
+    for (let i = 1; i <= 3; i++) {
+      const zSub = getSkillBlackboard(
+        op.skills.ultimate,
+        i,
+        uLv,
+        opName,
+        pot,
+        "ultimate"
+      );
+      sum += zSub.display_atk_scale ?? zSub.atk_scale ?? 0;
+    }
+    if (sum > 0) zhuangUltAtkMult = sum;
+  }
+
+  const elite = loadout.elite ?? 4;
+  const typhoeaP5Mult = ubb.potential_damge_up ?? (pot >= 5 ? 1.2 : 1.0);
 
   return {
     attack_phys: Boolean(op?.skills.attack.desc.includes("物理伤害")),
@@ -1012,50 +1172,64 @@ export function compileOperatorSkillSpec(
     attack_mult: attackMult,
     attack_poise: attackPoise,
     attack_atb: attackAtb,
+    attack_segments: attackSegments,
+    attack_dur: attackDur,
     plunge_mult: plungeMult,
     finisher_mult: finisherMult,
 
     battle_sp_cost: op?.skills.battle.spCost || 100,
     battle_mult: battleMult,
-    battle_poise: bbb.poise ?? 10,
+    battle_poise: bbb.display_poise ?? bbb.poise2 ?? bbb.poise ?? 10,
 
     combo_base_cd: comboBaseCd,
     combo_mult: comboMult,
-    combo_poise: cbb.poise ?? 8,
+    combo_poise: cbb.display_poise ?? cbb.poise ?? 8,
     combo_usp: comboUsp,
     combo_atb: comboAtb,
 
     ult_base_cost: Math.max(60, op?.skills.ultimate.ultCost || 100),
     ult_cd: op?.skills.ultimate.cd || 15,
     ult_mult: ultMult,
-    ult_poise: ubb.poise ?? 20,
+    ult_poise: ubb.poise2 ?? ubb.display_poise ?? ubb.poise3 ?? ubb.poise ?? 20,
     ult_atb: ultAtb,
 
     sweetpie_base_mult: bbb.atk_scale_display ?? 3.0,
     sweetpie_per_weapon_mult: bbb.atk_scale_per_weapon ?? 1.0,
     sweetpie_burn_dur: bbb.duration_burning ?? 5,
 
-    laevat_base_mult: (bbb.atk_scale ?? 1.4) + (bbb.atk_scale_2 ?? 0.14) * 10,
-    laevat_molten_mult: bbb.atk_scale_3 ?? 7.7,
+    laevat_base_mult:
+      (bbb.atk_scale ?? 1.4) + (bbb.atk_scale_2 ?? 0.14) * (bbb.count ?? 4),
+    laevat_molten_mult: (bbb.atk_scale_3 ?? 7.7) * (bbb.ratio ?? 1.0),
     laevat_molten_usp: bbb.extra_usp ?? 100,
     laevat_ult_base_mult: (bSub1.atk_scale ?? 3.3) + (bSub1.atk_scale_2 ?? 3.7),
-    laevat_ult_molten_mult: bSub1.atk_scale_3 ?? 9.0,
+    laevat_ult_molten_mult: (bSub1.atk_scale_3 ?? 9.0) * (bSub1.ratio ?? 1.0),
+    laevat_ult_attack_mult: laevatUltAtkMult,
     laevat_burn_dur: bSub1.duration ?? bbb.duration ?? 5,
+    laevat_burn_extra_scaling:
+      bSub1.extra_scaling ?? bbb.extra_scaling ?? (pot >= 3 ? 1.5 : 1.0),
+    laevat_sp_return: bSub1.atb ?? bbb.atb ?? (pot >= 1 ? 20 : 0),
+    laevat_ignore_fire_res: elite >= 3 ? 20 : elite >= 1 ? 15 : 10,
 
     typhoea_battle_mult:
-      0.5 +
+      (bbb.atk_scale ?? 0.5) +
       (typhoeaF1.atk_scale_base ?? 0.65) * 4 +
       (typhoeaF5.atk_scale_base ?? 1.0),
     typhoea_battle_atb: typhoeaF5.atb ?? 23,
     typhoea_base_usp: typhoeaF5.usp_recover ?? 12,
     typhoea_per_stack_usp: typhoeaF1.usp_recover ?? 12,
-    typhoea_burst_rate: typhoeaF1.enchence_burst_damage_rate ?? 1.3,
+    typhoea_burst_rate:
+      (typhoeaF1.enchence_burst_damage_rate ?? 1.3) *
+      (typhoeaF1.potential_damage_rate ?? (pot >= 5 ? 1.1 : 1.0)),
+    typhoea_arrow_enhance: elite >= 3 ? 1.6 : elite >= 1 ? 1.4 : 1.2,
+    typhoea_float_atk_up: bbb.atk_up ?? (pot >= 1 ? 0.18 : 0),
+    typhoea_ult_rain_mult: (ubb.atk_scale_center ?? 2.0) * 5.5 * typhoeaP5Mult,
 
     jue_wisd_battle_mult: bbb.atk_scale_wisd ?? 5.0,
     jue_will_battle_mult: bbb.atk_scale_will ?? 3.0,
 
     zhuang_per_hit: bbb.atk_scale ?? 0.45,
-    zhuang_ult_per_hit: bSub1.atk_scale ?? 0.45,
+    zhuang_ult_per_hit: bSub1.atk_scale ?? 0.81,
+    zhuang_ult_attack_mult: zhuangUltAtkMult,
     zhuang_conduct_bonus: bbb.atk_up_per_conduct ?? 0.09,
     zhuang_ult_conduct_bonus:
       bSub1.atk_up_per_conduct ?? bbb.atk_up_per_conduct ?? 0.18,
@@ -1071,6 +1245,14 @@ export function compileOperatorSkillSpec(
     yvonne_per_layer_mult: bbb.atk_scale_layer ?? 2.0,
     yvonne_usp_base: bbb.usp_base ?? 10,
     yvonne_usp_per_layer: bbb.usp_layer ?? 30,
+    yvonne_sp_return: bbb.atb_return ?? (pot >= 4 ? 10 : 0),
+    yvonne_ult_dur: ubb.duration ?? 7.0,
+    yvonne_ult_shot_mult: ubb.atk_scale1 ?? 0.2,
+    yvonne_ult_finisher_mult: ubb.atk_scale2 ?? 3.0,
+    yvonne_cryst_crit_dmg:
+      (elite >= 3 ? 0.2 : elite >= 2 ? 0.1 : 0) + (pot >= 3 ? 0.1 : 0),
+    yvonne_ult_p5_atk_up: ubb.atk_up ?? (pot >= 5 ? 0.1 : 0),
+    yvonne_ult_p5_crit_dmg: ubb.crit_dmg_up ?? (pot >= 5 ? 0.3 : 0),
 
     tang_water_mult: bbb.display_atk_scale1 ?? 1.8,
     tang_tornado_mult: bbb.display_atk_scale2 ?? 3.0,
@@ -1097,12 +1279,40 @@ export function compileOperatorSkillSpec(
       (bbb.display_atk_scale ?? 2.3) + (bbb.atk_scale_plus ?? 8.5),
     pograni_sp_return: bbb.atb_return ?? 0,
     lifeng_vuln: bbb.phy_resist_down ?? 0.12,
+    lifeng_vuln_max_break: bbb.num ?? (pot >= 1 ? 2 : 0),
+    lifeng_knockdown_proc_mult: elite >= 3 ? 1.0 : elite >= 2 ? 0.5 : 0,
     minghe_enhanced_mult: bSub1.display_atk_scale ?? 7.0,
+    minghe_yinlei_mult: elite >= 2 ? 3.3 : elite >= 1 ? 2.2 : 0,
+    minghe_crush_amp: pot >= 1 ? 0.4 : elite >= 1 ? 0.2 : 0,
+    minghe_team_arts:
+      (elite >= 3 ? 45 : elite >= 2 ? 30 : 0) + (pot >= 5 ? 15 : 0),
+    minghe_arts_yinlei_rate:
+      (elite >= 3 ? 0.006 : elite >= 2 ? 0.004 : 0) * (pot >= 5 ? 1.2 : 1.0),
+    minghe_conduct_dur: 10 + (elite >= 2 ? 6 : elite >= 1 ? 4 : 0),
+    mifu_s1_mult: bbb.atk_scale ?? 1.5,
+    mifu_s2_mult: (bSub1.display_atk_scale ?? 2.0) * (pot >= 5 ? 1.1 : 1.0),
+    mifu_s3_mult: bSub2.atk_scale ?? 6.0,
+    mifu_s3_talent_mult: elite >= 2 ? 1.2 : elite >= 1 ? 1.1 : 1.0,
+    mifu_vuln: (cbb.rate ?? 0.05) + (cbb.extra_effect ?? 0),
+    mifu_vuln_dur: (cbb.duration ?? 16) + (cbb.extra_time ?? 0),
+    mifu_p3_atk_up: cbb.potential_addattack_effect ?? (pot >= 3 ? 0.06 : 0),
     rossi_base_mult: bbb.atk_scale_1 ?? 1.92,
     rossi_break_bonus_mult: bbb.atk_scale_3 ?? 2.88,
     rossi_base_usp: bbb.usp_1 ?? 15,
     rossi_break_usp: bbb.usp_2 ?? 10,
-    mimino_combo_det_mult: bbb.atk_scale2 ?? 2.0,
+    rossi_sp_return: bbb.atb_return ?? (pot >= 1 ? 10 : 0),
+    rossi_claw_dot_mult: elite >= 2 ? 0.3 : elite >= 1 ? 0.25 : 0,
+    rossi_claw_dur: elite >= 2 ? 25 : 15,
+    rossi_claw_vuln: elite >= 2 ? 0.12 : elite >= 1 ? 0.06 : 0,
+    rossi_boil_mult:
+      (elite >= 3 ? 0.24 : elite >= 2 ? 0.12 : 0) + (pot >= 3 ? 0.08 : 0),
+    rossi_combo1_mult: cbb.atk_scale ?? 1.5,
+    rossi_combo2_base_mult: cbb2.atk_scale_s ?? 3.0,
+    rossi_combo2_per_layer_mult: cbb2.damage_add ?? 1.8,
+    rossi_combo2_crit_rate: cbb2.crit_increase_rate ?? 0.25,
+    rossi_combo2_crit_dmg: cbb2.crit_damage_increase_rate ?? 0.5,
+    purrche_counter_mult: bSub2.atk_scale ?? bbb.display_atk_scale ?? 4.0,
+    mimino_combo_det_mult: (bbb.atk_scale2 ?? 2.0) * (pot >= 3 ? 1.2 : 1.0),
     mimino_combo_amp: bbb.physical_enhance2 ?? 0.1,
     mimino_cancel_mult: bSub1.atk_scale ?? 1.0,
     mimino_cancel_amp: bSub1.physical_enhance ?? 0.07,
@@ -1128,13 +1338,12 @@ export function compileOperatorSkillSpec(
     jsspsi_p2_per_layer_atk: cbb.potential2_enhance ?? 0.03,
     jsspsi_p2_dur: cbb.potential2_duration ?? 10,
 
-    camille_hunt_mult: cbb2.display_atk_scale_2 ?? 5.0,
+    camille_hunt_mult: (cbb2.display_atk_scale_2 ?? 5.0) * (pot >= 3 ? 1.3 : 1.0),
     camille_hunt_atb:
       Math.round(((cbb2.atb ?? 20) + (cbb2.atb_ex ?? 20)) * 10) / 10,
     camille_hunt_usp: cbb2.usp ?? 10,
     camille_hunt_poise: cbb2.display_poise_ex ?? 20,
 
-    mifu_vuln: cbb.rate ?? 0.12,
     perlica_conduct_dur: cbb.duration ?? 5,
     zhuang_ult_combo_mult: 5.4,
     zhuang_usp_per_pulse: cbb.usp_extra ?? 10,
@@ -1183,10 +1392,12 @@ export function compileOperatorSkillSpec(
     yvonne_base_ult_mult: 4.0 + (ubb.atk_scale2 ?? 3.0),
     yvonne_frozen_bonus_mult: ubb.atk_scale_extra ?? 6.0,
     lifeng_combo_bonus_mult: ubb.atk_scale3 ?? 6.0,
-    rossi_ult_crit_dmg: ubb.atk_scale_crit_fire ?? 0.3,
+    rossi_ult_crit_dmg:
+      (ubb.crit_damage_up_to_bleed ?? 0.6) +
+      (ubb.potential_5_critical_damage ?? 0),
     akekuri_ult_atb: ubb.atb_display ?? 80,
-    mimino_vuln_base: ubb.vulnerable_physical ?? 0.1,
-    mimino_vuln_per_will: ubb.will_up ?? 0.0002,
-    mimino_vuln_cap: ubb.will_max ?? 0.22,
+    mimino_vuln_base: (ubb.vulnerable_physical ?? 0.1) * (pot >= 5 ? 1.2 : 1.0),
+    mimino_vuln_per_will: (ubb.will_up ?? 0.0002) * (pot >= 5 ? 1.2 : 1.0),
+    mimino_vuln_cap: (ubb.will_max ?? 0.22) * (pot >= 5 ? 1.2 : 1.0),
   };
 }

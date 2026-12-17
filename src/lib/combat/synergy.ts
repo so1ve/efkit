@@ -197,6 +197,27 @@ function collectSquadEmissions(
       emits.add("conduct");
       emits.add("spellstatus");
     }
+    if (op.name === "明河") {
+      emits.add("noguard");
+      emits.add("physicalstatus");
+      emits.add("pulseinflict");
+      emits.add("spellinflict");
+      emits.add("pulse_consumed");
+      emits.add("conduct");
+      emits.add("spellstatus");
+      emits.add("crush");
+      emits.add("consume_noguard");
+      activeBattleInflicts.set("明河", "Pulse");
+    }
+    if (op.name === "洛茜") {
+      emits.add("noguard");
+      emits.add("physicalstatus");
+      emits.add("airborne");
+      emits.add("fireinflict");
+      emits.add("spellinflict");
+      emits.add("fire_consumed");
+      emits.add("cryst_consumed");
+    }
     emitsByOp.set(op.name, emits);
   }
 
@@ -271,7 +292,7 @@ function matchComboTriggerEdge(
   }
   if (nm === "小刻") {
     if (srcEmits.has("naturalinflict")) {
-      return "施加自然附着 → 触发小刻连携投武+强制自然爆发+回12技力";
+      return "施加自然附着 → 触发小刻连携投武+强制自然爆发+回0.12格技力";
     }
     if (
       srcEmits.has("spellburst") ||
@@ -281,7 +302,7 @@ function matchComboTriggerEdge(
       (srcEmits.has("fireinflict") && fireAppliers >= 2) ||
       (srcEmits.has("pulseinflict") && pulseAppliers >= 2)
     ) {
-      return "同色叠层法术爆发 → 触发小刻连携投武+回12技力";
+      return "同色叠层法术爆发 → 触发小刻连携投武+回0.12格技力";
     }
     return null;
   }
@@ -332,7 +353,7 @@ function matchComboTriggerEdge(
       hasCrossElemReaction ||
       srcEmits.has("cryst_consumed") ||
       srcEmits.has("pulse_consumed")
-      ? "演唱期间法术异常施加/消耗 → 触发梨诺连携回20能量+战技返10技力"
+      ? "演唱期间法术异常施加/消耗 → 触发梨诺连携回20能量+战技返0.1格技力"
       : null;
   }
   if (nm === "庄方宜" || nm === "艾维文娜") {
@@ -345,20 +366,20 @@ function matchComboTriggerEdge(
   }
   if (nm === "弧光") {
     return srcEmits.has("conduct")
-      ? "导电施加/消耗 → 触发弧光3秒短CD连携回10技力"
+      ? "导电施加/消耗 → 触发弧光3秒短CD连携回0.1格技力"
       : null;
   }
   if (nm === "汤汤") {
     return (sourceName !== "汤汤" && srcEmits.has("crystinflict")) ||
       (srcEmits.has("jue_copy_inflict") && crystAppliers >= 1) ||
       srcEmits.has("spellburst")
-      ? "寒冷附着/法术爆发 → 触发汤汤连携生涡流（战技返20~40技力+法脆）"
+      ? "寒冷附着/法术爆发 → 触发汤汤连携生涡流（战技返0.2~0.4格技力+法术脆弱）"
       : null;
   }
   if (nm === "伊冯") {
-    return sourceName !== "伊冯" &&
-      (srcEmits.has("frozen") || srcEmits.has("crystinflict"))
-      ? "寒冷附着转冻结 + 主控重击 → 触发伊冯速冻仔连携回20能量"
+    return srcEmits.has("frozen") ||
+      (sourceName !== "伊冯" && srcEmits.has("crystinflict"))
+      ? "寒冷附着转冻结 + 主控/终结重击 → 触发伊冯速冻仔连携回20能量"
       : null;
   }
   if (nm === "埃特拉") {
@@ -369,13 +390,13 @@ function matchComboTriggerEdge(
     return sourceName !== "别礼" &&
       totalCrystSources >= 2 &&
       (srcEmits.has("crystinflict") || srcEmits.has("jue_copy_inflict"))
-      ? "协同叠满3层寒冷附着 → 触发别礼噬冬连携（+85~100终结能量+低温症寒脆）"
+      ? "协同叠满3层寒冷附着 → 触发别礼噬冬连携（+85~100终结能量+低温症寒冷脆弱）"
       : null;
   }
   if (nm === "萤石") {
     return (srcEmits.has("crystinflict") && countEmit("crystinflict") >= 2) ||
       (srcEmits.has("naturalinflict") && countEmit("naturalinflict") >= 2)
-      ? "叠满2层寒冷/自然附着 → 触发萤石连携回10技力"
+      ? "叠满2层寒冷/自然附着 → 触发萤石连携回0.1格技力"
       : null;
   }
   if (nm === "陈千语" || nm === "明河") {
@@ -383,9 +404,14 @@ function matchComboTriggerEdge(
       ? `队友施加破防 → 触发${nm}连携`
       : null;
   }
-  if (nm === "大潘" || nm === "弭弗") {
+  if (nm === "弭弗") {
     return sourceName !== nm && noguardAppliers >= 2 && srcEmits.has("noguard")
-      ? `多层破防叠满3层 → 触发${nm}连携`
+      ? "破防叠满3层 → 触发弭弗拳出无悔挂物理脆弱并解锁追形"
+      : null;
+  }
+  if (nm === "大潘") {
+    return sourceName !== nm && noguardAppliers >= 2 && srcEmits.has("noguard")
+      ? "破防叠满4层 → 触发大潘加料！1.2倍强化猛击"
       : null;
   }
   if (nm === "骏卫") {
@@ -410,7 +436,7 @@ function matchComboTriggerEdge(
     return fireAppliers >= 1 &&
       (srcEmits.has("fire_consumed") ||
         (hasCrossElemReaction && srcEmits.has("spellinflict")))
-      ? "灼热附着被消耗/吸收 → 触发卡缪锥心之棘连携回20技力"
+      ? "灼热附着被消耗/吸收 → 触发卡缪锥心之棘连携回0.2格技力"
       : null;
   }
   if (nm === "祀") {
@@ -418,9 +444,11 @@ function matchComboTriggerEdge(
       squadNames.includes("别礼") ||
       squadNames.includes("伊冯") ||
       squadNames.includes("阿列什") ||
+      squadNames.includes("洛茜") ||
       (crystAppliers >= 1 && hasCrossElemReaction);
     const hasFireConsumer =
       squadNames.includes("莱万汀") ||
+      squadNames.includes("洛茜") ||
       (fireAppliers >= 1 && hasCrossElemReaction);
     return sourceName !== "祀" &&
       ((hasCrystConsumer && srcEmits.has("cryst_consumed")) ||
@@ -642,7 +670,7 @@ function buildOffMetaPredictions(
         : "切换为「阵诀 意」专武长息辅助配装",
       summary: isWillMode
         ? `当前面板 意志(${jueStats?.will}) > 智识(${jueStats?.wisd})：保留 6★ 专武「四二式 肃阵」46.4% 充能与 33.6% 敌方法术易伤，连携被任意法术附着触发后自动拉球聚怪并复制队友同色附着（绝不乱丢自然战技污染冰/火/电叠层），终结技叠加自然/寒冷双脆弱！`
-        : `当前面板 智识(${jueStats?.wisd}) ≥ 意志(${jueStats?.will})：主打前台高频战技提前引爆囹圄（1000%倍率+返30技力）与破晦阵强制 25s 腐蚀 + 1440% 破晦诀明；若在冰/火/电主C队做辅助，请一键切为「阵诀 意」避免自然附着冲层。`,
+        : `当前面板 智识(${jueStats?.wisd}) ≥ 意志(${jueStats?.will})：主打前台高频战技提前引爆囹圄（1000%倍率+返0.3格技力）与破晦阵强制 25s 腐蚀 + 1440% 破晦诀明；若在冰/火/电主C队做辅助，请一键切为「阵诀 意」避免自然附着冲层。`,
       applyPatch: (prev) =>
         prev.map((slot) => {
           if (slot.operatorName !== "诀") return slot;
@@ -726,11 +754,11 @@ function buildOffMetaPredictions(
     predictions.push({
       id: "liino-toggle-battery-tech",
       operatorName: "梨诺",
-      title: "梨诺 25技力开关战技穿插充能 / 应龙速叠流",
+      title: "梨诺 0.25格技力开关战技穿插充能 / 应龙速叠流",
       badge: has50Yinglong ? "应龙速叠已就绪" : "高频穿插细节手法",
       active: liinoLoadout.weaponId === "wpn_lance_0014",
       summary:
-        "利用「姿态中止(0技力) → 闪耀焦点(25技力)」在主控攻击间隙后台穿插开关：既能用 25 真技力颗粒度精准补满全队最后缺口的终结能量，又能叠满队友「50式应龙」3 层连携增伤与「曜夜的首演」4 层全队攻刃！",
+        "利用「姿态中止(0技力) → 闪耀焦点(0.25格技力)」在主控攻击间隙后台穿插开关：既能用 0.25 格技力颗粒度精准补满全队最后缺口的终结能量，又能叠满队友「50式应龙」3 层连携增伤与「曜夜的首演」4 层全队攻刃！",
       applyPatch: (prev) =>
         prev.map((slot) => {
           if (slot.operatorName !== "梨诺") return slot;

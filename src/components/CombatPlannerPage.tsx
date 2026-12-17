@@ -15,17 +15,22 @@ import {
   auditRotation,
   COMBAT_CATALOG,
   COMBAT_SQUAD_PRESETS,
+  computeRotationErgonomics,
+  computeTolerantChargeThreshold,
   createOperatorLoadout,
   evaluateCombatSquad,
   isFixedUtilityOperator,
   MICRO_TECH_ITEMS,
   normalizeCustomTimelineMeta,
+  optimizeSquadLoadoutsDirect,
+  pickEquipSetForSuit,
   prepareWorkingSquadForTier,
   recommendGearForRole,
   recommendRoleForOperator,
   resolveMainControlOp,
   resolvePrimaryCarryLoadout,
-  simulateMode,
+  resolveTolerantRotation,
+  TOLERANCE_PRESET_OPTIONS,
   weaponRefineFromRanks,
   type CombatPlannerState,
   type CombatRole,
@@ -37,11 +42,17 @@ import {
   type StartMode,
   type SynergySimulationSnapshot,
   type TimelineActionKind,
+  type TolerantRotationResolution,
 } from "../lib/combat";
 import type { MutationMeta } from "../lib/history";
 import type { OperatorProfileEntry } from "../lib/profile";
+import type {
+  CombatEquipPieceDragPayload,
+  CombatStepDragPayload,
+  CombatSuitDragPayload,
+  CombatWeaponDragPayload,
+} from "../lib/dnd";
 import { useCombatWorker } from "../lib/use-combat-worker";
-import type { CombatDragPayload } from "./combat-dnd";
 import { CombatAnalyticsPanel } from "./CombatAnalyticsPanel";
 import {
   CombatHorizontalTrack,
@@ -56,6 +67,7 @@ import {
 import { CombatFineTuneDrawer, CombatSquadCard } from "./CombatSquadCard";
 import { CombatTheorycraftPanel } from "./CombatTheorycraftPanel";
 import { CombatTimelinePanel } from "./CombatTimelinePanel";
+import { resolveEnemyAvatar } from "./EnemyAvatar";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   formatWan,
@@ -228,69 +240,28 @@ export function CombatPlannerPage({
     runBackgroundBeamSolve,
   ]);
 
-  // Pick the single best legal solver rotation (argmax of Standard Planner vs Beam Search)
-  const recommended = useMemo<{
-    timeline: RotationStepSpec[];
-    result: SingleModeSimulationResult;
-    audit: RotationAuditReport;
-  }>(() => {
-    const stdResult = baseEvaluation.standardResult;
-    const stdAudit = auditRotation(
-      stdResult,
-      state.squad,
-      baseEvaluation.panelByOp,
-      state.startMode
-    );
-
-    if (beamCache && beamCache.sig === benchmarkSignature) {
-      const meta = normalizeCustomTimelineMeta(
-        beamCache.timeline,
-        state.startMode
-      );
-      const beamResult = simulateMode(
+  // Resolve Recommended Rotation under user's Fault-Tolerance Concession Budget (`state.tolerancePct`)
+  const recommended = useMemo<TolerantRotationResolution>(
+    () =>
+      resolveTolerantRotation({
         state,
-        baseEvaluation.panelByOp,
-        meta,
-        state.startMode
-      );
-      const beamAudit = auditRotation(
-        beamResult,
-        state.squad,
-        baseEvaluation.panelByOp,
-        state.startMode
-      );
-      const beamIssues = beamAudit.errorCount + beamAudit.warnCount;
-      const stdIssues = stdAudit.errorCount + stdAudit.warnCount;
-
-      if (
-        beamAudit.errorCount === 0 &&
-        beamIssues <= stdIssues &&
-        beamResult.dps > stdResult.dps + 50
-      ) {
-        return {
-          timeline: meta.map((m) => m.spec),
-          result: beamResult,
-          audit: beamAudit,
-        };
-      }
-    }
-
-    return {
-      timeline: baseEvaluation.autoTimeline,
-      result: stdResult,
-      audit: stdAudit,
-    };
-  }, [
-    baseEvaluation,
-    beamCache,
-    benchmarkSignature,
-    state,
-  ]);
+        panels: baseEvaluation.panelByOp,
+        standardTimeline: baseEvaluation.autoTimeline,
+        standardResult: baseEvaluation.standardResult,
+        beamTimeline:
+          beamCache && beamCache.sig === benchmarkSignature
+            ? beamCache.timeline
+            : null,
+      }),
+    [baseEvaluation, beamCache, benchmarkSignature, state]
+  );
 
   const isCustom = state.customTimeline !== null;
 
-  const activeSimResult = isCustom ? baseEvaluation.primary : recommended.result;
-  const activeAudit = useMemo(
+  const activeSimResult: SingleModeSimulationResult = isCustom
+    ? baseEvaluation.primary
+    : recommended.result;
+  const activeAudit: RotationAuditReport = useMemo(
     () =>
       isCustom
         ? auditRotation(
@@ -301,6 +272,30 @@ export function CombatPlannerPage({
           )
         : recommended.audit,
     [isCustom, baseEvaluation, state.squad, state.startMode, recommended.audit]
+  );
+
+  const activeErgonomics = useMemo(
+    () =>
+      isCustom
+        ? computeRotationErgonomics(
+            baseEvaluation.primary,
+            state.squad,
+            baseEvaluation.panelByOp,
+            state.startMode,
+            state.tolerancePct ?? 0,
+            recommended.ceilingResult.dps,
+            "自定义"
+          )
+        : recommended.ergonomics,
+    [
+      isCustom,
+      baseEvaluation,
+      state.squad,
+      state.startMode,
+      state.tolerancePct,
+      recommended.ceilingResult.dps,
+      recommended.ergonomics,
+    ]
   );
 
   const evaluationForAnalytics = useMemo<FullCombatEvaluation>(() => {
@@ -487,13 +482,13 @@ export function CombatPlannerPage({
   };
 
   const handleDropOnTrack = (
-    payload: CombatDragPayload,
+    payload: CombatStepDragPayload,
     target: TrackDropTarget
   ) => {
     const list = editableTimeline.map((x) => ({ ...x }));
     const destPhase = target.axis === "burst" ? "burst" : "charge";
 
-    if (payload.type === "new") {
+    if (payload.mode === "new") {
       let insertAt = list.length;
       if (target.anchorIndex >= 0 && target.anchorIndex < list.length) {
         insertAt =
@@ -948,7 +943,8 @@ export function CombatPlannerPage({
 
   const handleApplyTierAndOptimizeGear = (
     presetTier?: "0+1" | "5+6",
-    keepCustomTimeline = false
+    keepCustomTimeline = false,
+    includeWeapons = false
   ) => {
     if (!keepCustomTimeline) {
       setSelectedStepIndex(null);
@@ -956,13 +952,45 @@ export function CombatPlannerPage({
     }
     setPendingPresetId(null);
     setPendingTier(presetTier ?? null);
+    const label = presetTier
+      ? `应用 ${presetTier} 配装`
+      : includeWeapons
+        ? "自动寻优武器与配装"
+        : keepCustomTimeline && state.customTimeline !== null
+          ? "按当前轴自动配装"
+          : "自动调配装备";
+
+    // When matching a custom/imported timeline or co-optimizing weapons, run direct multi-candidate solver
+    if (
+      includeWeapons ||
+      (keepCustomTimeline &&
+        state.customTimeline !== null &&
+        state.customTimeline.length > 0)
+    ) {
+      const tunedSquad = optimizeSquadLoadoutsDirect(state, {
+        presetTier,
+        includeWeapons,
+        respectCustomTimeline: keepCustomTimeline,
+      });
+      setPendingTier(null);
+      onChangeState(
+        (prev) => ({
+          ...prev,
+          presetId: includeWeapons ? "custom" : prev.presetId,
+          squad: tunedSquad,
+          customTimeline: keepCustomTimeline ? prev.customTimeline : null,
+        }),
+        { label }
+      );
+      return;
+    }
+
     const preparedSquad = prepareWorkingSquadForTier(state.squad, presetTier);
     const draft: CombatPlannerState = {
       ...state,
       squad: preparedSquad,
       customTimeline: keepCustomTimeline ? state.customTimeline : null,
     };
-    const label = presetTier ? `应用 ${presetTier} 配装` : "自动调配装备";
 
     dispatchCombatSolve(
       draft,
@@ -1063,19 +1091,31 @@ export function CombatPlannerPage({
     );
   };
 
-  const handleMoveSlot = (idx: number, delta: -1 | 1) => {
-    const targetIdx = idx + delta;
-    if (targetIdx < 0 || targetIdx > 3) return;
+  const handleSwapSquadSlots = (fromIdx: number, toIdx: number) => {
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      fromIdx > 3 ||
+      toIdx < 0 ||
+      toIdx > 3
+    ) {
+      return;
+    }
     setSelectedStepIndex(null);
     setFineTuneSlot((prev) =>
-      prev === idx ? targetIdx : prev === targetIdx ? idx : prev
+      prev === fromIdx ? toIdx : prev === toIdx ? fromIdx : prev
     );
+    setTheorycraftSlot((prev) =>
+      prev === fromIdx ? toIdx : prev === toIdx ? fromIdx : prev
+    );
+    const fromName = state.squad[fromIdx]?.operatorName ?? "";
+    const toName = state.squad[toIdx]?.operatorName ?? "";
     onChangeState(
       (prev) => {
         const nextSquad = [...prev.squad] as CombatPlannerState["squad"];
-        const tmp = nextSquad[idx];
-        nextSquad[idx] = nextSquad[targetIdx];
-        nextSquad[targetIdx] = tmp;
+        const tmp = nextSquad[fromIdx];
+        nextSquad[fromIdx] = nextSquad[toIdx];
+        nextSquad[toIdx] = tmp;
         return {
           ...prev,
           presetId: "custom",
@@ -1083,8 +1123,209 @@ export function CombatPlannerPage({
         };
       },
       {
-        label: `调整「${state.squad[idx]?.operatorName}」站位`,
+        label: `互换站位「0${fromIdx + 1} ${fromName}」↔「0${toIdx + 1} ${toName}」`,
       }
+    );
+  };
+
+  const handleMoveSlot = (idx: number, delta: -1 | 1) => {
+    handleSwapSquadSlots(idx, idx + delta);
+  };
+
+  const handleDropOperatorOnSlot = (targetIdx: number, operatorName: string) => {
+    const existingIdx = state.squad.findIndex(
+      (s) => s.operatorName === operatorName
+    );
+    if (existingIdx === targetIdx) return;
+    if (existingIdx >= 0) {
+      handleSwapSquadSlots(existingIdx, targetIdx);
+      return;
+    }
+    handleSelectOperatorInSlot(targetIdx, operatorName);
+  };
+
+  const handleDropWeaponOnSlot = (
+    targetIdx: number,
+    payload: CombatWeaponDragPayload
+  ) => {
+    const targetSlot = state.squad[targetIdx];
+    if (!targetSlot) return;
+    const targetOp = COMBAT_CATALOG.operators[targetSlot.operatorName];
+    if (!targetOp || targetOp.weaponType !== payload.weaponType) return;
+
+    if (
+      payload.fromSlotIndex != null &&
+      payload.fromSlotIndex !== targetIdx &&
+      state.squad[payload.fromSlotIndex]
+    ) {
+      const fromIdx = payload.fromSlotIndex;
+      const srcSlot = state.squad[fromIdx];
+      onChangeState(
+        (prev) => {
+          const nextSquad = [...prev.squad] as CombatPlannerState["squad"];
+          const a = nextSquad[fromIdx];
+          const b = nextSquad[targetIdx];
+          nextSquad[fromIdx] = {
+            ...a,
+            weaponId: b.weaponId,
+            weaponRanks: [...b.weaponRanks],
+          };
+          nextSquad[targetIdx] = {
+            ...b,
+            weaponId: a.weaponId,
+            weaponRanks: [...a.weaponRanks],
+          };
+          return { ...prev, presetId: "custom", squad: nextSquad };
+        },
+        {
+          label: `互换「${srcSlot.operatorName}」与「${targetSlot.operatorName}」武器`,
+        }
+      );
+      return;
+    }
+
+    handleChangeSlot(
+      targetIdx,
+      {
+        ...targetSlot,
+        weaponId: payload.weaponId,
+        ...(payload.weaponRanks
+          ? { weaponRanks: [...payload.weaponRanks] }
+          : {}),
+      },
+      `为「${targetSlot.operatorName}」换上武器「${payload.weaponName}」`
+    );
+  };
+
+  const handleDropSuitOnSlot = (
+    targetIdx: number,
+    payload: CombatSuitDragPayload
+  ) => {
+    const targetSlot = state.squad[targetIdx];
+    if (!targetSlot) return;
+
+    if (
+      payload.fromSlotIndex != null &&
+      payload.fromSlotIndex !== targetIdx &&
+      state.squad[payload.fromSlotIndex]
+    ) {
+      const fromIdx = payload.fromSlotIndex;
+      const srcSlot = state.squad[fromIdx];
+      onChangeState(
+        (prev) => {
+          const nextSquad = [...prev.squad] as CombatPlannerState["squad"];
+          const a = nextSquad[fromIdx];
+          const b = nextSquad[targetIdx];
+          nextSquad[fromIdx] = {
+            ...a,
+            equipIds: [...b.equipIds],
+            equipForge: b.equipForge,
+          };
+          nextSquad[targetIdx] = {
+            ...b,
+            equipIds: [...a.equipIds],
+            equipForge: a.equipForge,
+          };
+          return { ...prev, presetId: "custom", squad: nextSquad };
+        },
+        {
+          label: `互换「${srcSlot.operatorName}」与「${targetSlot.operatorName}」全套金装`,
+        }
+      );
+      return;
+    }
+
+    if (payload.equipIds) {
+      handleChangeSlot(
+        targetIdx,
+        { ...targetSlot, equipIds: [...payload.equipIds] },
+        `为「${targetSlot.operatorName}」套用配装「${payload.suitName}」`
+      );
+      return;
+    }
+
+    const op = COMBAT_CATALOG.operators[targetSlot.operatorName];
+    if (!op || payload.suitId === "__custom__") return;
+    if (
+      targetSlot.operatorName === "诀" &&
+      (targetSlot.role === "support" || targetSlot.role === "battery") &&
+      payload.suitId === "suit_usp02"
+    ) {
+      const rec = recommendGearForRole("诀", "support");
+      handleChangeSlot(
+        targetIdx,
+        { ...targetSlot, equipIds: rec.equipIds },
+        `为「诀」套用「${payload.suitName}」`
+      );
+      return;
+    }
+    const preferMod =
+      targetSlot.role === "support" || targetSlot.role === "battery"
+        ? "charge"
+        : op.element === "Physical"
+          ? "phys_dmg"
+          : "skill_dmg";
+    const preferAttr =
+      targetSlot.operatorName === "诀" && targetSlot.role === "support"
+        ? "will"
+        : op.mainAttr;
+    const nextEquips = pickEquipSetForSuit(
+      payload.suitId,
+      preferAttr,
+      preferMod
+    );
+    handleChangeSlot(
+      targetIdx,
+      { ...targetSlot, equipIds: nextEquips },
+      `为「${targetSlot.operatorName}」套用「${payload.suitName}」`
+    );
+  };
+
+  const handleDropEquipPieceOnSlot = (
+    targetIdx: number,
+    payload: CombatEquipPieceDragPayload,
+    explicitEquipSlot?: 0 | 1 | 2 | 3
+  ) => {
+    const targetSlot = state.squad[targetIdx];
+    if (!targetSlot) return;
+    const resolvedEquipSlot: 0 | 1 | 2 | 3 =
+      explicitEquipSlot ??
+      (payload.part === 0 ? 0 : payload.part === 1 ? 1 : 2);
+
+    // Ensure part compatibility (0=护甲, 1=护手, 2=配件1/配件2)
+    const expectedPart =
+      resolvedEquipSlot === 0 ? 0 : resolvedEquipSlot === 1 ? 1 : 2;
+    if (payload.part !== expectedPart) return;
+
+    // Swapping Accessory 1 <-> Accessory 2 on the same operator
+    if (
+      payload.fromSlotIndex === targetIdx &&
+      payload.fromEquipSlot != null &&
+      payload.fromEquipSlot !== resolvedEquipSlot &&
+      payload.part === 2
+    ) {
+      const nextEquips: [string, string, string, string] = [
+        ...targetSlot.equipIds,
+      ];
+      const tmp = nextEquips[payload.fromEquipSlot];
+      nextEquips[payload.fromEquipSlot] = nextEquips[resolvedEquipSlot];
+      nextEquips[resolvedEquipSlot] = tmp;
+      handleChangeSlot(
+        targetIdx,
+        { ...targetSlot, equipIds: nextEquips },
+        `互换「${targetSlot.operatorName}」配件 1 与配件 2`
+      );
+      return;
+    }
+
+    const nextEquips: [string, string, string, string] = [
+      ...targetSlot.equipIds,
+    ];
+    nextEquips[resolvedEquipSlot] = payload.equipId;
+    handleChangeSlot(
+      targetIdx,
+      { ...targetSlot, equipIds: nextEquips },
+      `为「${targetSlot.operatorName}」装备「${payload.equipName}」`
     );
   };
 
@@ -1105,9 +1346,94 @@ export function CombatPlannerPage({
               : "[精英] "
         }${e.name}`,
         triggerLabel: e.name,
+        icon: resolveEnemyAvatar(e.id),
       })),
     []
   );
+
+  const activeEnemyName = useMemo(
+    () =>
+      COMBAT_CATALOG.enemies.find((e) => e.id === state.target.enemyId)?.name ??
+      "靶场首领",
+    [state.target.enemyId]
+  );
+
+  const handleOptimizeGearForActiveTolerance = () => {
+    const tol = state.tolerancePct ?? 0;
+    let tunedSquad = optimizeSquadLoadoutsDirect(
+      {
+        ...state,
+        customTimeline: editableTimeline,
+      },
+      {
+        respectCustomTimeline: true,
+        ceilingSeedSquad: state.squad,
+      }
+    );
+    // If auto-rotation shortens its charge rounds under the new charge stats, converge in 1 click
+    if (!isCustom && tol > 0) {
+      const nextEval = evaluateCombatSquad({ ...state, squad: tunedSquad });
+      const nextRec = resolveTolerantRotation({
+        state: { ...state, squad: tunedSquad },
+        panels: nextEval.panelByOp,
+        standardTimeline: nextEval.autoTimeline,
+        standardResult: nextEval.standardResult,
+      });
+      if (!nextRec.ergonomics.meetsTolerantCharge) {
+        tunedSquad = optimizeSquadLoadoutsDirect(
+          {
+            ...state,
+            squad: tunedSquad,
+            customTimeline: nextRec.timeline,
+          },
+          {
+            respectCustomTimeline: true,
+            ceilingSeedSquad: tunedSquad,
+          }
+        );
+      }
+    }
+    onChangeState(
+      (prev) => ({
+        ...prev,
+        squad: tunedSquad,
+      }),
+      {
+        label:
+          tol > 0
+            ? `按 ${tol}% 容错阈值补齐防乱轴充能配装`
+            : "按当前轴补齐充能配装",
+      }
+    );
+  };
+
+  const handleSetTolerancePct = (nextPct: number, coalesce = false) => {
+    const clamped = Math.max(0, Math.min(25, Math.round(nextPct * 10) / 10));
+    if (clamped === (state.tolerancePct ?? 0)) return;
+    if (!isCustom) {
+      setSelectedStepIndex(null);
+    }
+    onChangeState(
+      (prev) => ({
+        ...prev,
+        tolerancePct: clamped,
+      }),
+      {
+        label:
+          clamped <= 0
+            ? "切换排轴容错为 0% (极限上限)"
+            : `设置排轴容错阈值为 ${clamped}%`,
+        ...(coalesce ? { coalesceKey: "combat-tolerance-pct" } : {}),
+      }
+    );
+  };
+
+  const activeTolerancePct = state.tolerancePct ?? 0;
+  const matchedTolerancePreset = TOLERANCE_PRESET_OPTIONS.some(
+    (p) => p.value === activeTolerancePct
+  )
+    ? (activeTolerancePct as 0 | 5 | 10 | 15)
+    : (-1 as unknown as 0);
 
   const handleQuickSelectEnemy = (enemyId: string) => {
     const found =
@@ -1204,9 +1530,14 @@ export function CombatPlannerPage({
             <button
               type="button"
               onClick={() =>
-                handleApplyTierAndOptimizeGear(undefined, isCustom)
+                handleApplyTierAndOptimizeGear(undefined, isCustom, false)
               }
               disabled={solvingMode !== null}
+              title={
+                isCustom
+                  ? "按当前手动/导入轴的充能需求自动调配四人装备（含散件混搭）"
+                  : "按队伍最优循环自动调配四人装备（含散件混搭）"
+              }
               className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-60"
             >
               {solvingMode === "optimize_gear" ? (
@@ -1214,7 +1545,19 @@ export function CombatPlannerPage({
               ) : (
                 <Sliders className="h-3 w-3" />
               )}
-              <span>自动配装</span>
+              <span>{isCustom ? "按轴配装" : "自动配装"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleApplyTierAndOptimizeGear(undefined, isCustom, true)
+              }
+              disabled={solvingMode !== null}
+              title="连同四名干员的武器与装备散件一起寻优最高全队秒伤"
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-60"
+            >
+              <Sparkles className="h-3 w-3 text-[var(--cat-op)]" />
+              <span>配武+配装</span>
             </button>
           </div>
         </div>
@@ -1292,6 +1635,45 @@ export function CombatPlannerPage({
                   );
                 }}
               />
+            </div>
+
+            <div
+              data-testid="combat-tolerance-control"
+              className="inline-flex items-center gap-1"
+            >
+              <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+                容错
+              </span>
+              <SegmentedControl
+                value={matchedTolerancePreset}
+                options={TOLERANCE_PRESET_OPTIONS}
+                ariaLabel="排轴容错阈值档位"
+                onChange={(pct) => handleSetTolerancePct(pct, false)}
+              />
+              <label
+                title="允许最多让渡的理论上限秒伤百分比 (0%–25%)，自动换取更少站桩重击、更高轮次重复度与防乱轴充能余量"
+                className={`inline-flex h-7 w-[52px] items-center justify-between rounded border px-1.5 focus-within:border-[var(--border-strong)] ${
+                  activeTolerancePct > 0
+                    ? "border-[var(--accent)] bg-[var(--accent-bg)]/65"
+                    : "border-[var(--border)] bg-[var(--surface-subtle)]"
+                }`}
+              >
+                <input
+                  type="number"
+                  min={0}
+                  max={25}
+                  step={1}
+                  aria-label="自定义容错阈值百分比"
+                  value={activeTolerancePct}
+                  onChange={(e) =>
+                    handleSetTolerancePct(Number(e.target.value) || 0, true)
+                  }
+                  className="w-7 bg-transparent text-right font-display-num text-xs font-bold tabular-nums text-[var(--ink)] focus:outline-none"
+                />
+                <span className="select-none text-[11px] text-[var(--ink-muted)]">
+                  %
+                </span>
+              </label>
             </div>
 
             <div className="inline-flex items-center gap-1">
@@ -1426,38 +1808,55 @@ export function CombatPlannerPage({
         data-tour="combat-squad"
         className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4"
       >
-        {state.squad.map((slot, idx) => (
-          <CombatSquadCard
-            key={`slot-${idx}`}
-            slotIndex={idx}
-            loadout={slot}
-            panel={baseEvaluation.panelByOp[slot.operatorName]}
-            startMode={state.startMode}
-            requiredChargeEff={
-              state.startMode === "cold"
-                ? activeSimResult.requiredChargeEffByOp[slot.operatorName]
-                : undefined
-            }
-            squadNames={squadNames}
-            isMainControl={slot.operatorName === activeMainControlOp}
-            isFineTuning={fineTuneSlot === idx}
-            onChangeSlot={(nextSlot) => handleChangeSlot(idx, nextSlot)}
-            onSelectOperator={(nextOp) => handleSelectOperatorInSlot(idx, nextOp)}
-            onSetMainControl={() => handleSetMainControl(slot.operatorName)}
-            onMoveSlot={(delta) => handleMoveSlot(idx, delta)}
-            onToggleFineTune={() =>
-              setFineTuneSlot((prev) => (prev === idx ? null : idx))
-            }
-            onInspectTheorycraft={() => {
-              setTheorycraftSlot(idx);
-              setReferenceTab("theorycraft");
-              referenceSectionRef.current?.scrollIntoView({
-                behavior: "smooth",
-                block: "start",
-              });
-            }}
-          />
-        ))}
+        {state.squad.map((slot, idx) => {
+          const exactReq =
+            state.startMode === "cold"
+              ? activeSimResult.requiredChargeEffByOp[slot.operatorName]
+              : undefined;
+          const tolerantReq =
+            state.startMode === "cold" && exactReq != null
+              ? computeTolerantChargeThreshold(
+                  activeSimResult.chargeBreakdownByOp[slot.operatorName],
+                  exactReq,
+                  activeTolerancePct,
+                  "cold"
+                )
+              : undefined;
+          return (
+            <CombatSquadCard
+              key={`slot-${idx}`}
+              slotIndex={idx}
+              loadout={slot}
+              panel={baseEvaluation.panelByOp[slot.operatorName]}
+              startMode={state.startMode}
+              requiredChargeEff={exactReq}
+              tolerantChargeEff={tolerantReq}
+              squadNames={squadNames}
+              isMainControl={slot.operatorName === activeMainControlOp}
+              isFineTuning={fineTuneSlot === idx}
+              onChangeSlot={(nextSlot) => handleChangeSlot(idx, nextSlot)}
+              onSelectOperator={(nextOp) => handleSelectOperatorInSlot(idx, nextOp)}
+              onSetMainControl={() => handleSetMainControl(slot.operatorName)}
+              onMoveSlot={(delta) => handleMoveSlot(idx, delta)}
+              onSwapSquadSlot={(fromIdx) => handleSwapSquadSlots(fromIdx, idx)}
+              onDropOperator={(opName) => handleDropOperatorOnSlot(idx, opName)}
+              onDropWeapon={(wpn) => handleDropWeaponOnSlot(idx, wpn)}
+              onDropSuit={(suit) => handleDropSuitOnSlot(idx, suit)}
+              onDropEquipPiece={(piece) => handleDropEquipPieceOnSlot(idx, piece)}
+              onToggleFineTune={() =>
+                setFineTuneSlot((prev) => (prev === idx ? null : idx))
+              }
+              onInspectTheorycraft={() => {
+                setTheorycraftSlot(idx);
+                setReferenceTab("theorycraft");
+                referenceSectionRef.current?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "start",
+                });
+              }}
+            />
+          );
+        })}
       </section>
 
       {fineTuneSlot !== null && (
@@ -1471,6 +1870,10 @@ export function CombatPlannerPage({
           }
           roster={roster}
           onSelectSlot={setFineTuneSlot}
+          onSwapSquadSlots={handleSwapSquadSlots}
+          onDropWeaponOnSlot={handleDropWeaponOnSlot}
+          onDropSuitOnSlot={handleDropSuitOnSlot}
+          onDropEquipPieceOnSlot={handleDropEquipPieceOnSlot}
           onChangeSlot={handleChangeSlot}
           onClose={() => setFineTuneSlot(null)}
         />
@@ -1491,6 +1894,12 @@ export function CombatPlannerPage({
         squad={state.squad}
         mainControlOp={activeMainControlOp}
         startMode={state.startMode}
+        tolerancePct={activeTolerancePct}
+        ergonomics={activeErgonomics}
+        ceilingErgonomics={recommended.ceilingErgonomics}
+        enemyId={state.target.enemyId}
+        enemyName={activeEnemyName}
+        enemyLevel={state.target.level}
         simResult={activeSimResult}
         audit={activeAudit}
         editableTimeline={editableTimeline}
@@ -1503,6 +1912,7 @@ export function CombatPlannerPage({
         onChangeInsertCursor={setInsertCursor}
         onOpenImportModal={() => setShowImportModal(true)}
         onResetRecommended={handleResetRecommendedRotation}
+        onOptimizeGearForTolerance={handleOptimizeGearForActiveTolerance}
         onClearScratch={handleClearScratch}
         onDropOnTrack={handleDropOnTrack}
         onQuickInsertSkill={handleQuickInsertSkill}
@@ -1599,6 +2009,9 @@ export function CombatPlannerPage({
             timelineSteps={editableTimeline}
             focusSlotIndex={theorycraftSlot}
             onSelectFocusSlot={setTheorycraftSlot}
+            onSwapSquadSlots={handleSwapSquadSlots}
+            onDropWeaponOnSlot={handleDropWeaponOnSlot}
+            onDropSuitOnSlot={handleDropSuitOnSlot}
             onChangeSlot={(slotIdx, nextSlot, label) =>
               handleChangeSlot(slotIdx, nextSlot, label)
             }

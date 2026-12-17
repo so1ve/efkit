@@ -11,11 +11,14 @@ import {
   Sliders,
 } from "lucide-react";
 import {
+  COMBAT_CATALOG,
   computeChargeGearTierTable,
   computePotentialRefineLadder,
   computeSuitSpreadsheet,
+  computeTolerantChargeThreshold,
   computeWeaponSpreadsheet,
   evaluateCustomChargeFormula,
+  formatSpBars,
   formatTheorycraftMarkdown,
   resolvePrimaryCarryLoadout,
   ROLE_LABELS,
@@ -26,6 +29,14 @@ import {
   type RotationStepSpec,
   type SingleModeSimulationResult,
 } from "../lib/combat";
+import {
+  clearEfkitDrag,
+  startEfkitDrag,
+  type CombatSquadSlotDragPayload,
+  type CombatSuitDragPayload,
+  type CombatWeaponDragPayload,
+} from "../lib/dnd";
+import { DragGrip, useDraggable, useDropZone } from "./dnd";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   formatWan,
@@ -81,6 +92,86 @@ function deriveCalcSeedFromBreakdown(
   };
 }
 
+type TheoryTabDropPayload =
+  | CombatSquadSlotDragPayload
+  | CombatWeaponDragPayload
+  | CombatSuitDragPayload;
+
+function TheorycraftOperatorTab({
+  slot,
+  idx,
+  active,
+  onSelect,
+  onSwapSquadSlots,
+  onDropWeaponOnSlot,
+  onDropSuitOnSlot,
+}: {
+  slot: OperatorCombatLoadout;
+  idx: number;
+  active: boolean;
+  onSelect: () => void;
+  onSwapSquadSlots?: (fromIdx: number, toIdx: number) => void;
+  onDropWeaponOnSlot?: (idx: number, payload: CombatWeaponDragPayload) => void;
+  onDropSuitOnSlot?: (idx: number, payload: CombatSuitDragPayload) => void;
+}) {
+  const op = COMBAT_CATALOG.operators[slot.operatorName];
+  const { dragProps } = useDraggable({
+    disabled: !onSwapSquadSlots,
+    payload: {
+      channel: "combat-squad-slot",
+      fromSlotIndex: idx,
+      operatorName: slot.operatorName,
+    },
+  });
+  const { isOver, canAccept, dropProps } = useDropZone<TheoryTabDropPayload>({
+    accept: (p): p is TheoryTabDropPayload => {
+      if (p.channel === "combat-squad-slot") {
+        return Boolean(onSwapSquadSlots) && p.fromSlotIndex !== idx;
+      }
+      if (p.channel === "combat-weapon") {
+        return Boolean(onDropWeaponOnSlot && op && op.weaponType === p.weaponType);
+      }
+      if (p.channel === "combat-suit") {
+        return Boolean(onDropSuitOnSlot);
+      }
+      return false;
+    },
+    onDrop: (p) => {
+      if (p.channel === "combat-squad-slot") {
+        onSwapSquadSlots?.(p.fromSlotIndex, idx);
+      } else if (p.channel === "combat-weapon") {
+        onDropWeaponOnSlot?.(idx, p);
+      } else if (p.channel === "combat-suit") {
+        onDropSuitOnSlot?.(idx, p);
+      }
+    },
+  });
+
+  return (
+    <button
+      type="button"
+      {...dragProps}
+      {...dropProps}
+      onClick={onSelect}
+      className={`inline-flex h-8 cursor-grab select-none items-center gap-1.5 rounded border px-2.5 text-xs transition-all active:cursor-grabbing ${
+        isOver
+          ? "border-[var(--accent)] bg-[var(--accent-bg)] ring-2 ring-[var(--accent-bright)] font-bold text-[var(--ink)]"
+          : canAccept
+            ? "border-dashed border-[var(--accent)] bg-[var(--surface-subtle)] font-semibold text-[var(--ink)]"
+            : active
+              ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
+              : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+      }`}
+    >
+      <span className="font-display-num text-[11px] text-[var(--ink-muted)]">
+        0{idx + 1}
+      </span>
+      <OperatorAvatar name={slot.operatorName} size="xs" />
+      <span>{slot.operatorName}</span>
+    </button>
+  );
+}
+
 export function CombatTheorycraftPanel({
   state,
   panels,
@@ -88,6 +179,9 @@ export function CombatTheorycraftPanel({
   timelineSteps,
   focusSlotIndex,
   onSelectFocusSlot,
+  onSwapSquadSlots,
+  onDropWeaponOnSlot,
+  onDropSuitOnSlot,
   onChangeSlot,
   onAutoOptimizeTeamGear,
 }: {
@@ -97,6 +191,9 @@ export function CombatTheorycraftPanel({
   timelineSteps: readonly RotationStepSpec[];
   focusSlotIndex?: number;
   onSelectFocusSlot?: (slotIdx: number) => void;
+  onSwapSquadSlots?: (fromIdx: number, toIdx: number) => void;
+  onDropWeaponOnSlot?: (idx: number, payload: CombatWeaponDragPayload) => void;
+  onDropSuitOnSlot?: (idx: number, payload: CombatSuitDragPayload) => void;
   onChangeSlot: (
     slotIdx: number,
     nextSlot: OperatorCombatLoadout,
@@ -242,7 +339,7 @@ export function CombatTheorycraftPanel({
               全队充能阈值与回能拆解
             </h3>
             <span className="rounded bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[var(--ink-secondary)]">
-              公式：所需充能 = 大招能量 / (净耗技力×0.065 + 战技额外 + 连携回能)
+              公式：所需充能 = 大招能量 / (净耗格数×6.5 + 战技额外 + 连携回能)
             </span>
           </div>
 
@@ -289,7 +386,11 @@ export function CombatTheorycraftPanel({
                 <th className="px-2 py-2 text-right">连携/返能</th>
                 <th className="px-2 py-2 text-right">总基础能</th>
                 <th className="px-2 py-2 text-right">精确充能阈值</th>
-                <th className="px-2 py-2 text-right">少1战技容错</th>
+                <th className="px-2 py-2 text-right">
+                  {(state.tolerancePct ?? 0) > 0
+                    ? `容错阈值 (${state.tolerancePct}%)`
+                    : "少1战技容错"}
+                </th>
                 <th className="px-2 py-2 text-right">当前面板充能</th>
                 <th className="px-2.5 py-2 text-right">达标状态 / 满能时刻</th>
               </tr>
@@ -307,9 +408,19 @@ export function CombatTheorycraftPanel({
                   (p.ultChargeEff - brk.requiredChargeEff) * 100;
                 const passed = isHot || diffPct >= -1e-4;
                 const readyTime = simResult.ultReadyTimeByOp[nm];
+                const tolPct = state.tolerancePct ?? 0;
+                const activeToleranceThreshold =
+                  tolPct > 0
+                    ? computeTolerantChargeThreshold(
+                        brk,
+                        brk.requiredChargeEff,
+                        tolPct,
+                        state.startMode
+                      )
+                    : brk.minusOneBattleThreshold;
                 const survivesMinusOne =
-                  brk.minusOneBattleThreshold != null &&
-                  p.ultChargeEff + 1e-6 >= brk.minusOneBattleThreshold;
+                  activeToleranceThreshold != null &&
+                  p.ultChargeEff + 1e-6 >= activeToleranceThreshold;
 
                 return (
                   <tr
@@ -343,10 +454,12 @@ export function CombatTheorycraftPanel({
                       ) : isHot ? (
                         "—"
                       ) : (
-                        <span title={`蓄能期全队净耗 ${brk.netSpSpent} 技力`}>
+                        <span
+                          title={`蓄能期全队净耗 ${formatSpBars(brk.netSpSpent)}技力`}
+                        >
                           +{brk.spConvertBase.toFixed(1)}
                           <span className="ml-1 text-[10px] text-[var(--ink-muted)]">
-                            ({brk.netSpSpent}技)
+                            (耗{formatSpBars(brk.netSpSpent)})
                           </span>
                         </span>
                       )}
@@ -374,15 +487,17 @@ export function CombatTheorycraftPanel({
                         : `${(brk.requiredChargeEff * 100).toFixed(1)}%`}
                     </td>
                     <td className="px-2 py-2 text-right text-[var(--ink-secondary)]">
-                      {brk.minusOneBattleThreshold != null ? (
+                      {!isHot && activeToleranceThreshold != null ? (
                         <span
                           className={
                             survivesMinusOne
                               ? "font-semibold text-[var(--ok)]"
-                              : "text-[var(--ink-muted)]"
+                              : tolPct > 0
+                                ? "font-semibold text-[var(--warn)]"
+                                : "text-[var(--ink-muted)]"
                           }
                         >
-                          {(brk.minusOneBattleThreshold * 100).toFixed(1)}%
+                          {(activeToleranceThreshold * 100).toFixed(1)}%
                         </span>
                       ) : (
                         "—"
@@ -424,29 +539,20 @@ export function CombatTheorycraftPanel({
       {/* Section 2: Single-Operator Theorycraft Comparison Sheets */}
       <section className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
-          {/* Operator Focus Tabs */}
+          {/* Operator Focus Tabs (Draggable & Droppable for Gear/Weapon Rows) */}
           <div className="flex flex-wrap items-center gap-1.5">
-            {state.squad.map((slot, idx) => {
-              const active = idx === activeSlotIdx;
-              return (
-                <button
-                  key={`sheet-op-${idx}`}
-                  type="button"
-                  onClick={() => setActiveSlotIdx(idx)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-xs transition-colors ${
-                    active
-                      ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
-                      : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                  }`}
-                >
-                  <span className="font-display-num text-[11px] text-[var(--ink-muted)]">
-                    0{idx + 1}
-                  </span>
-                  <OperatorAvatar name={slot.operatorName} size="xs" />
-                  <span>{slot.operatorName}</span>
-                </button>
-              );
-            })}
+            {state.squad.map((slot, idx) => (
+              <TheorycraftOperatorTab
+                key={`sheet-op-${idx}`}
+                slot={slot}
+                idx={idx}
+                active={idx === activeSlotIdx}
+                onSelect={() => setActiveSlotIdx(idx)}
+                onSwapSquadSlots={onSwapSquadSlots}
+                onDropWeaponOnSlot={onDropWeaponOnSlot}
+                onDropSuitOnSlot={onDropSuitOnSlot}
+              />
+            ))}
           </div>
 
           {/* Sub-Sheet Switcher + Metric Basis */}
@@ -491,6 +597,16 @@ export function CombatTheorycraftPanel({
                   {chargeTierRows.map((row) => (
                     <tr
                       key={row.key}
+                      draggable
+                      onDragStart={(e) =>
+                        startEfkitDrag(e, {
+                          channel: "combat-suit",
+                          suitId: row.key,
+                          suitName: `${row.suitLabel} (${(row.chargeEff * 100).toFixed(1)}%)`,
+                          equipIds: [...row.equipIds],
+                        })
+                      }
+                      onDragEnd={clearEfkitDrag}
                       className={
                         row.isCurrent
                           ? "bg-[var(--accent-bg)]/45"
@@ -501,6 +617,7 @@ export function CombatTheorycraftPanel({
                     >
                       <td className="px-2.5 py-2">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          <DragGrip title="拖动此配装方案到干员卡片或号位标签即可套用" />
                           <span className="font-bold text-[var(--ink)]">
                             {row.suitLabel}
                           </span>
@@ -638,7 +755,7 @@ export function CombatTheorycraftPanel({
                 {!calcInput.ignoresTeamSp && (
                   <div className="flex h-8 items-center justify-between rounded border border-[var(--border)] bg-[var(--surface)] px-2">
                     <span className="text-[11px] text-[var(--ink-muted)]">
-                      全队净耗技力 (+{calcOutput.spConvertBase.toFixed(1)}能)
+                      全队净耗格数 (+{calcOutput.spConvertBase.toFixed(1)}能)
                     </span>
                     <div className="inline-flex items-center gap-1">
                       <button
@@ -656,21 +773,24 @@ export function CombatTheorycraftPanel({
                       <input
                         type="number"
                         min={0}
-                        max={2000}
-                        step={50}
-                        value={calcInput.teamNetSpSpent}
-                        aria-label="全队净耗技力"
+                        max={25}
+                        step={0.5}
+                        value={Math.round(calcInput.teamNetSpSpent / 10) / 10}
+                        aria-label="全队净耗技力格数"
                         onChange={(e) =>
                           setCalcInput((p) => ({
                             ...p,
                             teamNetSpSpent: Math.max(
                               0,
-                              Number(e.target.value) || 0
+                              Math.round((Number(e.target.value) || 0) * 100)
                             ),
                           }))
                         }
-                        className="w-12 bg-transparent text-center font-bold text-[var(--ink)] focus:outline-none"
+                        className="w-11 bg-transparent text-center font-bold text-[var(--ink)] focus:outline-none"
                       />
+                      <span className="text-[11px] text-[var(--ink-muted)]">
+                        格
+                      </span>
                       <button
                         type="button"
                         onClick={() =>
@@ -873,9 +993,31 @@ export function CombatTheorycraftPanel({
                     Math.min(100, (r1Pct / maxBar) * 100)
                   );
 
+                  const focusOpWeaponType =
+                    COMBAT_CATALOG.operators[focusSlot.operatorName]
+                      ?.weaponType ?? 1;
                   return (
                     <tr
                       key={w.weaponId}
+                      draggable
+                      onDragStart={(e) =>
+                        startEfkitDrag(
+                          e,
+                          {
+                            channel: "combat-weapon",
+                            weaponId: w.weaponId,
+                            weaponName: w.weaponName,
+                            weaponType: focusOpWeaponType,
+                          },
+                          {
+                            kind: "pill",
+                            badge: "武器",
+                            label: w.weaponName,
+                            iconUrl: w.icon,
+                          }
+                        )
+                      }
+                      onDragEnd={clearEfkitDrag}
                       className={
                         w.isCurrent
                           ? "bg-[var(--accent-bg)]/45"
@@ -883,10 +1025,12 @@ export function CombatTheorycraftPanel({
                       }
                     >
                       <td className="px-2.5 py-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <DragGrip title="拖动武器到兼容干员卡片或标签即可换上" />
                           <img
                             src={w.icon}
                             alt={w.weaponName}
+                            draggable={false}
                             className="h-6 w-6 shrink-0 rounded-xs bg-[var(--surface-subtle)] object-contain"
                           />
                           <div className="min-w-0">
@@ -1048,6 +1192,16 @@ export function CombatTheorycraftPanel({
                   return (
                     <tr
                       key={s.key}
+                      draggable
+                      onDragStart={(e) =>
+                        startEfkitDrag(e, {
+                          channel: "combat-suit",
+                          suitId: s.key,
+                          suitName: s.suitName,
+                          equipIds: [...s.equipIds],
+                        })
+                      }
+                      onDragEnd={clearEfkitDrag}
                       className={
                         s.isCurrent
                           ? "bg-[var(--accent-bg)]/45"
@@ -1056,6 +1210,7 @@ export function CombatTheorycraftPanel({
                     >
                       <td className="px-2.5 py-2">
                         <div className="flex items-center gap-1.5">
+                          <DragGrip title="拖动此套装搭配到任意干员卡片或标签即可换上" />
                           <span className="font-bold text-[var(--ink)]">
                             {s.suitName}
                           </span>

@@ -79,6 +79,7 @@ pub(super) const OP_MIFU: u8 = 29;
 pub(super) const OP_ROSSI: u8 = 30;
 pub(super) const OP_MIMINO: u8 = 31;
 pub(super) const OP_AKEKURI: u8 = 32;
+pub(super) const OP_PURRCHE: u8 = 33;
 
 // Suit codes
 pub(super) const SUIT_ATK01: u8 = 1;
@@ -160,6 +161,7 @@ pub struct SkillCoeffs {
     pub attack_mult: f64,
     pub attack_poise: f64,
     pub attack_atb: f64,
+    pub attack_dur: f64,
     pub plunge_mult: f64,
     pub finisher_mult: f64,
 
@@ -188,19 +190,27 @@ pub struct SkillCoeffs {
     pub laevat_molten_usp: f64,
     pub laevat_ult_base_mult: f64,
     pub laevat_ult_molten_mult: f64,
+    pub laevat_ult_attack_mult: f64,
     pub laevat_burn_dur: f64,
+    pub laevat_burn_extra_scaling: f64,
+    pub laevat_sp_return: f64,
+    pub laevat_ignore_fire_res: f64,
 
     pub typhoea_battle_mult: f64,
     pub typhoea_battle_atb: f64,
     pub typhoea_base_usp: f64,
     pub typhoea_per_stack_usp: f64,
     pub typhoea_burst_rate: f64,
+    pub typhoea_arrow_enhance: f64,
+    pub typhoea_float_atk_up: f64,
+    pub typhoea_ult_rain_mult: f64,
 
     pub jue_wisd_battle_mult: f64,
     pub jue_will_battle_mult: f64,
 
     pub zhuang_per_hit: f64,
     pub zhuang_ult_per_hit: f64,
+    pub zhuang_ult_attack_mult: f64,
     pub zhuang_conduct_bonus: f64,
     pub zhuang_ult_conduct_bonus: f64,
     pub zhuang_final_rate: f64,
@@ -215,6 +225,13 @@ pub struct SkillCoeffs {
     pub yvonne_per_layer_mult: f64,
     pub yvonne_usp_base: f64,
     pub yvonne_usp_per_layer: f64,
+    pub yvonne_sp_return: f64,
+    pub yvonne_ult_dur: f64,
+    pub yvonne_ult_shot_mult: f64,
+    pub yvonne_ult_finisher_mult: f64,
+    pub yvonne_cryst_crit_dmg: f64,
+    pub yvonne_ult_p5_atk_up: f64,
+    pub yvonne_ult_p5_crit_dmg: f64,
 
     pub tang_water_mult: f64,
     pub tang_tornado_mult: f64,
@@ -240,11 +257,36 @@ pub struct SkillCoeffs {
     pub wulfgard_consume_mult: f64,
     pub pograni_sp_return: f64,
     pub lifeng_vuln: f64,
+    pub lifeng_vuln_max_break: f64,
+    pub lifeng_knockdown_proc_mult: f64,
     pub minghe_enhanced_mult: f64,
+    pub minghe_yinlei_mult: f64,
+    pub minghe_crush_amp: f64,
+    pub minghe_team_arts: f64,
+    pub minghe_arts_yinlei_rate: f64,
+    pub minghe_conduct_dur: f64,
+    pub mifu_s1_mult: f64,
+    pub mifu_s2_mult: f64,
+    pub mifu_s3_mult: f64,
+    pub mifu_s3_talent_mult: f64,
+    pub mifu_vuln: f64,
+    pub mifu_vuln_dur: f64,
+    pub mifu_p3_atk_up: f64,
     pub rossi_base_mult: f64,
     pub rossi_break_bonus_mult: f64,
     pub rossi_base_usp: f64,
     pub rossi_break_usp: f64,
+    pub rossi_sp_return: f64,
+    pub rossi_claw_dot_mult: f64,
+    pub rossi_claw_dur: f64,
+    pub rossi_claw_vuln: f64,
+    pub rossi_boil_mult: f64,
+    pub rossi_combo1_mult: f64,
+    pub rossi_combo2_base_mult: f64,
+    pub rossi_combo2_per_layer_mult: f64,
+    pub rossi_combo2_crit_rate: f64,
+    pub rossi_combo2_crit_dmg: f64,
+    pub purrche_counter_mult: f64,
     pub mimino_combo_det_mult: f64,
     pub mimino_combo_amp: f64,
     pub mimino_cancel_mult: f64,
@@ -274,7 +316,6 @@ pub struct SkillCoeffs {
     pub camille_hunt_usp: f64,
     pub camille_hunt_poise: f64,
 
-    pub mifu_vuln: f64,
     pub perlica_conduct_dur: f64,
     pub zhuang_ult_combo_mult: f64,
     pub zhuang_usp_per_pulse: f64,
@@ -339,6 +380,7 @@ impl Default for SkillCoeffs {
             attack_mult: 3.2,
             attack_poise: 17.0,
             attack_atb: 19.0,
+            attack_dur: 2.85,
             plunge_mult: 1.8,
             finisher_mult: 9.0,
             battle_sp_cost: 100.0,
@@ -357,21 +399,29 @@ impl Default for SkillCoeffs {
             sweetpie_base_mult: 3.0,
             sweetpie_per_weapon_mult: 1.0,
             sweetpie_burn_dur: 5.0,
-            laevat_base_mult: 2.8,
+            laevat_base_mult: 1.96,
             laevat_molten_mult: 7.7,
             laevat_molten_usp: 100.0,
             laevat_ult_base_mult: 7.0,
             laevat_ult_molten_mult: 9.0,
+            laevat_ult_attack_mult: 10.44,
             laevat_burn_dur: 5.0,
+            laevat_burn_extra_scaling: 1.0,
+            laevat_sp_return: 0.0,
+            laevat_ignore_fire_res: 20.0,
             typhoea_battle_mult: 4.1,
             typhoea_battle_atb: 23.0,
             typhoea_base_usp: 12.0,
             typhoea_per_stack_usp: 12.0,
             typhoea_burst_rate: 1.3,
+            typhoea_arrow_enhance: 1.6,
+            typhoea_float_atk_up: 0.0,
+            typhoea_ult_rain_mult: 11.0,
             jue_wisd_battle_mult: 5.0,
             jue_will_battle_mult: 3.0,
             zhuang_per_hit: 0.45,
             zhuang_ult_per_hit: 0.81,
+            zhuang_ult_attack_mult: 6.6,
             zhuang_conduct_bonus: 0.09,
             zhuang_ult_conduct_bonus: 0.18,
             zhuang_final_rate: 6.0,
@@ -384,6 +434,13 @@ impl Default for SkillCoeffs {
             yvonne_per_layer_mult: 2.0,
             yvonne_usp_base: 10.0,
             yvonne_usp_per_layer: 30.0,
+            yvonne_sp_return: 0.0,
+            yvonne_ult_dur: 7.0,
+            yvonne_ult_shot_mult: 0.2,
+            yvonne_ult_finisher_mult: 3.0,
+            yvonne_cryst_crit_dmg: 0.2,
+            yvonne_ult_p5_atk_up: 0.0,
+            yvonne_ult_p5_crit_dmg: 0.0,
             tang_water_mult: 1.8,
             tang_tornado_mult: 3.0,
             tang_sp_return_1: 20.0,
@@ -407,11 +464,36 @@ impl Default for SkillCoeffs {
             wulfgard_consume_mult: 10.8,
             pograni_sp_return: 0.0,
             lifeng_vuln: 0.12,
+            lifeng_vuln_max_break: 0.0,
+            lifeng_knockdown_proc_mult: 1.0,
             minghe_enhanced_mult: 7.0,
+            minghe_yinlei_mult: 3.3,
+            minghe_crush_amp: 0.2,
+            minghe_team_arts: 45.0,
+            minghe_arts_yinlei_rate: 0.006,
+            minghe_conduct_dur: 16.0,
+            mifu_s1_mult: 1.5,
+            mifu_s2_mult: 2.0,
+            mifu_s3_mult: 6.0,
+            mifu_s3_talent_mult: 1.2,
+            mifu_vuln: 0.05,
+            mifu_vuln_dur: 16.0,
+            mifu_p3_atk_up: 0.0,
             rossi_base_mult: 1.92,
             rossi_break_bonus_mult: 2.88,
             rossi_base_usp: 15.0,
             rossi_break_usp: 10.0,
+            rossi_sp_return: 0.0,
+            rossi_claw_dot_mult: 0.3,
+            rossi_claw_dur: 25.0,
+            rossi_claw_vuln: 0.12,
+            rossi_boil_mult: 0.24,
+            rossi_combo1_mult: 1.5,
+            rossi_combo2_base_mult: 3.0,
+            rossi_combo2_per_layer_mult: 1.8,
+            rossi_combo2_crit_rate: 0.25,
+            rossi_combo2_crit_dmg: 0.5,
+            purrche_counter_mult: 4.0,
             mimino_combo_det_mult: 2.0,
             mimino_combo_amp: 0.1,
             mimino_cancel_mult: 1.0,
@@ -437,7 +519,6 @@ impl Default for SkillCoeffs {
             camille_hunt_atb: 40.0,
             camille_hunt_usp: 10.0,
             camille_hunt_poise: 20.0,
-            mifu_vuln: 0.12,
             perlica_conduct_dur: 5.0,
             zhuang_ult_combo_mult: 5.4,
             zhuang_usp_per_pulse: 10.0,
@@ -479,7 +560,7 @@ impl Default for SkillCoeffs {
             yvonne_base_ult_mult: 7.0,
             yvonne_frozen_bonus_mult: 6.0,
             lifeng_combo_bonus_mult: 6.0,
-            rossi_ult_crit_dmg: 0.3,
+            rossi_ult_crit_dmg: 0.6,
             akekuri_ult_atb: 80.0,
             mimino_vuln_base: 0.1,
             mimino_vuln_per_will: 0.0002,
@@ -665,5 +746,394 @@ pub fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
         duration_seconds: summary.duration_seconds,
         sims_evaluated,
         nodes_visited,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sim::{FastSimState, StepCompact};
+    use super::*;
+
+    fn dummy_panel(atk: f64) -> PanelSpec {
+        PanelSpec {
+            base_atk_total: atk,
+            permanent_atk_pct: 0.5,
+            flat_atk: 0.0,
+            ability_atk_scalar: 0.3,
+            panel_atk: atk * 1.95,
+            wisd: 300.0,
+            will: 300.0,
+            crit_rate: 0.35,
+            crit_dmg: 0.75,
+            ult_charge_eff: 1.2,
+            effective_ult_cost: 90.0,
+            arts_intensity: 100.0,
+            combo_cd_reduction: 0.0,
+            poise_bonus: 0.0,
+            broken_dmg_bonus: 0.0,
+            normal_atk_bonus: 0.0,
+            battle_dmg_bonus: 0.0,
+            combo_dmg_bonus: 0.0,
+            ult_dmg_bonus: 0.0,
+            all_skill_bonus: 0.0,
+            all_dmg_bonus: 0.2,
+            spell_dmg_bonus: 0.0,
+            elem_dmg_bonus: [0.2; 5],
+            suit_code: 0,
+            suit_val1: 0.0,
+            suit_val2: 0.0,
+            suit_dur: 0.0,
+            stance_is_will: false,
+            wpn_code: 0,
+            wpn_vals: [0.0; 8],
+        }
+    }
+
+    fn mk_slot(name: &str, op_code: u8, elem: u8, role: u8, sk: SkillCoeffs) -> OperatorSlotSpec {
+        OperatorSlotSpec {
+            name: name.to_string(),
+            op_code,
+            element: elem,
+            role,
+            battle_rule: 0,
+            ult_rule: ULT_ALIGN_BURST,
+            potential: 1,
+            level: 80,
+            battle_tags_mask: 0,
+            skills: sk,
+            current_cand_idx: 0,
+            candidates: vec![EquipCandidateSpec {
+                equip_ids: [
+                    "e1".to_string(),
+                    "e2".to_string(),
+                    "e3".to_string(),
+                    "e4".to_string(),
+                ],
+                charge_piece_mask: 0,
+                panel: dummy_panel(1800.0),
+            }],
+        }
+    }
+
+    #[test]
+    fn test_minghe_mifu_rossi_mechanics_chain() {
+        let mut minghe_sk = SkillCoeffs::default();
+        minghe_sk.ult_mult = 14.25;
+        let mut mifu_sk = SkillCoeffs::default();
+        mifu_sk.battle_phys = true;
+        mifu_sk.combo_phys = true;
+        mifu_sk.ult_phys = true;
+        let mut rossi_sk = SkillCoeffs::default();
+        rossi_sk.battle_phys = true;
+        rossi_sk.combo_phys = true;
+
+        let req = CombatSolveRequest {
+            mode: "beam_search_rotation".to_string(),
+            start_mode: "hot".to_string(),
+            horizon_seconds: 0.0,
+            charge_rounds: 0,
+            main_control_slot: 0,
+            primary_carry_slot: 1,
+            max_resistance: 90.0,
+            target: TargetSpec {
+                def: 100.0,
+                poise: 240.0,
+                break_atb: 100.0,
+                res: [0.0; 5],
+            },
+            micro: MicroSpec {
+                liino_toggle_charge: true,
+                jue_prison_pull_and_detonate: true,
+                tang_plunge_detonate: true,
+                jsspsi_ink_soul_detonate: true,
+                sweetpie_field_pickup: true,
+                early_bomb_and_derived_tech: true,
+            },
+            slots: vec![
+                mk_slot("明河", OP_MINGHE, ELEM_PULSE, ROLE_SUB_DPS, minghe_sk),
+                mk_slot("弭弗", OP_MIFU, ELEM_PHYSICAL, ROLE_MAIN_DPS, mifu_sk),
+                mk_slot("洛茜", OP_ROSSI, ELEM_PHYSICAL, ROLE_SUB_DPS, rossi_sk),
+                mk_slot(
+                    "狼卫",
+                    OP_WULFGARD,
+                    ELEM_FIRE,
+                    ROLE_SUPPORT,
+                    SkillCoeffs::default(),
+                ),
+            ],
+            beam_width: 32,
+        };
+        let panels = [dummy_panel(1800.0); 4];
+        let mut st = FastSimState::new(&req, &panels, true);
+
+        // 1. 明河 裂天 on 0-Break target -> directly applies 1 Pulse + 1 Break!
+        st.exec_step(
+            StepCompact {
+                slot: 0,
+                kind: ACT_ULTIMATE_SKILL,
+                phase: PH_BURST,
+                round_idx: 0,
+                wait_tenths: 0,
+            },
+            &req,
+            &panels,
+            None,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(st.armor_break_stacks, 1, "裂天 on 0-break must apply 1 Break");
+        assert_eq!(st.inflict_elem, ELEM_PULSE);
+        assert_eq!(st.inflict_stacks, 1);
+        assert!(st.check_combo_ready(0, &req, &panels), "明河 星移 must light up");
+        assert!(st.check_combo_ready(2, &req, &panels), "洛茜 一段连携 must light up");
+
+        // 2. 洛茜 一段连携 -> opens P2 window without consuming Pulse!
+        st.exec_step(
+            StepCompact {
+                slot: 2,
+                kind: ACT_COMBO_SKILL,
+                phase: PH_BURST,
+                round_idx: 0,
+                wait_tenths: 0,
+            },
+            &req,
+            &panels,
+            None,
+            None,
+            None,
+            false,
+        );
+        assert!(st.rossi_combo2_until > st.t);
+        assert_eq!(st.inflict_stacks, 1, "P1 Rossi combo must not consume Arts");
+        assert!(st.check_combo_ready(2, &req, &panels), "P2 Rossi combo ready immediately");
+
+        // 3. 明河 星移 -> adds 2nd Pulse stack & unlocks 奔霆!
+        st.exec_step(
+            StepCompact {
+                slot: 0,
+                kind: ACT_COMBO_SKILL,
+                phase: PH_BURST,
+                round_idx: 0,
+                wait_tenths: 0,
+            },
+            &req,
+            &panels,
+            None,
+            None,
+            None,
+            false,
+        );
+        assert!(st.minghe_enhanced_until > st.t);
+        assert_eq!(st.inflict_stacks, 2);
+
+        // 4. 明河 奔霆 -> consumes 2 Pulse -> Lv.3 omni-conduct + 3 殷雷 + 1 extra Break (total 2 Break)!
+        st.exec_step(
+            StepCompact {
+                slot: 0,
+                kind: ACT_BATTLE_SKILL,
+                phase: PH_BURST,
+                round_idx: 0,
+                wait_tenths: 0,
+            },
+            &req,
+            &panels,
+            None,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(st.conduct_level, 3);
+        assert!(st.minghe_omni_conduct_until > st.t);
+        assert_eq!(st.minghe_yinlei_stacks, 3);
+        assert_eq!(st.armor_break_stacks, 2);
+
+        // 5. 洛茜 二段连携 -> adds +2 Break (reaching 4 Break) -> lights up 弭弗 拳出无悔!
+        st.exec_step(
+            StepCompact {
+                slot: 2,
+                kind: ACT_COMBO_SKILL,
+                phase: PH_BURST,
+                round_idx: 0,
+                wait_tenths: 0,
+            },
+            &req,
+            &panels,
+            None,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(st.armor_break_stacks, 4);
+        assert!(st.check_combo_ready(1, &req, &panels), "弭弗 拳出无悔 must light up at >=3 Break");
+
+        // 6. 弭弗 拳出无悔 -> jumps mifu_stage to 2 (追形)!
+        st.exec_step(
+            StepCompact {
+                slot: 1,
+                kind: ACT_COMBO_SKILL,
+                phase: PH_BURST,
+                round_idx: 0,
+                wait_tenths: 0,
+            },
+            &req,
+            &panels,
+            None,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(st.mifu_stage, 2);
+
+        // 7. 弭弗 追形 -> consumes 4 Break (>=3), detonates 3 殷雷, unlocks stage 3 (开天)!
+        let dmg_before_crush = st.total_damage;
+        st.exec_step(
+            StepCompact {
+                slot: 1,
+                kind: ACT_BATTLE_SKILL,
+                phase: PH_BURST,
+                round_idx: 0,
+                wait_tenths: 0,
+            },
+            &req,
+            &panels,
+            None,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(st.armor_break_stacks, 0);
+        assert_eq!(st.minghe_yinlei_stacks, 0, "殷雷 must detonate on Crush");
+        assert_eq!(st.mifu_stage, 3, "Consuming >=3 Break must unlock 开天");
+        assert!(st.total_damage - dmg_before_crush > 60_000.0);
+
+        // 8. 弭弗 开天 -> resets mifu_stage to 1!
+        st.exec_step(
+            StepCompact {
+                slot: 1,
+                kind: ACT_BATTLE_SKILL,
+                phase: PH_BURST,
+                round_idx: 0,
+                wait_tenths: 0,
+            },
+            &req,
+            &panels,
+            None,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(st.mifu_stage, 1);
+    }
+
+    #[test]
+    fn test_yvonne_and_laevat_post_ult_rotations() {
+        let panels = [dummy_panel(1900.0); 4];
+        let yv_req = CombatSolveRequest {
+            mode: "beam_search_rotation".to_string(),
+            start_mode: "hot".to_string(),
+            horizon_seconds: 0.0,
+            charge_rounds: 0,
+            main_control_slot: 1,
+            primary_carry_slot: 0,
+            max_resistance: 90.0,
+            target: TargetSpec {
+                def: 100.0,
+                poise: 240.0,
+                break_atb: 100.0,
+                res: [0.0; 5],
+            },
+            micro: MicroSpec {
+                liino_toggle_charge: true,
+                jue_prison_pull_and_detonate: true,
+                tang_plunge_detonate: true,
+                jsspsi_ink_soul_detonate: true,
+                sweetpie_field_pickup: true,
+                early_bomb_and_derived_tech: true,
+            },
+            slots: vec![
+                mk_slot(
+                    "伊冯",
+                    OP_YVONNE,
+                    ELEM_CRYST,
+                    ROLE_MAIN_DPS,
+                    SkillCoeffs::default(),
+                ),
+                mk_slot(
+                    "汤汤",
+                    OP_TANGTANG,
+                    ELEM_CRYST,
+                    ROLE_SUB_DPS,
+                    SkillCoeffs::default(),
+                ),
+                mk_slot(
+                    "赛希",
+                    OP_XAIHI,
+                    ELEM_CRYST,
+                    ROLE_SUPPORT,
+                    SkillCoeffs::default(),
+                ),
+                mk_slot(
+                    "祀",
+                    OP_JSSPSI,
+                    ELEM_CRYST,
+                    ROLE_SUPPORT,
+                    SkillCoeffs::default(),
+                ),
+            ],
+            beam_width: 32,
+        };
+        let yv_sim = plan_and_simulate_standard(&yv_req, &panels, true, true);
+        let yv_atks = yv_sim
+            .steps
+            .iter()
+            .filter(|s| s.slot == 0 && s.kind == ACT_ATTACK_CHAIN)
+            .count();
+        assert!(
+            yv_atks >= 3,
+            "Yvonne hot burst should weave rapid volleys + finisher inside 冷冻射手 (got {yv_atks})"
+        );
+
+        let lv_req = CombatSolveRequest {
+            primary_carry_slot: 0,
+            main_control_slot: 2,
+            slots: vec![
+                mk_slot(
+                    "莱万汀",
+                    OP_LAEVAT,
+                    ELEM_FIRE,
+                    ROLE_MAIN_DPS,
+                    SkillCoeffs::default(),
+                ),
+                mk_slot(
+                    "卡缪",
+                    OP_CAMILLE,
+                    ELEM_FIRE,
+                    ROLE_BATTERY,
+                    SkillCoeffs::default(),
+                ),
+                mk_slot(
+                    "祀",
+                    OP_JSSPSI,
+                    ELEM_CRYST,
+                    ROLE_SUPPORT,
+                    SkillCoeffs::default(),
+                ),
+                mk_slot(
+                    "狼卫",
+                    OP_WULFGARD,
+                    ELEM_FIRE,
+                    ROLE_SUB_DPS,
+                    SkillCoeffs::default(),
+                ),
+            ],
+            ..yv_req
+        };
+        let lv_sim = plan_and_simulate_standard(&lv_req, &panels, true, true);
+        let lv_burst_steps = lv_sim.steps.iter().filter(|s| s.slot == 0).count();
+        assert!(
+            lv_burst_steps >= 7,
+            "Laevatain hot burst should utilize full 15s 黄昏 window (got {lv_burst_steps} steps)"
+        );
     }
 }

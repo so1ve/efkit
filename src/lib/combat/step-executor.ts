@@ -1,6 +1,7 @@
 import {
   COMBAT_CATALOG,
   ELEMENT_LABELS,
+  formatSpBars,
   type CombatCatalogOperator,
   type CombatElement,
   type EnemyTargetConfig,
@@ -31,7 +32,9 @@ import {
   computeDamageBreakdown,
   describeMissingComboCondition,
   distributeTeamSpUltCharge,
+  recordPograniSpRecovery,
   settleExpiredJsspsiInk,
+  snapshotStepHudState,
   SP_NATURAL_REGEN_PER_SEC,
   triggerChangxiSuitIfEquipped,
   triggerForcedAnomaly,
@@ -53,6 +56,18 @@ const TEAM_ULT_BUFFER_OPERATORS = new Set([
   "梨诺",
   "米米诺",
 ]);
+
+const SHORT_INFLICTION_NOUN: Record<CombatElement, string> = {
+  Physical: "破防",
+  Fire: "火",
+  Pulse: "电",
+  Cryst: "冰",
+  Natural: "自然",
+};
+
+function formatInflictionOrbHint(elem: CombatElement, stacks: number): string {
+  return `${stacks}层${SHORT_INFLICTION_NOUN[elem]}`;
+}
 
 interface StepExecContext {
   rt: SimRuntime;
@@ -144,8 +159,8 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
     rt.liinoToggleCdUntil = rt.t + 3.2;
 
     actionLabel = wasHighSong
-      ? "姿态中止关高歌 → 重开闪耀焦点 (0+25技力)"
-      : "穿插开关闪耀焦点 (0技力中止 + 25技力重开)";
+      ? "姿态中止关高歌 → 重开闪耀焦点（耗0.25格技力）"
+      : "穿插开关闪耀焦点（0技力中止 + 0.25格重开）";
     triggerSource = "后台零帧穿插";
     microTechTag = wasHighSong
       ? "提前关高歌解锁充能"
@@ -170,8 +185,8 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
     distributeTeamSpUltCharge(rt, rawCost, squad, panels, true, inChargeAxis);
     advanceTime(rt, 0.25);
     addPoiseDamage(rt, skills.liino_toggle_poise, panel, squadHasSweetpie);
-    spDeltaNote = "-25 穿插充能";
-    orbHint = "-25充能";
+    spDeltaNote = "-0.25格 开关充能";
+    orbHint = "开关充能";
   } else if (spec.kind === "stance_cancel") {
     rt.microTechTriggers += 1;
     if (opName === "梨诺") {
@@ -186,6 +201,7 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
       microTechTag = "0技力姿态中止";
       advanceTime(rt, 0.2);
       spDeltaNote = "0 (不耗技力)";
+      orbHint = wasHigh ? "关高歌" : "关演唱";
     } else if (opName === "祀") {
       if (rt.jsspsiInkUntil <= rt.t && rt.jsspsiInkRecordedPool <= 0) {
         diag.missingDerivedReason =
@@ -241,7 +257,7 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
       rt.sp = Math.max(0, rt.sp - rawCost);
       rt.spConsumed += rawCost;
       rt.miminoUnitUntil = 0;
-      actionLabel = "区域肃清（50技力提前引爆守备单元+破防）";
+      actionLabel = "区域肃清（耗0.5格技力提前引爆守备单元+破防）";
       triggerSource = "手动提前引爆";
       microTechTag = "区域肃清提前引爆";
       rt.teamAmpBuffs = upsertTimedEffect(rt.teamAmpBuffs, {
@@ -268,7 +284,7 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
       distributeTeamSpUltCharge(rt, rawCost, squad, panels, true, inChargeAxis);
       advanceTime(rt, 0.65);
       addPoiseDamage(rt, skills.mimino_cancel_poise, panel, squadHasSweetpie);
-      spDeltaNote = "-50 肃清引爆";
+      spDeltaNote = "-0.5格 肃清引爆";
       orbHint = "肃清引爆";
     } else {
       actionLabel = `${opName} 姿态收尾`;
@@ -304,7 +320,7 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
         if (vCnt >= 1) {
           rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
             id: "vuln:tangtang",
-            label: "呼风唤浪多龙卷法脆",
+            label: "呼风唤浪法术脆弱",
             element: "Spell",
             value: vCnt >= 2 ? tangSkills.tang_vuln_2 : tangSkills.tang_vuln_1,
             expiresAt: rt.t + 15,
@@ -315,7 +331,7 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
           ) {
             rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
               id: "vuln:luocao_spell",
-              label: "落草荡寇法易伤",
+              label: "落草荡寇法术易伤",
               element: "Spell",
               value: tangPanel.weaponSkillBb.spell_damage_taken_up,
               expiresAt: rt.t + (tangPanel.weaponSkillBb.duration2 ?? 20),
@@ -349,7 +365,7 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
           tangPanel,
           squadHasSweetpie
         );
-        orbHint = "爆浪+1冰";
+        orbHint = "下落爆浪";
       }
     } else {
       if (squad.some((s) => s.operatorName === "汤汤")) {
@@ -358,6 +374,7 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
       }
       actionLabel = "下落攻击";
       triggerSource = "空中下落";
+      orbHint = "下落攻击";
       primaryBreakdown = computeDamageBreakdown(rt, panel, loadout, target, {
         hitLabel: `${opName} 下落攻击`,
         element: atkElem,
@@ -375,6 +392,7 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
       diag.missingDerivedReason = `破晦阵仅触发 ${rt.jueClusterHits}/2 次重击集束打击，实战尚未解锁二段终结`;
     }
     rt.jueP2Ready = false;
+    rt.jueP2WindowUntil = 0;
     rt.jueArrayUntil = 0;
 
     const mult = isWisd ? skills.jue_p2_wisd_mult : skills.jue_p2_will_mult;
@@ -456,7 +474,9 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
     triggerSource = "走位零帧拾取";
     microTechTag = "顺路拾武/蜜饼回转";
     advanceTime(rt, 0.2);
-    spDeltaNote = spGain > 0 ? `+${spGain} 蜜饼点心` : "叠热切天性+无底库";
+    spDeltaNote =
+      spGain > 0 ? `+${formatSpBars(spGain)} 点心回技力` : "叠热切天性+无底库";
+    orbHint = spGain > 0 ? `回${formatSpBars(spGain)}` : "拾取武器";
   } else {
     // finisher
     actionLabel = "失衡处决";
@@ -484,8 +504,8 @@ function execMicroOrStanceStep(ctx: StepExecContext): StepOutcome {
 
     advanceTime(rt, 1.2);
     addSp(rt, enemyBreakAtb, panel);
-    spDeltaNote = `+${enemyBreakAtb} 处决回技力`;
-    orbHint = `+${enemyBreakAtb}技力`;
+    spDeltaNote = `+${formatSpBars(enemyBreakAtb)} 处决回技力`;
+    orbHint = `回${formatSpBars(enemyBreakAtb)}`;
     rt.recentEvents.add("lastcombo");
   }
 
@@ -519,17 +539,115 @@ function execAttackChainStep(ctx: StepExecContext): StepOutcome {
 
   const inLaevatUlt = opName === "莱万汀" && rt.laevatUltUntil > rt.t;
   const inZhuangUlt = opName === "庄方宜" && rt.zhuangUltUntil > rt.t;
+  const inYvonneUlt = opName === "伊冯" && rt.yvonneUltUntil > rt.t;
+  const isYvonneUltFinisher =
+    inYvonneUlt &&
+    (rt.yvonneUltStage >= 3 || rt.yvonneUltUntil - rt.t <= 2.3);
+
+  if (inYvonneUlt && !isYvonneUltFinisher) {
+    const duration = 1.65;
+    rt.yvonneUltStacks = Math.min(10, rt.yvonneUltStacks + 5);
+    rt.yvonneUltStage += 1;
+    const actionLabel = `小嘀嗒强化连射（叠暴击 ${rt.yvonneUltStacks}/10${
+      rt.yvonneUltStacks >= 10 ? " +30%暴伤" : ""
+    }）`;
+    const primaryBreakdown = computeDamageBreakdown(rt, panel, loadout, target, {
+      hitLabel: `${opName} ${actionLabel}`,
+      element: "Cryst",
+      skillMult: skills.yvonne_ult_shot_mult * 8,
+      skillKind: "attack",
+    });
+    advanceTime(rt, duration);
+    addSp(rt, 12, panel);
+    addPoiseDamage(rt, 8, panel, squadHasSweetpie);
+    return {
+      actionLabel,
+      triggerSource: "冷冻射手驻场",
+      microTechTag: `小嘀嗒速射叠暴 (${rt.yvonneUltStacks}/10)`,
+      orbHint: `嘀嗒${rt.yvonneUltStacks}/10`,
+      spDeltaNote: "+0.12格 强化连射",
+      primaryBreakdown,
+      reactionBreakdown: null,
+      creditedFollowUpDamage: 0,
+    };
+  }
+
+  if (isYvonneUltFinisher) {
+    const duration = 1.85;
+    rt.yvonneUltStacks = 10;
+    const hasFrz = rt.frozenUntil > rt.t;
+    const actionLabel = hasFrz
+      ? "冷冻终结重击（满10层暴击 + 碎冰额外爆发）"
+      : "冷冻终结重击（满10层暴击终结射击）";
+    const volleyBrk = computeDamageBreakdown(rt, panel, loadout, target, {
+      hitLabel: "伊冯 小嘀嗒收尾连射",
+      element: "Cryst",
+      skillMult: skills.yvonne_ult_shot_mult * 4,
+      skillKind: "attack",
+    });
+    const finisherMult =
+      skills.yvonne_ult_finisher_mult +
+      (hasFrz ? skills.yvonne_frozen_bonus_mult : 0);
+    const finisherBrk = computeDamageBreakdown(rt, panel, loadout, target, {
+      hitLabel: `${opName} ${actionLabel}`,
+      element: "Cryst",
+      skillMult: finisherMult,
+      skillKind: "ult",
+    });
+    const primaryBreakdown: DamageMultiplierBreakdown = {
+      ...finisherBrk,
+      skillMultiplier: volleyBrk.skillMultiplier + finisherMult,
+      expectedDamage: volleyBrk.expectedDamage + finisherBrk.expectedDamage,
+    };
+    let creditedFollowUpOperator: string | undefined;
+    let creditedFollowUpDamage = 0;
+    const cluster = tryTriggerJueClusterStrike(rt, squad, panels, target);
+    if (cluster) {
+      creditedFollowUpOperator = "诀";
+      creditedFollowUpDamage += cluster.damage;
+    }
+    rt.recentEvents.add("lastcombo");
+    if (hasFrz) {
+      rt.recentEvents.add("frozen");
+      rt.frozenUntil = 0;
+      rt.recentEvents.add("consume");
+    }
+    rt.yvonneUltUntil = 0;
+    rt.yvonneUltStacks = 0;
+    rt.yvonneUltStage = 0;
+    advanceTime(rt, duration);
+    addSp(rt, 17, panel);
+    addPoiseDamage(rt, 20, panel, squadHasSweetpie);
+    return {
+      actionLabel,
+      triggerSource: "冷冻射手终结一击",
+      microTechTag: hasFrz ? "满叠暴终结重击碎冰" : "满叠暴终结重击",
+      orbHint: hasFrz ? "终结碎冰" : "终结重击",
+      spDeltaNote: "+0.17格 终结重击",
+      primaryBreakdown,
+      reactionBreakdown: null,
+      creditedFollowUpOperator,
+      creditedFollowUpDamage,
+    };
+  }
+
   const isYvonneQuickHeavy = opName === "伊冯" && rt.yvonneInstantHeavy;
   if (isYvonneQuickHeavy) {
     rt.yvonneInstantHeavy = false;
   }
-  const duration = isYvonneQuickHeavy ? 0.9 : inLaevatUlt ? 1.85 : 2.1;
-  let actionLabel = isYvonneQuickHeavy
-    ? "科技连击（冻结后瞬发强化重击 +50%）"
+  const duration = isYvonneQuickHeavy
+    ? 1.05
     : inLaevatUlt
-      ? "魔剑强化普攻连段 + 重击"
+      ? 2.45
       : inZhuangUlt
-        ? "天理合真强化普攻 + 重击"
+        ? 2.25
+        : skills.attack_dur;
+  let actionLabel = isYvonneQuickHeavy
+    ? `科技连击（冻结后瞬发重击${(loadout.elite ?? 4) >= 3 ? " +50%" : ""}）`
+    : inLaevatUlt
+      ? "魔剑四段强化普攻（第3段挂火+末段重击）"
+      : inZhuangUlt
+        ? "天理合真三段强化普攻 + 重击"
         : `${op.skills.attack.name}（主控普攻+重击）`;
 
   let totalMult = skills.attack_mult;
@@ -541,11 +659,9 @@ function execAttackChainStep(ctx: StepExecContext): StepOutcome {
   let creditedFollowUpDamage = 0;
 
   if (inLaevatUlt) {
-    const p5Mult = (loadout.potential ?? 0) >= 5 ? 1.2 : 1.0;
-    totalMult = (1.46 + 1.82 + 2.6 + 4.56) * p5Mult;
+    totalMult = skills.laevat_ult_attack_mult;
     poise = 24;
     atbGain = 22;
-    orbHint = "魔剑+1火";
     reactionBreakdown = applyArtsInfliction(
       rt,
       panel,
@@ -553,8 +669,12 @@ function execAttackChainStep(ctx: StepExecContext): StepOutcome {
       target,
       "Fire"
     );
+    orbHint =
+      rt.inflictElem === "Fire" && rt.inflictStacks > 0
+        ? formatInflictionOrbHint("Fire", rt.inflictStacks)
+        : "魔剑挂火";
   } else if (inZhuangUlt) {
-    totalMult = 1.5 + 2.1 + 3.0;
+    totalMult = skills.zhuang_ult_attack_mult;
     poise = 18;
     atbGain = 20;
   } else if (isYvonneQuickHeavy) {
@@ -562,14 +682,14 @@ function execAttackChainStep(ctx: StepExecContext): StepOutcome {
   }
 
   const atkElem: CombatElement =
-    inLaevatUlt || !skills.attack_phys ? op.element : "Physical";
+    inLaevatUlt || inZhuangUlt || !skills.attack_phys ? op.element : "Physical";
 
   const primaryBreakdown = computeDamageBreakdown(rt, panel, loadout, target, {
     hitLabel: actionLabel,
     element: atkElem,
     skillMult: totalMult || 3.2,
     skillKind: "attack",
-    ...(isYvonneQuickHeavy
+    ...(isYvonneQuickHeavy && (loadout.elite ?? 4) >= 3
       ? { extraDmgBonus: 0.5, extraDmgBonusLabel: "科技连击重击" }
       : {}),
   });
@@ -620,9 +740,11 @@ function execAttackChainStep(ctx: StepExecContext): StepOutcome {
       );
       creditedFollowUpOperator = "别礼";
       creditedFollowUpDamage += phantomBrk.expectedDamage;
-      actionLabel += " + 别礼幻影追击(+1层寒)";
+      actionLabel += " + 别礼幻影追击(+1层寒冷附着)";
       orbHint =
-        rt.inflictElem === "Cryst" ? `${rt.inflictStacks}层冰` : "幻影+1冰";
+        rt.inflictElem === "Cryst" && rt.inflictStacks > 0
+          ? formatInflictionOrbHint("Cryst", rt.inflictStacks)
+          : "幻影挂冰";
     }
   }
 
@@ -652,6 +774,9 @@ function execAttackChainStep(ctx: StepExecContext): StepOutcome {
     rt.inflictElem === "Fire" &&
     rt.inflictStacks > 0
   ) {
+    const laevatLo = squad.find((s) => s.operatorName === "莱万汀");
+    const laevatElite = laevatLo?.elite ?? 4;
+    rt.laevatIgnoreFireVal = laevatElite >= 3 ? 20 : laevatElite >= 1 ? 15 : 10;
     rt.lastConsumedStacks = rt.inflictStacks;
     rt.laevatMolten = Math.min(4, rt.laevatMolten + rt.inflictStacks);
     if (rt.laevatMolten >= 4) {
@@ -694,14 +819,14 @@ function execAttackChainStep(ctx: StepExecContext): StepOutcome {
     orbHint = "触发连携";
   }
   if (isYvonneQuickHeavy && !orbHint) {
-    orbHint = "速冻触发";
+    orbHint = "瞬发重击";
   }
 
   return {
     actionLabel,
     triggerSource: "实战主控驻场",
     orbHint,
-    spDeltaNote: `+${atbGain} 重击`,
+    spDeltaNote: `+${formatSpBars(atbGain)} 平A重击`,
     primaryBreakdown,
     reactionBreakdown,
     creditedFollowUpOperator,
@@ -736,10 +861,9 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     rt.camilleHuntReadyUntil = 0;
     rt.microTechTriggers += 1;
     rt.comboTriggers += 1;
-    const p3Mult = (loadout.potential ?? 0) >= 3 ? 1.3 : 1.0;
-    const mult = skills.camille_hunt_mult * p3Mult;
+    const mult = skills.camille_hunt_mult;
     const spGain = skills.camille_hunt_atb;
-    const actionLabel = `追猎（终结派生 0技力连携穿梭 + 回${spGain}技力）`;
+    const actionLabel = `追猎（终结派生 0技力连携穿梭 + 回${formatSpBars(spGain)}技力）`;
 
     rt.lifengComboBuff = true;
     rt.camilleBloodStacks = Math.min(5, rt.camilleBloodStacks + 2);
@@ -784,9 +908,9 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     return {
       actionLabel,
       triggerSource: "猩红坠雨派生替换",
-      microTechTag: `0技力派生追猎 (回${spGain}技力)`,
-      orbHint: `+${Math.round(spGain)}技力`,
-      spDeltaNote: `+${spGain} 追猎免技力`,
+      microTechTag: `免技力派生追猎 (回${formatSpBars(spGain)})`,
+      orbHint: `回${formatSpBars(spGain)}`,
+      spDeltaNote: `+${formatSpBars(spGain)} 追猎回技力`,
       primaryBreakdown,
       reactionBreakdown: null,
       creditedFollowUpDamage: 0,
@@ -815,15 +939,105 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     advanceTime(rt, 0.45);
 
     return {
-      actionLabel: "起墨（15技力拉出墨魂传导伤害与异常）",
+      actionLabel: "起墨（耗0.15格技力拉出墨魂传导伤害与异常）",
       triggerSource: "河山共影二段派生",
-      microTechTag: "起墨15技力拉出墨魂",
-      orbHint: "-15起墨",
-      spDeltaNote: "-15 起墨拉魂",
+      microTechTag: "起墨耗0.15格拉出墨魂",
+      orbHint: "起墨拉魂",
+      spDeltaNote: "-0.15格 起墨拉魂",
       primaryBreakdown: null,
       reactionBreakdown: null,
       creditedFollowUpDamage: 0,
     };
+  }
+
+  // Derived sub-cast #3: 噗切娜 0技力「离我的朋友远点！」
+  if (opName === "噗切娜" && rt.purrcheCounterUntil > rt.t) {
+    rt.purrcheCounterUntil = 0;
+    rt.microTechTriggers += 1;
+    applyWeaponAndSuitProcsOnCast(rt, panel, "battle");
+    const reactionBreakdown = applyArtsInfliction(
+      rt,
+      panel,
+      loadout,
+      target,
+      "Natural"
+    );
+    const primaryBreakdown = computeDamageBreakdown(rt, panel, loadout, target, {
+      hitLabel: "噗切娜 离我的朋友远点！（头槌反击）",
+      element: "Natural",
+      skillMult: skills.purrche_counter_mult,
+      skillKind: "battle",
+      consumeComboBuff: true,
+    });
+    advanceTime(rt, 0.85);
+    addPoiseDamage(rt, 20, panel, squadHasSweetpie);
+    return {
+      actionLabel: "离我的朋友远点！（0技力头槌反击+挂自然附着）",
+      triggerSource: "立盾格挡二段派生",
+      microTechTag: "0技力二段头槌挂自然",
+      orbHint:
+        rt.inflictElem === "Natural" && rt.inflictStacks > 0
+          ? formatInflictionOrbHint("Natural", rt.inflictStacks)
+          : "头槌挂自",
+      spDeltaNote: "免技力",
+      primaryBreakdown,
+      reactionBreakdown,
+      creditedFollowUpDamage: 0,
+    };
+  }
+
+  // Derived sub-cast #4: 米米诺 50技力「区域肃清」
+  if (opName === "米米诺" && rt.miminoUnitUntil > rt.t) {
+    rt.miminoUnitUntil = 0;
+    const rawCost = 50;
+    if (rt.sp < rawCost) {
+      advanceTime(rt, Math.min(4.0, (rawCost - rt.sp) / SP_NATURAL_REGEN_PER_SEC));
+    }
+    rt.sp = Math.max(0, rt.sp - rawCost);
+    rt.spConsumed += rawCost;
+    applyWeaponAndSuitProcsOnCast(rt, panel, "battle");
+    rt.teamAmpBuffs = upsertTimedEffect(rt.teamAmpBuffs, {
+      id: "amp:mimino_phy",
+      label: "临时守备区物理增幅",
+      element: "Physical",
+      value: skills.mimino_cancel_amp,
+      expiresAt: rt.t + 15,
+    });
+    triggerChangxiSuitIfEquipped(rt, panel);
+    const reactionBreakdown = applyPhysicalAnomaly(
+      rt,
+      panel,
+      loadout,
+      target,
+      "stack",
+      false,
+      squad,
+      panels
+    );
+    const primaryBreakdown = computeDamageBreakdown(rt, panel, loadout, target, {
+      hitLabel: "米米诺 区域肃清（手动引爆守备单元+破防）",
+      element: "Physical",
+      skillMult: skills.mimino_cancel_mult,
+      skillKind: "battle",
+      consumeComboBuff: true,
+    });
+    distributeTeamSpUltCharge(rt, rawCost, squad, panels, true, inChargeAxis);
+    advanceTime(rt, 0.75);
+    addPoiseDamage(rt, skills.mimino_cancel_poise, panel, squadHasSweetpie);
+    return {
+      actionLabel: "区域肃清（耗0.5格手动引爆守备单元+1层破防+7%物理增幅）",
+      triggerSource: "区域标记二段派生",
+      orbHint: "区域肃清",
+      spDeltaNote: "耗0.5格",
+      primaryBreakdown,
+      reactionBreakdown,
+      creditedFollowUpDamage: 0,
+    };
+  }
+
+  if (opName === "弭弗" && rt.mifuStage > 1 && rt.mifuStageUntil <= rt.t) {
+    rt.mifuStage = 1;
+    rt.mifuStageUntil = 0;
   }
 
   // Standard Battle Skill
@@ -846,7 +1060,7 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     }
     advanceTime(rt, waitT);
     if (rt.sp < rawCost - 0.5) {
-      warning = `技力不足（需 ${rawCost}，当前 ${Math.round(rt.sp)}）`;
+      warning = `技力不足（需 ${formatSpBars(rawCost)}，当前 ${formatSpBars(rt.sp)}）`;
     }
   }
 
@@ -880,6 +1094,23 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
   ) {
     rt.liinoRefundReadyUntil = 0;
     refundSp += 10;
+  }
+
+  let primarySkillKind: "battle" | "reaction" = "battle";
+  let battlePoise = skills.battle_poise;
+
+  if (opName === "陈千语" && (loadout.elite ?? 4) >= 1) {
+    const stepVal = (loadout.elite ?? 4) >= 2 ? 0.08 : 0.05;
+    rt.chenSlashStacks =
+      rt.chenSlashUntil > rt.t ? Math.min(5, rt.chenSlashStacks + 1) : 1;
+    rt.chenSlashUntil = rt.t + 10;
+    rt.selfAtkBuffs = upsertTimedEffect(rt.selfAtkBuffs, {
+      id: "陈千语:zhanfeng",
+      owner: "陈千语",
+      label: `斩锋(${rt.chenSlashStacks}层)`,
+      value: stepVal * rt.chenSlashStacks,
+      expiresAt: rt.chenSlashUntil,
+    });
   }
 
   applyWeaponAndSuitProcsOnCast(rt, panel, "battle");
@@ -918,7 +1149,6 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
         expiresAt: rt.t + dur,
       });
     }
-    orbHint = wCnt >= 3 ? "3武燃烧" : `${wCnt}层热切`;
     rt.sweetpieHotNature = 0;
     hitElem = "Natural";
     reactionBreakdown = applyArtsInfliction(
@@ -928,6 +1158,14 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       target,
       "Natural"
     );
+    orbHint =
+      wCnt >= 3
+        ? "满层燃烧"
+        : wCnt > 0
+          ? `热切${wCnt}/3`
+          : rt.inflictElem === "Natural" && rt.inflictStacks > 0
+            ? formatInflictionOrbHint("Natural", rt.inflictStacks)
+            : "挂自然";
     if (wCnt >= 3) {
       microTechTag = "3武回收强制燃烧点亮动火套";
       rt.microTechTriggers += 1;
@@ -943,26 +1181,26 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     }
   } else if (opName === "莱万汀") {
     const inUlt = rt.laevatUltUntil > rt.t;
+    rt.laevatIgnoreFireVal = skills.laevat_ignore_fire_res;
     if (inUlt) {
       rt.laevatUltUntil += duration;
     }
     if (rt.laevatMolten >= 4) {
       rt.laevatIgnoreFireUntil = rt.t + 20;
-      const p1Scale = (loadout.potential ?? 0) >= 1 ? 1.2 : 1.0;
-      if (!inUlt && (loadout.potential ?? 0) >= 1) {
-        refundSp += 20;
+      if (skills.laevat_sp_return > 0) {
+        refundSp += skills.laevat_sp_return;
       }
       const basePart = inUlt
         ? skills.laevat_ult_base_mult
         : skills.laevat_base_mult;
-      const extraPart =
-        (inUlt ? skills.laevat_ult_molten_mult : skills.laevat_molten_mult) *
-        p1Scale;
+      const extraPart = inUlt
+        ? skills.laevat_ult_molten_mult
+        : skills.laevat_molten_mult;
       mult = basePart + extraPart;
       actionLabel = inUlt
-        ? "黄昏强化焚灭（4层熔火核爆）"
+        ? "黄昏强化焚灭（4层熔火核爆+强制燃烧+暂停大招计时）"
         : "焚灭（4层熔火引爆+燃烧+回100能量）";
-      orbHint = "4层熔火";
+      orbHint = inUlt ? "魔剑焚灭" : "4层熔火";
       rt.laevatMolten = 0;
       if (!inUlt) extraSelfUsp += skills.laevat_molten_usp;
       reactionBreakdown = triggerForcedAnomaly(
@@ -971,19 +1209,47 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
         loadout,
         target,
         "burning",
-        skills.laevat_burn_dur
+        skills.laevat_burn_dur,
+        skills.laevat_burn_extra_scaling
       );
     } else {
       rt.laevatMolten = Math.min(4, rt.laevatMolten + 1);
       if (rt.laevatMolten >= 4) rt.laevatIgnoreFireUntil = rt.t + 20;
       mult = inUlt ? skills.laevat_ult_base_mult : skills.laevat_base_mult;
-      actionLabel = `焚灭（叠熔火 ${rt.laevatMolten}/4）`;
+      actionLabel = inUlt
+        ? `黄昏强化焚灭（叠熔火 ${rt.laevatMolten}/4）`
+        : `焚灭（叠熔火 ${rt.laevatMolten}/4）`;
       orbHint = `熔火${rt.laevatMolten}/4`;
     }
   } else if (opName === "提弗洛斯") {
     duration = 2.4;
-    actionLabel = "风矢穿林（浮空5连射+强化自然爆发）";
-    mult = skills.typhoea_battle_mult;
+    if (skills.typhoea_float_atk_up > 0) {
+      rt.selfAtkBuffs = upsertTimedEffect(rt.selfAtkBuffs, {
+        id: "提弗洛斯:float_atk",
+        owner: "提弗洛斯",
+        label: "浮空姿态攻刃",
+        value: skills.typhoea_float_atk_up,
+        expiresAt: rt.t + 4,
+      });
+    }
+    const arrowsUsed = Math.min(4, rt.typhoeaArrows);
+    rt.typhoeaArrows = Math.max(0, rt.typhoeaArrows - arrowsUsed);
+    const enhancedShots = Math.min(5, arrowsUsed + 1);
+    const normalShots = 5 - enhancedShots;
+    const perShotAvg = (skills.typhoea_battle_mult - 0.5) / 5;
+    mult =
+      0.5 +
+      perShotAvg * normalShots +
+      perShotAvg * enhancedShots * skills.typhoea_arrow_enhance;
+    let triggeredRain = false;
+    if (rt.typhoeaUltRainCharges > 0) {
+      mult += skills.typhoea_ult_rain_mult;
+      rt.typhoeaUltRainCharges = 0;
+      triggeredRain = true;
+    }
+    actionLabel = triggeredRain
+      ? "风矢穿林（浮空5连射+5轮冰山强化箭雨+自然爆发）"
+      : "风矢穿林（浮空5连射+猎矢强化自然爆发）";
     recoverSp += skills.typhoea_battle_atb;
     let consumedNat = false;
     extraSelfUsp += skills.typhoea_base_usp;
@@ -995,8 +1261,8 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       extraSelfUsp += consumed * skills.typhoea_per_stack_usp;
       consumedNat = true;
     }
-    const bursts = Math.min(3, Math.max(1, rt.typhoeaArrows + 1));
-    rt.typhoeaArrows = Math.max(0, rt.typhoeaArrows - (bursts - 1));
+    const bursts = Math.min(5, enhancedShots);
+    const burstBreakdowns: DamageMultiplierBreakdown[] = [];
     for (let b = 0; b < bursts; b++) {
       const brk = triggerForcedAnomaly(
         rt,
@@ -1005,9 +1271,19 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
         target,
         "natural_burst",
         10,
-        consumedNat ? skills.typhoea_burst_rate : 1.0
+        (consumedNat ? skills.typhoea_burst_rate : 1.0) *
+          skills.typhoea_arrow_enhance
       );
-      if (!reactionBreakdown) reactionBreakdown = brk;
+      if (brk) burstBreakdowns.push(brk);
+    }
+    if (burstBreakdowns.length > 0) {
+      reactionBreakdown = {
+        ...burstBreakdowns[0],
+        expectedDamage: burstBreakdowns.reduce(
+          (sum, item) => sum + item.expectedDamage,
+          0
+        ),
+      };
     }
     const cluster = tryTriggerJueClusterStrike(rt, squad, panels, target);
     if (cluster) {
@@ -1017,15 +1293,22 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
         ? " + 破晦阵集束(2/2解锁二段)"
         : " + 破晦阵集束(1/2)";
     }
+    orbHint = triggeredRain
+      ? "箭雨齐射"
+      : rt.typhoeaRev > 0
+        ? `启示${rt.typhoeaRev}/8`
+        : "自然爆发";
     rt.recentEvents.add("lastcombo");
   } else if (opName === "诀") {
     const isWisd = panel.activeStance !== "阵诀 意";
+    let detonatedPrison = false;
     mult = isWisd ? skills.jue_wisd_battle_mult : skills.jue_will_battle_mult;
     if (
       isWisd &&
       rt.juePrisonUntil > rt.t &&
       microTechs.juePrisonPullAndDetonate
     ) {
+      detonatedPrison = true;
       rt.microTechTriggers += 1;
       rt.juePrisonUntil = 0;
       refundSp += skills.jue_sp_return_wisd;
@@ -1037,8 +1320,8 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
         value: skills.jue_vuln_base,
         expiresAt: rt.t + 6,
       });
-      actionLabel = "摧玉网格（阵诀 智 提前引爆囹圄 +500%激光/返30技力）";
-      microTechTag = "提前引爆囹圄 (返30技力)";
+      actionLabel = "摧玉网格（阵诀 智 提前引爆囹圄 +500%激光 / 返0.3格技力）";
+      microTechTag = "提前引爆囹圄 (返0.3格技力)";
     } else if (!isWisd && microTechs.juePrisonPullAndDetonate) {
       actionLabel = "摧玉网格（阵诀 意 牵引拉球聚怪+挂自然附着）";
       microTechTag = "阵诀 意拉球聚怪";
@@ -1050,6 +1333,11 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       target,
       "Natural"
     );
+    orbHint = detonatedPrison
+      ? "引爆囹圄"
+      : rt.inflictElem && rt.inflictStacks > 0
+        ? formatInflictionOrbHint(rt.inflictElem, rt.inflictStacks)
+        : "挂自然";
   } else if (opName === "庄方宜") {
     const inUlt = rt.zhuangUltUntil > rt.t;
     const hadConduct = rt.conductUntil > rt.t;
@@ -1068,7 +1356,7 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
             : 0;
     const gen = baseGen + p1ExtraSword;
     if (!inUlt && rawCost > 0 && gen === 0 && rt.zhuangSwords < 9) {
-      ctx.diag.suboptimalReactionReason = `已达 ${rt.zhuangSwords} 柄青霆剑且无导电状态，施放惊霆诀产剑数为 0（空耗 ${rawCost} 技力）`;
+      ctx.diag.suboptimalReactionReason = `已达 ${rt.zhuangSwords} 柄青霆剑且无导电状态，施放惊霆诀产剑数为 0（空耗 ${formatSpBars(rawCost)}技力）`;
     }
     if (hadConduct && rawCost > 0) {
       rt.conductUntil = 0;
@@ -1125,6 +1413,10 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     }
   } else if (opName === "艾维文娜") {
     const lances = Math.max(1, rt.avywenLances);
+    const recalledTotal = rt.avywenLances + (rt.avywenStrongLance ? 1 : 0);
+    if ((loadout.elite ?? 4) >= 1 && recalledTotal > 0) {
+      extraSelfUsp += 4 * recalledTotal;
+    }
     mult =
       skills.avywen_base_mult +
       lances * skills.avywen_per_lance_mult +
@@ -1132,6 +1424,7 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     actionLabel = `雷枪 截回（召回 ${lances} 雷枪${
       rt.avywenStrongLance ? "+强雷枪" : ""
     }）`;
+    orbHint = `召回${lances}枪`;
     if (rt.avywenStrongLance) {
       reactionBreakdown = applyArtsInfliction(
         rt,
@@ -1144,12 +1437,15 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     rt.avywenLances = 0;
     rt.avywenStrongLance = false;
   } else if (opName === "伊冯") {
+    if (skills.yvonne_sp_return > 0) {
+      refundSp += skills.yvonne_sp_return;
+    }
     if (
       (rt.inflictElem === "Cryst" || rt.inflictElem === "Natural") &&
       rt.inflictStacks > 0
     ) {
       const layers = rt.inflictStacks;
-      if (layers < 3) {
+      if (layers < 3 && rt.yvonneUltUntil <= rt.t) {
         ctx.diag.suboptimalReactionReason = `仅 ${layers} 层附着提前施放冰冰弹冻结，少拿 ${(3 - layers) * 30} 点以上终结能量与层数倍率`;
       }
       rt.lastConsumedStacks = layers;
@@ -1158,13 +1454,18 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       rt.inflictStacks = 0;
       rt.recentEvents.add("consume");
       if (wasCryst) rt.recentEvents.add("cryst_consumed");
-      rt.yvonneInstantHeavy = true;
+      if (rt.yvonneUltUntil <= rt.t) {
+        rt.yvonneInstantHeavy = true;
+      }
       mult =
         skills.yvonne_consume_base_mult + layers * skills.yvonne_per_layer_mult;
       extraSelfUsp +=
         skills.yvonne_usp_base + layers * skills.yvonne_usp_per_layer;
-      actionLabel = `冰冰弹 β型（消${layers}层附着强制冻结 + 解锁科技连击瞬重击）`;
-      orbHint = `消${layers}冰冻结`;
+      actionLabel =
+        rt.yvonneUltUntil > rt.t
+          ? `冰冰弹 β型（消${layers}层附着强制冻结，铺垫终结重击碎冰）`
+          : `冰冰弹 β型（消${layers}层附着强制冻结 + 解锁科技连击瞬重击）`;
+      orbHint = "消冰冻结";
       reactionBreakdown = triggerForcedAnomaly(
         rt,
         panel,
@@ -1173,6 +1474,9 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
         "frozen",
         6
       );
+      if (panels["阿列什"]) {
+        addUltEnergy(rt, "阿列什", 4, panels["阿列什"], inChargeAxis, false, "battle");
+      }
     } else {
       reactionBreakdown = applyArtsInfliction(
         rt,
@@ -1196,13 +1500,13 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
           : skills.tang_sp_return_1;
       rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
         id: "vuln:tangtang",
-        label: "汤汤水龙卷法脆",
+        label: "水龙卷法术脆弱",
         element: "Spell",
         value: vCnt >= 2 ? skills.tang_vuln_2 : skills.tang_vuln_1,
         expiresAt: rt.t + 15,
       });
       triggerChangxiSuitIfEquipped(rt, panel);
-      actionLabel = `踏潮卷浪！（卷 ${vCnt} 涡流返 ${refundSp} 技力+法脆）`;
+      actionLabel = `踏潮卷浪！（卷 ${vCnt} 涡流返${formatSpBars(refundSp)}技力+法术脆弱）`;
     }
     reactionBreakdown = applyArtsInfliction(
       rt,
@@ -1212,11 +1516,11 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       "Cryst"
     );
     orbHint =
-      rt.inflictElem === "Cryst"
-        ? `${rt.inflictStacks}层冰`
+      rt.inflictElem === "Cryst" && rt.inflictStacks > 0
+        ? formatInflictionOrbHint("Cryst", rt.inflictStacks)
         : vCnt > 0
-          ? `返${refundSp}技`
-          : "+1层冰";
+          ? `返${formatSpBars(refundSp)}`
+          : "挂冰";
   } else if (opName === "艾尔黛拉") {
     if (rt.corruptUntil > rt.t) {
       rt.corruptUntil = 0;
@@ -1230,6 +1534,7 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       });
       triggerChangxiSuitIfEquipped(rt, panel);
       actionLabel = "奔腾的多利（消腐蚀挂物理/法术双脆弱）";
+      orbHint = "双脆弱";
     }
   } else if (opName === "洁尔佩塔") {
     reactionBreakdown = applyArtsInfliction(
@@ -1241,13 +1546,21 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     );
   } else if (opName === "安塔尔") {
     rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
-      id: "vuln:antal_pf",
-      label: "聚焦脆弱",
-      element: "All",
+      id: "vuln:antal_pulse",
+      label: "聚焦电磁脆弱",
+      element: "Pulse",
+      value: skills.antal_vuln,
+      expiresAt: rt.t + 60,
+    });
+    rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
+      id: "vuln:antal_fire",
+      label: "聚焦灼热脆弱",
+      element: "Fire",
       value: skills.antal_vuln,
       expiresAt: rt.t + 60,
     });
     triggerChangxiSuitIfEquipped(rt, panel);
+    orbHint = "电火脆弱";
   } else if (opName === "赛希") {
     mult = 0;
     duration = 0.7;
@@ -1261,6 +1574,7 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       expiresAt: rt.t + 25,
     });
     triggerChangxiSuitIfEquipped(rt, panel);
+    orbHint = "挂晶体";
   } else if (opName === "梨诺") {
     rt.liinoSingingUntil = rt.t + 60;
     rt.teamAtkBuffs = upsertTimedEffect(rt.teamAtkBuffs, {
@@ -1270,6 +1584,7 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       expiresAt: rt.t + 60,
     });
     triggerChangxiSuitIfEquipped(rt, panel);
+    orbHint = "开演唱";
   } else if (opName === "祀") {
     rt.jsspsiInkUntil = rt.t + skills.jsspsi_ink_dur;
     rt.jsspsiInkRate = skills.jsspsi_ink_rate;
@@ -1292,8 +1607,10 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     );
     orbHint =
       rt.inflictElem && rt.inflictStacks > 0
-        ? `${rt.inflictStacks}层${ELEMENT_LABELS[rt.inflictElem].slice(0, 1)}`
-        : `笔意+${ELEMENT_LABELS[slot1Elem].slice(0, 1)}`;
+        ? formatInflictionOrbHint(rt.inflictElem, rt.inflictStacks)
+        : slot1Elem === "Fire"
+          ? "笔意挂火"
+          : "笔意挂冰";
   } else if (opName === "萤石") {
     rt.boundaSlowUntil = rt.t + 6;
     if (microTechs.earlyBombAndDerivedTech) {
@@ -1301,6 +1618,7 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       mult = 0.4;
       actionLabel = "小惊喜（黏附自制炸弹+缓速，待大招提前引爆+30%）";
       microTechTag = "挂黏附炸弹待大招引爆";
+      orbHint = "挂炸弹";
     } else {
       mult = skills.bounda_bomb_mult;
       reactionBreakdown = applyArtsInfliction(
@@ -1318,7 +1636,7 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     refundSp += skills.lastrite_sp_return;
     extraSelfUsp += skills.lastrite_usp;
     rt.lastriteInfusionUntil = rt.t + skills.lastrite_infuse_dur;
-    actionLabel = `塞什卡的秘传（低温灌注主控武器+返${Math.round(skills.lastrite_sp_return)}技力，下次重击幻影挂寒）`;
+    actionLabel = `塞什卡的秘传（低温灌注主控武器+返${formatSpBars(skills.lastrite_sp_return)}技力，下次重击幻影挂寒冷附着）`;
     orbHint = "低温灌注";
     if (mainCtrl === "别礼") {
       microTechTag = "主控不中断普攻穿插灌注";
@@ -1333,7 +1651,13 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       rt.inflictStacks = 0;
       rt.recentEvents.add("consume");
       rt.recentEvents.add("cryst_consumed");
-      recoverSp += [0, 15, 25, 35, 45][Math.min(4, l)];
+      recoverSp +=
+        [0, 15, 25, 35, 45][Math.min(4, l)] +
+        ((loadout.potential ?? 0) >= 1 ? 10 : 0);
+      if ((loadout.elite ?? 4) >= 1) {
+        extraSelfUsp += (loadout.elite ?? 4) >= 2 ? 12 : 9;
+      }
+      orbHint = "消冰冻结";
       reactionBreakdown = triggerForcedAnomaly(
         rt,
         panel,
@@ -1358,6 +1682,7 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       mult = skills.arclight_consume_mult;
       hitElem = "Pulse";
       recoverSp += skills.arclight_consume_atb;
+      orbHint = `回${formatSpBars(recoverSp)}`;
     } else {
       hitElem = "Physical";
     }
@@ -1375,8 +1700,12 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       rt.burningUntil = 0;
       rt.conductUntil = 0;
       rt.recentEvents.add("consume");
+      if ((loadout.elite ?? 4) >= 2) {
+        refundSp += 10;
+      }
       mult = skills.wulfgard_consume_mult;
-      actionLabel = "灼热弹痕（消异常追加高倍射击）";
+      actionLabel = "灼热弹痕（消异常追加高倍射击+返0.1格技力）";
+      orbHint = "消异常";
     } else {
       reactionBreakdown = applyArtsInfliction(
         rt,
@@ -1390,68 +1719,106 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     if (skills.pograni_sp_return > 0) {
       refundSp += skills.pograni_sp_return;
     }
-    const layers = Math.max(1, rt.armorBreakStacks);
-    recoverSp += [0, 5, 15, 25, 35][Math.min(4, layers)];
-    orbHint = `${layers}破防碎甲`;
+    const layers = rt.armorBreakStacks;
+    if (layers > 0) {
+      const gainedSp = [0, 5, 15, 25, 35][Math.min(4, layers)];
+      recoverSp += gainedSp;
+      recordPograniSpRecovery(rt, gainedSp, loadout);
+    }
+    orbHint = layers > 0 ? `${layers}层碎甲` : "首击破防";
     reactionBreakdown = applyPhysicalAnomaly(
       rt,
       panel,
       loadout,
       target,
-      "fracture"
+      "fracture",
+      false,
+      squad,
+      panels
     );
   } else if (opName === "管理员") {
+    let brokeCrystal = false;
+    const hadBreak = rt.armorBreakStacks > 0;
     if (rt.endminCrystal) {
+      brokeCrystal = true;
       mult += 4.0;
       if ((loadout.potential ?? 0) >= 1) {
         refundSp += 50;
       }
-      actionLabel = "构成序列（猛击+引爆源石结晶 +400%）";
-      orbHint = "爆结晶猛击";
+      actionLabel = hadBreak
+        ? "构成序列（猛击+引爆源石结晶 +400%）"
+        : "构成序列（引爆源石结晶 +400% + 直接破防）";
+    } else if (!hadBreak) {
+      actionLabel = "构成序列（无破防目标首击挂1层破防）";
     }
     reactionBreakdown = applyPhysicalAnomaly(
       rt,
       panel,
       loadout,
       target,
-      "crush"
+      "crush",
+      false,
+      squad,
+      panels
     );
+    orbHint = brokeCrystal ? "引爆结晶" : hadBreak ? "猛击" : "1层破防";
   } else if (opName === "黎风") {
-    if (rt.armorBreakStacks === 0) {
+    if (rt.armorBreakStacks <= skills.lifeng_vuln_max_break) {
       rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
         id: "vuln:lifeng",
-        label: "荡浊身物脆",
+        label: "荡浊身物理脆弱",
         element: "Physical",
         value: skills.lifeng_vuln,
         expiresAt: rt.t + 12,
       });
+      triggerChangxiSuitIfEquipped(rt, panel);
     }
+    mult += skills.lifeng_knockdown_proc_mult;
     reactionBreakdown = applyPhysicalAnomaly(
       rt,
       panel,
       loadout,
       target,
       "stack",
-      true
+      true,
+      squad,
+      panels
     );
   } else if (opName === "弭弗") {
     if (rt.mifuStage === 1) {
-      mult = 1.5;
+      mult = skills.mifu_s1_mult;
       refundSp += 50;
-      actionLabel = "清波 断云（拉取聚怪+返50技力）";
+      actionLabel = "清波 断云（拉取聚怪+返0.5格技力，战技切换追形）";
+      orbHint = "断云返技";
       rt.mifuStage = 2;
+      rt.mifuStageUntil = rt.t + 12;
     } else if (rt.mifuStage === 2) {
-      mult = 2.0;
-      const canOpenSky = rt.armorBreakStacks >= 3;
-      actionLabel = "清波 追形（50技力猛击破防）";
+      mult = skills.mifu_s2_mult;
+      battlePoise = 5;
+      const breakBefore = rt.armorBreakStacks;
+      const canOpenSky = breakBefore >= 3;
+      actionLabel = canOpenSky
+        ? `清波 追形（耗0.5格猛击消耗${breakBefore}层破防 → 解锁开天）`
+        : breakBefore > 0
+          ? `清波 追形（耗0.5格猛击消耗${breakBefore}层破防）`
+          : "清波 追形（耗0.5格对无破防目标挂1层破防）";
+      orbHint = canOpenSky
+        ? "解锁开天"
+        : breakBefore > 0
+          ? "追形猛击"
+          : "追形破防";
       reactionBreakdown = applyPhysicalAnomaly(
         rt,
         panel,
         loadout,
         target,
-        "crush"
+        "crush",
+        false,
+        squad,
+        panels
       );
       rt.mifuStage = canOpenSky ? 3 : 1;
+      rt.mifuStageUntil = canOpenSky ? rt.t + 12 : 0;
     } else {
       const hasVulnOrStagger =
         rt.staggerUntil > rt.t ||
@@ -1459,25 +1826,60 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
         activeEffects(rt.enemyVulnDebuffs, rt.t).some(
           (b) => b.element === "Physical" || b.element === "All"
         );
-      mult = 6.0 * (hasVulnOrStagger ? 1.2 : 1.0);
+      const talentMult = hasVulnOrStagger ? skills.mifu_s3_talent_mult : 1.0;
+      mult = skills.mifu_s3_mult * talentMult;
+      primarySkillKind = "reaction";
+      battlePoise = 10;
       actionLabel = hasVulnOrStagger
-        ? "清波 开天（冷面无情 720% 猛击终式）"
-        : "清波 开天（600% 猛击终式）";
-      microTechTag = "清波三艺终式开天";
+        ? `清波 开天（冷面无情 ${Math.round(mult * 100)}% 视为猛击伤害）`
+        : `清波 开天（${Math.round(mult * 100)}% 视为猛击伤害）`;
+      microTechTag = "清波三艺终式开天（视为猛击伤害）";
+      orbHint = "开天终式";
       rt.microTechTriggers += 1;
       rt.mifuStage = 1;
+      rt.mifuStageUntil = 0;
     }
   } else if (opName === "明河") {
-    if (rt.mingheEnhanced) {
+    if (rt.mingheEnhancedUntil > rt.t) {
+      rt.mingheEnhancedUntil = 0;
       mult = skills.minghe_enhanced_mult;
       hitElem = "Pulse";
-      actionLabel = "奔霆（强化冲刺导电+破防）";
-      rt.mingheEnhanced = false;
-      if (rt.inflictElem === "Pulse") {
+      if (skills.minghe_team_arts > 0) {
+        for (const ally of squad) {
+          if (!ally.operatorName) continue;
+          rt.selfArtsIntBuffs = upsertTimedEffect(rt.selfArtsIntBuffs, {
+            id: `${ally.operatorName}:minghe_team_em`,
+            owner: ally.operatorName,
+            label: "霆曦宴夜源石技艺",
+            value: skills.minghe_team_arts,
+            expiresAt: rt.t + 20,
+          });
+        }
+      }
+      const consumedPulse =
+        rt.inflictElem === "Pulse" ? rt.inflictStacks : 0;
+      if (consumedPulse > 0) {
+        rt.lastConsumedStacks = consumedPulse;
         rt.inflictElem = null;
         rt.inflictStacks = 0;
         rt.recentEvents.add("consume");
-        rt.armorBreakStacks = Math.min(4, rt.armorBreakStacks + 1);
+        if ((loadout.potential ?? 0) >= 3) {
+          const prev = activeEffects(rt.selfDmgBuffs, rt.t).find(
+            (b) => b.id === "明河:p3_pulse"
+          );
+          const nextVal = Math.min(
+            0.36,
+            (prev?.value ?? 0) + 0.06 * consumedPulse
+          );
+          rt.selfDmgBuffs = upsertTimedEffect(rt.selfDmgBuffs, {
+            id: "明河:p3_pulse",
+            owner: "明河",
+            label: "流霆逐风电伤",
+            element: "Pulse",
+            value: nextVal,
+            expiresAt: rt.t + 25,
+          });
+        }
       }
       reactionBreakdown = triggerForcedAnomaly(
         rt,
@@ -1485,34 +1887,158 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
         loadout,
         target,
         "conduct",
-        10
+        10,
+        1.0,
+        consumedPulse
       );
+      if (consumedPulse > 0) {
+        const breakRxn = applyPhysicalAnomaly(
+          rt,
+          panel,
+          loadout,
+          target,
+          "stack",
+          false,
+          squad,
+          panels
+        );
+        if (breakRxn && reactionBreakdown) {
+          reactionBreakdown = {
+            ...reactionBreakdown,
+            expectedDamage:
+              reactionBreakdown.expectedDamage + breakRxn.expectedDamage,
+          };
+        } else if (breakRxn) {
+          reactionBreakdown = breakRxn;
+        }
+      }
+      actionLabel =
+        consumedPulse > 0
+          ? `奔霆（消${consumedPulse}层电→Lv.${rt.conductLevel}全伤导电+额外1层破防+殷雷${rt.mingheYinleiStacks}层）`
+          : `奔霆（强制Lv.${rt.conductLevel}全伤导电+殷雷${rt.mingheYinleiStacks}层+全队技艺）`;
+      microTechTag =
+        consumedPulse > 0
+          ? `奔霆消电升Lv.${rt.conductLevel}导电+破防`
+          : "奔霆全类型导电+殷雷";
+      orbHint =
+        consumedPulse > 0 ? `${rt.conductLevel}级导+破` : "奔霆导电";
+      rt.microTechTriggers += 1;
     } else {
       hitElem = "Physical";
+      actionLabel = "镇影（长枪横扫击飞+1层破防）";
       reactionBreakdown = applyPhysicalAnomaly(
         rt,
         panel,
         loadout,
         target,
-        "stack"
+        "stack",
+        true,
+        squad,
+        panels
+      );
+      orbHint = formatInflictionOrbHint(
+        "Physical",
+        Math.max(1, rt.armorBreakStacks)
       );
     }
   } else if (opName === "洛茜") {
-    const hasBrk = rt.armorBreakStacks > 0;
-    mult =
-      skills.rossi_base_mult + (hasBrk ? skills.rossi_break_bonus_mult : 0);
-    extraSelfUsp += skills.rossi_base_usp + (hasBrk ? skills.rossi_break_usp : 0);
+    const hadBrk = rt.armorBreakStacks > 0;
+    mult = skills.rossi_base_mult;
+    hitElem = "Physical";
+    extraSelfUsp += skills.rossi_base_usp;
     reactionBreakdown = applyPhysicalAnomaly(
       rt,
       panel,
       loadout,
       target,
-      "stack"
+      "stack",
+      true,
+      squad,
+      panels
     );
+    if (hadBrk) {
+      extraSelfUsp += skills.rossi_break_usp;
+      if (skills.rossi_sp_return > 0) {
+        refundSp += skills.rossi_sp_return;
+      }
+      battlePoise += 15;
+      if (skills.rossi_claw_vuln > 0) {
+        const clawEnd = rt.t + skills.rossi_claw_dur;
+        rt.rossiClawMarkUntil = clawEnd;
+        rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
+          id: "vuln:rossi_claw_phy",
+          label: "爪印斫痕物易伤",
+          element: "Physical",
+          value: skills.rossi_claw_vuln,
+          expiresAt: clawEnd,
+        });
+        rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
+          id: "vuln:rossi_claw_fire",
+          label: "爪印斫痕火易伤",
+          element: "Fire",
+          value: skills.rossi_claw_vuln,
+          expiresAt: clawEnd,
+        });
+        triggerChangxiSuitIfEquipped(rt, panel);
+        const bleedStart = Math.max(rt.t, rt.rossiClawTickedUntil);
+        const bleedSec = Math.min(8, Math.max(0, clawEnd - bleedStart));
+        if (bleedSec > 0 && skills.rossi_claw_dot_mult > 0) {
+          rt.rossiClawTickedUntil = bleedStart + bleedSec;
+          const bleedBrk = computeDamageBreakdown(rt, panel, loadout, target, {
+            hitLabel: "洛茜 爪印斫痕物理流血",
+            element: "Physical",
+            skillMult: skills.rossi_claw_dot_mult * bleedSec,
+            skillKind: "battle",
+          });
+          creditedFollowUpOperator = "洛茜";
+          creditedFollowUpDamage += bleedBrk.expectedDamage;
+        }
+      }
+      let wolfFireMult = skills.rossi_break_bonus_mult;
+      if (rt.rossiClawMarkUntil > rt.t && skills.rossi_boil_mult > 0) {
+        let effCrit = panel.critRate;
+        for (const b of activeEffects(rt.selfCritRateBuffs, rt.t)) {
+          if (b.owner === "洛茜") effCrit += b.value;
+        }
+        effCrit = Math.max(0, Math.min(1, effCrit));
+        wolfFireMult +=
+          effCrit *
+          skills.rossi_boil_mult *
+          (rt.burningUntil > rt.t ? 1.5 : 1.0);
+      }
+      const wolfBrk = computeDamageBreakdown(rt, panel, loadout, target, {
+        hitLabel: "洛茜 狼之珀灼热追击",
+        element: "Fire",
+        skillMult: wolfFireMult,
+        skillKind: "battle",
+      });
+      creditedFollowUpOperator = "洛茜";
+      creditedFollowUpDamage += wolfBrk.expectedDamage;
+      actionLabel = "血红之影（击飞破防 + 狼之珀灼热追击 + 挂爪印斫痕物/火易伤）";
+      microTechTag = "破防触发狼之珀+爪印斫痕";
+      orbHint = "狼珀斫痕";
+      rt.microTechTriggers += 1;
+    } else {
+      actionLabel = "血红之影（突进击飞+1层破防）";
+      orbHint = formatInflictionOrbHint(
+        "Physical",
+        Math.max(1, rt.armorBreakStacks)
+      );
+    }
+  } else if (opName === "噗切娜") {
+    mult = 0;
+    refundSp += 40;
+    if ((loadout.elite ?? 4) >= 1) {
+      extraSelfUsp += (loadout.elite ?? 4) >= 2 ? 10 : 6;
+    }
+    rt.purrcheCounterUntil = rt.t + 10;
+    actionLabel = "我没有睡着！（立盾格挡返0.4格技力，战技切换0技力头槌）";
+    orbHint = "立盾返技";
   } else if (opName === "米米诺") {
     refundSp += 50;
     rt.miminoUnitUntil = rt.t + 15;
-    actionLabel = "区域标记（黏附守备单元+返50技力，待连携强化引爆）";
+    actionLabel = "区域标记（黏附守备单元+返0.5格技力，待连携强化引爆）";
+    orbHint = "挂守备";
   } else {
     const tags = op.skills.battle.tags;
     if (tags.includes("return")) {
@@ -1529,7 +2055,9 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
         loadout,
         target,
         "stack",
-        tags.includes("airborne") || tags.includes("knockdown")
+        tags.includes("airborne") || tags.includes("knockdown"),
+        squad,
+        panels
       );
     } else if (tags.includes("fireinflict")) {
       reactionBreakdown = applyArtsInfliction(
@@ -1542,7 +2070,7 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       if (opName === "卡缪") {
         rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
           id: "vuln:camille_fire",
-          label: "衔火血翼火脆",
+          label: "衔火血翼灼热脆弱",
           element: "Fire",
           value: skills.camille_vuln,
           expiresAt: rt.t + 45,
@@ -1582,8 +2110,9 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       hitLabel: `${opName} ${actionLabel}`,
       element: hitElem,
       skillMult: mult,
-      skillKind: "battle",
-      consumeComboBuff: true,
+      skillKind: primarySkillKind,
+      isReaction: false,
+      consumeComboBuff: primarySkillKind === "battle",
     });
   }
 
@@ -1616,14 +2145,14 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     rt.sp = Math.min(300, rt.sp + refundSp);
   }
   if (recoverSp > 0) addSp(rt, recoverSp, panel);
-  addPoiseDamage(rt, skills.battle_poise, panel, squadHasSweetpie);
+  addPoiseDamage(rt, battlePoise, panel, squadHasSweetpie);
 
   const spDeltaNote =
     refundSp + recoverSp > 0
-      ? `-${rawCost} / 返+${refundSp + recoverSp}`
+      ? `耗${formatSpBars(rawCost)} / 返${formatSpBars(refundSp + recoverSp)}`
       : rawCost === 0
-        ? "0 (免技力)"
-        : `-${rawCost}`;
+        ? "免技力"
+        : `耗${formatSpBars(rawCost)}`;
 
   return {
     actionLabel,
@@ -1676,13 +2205,39 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
     }
   }
 
+  const isRossiComboP2 = opName === "洛茜" && rt.rossiCombo2Until > rt.t;
   let baseCd = skills.combo_base_cd;
   if (opName === "诀" && panel.activeStance !== "阵诀 意") {
     baseCd = Math.max(6, baseCd - 6);
   }
   const effCd = Math.max(1.5, baseCd * (1 - panel.comboCdReduction));
-  rt.comboReadyAt[opName] = rt.t + effCd;
+  if (!isRossiComboP2) {
+    let appliedCd = effCd;
+    if (
+      opName === "大潘" &&
+      rt.dapanPrepCharges > 0 &&
+      rt.dapanPrepUntil > rt.t
+    ) {
+      rt.dapanPrepCharges -= 1;
+      appliedCd *= 0.6;
+    }
+    rt.comboReadyAt[opName] = rt.t + appliedCd;
+  }
   rt.comboTriggers += 1;
+
+  if (opName === "陈千语" && (loadout.elite ?? 4) >= 1) {
+    const stepVal = (loadout.elite ?? 4) >= 2 ? 0.08 : 0.05;
+    rt.chenSlashStacks =
+      rt.chenSlashUntil > rt.t ? Math.min(5, rt.chenSlashStacks + 1) : 1;
+    rt.chenSlashUntil = rt.t + 10;
+    rt.selfAtkBuffs = upsertTimedEffect(rt.selfAtkBuffs, {
+      id: "陈千语:zhanfeng",
+      owner: "陈千语",
+      label: `斩锋(${rt.chenSlashStacks}层)`,
+      value: stepVal * rt.chenSlashStacks,
+      expiresAt: rt.chenSlashUntil,
+    });
+  }
 
   applyWeaponAndSuitProcsOnCast(rt, panel, "combo");
 
@@ -1690,10 +2245,13 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
   let hitElem: CombatElement = skills.combo_phys ? "Physical" : op.element;
   let uspGain = skills.combo_usp;
   let spGain = skills.combo_atb;
+  let comboPoise = skills.combo_poise;
   let actionLabel = op.skills.combo.name;
   let microTechTag: string | undefined;
   let orbHint: string | undefined;
   let reactionBreakdown: DamageMultiplierBreakdown | null = null;
+  let creditedFollowUpOperator: string | undefined;
+  let creditedFollowUpDamage = 0;
 
   if (opName === "小刻") {
     rt.sweetpieWeaponsHeld = Math.max(0, rt.sweetpieWeaponsHeld - 1);
@@ -1703,7 +2261,8 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       rt.sweetpieWeaponsHeld = Math.max(1, rt.sweetpieWeaponsHeld);
       rt.sweetpieWeaponsOnField = 0;
     }
-    actionLabel = `“很快地砸”（投出武器 + 回12技力 + 强制自然爆发）`;
+    actionLabel = `“很快地砸”（投出武器 + 回${formatSpBars(spGain)}技力 + 强制自然爆发）`;
+    orbHint = "投武回技";
     reactionBreakdown = triggerForcedAnomaly(
       rt,
       panel,
@@ -1716,6 +2275,7 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
     rt.typhoeaArrows = Math.min(4, rt.typhoeaArrows + arrowsGain);
     rt.typhoeaRev = 0;
     actionLabel = `野棘丛生（转 ${arrowsGain} 猎矢+箭阵提升自然爆发）`;
+    orbHint = `猎矢${rt.typhoeaArrows}/4`;
   } else if (opName === "诀") {
     const isWill = panel.activeStance === "阵诀 意";
     hitElem = "Natural";
@@ -1749,7 +2309,7 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       const elemToApply = (rt.inflictElem ??
         rt.lastAppliedSpellElem ??
         "Natural") as Exclude<CombatElement, "Physical">;
-      actionLabel = `应龙四式（阵诀 意 拉球聚怪 + 复制${ELEMENT_LABELS[elemToApply]}附着 + 寒/自脆弱）`;
+      actionLabel = `应龙四式（阵诀 意 拉球聚怪 + 复制${ELEMENT_LABELS[elemToApply]}附着 + 寒冷/自然脆弱）`;
       if (microTechs.juePrisonPullAndDetonate) {
         microTechTag = "阵诀 意拉球+复制同色附着";
         rt.microTechTriggers += 1;
@@ -1763,8 +2323,8 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       );
       orbHint =
         rt.inflictElem && rt.inflictStacks > 0
-          ? `${rt.inflictStacks}层${ELEMENT_LABELS[rt.inflictElem].slice(0, 1)}`
-          : `复制${ELEMENT_LABELS[elemToApply].slice(0, 1)}`;
+          ? formatInflictionOrbHint(rt.inflictElem, rt.inflictStacks)
+          : `挂${SHORT_INFLICTION_NOUN[elemToApply]}`;
     } else {
       mult = microTechs.juePrisonPullAndDetonate
         ? skills.jue_touch_mult
@@ -1772,10 +2332,12 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       actionLabel = microTechs.juePrisonPullAndDetonate
         ? "应龙四式（阵诀 智 设4分身挂囹圄，待战技提前引爆）"
         : "应龙四式（阵诀 智 囹圄自然爆炸）";
+      orbHint = "设囹圄";
     }
   } else if (opName === "梨诺") {
     rt.liinoRefundReadyUntil = rt.t + 30;
-    actionLabel = "悦心音调（+20终结能量 + 下次电/自战技返10技力）";
+    actionLabel = "悦心音调（+20终结能量 + 下次电磁/自然战技返0.1格技力）";
+    orbHint = "回能返技";
   } else if (opName === "祀") {
     const baseLayers = Math.max(1, Math.min(4, rt.lastConsumedStacks));
     const effLayers = Math.min(
@@ -1797,7 +2359,7 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       });
     }
     actionLabel = `成竹在胸（墨龙 ${Math.round(mult * 100)}% 倍率）`;
-    orbHint = `${Math.round(mult * 100)}%墨龙`;
+    orbHint = `墨龙${Math.round(mult * 100)}%`;
   } else if (opName === "米米诺") {
     if (rt.miminoUnitUntil > rt.t && microTechs.earlyBombAndDerivedTech) {
       rt.miminoUnitUntil = 0;
@@ -1818,23 +2380,35 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
         target,
         "stack"
       );
-      actionLabel = "逐次集中射击（强化击落引爆守备单元+破防+10%物增幅）";
+      actionLabel = "逐次集中射击（强化击落引爆守备单元+破防+10%物理增幅）";
       microTechTag = "连携强化引爆守备单元";
+      orbHint = "引爆破防";
     }
   } else if (opName === "弭弗") {
     rt.mifuStage = 2;
+    rt.mifuStageUntil = rt.t + 12;
     rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
       id: "vuln:mifu_phy",
-      label: "拳出无悔物脆",
+      label: "拳出无悔物理脆弱",
       element: "Physical",
       value: skills.mifu_vuln,
-      expiresAt: rt.t + 10,
+      expiresAt: rt.t + skills.mifu_vuln_dur,
     });
-    actionLabel = "拳出无悔（挂物脆 + 战技直跳追形）";
+    triggerChangxiSuitIfEquipped(rt, panel);
+    if (skills.mifu_p3_atk_up > 0) {
+      rt.selfAtkBuffs = upsertTimedEffect(rt.selfAtkBuffs, {
+        id: "弭弗:p3_atk",
+        owner: "弭弗",
+        label: "怒意留心(3潜)攻刃",
+        value: skills.mifu_p3_atk_up,
+        expiresAt: rt.t + 20,
+      });
+    }
+    actionLabel = `拳出无悔（+${Math.round(skills.mifu_vuln * 100)}%物理脆弱 + 战技直跳追形）`;
+    orbHint = "物理脆弱";
   } else if (opName === "卡缪") {
     const p3Scale = (loadout.potential ?? 0) >= 3 ? 1.3 : 1.0;
-    mult *= p3Scale;
-    orbHint = `+${Math.round(spGain)}技力`;
+    orbHint = `回${formatSpBars(spGain)}`;
     if (
       activeEffects(rt.enemyVulnDebuffs, rt.t).some(
         (b) => b.id === "vuln:camille_fire"
@@ -1852,6 +2426,13 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
         value: bloodPerStack * rt.camilleBloodStacks,
         expiresAt: rt.t + 40,
       });
+      rt.teamDmgBuffs = upsertTimedEffect(rt.teamDmgBuffs, {
+        id: "team:camille_blood",
+        label: "血涌苏生队友火伤",
+        element: "Fire",
+        value: bloodPerStack * 0.25 * rt.camilleBloodStacks,
+        expiresAt: rt.t + 40,
+      });
     }
   } else if (opName === "莱万汀") {
     if (rt.laevatUltUntil > rt.t) {
@@ -1860,9 +2441,14 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
     rt.laevatMolten = Math.min(4, rt.laevatMolten + 1);
     if (rt.laevatMolten >= 4) rt.laevatIgnoreFireUntil = rt.t + 20;
     actionLabel = `沸腾（熔火 ${rt.laevatMolten}/4）`;
+    orbHint = `熔火${rt.laevatMolten}/4`;
   } else if (opName === "管理员") {
     rt.endminCrystal = true;
-    actionLabel = "锁闭序列（附着源石结晶）";
+    if (panels["阿列什"]) {
+      addUltEnergy(rt, "阿列什", 4, panels["阿列什"], inChargeAxis, false, "combo");
+    }
+    actionLabel = "锁闭序列（附着源石结晶 +20%物理易伤）";
+    orbHint = "挂结晶";
   } else if (opName === "洁尔佩塔") {
     hitElem = "Natural";
     reactionBreakdown = applyPhysicalAnomaly(
@@ -1871,9 +2457,18 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       loadout,
       target,
       "stack",
-      true
+      true,
+      ctx.squad,
+      panels
     );
+    orbHint =
+      rt.armorBreakStacks > 0
+        ? formatInflictionOrbHint("Physical", rt.armorBreakStacks)
+        : "聚怪破防";
   } else if (opName === "佩丽卡") {
+    if (rt.armorBreakStacks > 0 && (loadout.elite ?? 4) >= 2) {
+      mult *= 1.5;
+    }
     reactionBreakdown = triggerForcedAnomaly(
       rt,
       panel,
@@ -1882,7 +2477,7 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       "conduct",
       skills.perlica_conduct_dur
     );
-    orbHint = `导电Lv.${rt.conductLevel}`;
+    orbHint = `${rt.conductLevel}级导电`;
   } else if (opName === "艾尔黛拉") {
     reactionBreakdown = triggerForcedAnomaly(
       rt,
@@ -1892,8 +2487,13 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       "corrupt",
       7
     );
+    orbHint = "挂腐蚀";
   } else if (opName === "艾维文娜") {
     rt.avywenLances = Math.min(6, rt.avywenLances + 3);
+    if ((loadout.elite ?? 4) >= 1) {
+      uspGain += 12;
+    }
+    orbHint = `雷枪${rt.avywenLances}/6`;
   } else if (opName === "庄方宜") {
     if (rt.zhuangUltUntil > rt.t) {
       mult = skills.zhuang_ult_combo_mult;
@@ -1912,7 +2512,7 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       "conduct",
       10
     );
-    orbHint = `导电Lv.${rt.conductLevel}`;
+    orbHint = `${rt.conductLevel}级导电`;
   } else if (opName === "汤汤") {
     rt.tangVortex = Math.min(2, rt.tangVortex + 1);
     actionLabel = `河水，助我！（生成涡流 ${rt.tangVortex}/2）`;
@@ -1926,6 +2526,10 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       "frozen",
       6
     );
+    if (panels["阿列什"]) {
+      addUltEnergy(rt, "阿列什", 4, panels["阿列什"], inChargeAxis, false, "combo");
+    }
+    orbHint = "挂冻结";
   } else if (opName === "赛希") {
     hitElem = "Cryst";
     if (rt.inflictElem === "Cryst" || rt.frozenUntil > rt.t) {
@@ -1945,6 +2549,10 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       target,
       "Cryst"
     );
+    orbHint =
+      rt.inflictElem === "Cryst" && rt.inflictStacks > 0
+        ? formatInflictionOrbHint("Cryst", rt.inflictStacks)
+        : "冰易伤";
   } else if (opName === "别礼") {
     if (
       trig &&
@@ -1980,47 +2588,108 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
     uspGain =
       skills.lastrite_combo_usp_base +
       Math.max(0, layers - 2) * skills.lastrite_combo_usp_per_layer;
-    actionLabel = `噬冬（斩碎${layers}层寒冷附着 + 回${Math.round(uspGain)}能量 + ${layers * 4}%寒脆）`;
-    orbHint = `${layers}层冰`;
+    actionLabel = `噬冬（斩碎${layers}层寒冷附着 + 回${Math.round(uspGain)}能量 + ${layers * 4}%寒冷脆弱）`;
+    orbHint = `消${layers}层冰`;
   } else if (opName === "弧光") {
-    actionLabel = "鸣雷（导电触发瞬斩 + 回10技力）";
-    orbHint = "+10技力";
+    actionLabel = "鸣雷（导电触发瞬斩 + 回0.1格技力）";
+    orbHint = `回${formatSpBars(spGain || 10)}`;
   } else if (opName === "大潘") {
     reactionBreakdown = applyPhysicalAnomaly(
       rt,
       panel,
       loadout,
       target,
-      "crush"
+      "crush",
+      false,
+      ctx.squad,
+      panels
     );
+    actionLabel = "加料！（4层破防1.2倍强化猛击）";
+    orbHint = "强化猛击";
   } else if (opName === "骏卫") {
     if (rt.pograniOaths > 0) {
       rt.pograniOaths -= 1;
       mult += rt.pograniOaths === 0 ? 4.5 : 1.0;
       spGain += rt.pograniOaths === 0 ? 40 : 10;
     }
-    orbHint = `+${spGain}技力`;
+    recordPograniSpRecovery(rt, spGain, loadout);
+    orbHint = `回${formatSpBars(spGain)}`;
   } else if (opName === "黎风") {
     rt.lifengComboBuff = true;
+    orbHint = "挂连击";
   } else if (opName === "洛茜") {
-    const layers = Math.max(1, rt.inflictStacks);
-    rt.lastConsumedStacks = layers;
-    rt.inflictElem = null;
-    rt.inflictStacks = 0;
-    rt.recentEvents.add("consume");
-    mult = 4.5 + 0.6 * layers;
-    uspGain = 20;
-    rt.armorBreakStacks = Math.min(4, rt.armorBreakStacks + 1);
-    rt.selfCritRateBuffs = upsertTimedEffect(rt.selfCritRateBuffs, {
-      id: "洛茜:crit",
-      owner: "洛茜",
-      label: "燎影暴击",
-      value: 0.25,
-      expiresAt: rt.t + 15,
-    });
+    if (isRossiComboP2) {
+      rt.rossiCombo2Until = 0;
+      const prevElem = rt.inflictElem;
+      const layers = Math.max(1, rt.inflictStacks);
+      if (rt.inflictStacks > 0) {
+        rt.lastConsumedStacks = rt.inflictStacks;
+        rt.inflictElem = null;
+        rt.inflictStacks = 0;
+        rt.recentEvents.add("consume");
+        if (prevElem === "Fire") rt.recentEvents.add("fire_consumed");
+        if (prevElem === "Cryst") rt.recentEvents.add("cryst_consumed");
+      }
+      mult =
+        skills.rossi_combo2_base_mult +
+        layers * skills.rossi_combo2_per_layer_mult;
+      uspGain = 10;
+      comboPoise = 10;
+      rt.selfCritRateBuffs = upsertTimedEffect(rt.selfCritRateBuffs, {
+        id: "洛茜:crit_rate",
+        owner: "洛茜",
+        label: "燎影时刻暴击",
+        value: skills.rossi_combo2_crit_rate,
+        expiresAt: rt.t + 15,
+      });
+      rt.selfCritDmgBuffs = upsertTimedEffect(rt.selfCritDmgBuffs, {
+        id: "洛茜:crit_dmg",
+        owner: "洛茜",
+        label: "燎影时刻暴伤",
+        value: skills.rossi_combo2_crit_dmg,
+        expiresAt: rt.t + 15,
+      });
+      reactionBreakdown = applyPhysicalAnomaly(
+        rt,
+        panel,
+        loadout,
+        target,
+        "stack",
+        true,
+        ctx.squad,
+        panels
+      );
+      rt.armorBreakStacks = Math.min(4, rt.armorBreakStacks + 1);
+      rt.recentEvents.add("noguard");
+      if (rt.rossiClawMarkUntil > rt.t && skills.rossi_boil_mult > 0) {
+        const effCrit = Math.min(1, panel.critRate + skills.rossi_combo2_crit_rate);
+        const boilBrk = computeDamageBreakdown(rt, panel, loadout, target, {
+          hitLabel: "洛茜 沸血暴击灼热追伤",
+          element: "Fire",
+          skillMult:
+            effCrit *
+            skills.rossi_boil_mult *
+            (rt.burningUntil > rt.t ? 1.5 : 1.0),
+          skillKind: "combo",
+        });
+        creditedFollowUpOperator = "洛茜";
+        creditedFollowUpDamage += boilBrk.expectedDamage;
+      }
+      actionLabel = `燎影时刻 二段（消${layers}层附着精准衔接+2层破防+${Math.round(skills.rossi_combo2_crit_rate * 100)}%暴击/${Math.round(skills.rossi_combo2_crit_dmg * 100)}%暴伤）`;
+      microTechTag = "二段连携精准衔接 (+2层破防)";
+      orbHint = "二段+2破";
+      rt.microTechTriggers += 1;
+    } else {
+      rt.rossiCombo2Until = rt.t + 4.5;
+      mult = skills.rossi_combo1_mult;
+      uspGain = 10;
+      comboPoise = 0;
+      actionLabel = "燎影时刻 一段（突袭物理斩击，解锁二段精准衔接）";
+      orbHint = "燎影一段";
+    }
   } else if (opName === "明河") {
     hitElem = "Pulse";
-    rt.mingheEnhanced = true;
+    rt.mingheEnhancedUntil = rt.t + 15;
     reactionBreakdown = applyArtsInfliction(
       rt,
       panel,
@@ -2028,13 +2697,15 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       target,
       "Pulse"
     );
+    actionLabel = "星移（多段电斩挂电磁附着 + 战技替换奔霆）";
+    orbHint = "切换奔霆";
   } else if (opName === "埃特拉") {
     if (rt.frozenUntil > rt.t) {
       mult += skills.estella_frozen_bonus_mult;
     }
     rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
       id: "vuln:whiten",
-      label: "失真物脆",
+      label: "失真物理脆弱",
       element: "Physical",
       value: skills.estella_vuln,
       expiresAt: rt.t + 6,
@@ -2044,7 +2715,14 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       panel,
       loadout,
       target,
-      "stack"
+      "stack",
+      true,
+      ctx.squad,
+      panels
+    );
+    orbHint = formatInflictionOrbHint(
+      "Physical",
+      Math.max(1, rt.armorBreakStacks)
     );
   } else if (opName === "陈千语") {
     reactionBreakdown = applyPhysicalAnomaly(
@@ -2053,7 +2731,13 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       loadout,
       target,
       "stack",
-      true
+      true,
+      ctx.squad,
+      panels
+    );
+    orbHint = formatInflictionOrbHint(
+      "Physical",
+      Math.max(1, rt.armorBreakStacks)
     );
   } else if (opName === "狼卫") {
     actionLabel = "爆裂手雷 β型（后台0技力补灼热附着）";
@@ -2066,7 +2750,7 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
     );
     orbHint =
       rt.inflictElem === "Fire" && rt.inflictStacks > 0
-        ? `${rt.inflictStacks}层灼`
+        ? formatInflictionOrbHint("Fire", rt.inflictStacks)
         : "挂火";
   } else if (opName === "萤石") {
     const elemToApply = rt.inflictElem === "Cryst" ? "Cryst" : "Natural";
@@ -2077,14 +2761,52 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
       target,
       elemToApply
     );
+    orbHint =
+      rt.inflictElem && rt.inflictStacks > 0
+        ? formatInflictionOrbHint(rt.inflictElem, rt.inflictStacks)
+        : `挂${SHORT_INFLICTION_NOUN[elemToApply]}`;
+  } else if (opName === "秋栗") {
+    if ((loadout.elite ?? 4) >= 1) {
+      const ratio = Math.min(
+        (loadout.elite ?? 4) >= 2 ? 0.75 : 0.5,
+        Math.floor(panel.wisd / 10) *
+          ((loadout.elite ?? 4) >= 2 ? 0.015 : 0.01)
+      );
+      spGain = Math.round(spGain * (1 + ratio) * 10) / 10;
+    }
+    orbHint = `回${formatSpBars(spGain)}`;
   } else if (opName === "安塔尔") {
-    reactionBreakdown = applyArtsInfliction(
-      rt,
-      panel,
-      loadout,
-      target,
-      "Pulse"
-    );
+    if (rt.antalLastTrigger === "phys" && !rt.inflictElem) {
+      reactionBreakdown = applyPhysicalAnomaly(
+        rt,
+        panel,
+        loadout,
+        target,
+        "stack",
+        false,
+        ctx.squad,
+        panels
+      );
+      orbHint = formatInflictionOrbHint(
+        "Physical",
+        Math.max(1, rt.armorBreakStacks)
+      );
+    } else {
+      const copyElem = (rt.inflictElem ??
+        rt.lastAppliedSpellElem ??
+        "Pulse") as Exclude<CombatElement, "Physical">;
+      reactionBreakdown = applyArtsInfliction(
+        rt,
+        panel,
+        loadout,
+        target,
+        copyElem
+      );
+      orbHint =
+        rt.inflictElem && rt.inflictStacks > 0
+          ? formatInflictionOrbHint(rt.inflictElem, rt.inflictStacks)
+          : `挂${SHORT_INFLICTION_NOUN[copyElem]}`;
+    }
   }
 
   let primaryBreakdown: DamageMultiplierBreakdown | null = null;
@@ -2108,7 +2830,7 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
   );
   advanceTime(rt, 0.55);
   if (spGain > 0) addSp(rt, spGain, panel);
-  addPoiseDamage(rt, skills.combo_poise, panel, squadHasSweetpie);
+  addPoiseDamage(rt, comboPoise, panel, squadHasSweetpie);
   rt.recentEvents.add("other_combo");
 
   return {
@@ -2117,10 +2839,12 @@ function execComboSkillStep(ctx: StepExecContext): StepOutcome {
     microTechTag,
     orbHint,
     warning,
-    spDeltaNote: spGain > 0 ? `+${spGain} 连携回技力` : "0 (免技力)",
+    spDeltaNote:
+      spGain > 0 ? `+${formatSpBars(spGain)} 连携回技力` : "免技力",
     primaryBreakdown,
     reactionBreakdown,
-    creditedFollowUpDamage: 0,
+    creditedFollowUpOperator,
+    creditedFollowUpDamage,
   };
 }
 
@@ -2173,6 +2897,18 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
   }
   rt.ultEnergy[opName] = 0;
   rt.ultCdReadyAt[opName] = rt.t + skills.ult_cd;
+  if (opName === "陈千语" && (loadout.elite ?? 4) >= 1) {
+    const stepVal = (loadout.elite ?? 4) >= 2 ? 0.08 : 0.05;
+    rt.chenSlashStacks = 5;
+    rt.chenSlashUntil = rt.t + 10;
+    rt.selfAtkBuffs = upsertTimedEffect(rt.selfAtkBuffs, {
+      id: "陈千语:zhanfeng",
+      owner: "陈千语",
+      label: "斩锋(5层)",
+      value: stepVal * 5,
+      expiresAt: rt.chenSlashUntil,
+    });
+  }
   applyWeaponAndSuitProcsOnCast(rt, panel, "ult");
 
   let mult = skills.ult_mult;
@@ -2183,6 +2919,8 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
   let microTechTag: string | undefined;
   let orbHint: string | undefined;
   let reactionBreakdown: DamageMultiplierBreakdown | null = null;
+  let creditedFollowUpOperator: string | undefined;
+  let creditedFollowUpDamage = 0;
 
   if (opName === "小刻") {
     if (microTechs.sweetpieFieldPickup) {
@@ -2198,19 +2936,47 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
       target,
       "Natural"
     );
+    orbHint =
+      spGain > 0
+        ? `回${formatSpBars(spGain)}`
+        : rt.inflictElem === "Natural" && rt.inflictStacks > 0
+          ? formatInflictionOrbHint("Natural", rt.inflictStacks)
+          : "掉点心";
   } else if (opName === "提弗洛斯") {
     rt.typhoeaArrows = Math.min(
       4,
       rt.typhoeaArrows + skills.typhoea_arrows_given
     );
-    actionLabel = "冰山呼告（终结+获2猎矢+5轮强化箭雨）";
+    rt.typhoeaUltRainCharges = 5;
+    if (skills.typhoea_float_atk_up > 0) {
+      rt.selfAtkBuffs = upsertTimedEffect(rt.selfAtkBuffs, {
+        id: "提弗洛斯:float_atk",
+        owner: "提弗洛斯",
+        label: "浮空姿态攻刃",
+        value: skills.typhoea_float_atk_up,
+        expiresAt: rt.t + 8,
+      });
+    }
+    actionLabel = `冰山呼告（终结重矢+获${skills.typhoea_arrows_given}猎矢+预备5轮强化箭雨）`;
+    orbHint = `获${skills.typhoea_arrows_given}猎矢`;
   } else if (opName === "莱万汀") {
-    rt.laevatUltUntil = rt.t + skills.laevat_ult_dur;
-    actionLabel = "黄昏（召唤烈焰魔剑形态）";
+    duration = 1.1;
+    rt.laevatUltUntil = rt.t + duration + skills.laevat_ult_dur;
+    rt.laevatIgnoreFireVal = skills.laevat_ignore_fire_res;
+    actionLabel = "黄昏（召唤烈焰魔剑切主控，15s强化普攻挂火+强化焚灭暂停计时）";
+    orbHint = "开魔剑";
   } else if (opName === "管理员") {
     if (rt.endminCrystal) {
       rt.endminCrystal = false;
       rt.recentEvents.add("consume");
+      rt.recentEvents.add("originium_consumed");
+      rt.selfAtkBuffs = upsertTimedEffect(rt.selfAtkBuffs, {
+        id: "管理员:originium_atk",
+        owner: "管理员",
+        label: "本质瓦解攻刃",
+        value: 0.3,
+        expiresAt: rt.t + 15,
+      });
       mult += skills.endmin_crystal_break_mult;
       if ((loadout.potential ?? 0) >= 3) {
         rt.ultEnergy["管理员"] = Math.min(
@@ -2218,9 +2984,9 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
           (rt.ultEnergy["管理员"] ?? 0) + 15
         );
       }
-      actionLabel = "轰击序列（引爆源石结晶 1400% 核爆）";
+      actionLabel = "轰击序列（引爆源石结晶 1400% 核爆 + 30%攻刃）";
       microTechTag = "终结技引爆源石结晶";
-      orbHint = "1400%结晶";
+      orbHint = "结晶核爆";
       rt.microTechTriggers += 1;
     }
   } else if (opName === "洁尔佩塔") {
@@ -2242,11 +3008,13 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
       target,
       "Natural"
     );
+    orbHint = "法术脆弱";
   } else if (opName === "诀") {
     const isWisd = panel.activeStance !== "阵诀 意";
     rt.jueArrayUntil = rt.t + skills.jue_array_dur;
     rt.jueClusterHits = 0;
     rt.jueP2Ready = false;
+    rt.jueP2WindowUntil = 0;
     if (isWisd) {
       rt.teamAmpBuffs = upsertTimedEffect(rt.teamAmpBuffs, {
         id: "self_jue_amp",
@@ -2265,18 +3033,19 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
         skills.jue_corrupt_dur
       );
       actionLabel = "破晦（设破晦阵+强制25s腐蚀+24%法术增幅，待2重击开二段）";
+      orbHint = "破晦腐蚀";
     } else {
       const vul = Math.min(0.128, panel.will * 0.0002);
       rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
         id: "vuln:jue_ult_cryst",
-        label: "阵诀 意破晦寒脆",
+        label: "破晦寒冷脆弱",
         element: "Cryst",
         value: vul,
         expiresAt: rt.t + 10,
       });
       rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
         id: "vuln:jue_ult_nat",
-        label: "阵诀 意破晦自脆",
+        label: "破晦自然脆弱",
         element: "Natural",
         value: vul,
         expiresAt: rt.t + 10,
@@ -2296,7 +3065,11 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
       }
       actionLabel = copyElem
         ? `破晦（阵诀 意 设破晦阵+复制${ELEMENT_LABELS[copyElem]}附着+双脆弱）`
-        : "破晦（阵诀 意 设破晦阵+寒/自脆弱）";
+        : "破晦（阵诀 意 设破晦阵+寒冷/自然脆弱）";
+      orbHint =
+        rt.inflictElem && rt.inflictStacks > 0
+          ? formatInflictionOrbHint(rt.inflictElem, rt.inflictStacks)
+          : "破晦脆弱";
     }
     if (!microTechs.juePrisonPullAndDetonate) {
       mult += skills.jue_cluster_mult * 2;
@@ -2344,7 +3117,8 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
     }
   } else if (opName === "卡缪") {
     rt.camilleHuntReadyUntil = rt.t + skills.camille_hunt_dur;
-    actionLabel = "猩红坠雨（+40技力 + 解锁0技力追猎连携）";
+    actionLabel = "猩红坠雨（回0.4格技力 + 解锁0技力追猎连携）";
+    orbHint = "解锁追猎";
     reactionBreakdown = applyArtsInfliction(
       rt,
       panel,
@@ -2354,14 +3128,64 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
     );
   } else if (opName === "弭弗") {
     rt.mifuStage = 2;
+    rt.mifuStageUntil = rt.t + 12;
     reactionBreakdown = applyPhysicalAnomaly(
       rt,
       panel,
       loadout,
       target,
       "stack",
-      true
+      true,
+      squad,
+      ctx.panels
     );
+    actionLabel = "绝心（强制击飞破防 + 战技直跳追形）";
+    orbHint = "破防追形";
+  } else if (opName === "明河") {
+    hitElem = "Pulse";
+    const hadBreak = rt.armorBreakStacks > 0;
+    const hadYinlei =
+      rt.mingheYinleiStacks > 0 && rt.mingheYinleiUntil > rt.t;
+    const pulseRxn = applyArtsInfliction(
+      rt,
+      panel,
+      loadout,
+      target,
+      "Pulse"
+    );
+    const crushRxn = applyPhysicalAnomaly(
+      rt,
+      panel,
+      loadout,
+      target,
+      "crush",
+      false,
+      squad,
+      ctx.panels
+    );
+    if (pulseRxn && crushRxn) {
+      reactionBreakdown = {
+        ...crushRxn,
+        hitLabel: `${pulseRxn.hitLabel} + ${crushRxn.hitLabel}`,
+        expectedDamage: pulseRxn.expectedDamage + crushRxn.expectedDamage,
+      };
+    } else {
+      reactionBreakdown = crushRxn ?? pulseRxn;
+    }
+    if (!hadBreak) {
+      actionLabel = "裂天（澄锋挂电磁附着 + 物理异常首击直接挂1层破防）";
+      microTechTag = "无破防目标终结技直接挂破防点亮星移";
+      orbHint = "挂电破防";
+      rt.microTechTriggers += 1;
+    } else if (hadYinlei) {
+      actionLabel = "裂天（澄锋挂电 + 猛击消耗破防并引爆殷雷）";
+      microTechTag = "终结技猛击引爆殷雷";
+      orbHint = "猛击爆雷";
+      rt.microTechTriggers += 1;
+    } else {
+      actionLabel = "裂天（澄锋挂电磁附着 + 猛击消耗破防）";
+      orbHint = "挂电猛击";
+    }
   } else if (opName === "赛希") {
     const ampVal = Math.min(
       skills.xaihi_amp_cap,
@@ -2369,12 +3193,13 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
     );
     rt.teamAmpBuffs = upsertTimedEffect(rt.teamAmpBuffs, {
       id: "amp:seraph_ult",
-      label: "栈溢出寒/自增幅",
+      label: "栈溢出寒冷/自然增幅",
       element: "All",
       value: ampVal,
       expiresAt: rt.t + 12,
     });
     triggerChangxiSuitIfEquipped(rt, panel);
+    orbHint = "法术增幅";
   } else if (opName === "梨诺") {
     const ampVal = Math.min(0.32, 0.12 + panel.will * skills.liino_amp_per_will);
     rt.liinoHighSongUntil = rt.t + skills.liino_high_song_dur;
@@ -2386,7 +3211,7 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
     });
     rt.teamAmpBuffs = upsertTimedEffect(rt.teamAmpBuffs, {
       id: "amp:liino_ult",
-      label: "高歌电/自增幅",
+      label: "高歌电磁/自然增幅",
       element: "All",
       value: ampVal,
       expiresAt: rt.t + 15,
@@ -2400,15 +3225,17 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
       "conduct",
       10
     );
+    orbHint = "高歌导电";
   } else if (opName === "安塔尔") {
     rt.teamAmpBuffs = upsertTimedEffect(rt.teamAmpBuffs, {
       id: "amp:antal_ult",
-      label: "超频电/火增幅",
+      label: "超频电磁/灼热增幅",
       element: "All",
       value: skills.antal_amp,
       expiresAt: rt.t + 12,
     });
     triggerChangxiSuitIfEquipped(rt, panel);
+    orbHint = "超频增幅";
   } else if (opName === "祀") {
     const ampVal = skills.jsspsi_amp;
     rt.teamAmpBuffs = upsertTimedEffect(rt.teamAmpBuffs, {
@@ -2432,9 +3259,11 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
         rt.t,
         rt.comboReadyAt[slot1Name] - 20
       );
-      actionLabel = `谁都不许扫兴（+36%寒火增幅 + 刷新01号位${slot1Name}连携CD）`;
+      actionLabel = `谁都不许扫兴（+36%寒冷/灼热增幅 + 刷新01号位${slot1Name}连携CD）`;
+      orbHint = "刷新连携";
     } else if (slot1Name) {
-      actionLabel = `谁都不许扫兴（+36%寒火增幅 / 01号位${slot1Name}连携已就绪）`;
+      actionLabel = `谁都不许扫兴（+36%寒冷/灼热增幅 / 01号位${slot1Name}连携已就绪）`;
+      orbHint = "双色增幅";
     }
   } else if (opName === "别礼") {
     addUltEnergy(
@@ -2446,10 +3275,11 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
       false,
       "refund"
     );
-    actionLabel = "临终别礼（三段冰镰斩击 + 低温脆性1.5倍寒脆放大）";
-    orbHint = "寒脆×1.5";
+    actionLabel = "临终别礼（三段冰镰斩击 + 低温脆性1.5倍寒冷脆弱放大）";
+    orbHint = "脆弱加深";
   } else if (opName === "庄方宜") {
-    rt.zhuangUltUntil = rt.t + skills.zhuang_ult_dur;
+    duration = 1.0;
+    rt.zhuangUltUntil = rt.t + duration + skills.zhuang_ult_dur;
     rt.zhuangFreeBattleReady = true;
     actionLabel = "万钧风雷（进入天理合真 + 解锁0技力免费3剑战技）";
     orbHint = `${rt.zhuangSwords}剑天理`;
@@ -2469,9 +3299,22 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
       10
     );
     actionLabel = "轰雷掣电（冲刺挂电+引爆电弧强制导电）";
-    orbHint = `导电Lv.${rt.conductLevel}`;
+    orbHint = `${rt.conductLevel}级导电`;
   } else if (opName === "艾维文娜") {
     rt.avywenStrongLance = true;
+    if ((loadout.elite ?? 4) >= 1) {
+      addUltEnergy(rt, "艾维文娜", 4, panel, false, false, "refund");
+    }
+    if ((loadout.elite ?? 4) >= 2) {
+      rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
+        id: "vuln:avywen_pulse",
+        label: "委婉手段电磁脆弱",
+        element: "Pulse",
+        value: 0.1,
+        expiresAt: rt.t + 10,
+      });
+      triggerChangxiSuitIfEquipped(rt, panel);
+    }
     rt.enemyResShreds = upsertTimedEffect(rt.enemyResShreds, {
       id: "res:avywen_pulse",
       label: "强雷枪减电抗",
@@ -2479,34 +3322,92 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
       value: 20,
       expiresAt: rt.t + 8,
     });
+    orbHint = "电磁脆弱";
   } else if (opName === "伊冯") {
-    duration = 2.6;
-    const hasFrz = rt.frozenUntil > rt.t;
-    if (hasFrz) {
-      rt.frozenUntil = 0;
-      rt.recentEvents.add("consume");
-    }
-    mult =
-      skills.yvonne_base_ult_mult +
-      (hasFrz ? skills.yvonne_frozen_bonus_mult : 0);
-    extraCritDmg = 0.4;
-    actionLabel = hasFrz ? "冷冻射手（碎冰终结爆发）" : "冷冻射手";
-    rt.recentEvents.add("lastcombo");
+    duration = 0.75;
+    mult = 0;
+    rt.yvonneUltUntil = rt.t + duration + skills.yvonne_ult_dur;
+    rt.yvonneUltStacks = 0;
+    rt.yvonneUltStage = 1;
+    actionLabel = "冷冻射手（部署小嘀嗒切主控，7s强化连射叠暴+终结重击碎冰）";
+    orbHint = "开小嘀嗒";
   } else if (opName === "黎风") {
     if (rt.lifengComboBuff) {
       mult += skills.lifeng_combo_bonus_mult;
     }
-    reactionBreakdown = applyPhysicalAnomaly(
+    mult += skills.lifeng_knockdown_proc_mult * 2;
+    const kd1 = applyPhysicalAnomaly(
       rt,
       panel,
       loadout,
       target,
       "stack",
-      true
+      true,
+      squad,
+      ctx.panels
     );
+    const kd2 = applyPhysicalAnomaly(
+      rt,
+      panel,
+      loadout,
+      target,
+      "stack",
+      true,
+      squad,
+      ctx.panels
+    );
+    reactionBreakdown =
+      kd1 && kd2
+        ? { ...kd1, expectedDamage: kd1.expectedDamage + kd2.expectedDamage }
+        : (kd1 ?? kd2);
+    orbHint = formatInflictionOrbHint(
+      "Physical",
+      Math.max(1, rt.armorBreakStacks)
+    );
+  } else if (opName === "大潘") {
+    rt.dapanPrepCharges = 1;
+    rt.dapanPrepUntil = rt.t + 20;
+    const p1 = applyPhysicalAnomaly(
+      rt,
+      panel,
+      loadout,
+      target,
+      "stack",
+      true,
+      squad,
+      ctx.panels
+    );
+    const p2 = applyPhysicalAnomaly(
+      rt,
+      panel,
+      loadout,
+      target,
+      "stack",
+      true,
+      squad,
+      ctx.panels
+    );
+    reactionBreakdown =
+      p1 && p2
+        ? { ...p1, expectedDamage: p1.expectedDamage + p2.expectedDamage }
+        : (p1 ?? p2);
+    actionLabel = "切丝入锅！（击飞+6连斩+倒地挂2层破防+备料）";
+    orbHint = "+2层破防";
   } else if (opName === "骏卫") {
     rt.pograniOaths = 5;
-    spGain += 20;
+    orbHint = "5层铁誓";
+  } else if (opName === "阿列什") {
+    hitElem = "Cryst";
+    spGain = skills.ult_atb;
+    reactionBreakdown = applyArtsInfliction(
+      rt,
+      panel,
+      loadout,
+      target,
+      "Cryst"
+    );
+    actionLabel = `大鳞，上钩！（大范围寒伤+挂寒冷附着+回${formatSpBars(spGain)}技力）`;
+    orbHint = "挂冰回技";
   } else if (opName === "洛茜") {
     extraCritDmg = skills.rossi_ult_crit_dmg;
     reactionBreakdown = applyArtsInfliction(
@@ -2516,8 +3417,42 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
       target,
       "Fire"
     );
+    if (rt.rossiClawMarkUntil > rt.t && skills.rossi_boil_mult > 0) {
+      let effCrit = panel.critRate;
+      for (const b of activeEffects(rt.selfCritRateBuffs, rt.t)) {
+        if (b.owner === "洛茜") effCrit += b.value;
+      }
+      effCrit = Math.max(0, Math.min(1, effCrit));
+      const boilBrk = computeDamageBreakdown(rt, panel, loadout, target, {
+        hitLabel: "洛茜 沸血暴击灼热追伤",
+        element: "Fire",
+        skillMult:
+          effCrit *
+          skills.rossi_boil_mult *
+          (rt.burningUntil > rt.t ? 1.5 : 1.0),
+        skillKind: "ult",
+      });
+      creditedFollowUpOperator = "洛茜";
+      creditedFollowUpDamage += boilBrk.expectedDamage;
+    }
+    orbHint =
+      rt.inflictElem === "Fire" && rt.inflictStacks > 0
+        ? formatInflictionOrbHint("Fire", rt.inflictStacks)
+        : "高暴挂火";
   } else if (opName === "秋栗") {
     spGain = skills.akekuri_ult_atb;
+    if ((loadout.elite ?? 4) >= 3) {
+      rt.lifengComboBuff = true;
+    }
+    if ((loadout.potential ?? 0) >= 3) {
+      rt.teamAtkBuffs = upsertTimedEffect(rt.teamAtkBuffs, {
+        id: "team:karin_p3_atk",
+        label: "全力协作全队攻刃",
+        value: 0.1,
+        expiresAt: rt.t + 8,
+      });
+    }
+    orbHint = `回${formatSpBars(spGain)}`;
   } else if (opName === "米米诺") {
     const vul = Math.min(
       skills.mimino_vuln_cap,
@@ -2525,7 +3460,7 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
     );
     rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
       id: "vuln:mimino_ult",
-      label: "转管铳物脆",
+      label: "转管铳物理脆弱",
       element: "Physical",
       value: vul,
       expiresAt: rt.t + 12,
@@ -2537,8 +3472,11 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
       loadout,
       target,
       "stack",
-      true
+      true,
+      squad,
+      ctx.panels
     );
+    orbHint = "物理脆弱";
   } else if (opName === "狼卫") {
     actionLabel = "狼之怒（强制施加燃烧）";
     orbHint = "强制燃烧";
@@ -2574,10 +3512,12 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
     microTechTag,
     orbHint,
     warning,
-    spDeltaNote: spGain > 0 ? `+${spGain} 终结回技力` : `耗 ${ultCost} 能量`,
+    spDeltaNote:
+      spGain > 0 ? `+${formatSpBars(spGain)} 大招回技力` : `耗 ${ultCost} 能量`,
     primaryBreakdown,
     reactionBreakdown,
-    creditedFollowUpDamage: 0,
+    creditedFollowUpOperator,
+    creditedFollowUpDamage,
   };
 }
 
@@ -2662,6 +3602,9 @@ export function executeStepOnRuntime(
   if (!op || !panel || spec.kind === "wait_sp") {
     const waitDur = Math.max(0.4, spec.waitSeconds ?? 1.5);
     const hadInkBeforeWait = rt.jsspsiInkUntil > rt.t;
+    const coolingCombosBefore = squad
+      .map((s) => s.operatorName)
+      .filter((nm) => (rt.comboReadyAt[nm] ?? 0) > rt.t + 0.15);
     advanceTime(rt, waitDur);
     rt.recentEvents.clear();
     const expiredDuringWait = settleExpiredJsspsiInk(rt, false);
@@ -2674,6 +3617,28 @@ export function executeStepOnRuntime(
       }
     }
     const waitGain = Math.round(rt.sp - spBefore);
+    const readyComboOp = coolingCombosBefore.find(
+      (nm) => (rt.comboReadyAt[nm] ?? 0) <= rt.t + 0.35
+    );
+    const settledInkNow = hadInkBeforeWait && rt.jsspsiInkUntil === 0;
+
+    let waitCue: string;
+    if (settledInkNow) {
+      waitCue = "笔意结算";
+    } else if (rt.sp >= 295 && spBefore < 288) {
+      waitCue = "攒满3格技力";
+    } else if (Math.abs(rt.sp - 200) <= 7 && spBefore < 188) {
+      waitCue = "攒满2格技力";
+    } else if (Math.abs(rt.sp - 100) <= 7 && spBefore < 90) {
+      waitCue = "攒满1格技力";
+    } else if (waitGain >= 12 && spBefore < 285) {
+      waitCue = `攒至${formatSpBars(rt.sp)}`;
+    } else if (readyComboOp) {
+      waitCue = `等${readyComboOp}连携`;
+    } else {
+      waitCue = "走位等连携";
+    }
+
     const inkRemAfterWait =
       rt.jsspsiInkUntil > rt.t
         ? Math.max(0.4, Math.ceil((rt.jsspsiInkUntil - rt.t + 0.02) * 10) / 10)
@@ -2687,23 +3652,27 @@ export function executeStepOnRuntime(
       phase,
       roundKey,
       roundLabel,
-      orbHint:
-        hadInkBeforeWait && rt.jsspsiInkUntil === 0
-          ? "笔意结算"
-          : `+${waitGain}技力`,
+      orbHint: waitCue,
       operatorName: opName,
       kind: "wait_sp",
-      actionLabel:
-        hadInkBeforeWait && rt.jsspsiInkUntil === 0
-          ? `走位回技 + 笔意到期爆发 (${waitDur.toFixed(1)}s)`
-          : `走位回技 (${waitDur.toFixed(1)}s)`,
-      triggerSource: "实战走位回转",
+      actionLabel: settledInkNow
+        ? `等笔意炸完并攒至 ${formatSpBars(rt.sp)}（约 ${waitDur.toFixed(1)}s）`
+        : readyComboOp && waitGain < 12
+          ? `走位等 ${readyComboOp} 连携转好（约 ${waitDur.toFixed(1)}s）`
+          : `走位${waitCue}（约 ${waitDur.toFixed(1)}s）`,
+      triggerSource: "实战走位攒技",
       spBefore: Math.round(spBefore),
       spAfter: Math.round(rt.sp),
-      spDeltaNote: `+${waitGain} 自然回转`,
+      spDeltaNote:
+        waitGain > 0 ? `+${formatSpBars(waitGain)} 自然回转` : "技力已满3格",
       ...(inkRemAfterWait != null ? { inkRemainingSec: inkRemAfterWait } : {}),
       ultPctAfter: snapshotUltPct(rt, squad),
       enemyBadges: collectEnemyBadges(rt),
+      hudState: snapshotStepHudState(
+        rt,
+        squad,
+        resolveMainControlOp(squad, preferredMainControlOp)
+      ),
       directDamage: preFollowUpDmg,
       reactionDamage: 0,
       totalDamage: preFollowUpDmg,
@@ -2728,7 +3697,9 @@ export function executeStepOnRuntime(
       (opName === "祀" &&
         rt.jsspsiStage === "qimo" &&
         rt.jsspsiInkUntil > rt.t &&
-        microTechs.jsspsiInkSoulDetonate));
+        microTechs.jsspsiInkSoulDetonate) ||
+      (opName === "噗切娜" && rt.purrcheCounterUntil > rt.t) ||
+      (opName === "米米诺" && rt.miminoUnitUntil > rt.t));
   if (
     spec.kind === "attack_chain" ||
     (spec.kind === "battle_skill" && !isDerivedSubBattle)
@@ -2811,6 +3782,44 @@ export function executeStepOnRuntime(
       ? Math.max(0.4, Math.ceil((rt.jsspsiInkUntil - rt.t + 0.02) * 10) / 10)
       : undefined;
 
+  let finalOrbHint = outcome.orbHint;
+  if (!finalOrbHint) {
+    if (spec.kind === "attack_chain") {
+      if (rt.jueArrayUntil > rt.t) {
+        finalOrbHint = `破晦${Math.min(2, rt.jueClusterHits)}/2`;
+      } else if (rt.laevatUltUntil > rt.t && opName === "莱万汀") {
+        finalOrbHint = "魔剑连斩";
+      } else if (rt.sp > spBefore + 4) {
+        finalOrbHint = `攒至${formatSpBars(rt.sp)}`;
+      } else {
+        finalOrbHint = "重击失衡";
+      }
+    } else if (spec.kind === "ultimate_skill") {
+      if (opName === "汤汤") finalOrbHint = "铺水阵";
+      else if (TEAM_ULT_BUFFER_OPERATORS.has(opName)) {
+        finalOrbHint = "团队增益";
+      } else {
+        finalOrbHint = "大招爆发";
+      }
+    } else if (spec.kind === "battle_skill") {
+      if (rt.inflictElem && rt.inflictStacks > 0) {
+        finalOrbHint = formatInflictionOrbHint(rt.inflictElem, rt.inflictStacks);
+      } else if (op.element === "Physical" && rt.armorBreakStacks > 0) {
+        finalOrbHint = formatInflictionOrbHint("Physical", rt.armorBreakStacks);
+      } else {
+        finalOrbHint = "战技输出";
+      }
+    } else if (spec.kind === "combo_skill") {
+      if (rt.inflictElem && rt.inflictStacks > 0) {
+        finalOrbHint = formatInflictionOrbHint(rt.inflictElem, rt.inflictStacks);
+      } else {
+        finalOrbHint = "连携追击";
+      }
+    } else if (spec.kind === "ultimate_p2") {
+      finalOrbHint = "破晦诀明";
+    }
+  }
+
   return {
     index: stepIndex,
     specId: spec.id,
@@ -2820,7 +3829,7 @@ export function executeStepOnRuntime(
     phase,
     roundKey,
     roundLabel,
-    ...(outcome.orbHint ? { orbHint: outcome.orbHint } : {}),
+    ...(finalOrbHint ? { orbHint: finalOrbHint } : {}),
     operatorName: opName,
     ...(creditedFollowUpOperator && creditedFollowUpDamage > 0
       ? { creditedFollowUpOperator, creditedFollowUpDamage }
@@ -2835,6 +3844,11 @@ export function executeStepOnRuntime(
     ...(inkRemainingSec != null ? { inkRemainingSec } : {}),
     ultPctAfter: snapshotUltPct(rt, squad),
     enemyBadges: collectEnemyBadges(rt),
+    hudState: snapshotStepHudState(
+      rt,
+      squad,
+      resolveMainControlOp(squad, preferredMainControlOp)
+    ),
     directDamage,
     reactionDamage,
     totalDamage,

@@ -10,7 +10,9 @@ import {
 import {
   ELEMENT_COLORS,
   ELEMENT_LABELS,
+  formatSpBars,
   PHASE_LABELS,
+  resolveOfficialSubNoteIcon,
   resolveStepSkillIcon,
   type DamageMultiplierBreakdown,
   type OperatorCombatLoadout,
@@ -89,7 +91,7 @@ function actionKindBadge(kind: TimelineActionKind): {
   }
   if (kind === "wait_sp") {
     return {
-      label: "走位",
+      label: "攒技",
       cls: "bg-[var(--surface-subtle)] text-[var(--ink-muted)]",
     };
   }
@@ -368,7 +370,6 @@ export function CombatTimelinePanel({
           const isOpen = selectedStepIndex === step.index;
           const phStyle = PHASE_STYLES[step.phase];
           const kindMeta = actionKindBadge(step.kind);
-          const spBars = Math.min(100, Math.max(0, (step.spAfter / 300) * 100));
           const stepSev = audit.stepSeverityByIndex[step.index];
           const stepIssues = audit.stepIssuesByIndex[step.index] ?? [];
 
@@ -472,12 +473,25 @@ export function CombatTimelinePanel({
 
                       <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] tabular-nums text-[var(--ink-muted)]">
                         <span className="inline-flex items-center gap-1">
-                          <span>技力 {step.spAfter}/300</span>
-                          <span className="inline-block h-1.5 w-11 overflow-hidden rounded-full bg-[var(--border)]">
-                            <span
-                              className="block h-full bg-[var(--accent-bright)]"
-                              style={{ width: `${spBars}%` }}
-                            />
+                          <span>技力 {formatSpBars(step.spAfter)}/3格</span>
+                          <span className="inline-flex gap-0.5">
+                            {[0, 1, 2].map((barIdx) => {
+                              const fillPct = Math.max(
+                                0,
+                                Math.min(100, step.spAfter - barIdx * 100)
+                              );
+                              return (
+                                <span
+                                  key={barIdx}
+                                  className="inline-block h-1.5 w-3.5 overflow-hidden rounded-xs bg-[var(--border)]"
+                                >
+                                  <span
+                                    className="block h-full bg-[var(--accent-bright)]"
+                                    style={{ width: `${fillPct}%` }}
+                                  />
+                                </span>
+                              );
+                            })}
                           </span>
                           <span>({step.spDeltaNote})</span>
                         </span>
@@ -502,14 +516,25 @@ export function CombatTimelinePanel({
                           })}
                         </span>
 
-                        {step.enemyBadges.slice(0, 4).map((b) => (
-                          <span
-                            key={b}
-                            className="rounded-xs border border-[var(--border-subtle)] bg-[var(--surface)] px-1 text-[10px] text-[var(--ink-secondary)]"
-                          >
-                            {b}
-                          </span>
-                        ))}
+                        {step.enemyBadges.slice(0, 4).map((b) => {
+                          const badgeIcon = resolveOfficialSubNoteIcon(b);
+                          return (
+                            <span
+                              key={b}
+                              className="inline-flex items-center gap-0.5 rounded-xs border border-[var(--border-subtle)] bg-[var(--surface)] px-1 text-[10px] text-[var(--ink-secondary)]"
+                            >
+                              {badgeIcon && (
+                                <img
+                                  src={badgeIcon}
+                                  alt=""
+                                  loading="lazy"
+                                  className="h-3 w-3 shrink-0 object-contain"
+                                />
+                              )}
+                              <span>{b}</span>
+                            </span>
+                          );
+                        })}
                       </div>
                     </div>
                   </div>

@@ -170,6 +170,7 @@ const OP_NAME_TO_CODE: Record<string, number> = {
   洛茜: 30,
   米米诺: 31,
   秋栗: 32,
+  噗切娜: 33,
 };
 
 const SUIT_ID_TO_CODE: Record<string, number> = {

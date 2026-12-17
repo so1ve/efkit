@@ -82,6 +82,52 @@ export interface StepRuntimeDiagnostics {
   unfiredReadyBufferUlts?: string[];
 }
 
+export interface OperatorMechanismBadge {
+  operatorName: string;
+  label: string;
+  valueText: string;
+  stacks?: number;
+  maxStacks?: number;
+  remainSec?: number;
+  totalSec?: number;
+  icon: string;
+  element: CombatElement;
+  isPrimaryGauge?: boolean;
+}
+
+export interface JueP2HudState {
+  active: boolean;
+  clusterHits: 0 | 1 | 2;
+  p2Ready: boolean;
+  windowRemainSec: number;
+  windowTotalSec: number;
+}
+
+export interface ActiveBuffChip {
+  id: string;
+  label: string;
+  icon: string;
+  stackText?: string;
+  remainSec: number;
+  totalSec: number;
+  accent: string;
+}
+
+export interface StepHudSnapshot {
+  poisePct: number;
+  mechanisms: OperatorMechanismBadge[];
+  activeUltDurations: Record<
+    string,
+    { remainSec: number; totalSec: number; label: string }
+  >;
+  battleSkillOverride: Record<
+    string,
+    { icon: string; label: string; highlight: boolean }
+  >;
+  jueP2?: JueP2HudState;
+  hudBuffChips: ActiveBuffChip[];
+}
+
 export interface SimulatedTimelineStep {
   index: number;
   specId: string;
@@ -107,6 +153,7 @@ export interface SimulatedTimelineStep {
   inkRemainingSec?: number;
   ultPctAfter: Record<string, number>;
   enemyBadges: string[];
+  hudState?: StepHudSnapshot;
   directDamage: number;
   reactionDamage: number;
   totalDamage: number;
@@ -172,9 +219,11 @@ export interface SimRuntime {
   laevatMolten: number;
   laevatUltUntil: number;
   laevatIgnoreFireUntil: number;
+  laevatIgnoreFireVal: number;
 
   typhoeaRev: number;
   typhoeaArrows: number;
+  typhoeaUltRainCharges: number;
 
   avywenLances: number;
   avywenStrongLance: boolean;
@@ -189,14 +238,24 @@ export interface SimRuntime {
   tangNaturalWavePending: boolean;
 
   pograniOaths: number;
+  pograniSpBank: number;
   mifuStage: 1 | 2 | 3;
-  mingheEnhanced: boolean;
+  mifuStageUntil: number;
+  mingheEnhancedUntil: number;
+  mingheYinleiStacks: number;
+  mingheYinleiUntil: number;
+  mingheOmniConductUntil: number;
   endminCrystal: boolean;
+
+  rossiCombo2Until: number;
+  rossiClawMarkUntil: number;
+  rossiClawTickedUntil: number;
 
   juePrisonUntil: number;
   jueArrayUntil: number;
   jueClusterHits: number;
   jueP2Ready: boolean;
+  jueP2WindowUntil: number;
 
   liinoSingingUntil: number;
   liinoHighSongUntil: number;
@@ -218,10 +277,19 @@ export interface SimRuntime {
   camilleBloodStacks: number;
 
   miminoUnitUntil: number;
+  purrcheCounterUntil: number;
+  dapanPrepCharges: number;
+  dapanPrepUntil: number;
+  chenSlashStacks: number;
+  chenSlashUntil: number;
+  antalLastTrigger: "spell" | "phys" | null;
   lifengComboBuff: boolean;
   lastriteInfusionUntil: number;
   xaihiCrystalCharges: number;
   yvonneInstantHeavy: boolean;
+  yvonneUltUntil: number;
+  yvonneUltStacks: number;
+  yvonneUltStage: number;
   lastAppliedSpellElem: Exclude<CombatElement, "Physical"> | null;
   yuzhongNextComboBonus: Record<string, number>;
   hongyuanNextSkillBonus: Record<string, number>;
@@ -338,6 +406,13 @@ export function computeDamageBreakdown(
 
   // 1. Runtime ATK
   let runtimeAtkPct = panel.permanentAtkPct;
+  if (
+    opName === "伊冯" &&
+    rt.yvonneUltUntil > now &&
+    (loadout.potential ?? 0) >= 5
+  ) {
+    runtimeAtkPct += 0.1;
+  }
   for (const b of activeEffects(rt.selfAtkBuffs, now)) {
     if (b.owner === opName) runtimeAtkPct += b.value;
   }
@@ -363,6 +438,28 @@ export function computeDamageBreakdown(
   // 3. Crit expectation
   let cRate = panel.critRate;
   let cDmg = panel.critDmg + (opts.extraCritDmg ?? 0);
+  if (opName === "伊冯") {
+    const elite = loadout.elite ?? 4;
+    const baseColdCrit =
+      (elite >= 3 ? 0.2 : elite >= 2 ? 0.1 : 0) +
+      ((loadout.potential ?? 0) >= 3 ? 0.1 : 0);
+    if (baseColdCrit > 0) {
+      if (rt.frozenUntil > now) {
+        cDmg += baseColdCrit * 2;
+      } else if (rt.inflictElem === "Cryst" && rt.inflictStacks > 0) {
+        cDmg += baseColdCrit;
+      }
+    }
+    if (rt.yvonneUltUntil > now) {
+      cRate += 0.06 * rt.yvonneUltStacks;
+      if (rt.yvonneUltStacks >= 10) {
+        cDmg += 0.3;
+      }
+      if ((loadout.potential ?? 0) >= 5) {
+        cDmg += 0.3;
+      }
+    }
+  }
   for (const b of activeEffects(rt.selfCritRateBuffs, now)) {
     if (b.owner === opName) cRate += b.value;
   }
@@ -397,7 +494,10 @@ export function computeDamageBreakdown(
   if (!isReaction) {
     if (opts.skillKind === "attack") {
       addBonus(panel.normalAttackDmgBonus, "普攻增伤");
-    } else {
+      if (opName === "伊冯" && rt.yvonneUltUntil > now && rt.yvonneUltStacks > 0) {
+        addBonus(0.03 * rt.yvonneUltStacks, `小嘀嗒强化(${rt.yvonneUltStacks}层)`);
+      }
+    } else if (opts.skillKind !== "reaction") {
       addBonus(panel.allSkillDmgBonus, "全技能增伤");
       if (opts.skillKind === "battle") {
         addBonus(panel.battleSkillDmgBonus, "战技增伤");
@@ -504,17 +604,28 @@ export function computeDamageBreakdown(
   ) {
     const extraBrittle = crystSpecificVuln * 0.5;
     vuln += extraBrittle;
-    vulnSources.push(`低温脆性(寒脆×1.5) +${(extraBrittle * 100).toFixed(1)}%`);
+    vulnSources.push(`低温脆性(寒冷脆弱×1.5) +${(extraBrittle * 100).toFixed(1)}%`);
   }
 
   let statusTaken = 0;
+  if (hitElem === "Physical" && rt.endminCrystal) {
+    vuln += 0.2;
+    vulnSources.push("现实静滞结晶物理易伤 +20.0%");
+  }
   if (hitElem === "Physical" && rt.fractureUntil > now) {
     statusTaken += rt.fractureBonus;
     vulnSources.push(`碎甲易伤 +${(rt.fractureBonus * 100).toFixed(1)}%`);
   }
-  if (isSpell && rt.conductUntil > now) {
+  if (
+    rt.conductUntil > now &&
+    (isSpell || rt.mingheOmniConductUntil > now)
+  ) {
     statusTaken += rt.conductBonus;
-    vulnSources.push(`导电法术易伤 +${(rt.conductBonus * 100).toFixed(1)}%`);
+    vulnSources.push(
+      rt.mingheOmniConductUntil > now && !isSpell
+        ? `掣电导电全类型易伤 +${(rt.conductBonus * 100).toFixed(1)}%`
+        : `导电法术易伤 +${(rt.conductBonus * 100).toFixed(1)}%`
+    );
   }
   if (hitElem === "Fire" && rt.burningUntil > now) {
     statusTaken += rt.burningBonus;
@@ -541,8 +652,9 @@ export function computeDamageBreakdown(
     hitElem === "Fire" &&
     rt.laevatIgnoreFireUntil > now
   ) {
-    shred += 20;
-    resSources.push("灼心天赋无视火抗 -20");
+    const ignoreVal = rt.laevatIgnoreFireVal || 20;
+    shred += ignoreVal;
+    resSources.push(`灼心天赋无视火抗 -${ignoreVal}`);
   }
   if (
     opName === "庄方宜" &&
@@ -1031,7 +1143,8 @@ export function triggerForcedAnomaly(
   target: EnemyTargetConfig,
   anomaly: "burning" | "conduct" | "frozen" | "corrupt" | "natural_burst",
   durationSec = 10,
-  enhancedRate = 1.0
+  enhancedRate = 1.0,
+  extraLevels = 0
 ): DamageMultiplierBreakdown | null {
   const now = rt.t;
   const opName = panel.operatorName;
@@ -1075,6 +1188,16 @@ export function triggerForcedAnomaly(
     rt.burningUntil = Math.max(rt.burningUntil, now + durationSec);
     rt.burningBonus = 0.12 * (1 + enh);
     rt.recentEvents.add("burning");
+    if (opName === "狼卫" && (loadout.elite ?? 4) >= 1) {
+      rt.selfDmgBuffs = upsertTimedEffect(rt.selfDmgBuffs, {
+        id: "狼卫:fang_fire",
+        owner: "狼卫",
+        label: "灼热獠牙火伤",
+        element: "Fire",
+        value: (loadout.elite ?? 4) >= 2 ? 0.3 : 0.2,
+        expiresAt: now + 10,
+      });
+    }
     if (suit?.id === "suit_fire_natr01") {
       rt.selfDmgBuffs = upsertTimedEffect(rt.selfDmgBuffs, {
         id: `${opName}:donghuo_fire`,
@@ -1096,18 +1219,34 @@ export function triggerForcedAnomaly(
     return computeDamageBreakdown(rt, panel, loadout, target, {
       hitLabel: "燃烧异常结算",
       element: "Fire",
-      skillMult: 2.2,
+      skillMult: 2.2 * enhancedRate,
       skillKind: "reaction",
       isReaction: true,
     });
   }
 
   if (anomaly === "conduct") {
+    const stepLv = Math.max(1, 1 + extraLevels);
     rt.conductLevel =
-      rt.conductUntil > now ? Math.min(4, rt.conductLevel + 1) : 1;
-    rt.conductUntil = Math.max(rt.conductUntil, now + durationSec);
+      rt.conductUntil > now
+        ? Math.min(4, rt.conductLevel + stepLv)
+        : Math.min(4, stepLv);
+    const effDur =
+      opName === "明河"
+        ? durationSec + ((loadout.elite ?? 4) >= 2 ? 6 : (loadout.elite ?? 4) >= 1 ? 4 : 0)
+        : durationSec;
+    rt.conductUntil = Math.max(rt.conductUntil, now + effDur);
     rt.conductBonus = (0.12 + 0.04 * (rt.conductLevel - 1)) * (1 + enh);
     rt.recentEvents.add("conduct");
+    if (opName === "明河" && (loadout.elite ?? 4) >= 1) {
+      rt.mingheOmniConductUntil = Math.max(
+        rt.mingheOmniConductUntil,
+        rt.conductUntil
+      );
+      const prevYinlei = rt.mingheYinleiUntil > now ? rt.mingheYinleiStacks : 0;
+      rt.mingheYinleiStacks = Math.min(12, prevYinlei + rt.conductLevel);
+      rt.mingheYinleiUntil = now + 60;
+    }
     if (opName === "佩丽卡" && (loadout.potential ?? 0) >= 3) {
       const prev = activeEffects(rt.selfAtkBuffs, now).find(
         (b) => b.id === "佩丽卡:p3_atk"
@@ -1216,6 +1355,7 @@ export function applyArtsInfliction(
   const now = rt.t;
   const opName = panel.operatorName;
   rt.lastAppliedSpellElem = elem;
+  rt.antalLastTrigger = "spell";
   rt.recentEvents.add("spellinflict");
   if (elem === "Fire") rt.recentEvents.add("fireinflict");
   if (elem === "Pulse") rt.recentEvents.add("pulseinflict");
@@ -1303,12 +1443,15 @@ export function applyPhysicalAnomaly(
   loadout: OperatorCombatLoadout,
   target: EnemyTargetConfig,
   kind: "stack" | "crush" | "fracture",
-  appliedControl = false
+  appliedControl = false,
+  squad?: readonly OperatorCombatLoadout[],
+  panels?: Record<string, OperatorPanelStats>
 ): DamageMultiplierBreakdown | null {
   const now = rt.t;
   const opName = panel.operatorName;
   const em = getRuntimeArtsIntensity(rt, panel);
   const enh = artsAnomalyEnhance(em);
+  rt.antalLastTrigger = "phys";
   rt.recentEvents.add("physicalstatus");
   if (appliedControl) rt.recentEvents.add("cc_control");
 
@@ -1326,13 +1469,82 @@ export function applyPhysicalAnomaly(
     });
   }
 
+  let extraReactionDmg = 0;
+  let extraReactionNote = "";
+
   if (rt.endminCrystal) {
     rt.endminCrystal = false;
     rt.recentEvents.add("consume");
     rt.recentEvents.add("originium_consumed");
+    rt.selfAtkBuffs = upsertTimedEffect(rt.selfAtkBuffs, {
+      id: "管理员:originium_atk",
+      owner: "管理员",
+      label: "本质瓦解攻刃",
+      value: 0.3,
+      expiresAt: now + 15,
+    });
+    if (opName !== "管理员" && squad && panels?.["管理员"]) {
+      const endminLo = squad.find((s) => s.operatorName === "管理员");
+      if (endminLo) {
+        const crystalBrk = computeDamageBreakdown(
+          rt,
+          panels["管理员"],
+          endminLo,
+          target,
+          {
+            hitLabel: "锁闭序列击碎源石结晶",
+            element: "Physical",
+            skillMult: endminLo.skillLevels[2] >= 12 ? 4.0 : 3.2,
+            skillKind: "combo",
+          }
+        );
+        extraReactionDmg += crystalBrk.expectedDamage;
+        extraReactionNote += " + 击碎源石结晶";
+      }
+    }
   }
 
-  if (kind === "stack") {
+  if (rt.pograniOaths > 0 && opName !== "骏卫") {
+    rt.pograniOaths -= 1;
+    const isFinalOath = rt.pograniOaths === 0;
+    const oathSp = isFinalOath ? 40 : 10;
+    const pogPanel = panels?.["骏卫"];
+    const pogLoadout = squad?.find((s) => s.operatorName === "骏卫");
+    addSp(rt, oathSp, pogPanel ?? panel);
+    if (pogLoadout && pogPanel) {
+      recordPograniSpRecovery(rt, oathSp, pogLoadout);
+      const oathBrk = computeDamageBreakdown(rt, pogPanel, pogLoadout, target, {
+        hitLabel: isFinalOath ? "铁誓决胜合击" : "铁誓盾卫袭扰",
+        element: "Physical",
+        skillMult: isFinalOath ? 4.5 : 1.0,
+        skillKind: "ult",
+      });
+      extraReactionDmg += oathBrk.expectedDamage;
+      extraReactionNote += isFinalOath ? " + 铁誓决胜" : " + 铁誓袭扰";
+      if ((pogLoadout.elite ?? 4) >= 3) {
+        rt.selfAtkBuffs = upsertTimedEffect(rt.selfAtkBuffs, {
+          id: `${opName}:pograni_tactic_atk`,
+          owner: opName,
+          label: "战术教导士气",
+          value: 0.08,
+          expiresAt: now + 10,
+        });
+        rt.selfArtsIntBuffs = upsertTimedEffect(rt.selfArtsIntBuffs, {
+          id: `${opName}:pograni_tactic_em`,
+          owner: opName,
+          label: "战术教导技艺",
+          value: 8,
+          expiresAt: now + 10,
+        });
+      }
+    }
+  }
+
+  // Official Endfield rule: when an un-broken enemy (0 Armor Break stacks) first
+  // receives ANY Physical Anomaly (Airborne / Knockdown / Crush / Fracture), it does
+  // not trigger Crush/Fracture consumption; instead it directly enters 1 stack of
+  // Armor Break (破防).
+  if (kind === "stack" || rt.armorBreakStacks <= 0) {
     rt.armorBreakStacks = Math.min(4, rt.armorBreakStacks + 1);
     rt.recentEvents.add("noguard");
     if (panel.activeSuit?.id === "suit_poise01") {
@@ -1347,14 +1559,60 @@ export function applyPhysicalAnomaly(
         expiresAt: now + 15,
       });
     }
+    if (extraReactionDmg > 0) {
+      if (shatterDmg) {
+        return {
+          ...shatterDmg,
+          hitLabel: shatterDmg.hitLabel + extraReactionNote,
+          expectedDamage: shatterDmg.expectedDamage + extraReactionDmg,
+        };
+      }
+      return {
+        hitLabel: `触发破防${extraReactionNote}`,
+        element: "Physical",
+        isReaction: true,
+        panelAtk: Math.round(panel.panelAtk),
+        runtimeAtk: Math.round(panel.panelAtk),
+        atkFormulaNote: "破防联动追加结算",
+        skillMultiplier: 1.0,
+        levelCoeff: 1.0,
+        artsIntensityMult: 1.0,
+        critMult: 1.0,
+        dmgBonusMult: 1.0,
+        dmgBonusSources: [],
+        ampMult: 1.0,
+        ampSources: [],
+        vulnMult: 1.0,
+        vulnSources: [],
+        staggerMult: 1.0,
+        defMult: 1.0,
+        resMult: 1.0,
+        baseRes: target.res.Physical ?? 0,
+        effectiveRes: target.res.Physical ?? 0,
+        resSources: [],
+        expectedDamage: extraReactionDmg,
+      };
+    }
     return shatterDmg;
   }
 
-  const consumed = Math.max(1, rt.armorBreakStacks);
+  const consumed = rt.armorBreakStacks;
   rt.armorBreakStacks = 0;
   rt.recentEvents.add("consume_noguard");
   rt.recentEvents.add("consume");
   rt.reactionTriggers += 1;
+
+  if (opName === "大潘" && (loadout.elite ?? 4) >= 1) {
+    const stepVal = (loadout.elite ?? 4) >= 2 ? 0.06 : 0.04;
+    rt.selfDmgBuffs = upsertTimedEffect(rt.selfDmgBuffs, {
+      id: "大潘:gouqian",
+      owner: "大潘",
+      label: `勾芡(${consumed}层)`,
+      element: "Physical",
+      value: stepVal * Math.min(4, consumed),
+      expiresAt: now + 10,
+    });
+  }
 
   if (panel.activeSuit?.id === "suit_crush_fracture") {
     const hasSpecial =
@@ -1377,23 +1635,112 @@ export function applyPhysicalAnomaly(
     rt.fractureUntil = now + 15;
     rt.fractureBonus = (0.12 + 0.04 * (consumed - 1)) * (1 + enh);
     rt.recentEvents.add("fracture");
-    return computeDamageBreakdown(rt, panel, loadout, target, {
-      hitLabel: `碎甲 (${consumed}层破防 → +${(rt.fractureBonus * 100).toFixed(1)}%物易伤)`,
+    const fracBrk = computeDamageBreakdown(rt, panel, loadout, target, {
+      hitLabel: `碎甲 (${consumed}层破防 → +${(rt.fractureBonus * 100).toFixed(1)}%物易伤)${extraReactionNote}`,
       element: "Physical",
       skillMult: 0.5 * (1 + consumed),
       skillKind: "reaction",
       isReaction: true,
     });
+    return extraReactionDmg > 0
+      ? { ...fracBrk, expectedDamage: fracBrk.expectedDamage + extraReactionDmg }
+      : fracBrk;
   }
 
-  const crushMult = 1.5 * (1 + consumed) * (opName === "大潘" ? 1.2 : 1.0);
+  let crushAmp = 1.0;
+  let yinleiDetDmg = 0;
+  let yinleiDetNote = "";
+  if (rt.mingheYinleiStacks > 0 && rt.mingheYinleiUntil > now) {
+    const yinleiCnt = rt.mingheYinleiStacks;
+    rt.mingheYinleiStacks = 0;
+    rt.mingheYinleiUntil = 0;
+    const mingheLo =
+      opName === "明河"
+        ? loadout
+        : squad?.find((s) => s.operatorName === "明河");
+    const minghePanel =
+      opName === "明河" ? panel : panels?.["明河"];
+    const minghePot = mingheLo?.potential ?? 0;
+    const mingheElite = mingheLo?.elite ?? 4;
+    crushAmp = 1 + (minghePot >= 1 ? 0.4 : mingheElite >= 1 ? 0.2 : 0);
+    if (mingheLo && minghePanel) {
+      const perStackMult = mingheElite >= 2 ? 3.3 : mingheElite >= 1 ? 2.2 : 0;
+      const emRate =
+        (mingheElite >= 3 ? 0.006 : mingheElite >= 2 ? 0.004 : 0) *
+        (minghePot >= 5 ? 1.2 : 1.0);
+      const mingheEm = getRuntimeArtsIntensity(rt, minghePanel);
+      const yinleiMult = yinleiCnt * perStackMult * (1 + mingheEm * emRate);
+      if (yinleiMult > 0) {
+        const yinleiBrk = computeDamageBreakdown(
+          rt,
+          minghePanel,
+          mingheLo,
+          target,
+          {
+            hitLabel: `掣电横天引爆 (${yinleiCnt}层殷雷)`,
+            element: "Pulse",
+            skillMult: yinleiMult,
+            skillKind: "reaction",
+            isReaction: false,
+          }
+        );
+        yinleiDetDmg = yinleiBrk.expectedDamage;
+        yinleiDetNote = ` + 引爆${yinleiCnt}层殷雷`;
+      }
+    }
+  }
+
+  const crushMult =
+    1.5 * (1 + consumed) * (opName === "大潘" ? 1.2 : 1.0) * crushAmp;
   rt.recentEvents.add("crush");
-  return computeDamageBreakdown(rt, panel, loadout, target, {
-    hitLabel: `猛击 (${consumed}层破防爆发)`,
+  const crushBrk = computeDamageBreakdown(rt, panel, loadout, target, {
+    hitLabel: `猛击 (${consumed}层破防${crushAmp > 1 ? `×${crushAmp.toFixed(1)}` : ""}爆发)${yinleiDetNote}${extraReactionNote}`,
     element: "Physical",
     skillMult: crushMult,
     skillKind: "reaction",
     isReaction: true,
+  });
+  return yinleiDetDmg + extraReactionDmg > 0
+    ? {
+        ...crushBrk,
+        expectedDamage:
+          crushBrk.expectedDamage + yinleiDetDmg + extraReactionDmg,
+      }
+    : crushBrk;
+}
+
+export function recordPograniSpRecovery(
+  rt: SimRuntime,
+  spAmount: number,
+  loadout: OperatorCombatLoadout
+): void {
+  if (spAmount <= 0 || (loadout.elite ?? 4) < 1) return;
+  const threshold = (loadout.potential ?? 0) >= 3 ? 60 : 80;
+  const maxStacks = (loadout.potential ?? 0) >= 3 ? 5 : 3;
+  rt.pograniSpBank += spAmount;
+  const gained = Math.floor(rt.pograniSpBank / threshold);
+  if (gained <= 0) return;
+  rt.pograniSpBank -= gained * threshold;
+  const prev = activeEffects(rt.selfAtkBuffs, rt.t).find(
+    (b) => b.id === "骏卫:morale_atk"
+  );
+  const stepAtk = (loadout.elite ?? 4) >= 2 ? 0.08 : 0.05;
+  const stepEm = (loadout.elite ?? 4) >= 2 ? 8 : 5;
+  const prevStacks = prev ? Math.round(prev.value / stepAtk) : 0;
+  const nextStacks = Math.min(maxStacks, prevStacks + gained);
+  rt.selfAtkBuffs = upsertTimedEffect(rt.selfAtkBuffs, {
+    id: "骏卫:morale_atk",
+    owner: "骏卫",
+    label: `士气激昂(${nextStacks}层)`,
+    value: stepAtk * nextStacks,
+    expiresAt: rt.t + 20,
+  });
+  rt.selfArtsIntBuffs = upsertTimedEffect(rt.selfArtsIntBuffs, {
+    id: "骏卫:morale_em",
+    owner: "骏卫",
+    label: `士气激昂技艺(${nextStacks}层)`,
+    value: stepEm * nextStacks,
+    expiresAt: rt.t + 20,
   });
 }
 
@@ -1485,6 +1832,7 @@ function isInEnhancementUltLock(rt: SimRuntime, opName: string): boolean {
   if (opName === "梨诺" && rt.liinoHighSongUntil > rt.t) return true;
   if (opName === "莱万汀" && rt.laevatUltUntil > rt.t) return true;
   if (opName === "庄方宜" && rt.zhuangUltUntil > rt.t) return true;
+  if (opName === "伊冯" && rt.yvonneUltUntil > rt.t) return true;
   return false;
 }
 
@@ -1623,6 +1971,7 @@ export function tryTriggerJueClusterStrike(
   const unlockedP2 = rt.jueClusterHits >= 2;
   if (unlockedP2) {
     rt.jueP2Ready = true;
+    rt.jueP2WindowUntil = rt.t + 15.0;
   }
 
   if (juePanel.activeStance === "阵诀 意") {
@@ -1657,6 +2006,9 @@ export function checkComboTriggerReady(
   opName: string,
   panels: Record<string, OperatorPanelStats>
 ): string | null {
+  if (opName === "洛茜" && rt.rossiCombo2Until > rt.t + 0.01) {
+    return "燎影时刻二段精准衔接";
+  }
   if ((rt.comboReadyAt[opName] ?? 0) > rt.t + 0.01) return null;
   const ev = rt.recentEvents;
 
@@ -1735,7 +2087,7 @@ export function checkComboTriggerReady(
     case "萤石":
       return (rt.inflictElem === "Cryst" || rt.inflictElem === "Natural") &&
         rt.inflictStacks >= 2
-        ? "2层寒/自附着触发"
+        ? "2层寒冷/自然附着触发"
         : null;
     case "陈千语":
     case "明河":
@@ -1745,7 +2097,7 @@ export function checkComboTriggerReady(
     case "弭弗":
       return rt.armorBreakStacks >= 3 ? "3层破防触发" : null;
     case "大潘":
-      return rt.armorBreakStacks >= 3 ? "高层破防触发加料猛击" : null;
+      return rt.armorBreakStacks >= 4 ? "4层破防触发加料猛击" : null;
     case "骏卫":
       return ev.has("consume_noguard") ? "猛击/碎甲消耗破防触发" : null;
     case "黎风":
@@ -1764,7 +2116,7 @@ export function checkComboTriggerReady(
       return ev.has("fire_consumed") ? "灼热附着消耗/吸收触发" : null;
     case "祀":
       return ev.has("cryst_consumed") || ev.has("fire_consumed")
-        ? "寒/火附着消耗触发墨龙"
+        ? "寒冷/灼热附着消耗触发墨龙"
         : null;
     case "阿列什":
       return ev.has("consume") ? "异常/结晶消耗触发垂钓" : null;
@@ -1847,8 +2199,11 @@ export function describeMissingComboCondition(
     case "明河":
       return `${opName}连携需目标带有 ≥1 层破防状态`;
     case "弭弗":
+      return `弭弗连携需目标叠至 ≥3 层破防状态（当前 ${rt.armorBreakStacks} 层）`;
     case "大潘":
-      return `${opName}连携需目标叠至 ≥3 层破防状态（当前 ${rt.armorBreakStacks} 层）`;
+      return `大潘「加料！」需目标叠满 4 层破防状态（当前 ${rt.armorBreakStacks} 层）`;
+    case "洛茜":
+      return `洛茜「燎影时刻」需目标同时带有破防与法术附着（当前破防 ${rt.armorBreakStacks} 层 / 附着 ${rt.inflictStacks} 层）`;
     case "管理员":
       return "管理员「锁闭序列」需紧接在友方连携技命中之后触发";
     case "狼卫":
@@ -1948,8 +2303,10 @@ export function initRuntime(
     laevatMolten: 0,
     laevatUltUntil: 0,
     laevatIgnoreFireUntil: 0,
+    laevatIgnoreFireVal: 20,
     typhoeaRev: 4,
     typhoeaArrows: 0,
+    typhoeaUltRainCharges: 0,
     avywenLances: 0,
     avywenStrongLance: false,
     zhuangSwords: 0,
@@ -1960,13 +2317,22 @@ export function initRuntime(
     tangGraphicUntil: 0,
     tangNaturalWavePending: false,
     pograniOaths: 0,
+    pograniSpBank: 0,
     mifuStage: 1,
-    mingheEnhanced: false,
+    mifuStageUntil: 0,
+    mingheEnhancedUntil: 0,
+    mingheYinleiStacks: 0,
+    mingheYinleiUntil: 0,
+    mingheOmniConductUntil: 0,
     endminCrystal: false,
+    rossiCombo2Until: 0,
+    rossiClawMarkUntil: 0,
+    rossiClawTickedUntil: 0,
     juePrisonUntil: 0,
     jueArrayUntil: 0,
     jueClusterHits: 0,
     jueP2Ready: false,
+    jueP2WindowUntil: 0,
     liinoSingingUntil: 0,
     liinoHighSongUntil: 0,
     liinoToggleCdUntil: 0,
@@ -1983,10 +2349,19 @@ export function initRuntime(
     camilleHuntReadyUntil: 0,
     camilleBloodStacks: 0,
     miminoUnitUntil: 0,
+    purrcheCounterUntil: 0,
+    dapanPrepCharges: 0,
+    dapanPrepUntil: 0,
+    chenSlashStacks: 0,
+    chenSlashUntil: 0,
+    antalLastTrigger: null,
     lifengComboBuff: false,
     lastriteInfusionUntil: 0,
     xaihiCrystalCharges: 0,
     yvonneInstantHeavy: false,
+    yvonneUltUntil: 0,
+    yvonneUltStacks: 0,
+    yvonneUltStage: 0,
     lastAppliedSpellElem: null,
     yuzhongNextComboBonus: {},
     hongyuanNextSkillBonus: {},
@@ -2027,6 +2402,44 @@ export function initRuntime(
   };
 }
 
+export function cloneSimRuntime(rt: SimRuntime): SimRuntime {
+  const baseUspSourcesInCharge: Record<string, RuntimeChargeSourceLedger> = {};
+  for (const [k, v] of Object.entries(rt.baseUspSourcesInCharge)) {
+    baseUspSourcesInCharge[k] = { ...v };
+  }
+  return {
+    ...rt,
+    stepCrossElemWiped: rt.stepCrossElemWiped
+      ? { ...rt.stepCrossElemWiped }
+      : null,
+    ultEnergy: { ...rt.ultEnergy },
+    ultMax: { ...rt.ultMax },
+    baseUspInCharge: { ...rt.baseUspInCharge },
+    baseUspSourcesInCharge,
+    ultReadyAt: { ...rt.ultReadyAt },
+    ultOverflowPct: { ...rt.ultOverflowPct },
+    comboReadyAt: { ...rt.comboReadyAt },
+    ultCdReadyAt: { ...rt.ultCdReadyAt },
+    yuzhongNextComboBonus: { ...rt.yuzhongNextComboBonus },
+    hongyuanNextSkillBonus: { ...rt.hongyuanNextSkillBonus },
+    selfAtkBuffs: [...rt.selfAtkBuffs],
+    teamAtkBuffs: [...rt.teamAtkBuffs],
+    selfDmgBuffs: [...rt.selfDmgBuffs],
+    teamDmgBuffs: [...rt.teamDmgBuffs],
+    teamAmpBuffs: [...rt.teamAmpBuffs],
+    enemyVulnDebuffs: [...rt.enemyVulnDebuffs],
+    enemyResShreds: [...rt.enemyResShreds],
+    selfArtsIntBuffs: [...rt.selfArtsIntBuffs],
+    selfCritRateBuffs: [...rt.selfCritRateBuffs],
+    selfCritDmgBuffs: [...rt.selfCritDmgBuffs],
+    nextComboStacks: { ...rt.nextComboStacks },
+    nextBattleStacks: { ...rt.nextBattleStacks },
+    disasterSuitUsed: { ...rt.disasterSuitUsed },
+    windStacks: { ...rt.windStacks },
+    recentEvents: new Set(rt.recentEvents),
+  };
+}
+
 export function settleExpiredJsspsiInk(rt: SimRuntime, force = false): number {
   if (
     rt.jsspsiInkUntil > 0 &&
@@ -2052,6 +2465,15 @@ export function advanceTime(rt: SimRuntime, dt: number): void {
     );
   }
   rt.t = Math.round((rt.t + dt) * 100) / 100;
+  if (rt.mifuStage > 1 && rt.mifuStageUntil > 0 && rt.t >= rt.mifuStageUntil) {
+    rt.mifuStage = 1;
+    rt.mifuStageUntil = 0;
+  }
+  if (rt.yvonneUltUntil > 0 && rt.t >= rt.yvonneUltUntil) {
+    rt.yvonneUltUntil = 0;
+    rt.yvonneUltStacks = 0;
+    rt.yvonneUltStage = 0;
+  }
   const regen = dt * SP_NATURAL_REGEN_PER_SEC;
   if (rt.sp + regen > 300) {
     rt.stepSpOverflow += rt.sp + regen - 300;
@@ -2089,8 +2511,713 @@ export function collectEnemyBadges(rt: SimRuntime): string[] {
   if (rt.boundaBombUntil > rt.t) out.push("自制炸弹黏附");
   if (rt.miminoUnitUntil > rt.t) out.push("守备单元黏附");
   if (rt.endminCrystal) out.push("源石结晶");
+  if (rt.mingheYinleiStacks > 0 && rt.mingheYinleiUntil > rt.t) {
+    out.push(`殷雷 ${rt.mingheYinleiStacks}/12层`);
+  }
+  if (rt.rossiClawMarkUntil > rt.t) {
+    out.push("爪印斫痕 (流血+物/火易伤)");
+  }
   for (const v of activeEffects(rt.enemyVulnDebuffs, rt.t)) {
     out.push(`${v.label} +${(v.value * 100).toFixed(0)}%`);
   }
   return out;
+}
+
+function formatCompactPool(dmg: number): string {
+  if (dmg >= 10000) {
+    return `${(dmg / 10000).toFixed(dmg >= 100000 ? 0 : 1)}万`;
+  }
+  if (dmg >= 1000) {
+    return `${(dmg / 1000).toFixed(1)}k`;
+  }
+  return String(Math.max(0, Math.round(dmg)));
+}
+
+const HUD_ELEM_ACCENT: Record<CombatElement, string> = {
+  Physical: "#cbd5e1",
+  Fire: "#ff5e36",
+  Pulse: "#facc15",
+  Cryst: "#25d0e4",
+  Natural: "#9be13b",
+};
+
+/**
+ * Captures every active operator personal mechanism gauge, transformed skill icon,
+ * active Ultimate duration, 诀 Phase-2 cluster/window state, and HUD buff chips
+ * directly from `SimRuntime` at the end of a step.
+ */
+export function snapshotStepHudState(
+  rt: SimRuntime,
+  squad: readonly OperatorCombatLoadout[],
+  mainControlOp?: string
+): StepHudSnapshot {
+  const now = rt.t;
+  const mechanisms: OperatorMechanismBadge[] = [];
+  const activeUltDurations: StepHudSnapshot["activeUltDurations"] = {};
+  const battleSkillOverride: StepHudSnapshot["battleSkillOverride"] = {};
+  const hudBuffChips: ActiveBuffChip[] = [];
+
+  const poisePct =
+    rt.staggerUntil > now
+      ? 100
+      : Math.max(
+          0,
+          Math.min(100, (rt.poiseCurrent / Math.max(1, rt.poiseMax)) * 100)
+        );
+
+  let jueP2: JueP2HudState | undefined;
+  if (squad.some((s) => s.operatorName === "诀")) {
+    if (rt.jueP2Ready && rt.jueP2WindowUntil > now) {
+      jueP2 = {
+        active: true,
+        clusterHits: 2,
+        p2Ready: true,
+        windowRemainSec: Math.max(0, rt.jueP2WindowUntil - now),
+        windowTotalSec: 15,
+      };
+    } else if (rt.jueArrayUntil > now) {
+      const hits = Math.min(2, Math.max(0, rt.jueClusterHits)) as 0 | 1 | 2;
+      jueP2 = {
+        active: true,
+        clusterHits: hits,
+        p2Ready: hits >= 2,
+        windowRemainSec: Math.max(0, rt.jueArrayUntil - now),
+        windowTotalSec: 20,
+      };
+    }
+  }
+
+  for (const slot of squad) {
+    const nm = slot.operatorName;
+    const op = COMBAT_CATALOG.operators[nm];
+    if (!op) continue;
+    const battleIcon = op.skills.battle.icon;
+    const subBattleIcon =
+      op.skills.battle.subSkills.find((s) => s.icon)?.icon ?? battleIcon;
+    const comboIcon = op.skills.combo.icon;
+    const ultIcon = op.skills.ultimate.icon;
+
+    switch (nm) {
+      case "祀": {
+        if (rt.jsspsiInkUntil > now) {
+          const rem = rt.jsspsiInkUntil - now;
+          mechanisms.push({
+            operatorName: nm,
+            label: rt.jsspsiSoulActive ? "墨魂笔意" : "笔意真伤",
+            valueText: formatCompactPool(rt.jsspsiInkRecordedPool),
+            remainSec: rem,
+            totalSec: 20,
+            icon: battleIcon,
+            element: "Cryst",
+            isPrimaryGauge: true,
+          });
+          if (rt.jsspsiStage === "qimo" || rt.jsspsiStage === "shoubi") {
+            battleSkillOverride[nm] = {
+              icon: subBattleIcon,
+              label: rt.jsspsiStage === "shoubi" ? "收笔" : "起墨",
+              highlight: true,
+            };
+          }
+        }
+        const inkAmp = activeEffects(rt.teamAmpBuffs, now).find(
+          (b) => b.id === "amp:jsspsi_cryst"
+        );
+        if (inkAmp) {
+          activeUltDurations[nm] = {
+            remainSec: inkAmp.expiresAt - now,
+            totalSec: 12,
+            label: "墨龙增幅",
+          };
+        }
+        break;
+      }
+      case "莱万汀": {
+        if (rt.laevatMolten > 0 || nm === mainControlOp) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "熔火",
+            valueText: `${rt.laevatMolten}/4`,
+            stacks: rt.laevatMolten,
+            maxStacks: 4,
+            icon: battleIcon,
+            element: "Fire",
+            isPrimaryGauge: true,
+          });
+        }
+        if (rt.laevatMolten >= 4 || rt.laevatUltUntil > now) {
+          battleSkillOverride[nm] = {
+            icon: subBattleIcon,
+            label: rt.laevatMolten >= 4 ? "满熔火焚灭" : "魔剑焚灭",
+            highlight: true,
+          };
+        }
+        if (rt.laevatUltUntil > now) {
+          activeUltDurations[nm] = {
+            remainSec: rt.laevatUltUntil - now,
+            totalSec: 15,
+            label: "黄昏魔剑",
+          };
+        }
+        if (rt.laevatIgnoreFireUntil > now) {
+          hudBuffChips.push({
+            id: "laevat-ignore-res",
+            label: "灼心无视20火抗",
+            icon: battleIcon,
+            remainSec: rt.laevatIgnoreFireUntil - now,
+            totalSec: 20,
+            accent: "#ff5e36",
+          });
+        }
+        break;
+      }
+      case "庄方宜": {
+        if (rt.zhuangSwords > 0 || nm === mainControlOp) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "青霆剑",
+            valueText: `${rt.zhuangSwords}柄`,
+            stacks: rt.zhuangSwords,
+            maxStacks: 9,
+            icon: battleIcon,
+            element: "Pulse",
+            isPrimaryGauge: true,
+          });
+        }
+        if (rt.zhuangFreeBattleReady) {
+          battleSkillOverride[nm] = {
+            icon: subBattleIcon,
+            label: "免耗3剑惊霆",
+            highlight: true,
+          };
+        }
+        if (rt.zhuangUltUntil > now) {
+          activeUltDurations[nm] = {
+            remainSec: rt.zhuangUltUntil - now,
+            totalSec: 15,
+            label: "天理合真",
+          };
+        }
+        break;
+      }
+      case "提弗洛斯": {
+        mechanisms.push({
+          operatorName: nm,
+          label: "启示",
+          valueText: `${rt.typhoeaRev}/8`,
+          stacks: rt.typhoeaRev,
+          maxStacks: 8,
+          icon: comboIcon,
+          element: "Natural",
+          isPrimaryGauge: true,
+        });
+        if (rt.typhoeaArrows > 0 || nm === mainControlOp) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "猎矢",
+            valueText: `${rt.typhoeaArrows}矢`,
+            stacks: rt.typhoeaArrows,
+            maxStacks: 4,
+            icon: battleIcon,
+            element: "Natural",
+            isPrimaryGauge: true,
+          });
+        }
+        break;
+      }
+      case "汤汤": {
+        if (rt.tangVortex > 0) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "涡流",
+            valueText: `${rt.tangVortex}/2`,
+            stacks: rt.tangVortex,
+            maxStacks: 2,
+            icon: comboIcon,
+            element: "Cryst",
+            isPrimaryGauge: nm === mainControlOp,
+          });
+        }
+        if (rt.tangGraphicUntil > now) {
+          activeUltDurations[nm] = {
+            remainSec: rt.tangGraphicUntil - now,
+            totalSec: 4,
+            label: "古老图形",
+          };
+        }
+        break;
+      }
+      case "别礼": {
+        if (rt.lastriteInfusionUntil > now) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "低温灌注",
+            valueText: "灌注",
+            remainSec: rt.lastriteInfusionUntil - now,
+            totalSec: 15,
+            icon: battleIcon,
+            element: "Cryst",
+            isPrimaryGauge: true,
+          });
+        }
+        break;
+      }
+      case "小刻": {
+        if (rt.sweetpieHotNature > 0 || nm === mainControlOp) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "热切天性",
+            valueText: `${rt.sweetpieHotNature}/3`,
+            stacks: rt.sweetpieHotNature,
+            maxStacks: 3,
+            icon: battleIcon,
+            element: "Natural",
+            isPrimaryGauge: true,
+          });
+        }
+        mechanisms.push({
+          operatorName: nm,
+          label: "武器库",
+          valueText: `${rt.sweetpieWeaponsHeld}/3`,
+          stacks: rt.sweetpieWeaponsHeld,
+          maxStacks: 3,
+          icon: comboIcon,
+          element: "Natural",
+          isPrimaryGauge: nm === mainControlOp,
+        });
+        break;
+      }
+      case "骏卫": {
+        if (rt.pograniOaths > 0) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "铁誓",
+            valueText: `${rt.pograniOaths}/5`,
+            stacks: rt.pograniOaths,
+            maxStacks: 5,
+            icon: ultIcon,
+            element: "Physical",
+            isPrimaryGauge: true,
+          });
+        }
+        break;
+      }
+      case "艾维文娜": {
+        if (rt.avywenLances > 0 || rt.avywenStrongLance) {
+          mechanisms.push({
+            operatorName: nm,
+            label: rt.avywenStrongLance ? "强雷枪" : "雷枪",
+            valueText: rt.avywenStrongLance
+              ? `${rt.avywenLances}+强`
+              : `${rt.avywenLances}支`,
+            stacks: rt.avywenLances,
+            maxStacks: 6,
+            icon: comboIcon,
+            element: "Pulse",
+            isPrimaryGauge: true,
+          });
+        }
+        break;
+      }
+      case "卡缪": {
+        if (rt.camilleBloodStacks > 0) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "血涌",
+            valueText: `${rt.camilleBloodStacks}/5`,
+            stacks: rt.camilleBloodStacks,
+            maxStacks: 5,
+            icon: comboIcon,
+            element: "Fire",
+            isPrimaryGauge: true,
+          });
+        }
+        if (rt.camilleHuntReadyUntil > now) {
+          battleSkillOverride[nm] = {
+            icon: subBattleIcon,
+            label: "追猎",
+            highlight: true,
+          };
+          activeUltDurations[nm] = {
+            remainSec: rt.camilleHuntReadyUntil - now,
+            totalSec: 12,
+            label: "追猎窗口",
+          };
+        }
+        break;
+      }
+      case "弭弗": {
+        const curStage =
+          rt.mifuStage > 1 && rt.mifuStageUntil > now ? rt.mifuStage : 1;
+        if (curStage > 1 || nm === mainControlOp) {
+          const stName =
+            curStage === 3 ? "开天" : curStage === 2 ? "追形" : "断云";
+          const stIcon =
+            curStage === 3
+              ? (op.skills.battle.subSkills[2]?.icon ??
+                "/images/skills/icon_skill_mifu_03.png")
+              : curStage === 2
+                ? (op.skills.battle.subSkills[1]?.icon ??
+                  "/images/skills/icon_skill_mifu_02.png")
+                : battleIcon;
+          mechanisms.push({
+            operatorName: nm,
+            label: "清波三艺",
+            valueText: stName,
+            stacks: curStage,
+            maxStacks: 3,
+            ...(curStage > 1
+              ? { remainSec: rt.mifuStageUntil - now, totalSec: 12 }
+              : {}),
+            icon: stIcon,
+            element: "Physical",
+            isPrimaryGauge: true,
+          });
+          if (curStage > 1) {
+            battleSkillOverride[nm] = {
+              icon: stIcon,
+              label: stName,
+              highlight: true,
+            };
+          }
+        }
+        break;
+      }
+      case "明河": {
+        if (rt.mingheYinleiStacks > 0 && rt.mingheYinleiUntil > now) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "殷雷",
+            valueText: `${rt.mingheYinleiStacks}/12`,
+            stacks: rt.mingheYinleiStacks,
+            maxStacks: 12,
+            icon: ultIcon,
+            element: "Pulse",
+            isPrimaryGauge: true,
+          });
+        }
+        if (rt.mingheEnhancedUntil > now) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "奔霆就绪",
+            valueText: "奔霆",
+            remainSec: rt.mingheEnhancedUntil - now,
+            totalSec: 15,
+            icon: subBattleIcon,
+            element: "Pulse",
+            isPrimaryGauge: true,
+          });
+          battleSkillOverride[nm] = {
+            icon: subBattleIcon,
+            label: "奔霆",
+            highlight: true,
+          };
+        }
+        break;
+      }
+      case "洛茜": {
+        if (rt.rossiCombo2Until > now) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "燎影二段",
+            valueText: "二段",
+            remainSec: rt.rossiCombo2Until - now,
+            totalSec: 4.5,
+            icon: comboIcon,
+            element: "Physical",
+            isPrimaryGauge: true,
+          });
+        }
+        if (rt.rossiClawMarkUntil > now) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "爪印斫痕",
+            valueText: "斫痕",
+            remainSec: rt.rossiClawMarkUntil - now,
+            totalSec: 25,
+            icon: battleIcon,
+            element: "Fire",
+            isPrimaryGauge: nm === mainControlOp,
+          });
+        }
+        break;
+      }
+      case "噗切娜": {
+        if (rt.purrcheCounterUntil > now) {
+          battleSkillOverride[nm] = {
+            icon: subBattleIcon,
+            label: "头槌反击",
+            highlight: true,
+          };
+        }
+        break;
+      }
+      case "梨诺": {
+        if (rt.liinoHighSongUntil > now) {
+          activeUltDurations[nm] = {
+            remainSec: rt.liinoHighSongUntil - now,
+            totalSec: 15,
+            label: "高歌姿态",
+          };
+          battleSkillOverride[nm] = {
+            icon: subBattleIcon,
+            label: "姿态中止",
+            highlight: true,
+          };
+        } else if (rt.liinoSingingUntil > now) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "演唱姿态",
+            valueText: "演唱",
+            remainSec: Math.min(30, rt.liinoSingingUntil - now),
+            totalSec: 30,
+            icon: battleIcon,
+            element: "Pulse",
+            isPrimaryGauge: nm === mainControlOp,
+          });
+          battleSkillOverride[nm] = {
+            icon: subBattleIcon,
+            label: "姿态中止",
+            highlight: false,
+          };
+        }
+        break;
+      }
+      case "伊冯": {
+        if (rt.yvonneUltUntil > now) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "小嘀嗒叠暴",
+            valueText: `${rt.yvonneUltStacks}/10`,
+            stacks: rt.yvonneUltStacks,
+            maxStacks: 10,
+            remainSec: rt.yvonneUltUntil - now,
+            totalSec: 7,
+            icon: ultIcon,
+            element: "Cryst",
+            isPrimaryGauge: true,
+          });
+          activeUltDurations[nm] = {
+            remainSec: rt.yvonneUltUntil - now,
+            totalSec: 7,
+            label: "冷冻射手",
+          };
+        } else if (rt.yvonneInstantHeavy) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "科技连击",
+            valueText: "瞬重",
+            stacks: 1,
+            maxStacks: 1,
+            icon: op.skills.attack.icon,
+            element: "Cryst",
+            isPrimaryGauge: true,
+          });
+        }
+        break;
+      }
+      case "赛希": {
+        if (rt.xaihiCrystalCharges > 0) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "支援晶体",
+            valueText: `${rt.xaihiCrystalCharges}/2`,
+            stacks: rt.xaihiCrystalCharges,
+            maxStacks: 2,
+            icon: battleIcon,
+            element: "Cryst",
+          });
+        }
+        const seraphAmp = activeEffects(rt.teamAmpBuffs, now).find(
+          (b) => b.id === "amp:seraph_ult"
+        );
+        if (seraphAmp) {
+          activeUltDurations[nm] = {
+            remainSec: seraphAmp.expiresAt - now,
+            totalSec: 12,
+            label: "栈溢出",
+          };
+        }
+        break;
+      }
+      case "安塔尔": {
+        const antalAmp = activeEffects(rt.teamAmpBuffs, now).find(
+          (b) => b.id === "amp:antal_ult"
+        );
+        if (antalAmp) {
+          activeUltDurations[nm] = {
+            remainSec: antalAmp.expiresAt - now,
+            totalSec: 12,
+            label: "超频时刻",
+          };
+        }
+        break;
+      }
+      case "洁尔佩塔": {
+        const agVul = activeEffects(rt.enemyVulnDebuffs, now).find(
+          (b) => b.id === "vuln:aglina_ult"
+        );
+        if (agVul) {
+          activeUltDurations[nm] = {
+            remainSec: agVul.expiresAt - now,
+            totalSec: 8,
+            label: "重力场",
+          };
+        }
+        break;
+      }
+      case "米米诺": {
+        if (rt.miminoUnitUntil > now) {
+          battleSkillOverride[nm] = {
+            icon: subBattleIcon,
+            label: "区域肃清",
+            highlight: true,
+          };
+        }
+        const miminoAmp = activeEffects(rt.teamAmpBuffs, now).find(
+          (b) => b.id === "amp:mimino_phy"
+        );
+        if (miminoAmp) {
+          activeUltDurations[nm] = {
+            remainSec: miminoAmp.expiresAt - now,
+            totalSec: 15,
+            label: "守备增幅",
+          };
+        }
+        break;
+      }
+      case "管理员": {
+        if (rt.endminCrystal) {
+          mechanisms.push({
+            operatorName: nm,
+            label: "源石结晶",
+            valueText: "结晶",
+            stacks: 1,
+            maxStacks: 1,
+            icon: comboIcon,
+            element: "Physical",
+            isPrimaryGauge: true,
+          });
+        }
+        break;
+      }
+      case "诀": {
+        if (jueP2?.active) {
+          mechanisms.push({
+            operatorName: nm,
+            label: jueP2.p2Ready ? "破晦诀明" : "破晦集束",
+            valueText: jueP2.p2Ready ? "二段" : `${jueP2.clusterHits}/2`,
+            stacks: jueP2.clusterHits,
+            maxStacks: 2,
+            remainSec: jueP2.windowRemainSec,
+            totalSec: jueP2.windowTotalSec,
+            icon:
+              op.skills.ultimate.subSkills.find((s) => s.icon)?.icon ?? ultIcon,
+            element: "Natural",
+            isPrimaryGauge: nm === mainControlOp,
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  // Team / Main-Control 连击 & Suit / Amp / Self Buff Chips Underneath Cyan HP Bar
+  if (rt.lifengComboBuff) {
+    hudBuffChips.push({
+      id: "combo-enhance",
+      label: "连击（下次战技+30% / 终结+20%）",
+      icon: "/images/status/icon_term_ba_combo.png",
+      remainSec: 15,
+      totalSec: 15,
+      accent: "#ebe028",
+    });
+  }
+
+  const mainOp = mainControlOp ?? squad[0]?.operatorName ?? "";
+  for (const slot of squad) {
+    const nm = slot.operatorName;
+    const op = COMBAT_CATALOG.operators[nm];
+    if (!op) continue;
+    const yinglong = rt.nextComboStacks[nm] ?? 0;
+    if (yinglong > 0 && (nm === mainOp || hudBuffChips.length < 5)) {
+      hudBuffChips.push({
+        id: `yinglong-${nm}`,
+        label: `${nm} 应龙之锐 (${yinglong}层)`,
+        icon: op.skills.combo.icon,
+        stackText: String(yinglong),
+        remainSec: 15,
+        totalSec: 15,
+        accent: HUD_ELEM_ACCENT[op.element],
+      });
+    }
+    const bonecrush = rt.nextBattleStacks[nm] ?? 0;
+    if (bonecrush > 0) {
+      hudBuffChips.push({
+        id: `bonecrush-${nm}`,
+        label: `${nm} 碾骨重压 (${bonecrush}层)`,
+        icon: op.skills.battle.icon,
+        stackText: String(bonecrush),
+        remainSec: 15,
+        totalSec: 15,
+        accent: "#e3c19a",
+      });
+    }
+  }
+
+  for (const amp of activeEffects(rt.teamAmpBuffs, now)) {
+    const ownerOp = amp.owner ? COMBAT_CATALOG.operators[amp.owner] : undefined;
+    hudBuffChips.push({
+      id: amp.id,
+      label: `${amp.label} +${Math.round(amp.value * 100)}%`,
+      icon: ownerOp?.skills.ultimate.icon ?? "/images/status/icon_term_ba_combo.png",
+      remainSec: amp.expiresAt - now,
+      totalSec: 12,
+      accent:
+        amp.element && amp.element !== "All" && amp.element !== "Spell"
+          ? HUD_ELEM_ACCENT[amp.element]
+          : "#38bdf8",
+    });
+  }
+
+  for (const td of activeEffects(rt.teamDmgBuffs, now)) {
+    if (hudBuffChips.length >= 7) break;
+    const stackMatch = /\((\d+)层\)/.exec(td.label);
+    hudBuffChips.push({
+      id: td.id,
+      label: `${td.label} +${Math.round(td.value * 100)}%`,
+      icon: "/images/status/icon_term_ba_combo.png",
+      stackText: stackMatch ? stackMatch[1] : undefined,
+      remainSec: td.expiresAt - now,
+      totalSec: 15,
+      accent: "#ebe028",
+    });
+  }
+
+  for (const sb of [
+    ...activeEffects(rt.selfAtkBuffs, now),
+    ...activeEffects(rt.selfDmgBuffs, now),
+  ]) {
+    if (hudBuffChips.length >= 8) break;
+    if (sb.owner !== mainOp) continue;
+    const ownerOp = COMBAT_CATALOG.operators[mainOp];
+    const stackMatch = /\((\d+)层\)/.exec(sb.label);
+    hudBuffChips.push({
+      id: sb.id,
+      label: `${sb.label} +${Math.round(sb.value * 100)}%`,
+      icon: ownerOp?.skills.battle.icon ?? "/images/status/icon_term_ba_combo.png",
+      stackText: stackMatch ? stackMatch[1] : undefined,
+      remainSec: sb.expiresAt - now,
+      totalSec: 15,
+      accent: ownerOp ? HUD_ELEM_ACCENT[ownerOp.element] : "#cbd5e1",
+    });
+  }
+
+  return {
+    poisePct,
+    mechanisms,
+    activeUltDurations,
+    battleSkillOverride,
+    ...(jueP2 ? { jueP2 } : {}),
+    hudBuffChips: hudBuffChips.slice(0, 7),
+  };
 }

@@ -5,6 +5,7 @@ export {
   ELEMENT_LABELS,
   EQUIP_BY_ID,
   EQUIPS_BY_PART,
+  formatSpBars,
   RESISTANCE_GRADES,
   resistanceToGrade,
   resolveStepSkillIcon,
@@ -71,18 +72,35 @@ export {
 export {
   AXIS_LABELS,
   PHASE_LABELS,
+  SP_NATURAL_REGEN_PER_SEC,
+  type ActiveBuffChip,
   type DamageMultiplierBreakdown,
+  type JueP2HudState,
+  type OperatorMechanismBadge,
   type RotationAxis,
   type RotationPhase,
   type SimulatedTimelineStep,
+  type StepHudSnapshot,
   type StepRuntimeDiagnostics,
 } from "./runtime";
 
 export {
+  effectiveMicroForSimplicity,
   planAutoRotation,
   type PlannedStepMeta,
+  type PlannerSimplicityLevel,
   type TeamReactionContract,
 } from "./rotation-planner";
+
+export {
+  computeChargeRoundRegularityPct,
+  computeRotationErgonomics,
+  computeTolerantChargeThreshold,
+  resolveTolerantRotation,
+  TOLERANCE_PRESET_OPTIONS,
+  type RotationErgonomicsReport,
+  type TolerantRotationResolution,
+} from "./tolerance";
 
 export {
   evaluateCombatSquad,
@@ -135,6 +153,7 @@ export {
   computeWeaponSpreadsheet,
   evaluateCustomChargeFormula,
   formatTheorycraftMarkdown,
+  optimizeSquadLoadoutsDirect,
   type ChargeGearTierRow,
   type CustomChargeCalcInput,
   type CustomChargeCalcOutput,
@@ -142,3 +161,30 @@ export {
   type SuitSpreadsheetRow,
   type WeaponSpreadsheetRow,
 } from "./theorycraft-tables";
+
+export {
+  buildStepOperationGuide,
+  describeElementStackTitle,
+  interpolatePlaybackFrame,
+  parseEnemyVisualState,
+  PLAYBACK_SPEED_OPTIONS,
+  resolvePlaybackWindow,
+  resolveStepActionElement,
+  type BeatMotionKind,
+  type KeyTokenCategory,
+  type LitComboPrompt,
+  type ParsedEnemyVisualState,
+  type PlaybackFrameSnapshot,
+  type PlaybackSpeed,
+  type PlaybackSubBeat,
+  type PlaybackWindow,
+  type RecentKeyToken,
+  type StepOperationGuide,
+} from "./playback";
+
+export {
+  OFFICIAL_INFLICTION_ICONS,
+  resolveEnemyOfficialStatusTiles,
+  resolveOfficialSubNoteIcon,
+  type OfficialHudStatusTile,
+} from "./status-icons";
