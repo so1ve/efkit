@@ -1,13 +1,21 @@
 import { useMemo, useState } from "react";
-import { Minus, Plus, Search, Trash2 } from "lucide-react";
+import { Camera, Check, Minus, Plus, Search, Trash2 } from "lucide-react";
 import { PLANNER_CATALOG, type CatalogItem } from "../lib/planner-data";
+import { OperatorAvatar } from "./OperatorAvatar";
 import { ItemIconBox, SegmentedControl, SlashDivider } from "./OperatorControls";
+import type { MutationMeta } from "./UpgradePlanner";
+import { VisionImportModal } from "./VisionImportModal";
 
 interface InventoryPageProps {
   inventory: Record<string, number>;
-  onChangeInventory: (next: Record<string, number>) => void;
+  onChangeInventory: (
+    next: Record<string, number>,
+    meta?: MutationMeta
+  ) => void;
   /** Gross item demand from active planner goals (keyed by itemId, in display units) */
   demandByItem: Record<string, number>;
+  /** Per-item operator attribution from active planner goals */
+  operatorsByItem: Record<string, Array<{ name: string; count: number }>>;
 }
 
 function unitForItem(item: CatalogItem): string {
@@ -22,16 +30,18 @@ const GROUPS: readonly {
 }[] = [
   { id: "currency_exp", title: "折金票与经验书（1 本 = 1 万经验）" },
   { id: "grow_cabin", title: "培养舱质料（晶植 / 菌类 / 矿物）" },
-  { id: "dungeon", title: "协议空间常规晋升与技能素材" },
-  { id: "rare", title: "危境首领素材与存续的痕迹" },
+  { id: "dungeon", title: "协议空间进阶与技能提升素材" },
+  { id: "rare", title: "危境再现与高阶培养专精素材" },
 ];
 
 export function InventoryPage({
   inventory,
   onChangeInventory,
   demandByItem,
+  operatorsByItem,
 }: InventoryPageProps) {
   const [query, setQuery] = useState("");
+  const [visionOpen, setVisionOpen] = useState(false);
   const neededKindsCount = useMemo(
     () => Object.values(demandByItem).filter((v) => v > 0).length,
     [demandByItem]
@@ -57,7 +67,11 @@ export function InventoryPage({
     } else {
       next[itemId] = v;
     }
-    onChangeInventory(next);
+    const itemName = PLANNER_CATALOG.items[itemId]?.name ?? itemId;
+    onChangeInventory(next, {
+      label: `修改「${itemName}」库存`,
+      coalesceKey: `inv:${itemId}`,
+    });
   };
 
   const filledKinds = Object.keys(inventory).filter(
@@ -99,6 +113,16 @@ export function InventoryPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-tour="inventory-vision"
+            onClick={() => setVisionOpen(true)}
+            className="inline-flex h-7 items-center gap-1.5 rounded bg-[var(--ink)] px-2.5 text-xs font-semibold text-[var(--surface)] transition-opacity hover:opacity-90"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            截图识别
+          </button>
+
           <div className="relative w-52 sm:w-64">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
             <input
@@ -113,7 +137,15 @@ export function InventoryPage({
           {filledKinds > 0 && (
             <button
               type="button"
-              onClick={() => onChangeInventory({})}
+              onClick={() =>
+                onChangeInventory(
+                  {},
+                  {
+                    label: "清空材料仓库",
+                    undoNotice: `已清空材料仓库（共 ${filledKinds} 种材料）`,
+                  }
+                )
+              }
               className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-xs text-[var(--ink-muted)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)]"
             >
               <Trash2 className="h-3 w-3" />
@@ -153,6 +185,7 @@ export function InventoryPage({
                   const need = demandByItem[item.id] ?? 0;
                   const deficit = Math.max(0, Math.ceil((need - owned) * 10) / 10);
                   const unit = unitForItem(item);
+                  const consumers = operatorsByItem[item.id] ?? [];
 
                   return (
                     <div
@@ -166,7 +199,7 @@ export function InventoryPage({
                           rarity={item.rarity}
                         />
 
-                        <div className="min-w-0">
+                        <div className="min-w-0 space-y-0.5">
                           <div className="truncate text-xs font-semibold text-[var(--ink)]">
                             {item.name}
                           </div>
@@ -202,6 +235,30 @@ export function InventoryPage({
                               item.sourceHint ?? unit
                             )}
                           </div>
+                          {consumers.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                              {consumers.slice(0, 3).map((c) => (
+                                <span
+                                  key={c.name}
+                                  title={`${c.name} 需 ${c.count}${unit}`}
+                                  className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1 py-0.5 text-[10px] tabular-nums text-[var(--ink-secondary)]"
+                                >
+                                  <OperatorAvatar name={c.name} size="xs" />
+                                  <span className="max-w-14 truncate">
+                                    {c.name}
+                                  </span>
+                                  <span className="text-[var(--ink-muted)]">
+                                    ×{c.count}
+                                  </span>
+                                </span>
+                              ))}
+                              {consumers.length > 3 && (
+                                <span className="text-[10px] text-[var(--ink-muted)]">
+                                  +{consumers.length - 3}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -237,6 +294,34 @@ export function InventoryPage({
                           <Plus className="h-2.5 w-2.5" />
                           10
                         </button>
+                        {need > 0 && (
+                          <button
+                            type="button"
+                            title={
+                              deficit <= 0
+                                ? "清零此项库存"
+                                : `一键填满规划所需（填入 ${Math.ceil(need)}）`
+                            }
+                            aria-label={
+                              deficit <= 0
+                                ? `清零 ${item.name} 库存`
+                                : `填满 ${item.name} 所需`
+                            }
+                            onClick={() =>
+                              setCount(
+                                item.id,
+                                deficit <= 0 ? 0 : Math.ceil(need)
+                              )
+                            }
+                            className={`flex h-7 w-7 items-center justify-center rounded border text-[11px] font-semibold transition-colors ${
+                              deficit <= 0
+                                ? "border-[var(--ok)]/40 bg-[var(--ok-bg)] text-[var(--ok)]"
+                                : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                            }`}
+                          >
+                            <Check className="h-3 w-3" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -246,6 +331,39 @@ export function InventoryPage({
           );
         })}
       </div>
+
+      <VisionImportModal
+        open={visionOpen}
+        kind="inventory"
+        onClose={() => setVisionOpen(false)}
+        onApplyInventory={(updates, mergeMode) => {
+          if (mergeMode === "replace") {
+            const clean: Record<string, number> = {};
+            for (const [id, count] of Object.entries(updates)) {
+              const v = Math.max(0, Math.round(count * 10) / 10);
+              if (v > 0) clean[id] = v;
+            }
+            onChangeInventory(clean, {
+              label: "截图识别覆盖材料仓库",
+              undoNotice: `已通过截图识别写入 ${Object.keys(clean).length} 种材料`,
+            });
+          } else {
+            const next = { ...inventory };
+            let written = 0;
+            for (const [id, count] of Object.entries(updates)) {
+              const v = Math.max(0, Math.round(count * 10) / 10);
+              if (v > 0) {
+                next[id] = v;
+                written++;
+              }
+            }
+            onChangeInventory(next, {
+              label: "截图识别合并材料仓库",
+              undoNotice: `已通过截图识别合并更新 ${written} 种材料`,
+            });
+          }
+        }}
+      />
     </div>
   );
 }

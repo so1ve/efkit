@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   CheckCheck,
@@ -12,6 +12,16 @@ import {
   Swords,
   Trash2,
 } from "lucide-react";
+import {
+  buildEssenceFarmingRoute,
+  ESSENCE_CATALOG,
+  getBestSpotForSingleWeapon,
+  shortPrimName,
+  termName,
+  type EssencePlannerState,
+  type EssenceRouteStop,
+  type EssenceWeapon,
+} from "../lib/essence-data";
 import {
   applyGoalPreset,
   computeGoalCost,
@@ -32,7 +42,7 @@ import {
   createGoalFromRosterEntry,
   type OperatorProfileEntry,
 } from "../lib/profile";
-import type { GrowAllocation } from "../lib/types";
+import type { GrowAllocation, MfgKind } from "../lib/types";
 import { HelpTip } from "./HelpPopover";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
@@ -49,15 +59,33 @@ import {
   WeaponPicker,
 } from "./OperatorControls";
 
+export interface MutationMeta {
+  label?: string;
+  coalesceKey?: string;
+  undoNotice?: string;
+}
+
 interface UpgradePlannerProps {
   state: PlannerState;
   summary: PlannerSummary;
   inventory: Record<string, number>;
   roster: Record<string, OperatorProfileEntry>;
   currentGrow: GrowAllocation;
-  onChangeState: (updater: (prev: PlannerState) => PlannerState) => void;
-  onChangeInventory: (next: Record<string, number>) => void;
+  essenceState: EssencePlannerState;
+  onChangeState: (
+    updater: (prev: PlannerState) => PlannerState,
+    meta?: MutationMeta
+  ) => void;
+  onChangeInventory: (
+    next: Record<string, number>,
+    meta?: MutationMeta
+  ) => void;
   onGraduateGoal: (goal: UpgradeGoal) => void;
+  onToggleWeaponEssenceGraduated: (weaponId: string) => void;
+  onToggleWeaponInEssenceList: (weaponId: string) => void;
+  onMergeWeaponsToEssenceList: (weaponIds: string[]) => void;
+  onApplyRecommendedGrow: (grow: GrowAllocation) => void;
+  onApplyRecommendedMfg: (mfg: [MfgKind, MfgKind]) => void;
 }
 
 const GOAL_PRESETS: readonly { id: GoalPresetId; label: string; hint: string }[] = [
@@ -81,10 +109,10 @@ const SANITY_PRESET_OPTIONS = [
 ] as const;
 
 const CURRENCY_STAGE_LABEL: Record<string, string> = {
-  item_expcard_stage1_high: "协议空间 作战记录 V",
-  item_expcard_stage2_high: "协议空间 认知载体 V",
-  item_weapon_expcard_high: "协议空间 武器经验 V",
-  item_gold: "协议空间 折金票 V",
+  item_expcard_stage1_high: "协议空间 干员经验（噩梦昭显之地）",
+  item_expcard_stage2_high: "协议空间 干员经验（噩梦昭显之地）",
+  item_weapon_expcard_high: "协议空间 武器经验（铳匠们的埋骨冢）",
+  item_gold: "协议空间 钱币收集（金币之祝）",
 };
 
 function detectMatchingPreset(goal: UpgradeGoal): GoalPresetId | null {
@@ -149,10 +177,14 @@ function MaterialRow({
       subText = `${kindName} / 约 ${growDays.toFixed(1)} 天`;
     }
   } else if (runs != null && runs > 0 && sanity != null) {
-    const stageName = item.dungeon?.dungeon ?? "危境首领";
+    const stageName =
+      item.dungeon?.dungeon ??
+      (item.boss ? `${item.boss.bossStage}（深潜）` : "危境再现");
     subText = `${stageName} / 约 ${Math.ceil(runs)} 把 (${Math.ceil(sanity)} 理智)`;
   } else if (item.category === "dungeon" && item.dungeon) {
     subText = item.dungeon.dungeon;
+  } else if (item.boss) {
+    subText = `${item.boss.bossStage} / ${item.boss.altStage}`;
   }
 
   const warnUnassigned =
@@ -234,15 +266,135 @@ function MaterialRow({
   );
 }
 
+function WeaponEssenceInlineBar({
+  weapon,
+  stop,
+  graduated,
+  inEssenceList,
+  onToggleGraduated,
+  onToggleInEssenceList,
+}: {
+  weapon: EssenceWeapon;
+  stop: EssenceRouteStop | null;
+  graduated: boolean;
+  inEssenceList: boolean;
+  onToggleGraduated: () => void;
+  onToggleInEssenceList: () => void;
+}) {
+  const jointCount = stop?.plan.matchedTargets.length ?? 0;
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 px-2.5 py-1.5 text-[11px]">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <span className="inline-flex items-center gap-1 font-semibold text-[var(--ink-secondary)]">
+          <img
+            src={ESSENCE_CATALOG.essenceIcon}
+            alt="基质"
+            className="h-3.5 w-3.5 shrink-0 object-contain"
+          />
+          <span>专武基质</span>
+        </span>
+
+        <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
+          {termName(weapon.terms[0])}
+        </span>
+        <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
+          {termName(weapon.terms[1])}
+        </span>
+        <span className="rounded border border-[var(--accent)]/50 bg-[var(--accent-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink)]">
+          {termName(weapon.terms[2])}
+        </span>
+
+        {graduated ? (
+          <span className="font-medium text-[var(--ok)]">已刷齐毕业基质</span>
+        ) : stop ? (
+          <span className="inline-flex flex-wrap items-center gap-1 text-[var(--ink-secondary)]">
+            <SlashDivider />
+            <span>
+              刷<strong className="font-semibold text-[var(--ink)]">「{stop.spot.shortName}」</strong>
+              预刻写{" "}
+              <strong className="font-semibold text-[var(--ink)]">
+                {stop.plan.primThree.map(shortPrimName).join("/")}
+              </strong>{" "}
+              + 锁
+              <strong className="mx-0.5 rounded-xs bg-[var(--accent-bright)] px-1 py-0.5 text-[10px] font-bold text-[var(--accent-ink)]">
+                {termName(stop.plan.lockTermId)}
+              </strong>
+            </span>
+            {jointCount > 1 && (
+              <span className="rounded-xs bg-[var(--ok-bg)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--ok)]">
+                队列联刷 {jointCount} 把 {(stop.plan.hitProbPerDrop * 100).toFixed(1)}%
+              </span>
+            )}
+          </span>
+        ) : null}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={onToggleGraduated}
+          title={
+            graduated
+              ? "点击恢复为待刷基质"
+              : "标记该武器已刷出完美三词条基质（全局同步）"
+          }
+          className={`inline-flex h-6 items-center gap-1 rounded border px-2 text-[11px] font-semibold leading-none transition-colors ${
+            graduated
+              ? "border-[var(--ok)]/40 bg-[var(--ok-bg)] text-[var(--ok)]"
+              : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+          }`}
+        >
+          <Check className="h-3 w-3" />
+          <span>{graduated ? "珠子已毕业" : "珠子毕业"}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleInEssenceList}
+          title={
+            inEssenceList
+              ? "已在「基质联刷」清单中，点击移出（不影响其他武器）"
+              : "并入「基质联刷」清单（不清空原有武器、不跳转页面）"
+          }
+          className={`inline-flex h-6 items-center gap-1 rounded border px-2 text-[11px] font-medium leading-none transition-colors ${
+            inEssenceList
+              ? "border-[var(--accent)] bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
+              : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+          }`}
+        >
+          {inEssenceList ? (
+            <>
+              <Check className="h-3 w-3" />
+              <span>已在联刷</span>
+            </>
+          ) : (
+            <>
+              <Plus className="h-3 w-3" />
+              <span>并入联刷</span>
+            </>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function UpgradePlanner({
   state,
   summary,
   inventory,
   roster,
   currentGrow,
+  essenceState,
   onChangeState,
   onChangeInventory,
   onGraduateGoal,
+  onToggleWeaponEssenceGraduated,
+  onToggleWeaponInEssenceList,
+  onMergeWeaponsToEssenceList,
+  onApplyRecommendedGrow,
+  onApplyRecommendedMfg,
 }: UpgradePlannerProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -257,6 +409,62 @@ export function UpgradePlanner({
     [state.goals]
   );
 
+  const essenceGradSet = useMemo(
+    () => new Set(essenceState.graduatedWeaponIds),
+    [essenceState.graduatedWeaponIds]
+  );
+
+  const essenceSelectedSet = useMemo(
+    () => new Set(essenceState.selectedWeaponIds),
+    [essenceState.selectedWeaponIds]
+  );
+
+  const activeQueueWeapons = useMemo(() => {
+    const seen = new Set<string>();
+    const list: { weaponId: string; operators: string[] }[] = [];
+    const byId = new Map<string, { weaponId: string; operators: string[] }>();
+    for (const g of state.goals) {
+      if (!g.enabled || !g.includeWeapon || !g.weaponId) continue;
+      if (!ESSENCE_CATALOG.weapons[g.weaponId]) continue;
+      if (!seen.has(g.weaponId)) {
+        seen.add(g.weaponId);
+        const item = { weaponId: g.weaponId, operators: [g.operatorName] };
+        list.push(item);
+        byId.set(g.weaponId, item);
+      } else {
+        const item = byId.get(g.weaponId)!;
+        if (!item.operators.includes(g.operatorName)) {
+          item.operators.push(g.operatorName);
+        }
+      }
+    }
+    return list;
+  }, [state.goals]);
+
+  const activeQueueWeaponIds = useMemo(
+    () => activeQueueWeapons.map((x) => x.weaponId),
+    [activeQueueWeapons]
+  );
+
+  const queueOwnersByWeapon = useMemo(
+    () => new Map(activeQueueWeapons.map((x) => [x.weaponId, x.operators])),
+    [activeQueueWeapons]
+  );
+
+  const queueEssenceRoute = useMemo(
+    () =>
+      buildEssenceFarmingRoute(
+        activeQueueWeaponIds,
+        essenceState.graduatedWeaponIds
+      ),
+    [activeQueueWeaponIds, essenceState.graduatedWeaponIds]
+  );
+
+  const missingInEssenceWeaponIds = useMemo(
+    () => activeQueueWeaponIds.filter((id) => !essenceSelectedSet.has(id)),
+    [activeQueueWeaponIds, essenceSelectedSet]
+  );
+
   const filteredOperators = useMemo(() => {
     const q = search.trim().toLowerCase();
     return PLANNER_OPERATORS.filter((op) => {
@@ -266,30 +474,65 @@ export function UpgradePlanner({
     });
   }, [search, rarityFilter]);
 
-  const addOperatorGoal = (operatorName: string) => {
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPickerOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [pickerOpen]);
+
+  const toggleOperatorGoal = (operatorName: string) => {
+    if (existingNames.has(operatorName)) {
+      onChangeState(
+        (prev) => ({
+          ...prev,
+          goals: prev.goals.filter((g) => g.operatorName !== operatorName),
+        }),
+        { label: `取消选择「${operatorName}」` }
+      );
+      return;
+    }
     const newGoal = createGoalFromRosterEntry(
       operatorName,
       addPreset,
       roster[operatorName]
     );
-    onChangeState((prev) => ({ ...prev, goals: [newGoal, ...prev.goals] }));
-    setExpandedIds((prev) => ({ ...prev, [newGoal.id]: true }));
-    setSearch("");
-    setPickerOpen(false);
+    onChangeState(
+      (prev) => ({ ...prev, goals: [newGoal, ...prev.goals] }),
+      { label: `添加养成目标「${operatorName}」` }
+    );
   };
 
   const mutateGoal = (id: string, fn: (g: UpgradeGoal) => UpgradeGoal) => {
-    onChangeState((prev) => ({
-      ...prev,
-      goals: prev.goals.map((g) => (g.id === id ? sanitizeGoal(fn(g)) : g)),
-    }));
+    const targetName =
+      state.goals.find((g) => g.id === id)?.operatorName ?? "干员";
+    onChangeState(
+      (prev) => ({
+        ...prev,
+        goals: prev.goals.map((g) => (g.id === id ? sanitizeGoal(fn(g)) : g)),
+      }),
+      {
+        label: `调整「${targetName}」养成目标`,
+        coalesceKey: `goal:${id}`,
+      }
+    );
   };
 
   const removeGoal = (id: string) => {
-    onChangeState((prev) => ({
-      ...prev,
-      goals: prev.goals.filter((g) => g.id !== id),
-    }));
+    const targetName =
+      state.goals.find((g) => g.id === id)?.operatorName ?? "干员";
+    onChangeState(
+      (prev) => ({
+        ...prev,
+        goals: prev.goals.filter((g) => g.id !== id),
+      }),
+      {
+        label: `移除养成目标「${targetName}」`,
+        undoNotice: `已从养成队列移除「${targetName}」`,
+      }
+    );
   };
 
   const updateOwned = (itemId: string, val: number) => {
@@ -299,7 +542,11 @@ export function UpgradePlanner({
     } else {
       nextInv[itemId] = val;
     }
-    onChangeInventory(nextInv);
+    const itemName = PLANNER_CATALOG.items[itemId]?.name ?? itemId;
+    onChangeInventory(nextInv, {
+      label: `修改「${itemName}」库存`,
+      coalesceKey: `inv:${itemId}`,
+    });
   };
 
   const allMaterialRows = useMemo(
@@ -350,7 +597,7 @@ export function UpgradePlanner({
             <span>协议空间毕业耗时</span>
             <HelpTip title="毕业耗时与认知载体折算">
               <p>
-                按设定的每日理智刷取协议空间第 V 阶（作战记录 17 万/80 理智、认知载体 6.8 万/80 理智、武器经验 17 万/80 理智、折金票 3.4 万/80 理智、晋升/技能/危境首领实表掉落），并可选叠加制造舱每日经验产出精确求解。
+                按设定的每日理智刷取协议空间五级关卡（干员经验 17 万作战或 6.8 万认知/80 理智、武器经验 17 万/80 理智、钱币收集 3.4 万/80 理智、干员进阶/武器进阶/技能提升及危境再现深潜实表掉落），并可选叠加制造舱每日经验产出精确求解。
               </p>
               <p>
                 61–90 级认知载体在协议空间与制造舱的等效理智单价均为作战记录的 2.5 倍，已严格按 2.5× 折算。
@@ -385,7 +632,7 @@ export function UpgradePlanner({
             <span>培养舱质料周期</span>
             <HelpTip title="培养舱质料培育周期">
               <p>
-                干员精阶突破需菌类、技能升级/专精需晶植、武器调校突破需矿物。周期按当前培养舱地块分配与干员加成等效工时实时计算。
+                干员精阶突破需菌类、技能升级/专精需晶植、武器进阶突破需矿物。周期按当前培养舱地块分配与干员加成等效工时实时计算。
               </p>
             </HelpTip>
           </div>
@@ -405,19 +652,31 @@ export function UpgradePlanner({
               </>
             )}
           </div>
-          <div className="mt-1 truncate text-[11px] tabular-nums text-[var(--ink-muted)] sm:mt-1.5">
-            {summary.growMissingPlotKinds.length > 0 ? (
-              <span className="font-medium text-[var(--warn)]">
-                未分配：{summary.growMissingPlotKinds.join(" / ")}
-              </span>
-            ) : (
-              <>
-                晶植 {summary.growDaysByKind.crystal.toFixed(1)}d
-                <SlashDivider />
-                菌类 {summary.growDaysByKind.fungus.toFixed(1)}d
-                <SlashDivider />
-                矿物 {summary.growDaysByKind.mineral.toFixed(1)}d
-              </>
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] tabular-nums text-[var(--ink-muted)] sm:mt-1.5">
+            <span className="truncate">
+              {summary.growMissingPlotKinds.length > 0 ? (
+                <span className="font-medium text-[var(--warn)]">
+                  未分配：{summary.growMissingPlotKinds.join(" / ")}
+                </span>
+              ) : (
+                <>
+                  晶植 {summary.growDaysByKind.crystal.toFixed(1)}d
+                  <SlashDivider />
+                  菌类 {summary.growDaysByKind.fungus.toFixed(1)}d
+                  <SlashDivider />
+                  矿物 {summary.growDaysByKind.mineral.toFixed(1)}d
+                </>
+              )}
+            </span>
+            {summary.recommendedGrow && (
+              <button
+                type="button"
+                title={`就地将帝江号培养舱调为「${summary.recommendedGrowLabel}」并重算排班（不跳转页面）`}
+                onClick={() => onApplyRecommendedGrow(summary.recommendedGrow!)}
+                className="shrink-0 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--accent-bright)]"
+              >
+                一键调地块
+              </button>
             )}
           </div>
         </div>
@@ -504,11 +763,17 @@ export function UpgradePlanner({
               <button
                 type="button"
                 onClick={() =>
-                  onChangeState((prev) => ({
-                    ...createDefaultPlannerState(),
-                    dailySanity: prev.dailySanity,
-                    includeBaseOutput: prev.includeBaseOutput,
-                  }))
+                  onChangeState(
+                    (prev) => ({
+                      ...createDefaultPlannerState(),
+                      dailySanity: prev.dailySanity,
+                      includeBaseOutput: prev.includeBaseOutput,
+                    }),
+                    {
+                      label: "恢复示例队列",
+                      undoNotice: "已恢复示例养成规划队列",
+                    }
+                  )
                 }
                 className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
               >
@@ -518,7 +783,15 @@ export function UpgradePlanner({
               {state.goals.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => onChangeState((prev) => ({ ...prev, goals: [] }))}
+                  onClick={() =>
+                    onChangeState(
+                      (prev) => ({ ...prev, goals: [] }),
+                      {
+                        label: "清空养成队列",
+                        undoNotice: `已清空 ${state.goals.length} 个干员养成目标`,
+                      }
+                    )
+                  }
                   className="inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs text-[var(--ink-muted)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)]"
                 >
                   清空队列
@@ -527,10 +800,23 @@ export function UpgradePlanner({
               <button
                 type="button"
                 onClick={() => setPickerOpen((v) => !v)}
-                className="inline-flex h-7 items-center gap-1 rounded bg-[var(--ink)] px-2.5 text-xs font-semibold text-[var(--surface)] transition-opacity hover:opacity-90"
+                className={`inline-flex h-7 items-center gap-1 rounded px-2.5 text-xs font-semibold transition-colors ${
+                  pickerOpen
+                    ? "bg-[var(--accent-bright)] text-[var(--accent-ink)]"
+                    : "bg-[var(--ink)] text-[var(--surface)] hover:opacity-90"
+                }`}
               >
-                <Plus className="h-3.5 w-3.5" />
-                添加干员
+                {pickerOpen ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    完成点选
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-3.5 w-3.5" />
+                    添加干员
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -568,15 +854,25 @@ export function UpgradePlanner({
                 />
               </div>
 
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="搜索干员名称（共 36 名，含管理员、米米诺、小刻）..."
-                  className="h-8 w-full rounded border border-[var(--border)] bg-[var(--surface-subtle)] pl-8 pr-3 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
-                />
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="搜索干员（支持连续点击批量加减，按 Esc 或点右上角收起）..."
+                    className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface-subtle)] pl-8 pr-3 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(false)}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                  收起
+                </button>
               </div>
 
               <div className="grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto sm:grid-cols-3 md:grid-cols-4">
@@ -586,24 +882,28 @@ export function UpgradePlanner({
                     <button
                       key={op.id}
                       type="button"
-                      onClick={() => addOperatorGoal(op.name)}
-                      className={`flex items-center gap-2 rounded border px-2 py-1.5 text-left text-xs transition-colors ${
+                      aria-pressed={inList}
+                      onClick={() => toggleOperatorGoal(op.name)}
+                      className={`flex h-11 items-center gap-2 rounded border px-2 text-left text-xs transition-colors ${
                         inList
-                          ? "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:border-[var(--border-strong)]"
-                          : "border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--ink)] hover:border-[var(--accent)] hover:bg-[var(--accent-bg)]"
+                          ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-raised)] text-[var(--ink)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
                       }`}
                     >
                       <OperatorAvatar name={op.name} size="sm" />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="truncate font-semibold">{op.name}</span>
+                        <div className="flex h-4 items-center justify-between gap-1">
+                          <span className="truncate font-semibold leading-4">
+                            {op.name}
+                          </span>
                           {inList && (
-                            <span className="shrink-0 text-[10px] text-[var(--ink-muted)]">
-                              已加
+                            <span className="inline-flex h-4 shrink-0 items-center gap-0.5 rounded-xs bg-[var(--ink)] px-1 text-[10px] font-semibold leading-none text-[var(--surface)]">
+                              <Check className="h-2.5 w-2.5" />
+                              已选
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 text-[10px] text-[var(--ink-muted)]">
+                        <div className="mt-0.5 flex h-3.5 items-center gap-1.5 text-[10px] leading-none text-[var(--ink-muted)]">
                           <span
                             className="font-semibold tabular-nums"
                             style={{ color: rarityColorVar(op.rarity) }}
@@ -646,6 +946,14 @@ export function UpgradePlanner({
                 const selectedWeapon = goal.weaponId
                   ? PLANNER_CATALOG.weapons[goal.weaponId]
                   : undefined;
+                const essenceWeapon =
+                  goal.includeWeapon && goal.weaponId
+                    ? ESSENCE_CATALOG.weapons[goal.weaponId]
+                    : undefined;
+                const essenceStop = essenceWeapon
+                  ? (queueEssenceRoute.byWeaponId[essenceWeapon.id] ??
+                    getBestSpotForSingleWeapon(essenceWeapon.id))
+                  : null;
                 const anySkillUp = goal.targetSkills.some(
                   (t, i) => t > goal.curSkills[i]
                 );
@@ -835,6 +1143,21 @@ export function UpgradePlanner({
                             </span>
                           </div>
                         </div>
+
+                        {essenceWeapon && (
+                          <WeaponEssenceInlineBar
+                            weapon={essenceWeapon}
+                            stop={essenceStop}
+                            graduated={essenceGradSet.has(essenceWeapon.id)}
+                            inEssenceList={essenceSelectedSet.has(essenceWeapon.id)}
+                            onToggleGraduated={() =>
+                              onToggleWeaponEssenceGraduated(essenceWeapon.id)
+                            }
+                            onToggleInEssenceList={() =>
+                              onToggleWeaponInEssenceList(essenceWeapon.id)
+                            }
+                          />
+                        )}
 
                         {itemEntries.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1184,6 +1507,21 @@ export function UpgradePlanner({
                               />
                             </div>
                           )}
+
+                          {essenceWeapon && (
+                            <WeaponEssenceInlineBar
+                              weapon={essenceWeapon}
+                              stop={essenceStop}
+                              graduated={essenceGradSet.has(essenceWeapon.id)}
+                              inEssenceList={essenceSelectedSet.has(essenceWeapon.id)}
+                              onToggleGraduated={() =>
+                                onToggleWeaponEssenceGraduated(essenceWeapon.id)
+                              }
+                              onToggleInEssenceList={() =>
+                                onToggleWeaponInEssenceList(essenceWeapon.id)
+                              }
+                            />
+                          )}
                         </div>
 
                         {/* 4. Per-Operator Exact Cost & Material Strip */}
@@ -1217,7 +1555,22 @@ export function UpgradePlanner({
                             </span>
                           </div>
 
-                          {itemEntries.length > 0 && (
+                          {essenceWeapon && (
+                          <WeaponEssenceInlineBar
+                            weapon={essenceWeapon}
+                            stop={essenceStop}
+                            graduated={essenceGradSet.has(essenceWeapon.id)}
+                            inEssenceList={essenceSelectedSet.has(essenceWeapon.id)}
+                            onToggleGraduated={() =>
+                              onToggleWeaponEssenceGraduated(essenceWeapon.id)
+                            }
+                            onToggleInEssenceList={() =>
+                              onToggleWeaponInEssenceList(essenceWeapon.id)
+                            }
+                          />
+                        )}
+
+                        {itemEntries.length > 0 && (
                             <div className="flex flex-wrap items-center gap-1.5">
                               {itemEntries.map(([iid, cnt]) => {
                                 const meta = PLANNER_CATALOG.items[iid];
@@ -1304,20 +1657,33 @@ export function UpgradePlanner({
                 </div>
               </div>
 
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
-                <input
-                  type="checkbox"
-                  checked={state.includeBaseOutput !== false}
-                  onChange={(e) =>
-                    onChangeState((prev) => ({
-                      ...prev,
-                      includeBaseOutput: e.target.checked,
-                    }))
-                  }
-                  className="h-3.5 w-3.5 accent-[var(--ink)]"
-                />
-                <span>毕业耗时计入制造舱经验日产</span>
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+                  <input
+                    type="checkbox"
+                    checked={state.includeBaseOutput !== false}
+                    onChange={(e) =>
+                      onChangeState((prev) => ({
+                        ...prev,
+                        includeBaseOutput: e.target.checked,
+                      }))
+                    }
+                    className="h-3.5 w-3.5 accent-[var(--ink)]"
+                  />
+                  <span>毕业耗时计入制造舱经验日产</span>
+                </label>
+
+                {summary.recommendedMfg && (
+                  <button
+                    type="button"
+                    title="按当前干员经验/武器经验缺口比例就地调整帝江号制造舱（不跳转页面）"
+                    onClick={() => onApplyRecommendedMfg(summary.recommendedMfg!)}
+                    className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                  >
+                    调配制造舱：{summary.recommendedMfgLabel}
+                  </button>
+                )}
+              </div>
             </section>
 
             {/* View Switcher & Inventory Actions */}
@@ -1335,7 +1701,9 @@ export function UpgradePlanner({
                   },
                   {
                     value: "dungeons",
-                    label: `刷本路线 (${summary.dungeonPlan.length})`,
+                    label: `刷本路线 (${
+                      summary.dungeonPlan.length + queueEssenceRoute.stops.length
+                    })`,
                   },
                 ]}
                 onChange={setRightTab}
@@ -1355,7 +1723,15 @@ export function UpgradePlanner({
                   {Object.keys(inventory).length > 0 && (
                     <button
                       type="button"
-                      onClick={() => onChangeInventory({})}
+                      onClick={() =>
+                        onChangeInventory(
+                          {},
+                          {
+                            label: "清空材料库存",
+                            undoNotice: "已清空已有材料库存",
+                          }
+                        )
+                      }
                       className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--danger)] hover:underline"
                     >
                       清空库存
@@ -1378,7 +1754,7 @@ export function UpgradePlanner({
                       ["经验与折金票", filterRows(summary.materials.currencyExp)],
                       ["帝江号培养舱质料", filterRows(summary.materials.growCabin)],
                       ["协议空间常规素材", filterRows(summary.materials.dungeon)],
-                      ["危境首领与专精核心", filterRows(summary.materials.rare)],
+                      ["危境再现与高阶专精素材", filterRows(summary.materials.rare)],
                     ] as const
                   ).map(([groupTitle, rows]) => {
                     if (rows.length === 0) return null;
@@ -1412,33 +1788,52 @@ export function UpgradePlanner({
               <div className="divide-y divide-[var(--border-subtle)]">
                 {summary.dungeonPlan.length === 0 ? (
                   <div className="p-8 text-center text-xs text-[var(--ink-muted)]">
-                    无需刷取任何协议空间或危境首领副本。
+                    无需刷取任何协议空间或危境再现副本。
                   </div>
                 ) : (
                   <div>
                     <div className="grid grid-cols-12 bg-[var(--surface-subtle)]/75 px-3.5 py-1.5 text-[11px] font-semibold text-[var(--ink-muted)]">
-                      <span className="col-span-6">副本名称 / 缺口明细</span>
-                      <span className="col-span-3 text-right">推荐把数</span>
-                      <span className="col-span-3 text-right">消耗理智</span>
+                      <span className="col-span-8">副本与首领名称 / 缺口明细</span>
+                      <span className="col-span-2 text-right">推荐把数</span>
+                      <span className="col-span-2 text-right">等效理智</span>
                     </div>
                     <div className="divide-y divide-[var(--border-subtle)]">
                       {summary.dungeonPlan.map((d) => (
                         <div
                           key={d.name}
-                          className="grid grid-cols-12 items-center gap-2 px-3.5 py-2.5 text-xs"
+                          className="grid grid-cols-12 items-start gap-2 px-3.5 py-2.5 text-xs"
                         >
-                          <div className="col-span-6 min-w-0">
-                            <div className="truncate font-semibold text-[var(--ink)]">
-                              {d.name}
+                          <div className="col-span-8 min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {d.icons && d.icons.length > 0 && (
+                                <span className="inline-flex shrink-0 items-center gap-0.5">
+                                  {d.icons.map((ic) => (
+                                    <img
+                                      key={ic}
+                                      src={ic}
+                                      alt=""
+                                      className="h-4 w-4 object-contain"
+                                    />
+                                  ))}
+                                </span>
+                              )}
+                              <span className="font-semibold text-[var(--ink)]">
+                                {d.name}
+                              </span>
                             </div>
-                            <div className="truncate text-[11px] text-[var(--ink-muted)]">
+                            <div className="text-[11px] leading-snug text-[var(--ink-secondary)]">
                               {d.detail}
                             </div>
+                            {d.altNote && (
+                              <div className="text-[10px] leading-snug text-[var(--ink-muted)]">
+                                {d.altNote}
+                              </div>
+                            )}
                           </div>
-                          <div className="col-span-3 text-right font-semibold tabular-nums text-[var(--ink)]">
+                          <div className="col-span-2 pt-0.5 text-right font-semibold tabular-nums text-[var(--ink)]">
                             {d.runs} 把
                           </div>
-                          <div className="col-span-3 text-right tabular-nums text-[var(--ink-secondary)]">
+                          <div className="col-span-2 pt-0.5 text-right tabular-nums text-[var(--ink-secondary)]">
                             {d.sanity}
                           </div>
                         </div>
@@ -1447,13 +1842,152 @@ export function UpgradePlanner({
                   </div>
                 )}
 
+                {/* Companion Weapon Essence Joint Farming Route inside Farming Tab */}
+                {activeQueueWeaponIds.length > 0 && (
+                  <div className="p-3.5 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-semibold text-[var(--ink)]">
+                        <img
+                          src={ESSENCE_CATALOG.essenceIcon}
+                          alt="基质"
+                          className="h-4 w-4 object-contain"
+                        />
+                        <span>专武基质联刷路线</span>
+                        <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--ink-secondary)]">
+                          待刷{" "}
+                          {
+                            activeQueueWeaponIds.filter(
+                              (id) => !essenceGradSet.has(id)
+                            ).length
+                          }{" "}
+                          / {activeQueueWeaponIds.length}
+                        </span>
+                      </div>
+
+                      {missingInEssenceWeaponIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onMergeWeaponsToEssenceList(missingInEssenceWeaponIds)
+                          }
+                          className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                        >
+                          <Plus className="h-3 w-3" />
+                          全部并入基质联刷 (+{missingInEssenceWeaponIds.length})
+                        </button>
+                      )}
+                    </div>
+
+                    {queueEssenceRoute.stops.length === 0 ? (
+                      <div className="rounded border border-[var(--ok)]/30 bg-[var(--ok-bg)] px-3 py-2 text-[11px] font-medium text-[var(--ok)]">
+                        当前养成队列中的所有配套武器均已标为「珠子已毕业」。
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {queueEssenceRoute.stops.map((st, sIdx) => (
+                          <div
+                            key={st.spot.id}
+                            className="rounded border border-[var(--border)] bg-[var(--surface-raised)] p-2.5 space-y-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex h-4.5 items-center rounded bg-[var(--accent-bright)] px-1.5 text-[10px] font-bold tabular-nums text-[var(--accent-ink)]">
+                                  第 {sIdx + 1} 站
+                                </span>
+                                <span className="font-semibold text-[var(--ink)]">
+                                  {st.spot.fullName}
+                                </span>
+                                <span className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]">
+                                  <img
+                                    src={st.spot.ticketIcon}
+                                    alt={st.spot.ticketName}
+                                    className="h-3 w-3 object-contain"
+                                  />
+                                  {st.spot.region}
+                                </span>
+                              </div>
+                              <span className="text-[11px] font-semibold tabular-nums text-[var(--ok)]">
+                                {(st.plan.hitProbPerDrop * 100).toFixed(2)}% / 金
+                              </span>
+                            </div>
+
+                            <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/75 px-2.5 py-1.5 text-[11px] text-[var(--ink-secondary)]">
+                              预刻写勾选{" "}
+                              <strong className="font-semibold text-[var(--ink)]">
+                                {st.plan.primThree.map(termName).join(" / ")}
+                              </strong>
+                              <SlashDivider />
+                              锁定{st.plan.lockKind === "sec" ? "附加" : "技能"}{" "}
+                              <strong className="rounded-xs bg-[var(--accent-bright)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-ink)]">
+                                {termName(st.plan.lockTermId)}
+                              </strong>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {st.plan.matchedTargets.map((w) => {
+                                const owners = queueOwnersByWeapon.get(w.id) ?? [];
+                                return (
+                                  <button
+                                    key={w.id}
+                                    type="button"
+                                    title="点击标记该武器已刷出毕业基质"
+                                    onClick={() =>
+                                      onToggleWeaponEssenceGraduated(w.id)
+                                    }
+                                    className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 text-[11px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--ok)] hover:bg-[var(--ok-bg)]"
+                                  >
+                                    <img
+                                      src={w.icon}
+                                      alt={w.name}
+                                      className="h-3.5 w-3.5 object-contain"
+                                    />
+                                    <span>{w.name}</span>
+                                    {owners[0] && (
+                                      <span className="text-[10px] text-[var(--ink-muted)]">
+                                        ({owners.join("/")})
+                                      </span>
+                                    )}
+                                    <Check className="ml-0.5 h-3 w-3 text-[var(--ink-muted)]" />
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {st.plan.bonusWeapons.length > 0 && (
+                              <div className="text-[10px] text-[var(--ink-muted)]">
+                                顺带毕业勿拆：
+                                {st.plan.bonusWeapons
+                                  .slice(0, 4)
+                                  .map((bw) => `${bw.name}(${bw.rarity}★)`)
+                                  .join(" / ")}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Growth Cabin Summary inside Farming Tab */}
                 <div className="p-3.5 space-y-2 text-xs">
-                  <div className="flex items-center justify-between font-semibold text-[var(--ink)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-[var(--ink)]">
                     <span>培养舱并行排期</span>
-                    <span className="text-[11px] font-normal text-[var(--ink-muted)]">
-                      不耗理智 / 随基建并行产出
-                    </span>
+                    {summary.recommendedGrow ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onApplyRecommendedGrow(summary.recommendedGrow!)
+                        }
+                        className="rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--accent-bright)]"
+                      >
+                        就地调配：{summary.recommendedGrowLabel}
+                      </button>
+                    ) : (
+                      <span className="text-[11px] font-normal text-[var(--ink-muted)]">
+                        不耗理智 / 随基建并行产出
+                      </span>
+                    )}
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     {(

@@ -1,6 +1,6 @@
 import { driver, type DriveStep } from "driver.js";
 
-export type TourPage = "dijiang" | "planner" | "roster" | "inventory";
+export type TourPage = "dijiang" | "planner" | "essence" | "roster" | "inventory";
 
 const TOUR_SEEN_PREFIX = "efkit:tour_seen:";
 
@@ -61,7 +61,7 @@ export function startOnboardingTour({
           popover: {
             title: "工具与底表自动互通",
             description:
-              "左侧「帝江号排班 / 养成规划」是计算工具，右侧「干员名册 / 材料仓库」是你的账号底表。底表改一次，两边工具自动生效。",
+              "左侧「帝江号排班 / 养成规划 / 基质联刷」是计算工具，右侧「干员名册 / 材料仓库」是你的账号底表。底表改一次，各工具自动生效。",
             side: "bottom",
             align: "start",
           },
@@ -99,14 +99,59 @@ export function startOnboardingTour({
       ];
     }
 
+    if (page === "essence") {
+      return [
+        {
+          element: () => findVisibleElement('[data-tour="essence-step1"]'),
+          popover: {
+            title: "第一步：选定待刷基质的武器",
+            description:
+              "可一键同步「养成规划」队列或导入名册中的 5★/6★ 武器，也可手动搜索添加。刷出毕业基质后点「毕业」即可将其排除，剩余武器自动重算最优副本。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="essence-step2"]'),
+          popover: {
+            title: "第二步：抄作业预刻写（3 基础 + 1 锁定）",
+            description:
+              "求解器穷举全部 14 个重度能量淤积点 × 160 种刻写方案，直接给出该去哪个淤积点、刻写哪 3 条基础属性与哪 1 条锁定词条，并标出同方案顺带产出的其他专武毕业基质，防止误拆。",
+            side: isCompact ? "top" : "left",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="essence-mode"]'),
+          popover: {
+            title: "第三步：掉落无瑕基质防误拆速查",
+            description:
+              "刷本掉出陌生词条组合的无瑕基质时，切到「掉落基质防误拆速查」点选词条，立刻查清它是不是某把 6★/5★ 专武的毕业胚子。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+      ];
+    }
+
     if (page === "roster") {
       return [
         {
+          element: () => findVisibleElement('[data-tour="roster-vision"]'),
+          popover: {
+            title: "一键截图识别干员名册",
+            description:
+              "打开游戏干员列表截图后点此粘贴（Ctrl+V）或拖入图片，纯浏览器本地匹配干员头像并读取等级，核对无误即可一键写入名册。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
           element: () => findVisibleElement('[data-tour="roster-toolbar"]'),
           popover: {
-            title: "第一步：快速建立你的干员底表",
+            title: "批量预设与筛选",
             description:
-              "老玩家可先点「全员设为精四 Lv.80」再取消未持有干员；开荒玩家可点「重置为初始状态」后逐个勾选。也可以随时在右上角导入/导出完整档案。",
+              "老玩家也可先点「全员设为精四 Lv.80」再取消未持有干员；开荒玩家可点「重置为初始状态」后逐个勾选。右上角随时支持导入/导出完整档案。",
             side: "bottom",
             align: "start",
           },
@@ -137,9 +182,19 @@ export function startOnboardingTour({
     if (page === "inventory") {
       return [
         {
+          element: () => findVisibleElement('[data-tour="inventory-vision"]'),
+          popover: {
+            title: "第一步：背包截图一键识别",
+            description:
+              "截取游戏背包养成材料界面后点此粘贴（Ctrl+V）或上传多张截图，本地自动匹配材料图标与角标数量，核对切片后即可批量入库。",
+            side: "bottom",
+            align: "end",
+          },
+        },
+        {
           element: () => findVisibleElement('[data-tour="inventory-mode"]'),
           popover: {
-            title: "第一步：聚焦「当前规划所需」",
+            title: "第二步：聚焦「当前规划所需」",
             description:
               "有养成目标时，默认只列出当前队列用得到的材料，不必在 35 种材料里大海捞针；需要盘点整个背包时可切回「全部材料」。",
             side: "bottom",
@@ -149,7 +204,7 @@ export function startOnboardingTour({
         {
           element: () => findVisibleElement('[data-tour="inventory-grid"]'),
           popover: {
-            title: "第二步：快速录入库存",
+            title: "第三步：手动微调库存",
             description:
               "直接输入数量或点「+10」步进。每项材料下方都会实时显示养成队列还需要多少，填完后切回「养成规划」即可看到最新毕业天数。",
             side: "top",

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  Camera,
   Check,
   ChevronDown,
   ChevronUp,
@@ -9,6 +10,13 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
+import {
+  ESSENCE_CATALOG,
+  getBestSpotForSingleWeapon,
+  shortPrimName,
+  termName,
+  type EssencePlannerState,
+} from "../lib/essence-data";
 import {
   CATALOG_BY_NAME,
   maxSkillNodesFor,
@@ -23,6 +31,7 @@ import {
   minBreakForLevel,
   PLANNER_CATALOG,
   PLANNER_OPERATORS,
+  type UpgradeGoal,
 } from "../lib/planner-data";
 import {
   createDefaultProfileRoster,
@@ -42,12 +51,20 @@ import {
   WEAPON_TYPE_LABEL,
   WeaponPicker,
 } from "./OperatorControls";
+import type { MutationMeta } from "./UpgradePlanner";
+import { VisionImportModal } from "./VisionImportModal";
 
 interface RosterPageProps {
   roster: Record<string, OperatorProfileEntry>;
-  onChangeRoster: (next: Record<string, OperatorProfileEntry>) => void;
-  plannedOperatorNames: Set<string>;
-  onQuickPlanOperator: (operatorName: string) => void;
+  essenceState: EssencePlannerState;
+  onChangeRoster: (
+    next: Record<string, OperatorProfileEntry>,
+    meta?: MutationMeta
+  ) => void;
+  plannedGoalsByOperator: Map<string, UpgradeGoal>;
+  onTogglePlanOperator: (operatorName: string) => void;
+  onToggleWeaponEssenceGraduated: (weaponId: string) => void;
+  onToggleWeaponInEssenceList: (weaponId: string) => void;
 }
 
 const OWNED_FILTER_OPTIONS = [
@@ -73,9 +90,12 @@ const ROOM_FILTER_OPTIONS = [
 
 export function RosterPage({
   roster,
+  essenceState,
   onChangeRoster,
-  plannedOperatorNames,
-  onQuickPlanOperator,
+  plannedGoalsByOperator,
+  onTogglePlanOperator,
+  onToggleWeaponEssenceGraduated,
+  onToggleWeaponInEssenceList,
 }: RosterPageProps) {
   const [query, setQuery] = useState("");
   const [ownedFilter, setOwnedFilter] = useState<"all" | "owned" | "unowned">("all");
@@ -83,6 +103,16 @@ export function RosterPage({
   const [roomFilter, setRoomFilter] = useState<string>("all");
   const [expandAll, setExpandAll] = useState(false);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
+  const [visionOpen, setVisionOpen] = useState(false);
+
+  const essenceGradSet = useMemo(
+    () => new Set(essenceState.graduatedWeaponIds),
+    [essenceState.graduatedWeaponIds]
+  );
+  const essenceSelectedSet = useMemo(
+    () => new Set(essenceState.selectedWeaponIds),
+    [essenceState.selectedWeaponIds]
+  );
 
   const stats = useMemo(() => {
     let owned = 0;
@@ -138,7 +168,10 @@ export function RosterPage({
         weaponLevel: 1,
       });
     const nextEntry = sanitizeProfileEntry({ ...cur, ...fn(cur), name });
-    onChangeRoster({ ...roster, [name]: nextEntry });
+    onChangeRoster(
+      { ...roster, [name]: nextEntry },
+      { label: `修改「${name}」名册配置`, coalesceKey: `roster:${name}` }
+    );
   };
 
   return (
@@ -166,6 +199,15 @@ export function RosterPage({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              data-tour="roster-vision"
+              onClick={() => setVisionOpen(true)}
+              className="inline-flex h-7 items-center gap-1.5 rounded bg-[var(--ink)] px-2.5 text-xs font-semibold text-[var(--surface)] transition-opacity hover:opacity-90"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              截图识别
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 if (expandAll) {
                   setExpandAll(false);
@@ -181,7 +223,12 @@ export function RosterPage({
             </button>
             <button
               type="button"
-              onClick={() => onChangeRoster(createDefaultProfileRoster("maxed"))}
+              onClick={() =>
+                onChangeRoster(createDefaultProfileRoster("maxed"), {
+                  label: "全员设为精四 Lv.80",
+                  undoNotice: `已将全部 ${PLANNER_OPERATORS.length} 名干员设为精四 Lv.80`,
+                })
+              }
               className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
             >
               <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -189,7 +236,12 @@ export function RosterPage({
             </button>
             <button
               type="button"
-              onClick={() => onChangeRoster(createDefaultProfileRoster("fresh"))}
+              onClick={() =>
+                onChangeRoster(createDefaultProfileRoster("fresh"), {
+                  label: "重置干员名册",
+                  undoNotice: "已将干员名册重置为初始状态",
+                })
+              }
               className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-xs text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
             >
               <RotateCcw className="h-3 w-3" />
@@ -256,9 +308,22 @@ export function RosterPage({
             entry.latestSpaceshipSkillNodes ??
               (catOp ? maxSkillNodesFor(catOp, entry.elite) : [])
           );
-          const inPlanner = plannedOperatorNames.has(op.name);
+          const plannedGoal = plannedGoalsByOperator.get(op.name);
+          const inPlanner = Boolean(plannedGoal);
           const detailOpen = expandAll || Boolean(expandedMap[op.name]);
           const curWpn = PLANNER_CATALOG.weapons[entry.weaponId];
+          const curEssenceWpn = entry.weaponId
+            ? ESSENCE_CATALOG.weapons[entry.weaponId]
+            : undefined;
+          const wpnEssenceGrad = curEssenceWpn
+            ? essenceGradSet.has(curEssenceWpn.id)
+            : false;
+          const wpnInEssenceList = curEssenceWpn
+            ? essenceSelectedSet.has(curEssenceWpn.id)
+            : false;
+          const wpnBestStop = curEssenceWpn
+            ? getBestSpotForSingleWeapon(curEssenceWpn.id)
+            : null;
           const allSameSk = entry.skills.every((v) => v === entry.skills[0]);
           const skillSummary = allSameSk
             ? `四技能 ${formatSkillLevel(entry.skills[0])}`
@@ -310,23 +375,33 @@ export function RosterPage({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
-                  {inPlanner ? (
-                    <span
-                      data-tour={cardIndex === 0 ? "roster-plan-btn" : undefined}
-                      className="inline-flex h-7 items-center rounded bg-[var(--accent-bg)] px-2 text-[11px] font-semibold text-[var(--ink)]"
-                    >
-                      规划中
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      data-tour={cardIndex === 0 ? "roster-plan-btn" : undefined}
-                      onClick={() => onQuickPlanOperator(op.name)}
-                      className="inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                    >
-                      + 养成
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    data-tour={cardIndex === 0 ? "roster-plan-btn" : undefined}
+                    onClick={() => onTogglePlanOperator(op.name)}
+                    title={
+                      plannedGoal
+                        ? `当前规划目标：E${plannedGoal.targetElite} Lv.${plannedGoal.targetLevel}（点击移出养成规划，可撤销）`
+                        : `以当前名册状态加入养成规划（不跳转页面）`
+                    }
+                    className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-semibold transition-colors ${
+                      inPlanner
+                        ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
+                        : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {inPlanner ? (
+                      <>
+                        <Check className="h-3 w-3" />
+                        <span>规划中</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-3 w-3" />
+                        <span>养成</span>
+                      </>
+                    )}
+                  </button>
                   <button
                     type="button"
                     aria-pressed={entry.owned}
@@ -409,6 +484,11 @@ export function RosterPage({
                           <span className="truncate">
                             {curWpn.name} Lv.{entry.weaponLevel}
                           </span>
+                          {wpnEssenceGrad && (
+                            <span className="ml-1.5 shrink-0 rounded-xs bg-[var(--ok-bg)] px-1 py-0.5 text-[10px] font-semibold leading-none text-[var(--ok)]">
+                              珠子已毕业
+                            </span>
+                          )}
                         </>
                       )}
                     </span>
@@ -458,34 +538,98 @@ export function RosterPage({
                         ))}
                       </div>
 
-                      {/* Row 3: Equipped Weapon & Level */}
-                      <div className="flex items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2.5">
-                        <WeaponPicker
-                          operatorName={op.name}
-                          weaponId={entry.weaponId}
-                          fullWidth
-                          surface="subtle"
-                          onChange={(wid) =>
-                            updateOne(op.name, () => ({ weaponId: wid }))
-                          }
-                        />
-                        <LevelInput
-                          value={entry.weaponLevel}
-                          min={1}
-                          max={90}
-                          surface="subtle"
-                          ariaLabel={`${op.name} 武器等级`}
-                          onChange={(lv) =>
-                            updateOne(op.name, (cur) => ({
-                              weaponLevel: lv,
-                              weaponBreak:
-                                lv > ELITE_MAX_LEVEL[cur.weaponBreak] ||
-                                lv < ELITE_MIN_LEVEL[cur.weaponBreak]
-                                  ? minBreakForLevel(lv)
-                                  : cur.weaponBreak,
-                            }))
-                          }
-                        />
+                      {/* Row 3: Equipped Weapon, Level & Essence Linkage */}
+                      <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <WeaponPicker
+                            operatorName={op.name}
+                            weaponId={entry.weaponId}
+                            fullWidth
+                            surface="subtle"
+                            onChange={(wid) =>
+                              updateOne(op.name, () => ({ weaponId: wid }))
+                            }
+                          />
+                          <LevelInput
+                            value={entry.weaponLevel}
+                            min={1}
+                            max={90}
+                            surface="subtle"
+                            ariaLabel={`${op.name} 武器等级`}
+                            onChange={(lv) =>
+                              updateOne(op.name, (cur) => ({
+                                weaponLevel: lv,
+                                weaponBreak:
+                                  lv > ELITE_MAX_LEVEL[cur.weaponBreak] ||
+                                  lv < ELITE_MIN_LEVEL[cur.weaponBreak]
+                                    ? minBreakForLevel(lv)
+                                    : cur.weaponBreak,
+                              }))
+                            }
+                          />
+                        </div>
+
+                        {curEssenceWpn && (
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 px-2 py-1.5 text-[11px]">
+                            <div className="flex min-w-0 flex-wrap items-center gap-1 text-[10px] text-[var(--ink-secondary)]">
+                              <img
+                                src={ESSENCE_CATALOG.essenceIcon}
+                                alt="基质"
+                                className="h-3.5 w-3.5 shrink-0 object-contain"
+                              />
+                              <span>{curEssenceWpn.terms.map(termName).join("+")}</span>
+                              {!wpnEssenceGrad && wpnBestStop && (
+                                <span className="text-[var(--ink-muted)]">
+                                  ({wpnBestStop.spot.shortName}{" "}
+                                  {wpnBestStop.plan.primThree
+                                    .map(shortPrimName)
+                                    .join("/")}
+                                  +锁{termName(wpnBestStop.plan.lockTermId)})
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onToggleWeaponEssenceGraduated(curEssenceWpn.id)
+                                }
+                                className={`inline-flex h-5 items-center gap-0.5 rounded border px-1.5 text-[10px] font-semibold leading-none transition-colors ${
+                                  wpnEssenceGrad
+                                    ? "border-[var(--ok)]/40 bg-[var(--ok-bg)] text-[var(--ok)]"
+                                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]"
+                                }`}
+                              >
+                                <Check className="h-2.5 w-2.5" />
+                                <span>{wpnEssenceGrad ? "珠子已毕业" : "珠子毕业"}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onToggleWeaponInEssenceList(curEssenceWpn.id)
+                                }
+                                className={`inline-flex h-5 items-center gap-0.5 rounded border px-1.5 text-[10px] font-medium leading-none transition-colors ${
+                                  wpnInEssenceList
+                                    ? "border-[var(--accent)] bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
+                                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                                }`}
+                              >
+                                {wpnInEssenceList ? (
+                                  <>
+                                    <Check className="h-2.5 w-2.5" />
+                                    <span>联刷中</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Plus className="h-2.5 w-2.5" />
+                                    <span>刷珠子</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {/* Row 4: Base Skills */}
@@ -560,6 +704,36 @@ export function RosterPage({
           );
         })}
       </div>
+
+      <VisionImportModal
+        open={visionOpen}
+        kind="roster"
+        onClose={() => setVisionOpen(false)}
+        onApplyRoster={(updates, mergeMode) => {
+          const base = createDefaultProfileRoster("fresh");
+          const next: Record<string, OperatorProfileEntry> = {};
+          for (const op of PLANNER_OPERATORS) {
+            const cur = roster[op.name] ?? base[op.name];
+            next[op.name] =
+              mergeMode === "replace" ? { ...cur, owned: false } : { ...cur };
+          }
+          for (const hit of updates) {
+            const cur = next[hit.name];
+            if (!cur) continue;
+            next[hit.name] = sanitizeProfileEntry({
+              ...cur,
+              name: hit.name,
+              owned: true,
+              elite: hit.elite,
+              level: hit.level,
+            });
+          }
+          onChangeRoster(next, {
+            label: "截图识别写入干员名册",
+            undoNotice: `已通过截图识别写入 ${updates.length} 名干员`,
+          });
+        }}
+      />
     </div>
   );
 }

@@ -137,7 +137,7 @@ export function RosterDrawer({
               onClick={onTriggerImport}
               className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--border-strong)]"
             >
-              <Upload className="h-3.5 w-3.5" />
+              <Download className="h-3.5 w-3.5" />
               导入 JSON
             </button>
             <button
@@ -145,7 +145,7 @@ export function RosterDrawer({
               onClick={() => downloadJson("endfield-roster.json", { operators })}
               className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--border-strong)]"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Upload className="h-3.5 w-3.5" />
               导出
             </button>
             <button

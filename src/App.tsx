@@ -12,15 +12,19 @@ import {
   Moon,
   Play,
   PieChart,
+  Redo2,
+  RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Sun,
   Table2,
+  Undo2,
   Upload,
   Users,
   X,
 } from "lucide-react";
 import { ClueDistributionPanel } from "./components/ClueDistributionPanel";
+import { EssenceRecommenderPage } from "./components/EssenceRecommenderPage";
 import { HelpTip } from "./components/HelpPopover";
 import { InventoryPage } from "./components/InventoryPage";
 import { MoodTimelineView } from "./components/MoodTimelineView";
@@ -29,7 +33,20 @@ import { QuickTweakBar } from "./components/QuickTweakBar";
 import { RosterDrawer } from "./components/RosterDrawer";
 import { RosterPage } from "./components/RosterPage";
 import { ScheduleBoard } from "./components/ScheduleBoard";
-import { UpgradePlanner } from "./components/UpgradePlanner";
+import { UpgradePlanner, type MutationMeta } from "./components/UpgradePlanner";
+import {
+  ESSENCE_CATALOG,
+  loadEssenceState,
+  saveEssenceState,
+  type EssencePlannerState,
+} from "./lib/essence-data";
+import {
+  applyHistoryUpdate,
+  createHistoryState,
+  redoHistory,
+  undoHistory,
+  type HistoryState,
+} from "./lib/history";
 import {
   CATALOG,
   CATEGORY_LABELS,
@@ -40,6 +57,7 @@ import {
   computeGoalCost,
   computePlannerSummary,
   loadPlannerState,
+  sanitizeGoal,
   savePlannerState,
   type PlannerState,
   type UpgradeGoal,
@@ -77,13 +95,14 @@ import type {
   WorkspaceConfig,
 } from "./lib/types";
 
-type ActiveTool = "dijiang" | "planner" | "roster" | "inventory";
+type ActiveTool = "dijiang" | "planner" | "essence" | "roster" | "inventory";
 type ActiveTab = "schedule" | "mood" | "clues";
 
 function readInitialTool(): ActiveTool {
   if (typeof window !== "undefined") {
     const h = window.location.hash;
     if (h === "#planner") return "planner";
+    if (h === "#essence") return "essence";
     if (h === "#roster") return "roster";
     if (h === "#inventory") return "inventory";
   }
@@ -99,23 +118,51 @@ const CAT_COLOR_VAR: Record<Category, string> = {
 
 const CATALOG_RARITY = new Map(CATALOG.map((op) => [op.name, op.rarity]));
 
+interface AppSnapshot {
+  profileRoster: Record<string, OperatorProfileEntry>;
+  sharedInventory: Record<string, number>;
+  plannerState: PlannerState;
+  essenceState: EssencePlannerState;
+  config: WorkspaceConfig;
+}
+
 export function App() {
-  const [profileRoster, setProfileRoster] = useState<
-    Record<string, OperatorProfileEntry>
-  >(() => loadProfileRoster());
-  const [sharedInventory, setSharedInventory] = useState<Record<string, number>>(
-    () => loadSharedInventory()
-  );
-  const [plannerState, setPlannerState] = useState<PlannerState>(() =>
-    loadPlannerState()
-  );
-  const [config, setConfig] = useState<WorkspaceConfig>(() => {
+  const [history, setHistory] = useState<HistoryState<AppSnapshot>>(() => {
+    const initRoster = loadProfileRoster();
+    const initInv = loadSharedInventory();
+    const initPlanner = loadPlannerState();
     const ws = loadWorkspace();
-    return {
+    const initConfig: WorkspaceConfig = {
       ...ws,
-      operators: profileRosterToSolverEntries(loadProfileRoster()),
+      operators: profileRosterToSolverEntries(initRoster),
     };
+    const plWeapons = initPlanner.goals
+      .filter((g) => g.enabled && g.includeWeapon && g.weaponId)
+      .map((g) => g.weaponId);
+    const rosWeapons = Object.values(initRoster)
+      .filter((e) => e.owned && e.weaponId)
+      .map((e) => e.weaponId);
+    const fallbackBase =
+      plWeapons.length > 0 ? plWeapons : rosWeapons.slice(0, 5);
+    const fallbackUniq = [...new Set(fallbackBase)].filter(
+      (id) => ESSENCE_CATALOG.weapons[id]
+    );
+    const initEssence = loadEssenceState(
+      fallbackUniq.length > 0
+        ? fallbackUniq
+        : ["wpn_lance_0017", "wpn_sword_0006", "wpn_sword_0021"]
+    );
+    return createHistoryState({
+      profileRoster: initRoster,
+      sharedInventory: initInv,
+      plannerState: initPlanner,
+      essenceState: initEssence,
+      config: initConfig,
+    });
   });
+
+  const { profileRoster, sharedInventory, plannerState, essenceState, config } =
+    history.present;
   const [result, setResult] = useState<SolveOutput | null>(null);
   const [baseline, setBaseline] = useState<SolveOutput | null>(null);
   const [keepOtherRooms, setKeepOtherRooms] = useState(false);
@@ -163,6 +210,7 @@ export function App() {
     const titles: Record<ActiveTool, string> = {
       dijiang: "efkit - 帝江号排班",
       planner: "efkit - 养成规划",
+      essence: "efkit - 武器基质联刷",
       roster: "efkit - 干员名册",
       inventory: "efkit - 材料仓库",
     };
@@ -202,15 +250,149 @@ export function App() {
     savePlannerState({ ...plannerState, inventory: sharedInventory });
   }, [plannerState, sharedInventory]);
 
-  const updateProfileRosterAndSync = useCallback(
-    (nextRoster: Record<string, OperatorProfileEntry>) => {
-      setProfileRoster(nextRoster);
-      setConfig((prev) => ({
-        ...prev,
-        operators: profileRosterToSolverEntries(nextRoster),
-      }));
+  useEffect(() => {
+    saveEssenceState(essenceState);
+  }, [essenceState]);
+
+  const commitMutation = useCallback(
+    (updater: (prev: AppSnapshot) => AppSnapshot, meta?: MutationMeta) => {
+      setHistory((store) =>
+        applyHistoryUpdate(
+          store,
+          updater,
+          meta?.label ?? "修改配置",
+          meta?.coalesceKey
+        )
+      );
+      if (meta?.undoNotice) {
+        setNotice(meta.undoNotice);
+      }
     },
     []
+  );
+
+  const setConfig = useCallback(
+    (
+      nextOrFn: WorkspaceConfig | ((prev: WorkspaceConfig) => WorkspaceConfig),
+      meta?: MutationMeta
+    ) => {
+      commitMutation(
+        (prev) => ({
+          ...prev,
+          config:
+            typeof nextOrFn === "function" ? nextOrFn(prev.config) : nextOrFn,
+        }),
+        { label: "修改帝江号配置", ...meta }
+      );
+    },
+    [commitMutation]
+  );
+
+  const setPlannerState = useCallback(
+    (updater: (prev: PlannerState) => PlannerState, meta?: MutationMeta) => {
+      commitMutation(
+        (prev) => ({ ...prev, plannerState: updater(prev.plannerState) }),
+        { label: "修改养成规划", ...meta }
+      );
+    },
+    [commitMutation]
+  );
+
+  const setSharedInventory = useCallback(
+    (next: Record<string, number>, meta?: MutationMeta) => {
+      commitMutation(
+        (prev) => ({ ...prev, sharedInventory: next }),
+        { label: "修改材料库存", ...meta }
+      );
+    },
+    [commitMutation]
+  );
+
+  const setEssenceState = useCallback(
+    (
+      updater: (prev: EssencePlannerState) => EssencePlannerState,
+      meta?: MutationMeta
+    ) => {
+      commitMutation(
+        (prev) => ({ ...prev, essenceState: updater(prev.essenceState) }),
+        { label: "修改基质联刷", ...meta }
+      );
+    },
+    [commitMutation]
+  );
+
+  const updateProfileRosterAndSync = useCallback(
+    (
+      nextRoster: Record<string, OperatorProfileEntry>,
+      meta?: MutationMeta
+    ) => {
+      commitMutation(
+        (prev) => {
+          const syncedGoals = prev.plannerState.goals.map((g) => {
+            const nextEntry = nextRoster[g.operatorName];
+            const prevEntry = prev.profileRoster[g.operatorName];
+            if (
+              !nextEntry?.owned ||
+              JSON.stringify(nextEntry) === JSON.stringify(prevEntry)
+            ) {
+              return g;
+            }
+            return sanitizeGoal({
+              ...g,
+              curElite: nextEntry.elite,
+              curLevel: nextEntry.level,
+              curSkills: [...nextEntry.skills] as [
+                number,
+                number,
+                number,
+                number,
+              ],
+              ...(g.weaponId === nextEntry.weaponId
+                ? {
+                    curWeaponBreak: nextEntry.weaponBreak,
+                    curWeaponLevel: nextEntry.weaponLevel,
+                  }
+                : {}),
+              targetElite: Math.max(g.targetElite, nextEntry.elite),
+              targetLevel: Math.max(g.targetLevel, nextEntry.level),
+              targetSkills: [
+                Math.max(g.targetSkills[0], nextEntry.skills[0]),
+                Math.max(g.targetSkills[1], nextEntry.skills[1]),
+                Math.max(g.targetSkills[2], nextEntry.skills[2]),
+                Math.max(g.targetSkills[3], nextEntry.skills[3]),
+              ],
+              ...(g.weaponId === nextEntry.weaponId
+                ? {
+                    targetWeaponBreak: Math.max(
+                      g.targetWeaponBreak,
+                      nextEntry.weaponBreak
+                    ),
+                    targetWeaponLevel: Math.max(
+                      g.targetWeaponLevel,
+                      nextEntry.weaponLevel
+                    ),
+                  }
+                : {}),
+            });
+          });
+
+          return {
+            ...prev,
+            profileRoster: nextRoster,
+            plannerState: {
+              ...prev.plannerState,
+              goals: syncedGoals,
+            },
+            config: {
+              ...prev.config,
+              operators: profileRosterToSolverEntries(nextRoster),
+            },
+          };
+        },
+        { label: "修改干员名册", ...meta }
+      );
+    },
+    [commitMutation]
   );
 
   const plannerSummary = useMemo(() => {
@@ -245,83 +427,255 @@ export function App() {
     return map;
   }, [plannerSummary.materials]);
 
+  const plannedGoalsByOperator = useMemo(() => {
+    const map = new Map<string, UpgradeGoal>();
+    for (const g of plannerState.goals) {
+      if (!map.has(g.operatorName)) map.set(g.operatorName, g);
+    }
+    return map;
+  }, [plannerState.goals]);
+
   const plannedOperatorNames = useMemo(
     () => new Set(plannerState.goals.map((g) => g.operatorName)),
     [plannerState.goals]
   );
 
-  const handleQuickPlanFromRoster = useCallback(
-    (operatorName: string) => {
+  const operatorsByItem = useMemo(() => {
+    const map: Record<string, Array<{ name: string; count: number }>> = {};
+    const add = (itemId: string, name: string, rawCount: number) => {
+      const count = Math.round(rawCount * 10) / 10;
+      if (count <= 0) return;
+      if (!map[itemId]) map[itemId] = [];
+      const existing = map[itemId].find((x) => x.name === name);
+      if (existing) {
+        existing.count = Math.round((existing.count + count) * 10) / 10;
+      } else {
+        map[itemId].push({ name, count });
+      }
+    };
+    for (const g of plannerState.goals) {
+      if (!g.enabled) continue;
+      const cost = computeGoalCost(g);
+      add("item_gold", g.operatorName, cost.tcreds / 10_000);
+      add("item_expcard_stage1_high", g.operatorName, Math.ceil(cost.combatExp / 10_000));
+      add("item_expcard_stage2_high", g.operatorName, Math.ceil(cost.cognitiveExp / 10_000));
+      if (g.includeWeapon) {
+        add("item_weapon_expcard_high", g.operatorName, Math.ceil(cost.weaponExp / 10_000));
+      }
+      for (const [iid, cnt] of Object.entries(cost.items)) {
+        add(iid, g.operatorName, cnt);
+      }
+    }
+    for (const list of Object.values(map)) {
+      list.sort((a, b) => b.count - a.count);
+    }
+    return map;
+  }, [plannerState.goals]);
+
+  const plannerWeaponIds = useMemo(
+    () =>
+      plannerState.goals
+        .filter((g) => g.enabled && g.includeWeapon && g.weaponId)
+        .map((g) => g.weaponId),
+    [plannerState.goals]
+  );
+
+  const rosterWeaponIds = useMemo(
+    () =>
+      Object.values(profileRoster)
+        .filter((e) => e.owned && e.weaponId)
+        .map((e) => e.weaponId),
+    [profileRoster]
+  );
+
+  const handleTogglePlanOperator = useCallback(
+    (operatorName: string, preferredWeaponId?: string) => {
+      const exists = plannerState.goals.some(
+        (g) => g.operatorName === operatorName
+      );
+      if (exists) {
+        setPlannerState(
+          (prev) => ({
+            ...prev,
+            goals: prev.goals.filter((g) => g.operatorName !== operatorName),
+          }),
+          {
+            label: `移出养成规划「${operatorName}」`,
+            undoNotice: `已将「${operatorName}」移出养成规划队列`,
+          }
+        );
+        return;
+      }
       const entry = profileRoster[operatorName];
       const preset = entry && entry.elite >= 4 ? "grad_90" : "core_m3";
-      const goal = createGoalFromRosterEntry(operatorName, preset, entry);
-      setPlannerState((prev) => ({
-        ...prev,
-        goals: [goal, ...prev.goals.filter((g) => g.operatorName !== operatorName)],
-      }));
-      setNotice(`已将「${operatorName}」加入养成规划队列`);
+      const baseGoal = createGoalFromRosterEntry(operatorName, preset, entry);
+      const goal =
+        preferredWeaponId && baseGoal.weaponId !== preferredWeaponId
+          ? sanitizeGoal({
+              ...baseGoal,
+              includeWeapon: true,
+              weaponId: preferredWeaponId,
+            })
+          : baseGoal;
+      setPlannerState(
+        (prev) => ({
+          ...prev,
+          goals: [goal, ...prev.goals],
+        }),
+        {
+          label: `将「${operatorName}」加入养成规划`,
+          undoNotice: `已将「${operatorName}」加入养成规划队列`,
+        }
+      );
     },
-    [profileRoster]
+    [plannerState.goals, profileRoster, setPlannerState]
+  );
+
+  const handleToggleWeaponEssenceGraduated = useCallback(
+    (weaponId: string) => {
+      const wName = ESSENCE_CATALOG.weapons[weaponId]?.name ?? weaponId;
+      const isGrad = essenceState.graduatedWeaponIds.includes(weaponId);
+      setEssenceState(
+        (prev) => ({
+          ...prev,
+          graduatedWeaponIds: prev.graduatedWeaponIds.includes(weaponId)
+            ? prev.graduatedWeaponIds.filter((id) => id !== weaponId)
+            : [...prev.graduatedWeaponIds, weaponId],
+          initialized: true,
+        }),
+        {
+          label: isGrad
+            ? `取消「${wName}」基质毕业`
+            : `将「${wName}」标为基质已毕业`,
+        }
+      );
+    },
+    [essenceState.graduatedWeaponIds, setEssenceState]
+  );
+
+  const handleToggleWeaponInEssenceList = useCallback(
+    (weaponId: string) => {
+      const wName = ESSENCE_CATALOG.weapons[weaponId]?.name ?? weaponId;
+      const inList = essenceState.selectedWeaponIds.includes(weaponId);
+      setEssenceState(
+        (prev) => ({
+          ...prev,
+          selectedWeaponIds: prev.selectedWeaponIds.includes(weaponId)
+            ? prev.selectedWeaponIds.filter((id) => id !== weaponId)
+            : [weaponId, ...prev.selectedWeaponIds],
+          initialized: true,
+        }),
+        {
+          label: inList
+            ? `将「${wName}」移出基质联刷`
+            : `将「${wName}」并入基质联刷`,
+        }
+      );
+    },
+    [essenceState.selectedWeaponIds, setEssenceState]
+  );
+
+  const handleMergeWeaponsToEssenceList = useCallback(
+    (weaponIds: string[]) => {
+      const missing = weaponIds.filter(
+        (id) =>
+          ESSENCE_CATALOG.weapons[id] &&
+          !essenceState.selectedWeaponIds.includes(id)
+      );
+      if (missing.length === 0) return;
+      setEssenceState(
+        (prev) => ({
+          ...prev,
+          selectedWeaponIds: [
+            ...new Set([...missing, ...prev.selectedWeaponIds]),
+          ],
+          initialized: true,
+        }),
+        {
+          label: "批量并入专武基质联刷",
+          undoNotice: `已将 ${missing.length} 把专武并入「基质联刷」（保留原有武器）`,
+        }
+      );
+    },
+    [essenceState.selectedWeaponIds, setEssenceState]
   );
 
   const handleGraduateGoal = useCallback(
     (goal: UpgradeGoal) => {
       const cost = computeGoalCost(goal);
-      const prevEntry = profileRoster[goal.operatorName];
-      const nextEntry = sanitizeProfileEntry({
-        ...prevEntry,
-        name: goal.operatorName,
-        owned: true,
-        elite: Math.max(prevEntry?.elite ?? 0, goal.targetElite),
-        level: Math.max(prevEntry?.level ?? 1, goal.targetLevel),
-        skills: [
-          Math.max(prevEntry?.skills[0] ?? 1, goal.targetSkills[0]),
-          Math.max(prevEntry?.skills[1] ?? 1, goal.targetSkills[1]),
-          Math.max(prevEntry?.skills[2] ?? 1, goal.targetSkills[2]),
-          Math.max(prevEntry?.skills[3] ?? 1, goal.targetSkills[3]),
-        ],
-        ...(goal.includeWeapon
-          ? {
-              weaponId: goal.weaponId,
-              weaponBreak: Math.max(
-                prevEntry?.weaponBreak ?? 0,
-                goal.targetWeaponBreak
-              ),
-              weaponLevel: Math.max(
-                prevEntry?.weaponLevel ?? 1,
-                goal.targetWeaponLevel
-              ),
-            }
-          : {}),
-      });
-      const nextRoster = { ...profileRoster, [goal.operatorName]: nextEntry };
-      updateProfileRosterAndSync(nextRoster);
+      commitMutation(
+        (prev) => {
+          const prevEntry = prev.profileRoster[goal.operatorName];
+          const nextEntry = sanitizeProfileEntry({
+            ...prevEntry,
+            name: goal.operatorName,
+            owned: true,
+            elite: Math.max(prevEntry?.elite ?? 0, goal.targetElite),
+            level: Math.max(prevEntry?.level ?? 1, goal.targetLevel),
+            skills: [
+              Math.max(prevEntry?.skills[0] ?? 1, goal.targetSkills[0]),
+              Math.max(prevEntry?.skills[1] ?? 1, goal.targetSkills[1]),
+              Math.max(prevEntry?.skills[2] ?? 1, goal.targetSkills[2]),
+              Math.max(prevEntry?.skills[3] ?? 1, goal.targetSkills[3]),
+            ],
+            ...(goal.includeWeapon
+              ? {
+                  weaponId: goal.weaponId,
+                  weaponBreak: Math.max(
+                    prevEntry?.weaponBreak ?? 0,
+                    goal.targetWeaponBreak
+                  ),
+                  weaponLevel: Math.max(
+                    prevEntry?.weaponLevel ?? 1,
+                    goal.targetWeaponLevel
+                  ),
+                }
+              : {}),
+          });
+          const nextRoster = {
+            ...prev.profileRoster,
+            [goal.operatorName]: nextEntry,
+          };
 
-      const nextInv = { ...sharedInventory };
-      const deduct = (itemId: string, amount: number) => {
-        if (amount <= 0) return;
-        const rem = Math.max(
-          0,
-          Math.round(((nextInv[itemId] ?? 0) - amount) * 10) / 10
-        );
-        if (rem <= 0) delete nextInv[itemId];
-        else nextInv[itemId] = rem;
-      };
-      deduct("item_expcard_stage1_high", Math.ceil(cost.combatExp / 10_000));
-      deduct("item_expcard_stage2_high", Math.ceil(cost.cognitiveExp / 10_000));
-      deduct("item_weapon_expcard_high", Math.ceil(cost.weaponExp / 10_000));
-      deduct("item_gold", Math.round((cost.tcreds / 10_000) * 10) / 10);
-      for (const [iid, cnt] of Object.entries(cost.items)) {
-        deduct(iid, cnt);
-      }
-      setSharedInventory(nextInv);
-      setPlannerState((prev) => ({
-        ...prev,
-        goals: prev.goals.filter((g) => g.id !== goal.id),
-      }));
-      setNotice(`「${goal.operatorName}」已达成目标，已同步至干员名册并扣减仓库库存`);
+          const nextInv = { ...prev.sharedInventory };
+          const deduct = (itemId: string, amount: number) => {
+            if (amount <= 0) return;
+            const rem = Math.max(
+              0,
+              Math.round(((nextInv[itemId] ?? 0) - amount) * 10) / 10
+            );
+            if (rem <= 0) delete nextInv[itemId];
+            else nextInv[itemId] = rem;
+          };
+          deduct("item_expcard_stage1_high", Math.ceil(cost.combatExp / 10_000));
+          deduct("item_expcard_stage2_high", Math.ceil(cost.cognitiveExp / 10_000));
+          deduct("item_weapon_expcard_high", Math.ceil(cost.weaponExp / 10_000));
+          deduct("item_gold", Math.round((cost.tcreds / 10_000) * 10) / 10);
+          for (const [iid, cnt] of Object.entries(cost.items)) {
+            deduct(iid, cnt);
+          }
+
+          return {
+            ...prev,
+            profileRoster: nextRoster,
+            sharedInventory: nextInv,
+            plannerState: {
+              ...prev.plannerState,
+              goals: prev.plannerState.goals.filter((g) => g.id !== goal.id),
+            },
+            config: {
+              ...prev.config,
+              operators: profileRosterToSolverEntries(nextRoster),
+            },
+          };
+        },
+        {
+          label: `达成「${goal.operatorName}」养成目标`,
+          undoNotice: `「${goal.operatorName}」已达成目标，已同步至干员名册并扣减仓库库存`,
+        }
+      );
     },
-    [profileRoster, sharedInventory, updateProfileRosterAndSync]
+    [commitMutation]
   );
 
   const resolvedOperators = useMemo<OperatorInput[]>(() => {
@@ -442,6 +796,67 @@ export function App() {
     [ensureWorker]
   );
 
+  const canUndo = history.past.length > 0;
+  const canRedo = history.future.length > 0;
+  const lastUndoLabel = canUndo
+    ? history.past[history.past.length - 1].label
+    : null;
+  const nextRedoLabel = canRedo
+    ? history.future[history.future.length - 1].label
+    : null;
+
+  const handleUndo = useCallback(() => {
+    if (history.past.length === 0) return;
+    const nextStore = undoHistory(history);
+    const configChanged = nextStore.present.config !== history.present.config;
+    setHistory(nextStore);
+    setNotice(null);
+    if (configChanged) {
+      runSolve(nextStore.present.config);
+    }
+  }, [history, runSolve]);
+
+  const handleRedo = useCallback(() => {
+    if (history.future.length === 0) return;
+    const nextStore = redoHistory(history);
+    const configChanged = nextStore.present.config !== history.present.config;
+    setHistory(nextStore);
+    setNotice(null);
+    if (configChanged) {
+      runSolve(nextStore.present.config);
+    }
+  }, [history, runSolve]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (
+        el &&
+        (el.tagName === "TEXTAREA" ||
+          el.isContentEditable ||
+          (el.tagName === "INPUT" &&
+            (el as HTMLInputElement).type === "text"))
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) {
+        if (canUndo) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if ((key === "z" && e.shiftKey) || key === "y") {
+        if (canRedo) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canUndo, canRedo, handleUndo, handleRedo]);
+
   const runManualEvaluate = useCallback(
     (cfg: WorkspaceConfig, assignments: ManualRoomAssignment[]) => {
       const ops = cfg.operators
@@ -552,6 +967,7 @@ export function App() {
         dailySanity: plannerState.dailySanity,
         includeBaseOutput: plannerState.includeBaseOutput,
       },
+      essence: essenceState,
     });
   };
 
@@ -567,8 +983,9 @@ export function App() {
         if (raw.dijiang && typeof raw.dijiang === "object") {
           nextCfg = parseImportedJson(JSON.stringify(raw.dijiang), config).config;
         }
+        let nextRoster = profileRoster;
         if (raw.roster && typeof raw.roster === "object") {
-          const nextRoster = createDefaultProfileRoster("maxed");
+          nextRoster = createDefaultProfileRoster("maxed");
           for (const [name, val] of Object.entries(
             raw.roster as Record<string, Partial<OperatorProfileEntry>>
           )) {
@@ -576,37 +993,71 @@ export function App() {
               nextRoster[name] = sanitizeProfileEntry({ ...val, name });
             }
           }
-          setProfileRoster(nextRoster);
           nextCfg = {
             ...nextCfg,
             operators: profileRosterToSolverEntries(nextRoster),
           };
         }
-        if (raw.inventory && typeof raw.inventory === "object") {
-          setSharedInventory(raw.inventory as Record<string, number>);
-        }
+        const nextInv =
+          raw.inventory && typeof raw.inventory === "object"
+            ? (raw.inventory as Record<string, number>)
+            : sharedInventory;
+        let nextPlanner = plannerState;
         if (raw.planner && typeof raw.planner === "object") {
           const pl = raw.planner as Partial<PlannerState>;
-          setPlannerState((prev) => ({
-            ...prev,
-            goals: Array.isArray(pl.goals) ? pl.goals : prev.goals,
-            dailySanity: Number(pl.dailySanity) || prev.dailySanity,
+          nextPlanner = {
+            ...plannerState,
+            goals: Array.isArray(pl.goals) ? pl.goals : plannerState.goals,
+            dailySanity: Number(pl.dailySanity) || plannerState.dailySanity,
             includeBaseOutput: pl.includeBaseOutput !== false,
-          }));
+          };
         }
-        setConfig(nextCfg);
-        setNotice("已导入 efkit 完整档案（名册、材料仓库、养成规划与基建配置）");
+        let nextEssence = essenceState;
+        if (raw.essence && typeof raw.essence === "object") {
+          const es = raw.essence as Partial<EssencePlannerState>;
+          if (Array.isArray(es.selectedWeaponIds)) {
+            nextEssence = {
+              selectedWeaponIds: es.selectedWeaponIds.filter(
+                (id) => ESSENCE_CATALOG.weapons[id]
+              ),
+              graduatedWeaponIds: Array.isArray(es.graduatedWeaponIds)
+                ? es.graduatedWeaponIds
+                : [],
+              mode: es.mode === "raw" ? "raw" : "engrave",
+              initialized: true,
+            };
+          }
+        }
+        commitMutation(
+          () => ({
+            profileRoster: nextRoster,
+            sharedInventory: nextInv,
+            plannerState: nextPlanner,
+            essenceState: nextEssence,
+            config: nextCfg,
+          }),
+          {
+            label: "导入 efkit 档案",
+            undoNotice: "已导入 efkit 完整档案（名册、材料仓库、养成规划、基质与基建配置）",
+          }
+        );
         setErrorMsg(null);
         runSolve(nextCfg);
         return;
       }
 
       const { config: imported, summary } = parseImportedJson(text, config);
-      setProfileRoster((prev) =>
-        mergeSolverEntriesIntoProfile(prev, imported.operators)
+      commitMutation(
+        (prev) => ({
+          ...prev,
+          profileRoster: mergeSolverEntriesIntoProfile(
+            prev.profileRoster,
+            imported.operators
+          ),
+          config: imported,
+        }),
+        { label: "导入排班配置", undoNotice: summary }
       );
-      setConfig(imported);
-      setNotice(summary);
       setErrorMsg(null);
       runSolve(imported);
     } catch (err) {
@@ -828,14 +1279,16 @@ export function App() {
 
   const handleApplyRecommendedMfg = (nextMfg: [MfgKind, MfgKind]) => {
     const nextCfg: WorkspaceConfig = { ...config, mfg: nextMfg };
-    setConfig(nextCfg);
     const label =
       nextMfg[0] === nextMfg[1]
         ? nextMfg[0] === "op_exp"
           ? "双干员经验"
           : "双武器经验"
         : "干员经验 + 武器经验";
-    setNotice(`已将帝江号制造舱切换为「${label}」并重新计算排班`);
+    setConfig(nextCfg, {
+      label: `将制造舱调为「${label}」`,
+      undoNotice: `已将帝江号制造舱切换为「${label}」并后台重算排班`,
+    });
     runSolve(nextCfg);
   };
 
@@ -851,10 +1304,10 @@ export function App() {
       levels: nextLevels,
       grow: nextGrow,
     };
-    setConfig(nextCfg);
-    setNotice(
-      `已按养成缺口将培养舱调整为「晶植 ${nextGrow.crystal} / 菌类 ${nextGrow.fungus} / 矿物 ${nextGrow.mineral}」并重新计算排班`
-    );
+    setConfig(nextCfg, {
+      label: "按养成缺口调配培养舱",
+      undoNotice: `已按养成缺口将培养舱调整为「晶植 ${nextGrow.crystal} / 菌类 ${nextGrow.fungus} / 矿物 ${nextGrow.mineral}」并后台重算排班`,
+    });
     runSolve(nextCfg);
   };
 
@@ -1476,7 +1929,15 @@ export function App() {
             </span>
             <button
               type="button"
-              onClick={() => setConfig((prev) => ({ ...prev, locks: [] }))}
+              onClick={() =>
+                setConfig(
+                  (prev) => ({ ...prev, locks: [] }),
+                  {
+                    label: "清除全部舱室锁定",
+                    undoNotice: "已清除全部舱室干员与班次锁定",
+                  }
+                )
+              }
               className="text-xs font-medium text-[var(--danger)] hover:underline"
             >
               全部清除
@@ -1499,8 +1960,8 @@ export function App() {
 
       {/* Top Action Bar */}
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-3 py-2 sm:px-6 sm:py-2.5">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 px-3 py-2 sm:px-6 sm:py-2.5 md:flex-nowrap">
+          <div className="order-1 flex shrink-0 items-center gap-2 sm:gap-2.5">
             <span
               className="h-5 w-1.5 shrink-0 bg-[var(--accent-bright)]"
               aria-hidden="true"
@@ -1509,14 +1970,16 @@ export function App() {
               efkit
             </span>
             <span
-              className="h-3.5 w-px shrink-0 bg-[var(--border)]"
+              className="hidden h-3.5 w-px shrink-0 bg-[var(--border)] md:inline-block"
               aria-hidden="true"
             />
-            <nav
-              data-tour="nav-architecture"
-              aria-label="efkit 功能切换"
-              className="flex items-center gap-1.5 sm:gap-2"
-            >
+          </div>
+
+          <nav
+            data-tour="nav-architecture"
+            aria-label="efkit 功能切换"
+            className="order-3 flex w-full items-center gap-1.5 overflow-x-auto border-t border-[var(--border-subtle)] pt-1.5 no-scrollbar sm:gap-2 md:order-2 md:mr-auto md:w-auto md:overflow-visible md:border-t-0 md:pt-0"
+          >
               {/* Group 1: Planning & Solver Tools */}
               <div className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
                 {(
@@ -1530,6 +1993,7 @@ export function App() {
                         ? plannerSummary.activeGoalCount
                         : null,
                     ],
+                    ["essence", "基质联刷", "基质", null],
                   ] as const
                 ).map(([toolId, desktopLabel, mobileLabel, badge]) => {
                   const isActive = activeTool === toolId;
@@ -1539,7 +2003,7 @@ export function App() {
                       type="button"
                       aria-current={isActive ? "page" : undefined}
                       onClick={() => setActiveTool(toolId)}
-                      className={`inline-flex items-center gap-1 rounded-[4px] px-2 py-1 sm:px-2.5 text-xs transition-colors ${
+                      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-1.5 py-1 sm:px-2.5 text-xs transition-colors ${
                         isActive
                           ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs"
                           : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
@@ -1580,7 +2044,7 @@ export function App() {
                       type="button"
                       aria-current={isActive ? "page" : undefined}
                       onClick={() => setActiveTool(toolId)}
-                      className={`inline-flex items-center gap-1 rounded-[4px] px-2 py-1 sm:px-2.5 text-xs transition-colors ${
+                      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-1.5 py-1 sm:px-2.5 text-xs transition-colors ${
                         isActive
                           ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs"
                           : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
@@ -1597,7 +2061,6 @@ export function App() {
                   );
                 })}
               </div>
-            </nav>
             {activeTool === "dijiang" && (
               <>
                 <span
@@ -1614,9 +2077,9 @@ export function App() {
                 </span>
               </>
             )}
-          </div>
+          </nav>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="order-2 flex shrink-0 items-center gap-1 sm:gap-1.5 md:order-3">
             {activeTool === "dijiang" && (
               <>
                 {/* Desktop secondary actions */}
@@ -1624,14 +2087,22 @@ export function App() {
                   type="button"
                   onClick={() => {
                     const maxed = createDefaultProfileRoster("maxed");
-                    setProfileRoster(maxed);
                     const next: WorkspaceConfig = {
                       ...config,
                       operators: createMaxedRoster(),
                       levels: { center: 5, mfg1: 3, mfg2: 3, grow: 3, guest: 3 },
                     };
-                    setConfig(next);
-                    setNotice(`已切换全 ${CATALOG.length} 名干员（含米米诺、小刻）精四满技能 + 全设施满级`);
+                    commitMutation(
+                      (prev) => ({
+                        ...prev,
+                        profileRoster: maxed,
+                        config: next,
+                      }),
+                      {
+                        label: "全干员精四满级",
+                        undoNotice: `已切换全 ${CATALOG.length} 名干员（含米米诺、小刻）精四满技能 + 全设施满级`,
+                      }
+                    );
                     runSolve(next);
                   }}
                   className="hidden xl:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
@@ -1645,7 +2116,7 @@ export function App() {
                   type="button"
                   data-tour="mobile-config"
                   onClick={() => setMobileConfigOpen(true)}
-                  className="inline-flex lg:hidden h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
+                  className="inline-flex lg:hidden h-8 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
                   <span>配置</span>
@@ -1658,11 +2129,52 @@ export function App() {
               </>
             )}
 
-            {/* Page-Aware Interactive Guide — available on ALL 4 pages */}
+            {/* Global Undo / Redo — available on ALL 5 pages */}
+            <div
+              role="group"
+              aria-label="撤销与重做"
+              className="inline-flex h-8 items-center divide-x divide-[var(--border)] overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface)]"
+            >
+              <button
+                type="button"
+                disabled={!canUndo}
+                onClick={handleUndo}
+                title={
+                  lastUndoLabel
+                    ? `撤销：${lastUndoLabel} (Ctrl+Z)`
+                    : "暂无可撤销操作 (Ctrl+Z)"
+                }
+                aria-label={
+                  lastUndoLabel ? `撤销：${lastUndoLabel}` : "撤销"
+                }
+                className="inline-flex h-full items-center gap-1 px-2 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)] disabled:pointer-events-none disabled:opacity-35"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">撤销</span>
+              </button>
+              <button
+                type="button"
+                disabled={!canRedo}
+                onClick={handleRedo}
+                title={
+                  nextRedoLabel
+                    ? `重做：${nextRedoLabel} (Ctrl+Shift+Z)`
+                    : "暂无可重做操作 (Ctrl+Shift+Z)"
+                }
+                aria-label={
+                  nextRedoLabel ? `重做：${nextRedoLabel}` : "重做"
+                }
+                className="inline-flex h-full w-7 items-center justify-center text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)] disabled:pointer-events-none disabled:opacity-35"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {/* Page-Aware Interactive Guide — available on ALL 5 pages */}
             <button
               type="button"
               onClick={handleStartTour}
-              className="inline-flex relative h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+              className="inline-flex relative h-8 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 sm:px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
             >
               <Compass className="h-3.5 w-3.5 text-[var(--cat-clue)]" />
               <span>导引</span>
@@ -1679,7 +2191,7 @@ export function App() {
               onClick={() => fileInputRef.current?.click()}
               className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
             >
-              <Upload className="h-3.5 w-3.5" />
+              <Download className="h-3.5 w-3.5" />
               导入
             </button>
             <button
@@ -1687,7 +2199,7 @@ export function App() {
               onClick={handleExportArchive}
               className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Upload className="h-3.5 w-3.5" />
               导出
             </button>
 
@@ -1727,11 +2239,27 @@ export function App() {
           </div>
         )}
         {notice && (
-          <div className="mb-4 flex items-center justify-between rounded-md border border-[var(--ok)]/35 bg-[var(--ok-bg)] px-3.5 py-2 text-xs font-medium text-[var(--ok)]">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--ok)]/35 bg-[var(--ok-bg)] px-3.5 py-2 text-xs font-medium text-[var(--ok)]">
             <span>{notice}</span>
-            <button type="button" onClick={() => setNotice(null)} aria-label="关闭通知">
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-2">
+              {canUndo && (
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  className="inline-flex h-6 items-center gap-1 rounded border border-[var(--ok)]/40 bg-[var(--surface)] px-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  撤销
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                aria-label="关闭通知"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1742,22 +2270,42 @@ export function App() {
             inventory={sharedInventory}
             roster={profileRoster}
             currentGrow={config.grow}
-            onChangeState={(updater) => setPlannerState(updater)}
+            essenceState={essenceState}
+            onChangeState={setPlannerState}
             onChangeInventory={setSharedInventory}
             onGraduateGoal={handleGraduateGoal}
+            onToggleWeaponEssenceGraduated={handleToggleWeaponEssenceGraduated}
+            onToggleWeaponInEssenceList={handleToggleWeaponInEssenceList}
+            onMergeWeaponsToEssenceList={handleMergeWeaponsToEssenceList}
+            onApplyRecommendedGrow={handleApplyRecommendedGrow}
+            onApplyRecommendedMfg={handleApplyRecommendedMfg}
+          />
+        ) : activeTool === "essence" ? (
+          <EssenceRecommenderPage
+            state={essenceState}
+            onChangeState={setEssenceState}
+            plannerWeaponIds={plannerWeaponIds}
+            rosterWeaponIds={rosterWeaponIds}
+            roster={profileRoster}
+            plannedOperatorNames={plannedOperatorNames}
+            onTogglePlanOperator={handleTogglePlanOperator}
           />
         ) : activeTool === "roster" ? (
           <RosterPage
             roster={profileRoster}
+            essenceState={essenceState}
             onChangeRoster={updateProfileRosterAndSync}
-            plannedOperatorNames={plannedOperatorNames}
-            onQuickPlanOperator={handleQuickPlanFromRoster}
+            plannedGoalsByOperator={plannedGoalsByOperator}
+            onTogglePlanOperator={handleTogglePlanOperator}
+            onToggleWeaponEssenceGraduated={handleToggleWeaponEssenceGraduated}
+            onToggleWeaponInEssenceList={handleToggleWeaponInEssenceList}
           />
         ) : activeTool === "inventory" ? (
           <InventoryPage
             inventory={sharedInventory}
             onChangeInventory={setSharedInventory}
             demandByItem={demandByItem}
+            operatorsByItem={operatorsByItem}
           />
         ) : (
         <div className="grid grid-cols-1 gap-4 lg:gap-5 lg:grid-cols-12">
@@ -2043,13 +2591,23 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => {
+                    const maxed = createDefaultProfileRoster("maxed");
                     const next: WorkspaceConfig = {
                       ...config,
                       operators: createMaxedRoster(),
                       levels: { center: 5, mfg1: 3, mfg2: 3, grow: 3, guest: 3 },
                     };
-                    setConfig(next);
-                    setNotice(`已切换全 ${CATALOG.length} 名干员（含米米诺、小刻）精四满技能 + 全设施满级`);
+                    commitMutation(
+                      (prev) => ({
+                        ...prev,
+                        profileRoster: maxed,
+                        config: next,
+                      }),
+                      {
+                        label: "全干员精四满级",
+                        undoNotice: `已切换全 ${CATALOG.length} 名干员（含米米诺、小刻）精四满技能 + 全设施满级`,
+                      }
+                    );
                     setMobileConfigOpen(false);
                     runSolve(next);
                   }}
@@ -2074,7 +2632,7 @@ export function App() {
                   }}
                   className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--ink)]"
                 >
-                  <Upload className="h-3.5 w-3.5" />
+                  <Download className="h-3.5 w-3.5" />
                   导入 JSON
                 </button>
                 <button
@@ -2082,7 +2640,7 @@ export function App() {
                   onClick={handleExportArchive}
                   className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--ink)]"
                 >
-                  <Download className="h-3.5 w-3.5" />
+                  <Upload className="h-3.5 w-3.5" />
                   导出档案
                 </button>
               </div>
@@ -2114,8 +2672,17 @@ export function App() {
         onClose={() => setRosterOpen(false)}
         operators={config.operators}
         onChangeOperators={(operators) => {
-          setProfileRoster((prev) => mergeSolverEntriesIntoProfile(prev, operators));
-          setConfig((prev) => ({ ...prev, operators }));
+          commitMutation(
+            (prev) => ({
+              ...prev,
+              profileRoster: mergeSolverEntriesIntoProfile(
+                prev.profileRoster,
+                operators
+              ),
+              config: { ...prev.config, operators },
+            }),
+            { label: "修改排班干员选择", coalesceKey: "roster-drawer" }
+          );
         }}
         onTriggerImport={() => fileInputRef.current?.click()}
       />
