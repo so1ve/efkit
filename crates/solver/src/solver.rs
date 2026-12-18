@@ -1,16 +1,16 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::physics::{
-    ASSIST_MOOD, EPS, RoomKind, RoomSpec, SimOutcome, Timeline, assist_to_result,
-    build_assist_plan, build_production_summary, build_room_specs, crew_stats_mask,
-    evaluate_clue_distribution, fast_clue_score_from_sigs, op_bonus_for_room,
+    ASSIST_MOOD, AssistPlanInternal, EPS, RoomKind, RoomSpec, SimOutcome, Timeline,
+    assist_to_result, build_assist_plan, build_production_summary, build_room_specs,
+    crew_stats_mask, evaluate_clue_distribution, fast_clue_score_from_sigs, op_bonus_for_room,
     op_mood_down_for_room, shift_work_upper_bound, simulate_facility, trace_center_mood_curves,
-    trace_facility_mood_curves, AssistPlanInternal,
+    trace_facility_mood_curves,
 };
 use crate::types::{
     Category, CenterResult, ClueBalanceMode, ClueDistribution, CluePolicy, ClueSnipeMode,
     EvaluateInput, FacilityLevels, GrowAllocation, MfgKind, ObjectiveMode, ObjectiveWeights,
-    OperatorInput, ProductionSummary, RoomLock, RoomResult, SolveInput, SolveOutput,
+    OperatorInput, RoomLock, RoomResult, SolveInput, SolveOutput,
 };
 
 #[derive(Debug, Clone)]
@@ -118,7 +118,10 @@ fn parse_locks(
         }
         if let Some(h) = l.hour {
             if h < 1 || h > 23 {
-                return Err(format!("设施 {} 锁定换班时刻 {} 无效（需 1–23）", l.room_key, h));
+                return Err(format!(
+                    "设施 {} 锁定换班时刻 {} 无效（需 1–23）",
+                    l.room_key, h
+                ));
             }
         }
         let mut lock_a = 0u64;
@@ -146,7 +149,10 @@ fn parse_locks(
             global_locked |= bit;
         }
         if lock_a.count_ones() as u8 > slots || lock_b.count_ones() as u8 > slots {
-            return Err(format!("设施 {} 锁定人数超过工位上限 {}", l.room_key, slots));
+            return Err(format!(
+                "设施 {} 锁定人数超过工位上限 {}",
+                l.room_key, slots
+            ));
         }
         map.insert(
             l.room_key.clone(),
@@ -387,7 +393,11 @@ fn enumerate_centers(
             .total_cmp(&a.1.timeline.cum[24])
             .then_with(|| a.0.total_cmp(&b.0))
             .then_with(|| a.1.used.count_ones().cmp(&b.1.used.count_ones()))
-            .then_with(|| (a.1.h_center as i32 - 12).abs().cmp(&(b.1.h_center as i32 - 12).abs()))
+            .then_with(|| {
+                (a.1.h_center as i32 - 12)
+                    .abs()
+                    .cmp(&(b.1.h_center as i32 - 12).abs())
+            })
     });
 
     // Pareto prune across all (h, uA, uB): keep every candidate that is NOT dominated by an earlier
@@ -409,7 +419,8 @@ fn enumerate_centers(
 
     for (cost, cand) in per_key {
         let dominated = kept.iter().any(|(_, prev)| {
-            (prev.used & cand.used) == prev.used && dominates_timeline(&prev.timeline, &cand.timeline)
+            (prev.used & cand.used) == prev.used
+                && dominates_timeline(&prev.timeline, &cand.timeline)
         });
         if dominated {
             continue;
@@ -584,8 +595,7 @@ fn generate_room_candidates(
         }
         // Within each signature group, sort smaller masks first (Pareto dominance!)
         for g in &mut groups {
-            g.members
-                .sort_by_key(|m| (m.mask.count_ones(), m.mask));
+            g.members.sort_by_key(|m| (m.mask.count_ones(), m.mask));
             // Remove supersets within the exact same signature group (strictly dominated!)
             let mut pruned: Vec<CrewMember> = Vec::with_capacity(g.members.len());
             for m in g.members.drain(..) {
@@ -608,7 +618,9 @@ fn generate_room_candidates(
         (1..=23).collect()
     };
 
-    let symmetric_pair = lock.lock_a == 0 && lock.lock_b == 0 && lock.hour.is_none()
+    let symmetric_pair = lock.lock_a == 0
+        && lock.lock_b == 0
+        && lock.hour.is_none()
         && (timeline.u_a - timeline.u_b).abs() <= EPS
         && timeline.h_center == 12;
 
@@ -661,12 +673,8 @@ fn generate_room_candidates(
                                 best_on_a = true;
                             }
                         } else {
-                            let (wa1, _) = shift_work_upper_bound(
-                                ga.drain,
-                                h as f64,
-                                r_a,
-                                assist_mood_avg,
-                            );
+                            let (wa1, _) =
+                                shift_work_upper_bound(ga.drain, h as f64, r_a, assist_mood_avg);
                             let (wb1, _) =
                                 shift_work_upper_bound(gb.drain, (24 - h) as f64, r_b, 0.0);
                             let ya1 = ga.unit * wa1;
@@ -878,81 +886,80 @@ fn generate_room_candidates(
                         bfp,
                     );
 
-                    let (best_val, best_sim_h) = if actual_fill_a == ma.fill
-                        && actual_fill_b == mb.fill
-                    {
-                        *sim_cache.entry(cache_key).or_insert_with(|| {
-                            let (wa_chk, stable_a_chk) = shift_work_upper_bound(
-                                ga.drain,
-                                sp.best_h as f64,
-                                timeline.recovery_a_rest(sp.best_h as usize),
-                                0.0,
-                            );
-                            let (wb_chk, stable_b_chk) = shift_work_upper_bound(
-                                gb.drain,
-                                (24 - sp.best_h) as f64,
-                                timeline.recovery_b_rest(sp.best_h as usize),
-                                0.0,
-                            );
-                            if pts == 0 && stable_a_chk && stable_b_chk {
-                                return (ga.unit * wa_chk + gb.unit * wb_chk, sp.best_h);
-                            }
-                            let mut bv = -1.0f64;
-                            let mut bh = sp.best_h;
-                            let try_hours: Vec<u8> = if let Some(lh) = lock.hour {
-                                vec![lh]
-                            } else if pts > 0 {
-                                let mut v = vec![sp.best_h];
-                                for delta in [-2i16, -1, 1, 2] {
-                                    let nh = sp.best_h as i16 + delta;
-                                    if (1..=23).contains(&nh) {
-                                        v.push(nh as u8);
+                    let (best_val, best_sim_h) =
+                        if actual_fill_a == ma.fill && actual_fill_b == mb.fill {
+                            *sim_cache.entry(cache_key).or_insert_with(|| {
+                                let (wa_chk, stable_a_chk) = shift_work_upper_bound(
+                                    ga.drain,
+                                    sp.best_h as f64,
+                                    timeline.recovery_a_rest(sp.best_h as usize),
+                                    0.0,
+                                );
+                                let (wb_chk, stable_b_chk) = shift_work_upper_bound(
+                                    gb.drain,
+                                    (24 - sp.best_h) as f64,
+                                    timeline.recovery_b_rest(sp.best_h as usize),
+                                    0.0,
+                                );
+                                if pts == 0 && stable_a_chk && stable_b_chk {
+                                    return (ga.unit * wa_chk + gb.unit * wb_chk, sp.best_h);
+                                }
+                                let mut bv = -1.0f64;
+                                let mut bh = sp.best_h;
+                                let try_hours: Vec<u8> = if let Some(lh) = lock.hour {
+                                    vec![lh]
+                                } else if pts > 0 {
+                                    let mut v = vec![sp.best_h];
+                                    for delta in [-2i16, -1, 1, 2] {
+                                        let nh = sp.best_h as i16 + delta;
+                                        if (1..=23).contains(&nh) {
+                                            v.push(nh as u8);
+                                        }
+                                    }
+                                    v
+                                } else {
+                                    let mut v = vec![sp.best_h];
+                                    if sp.best_h > 1 {
+                                        v.push(sp.best_h - 1);
+                                    }
+                                    if sp.best_h < 23 {
+                                        v.push(sp.best_h + 1);
+                                    }
+                                    v
+                                };
+                                for th in try_hours {
+                                    let sim = simulate_facility(
+                                        ops,
+                                        spec,
+                                        sim_a,
+                                        sim_b,
+                                        th,
+                                        timeline,
+                                        ap.as_ref(),
+                                    );
+                                    if sim.converged && sim.avg > bv + EPS {
+                                        bv = sim.avg;
+                                        bh = th;
                                     }
                                 }
-                                v
-                            } else {
-                                let mut v = vec![sp.best_h];
-                                if sp.best_h > 1 {
-                                    v.push(sp.best_h - 1);
-                                }
-                                if sp.best_h < 23 {
-                                    v.push(sp.best_h + 1);
-                                }
-                                v
-                            };
-                            for th in try_hours {
-                                let sim = simulate_facility(
-                                    ops,
-                                    spec,
-                                    sim_a,
-                                    sim_b,
-                                    th,
-                                    timeline,
-                                    ap.as_ref(),
-                                );
-                                if sim.converged && sim.avg > bv + EPS {
-                                    bv = sim.avg;
-                                    bh = th;
-                                }
-                            }
-                            (bv, bh)
-                        })
-                    } else {
-                        let sim = simulate_facility(
-                            ops,
-                            spec,
-                            sim_a,
-                            sim_b,
-                            sp.best_h,
-                            timeline,
-                            ap.as_ref(),
-                        );
-                        if sim.converged {
-                            (sim.avg, sp.best_h)
+                                (bv, bh)
+                            })
                         } else {
-                            (-1.0, sp.best_h)
-                        }
-                    };
+                            let sim = simulate_facility(
+                                ops,
+                                spec,
+                                sim_a,
+                                sim_b,
+                                sp.best_h,
+                                timeline,
+                                ap.as_ref(),
+                            );
+                            if sim.converged {
+                                (sim.avg, sp.best_h)
+                            } else {
+                                (-1.0, sp.best_h)
+                            }
+                        };
 
                     if best_val < 0.0 {
                         continue;
@@ -1179,7 +1186,12 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
 
     let specs = build_room_specs(input.levels, input.mfg, input.grow);
     let priority = if input.priority.is_empty() {
-        vec![Category::Clue, Category::OpExp, Category::WpExp, Category::Grow]
+        vec![
+            Category::Clue,
+            Category::OpExp,
+            Category::WpExp,
+            Category::Grow,
+        ]
     } else {
         input.priority.clone()
     };
@@ -1278,9 +1290,15 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                     // 2 rooms of same category (e.g., 2干员 or 2武器)
                     let mut m = 0.0f64;
                     for p1 in 0..=a_left {
-                        let v1 = spec_cands[idxs[0]][p1].first().map(|c| c.value).unwrap_or(0.0);
+                        let v1 = spec_cands[idxs[0]][p1]
+                            .first()
+                            .map(|c| c.value)
+                            .unwrap_or(0.0);
                         for p2 in 0..=(a_left - p1) {
-                            let v2 = spec_cands[idxs[1]][p2].first().map(|c| c.value).unwrap_or(0.0);
+                            let v2 = spec_cands[idxs[1]][p2]
+                                .first()
+                                .map(|c| c.value)
+                                .unwrap_or(0.0);
                             m = m.max(v1 + v2);
                         }
                     }
@@ -1464,8 +1482,14 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                 // Try assist allocations in descending order of best candidate value
                 let mut assist_order: Vec<usize> = (0..=assist_left).collect();
                 assist_order.sort_by(|&a, &b| {
-                    let va = spec_cands[s_idx][a].first().map(|c| c.value).unwrap_or(-1.0);
-                    let vb = spec_cands[s_idx][b].first().map(|c| c.value).unwrap_or(-1.0);
+                    let va = spec_cands[s_idx][a]
+                        .first()
+                        .map(|c| c.value)
+                        .unwrap_or(-1.0);
+                    let vb = spec_cands[s_idx][b]
+                        .first()
+                        .map(|c| c.value)
+                        .unwrap_or(-1.0);
                     vb.total_cmp(&va)
                 });
 
@@ -1553,7 +1577,8 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                 // Exact disjoint joint search over 2 rooms of the same category (mfg1 + mfg2)
                 let s1 = idxs[0];
                 let s2 = idxs[1];
-                let mut pairs: Vec<(f64, usize, usize, &RoomCandidate, &RoomCandidate)> = Vec::new();
+                let mut pairs: Vec<(f64, usize, usize, &RoomCandidate, &RoomCandidate)> =
+                    Vec::new();
                 let mut best_sum_seen = -1.0f64;
                 for p1 in 0..=assist_left {
                     for p2 in 0..=(assist_left - p1) {
@@ -1572,7 +1597,11 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                                 continue;
                             }
                             let u1 = used | c1.used;
-                            let start2 = if p1 == p2 && list1.len() == list2.len() { i1 } else { 0 };
+                            let start2 = if p1 == p2 && list1.len() == list2.len() {
+                                i1
+                            } else {
+                                0
+                            };
                             for c2 in &list2[start2..] {
                                 let sum = c1.value + c2.value;
                                 if best_sum_seen > 0.0 && sum < best_sum_seen - 12.0 {
@@ -1604,10 +1633,14 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                 for item in pairs {
                     let comb_mask = item.3.used | item.4.used;
                     let comb_pts = item.1 + item.2;
-                    if kept_pairs.iter().any(|k: &(f64, usize, usize, &RoomCandidate, &RoomCandidate)| {
-                        let km = k.3.used | k.4.used;
-                        (km & comb_mask) == km && (k.1 + k.2) <= comb_pts && k.0 >= item.0 - 1e-5
-                    }) {
+                    if kept_pairs.iter().any(
+                        |k: &(f64, usize, usize, &RoomCandidate, &RoomCandidate)| {
+                            let km = k.3.used | k.4.used;
+                            (km & comb_mask) == km
+                                && (k.1 + k.2) <= comb_pts
+                                && k.0 >= item.0 - 1e-5
+                        },
+                    ) {
                         continue;
                     }
                     kept_pairs.push(item);
@@ -1746,7 +1779,11 @@ fn finalize_solution(
     };
 
     // 2. Smart fill Reception Room FIRST: prefer Clue 1..6 (distinct!) > whiteboard > Clue 7 (avoid!)
-    if let Some((g_idx, g_spec)) = specs.iter().enumerate().find(|(_, s)| s.kind == RoomKind::Guest) {
+    if let Some((g_idx, g_spec)) = specs
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.kind == RoomKind::Guest)
+    {
         if let Some((crew_a, crew_b, _, _)) = pick_map.get_mut(&g_idx) {
             let slots = g_spec.slots as u32;
             let mut already_clues = [false; 7];
@@ -1761,47 +1798,48 @@ fn finalize_solution(
                     }
                 }
             }
-            let pick_best_guest_filler = |pool: &mut Vec<usize>, covered: &mut [bool; 7]| -> Option<usize> {
-                if pool.is_empty() {
-                    return None;
-                }
-                let mut best_pos = 0;
-                let mut best_rank = f64::NEG_INFINITY;
-                for (pos, &op_idx) in pool.iter().enumerate() {
-                    let op = &ops[op_idx];
-                    let rank = if (1..=7).contains(&op.clue_index) && op.clue_tier > 0 {
-                        let c = (op.clue_index - 1) as usize;
-                        if clue_policy.snipe_clues.contains(&op.clue_index) {
-                            if !covered[c] {
-                                100.0 + (op.clue_tier as f64)
+            let pick_best_guest_filler =
+                |pool: &mut Vec<usize>, covered: &mut [bool; 7]| -> Option<usize> {
+                    if pool.is_empty() {
+                        return None;
+                    }
+                    let mut best_pos = 0;
+                    let mut best_rank = f64::NEG_INFINITY;
+                    for (pos, &op_idx) in pool.iter().enumerate() {
+                        let op = &ops[op_idx];
+                        let rank = if (1..=7).contains(&op.clue_index) && op.clue_tier > 0 {
+                            let c = (op.clue_index - 1) as usize;
+                            if clue_policy.snipe_clues.contains(&op.clue_index) {
+                                if !covered[c] {
+                                    100.0 + (op.clue_tier as f64)
+                                } else {
+                                    15.0 + (op.clue_tier as f64) * 0.1
+                                }
                             } else {
-                                15.0 + (op.clue_tier as f64) * 0.1
+                                let w = clue_weights[c];
+                                if w <= EPS {
+                                    -100.0
+                                } else if !covered[c] {
+                                    10.0 * w + (op.clue_tier as f64)
+                                } else {
+                                    2.0 * w + (op.clue_tier as f64) * 0.1
+                                }
                             }
                         } else {
-                            let w = clue_weights[c];
-                            if w <= EPS {
-                                -100.0
-                            } else if !covered[c] {
-                                10.0 * w + (op.clue_tier as f64)
-                            } else {
-                                2.0 * w + (op.clue_tier as f64) * 0.1
-                            }
+                            0.0
+                        };
+                        if rank > best_rank {
+                            best_rank = rank;
+                            best_pos = pos;
                         }
-                    } else {
-                        0.0
-                    };
-                    if rank > best_rank {
-                        best_rank = rank;
-                        best_pos = pos;
                     }
-                }
-                let chosen = pool.remove(best_pos);
-                let c = ops[chosen].clue_index;
-                if (1..=7).contains(&c) {
-                    covered[(c - 1) as usize] = true;
-                }
-                Some(chosen)
-            };
+                    let chosen = pool.remove(best_pos);
+                    let c = ops[chosen].clue_index;
+                    if (1..=7).contains(&c) {
+                        covered[(c - 1) as usize] = true;
+                    }
+                    Some(chosen)
+                };
 
             while crew_a.count_ones() < slots {
                 let Some(idx) = pick_best_guest_filler(&mut unused, &mut already_clues) else {
@@ -1854,10 +1892,7 @@ fn finalize_solution(
     let mut clue_dist: Option<ClueDistribution> = None;
 
     for (s_idx, spec) in specs.iter().enumerate() {
-        let (crew_a, crew_b, h, old_ap) = pick_map
-            .get(&s_idx)
-            .cloned()
-            .unwrap_or((0, 0, 12, None));
+        let (crew_a, crew_b, h, old_ap) = pick_map.get(&s_idx).cloned().unwrap_or((0, 0, 12, None));
         let concrete_ap = old_ap.and_then(|ap| {
             let target_crew = if ap.on_shift_a { crew_a } else { crew_b };
             build_assist_plan(target_crew, ap.points, ap.on_shift_a)
@@ -2030,10 +2065,7 @@ fn build_verified_room_result(
     (rr, clue_dist)
 }
 
-fn verify_concrete_output(
-    center: &CenterResult,
-    rooms: &[RoomResult],
-) -> (bool, Vec<String>) {
+fn verify_concrete_output(center: &CenterResult, rooms: &[RoomResult]) -> (bool, Vec<String>) {
     let mut notes = Vec::new();
     let mut seen: FxHashSet<&str> = FxHashSet::default();
     let mut ok = true;
@@ -2199,25 +2231,5 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
 }
 
 fn error_output(msg: &str) -> SolveOutput {
-    SolveOutput {
-        ok: false,
-        error: Some(msg.to_string()),
-        nodes_visited: 0,
-        centers_evaluated: 0,
-        search_complete: false,
-        verified: false,
-        verification_notes: vec![msg.to_string()],
-        center: None,
-        rooms: vec![],
-        clue_distribution: None,
-        production: ProductionSummary {
-            op_exp_daily: 0.0,
-            op_exp_sanity: 0.0,
-            wp_exp_daily: 0.0,
-            wp_exp_sanity: 0.0,
-            total_exp_sanity: 0.0,
-            clue_daily: 0.0,
-            grow_items: vec![],
-        },
-    }
+    SolveOutput::err(msg)
 }

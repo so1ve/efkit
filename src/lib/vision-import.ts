@@ -1,9 +1,5 @@
-import { CATALOG_BY_NAME } from "./game-data";
+import { resolveOperatorPortraitUrl } from "./game-data";
 import { minBreakForLevel, PLANNER_CATALOG, PLANNER_OPERATORS } from "./planner-data";
-
-const EXTRA_PORTRAITS: Record<string, string> = {
-  管理员: "/images/operators/portrait_chr_0002_endminm.png",
-};
 
 const TPL_SIZE = 20;
 
@@ -154,8 +150,7 @@ async function getOperatorTemplates(): Promise<MaskedTemplate[]> {
     cachedOperatorTemplatesPromise = Promise.all(
       PLANNER_OPERATORS.map(async (op) => {
         const url =
-          CATALOG_BY_NAME.get(op.name)?.portrait ??
-          EXTRA_PORTRAITS[op.name] ??
+          resolveOperatorPortraitUrl(op.name) ||
           `/images/operators/portrait_${op.id}.png`;
         const img = await loadImage(url);
         return buildTemplateFromImage(op.name, op.name, url, img, true);

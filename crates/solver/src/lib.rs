@@ -7,82 +7,31 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 pub fn solve_combat_json(input_json: &str) -> String {
-    let parsed: Result<combat::CombatSolveRequest, _> = serde_json::from_str(input_json);
-    let out = match parsed {
+    let out = match serde_json::from_str::<combat::CombatSolveRequest>(input_json) {
         Ok(req) => combat::solve_combat(&req),
-        Err(err) => combat::CombatSolveResponse {
-            ok: false,
-            error: Some(format!("战斗求解参数解析失败: {err}")),
-            equip_ids_by_slot: vec![],
-            timeline: None,
-            total_damage: 0.0,
-            dps: 0.0,
-            burst_damage: 0.0,
-            duration_seconds: 0.0,
-            sims_evaluated: 0,
-            nodes_visited: 0,
-        },
+        Err(err) => combat::CombatSolveResponse::err(format!("战斗求解参数解析失败: {err}")),
     };
+
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"ok\":false,\"error\":\"{e}\"}}"))
 }
 
 #[wasm_bindgen]
 pub fn solve_json(input_json: &str) -> String {
-    let parsed: Result<types::SolveInput, _> = serde_json::from_str(input_json);
-    let out = match parsed {
+    let out = match serde_json::from_str::<types::SolveInput>(input_json) {
         Ok(input) => solver::solve(&input),
-        Err(err) => types::SolveOutput {
-            ok: false,
-            error: Some(format!("输入参数解析失败: {err}")),
-            nodes_visited: 0,
-            centers_evaluated: 0,
-            search_complete: false,
-            verified: false,
-            verification_notes: vec![],
-            center: None,
-            rooms: vec![],
-            clue_distribution: None,
-            production: types::ProductionSummary {
-                op_exp_daily: 0.0,
-                op_exp_sanity: 0.0,
-                wp_exp_daily: 0.0,
-                wp_exp_sanity: 0.0,
-                total_exp_sanity: 0.0,
-                clue_daily: 0.0,
-                grow_items: vec![],
-            },
-        },
+        Err(err) => types::SolveOutput::err(format!("输入参数解析失败: {err}")),
     };
+
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"ok\":false,\"error\":\"{e}\"}}"))
 }
 
 #[wasm_bindgen]
 pub fn evaluate_manual_json(input_json: &str) -> String {
-    let parsed: Result<types::EvaluateInput, _> = serde_json::from_str(input_json);
-    let out = match parsed {
+    let out = match serde_json::from_str::<types::EvaluateInput>(input_json) {
         Ok(input) => solver::evaluate_manual(&input),
-        Err(err) => types::SolveOutput {
-            ok: false,
-            error: Some(format!("手动方案解析失败: {err}")),
-            nodes_visited: 0,
-            centers_evaluated: 0,
-            search_complete: false,
-            verified: false,
-            verification_notes: vec![],
-            center: None,
-            rooms: vec![],
-            clue_distribution: None,
-            production: types::ProductionSummary {
-                op_exp_daily: 0.0,
-                op_exp_sanity: 0.0,
-                wp_exp_daily: 0.0,
-                wp_exp_sanity: 0.0,
-                total_exp_sanity: 0.0,
-                clue_daily: 0.0,
-                grow_items: vec![],
-            },
-        },
+        Err(err) => types::SolveOutput::err(format!("手动方案解析失败: {err}")),
     };
+
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"ok\":false,\"error\":\"{e}\"}}"))
 }
 
@@ -142,7 +91,7 @@ mod tests {
                     (3 | 5, "ClueProbabilityUp") => {
                         let c = eff["clueIndex"].as_u64().unwrap_or(0) as u8;
                         let t = eff["tier"].as_u64().unwrap_or(1) as u8;
-                        if c >= 1 && c <= 7 && t > op.clue_tier {
+                        if (1..=7).contains(&c) && t > op.clue_tier {
                             op.clue_index = c;
                             op.clue_tier = t;
                         }
@@ -158,7 +107,11 @@ mod tests {
     #[test]
     fn test_full_roster_maxed_and_clue7_avoided() {
         let ops = load_real_operators();
-        assert_eq!(ops.len(), 35, "Should include all 35 schedulable operators including 小刻 & 米米诺");
+        assert_eq!(
+            ops.len(),
+            35,
+            "Should include all 35 schedulable operators including 小刻 & 米米诺"
+        );
         assert!(ops.iter().any(|o| o.name == "小刻"));
         assert!(ops.iter().any(|o| o.name == "米米诺"));
 
@@ -177,7 +130,12 @@ mod tests {
                 fungus: 0,
                 mineral: 0,
             },
-            priority: vec![Category::Clue, Category::OpExp, Category::WpExp, Category::Grow],
+            priority: vec![
+                Category::Clue,
+                Category::OpExp,
+                Category::WpExp,
+                Category::Grow,
+            ],
             objective: ObjectiveMode::Lexicographic,
             weights: ObjectiveWeights::default(),
             assist: false,
@@ -199,12 +157,23 @@ mod tests {
         for r in &out.rooms {
             println!(
                 "  {} h={} A={:?} B={:?} eq={:.2} stable=({},{}) curves={}",
-                r.label, r.hour, r.a, r.b, r.daily_eq_hours, r.stable_a, r.stable_b, r.mood_curves.len()
+                r.label,
+                r.hour,
+                r.a,
+                r.b,
+                r.daily_eq_hours,
+                r.stable_a,
+                r.stable_b,
+                r.mood_curves.len()
             );
         }
 
         assert!(out.ok, "Solve failed: {:?}", out.error);
-        assert!(out.verified, "Verification failed: {:?}", out.verification_notes);
+        assert!(
+            out.verified,
+            "Verification failed: {:?}",
+            out.verification_notes
+        );
         let center = out.center.as_ref().unwrap();
         println!(
             "  Center h={} A={:?}(+{:.0}%) B={:?}(+{:.0}%)",
@@ -218,9 +187,15 @@ mod tests {
             (center.recovery_a - 0.48).abs() < 1e-6 && (center.recovery_b - 0.48).abs() < 1e-6,
             "With 6 +16% operators including 米米诺, center should reach +48% / +48%"
         );
-        assert_eq!(center.hour, 12, "Symmetric +48% / +48% center should use 12h / 12h");
+        assert_eq!(
+            center.hour, 12,
+            "Symmetric +48% / +48% center should use 12h / 12h"
+        );
         let cd = out.clue_distribution.as_ref().unwrap();
-        assert!(!cd.clue7_boosted, "Clue 7 should NOT be boosted in Balanced16 mode!");
+        assert!(
+            !cd.clue7_boosted,
+            "Clue 7 should NOT be boosted in Balanced16 mode!"
+        );
         assert!(out.production.total_exp_sanity > 90.0);
         // Verify every room has exact 24h mood curves
         for r in &out.rooms {
@@ -249,7 +224,12 @@ mod tests {
                 fungus: 0,
                 mineral: 0,
             },
-            priority: vec![Category::Clue, Category::OpExp, Category::WpExp, Category::Grow],
+            priority: vec![
+                Category::Clue,
+                Category::OpExp,
+                Category::WpExp,
+                Category::Grow,
+            ],
             objective: ObjectiveMode::Lexicographic,
             weights: ObjectiveWeights::default(),
             assist: true,
@@ -271,7 +251,10 @@ mod tests {
         );
         for r in &out.rooms {
             if let Some(ref ap) = r.assist {
-                println!("  Assist on {}: {} pts shift {} cycle={:?}", r.label, ap.points, ap.shift, ap.cycle);
+                println!(
+                    "  Assist on {}: {} pts shift {} cycle={:?}",
+                    r.label, ap.points, ap.shift, ap.cycle
+                );
             }
         }
         assert!(out.ok);
@@ -284,10 +267,25 @@ mod tests {
         // 1) Zero-loss snipe for Clues 1 & 2: Center should free 阿列什(1) & 艾维文娜(2) using 卡契尔(+12%)!
         let zero_loss_in = SolveInput {
             operators: ops.clone(),
-            levels: FacilityLevels { center: 5, mfg1: 3, mfg2: 3, grow: 3, guest: 3 },
+            levels: FacilityLevels {
+                center: 5,
+                mfg1: 3,
+                mfg2: 3,
+                grow: 3,
+                guest: 3,
+            },
             mfg: [MfgKind::OpExp, MfgKind::WpExp],
-            grow: GrowAllocation { crystal: 9, fungus: 0, mineral: 0 },
-            priority: vec![Category::Clue, Category::OpExp, Category::WpExp, Category::Grow],
+            grow: GrowAllocation {
+                crystal: 9,
+                fungus: 0,
+                mineral: 0,
+            },
+            priority: vec![
+                Category::Clue,
+                Category::OpExp,
+                Category::WpExp,
+                Category::Grow,
+            ],
             objective: ObjectiveMode::Lexicographic,
             weights: ObjectiveWeights::default(),
             assist: false,
@@ -307,14 +305,31 @@ mod tests {
         let zl_center = zl.center.as_ref().unwrap();
         println!(
             "ZeroLoss snipe [1,2]: center=({}+{}) A={:?} B={:?} | guest A={:?} B={:?} eq={:.2} | sanity={:.2}",
-            zl_center.recovery_a, zl_center.recovery_b, zl_center.a, zl_center.b,
-            zl_guest.a, zl_guest.b, zl_guest.daily_eq_hours, zl.production.total_exp_sanity
+            zl_center.recovery_a,
+            zl_center.recovery_b,
+            zl_center.a,
+            zl_center.b,
+            zl_guest.a,
+            zl_guest.b,
+            zl_guest.daily_eq_hours,
+            zl.production.total_exp_sanity
         );
         // Zero production loss: still full 95.72 sanity and 95.04 clue eq hours!
         assert!((zl.production.total_exp_sanity - 95.72).abs() < 0.05);
         assert!((zl_guest.daily_eq_hours - 95.04).abs() < 0.05);
-        let zl_boosters: Vec<u8> = zl.clue_distribution.as_ref().unwrap().active_boosters.iter().map(|b| b.clue_index).collect();
-        assert!(zl_boosters.contains(&1) && zl_boosters.contains(&2), "Should include both Clue 1 & Clue 2 boosters, got {:?}", zl_boosters);
+        let zl_boosters: Vec<u8> = zl
+            .clue_distribution
+            .as_ref()
+            .unwrap()
+            .active_boosters
+            .iter()
+            .map(|b| b.clue_index)
+            .collect();
+        assert!(
+            zl_boosters.contains(&1) && zl_boosters.contains(&2),
+            "Should include both Clue 1 & Clue 2 boosters, got {:?}",
+            zl_boosters
+        );
 
         // 2) Strong snipe for Clue 4 (余烬): puts 余烬 in Reception Room's long shift and dramatically boosts Clue 4!
         let strong_in = SolveInput {
@@ -334,10 +349,19 @@ mod tests {
         let zl_c4 = zl.clue_distribution.as_ref().unwrap().per_clue[3];
         println!(
             "Strong snipe [4]: guest h={} A={:?} B={:?} eq={:.2} | clue4: {:.3} -> {:.3} (+{:.1}%) | sanity={:.2}",
-            st_guest.hour, st_guest.a, st_guest.b, st_guest.daily_eq_hours,
-            zl_c4, st_c4, (st_c4 / zl_c4 - 1.0) * 100.0, st.production.total_exp_sanity
+            st_guest.hour,
+            st_guest.a,
+            st_guest.b,
+            st_guest.daily_eq_hours,
+            zl_c4,
+            st_c4,
+            (st_c4 / zl_c4 - 1.0) * 100.0,
+            st.production.total_exp_sanity
         );
-        assert!(st_c4 > zl_c4 * 1.35, "Strong snipe should boost Clue 4 by >35%");
+        assert!(
+            st_c4 > zl_c4 * 1.35,
+            "Strong snipe should boost Clue 4 by >35%"
+        );
     }
 
     #[test]
@@ -577,8 +601,7 @@ mod tests {
         assert!(gear_resp["timeline"].is_null());
 
         let t1 = Instant::now();
-        let beam_raw =
-            solve_combat_json(&mk_req("beam_search_rotation", [0, 0, 0, 1]).to_string());
+        let beam_raw = solve_combat_json(&mk_req("beam_search_rotation", [0, 0, 0, 1]).to_string());
         let beam_ms = t1.elapsed().as_secs_f64() * 1000.0;
         let beam_resp: serde_json::Value = serde_json::from_str(&beam_raw).unwrap();
         println!(
@@ -590,7 +613,10 @@ mod tests {
             beam_resp["total_damage"].as_f64().unwrap_or(0.0),
             beam_resp["dps"].as_f64().unwrap_or(0.0)
         );
-        assert_eq!(beam_resp["ok"], true, "beam_search_rotation failed: {beam_raw}");
+        assert_eq!(
+            beam_resp["ok"], true,
+            "beam_search_rotation failed: {beam_raw}"
+        );
         let tl = beam_resp["timeline"].as_array().unwrap();
         assert!(!tl.is_empty(), "Beam search should return a valid timeline");
         assert!(beam_resp["total_damage"].as_f64().unwrap() > 1_500_000.0);

@@ -1,4 +1,4 @@
-import { CATALOG_BY_NAME } from "../lib/game-data";
+import { resolveOperatorPortraitUrl } from "../lib/game-data";
 
 interface OperatorAvatarProps {
   name: string;
@@ -13,17 +13,12 @@ const SIZE_CLASSES: Record<NonNullable<OperatorAvatarProps["size"]>, string> = {
   lg: "h-11 w-11 rounded-md",
 };
 
-const EXTRA_PORTRAITS: Record<string, string> = {
-  管理员: "/images/operators/portrait_chr_0002_endminm.png",
-};
-
 export function OperatorAvatar({
   name,
   size = "sm",
   className = "",
 }: OperatorAvatarProps) {
-  const op = CATALOG_BY_NAME.get(name);
-  const portrait = op?.portrait ?? EXTRA_PORTRAITS[name];
+  const portrait = resolveOperatorPortraitUrl(name);
   const sz = SIZE_CLASSES[size];
 
   if (!portrait) {

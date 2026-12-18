@@ -43,13 +43,6 @@ export function resolveEnemyAvatar(enemyId: string): string {
   return "/images/enemies/dummy_standard.png";
 }
 
-export function resolveEnemyFullSprite(enemyId: string): string {
-  if (KNOWN_ENEMY_ICON_IDS.has(enemyId)) {
-    return `/images/enemies/full/${enemyId}.png`;
-  }
-  return "/images/enemies/full/dummy_standard.png";
-}
-
 export function matchBossIdsInText(text: string): string[] {
   if (!text) return [];
   const matched: string[] = [];

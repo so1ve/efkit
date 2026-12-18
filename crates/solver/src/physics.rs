@@ -189,7 +189,12 @@ pub fn op_mood_down_for_room(op: &OperatorInput, spec: &RoomSpec) -> f64 {
     }
 }
 
-pub fn crew_stats_mask(ops: &[OperatorInput], mask: u64, fill_count: u8, spec: &RoomSpec) -> CrewStats {
+pub fn crew_stats_mask(
+    ops: &[OperatorInput],
+    mask: u64,
+    fill_count: u8,
+    spec: &RoomSpec,
+) -> CrewStats {
     let mut r = 0.0;
     let mut b = [0.0f64; 3];
     let mut m = mask;
@@ -224,7 +229,12 @@ pub fn crew_stats_mask(ops: &[OperatorInput], mask: u64, fill_count: u8, spec: &
 /// Fast closed-form upper bound for a single shift given rest recovery R.
 /// Exact whenever stable and non-capped; safe upper bound otherwise.
 #[inline]
-pub fn shift_work_upper_bound(d: f64, len: f64, r_window: f64, assist_avg_mood: f64) -> (f64, bool) {
+pub fn shift_work_upper_bound(
+    d: f64,
+    len: f64,
+    r_window: f64,
+    assist_avg_mood: f64,
+) -> (f64, bool) {
     if len <= EPS {
         return (0.0, true);
     }
@@ -257,7 +267,11 @@ pub struct AssistPlanInternal {
 }
 
 /// Build the optimal rotating assist plan for a shift of `crew_mask` using `points` (1 or 2).
-pub fn build_assist_plan(crew_mask: u64, points: u8, on_shift_a: bool) -> Option<AssistPlanInternal> {
+pub fn build_assist_plan(
+    crew_mask: u64,
+    points: u8,
+    on_shift_a: bool,
+) -> Option<AssistPlanInternal> {
     if points == 0 || crew_mask == 0 {
         return None;
     }
@@ -407,7 +421,11 @@ pub fn simulate_facility(
             let eligible = assist_a && ((target_mask & (1u64 << ids[s])) != 0);
             let (usable, _) = assist_budget(mood[s], d_a, len_a, eligible);
             usable_a[s] = usable;
-            let cap = if d_a > EPS { usable / d_a } else { f64::INFINITY };
+            let cap = if d_a > EPS {
+                usable / d_a
+            } else {
+                f64::INFINITY
+            };
             leave_a[s] = len_a.min(cap);
             times_a[cnt_a] = leave_a[s];
             cnt_a += 1;
@@ -476,7 +494,11 @@ pub fn simulate_facility(
             let eligible = assist_b && ((target_mask & (1u64 << ids[s])) != 0);
             let (usable, _) = assist_budget(mood[s], d_b, len_b, eligible);
             usable_b[s] = usable;
-            let cap = if d_b > EPS { usable / d_b } else { f64::INFINITY };
+            let cap = if d_b > EPS {
+                usable / d_b
+            } else {
+                f64::INFINITY
+            };
             leave_b[s] = len_a + len_b.min(cap);
             times_b[cnt_b] = leave_b[s];
             cnt_b += 1;
@@ -579,7 +601,11 @@ pub fn simulate_facility(
             let steady_moods = (0..k)
                 .map(|s| (ids[s], is_a[s], start_mood_history[start][s]))
                 .collect();
-            let steady_phase = if cycle_days > 0 { start % cycle_days } else { 0 };
+            let steady_phase = if cycle_days > 0 {
+                start % cycle_days
+            } else {
+                0
+            };
             return SimOutcome {
                 avg: sum / cl,
                 avg_by_kind: avg_k,
@@ -613,9 +639,8 @@ pub fn simulate_facility(
         }
     }
     let mean = sum_all / (w_days as f64);
-    let drift = (sum_first / (half.max(1) as f64)
-        - sum_second / ((w_days - half).max(1) as f64))
-        .abs();
+    let drift =
+        (sum_first / (half.max(1) as f64) - sum_second / ((w_days - half).max(1) as f64)).abs();
     let converged = mean.is_finite() && drift <= DRIFT_TOL * mean.abs().max(1.0);
     for j in 0..spec.num_kinds {
         avg_k[j] /= w_days as f64;
@@ -714,7 +739,8 @@ pub fn trace_center_mood_curves(
         for _ in 0..80 {
             let len_b = 24.0 - h;
             let leave = h + len_b.min(mood / COST_BASE);
-            let rec = timeline.integrate_wrap(leave, 24.0) + timeline.integrate_wrap(24.0, 24.0 + h);
+            let rec =
+                timeline.integrate_wrap(leave, 24.0) + timeline.integrate_wrap(24.0, 24.0 + h);
             mood = (mood - COST_BASE * (leave - h) + rec).clamp(0.0, 1.0);
         }
         curves.push(trace_single_operator_curve(
@@ -862,7 +888,11 @@ fn trace_single_operator_curve(
     let (m24, _) = eval_at(24.0);
     OperatorMoodCurve {
         operator_name: name.to_string(),
-        shift: if is_a { "A".to_string() } else { "B".to_string() },
+        shift: if is_a {
+            "A".to_string()
+        } else {
+            "B".to_string()
+        },
         start_mood: (m0 * 10000.0).round() / 10000.0,
         min_mood: (min_mood * 10000.0).round() / 10000.0,
         end_mood: (m24 * 10000.0).round() / 10000.0,
@@ -1178,11 +1208,7 @@ pub fn build_room_specs(
             category: Category::Grow,
             level: levels.grow,
             slots: levels.grow,
-            weights: [
-                grow.crystal as f64,
-                grow.fungus as f64,
-                grow.mineral as f64,
-            ],
+            weights: [grow.crystal as f64, grow.fungus as f64, grow.mineral as f64],
             num_kinds: 3,
         });
     }

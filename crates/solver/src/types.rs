@@ -296,7 +296,7 @@ pub struct GrowOutputItem {
     pub daily_units: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProductionSummary {
     pub op_exp_daily: f64,
     pub op_exp_sanity: f64,
@@ -320,4 +320,24 @@ pub struct SolveOutput {
     pub rooms: Vec<RoomResult>,
     pub clue_distribution: Option<ClueDistribution>,
     pub production: ProductionSummary,
+}
+
+impl SolveOutput {
+    pub fn err(msg: impl Into<String>) -> Self {
+        let message = msg.into();
+
+        Self {
+            ok: false,
+            error: Some(message.clone()),
+            nodes_visited: 0,
+            centers_evaluated: 0,
+            search_complete: false,
+            verified: false,
+            verification_notes: vec![message],
+            center: None,
+            rooms: Vec::new(),
+            clue_distribution: None,
+            production: ProductionSummary::default(),
+        }
+    }
 }

@@ -126,6 +126,14 @@ export const CATALOG_BY_NAME = new Map<string, CatalogOperator>(
   CATALOG.map((op) => [op.name, op])
 );
 
+const EXTRA_OPERATOR_PORTRAITS: Record<string, string> = {
+  管理员: "/images/operators/portrait_chr_0002_endminm.png",
+};
+
+export function resolveOperatorPortraitUrl(name: string): string {
+  return CATALOG_BY_NAME.get(name)?.portrait ?? EXTRA_OPERATOR_PORTRAITS[name] ?? "";
+}
+
 export function maxSkillNodesFor(op: CatalogOperator, elite: number): string[] {
   const topBySlot = new Map<number, CatalogSkill>();
   for (const s of op.skills) {
