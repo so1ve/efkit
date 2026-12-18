@@ -11,38 +11,53 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  addTimelineChargeRound,
   analyzeSquadSynergy,
+  applyTrackDrop,
   auditRotation,
   COMBAT_CATALOG,
   COMBAT_SQUAD_PRESETS,
   computeRotationErgonomics,
   computeTolerantChargeThreshold,
   createOperatorLoadout,
+  deleteTimelineRound,
+  deleteTimelineStep,
+  duplicateTimelineRound,
+  duplicateTimelineStep,
   evaluateCombatSquad,
+  insertTimelineSkill,
   isFixedUtilityOperator,
   MICRO_TECH_ITEMS,
+  moveTimelineStep,
+  mutateTimelineStep,
   normalizeCustomTimelineMeta,
   optimizeSquadLoadoutsDirect,
   pickEquipSetForSuit,
   prepareWorkingSquadForTier,
   recommendGearForRole,
   recommendRoleForOperator,
+  resolveInkWaitSeconds,
   resolveMainControlOp,
   resolvePrimaryCarryLoadout,
   resolveTolerantRotation,
+  splitTimelineRoundFromStep,
   TOLERANCE_PRESET_OPTIONS,
   weaponRefineFromRanks,
+  type AxisFilter,
   type CombatPlannerState,
   type CombatRole,
   type FullCombatEvaluation,
+  type InsertionCursor,
   type OperatorCombatLoadout,
   type RotationAuditReport,
   type RotationStepSpec,
   type SingleModeSimulationResult,
   type StartMode,
+  type StepPatch,
   type SynergySimulationSnapshot,
   type TimelineActionKind,
   type TolerantRotationResolution,
+  type TrackDropTarget,
 } from "../lib/combat";
 import type { MutationMeta } from "../lib/history";
 import type { OperatorProfileEntry } from "../lib/profile";
@@ -54,12 +69,7 @@ import type {
 } from "../lib/dnd";
 import { useCombatWorker } from "../lib/use-combat-worker";
 import { CombatAnalyticsPanel } from "./CombatAnalyticsPanel";
-import {
-  CombatHorizontalTrack,
-  type AxisFilter,
-  type InsertionCursor,
-  type TrackDropTarget,
-} from "./CombatHorizontalTrack";
+import { CombatHorizontalTrack } from "./CombatHorizontalTrack";
 import {
   CombatImportModal,
   CombatRotationAuditPanel,
@@ -101,37 +111,6 @@ const HORIZON_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 45, label: "45s" },
 ];
 
-function renumberChargeRounds(steps: RotationStepSpec[]): RotationStepSpec[] {
-  const seenChargeKeys: string[] = [];
-  for (const st of steps) {
-    if (st.roundKey && st.roundKey.startsWith("charge-")) {
-      if (!seenChargeKeys.includes(st.roundKey)) {
-        seenChargeKeys.push(st.roundKey);
-      }
-    }
-  }
-  const remap = new Map<string, { key: string; label: string }>();
-  seenChargeKeys.forEach((oldKey, i) => {
-    remap.set(oldKey, {
-      key: `charge-${i + 1}`,
-      label: `充能第 ${i + 1} 轮`,
-    });
-  });
-
-  return steps.map((st) => {
-    if (st.roundKey && remap.has(st.roundKey)) {
-      const m = remap.get(st.roundKey)!;
-      return {
-        ...st,
-        roundKey: m.key,
-        roundLabel: m.label,
-        phase: st.phase === "ready" ? "ready" : "charge",
-      };
-    }
-    return st;
-  });
-}
-
 export function CombatPlannerPage({
   state,
   roster,
@@ -160,6 +139,10 @@ export function CombatPlannerPage({
     return idx >= 0 ? idx : 0;
   });
   const [fineTuneSlot, setFineTuneSlot] = useState<number | null>(null);
+  const [showMobileConfig, setShowMobileConfig] = useState(false);
+  const [mobileExpandedSlot, setMobileExpandedSlot] = useState<number | null>(
+    null
+  );
   const [pendingPresetId, setPendingPresetId] = useState<string | null>(null);
   const [pendingTier, setPendingTier] = useState<"0+1" | "5+6" | null>(null);
   const microWrapRef = useRef<HTMLDivElement>(null);
@@ -371,113 +354,28 @@ export function CombatPlannerPage({
     kind: TimelineActionKind,
     waitSeconds?: number
   ) => {
-    const list = editableTimeline.map((x) => ({ ...x }));
-    const id = `edit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-
-    if (selectedStepIndex != null && list[selectedStepIndex]) {
-      const anchor = list[selectedStepIndex];
-      const isBurst =
-        anchor.roundKey === "burst" ||
-        anchor.phase === "burst" ||
-        anchor.phase === "setup";
-      const nextStep: RotationStepSpec = {
-        id,
-        operatorName,
-        kind,
-        roundKey: anchor.roundKey ?? (isBurst ? "burst" : "charge-1"),
-        roundLabel: anchor.roundLabel ?? (isBurst ? "爆发轴" : "充能第 1 轮"),
-        phase: isBurst ? "burst" : "charge",
-        ...(kind === "wait_sp" ? { waitSeconds: waitSeconds ?? 1.5 } : {}),
-      };
-      const insertAt = selectedStepIndex + 1;
-      list.splice(insertAt, 0, nextStep);
-      commitTimeline(list, `插入「${operatorName}」动作`);
-      setSelectedStepIndex(insertAt);
-      return;
-    }
-
-    if (insertCursor) {
-      const isBurst = insertCursor.axis === "burst";
-      const nextStep: RotationStepSpec = {
-        id,
-        operatorName,
-        kind,
-        roundKey: insertCursor.roundKey,
-        roundLabel: insertCursor.roundLabel,
-        phase: isBurst ? "burst" : "charge",
-        ...(kind === "wait_sp" ? { waitSeconds: waitSeconds ?? 1.5 } : {}),
-      };
-      let insertAt = list.length;
-      if (
-        insertCursor.beforeIndex != null &&
-        insertCursor.beforeIndex >= 0 &&
-        insertCursor.beforeIndex <= list.length
-      ) {
-        insertAt = insertCursor.beforeIndex;
-      } else if (
-        insertCursor.afterIndex >= 0 &&
-        insertCursor.afterIndex < list.length
-      ) {
-        insertAt = insertCursor.afterIndex + 1;
-      } else if (!isBurst) {
-        const firstBurstIdx = list.findIndex((s) => s.roundKey === "burst");
-        insertAt = firstBurstIdx >= 0 ? firstBurstIdx : list.length;
-      }
-      list.splice(insertAt, 0, nextStep);
-      commitTimeline(list, `插入「${operatorName}」动作`);
-      setInsertCursor({
-        roundKey: insertCursor.roundKey,
-        roundLabel: insertCursor.roundLabel,
-        axis: insertCursor.axis,
-        afterIndex: insertAt,
-      });
-      return;
-    }
-
-    const defaultBurst =
-      state.startMode === "hot" ||
-      kind === "ultimate_skill" ||
-      kind === "ultimate_p2";
-    const lastStep = list[list.length - 1];
-    const roundKey =
-      lastStep?.roundKey ?? (defaultBurst ? "burst" : "charge-1");
-    const roundLabel =
-      lastStep?.roundLabel ?? (roundKey === "burst" ? "爆发轴" : "充能第 1 轮");
-    const nextStep: RotationStepSpec = {
-      id,
+    const res = insertTimelineSkill(editableTimeline, {
       operatorName,
       kind,
-      roundKey,
-      roundLabel,
-      phase: roundKey === "burst" ? "burst" : "charge",
-      ...(kind === "wait_sp" ? { waitSeconds: waitSeconds ?? 1.5 } : {}),
-    };
-    list.push(nextStep);
-    commitTimeline(list, `追加「${operatorName}」动作`);
-    setSelectedStepIndex(list.length - 1);
+      waitSeconds,
+      selectedStepIndex,
+      insertCursor,
+      startMode: state.startMode,
+    });
+    commitTimeline(res.timeline, res.label);
+    if (res.nextSelectedIndex !== undefined) {
+      setSelectedStepIndex(res.nextSelectedIndex);
+    } else if (res.nextInsertCursor !== undefined) {
+      setInsertCursor(res.nextInsertCursor);
+    }
   };
 
   const handleQuickInsertInkWait = () => {
-    let anchorSim =
-      selectedStepIndex != null
-        ? activeSimResult.steps[selectedStepIndex]
-        : insertCursor?.beforeIndex != null
-          ? insertCursor.beforeIndex > 0
-            ? activeSimResult.steps[insertCursor.beforeIndex - 1]
-            : undefined
-          : insertCursor && insertCursor.afterIndex >= 0
-            ? activeSimResult.steps[insertCursor.afterIndex]
-            : undefined;
-    if (!anchorSim && insertCursor && insertCursor.beforeIndex == null) {
-      const roundSteps = activeSimResult.steps.filter(
-        (s) => s.roundKey === insertCursor.roundKey
-      );
-      anchorSim = roundSteps[roundSteps.length - 1];
-    }
-    if (!anchorSim && activeSimResult.steps.length > 0) {
-      anchorSim = activeSimResult.steps[activeSimResult.steps.length - 1];
-    }
-    const autoSec = anchorSim?.inkRemainingSec ?? 3.6;
+    const autoSec = resolveInkWaitSeconds(
+      activeSimResult.steps,
+      selectedStepIndex,
+      insertCursor
+    );
     handleQuickInsertSkill(activeMainControlOp, "wait_sp", autoSec);
   };
 
@@ -485,265 +383,80 @@ export function CombatPlannerPage({
     payload: CombatStepDragPayload,
     target: TrackDropTarget
   ) => {
-    const list = editableTimeline.map((x) => ({ ...x }));
-    const destPhase = target.axis === "burst" ? "burst" : "charge";
-
-    if (payload.mode === "new") {
-      let insertAt = list.length;
-      if (target.anchorIndex >= 0 && target.anchorIndex < list.length) {
-        insertAt =
-          target.position === "before"
-            ? target.anchorIndex
-            : target.anchorIndex + 1;
-      } else if (target.axis === "charge") {
-        const firstBurstIdx = list.findIndex((s) => s.roundKey === "burst");
-        insertAt = firstBurstIdx >= 0 ? firstBurstIdx : list.length;
-      }
-      const prevSim =
-        insertAt > 0 ? activeSimResult.steps[insertAt - 1] : undefined;
-      const resolvedWaitSec =
-        payload.waitSeconds === 0
-          ? (prevSim?.inkRemainingSec ?? 3.6)
-          : (payload.waitSeconds ?? 1.5);
-      const nextStep: RotationStepSpec = {
-        id: `dnd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        operatorName:
-          payload.kind === "wait_sp"
-            ? activeMainControlOp
-            : payload.operatorName,
-        kind: payload.kind,
-        roundKey: target.roundKey,
-        roundLabel: target.roundLabel,
-        phase: destPhase,
-        ...(payload.kind === "wait_sp" ? { waitSeconds: resolvedWaitSec } : {}),
-      };
-      list.splice(insertAt, 0, nextStep);
-      commitTimeline(
-        renumberChargeRounds(list),
-        `拖入「${payload.operatorName}」动作`
-      );
-      setSelectedStepIndex(insertAt);
-      return;
-    }
-
-    const fromIdx = payload.fromIndex;
-    if (fromIdx < 0 || fromIdx >= list.length) return;
-    if (
-      fromIdx === target.anchorIndex &&
-      list[fromIdx].roundKey === target.roundKey
-    ) {
-      return;
-    }
-
-    const [moved] = list.splice(fromIdx, 1);
-    const updatedMoved: RotationStepSpec = {
-      ...moved,
-      roundKey: target.roundKey,
-      roundLabel: target.roundLabel,
-      phase: destPhase,
-    };
-
-    let insertAt = list.length;
-    if (target.anchorIndex >= 0) {
-      let adjAnchor = target.anchorIndex;
-      if (fromIdx < target.anchorIndex) {
-        adjAnchor -= 1;
-      }
-      insertAt =
-        target.position === "before"
-          ? Math.max(0, adjAnchor)
-          : Math.min(list.length, adjAnchor + 1);
-    } else if (target.axis === "charge") {
-      const firstBurstIdx = list.findIndex((s) => s.roundKey === "burst");
-      insertAt = firstBurstIdx >= 0 ? firstBurstIdx : list.length;
-    }
-
-    list.splice(insertAt, 0, updatedMoved);
-    commitTimeline(
-      renumberChargeRounds(list),
-      `调整「${moved.operatorName}」排轴顺序`
+    const res = applyTrackDrop(
+      editableTimeline,
+      activeSimResult.steps,
+      activeMainControlOp,
+      payload,
+      target
     );
-    setSelectedStepIndex(insertAt);
+    if (!res) return;
+    commitTimeline(res.timeline, res.label);
+    setSelectedStepIndex(res.nextSelectedIndex);
   };
 
-  const handleMutateStep = (
-    stepIndex: number,
-    patch: Partial<
-      Pick<
-        RotationStepSpec,
-        | "operatorName"
-        | "kind"
-        | "waitSeconds"
-        | "roundKey"
-        | "roundLabel"
-        | "phase"
-      >
-    >
-  ) => {
-    const list = editableTimeline.map((x) => ({ ...x }));
-    if (!list[stepIndex]) return;
-    list[stepIndex] = { ...list[stepIndex], ...patch };
-    commitTimeline(renumberChargeRounds(list), `修改第 #${stepIndex + 1} 步`);
+  const handleMutateStep = (stepIndex: number, patch: StepPatch) => {
+    const next = mutateTimelineStep(editableTimeline, stepIndex, patch);
+    if (!next) return;
+    commitTimeline(next, `修改第 #${stepIndex + 1} 步`);
   };
 
   const handleMoveStep = (stepIndex: number, delta: -1 | 1) => {
-    const list = editableTimeline.map((x) => ({ ...x }));
-    const targetIdx = stepIndex + delta;
-    if (targetIdx < 0 || targetIdx >= list.length) return;
-    const neighborRound = list[targetIdx];
-    const moved: RotationStepSpec = {
-      ...list[stepIndex],
-      roundKey: neighborRound.roundKey,
-      roundLabel: neighborRound.roundLabel,
-      phase: neighborRound.phase,
-    };
-    list.splice(stepIndex, 1);
-    list.splice(targetIdx, 0, moved);
-    commitTimeline(renumberChargeRounds(list), `移动第 #${stepIndex + 1} 步`);
-    setSelectedStepIndex(targetIdx);
+    const res = moveTimelineStep(editableTimeline, stepIndex, delta);
+    if (!res) return;
+    commitTimeline(res.timeline, `移动第 #${stepIndex + 1} 步`);
+    setSelectedStepIndex(res.nextSelectedIndex);
   };
 
   const handleDuplicateStep = (stepIndex: number) => {
-    const list = editableTimeline.map((x) => ({ ...x }));
-    const src = list[stepIndex];
-    if (!src) return;
-    const copy: RotationStepSpec = {
-      ...src,
-      id: `dup-${Date.now()}-${stepIndex}`,
-    };
-    list.splice(stepIndex + 1, 0, copy);
-    commitTimeline(list, `复制第 #${stepIndex + 1} 步`);
-    setSelectedStepIndex(stepIndex + 1);
+    const res = duplicateTimelineStep(editableTimeline, stepIndex);
+    if (!res) return;
+    commitTimeline(res.timeline, `复制第 #${stepIndex + 1} 步`);
+    setSelectedStepIndex(res.nextSelectedIndex);
   };
 
   const handleDeleteStep = (stepIndex: number) => {
-    const list = editableTimeline.map((x) => ({ ...x }));
-    if (!list[stepIndex]) return;
-    list.splice(stepIndex, 1);
-    commitTimeline(renumberChargeRounds(list), `删除第 #${stepIndex + 1} 步`);
-    setSelectedStepIndex((prev) => {
-      if (prev == null) return null;
-      if (list.length === 0) return null;
-      if (prev === stepIndex) return Math.min(stepIndex, list.length - 1);
-      if (prev > stepIndex) return prev - 1;
-      return prev;
-    });
+    const res = deleteTimelineStep(
+      editableTimeline,
+      stepIndex,
+      selectedStepIndex
+    );
+    if (!res) return;
+    commitTimeline(res.timeline, `删除第 #${stepIndex + 1} 步`);
+    setSelectedStepIndex(res.nextSelectedIndex);
   };
 
   const handleSplitNewRoundFromStep = (stepIndex: number, toBurst: boolean) => {
-    const list = editableTimeline.map((x) => ({ ...x }));
-    const cur = list[stepIndex];
-    if (!cur) return;
-
-    if (toBurst) {
-      for (let i = stepIndex; i < list.length; i++) {
-        list[i] = {
-          ...list[i],
-          roundKey: "burst",
-          roundLabel: "爆发轴",
-          phase: "burst",
-        };
-      }
-      commitTimeline(
-        renumberChargeRounds(list),
-        `从第 #${stepIndex + 1} 步划入爆发轴`
-      );
-      return;
-    }
-
-    const curMatch = /^charge-(\d+)$/.exec(cur.roundKey ?? "charge-1");
-    const curNum = curMatch ? Number(curMatch[1]) : 1;
-    for (let i = stepIndex; i < list.length; i++) {
-      const rk = list[i].roundKey ?? "charge-1";
-      const m = /^charge-(\d+)$/.exec(rk);
-      if (m) {
-        const nextNum = Number(m[1]) >= curNum ? Number(m[1]) + 1 : Number(m[1]);
-        list[i] = {
-          ...list[i],
-          roundKey: `charge-${nextNum}`,
-          roundLabel: `充能第 ${nextNum} 轮`,
-          phase: "charge",
-        };
-      }
-    }
+    const next = splitTimelineRoundFromStep(
+      editableTimeline,
+      stepIndex,
+      toBurst
+    );
+    if (!next) return;
     commitTimeline(
-      renumberChargeRounds(list),
-      `从第 #${stepIndex + 1} 步拆出新充能轮`
+      next,
+      toBurst
+        ? `从第 #${stepIndex + 1} 步划入爆发轴`
+        : `从第 #${stepIndex + 1} 步拆出新充能轮`
     );
   };
 
   const handleAddChargeRound = () => {
-    const list = editableTimeline.map((x) => ({ ...x }));
-    const maxNum = list.reduce((acc, st) => {
-      const m = /^charge-(\d+)$/.exec(st.roundKey ?? "");
-      return m ? Math.max(acc, Number(m[1])) : acc;
-    }, 0);
-    const nextNum = maxNum + 1;
-    const newRoundKey = `charge-${nextNum}`;
-    const newRoundLabel = `充能第 ${nextNum} 轮`;
-    const starter: RotationStepSpec = {
-      id: `round-${Date.now()}-${nextNum}`,
-      operatorName: activeMainControlOp,
-      kind: "attack_chain",
-      roundKey: newRoundKey,
-      roundLabel: newRoundLabel,
-      phase: "charge",
-    };
-    const firstBurstIdx = list.findIndex((s) => s.roundKey === "burst");
-    const insertAt = firstBurstIdx >= 0 ? firstBurstIdx : list.length;
-    list.splice(insertAt, 0, starter);
-    commitTimeline(list, `新增${newRoundLabel}`);
-    setSelectedStepIndex(insertAt);
+    const res = addTimelineChargeRound(editableTimeline, activeMainControlOp);
+    commitTimeline(res.timeline, `新增${res.newRoundLabel}`);
+    setSelectedStepIndex(res.nextSelectedIndex);
   };
 
   const handleDuplicateRound = (roundKey: string) => {
-    const list = editableTimeline.map((x) => ({ ...x }));
-    const m = /^charge-(\d+)$/.exec(roundKey);
-    if (!m) return;
-    const srcNum = Number(m[1]);
-    const srcSteps = list.filter((s) => s.roundKey === roundKey);
-    if (srcSteps.length === 0) return;
-
-    let lastIdxOfSrc = -1;
-    list.forEach((s, i) => {
-      if (s.roundKey === roundKey) lastIdxOfSrc = i;
-    });
-
-    const shifted = list.map((s) => {
-      const sm = /^charge-(\d+)$/.exec(s.roundKey ?? "");
-      if (sm && Number(sm[1]) > srcNum) {
-        const n = Number(sm[1]) + 1;
-        return {
-          ...s,
-          roundKey: `charge-${n}`,
-          roundLabel: `充能第 ${n} 轮`,
-        };
-      }
-      return s;
-    });
-
-    const cloned = srcSteps.map((s, idx) => ({
-      ...s,
-      id: `rdup-${Date.now()}-${idx}`,
-      roundKey: `charge-${srcNum + 1}`,
-      roundLabel: `充能第 ${srcNum + 1} 轮`,
-      phase: "charge" as const,
-    }));
-
-    shifted.splice(lastIdxOfSrc + 1, 0, ...cloned);
-    commitTimeline(
-      renumberChargeRounds(shifted),
-      `复制充能第 ${srcNum} 轮`
-    );
+    const res = duplicateTimelineRound(editableTimeline, roundKey);
+    if (!res) return;
+    commitTimeline(res.timeline, `复制充能第 ${res.srcNum} 轮`);
   };
 
   const handleDeleteRound = (roundKey: string) => {
-    const list = editableTimeline.filter((s) => s.roundKey !== roundKey);
+    const next = deleteTimelineRound(editableTimeline, roundKey);
     setSelectedStepIndex(null);
-    commitTimeline(
-      list.length > 0 ? renumberChargeRounds(list) : [],
-      `删除轮次`
-    );
+    commitTimeline(next, "删除轮次");
   };
 
   const handleClearScratch = () => {
@@ -903,7 +616,7 @@ export function CombatPlannerPage({
           const opMeta = COMBAT_CATALOG.operators[slot.operatorName];
           const keepUtilityOrSpecialWpn =
             (slot.operatorName === "小刻" && slot.role === "sub_dps") ||
-            (slot.operatorName === "诀" && slot.role === "support") ||
+            slot.operatorName === "诀" ||
             (isFixedUtilityOperator(slot.operatorName) &&
               rec.weaponId !==
                 (opMeta?.recommendedWeapons[0] ?? opMeta?.defaultWeaponId));
@@ -1456,14 +1169,15 @@ export function CombatPlannerPage({
   };
 
   return (
-    <div className="space-y-3">
-      {/* Zone 1: Squad Presets, Gear Solver & Combat Conditions */}
+    <div className="space-y-2.5 md:space-y-3">
+      {/* Zone 1: Squad Presets, Core Telemetry & (Collapsible on Mobile / Expanded on Desktop) Gear & Condition Knobs */}
       <section
         data-tour="combat-presets"
-        className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3"
+        className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5 md:p-3"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between">
+          {/* 1-Line Horizontal Swipe Strip on Mobile so 7 Presets Never Stack into 4 Rows */}
+          <div className="no-scrollbar -mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pb-0.5 md:mx-0 md:flex-wrap md:overflow-visible md:px-0 md:pb-0">
             {COMBAT_SQUAD_PRESETS.map((preset) => {
               const active = displayedPresetId === preset.id;
               const previewOps = preset.buildSquad();
@@ -1473,7 +1187,7 @@ export function CombatPlannerPage({
                   type="button"
                   title={preset.description}
                   onClick={() => handleSelectPreset(preset.id)}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded border px-2 text-xs transition-colors ${
+                  className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border px-2 text-xs transition-colors ${
                     active
                       ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
                       : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
@@ -1495,7 +1209,58 @@ export function CombatPlannerPage({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* Mobile Compact Telemetry + Settings Disclosure Row (`md:hidden`) */}
+          <div className="flex items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] pt-1.5 md:hidden">
+            <div className="flex min-w-0 flex-wrap items-center gap-1 text-[11px] tabular-nums">
+              <span className="inline-flex items-baseline gap-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5">
+                <span className="text-[10px] text-[var(--ink-muted)]">秒伤</span>
+                <strong className="font-display-num text-xs font-bold text-[var(--ink)]">
+                  {formatWan(activeSimResult.dps)}/s
+                </strong>
+              </span>
+              <span className="inline-flex items-baseline gap-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5">
+                <span className="text-[10px] text-[var(--ink-muted)]">爆发</span>
+                <strong className="font-display-num text-xs font-bold text-[var(--ok)]">
+                  {formatWan(activeSimResult.burstAxis.dps)}/s
+                </strong>
+              </span>
+              <span className="inline-flex items-baseline gap-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5">
+                <span className="text-[10px] text-[var(--ink-muted)]">削血</span>
+                <strong className="font-display-num text-xs font-bold text-[var(--ink)]">
+                  {activeSimResult.hpCutPct.toFixed(0)}%
+                </strong>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              data-testid="mobile-combat-config-toggle"
+              aria-expanded={showMobileConfig}
+              onClick={() => setShowMobileConfig((v) => !v)}
+              className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 text-[11px] font-semibold transition-colors ${
+                showMobileConfig
+                  ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
+                  : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink)]"
+              }`}
+            >
+              <Sliders className="h-3 w-3" />
+              <span>
+                {state.startMode === "hot" ? "热启" : "冷启"}/
+                {activeTolerancePct}%
+              </span>
+              <ChevronDown
+                className={`h-3 w-3 transition-transform ${
+                  showMobileConfig ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          </div>
+
+          <div
+            className={`flex-wrap items-center gap-1.5 ${
+              showMobileConfig ? "flex" : "hidden md:flex"
+            }`}
+          >
             <button
               type="button"
               onClick={() => handleApplyTierAndOptimizeGear("0+1")}
@@ -1562,8 +1327,12 @@ export function CombatPlannerPage({
           </div>
         </div>
 
-        {/* Row 2: Labeled Combat Conditions + Target Boss + Pure KPI Numbers */}
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2">
+        {/* Row 2: Labeled Combat Conditions + Target Boss + Desktop KPI Numbers */}
+        <div
+          className={`mt-2 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 ${
+            showMobileConfig ? "flex" : "hidden md:flex"
+          }`}
+        >
           <div className="flex flex-wrap items-center gap-2">
             <SegmentedControl
               value={state.startMode}
@@ -1756,8 +1525,8 @@ export function CombatPlannerPage({
             </div>
           </div>
 
-          {/* Pure Numerical Telemetry Strip */}
-          <div className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums">
+          {/* Pure Numerical Telemetry Strip (Desktop) */}
+          <div className="hidden flex-wrap items-center gap-1.5 text-xs tabular-nums md:flex">
             {workerError && (
               <span className="text-[11px] text-[var(--danger)]">
                 {workerError}
@@ -1803,10 +1572,83 @@ export function CombatPlannerPage({
         </div>
       </section>
 
-      {/* Directly Interactive 4-Operator Loadout Cards */}
+      {/* Mobile Compact 4-Operator Summary Bar (keeps Rotation Track right on the FIRST screen; tap any operator pill to expand their loadout card!) */}
+      <div
+        data-testid="mobile-squad-quickbar"
+        className="grid grid-cols-4 gap-1.5 md:hidden"
+      >
+        {state.squad.map((slot, idx) => {
+          const isMain = slot.operatorName === activeMainControlOp;
+          const isExpanded = mobileExpandedSlot === idx;
+          const opPanel = baseEvaluation.panelByOp[slot.operatorName];
+          const exactReq =
+            state.startMode === "cold"
+              ? activeSimResult.requiredChargeEffByOp[slot.operatorName]
+              : undefined;
+          const hasDeficit =
+            exactReq != null &&
+            opPanel != null &&
+            opPanel.ultChargeEff + 1e-4 < exactReq;
+
+          return (
+            <button
+              key={`m-slot-${idx}`}
+              type="button"
+              aria-expanded={isExpanded}
+              onClick={() =>
+                setMobileExpandedSlot((prev) => (prev === idx ? null : idx))
+              }
+              className={`relative flex flex-col items-start rounded border px-1.5 py-1 text-left transition-colors ${
+                isExpanded
+                  ? "border-[var(--ink)] bg-[var(--accent-bg)] ring-1 ring-[var(--ink)]"
+                  : isMain
+                    ? "border-[var(--accent)] bg-[var(--surface)]"
+                    : "border-[var(--border)] bg-[var(--surface)]"
+              }`}
+            >
+              <div className="flex w-full items-center justify-between gap-1">
+                <span className="inline-flex min-w-0 items-center gap-1">
+                  <OperatorAvatar name={slot.operatorName} size="xs" />
+                  <span className="truncate text-[11px] font-bold text-[var(--ink)]">
+                    {slot.operatorName}
+                  </span>
+                </span>
+                {hasDeficit && (
+                  <span
+                    title="充能未达当前轴阈值"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--danger)]"
+                  />
+                )}
+              </div>
+              <div className="mt-0.5 flex w-full items-center justify-between text-[9.5px] leading-tight text-[var(--ink-muted)]">
+                <span
+                  className={
+                    isMain ? "font-bold text-[var(--ink)]" : "truncate"
+                  }
+                >
+                  {isMain
+                    ? "主控"
+                    : (opPanel?.activeSuit?.name
+                        .replace(/^50式/, "")
+                        .slice(0, 2) ?? "散件")}
+                </span>
+                <span className="font-display-num tabular-nums">
+                  {opPanel
+                    ? `${(opPanel.ultChargeEff * 100).toFixed(0)}%`
+                    : ""}
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Directly Interactive 4-Operator Loadout Cards (Always 4-col on Desktop; on Mobile only the tapped slot expands so the Rotation Track isn't buried 3 screens down!) */}
       <section
         data-tour="combat-squad"
-        className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4"
+        className={`${
+          mobileExpandedSlot !== null ? "grid" : "hidden md:grid"
+        } grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4`}
       >
         {state.squad.map((slot, idx) => {
           const exactReq =
@@ -1823,9 +1665,14 @@ export function CombatPlannerPage({
                 )
               : undefined;
           return (
-            <CombatSquadCard
+            <div
               key={`slot-${idx}`}
-              slotIndex={idx}
+              className={
+                mobileExpandedSlot === idx ? "block" : "hidden md:block"
+              }
+            >
+              <CombatSquadCard
+                slotIndex={idx}
               loadout={slot}
               panel={baseEvaluation.panelByOp[slot.operatorName]}
               startMode={state.startMode}
@@ -1854,7 +1701,8 @@ export function CombatPlannerPage({
                   block: "start",
                 });
               }}
-            />
+              />
+            </div>
           );
         })}
       </section>

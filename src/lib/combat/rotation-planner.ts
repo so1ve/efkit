@@ -29,6 +29,7 @@ export type TeamReactionContract =
   | "cryst_freeze"
   | "fire_molten"
   | "pulse_conduct"
+  | "jue_wisd_corrupt"
   | "natural_burst"
   | "physical_break"
   | "general";
@@ -87,6 +88,9 @@ export function detectTeamContract(
   panels: Record<string, OperatorPanelStats>
 ): TeamReactionContract {
   const names = new Set(squad.map((s) => s.operatorName));
+  if (primaryCarryName === "诀" && panels["诀"]?.activeStance !== "阵诀 意") {
+    return "jue_wisd_corrupt";
+  }
   if (primaryCarryName === "别礼" || (names.has("别礼") && !names.has("伊冯"))) {
     return "cryst_stack";
   }
@@ -99,10 +103,7 @@ export function detectTeamContract(
   if (primaryCarryName === "庄方宜" || names.has("庄方宜")) {
     return "pulse_conduct";
   }
-  if (
-    primaryCarryName === "提弗洛斯" ||
-    (primaryCarryName === "诀" && panels["诀"]?.activeStance !== "阵诀 意")
-  ) {
+  if (primaryCarryName === "提弗洛斯") {
     return "natural_burst";
   }
   const primaryOp = COMBAT_CATALOG.operators[primaryCarryName];
@@ -230,6 +231,7 @@ function pushAndExec(
   };
   const prevSwords = rt.zhuangSwords;
   const prevMolten = rt.laevatMolten;
+  const prevPrisonActive = rt.juePrisonUntil > rt.t;
   const prevCum =
     ctx.planned.length > 0
       ? (ctx.planned[ctx.planned.length - 1].simStep?.cumulativeDamage ?? 0)
@@ -286,6 +288,15 @@ function pushAndExec(
       }
     } else if (ctx.contract === "cryst_freeze") {
       if (operatorName === "伊冯" && kind === "combo_skill") {
+        ctx.roundMilestonePending = true;
+      }
+    } else if (ctx.contract === "jue_wisd_corrupt") {
+      if (
+        operatorName === "诀" &&
+        kind === "battle_skill" &&
+        ((prevPrisonActive && rt.juePrisonUntil === 0 && ctx.stepsInCurrentRound >= 4) ||
+          (ctx.stepsInCurrentRound >= 7 && rt.t - ctx.roundStartTime >= 7.5))
+      ) {
         ctx.roundMilestonePending = true;
       }
     } else if (
@@ -589,25 +600,18 @@ function tryTransitionToBurstOrNextRound(
             : ctx.simplicityLevel === 2
               ? 0.65
               : 0.9;
-      const preBurstSpTarget =
-        ctx.simplicityLevel === 0
-          ? 100
-          : ctx.simplicityLevel === 1
-            ? 112
-            : ctx.simplicityLevel === 2
-              ? 122
-              : 135;
       if (
-        (ctx.contract === "cryst_stack" && ctx.hasTang && !rt.inflictElem ||
-          (ctx.simplicityLevel >= 1 && rt.sp < preBurstSpTarget)) &&
+        ctx.contract === "cryst_stack" &&
+        ctx.hasTang &&
+        !rt.inflictElem &&
         rt.t + 6 < ctx.maxTimeLimit
       ) {
         const spWait = Math.max(
           0,
-          (preBurstSpTarget - rt.sp) / SP_NATURAL_REGEN_PER_SEC
+          (100 - rt.sp) / SP_NATURAL_REGEN_PER_SEC
         );
         const rawTangRem =
-          ctx.contract === "cryst_stack" && ctx.hasTang && rt.tangVortex === 0
+          rt.tangVortex === 0
             ? Math.max(0, (rt.comboReadyAt["汤汤"] ?? 0) - rt.t - 1.05)
             : 0;
         const tangCdWait = rawTangRem <= 3.5 ? rawTangRem : 0;
@@ -669,16 +673,6 @@ function tryTransitionToBurstOrNextRound(
         pushAndExec(ctx, driver, "wait_sp", "charge", waitNextRound + roundPad);
         return true;
       }
-    } else if (ctx.simplicityLevel >= 1) {
-      const targetNextRoundSp = 100 + ctx.simplicityLevel * 18;
-      const spRem = Math.max(
-        0,
-        (targetNextRoundSp - rt.sp) / SP_NATURAL_REGEN_PER_SEC
-      );
-      if (spRem > 0.25 && rt.t + spRem < ctx.maxTimeLimit - 4) {
-        pushAndExec(ctx, driver, "wait_sp", "charge", spRem + roundPad);
-        return true;
-      }
     }
 
     ctx.roundMilestonePending = false;
@@ -710,16 +704,46 @@ function trySchedulePreBattleWeaveStep(
     return true;
   }
 
-  // 2c. 诀 阵诀 智 囹圄已挂上且技力>=100 -> 施放战技提前引爆囹圄
+  // 2c. 诀 阵诀 智 囹圄已挂上 -> 施放战技提前引爆囹圄（破晦阵叠集束期间优先打完2重击以对齐重力场窗口）
+  const inJueClusterWindow =
+    rt.jueArrayUntil > rt.t && rt.jueClusterHits < 2;
   if (
     ctx.simplicityLevel < 3 &&
     ctx.hasJue &&
     !ctx.isJueWill &&
     micro.juePrisonPullAndDetonate &&
-    rt.juePrisonUntil > rt.t + 0.3 &&
-    rt.sp >= 100
+    !inJueClusterWindow &&
+    rt.juePrisonUntil > rt.t + 0.02
   ) {
-    pushAndExec(ctx, "诀", "battle_skill", activePhase);
+    if (rt.sp >= 100) {
+      pushAndExec(ctx, "诀", "battle_skill", activePhase);
+      return true;
+    }
+    const spWait = (100 - rt.sp) / SP_NATURAL_REGEN_PER_SEC;
+    if (
+      ctx.contract === "jue_wisd_corrupt" &&
+      rt.sp >= 45 &&
+      spWait + 0.08 <= rt.juePrisonUntil - rt.t
+    ) {
+      pushAndExec(ctx, driver, "wait_sp", activePhase, spWait + 0.04);
+      return true;
+    }
+  }
+
+  // 2c2. 智诀主C 异色垫标后若技力不足双连战技（腐蚀+引爆囹圄），先穿插1次主控重击攒技并触发佩丽卡闪链
+  if (
+    ctx.contract === "jue_wisd_corrupt" &&
+    !ctx.burstCycleArmed &&
+    rt.juePrisonUntil <= rt.t &&
+    rt.inflictElem != null &&
+    rt.inflictElem !== "Natural" &&
+    (rt.sp < 145 ||
+      (ctx.hasPerlica &&
+        (rt.comboReadyAt["佩丽卡"] ?? 0) <= rt.t &&
+        rt.conductUntil <= rt.t + 1.5 &&
+        rt.sp < 165))
+  ) {
+    pushAndExec(ctx, driver, "attack_chain", activePhase);
     return true;
   }
 
@@ -917,17 +941,26 @@ function runBurstAxisStep(
     return "stepped";
   }
 
-  const orderedSupports = [...ctx.supportLoadouts].sort((a, b) => {
-    const prio = (nm: string) =>
-      nm === "祀"
-        ? 98
-        : nm === "诀"
-          ? 96
-          : nm === "洁尔佩塔" || nm === "赛希" || nm === "梨诺"
-            ? 90
-            : 85;
-    return prio(b.operatorName) - prio(a.operatorName);
-  });
+  const orderedSupports = [...ctx.supportLoadouts]
+    .filter(
+      (s) =>
+        !(
+          ctx.contract === "jue_wisd_corrupt" &&
+          !ctx.primaryUltFiredInBurst &&
+          s.operatorName === "洁尔佩塔"
+        )
+    )
+    .sort((a, b) => {
+      const prio = (nm: string) =>
+        nm === "祀"
+          ? 98
+          : nm === "诀"
+            ? 96
+            : nm === "洁尔佩塔" || nm === "赛希" || nm === "梨诺"
+              ? 90
+              : 85;
+      return prio(b.operatorName) - prio(a.operatorName);
+    });
   const readySupportUlt = orderedSupports.find((s) =>
     isUltReady(ctx, s.operatorName)
   );
@@ -947,6 +980,56 @@ function runBurstAxisStep(
   }
 
   // 4d. Pre-burst Battle Skill setups
+  if (
+    ctx.contract === "jue_wisd_corrupt" &&
+    !ctx.primaryUltFiredInBurst &&
+    isUltReady(ctx, "诀")
+  ) {
+    const jueWearsDonghuo =
+      ctx.panels["诀"]?.activeSuit?.id === "suit_fire_natr01";
+    const donghuoReadyForBurst =
+      !jueWearsDonghuo ||
+      activeEffects(rt.selfDmgBuffs, rt.t).some(
+        (b) => b.id === "诀:donghuo_nat" && b.expiresAt > rt.t + 6.2
+      );
+    const needBurstCorrupt =
+      rt.corruptUntil <= rt.t + 6.5 || !donghuoReadyForBurst;
+    if (needBurstCorrupt) {
+      if (
+        rt.inflictElem != null &&
+        rt.inflictElem !== "Natural" &&
+        rt.sp >= 100
+      ) {
+        pushAndExec(ctx, "诀", "battle_skill", "setup");
+        return "stepped";
+      }
+      if (!rt.inflictElem && rt.sp >= 175) {
+        const offStarter = ctx.activeSquad.find((s) => {
+          if (s.operatorName === "诀" || s.operatorName === "梨诺") return false;
+          if (s.operatorName === "祀") return rt.jsspsiInkUntil <= rt.t;
+          if (s.operatorName === "汤汤") return true;
+          const tags = COMBAT_CATALOG.operators[s.operatorName]?.skills.battle.tags ?? [];
+          return (
+            tags.includes("pulseinflict") ||
+            tags.includes("crystinflict") ||
+            tags.includes("fireinflict")
+          );
+        });
+        const alreadyPrimedInBurst =
+          offStarter &&
+          ctx.planned.some(
+            (p) =>
+              p.roundKey === "burst" &&
+              p.spec.operatorName === offStarter.operatorName &&
+              p.spec.kind === "battle_skill"
+          );
+        if (offStarter && !alreadyPrimedInBurst) {
+          pushAndExec(ctx, offStarter.operatorName, "battle_skill", "setup");
+          return "stepped";
+        }
+      }
+    }
+  }
   if (
     ctx.primaryCarry.operatorName === "伊冯" &&
     isUltReady(ctx, "伊冯") &&
@@ -1575,6 +1658,88 @@ function scoreChargeBattleCandidate(
     ) {
       score = 84;
     }
+  } else if (ctx.contract === "jue_wisd_corrupt") {
+    const jueWearsDonghuo =
+      ctx.panels["诀"]?.activeSuit?.id === "suit_fire_natr01";
+    const donghuoActive =
+      !jueWearsDonghuo ||
+      activeEffects(rt.selfDmgBuffs, rt.t).some(
+        (b) => b.id === "诀:donghuo_nat" && b.expiresAt > rt.t + 1.8
+      );
+    const needCorruptRefresh =
+      rt.corruptUntil <= rt.t + 3.5 || !donghuoActive;
+    const hasOffElemStack =
+      rt.inflictElem != null &&
+      rt.inflictElem !== "Natural" &&
+      rt.inflictStacks > 0;
+    const isOffElemStarter =
+      nm !== "诀" &&
+      nm !== "梨诺" &&
+      (nm === "祀" ||
+        nm === "汤汤" ||
+        opMeta.skills.battle.tags.includes("pulseinflict") ||
+        opMeta.skills.battle.tags.includes("crystinflict") ||
+        opMeta.skills.battle.tags.includes("fireinflict"));
+    const squadHasOffElemStarter = ctx.activeSquad.some((s) => {
+      const snm = s.operatorName;
+      if (snm === "诀" || snm === "梨诺") return false;
+      if (snm === "祀") return rt.jsspsiInkUntil <= rt.t;
+      if (snm === "汤汤") return true;
+      const stags = COMBAT_CATALOG.operators[snm]?.skills.battle.tags ?? [];
+      return (
+        stags.includes("pulseinflict") ||
+        stags.includes("crystinflict") ||
+        stags.includes("fireinflict")
+      );
+    });
+
+    if (
+      nm === "诀" &&
+      rt.juePrisonUntil > rt.t &&
+      ctx.micro.juePrisonPullAndDetonate
+    ) {
+      score = 99;
+    } else if (nm === "诀" && hasOffElemStack) {
+      score = 98;
+    } else if (hasOffElemStack && isOffElemStarter) {
+      return null;
+    } else if (nm === "祀" && rt.jsspsiInkUntil <= rt.t) {
+      score = 96;
+    } else if (
+      nm === "汤汤" &&
+      rt.tangVortex >= 1 &&
+      (needCorruptRefresh || rt.tangVortex >= 2 || rt.inflictElem === "Natural")
+    ) {
+      score = 95;
+    } else if (
+      isOffElemStarter &&
+      needCorruptRefresh &&
+      (!rt.inflictElem || rt.inflictElem === "Natural")
+    ) {
+      score = !rt.inflictElem ? 94 : 93;
+    } else if (
+      nm === "洁尔佩塔" &&
+      ctx.panels["洁尔佩塔"]?.activeSuit?.id === "suit_usp01" &&
+      !rt.disasterSuitUsed["洁尔佩塔"] &&
+      !hasOffElemStack
+    ) {
+      score = 91;
+    } else if (
+      nm === "诀" &&
+      (rt.comboReadyAt["诀"] ?? 0) <= rt.t + 1.5 &&
+      (!needCorruptRefresh || !squadHasOffElemStarter || rt.sp >= 180)
+    ) {
+      score = 92;
+    } else if (
+      nm === "诀" &&
+      (!needCorruptRefresh || !squadHasOffElemStarter || rt.sp >= 165)
+    ) {
+      score = 86;
+    } else if (rt.sp >= 230 && nm !== "洁尔佩塔") {
+      score = 76;
+    } else {
+      return null;
+    }
   } else if (ctx.contract === "physical_break") {
     if (nm === "明河" && rt.mingheEnhancedUntil > rt.t) {
       score = rt.inflictElem === "Pulse" ? 96 : 93;
@@ -1803,16 +1968,23 @@ function scheduleChargeOrWaitStep(
     return "stepped";
   }
 
-  // 7. Realistic On-Field Pacing (at simplicityLevel >= 1, skip non-essential stationary filler heavy chains)
+  // 7. Active Heavy-Strike SP Weaving (build SP faster via main-control attack_chain instead of passive dead-waiting)
   const prevPlanned = ctx.planned[ctx.planned.length - 1];
   const prevWasHeavyOrWait =
     prevPlanned?.spec.kind === "attack_chain" ||
     prevPlanned?.spec.kind === "wait_sp";
+  const heavySpCeiling =
+    ctx.simplicityLevel === 0
+      ? 85
+      : ctx.simplicityLevel === 1
+        ? 78
+        : ctx.simplicityLevel === 2
+          ? 65
+          : 48;
   if (
-    ctx.simplicityLevel === 0 &&
     ctx.contract !== "cryst_stack" &&
     !prevWasHeavyOrWait &&
-    rt.sp < 72
+    rt.sp < heavySpCeiling
   ) {
     pushAndExec(ctx, driver, "attack_chain", "charge");
     return "stepped";

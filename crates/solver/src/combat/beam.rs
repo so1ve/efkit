@@ -5,11 +5,11 @@ use super::sim::{FastSimState, SimSummary, StepCompact};
 use super::{
     ACT_ATTACK_CHAIN, ACT_BATTLE_SKILL, ACT_COMBO_SKILL, ACT_FIELD_PICKUP, ACT_LIINO_TOGGLE,
     ACT_PLUNGING_ATTACK, ACT_STANCE_CANCEL, ACT_ULTIMATE_P2, ACT_ULTIMATE_SKILL, ACT_WAIT_SP,
-    CombatSolveRequest, ELEM_CRYST, ELEM_FIRE, OP_CAMILLE, OP_DAPAN, OP_JSSPSI, OP_JUE, OP_LAEVAT,
-    OP_LASTRITE, OP_LIINO, OP_MIFU, OP_MIMINO, OP_POGRANI, OP_ROSSI, OP_SWEETPIE, OP_TANGTANG,
-    OP_WULFGARD, OP_YVONNE, OP_ZHUANG, PH_BURST, PH_CHARGE, PH_READY, PH_SETUP, PanelSpec,
-    ROLE_BATTERY, ROLE_SUPPORT, SP_NATURAL_REGEN_PER_SEC, TAG_FIRE_INFLICT, TAG_NATURAL_INFLICT,
-    TAG_PULSE_INFLICT, ULT_ALIGN_BURST, ULT_ASAP,
+    CombatSolveRequest, ELEM_CRYST, ELEM_FIRE, OP_CAMILLE, OP_DAPAN, OP_GILBERTA, OP_JSSPSI,
+    OP_JUE, OP_LAEVAT, OP_LASTRITE, OP_LIINO, OP_MIFU, OP_MIMINO, OP_POGRANI, OP_ROSSI,
+    OP_SWEETPIE, OP_TANGTANG, OP_WULFGARD, OP_YVONNE, OP_ZHUANG, PH_BURST, PH_CHARGE, PH_READY,
+    PH_SETUP, PanelSpec, ROLE_BATTERY, ROLE_SUPPORT, SP_NATURAL_REGEN_PER_SEC, TAG_FIRE_INFLICT,
+    TAG_NATURAL_INFLICT, TAG_PULSE_INFLICT, ULT_ALIGN_BURST, ULT_ASAP,
 };
 
 #[derive(Clone)]
@@ -251,6 +251,9 @@ pub(super) fn beam_search_optimal_rotation(
                         i != req.primary_carry_slot
                             && (req.slots[i].role == ROLE_SUPPORT
                                 || req.slots[i].role == ROLE_BATTERY)
+                            && !(contract == TeamContract::JueWisdCorrupt
+                                && !node.primary_ult_fired
+                                && req.slots[i].op_code == OP_GILBERTA)
                             && req.slots[i].ult_rule == ULT_ALIGN_BURST
                             && rt.ult_energy[i] >= rt.ult_max[i] - 1e-6
                             && rt.ult_cd_ready_at[i] <= rt.t
@@ -284,8 +287,6 @@ pub(super) fn beam_search_optimal_rotation(
                             25.0
                         } else if opc == OP_MIFU && rt.mifu_stage > 1 && rt.mifu_stage_until > rt.t
                         {
-                            50.0
-                        } else if opc == OP_MIMINO && rt.mimino_unit_until > rt.t {
                             50.0
                         } else if opc == OP_ZHUANG
                             && rt.zhuang_ult_until > rt.t
@@ -371,7 +372,7 @@ pub(super) fn beam_search_optimal_rotation(
                         .map(|s| s.kind == ACT_ATTACK_CHAIN)
                         .unwrap_or(false);
                     if tactical_heavy
-                        || (!last_was_heavy && rt.sp < 70.0 && contract != TeamContract::CrystStack)
+                        || (!last_was_heavy && rt.sp < 85.0 && contract != TeamContract::CrystStack)
                     {
                         let ph = if node.burst_armed {
                             if node.primary_ult_fired {
@@ -392,8 +393,7 @@ pub(super) fn beam_search_optimal_rotation(
                         .unwrap_or(false);
                     if !last_was_wait {
                         if rt.sp < 100.0 {
-                            let w_sp =
-                                ((100.0 - rt.sp) / SP_NATURAL_REGEN_PER_SEC + 0.08).max(0.5);
+                            let w_sp = ((100.0 - rt.sp) / SP_NATURAL_REGEN_PER_SEC + 0.08).max(0.5);
                             let ph = if node.burst_armed {
                                 PH_SETUP
                             } else {

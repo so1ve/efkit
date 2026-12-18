@@ -656,31 +656,33 @@ pub struct CombatSolveResponse {
     pub nodes_visited: usize,
 }
 
-fn error_response(msg: impl Into<String>) -> CombatSolveResponse {
-    CombatSolveResponse {
-        ok: false,
-        error: Some(msg.into()),
-        equip_ids_by_slot: Vec::new(),
-        timeline: None,
-        total_damage: 0.0,
-        dps: 0.0,
-        burst_damage: 0.0,
-        duration_seconds: 0.0,
-        sims_evaluated: 0,
-        nodes_visited: 0,
+impl CombatSolveResponse {
+    pub fn err(msg: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            error: Some(msg.into()),
+            equip_ids_by_slot: Vec::new(),
+            timeline: None,
+            total_damage: 0.0,
+            dps: 0.0,
+            burst_damage: 0.0,
+            duration_seconds: 0.0,
+            sims_evaluated: 0,
+            nodes_visited: 0,
+        }
     }
 }
 
 pub fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
     let n = req.slots.len().min(4);
     if n == 0 || req.slots.iter().take(n).any(|s| s.candidates.is_empty()) {
-        return error_response("编队干员或候选装备列表为空");
+        return CombatSolveResponse::err("编队干员或候选装备列表为空");
     }
 
     let (do_gear, do_beam) = match req.mode.as_str() {
         "optimize_gear" => (true, false),
         "beam_search_rotation" => (false, true),
-        other => return error_response(format!("未知的战斗求解模式: {other}")),
+        other => return CombatSolveResponse::err(format!("未知的战斗求解模式: {other}")),
     };
 
     let hot = req.start_mode == "hot";
@@ -707,7 +709,10 @@ pub fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
     let (summary, nodes_visited) = if do_beam {
         beam_search_optimal_rotation(req, &final_panels, hot)
     } else {
-        (plan_and_simulate_standard(req, &final_panels, hot, false), 0)
+        (
+            plan_and_simulate_standard(req, &final_panels, hot, false),
+            0,
+        )
     };
     sims_evaluated += 1;
 
@@ -817,15 +822,21 @@ mod tests {
 
     #[test]
     fn test_minghe_mifu_rossi_mechanics_chain() {
-        let mut minghe_sk = SkillCoeffs::default();
-        minghe_sk.ult_mult = 14.25;
-        let mut mifu_sk = SkillCoeffs::default();
-        mifu_sk.battle_phys = true;
-        mifu_sk.combo_phys = true;
-        mifu_sk.ult_phys = true;
-        let mut rossi_sk = SkillCoeffs::default();
-        rossi_sk.battle_phys = true;
-        rossi_sk.combo_phys = true;
+        let minghe_sk = SkillCoeffs {
+            ult_mult: 14.25,
+            ..Default::default()
+        };
+        let mifu_sk = SkillCoeffs {
+            battle_phys: true,
+            combo_phys: true,
+            ult_phys: true,
+            ..Default::default()
+        };
+        let rossi_sk = SkillCoeffs {
+            battle_phys: true,
+            combo_phys: true,
+            ..Default::default()
+        };
 
         let req = CombatSolveRequest {
             mode: "beam_search_rotation".to_string(),
@@ -882,11 +893,20 @@ mod tests {
             None,
             false,
         );
-        assert_eq!(st.armor_break_stacks, 1, "裂天 on 0-break must apply 1 Break");
+        assert_eq!(
+            st.armor_break_stacks, 1,
+            "裂天 on 0-break must apply 1 Break"
+        );
         assert_eq!(st.inflict_elem, ELEM_PULSE);
         assert_eq!(st.inflict_stacks, 1);
-        assert!(st.check_combo_ready(0, &req, &panels), "明河 星移 must light up");
-        assert!(st.check_combo_ready(2, &req, &panels), "洛茜 一段连携 must light up");
+        assert!(
+            st.check_combo_ready(0, &req, &panels),
+            "明河 星移 must light up"
+        );
+        assert!(
+            st.check_combo_ready(2, &req, &panels),
+            "洛茜 一段连携 must light up"
+        );
 
         // 2. 洛茜 一段连携 -> opens P2 window without consuming Pulse!
         st.exec_step(
@@ -906,7 +926,10 @@ mod tests {
         );
         assert!(st.rossi_combo2_until > st.t);
         assert_eq!(st.inflict_stacks, 1, "P1 Rossi combo must not consume Arts");
-        assert!(st.check_combo_ready(2, &req, &panels), "P2 Rossi combo ready immediately");
+        assert!(
+            st.check_combo_ready(2, &req, &panels),
+            "P2 Rossi combo ready immediately"
+        );
 
         // 3. 明河 星移 -> adds 2nd Pulse stack & unlocks 奔霆!
         st.exec_step(
@@ -965,7 +988,10 @@ mod tests {
             false,
         );
         assert_eq!(st.armor_break_stacks, 4);
-        assert!(st.check_combo_ready(1, &req, &panels), "弭弗 拳出无悔 must light up at >=3 Break");
+        assert!(
+            st.check_combo_ready(1, &req, &panels),
+            "弭弗 拳出无悔 must light up at >=3 Break"
+        );
 
         // 6. 弭弗 拳出无悔 -> jumps mifu_stage to 2 (追形)!
         st.exec_step(
@@ -1134,6 +1160,140 @@ mod tests {
         assert!(
             lv_burst_steps >= 7,
             "Laevatain hot burst should utilize full 15s 黄昏 window (got {lv_burst_steps} steps)"
+        );
+    }
+
+    #[test]
+    fn test_jue_wisd_corrupt_rotation_and_suzhen_gear() {
+        let mut jue_suzhen_panel = dummy_panel(2100.0);
+        jue_suzhen_panel.ult_charge_eff = 1.534;
+        jue_suzhen_panel.suit_code = SUIT_FIRE_NATR01;
+        jue_suzhen_panel.wpn_code = 5; // sk_wpn_funnel_0016 (四二式 肃阵)
+        jue_suzhen_panel.wpn_vals[0] = 0.32;
+        jue_suzhen_panel.wpn_vals[1] = 0.32;
+        jue_suzhen_panel.stance_is_will = false;
+
+        let mut jue_overcharged_armor_panel = jue_suzhen_panel;
+        jue_overcharged_armor_panel.ult_charge_eff = 1.72;
+        jue_overcharged_armor_panel.panel_atk *= 0.88;
+
+        let mut jue_slot = mk_slot(
+            "诀",
+            OP_JUE,
+            ELEM_NATURAL,
+            ROLE_MAIN_DPS,
+            SkillCoeffs::default(),
+        );
+        jue_slot.battle_tags_mask = TAG_NATURAL_INFLICT;
+        jue_slot.candidates = vec![
+            EquipCandidateSpec {
+                equip_ids: [
+                    "dh1".to_string(),
+                    "dh2".to_string(),
+                    "dh3".to_string(),
+                    "dh4".to_string(),
+                ],
+                charge_piece_mask: 0,
+                panel: jue_suzhen_panel,
+            },
+            EquipCandidateSpec {
+                equip_ids: [
+                    "chg1".to_string(),
+                    "chg2".to_string(),
+                    "chg3".to_string(),
+                    "chg4".to_string(),
+                ],
+                charge_piece_mask: 0b0011,
+                panel: jue_overcharged_armor_panel,
+            },
+        ];
+
+        let mut perlica_slot = mk_slot(
+            "佩丽卡",
+            OP_PERLICA,
+            ELEM_PULSE,
+            ROLE_SUB_DPS,
+            SkillCoeffs::default(),
+        );
+        perlica_slot.battle_tags_mask = TAG_PULSE_INFLICT;
+
+        let aglina_slot = mk_slot(
+            "洁尔佩塔",
+            OP_GILBERTA,
+            ELEM_NATURAL,
+            ROLE_SUPPORT,
+            SkillCoeffs::default(),
+        );
+        let liino_slot = mk_slot(
+            "梨诺",
+            OP_LIINO,
+            ELEM_PULSE,
+            ROLE_SUPPORT,
+            SkillCoeffs::default(),
+        );
+
+        let req = CombatSolveRequest {
+            mode: "optimize_gear".to_string(),
+            start_mode: "cold".to_string(),
+            horizon_seconds: 0.0,
+            charge_rounds: 0,
+            main_control_slot: 0,
+            primary_carry_slot: 0,
+            max_resistance: 90.0,
+            target: TargetSpec {
+                def: 100.0,
+                poise: 240.0,
+                break_atb: 100.0,
+                res: [0.0; 5],
+            },
+            micro: MicroSpec {
+                liino_toggle_charge: true,
+                jue_prison_pull_and_detonate: true,
+                tang_plunge_detonate: true,
+                jsspsi_ink_soul_detonate: true,
+                sweetpie_field_pickup: true,
+                early_bomb_and_derived_tech: true,
+            },
+            slots: vec![jue_slot, perlica_slot, aglina_slot, liino_slot],
+            beam_width: 32,
+        };
+
+        let resp = solve_combat(&req);
+        assert!(resp.ok);
+        assert_eq!(
+            resp.equip_ids_by_slot[0][0], "dh1",
+            "Jue with Suzhen innate charge must choose 0-charge pure Donghuo DPS set"
+        );
+
+        let mut aglina_panel = dummy_panel(1700.0);
+        aglina_panel.ult_charge_eff = 1.65;
+        let mut liino_panel = dummy_panel(1600.0);
+        liino_panel.ult_charge_eff = 1.65;
+        let panels = [
+            jue_suzhen_panel,
+            dummy_panel(1800.0),
+            aglina_panel,
+            liino_panel,
+        ];
+        let sim = plan_and_simulate_standard(&req, &panels, false, true);
+        let jue_p2_idx = sim
+            .steps
+            .iter()
+            .position(|s| s.slot == 0 && s.kind == ACT_ULTIMATE_P2)
+            .expect("Jue must fire 破晦诀明 P2");
+        let jue_p1_idx = sim
+            .steps
+            .iter()
+            .position(|s| s.slot == 0 && s.kind == ACT_ULTIMATE_SKILL)
+            .expect("Jue must fire 破晦 P1");
+        let aglina_ult_idx = sim
+            .steps
+            .iter()
+            .position(|s| s.slot == 2 && s.kind == ACT_ULTIMATE_SKILL)
+            .expect("Gilberta must fire Gravity Field Ultimate");
+        assert!(
+            aglina_ult_idx > jue_p1_idx && aglina_ult_idx < jue_p2_idx,
+            "Gilberta 8s Spell Vulnerability Ultimate must align inside Jue P1..P2 window"
         );
     }
 }

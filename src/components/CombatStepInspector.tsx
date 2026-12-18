@@ -21,9 +21,9 @@ import {
 } from "lucide-react";
 import {
   COMBAT_CATALOG,
+  EMPTY_ENEMY_SNAPSHOT,
   formatSpBars,
   OFFICIAL_INFLICTION_ICONS,
-  parseEnemyVisualState,
   resolveEnemyOfficialStatusTiles,
   resolveStepSkillIcon,
   SP_NATURAL_REGEN_PER_SEC,
@@ -269,9 +269,9 @@ export function CombatStepInspector({
   const totalSteps = simResult.steps.length;
   const stepDuration = Math.max(0.1, step.timeEnd - step.timeStart);
   const hud = step.hudState;
-  const poisePct = hud?.poisePct ?? 0;
-  const enemyVisual = parseEnemyVisualState(step.enemyBadges);
-  const officialEnemyTiles = resolveEnemyOfficialStatusTiles(step.enemyBadges);
+  const poisePct = hud.poisePct;
+  const enemyVisual = hud.enemy ?? EMPTY_ENEMY_SNAPSHOT;
+  const officialEnemyTiles = resolveEnemyOfficialStatusTiles(enemyVisual);
   const skillIcon = resolveStepSkillIcon(
     step.operatorName,
     step.kind,
@@ -286,9 +286,7 @@ export function CombatStepInspector({
       : 0;
 
   const inflictIconSpec =
-    enemyVisual.inflictElement &&
-    enemyVisual.inflictElement !== "Physical" &&
-    enemyVisual.inflictStacks > 0
+    enemyVisual.inflictElement && enemyVisual.inflictStacks > 0
       ? OFFICIAL_INFLICTION_ICONS[enemyVisual.inflictElement]
       : null;
 
@@ -885,8 +883,7 @@ export function CombatStepInspector({
 
           {/* Active Official Status Tiles + Raw Debuff Values */}
           <div className="border-t border-[var(--border-subtle)] pt-1.5">
-            {officialEnemyTiles.length === 0 &&
-            enemyVisual.fieldAndDebuffTags.length === 0 ? (
+            {officialEnemyTiles.length === 0 ? (
               <span className="text-[10px] text-[var(--ink-muted)]">
                 操作后首领无生效中的异常、脆弱或减抗状态
               </span>
@@ -992,8 +989,21 @@ export function CombatStepInspector({
         {spec.kind === "wait_sp" && (
           <div className="flex flex-wrap items-center gap-1">
             <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
-              目标技力 / 时长
+              等待 / 过渡时长
             </span>
+            {step.waitReason === "sp_process" && (
+              <button
+                type="button"
+                onClick={() =>
+                  onMutateStep({
+                    kind: "attack_chain",
+                  })
+                }
+                className="inline-flex h-6 items-center rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-2 text-[11px] font-bold text-[var(--ink)] hover:brightness-95"
+              >
+                换重击加速回技
+              </button>
+            )}
             {([100, 200, 300] as const).map((targetSp, bIdx) => {
               const needSec =
                 targetSp > step.spBefore

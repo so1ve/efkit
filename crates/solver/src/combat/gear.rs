@@ -3,8 +3,8 @@ use rustc_hash::FxHashMap;
 use super::planner::plan_and_simulate_standard;
 use super::sim::SimSummary;
 use super::{
-    CombatSolveRequest, OP_JUE, PanelSpec, ROLE_BATTERY, ROLE_MAIN_DPS, ROLE_SUB_DPS,
-    ROLE_SUPPORT, SUIT_ATB01, SUIT_USP02,
+    CombatSolveRequest, OP_JUE, PanelSpec, ROLE_BATTERY, ROLE_MAIN_DPS, ROLE_SUB_DPS, ROLE_SUPPORT,
+    SUIT_ATB01, SUIT_USP02,
 };
 
 fn score_squad_eval(req: &CombatSolveRequest, panels: &[PanelSpec; 4], sim: &SimSummary) -> f64 {
@@ -32,10 +32,22 @@ fn score_squad_eval(req: &CombatSolveRequest, panels: &[PanelSpec; 4], sim: &Sim
             1.0
         };
 
+        let innate_eff_floor = req.slots[i]
+            .candidates
+            .iter()
+            .filter(|c| c.charge_piece_mask == 0)
+            .map(|c| c.panel.ult_charge_eff)
+            .fold(f64::INFINITY, f64::min);
+        let eff_floor = if innate_eff_floor.is_finite() {
+            innate_eff_floor
+        } else {
+            1.0
+        };
+
         let u_casts = sim.ult_casts[i];
         if p.ult_charge_eff + 1e-6 >= req_eff && u_casts > 0 {
             met_thresholds += 1;
-            let excess = (p.ult_charge_eff - req_eff).max(0.0);
+            let excess = (p.ult_charge_eff - req_eff.max(eff_floor)).max(0.0);
             excess_charge_penalty += excess * 65_000.0;
         } else {
             let gap = (req_eff - p.ult_charge_eff).max(0.0);

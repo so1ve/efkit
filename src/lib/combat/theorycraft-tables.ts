@@ -921,6 +921,21 @@ function simplicityLevelForTolerance(tolerancePct: number): PlannerSimplicityLev
   return 0;
 }
 
+function computeArmorChargeScalar(slot: OperatorCombatLoadout): number {
+  const forgeIdx = Math.max(0, Math.min(3, slot.equipForge ?? 3));
+  let armorCharge = 0;
+  for (const eqId of slot.equipIds) {
+    const eq = COMBAT_CATALOG.t4Equips.find((e) => e.id === eqId);
+    if (!eq) continue;
+    for (const m of eq.mods) {
+      if (m.attr === "UltimateSpGainScalar") {
+        armorCharge += m.values[forgeIdx] ?? m.values[0] ?? 0;
+      }
+    }
+  }
+  return armorCharge;
+}
+
 function scoreSquadOnSimulation(
   squad: readonly OperatorCombatLoadout[],
   panels: Record<string, OperatorPanelStats>,
@@ -962,8 +977,11 @@ function scoreSquadOnSimulation(
           "cold"
         );
 
+    const armorCharge = computeArmorChargeScalar(slot);
+    const innateChargeFloor = Math.max(1.0, p.ultChargeEff - armorCharge);
+
     if (uCasts === 0 && !isHot && nm !== primaryCarryName) {
-      const excess = Math.max(0, p.ultChargeEff - 1.0);
+      const excess = Math.max(0, p.ultChargeEff - innateChargeFloor);
       excessChargePenalty += excess * 40_000;
       continue;
     }
@@ -982,8 +1000,11 @@ function scoreSquadOnSimulation(
           headroomProgressBonus += Math.max(0, Math.min(1, ratio)) * 1_200_000;
         }
       }
-      // Do not penalize safety charge headroom up to tolReqEff
-      const excessAboveSafe = Math.max(0, p.ultChargeEff - tolReqEff);
+      // Never penalize innate weapon/passive charge efficiency as wasted armor charge
+      const excessAboveSafe = Math.max(
+        0,
+        p.ultChargeEff - Math.max(tolReqEff, innateChargeFloor)
+      );
       excessChargePenalty += excessAboveSafe * 65_000;
     } else {
       const gap = Math.max(0, reqEff - p.ultChargeEff);
@@ -1095,52 +1116,104 @@ export function optimizeSquadLoadoutsDirect(
     );
   };
 
-  let bestSquad = [...working] as CombatPlannerState["squad"];
-  let bestScore = evalSquad(bestSquad);
+  // Build a second seed where non-primary teammates start with armor charge headroom
+  // so joint weapon+gear search never gets trapped in a long-duration 100%-charge local minimum.
+  const headroomSeed = working.map((slot) => {
+    if (slot.operatorName === primaryCarryName || state.startMode === "hot") {
+      return slot;
+    }
+    const cands = buildEquipCandidatesForSlot(slot, working);
+    if (cands.length === 0) return slot;
+    const targetEff = slot.role === "sub_dps" ? 1.25 : 1.45;
+    const picked =
+      cands.find((c) => c.panel.ultChargeEff >= targetEff) ??
+      cands[cands.length - 1];
+    return { ...slot, equipIds: picked.equipIds };
+  }) as CombatPlannerState["squad"];
 
-  for (let pass = 0; pass < 2; pass++) {
-    let improved = false;
-    for (const sIdx of slotOrder) {
-      const baseSlot = bestSquad[sIdx];
-      const weapons = buildWeaponPoolForOptimizer(
-        baseSlot,
-        Boolean(opts.includeWeapons)
-      );
-      let slotBest = baseSlot;
-      let slotBestScore = bestScore;
+  const nonCarryFirstOrder = [0, 1, 2, 3].sort((a, b) => {
+    const prio = (s: OperatorCombatLoadout) =>
+      s.operatorName === primaryCarryName
+        ? 3
+        : s.role === "support" || s.role === "battery"
+          ? 0
+          : 1;
+    return prio(working[a]) - prio(working[b]);
+  });
 
-      for (const wid of weapons) {
-        const wSlot: OperatorCombatLoadout = {
-          ...baseSlot,
-          weaponId: wid,
-          weaponLevel: Math.max(80, baseSlot.weaponLevel),
-        };
-        const equipCands = buildEquipCandidatesForSlot(wSlot, bestSquad);
-        const sampledCands =
-          weapons.length > 1 && equipCands.length > 20
-            ? equipCands.filter((_, idx) => idx < 12 || idx % 2 === 0)
-            : equipCands;
+  const runCoordinateDescent = (
+    initialSeed: CombatPlannerState["squad"],
+    firstPassOrder: readonly number[]
+  ): { squad: CombatPlannerState["squad"]; score: number } => {
+    let curBest = [...initialSeed] as CombatPlannerState["squad"];
+    let curScore = evalSquad(curBest);
 
-        for (const c of sampledCands) {
-          const trialSquad = [...bestSquad] as CombatPlannerState["squad"];
-          trialSquad[sIdx] = { ...wSlot, equipIds: c.equipIds };
-          const sc = evalSquad(trialSquad);
-          if (sc > slotBestScore + 1) {
-            slotBestScore = sc;
-            slotBest = trialSquad[sIdx];
+    for (let pass = 0; pass < 2; pass++) {
+      let improved = false;
+      const order = pass === 0 ? firstPassOrder : slotOrder;
+      for (const sIdx of order) {
+        const baseSlot = curBest[sIdx];
+        const weapons = buildWeaponPoolForOptimizer(
+          baseSlot,
+          Boolean(opts.includeWeapons)
+        );
+        let slotBest = baseSlot;
+        let slotBestScore = curScore;
+
+        for (const wid of weapons) {
+          const wSlot: OperatorCombatLoadout = {
+            ...baseSlot,
+            weaponId: wid,
+            weaponLevel: Math.max(80, baseSlot.weaponLevel),
+          };
+          const equipCands = buildEquipCandidatesForSlot(wSlot, curBest);
+          const minCandEff = equipCands.reduce(
+            (acc, c) => Math.min(acc, c.panel.ultChargeEff),
+            Infinity
+          );
+          const sampledCands =
+            weapons.length > 1 && equipCands.length > 24
+              ? equipCands.filter(
+                  (c, idx) =>
+                    idx < 14 ||
+                    c.panel.ultChargeEff <= minCandEff + 0.002 ||
+                    idx % 2 === 0
+                )
+              : equipCands;
+
+          for (const c of sampledCands) {
+            const trialSquad = [...curBest] as CombatPlannerState["squad"];
+            trialSquad[sIdx] = { ...wSlot, equipIds: c.equipIds };
+            const sc = evalSquad(trialSquad);
+            if (sc > slotBestScore + 1) {
+              slotBestScore = sc;
+              slotBest = trialSquad[sIdx];
+            }
           }
         }
-      }
 
-      if (slotBest !== baseSlot) {
-        bestSquad = [...bestSquad] as CombatPlannerState["squad"];
-        bestSquad[sIdx] = slotBest;
-        bestScore = slotBestScore;
-        improved = true;
+        if (slotBest !== baseSlot) {
+          curBest = [...curBest] as CombatPlannerState["squad"];
+          curBest[sIdx] = slotBest;
+          curScore = slotBestScore;
+          improved = true;
+        }
       }
+      if (!improved) break;
     }
-    if (!improved) break;
-  }
 
-  return bestSquad;
+    return { squad: curBest, score: curScore };
+  };
+
+  const resPrimaryFirst = runCoordinateDescent(working, slotOrder);
+  if (state.startMode === "hot") {
+    return resPrimaryFirst.squad;
+  }
+  const resHeadroomFirst = runCoordinateDescent(
+    headroomSeed,
+    nonCarryFirstOrder
+  );
+  return resHeadroomFirst.score > resPrimaryFirst.score + 1
+    ? resHeadroomFirst.squad
+    : resPrimaryFirst.squad;
 }

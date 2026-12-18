@@ -7,13 +7,13 @@ use super::{
     ACT_PLUNGING_ATTACK, ACT_STANCE_CANCEL, ACT_ULTIMATE_P2, ACT_ULTIMATE_SKILL, ACT_WAIT_SP,
     BATTLE_CONSERVE, BATTLE_MAX_STACK, CombatSolveRequest, ELEM_CRYST, ELEM_FIRE, ELEM_NATURAL,
     ELEM_NONE, ELEM_PHYSICAL, ELEM_PULSE, OP_ANTAL, OP_ARCLIGHT, OP_ARDELIA, OP_AVYWENNA,
-    OP_BOUNDA, OP_CAMILLE, OP_CHEN, OP_DAPAN, OP_ENDMIN, OP_GILBERTA, OP_JSSPSI, OP_JUE,
-    OP_LAEVAT, OP_LASTRITE, OP_LIFENG, OP_LIINO, OP_MIFU, OP_MIMINO, OP_MINGHE, OP_PERLICA,
-    OP_POGRANI, OP_PURRCHE, OP_ROSSI, OP_SWEETPIE, OP_TANGTANG, OP_TYPHOEA, OP_WULFGARD,
-    OP_XAIHI, OP_YVONNE, OP_ZHUANG, PH_BURST, PH_CHARGE, PH_READY, PH_SETUP, PanelSpec,
-    ROLE_BATTERY, ROLE_MAIN_DPS, ROLE_SUB_DPS, ROLE_SUPPORT, SP_NATURAL_REGEN_PER_SEC, TAG_CRUSH,
-    TAG_FIRE_INFLICT, TAG_FRACTURE, TAG_NATURAL_INFLICT, TAG_NOGUARD, TAG_PULSE_INFLICT,
-    ULT_ALIGN_BURST, ULT_ASAP,
+    OP_BOUNDA, OP_CAMILLE, OP_CHEN, OP_DAPAN, OP_ENDMIN, OP_GILBERTA, OP_JSSPSI, OP_JUE, OP_LAEVAT,
+    OP_LASTRITE, OP_LIFENG, OP_LIINO, OP_MIFU, OP_MIMINO, OP_MINGHE, OP_PERLICA, OP_POGRANI,
+    OP_PURRCHE, OP_ROSSI, OP_SWEETPIE, OP_TANGTANG, OP_TYPHOEA, OP_WULFGARD, OP_XAIHI, OP_YVONNE,
+    OP_ZHUANG, PH_BURST, PH_CHARGE, PH_READY, PH_SETUP, PanelSpec, ROLE_BATTERY, ROLE_MAIN_DPS,
+    ROLE_SUB_DPS, ROLE_SUPPORT, SP_NATURAL_REGEN_PER_SEC, SUIT_FIRE_NATR01, SUIT_USP01, TAG_CRUSH,
+    TAG_CRYST_INFLICT, TAG_FIRE_INFLICT, TAG_FRACTURE, TAG_NATURAL_INFLICT, TAG_NOGUARD,
+    TAG_PULSE_INFLICT, ULT_ALIGN_BURST, ULT_ASAP,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,6 +22,7 @@ pub(super) enum TeamContract {
     CrystFreeze,
     FireMolten,
     PulseConduct,
+    JueWisdCorrupt,
     NaturalBurst,
     PhysicalBreak,
     General,
@@ -30,6 +31,9 @@ pub(super) enum TeamContract {
 pub(super) fn detect_contract(req: &CombatSolveRequest, panels: &[PanelSpec; 4]) -> TeamContract {
     let pc_code = req.slots[req.primary_carry_slot].op_code;
     let has = |c: u8| req.slots.iter().any(|s| s.op_code == c);
+    if pc_code == OP_JUE && !panels[req.primary_carry_slot].stance_is_will {
+        return TeamContract::JueWisdCorrupt;
+    }
     if pc_code == OP_LASTRITE || (has(OP_LASTRITE) && !has(OP_YVONNE)) {
         return TeamContract::CrystStack;
     }
@@ -42,9 +46,7 @@ pub(super) fn detect_contract(req: &CombatSolveRequest, panels: &[PanelSpec; 4])
     if pc_code == OP_ZHUANG || has(OP_ZHUANG) {
         return TeamContract::PulseConduct;
     }
-    if pc_code == OP_TYPHOEA
-        || (pc_code == OP_JUE && !panels[req.primary_carry_slot].stance_is_will)
-    {
+    if pc_code == OP_TYPHOEA {
         return TeamContract::NaturalBurst;
     }
     if req.slots[req.primary_carry_slot].element == ELEM_PHYSICAL {
@@ -226,9 +228,15 @@ impl<'a> StandardPlanner<'a> {
 
     #[inline]
     fn current_driver(&self) -> usize {
-        if let Some(ls) = self.laevat_slot.filter(|_| self.rt.laevat_ult_until > self.rt.t) {
+        if let Some(ls) = self
+            .laevat_slot
+            .filter(|_| self.rt.laevat_ult_until > self.rt.t)
+        {
             ls
-        } else if let Some(zs) = self.zhuang_slot.filter(|_| self.rt.zhuang_ult_until > self.rt.t) {
+        } else if let Some(zs) = self
+            .zhuang_slot
+            .filter(|_| self.rt.zhuang_ult_until > self.rt.t)
+        {
             zs
         } else if let Some(ys) = self
             .yvonne_slot
@@ -259,6 +267,7 @@ impl<'a> StandardPlanner<'a> {
         };
         let prev_swords = self.rt.zhuang_swords;
         let prev_molten = self.rt.laevat_molten;
+        let prev_prison_active = self.rt.jue_prison_until > self.rt.t;
         self.rt.exec_step(
             sc,
             self.req,
@@ -316,6 +325,18 @@ impl<'a> StandardPlanner<'a> {
                 }
                 TeamContract::CrystFreeze => {
                     if opc == OP_YVONNE && kind == ACT_COMBO_SKILL {
+                        self.round_milestone_pending = true;
+                    }
+                }
+                TeamContract::JueWisdCorrupt => {
+                    if opc == OP_JUE
+                        && kind == ACT_BATTLE_SKILL
+                        && ((prev_prison_active
+                            && self.rt.jue_prison_until == 0.0
+                            && self.steps_in_round >= 4)
+                            || (self.steps_in_round >= 7
+                                && self.rt.t - self.round_start_time >= 7.5))
+                    {
                         self.round_milestone_pending = true;
                     }
                 }
@@ -397,9 +418,7 @@ impl<'a> StandardPlanner<'a> {
         }
 
         if let Some(ms) = self.mifu_slot {
-            if self.rt.mifu_stage == 3
-                && self.rt.mifu_stage_until > self.rt.t
-                && self.rt.sp >= 50.0
+            if self.rt.mifu_stage == 3 && self.rt.mifu_stage_until > self.rt.t && self.rt.sp >= 50.0
             {
                 let ph = if self.burst_cycle_armed {
                     PH_BURST
@@ -509,8 +528,7 @@ impl<'a> StandardPlanner<'a> {
 
     fn try_transition_or_next_round(&mut self, driver: usize) -> bool {
         let carry_ready = self.is_ult_ready(self.req.primary_carry_slot);
-        let next_completed =
-            self.completed_charge_rounds + u8::from(self.round_milestone_pending);
+        let next_completed = self.completed_charge_rounds + u8::from(self.round_milestone_pending);
         let rounds_ok =
             self.target_charge_rounds == 0 || next_completed >= self.target_charge_rounds;
         let zhuang_ok = !(self.contract == TeamContract::PulseConduct
@@ -631,21 +649,50 @@ impl<'a> StandardPlanner<'a> {
             }
         }
 
+        let in_jue_cluster = self.rt.jue_array_until > self.rt.t && self.rt.jue_cluster_hits < 2;
         if let Some(js) = self.jue_slot {
             if !self.is_jue_will
                 && self.req.micro.jue_prison_pull_and_detonate
-                && self.rt.jue_prison_until > self.rt.t + 0.3
-                && self.rt.sp >= 100.0
+                && !in_jue_cluster
+                && self.rt.jue_prison_until > self.rt.t + 0.02
             {
-                self.push_exec(js, ACT_BATTLE_SKILL, ph, None);
-                return true;
+                if self.rt.sp >= 100.0 {
+                    self.push_exec(js, ACT_BATTLE_SKILL, ph, None);
+                    return true;
+                }
+                let sp_w = (100.0 - self.rt.sp) / SP_NATURAL_REGEN_PER_SEC;
+                if self.contract == TeamContract::JueWisdCorrupt
+                    && self.rt.sp >= 45.0
+                    && sp_w + 0.08 <= self.rt.jue_prison_until - self.rt.t
+                {
+                    self.push_exec(driver, ACT_WAIT_SP, ph, Some(sp_w + 0.04));
+                    return true;
+                }
             }
+        }
+        if self.contract == TeamContract::JueWisdCorrupt
+            && !self.burst_cycle_armed
+            && self.rt.jue_prison_until <= self.rt.t
+            && self.rt.inflict_elem != ELEM_NONE
+            && self.rt.inflict_elem != ELEM_NATURAL
+            && (self.rt.sp < 145.0
+                || self
+                    .perlica_slot
+                    .map(|ps| {
+                        self.rt.combo_ready_at[ps] <= self.rt.t
+                            && self.rt.conduct_until <= self.rt.t + 1.5
+                            && self.rt.sp < 165.0
+                    })
+                    .unwrap_or(false))
+        {
+            self.push_exec(driver, ACT_ATTACK_CHAIN, ph, None);
+            return true;
         }
 
         if let Some(ys) = self.yvonne_slot {
             if self.rt.yvonne_ult_until > self.rt.t {
-                let is_final = self.rt.yvonne_ult_stage >= 3
-                    || self.rt.yvonne_ult_until - self.rt.t <= 2.3;
+                let is_final =
+                    self.rt.yvonne_ult_stage >= 3 || self.rt.yvonne_ult_until - self.rt.t <= 2.3;
                 if is_final
                     && self.rt.frozen_until <= self.rt.t
                     && (self.rt.inflict_elem == ELEM_CRYST || self.rt.inflict_elem == ELEM_NATURAL)
@@ -822,6 +869,12 @@ impl<'a> StandardPlanner<'a> {
             if (r != ROLE_SUPPORT && r != ROLE_BATTERY) || !self.is_ult_ready(i) {
                 continue;
             }
+            if self.contract == TeamContract::JueWisdCorrupt
+                && !self.primary_ult_fired
+                && self.req.slots[i].op_code == OP_GILBERTA
+            {
+                continue;
+            }
             let pr = match self.req.slots[i].op_code {
                 OP_JSSPSI => 98,
                 OP_JUE => 96,
@@ -841,6 +894,53 @@ impl<'a> StandardPlanner<'a> {
             if self.req.primary_carry_slot != ts && self.is_ult_ready(ts) {
                 self.push_exec(ts, ACT_ULTIMATE_SKILL, PH_SETUP, None);
                 return AxisStepResult::Stepped;
+            }
+        }
+
+        if self.contract == TeamContract::JueWisdCorrupt
+            && !self.primary_ult_fired
+            && self.is_ult_ready(self.req.primary_carry_slot)
+        {
+            if let Some(js) = self.jue_slot {
+                let wears_donghuo = self.panels[js].suit_code == SUIT_FIRE_NATR01;
+                let donghuo_ready = !wears_donghuo || self.rt.buff_rem(620 + js as u16) > 6.2;
+                let need_corrupt = self.rt.corrupt_until <= self.rt.t + 6.5 || !donghuo_ready;
+                if need_corrupt {
+                    if self.rt.inflict_elem != ELEM_NONE
+                        && self.rt.inflict_elem != ELEM_NATURAL
+                        && self.rt.sp >= 100.0
+                    {
+                        self.push_exec(js, ACT_BATTLE_SKILL, PH_SETUP, None);
+                        return AxisStepResult::Stepped;
+                    }
+                    if self.rt.inflict_elem == ELEM_NONE && self.rt.sp >= 175.0 {
+                        let off_slot = (0..self.n).find(|&k| {
+                            let kop = &self.req.slots[k];
+                            if kop.op_code == OP_JUE || kop.op_code == OP_LIINO {
+                                return false;
+                            }
+                            if kop.op_code == OP_JSSPSI {
+                                return self.rt.jsspsi_ink_until <= self.rt.t;
+                            }
+                            kop.op_code == OP_TANGTANG
+                                || (kop.battle_tags_mask
+                                    & (TAG_PULSE_INFLICT | TAG_CRYST_INFLICT | TAG_FIRE_INFLICT))
+                                    != 0
+                        });
+                        if let Some(os) = off_slot {
+                            let already_primed = (0..self.step_len.min(64)).rev().any(|k| {
+                                let st = self.recent_steps[k];
+                                st.round_idx == 0
+                                    && st.slot == os as u8
+                                    && st.kind == ACT_BATTLE_SKILL
+                            });
+                            if !already_primed {
+                                self.push_exec(os, ACT_BATTLE_SKILL, PH_SETUP, None);
+                                return AxisStepResult::Stepped;
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -938,8 +1038,8 @@ impl<'a> StandardPlanner<'a> {
         }
         if let Some(ys) = self.yvonne_slot {
             if self.rt.yvonne_ult_until > self.rt.t {
-                let is_final = self.rt.yvonne_ult_stage >= 3
-                    || self.rt.yvonne_ult_until - self.rt.t <= 2.3;
+                let is_final =
+                    self.rt.yvonne_ult_stage >= 3 || self.rt.yvonne_ult_until - self.rt.t <= 2.3;
                 if is_final
                     && self.rt.frozen_until <= self.rt.t
                     && (self.rt.inflict_elem == ELEM_CRYST || self.rt.inflict_elem == ELEM_NATURAL)
@@ -986,8 +1086,7 @@ impl<'a> StandardPlanner<'a> {
             if self.rt.mifu_stage == 2
                 && self.rt.mifu_stage_until > self.rt.t
                 && self.rt.sp >= 50.0
-                && (self.rt.armor_break_stacks >= 3
-                    || self.rt.mifu_stage_until - self.rt.t <= 3.0)
+                && (self.rt.armor_break_stacks >= 3 || self.rt.mifu_stage_until - self.rt.t <= 3.0)
             {
                 self.push_exec(mfs, ACT_BATTLE_SKILL, PH_BURST, None);
                 return AxisStepResult::Stepped;
@@ -1062,14 +1161,12 @@ impl<'a> StandardPlanner<'a> {
         if opc == OP_LIINO {
             return None;
         }
-        let mifu_active = if opc == OP_MIFU
-            && self.rt.mifu_stage > 1
-            && self.rt.mifu_stage_until > self.rt.t
-        {
-            self.rt.mifu_stage
-        } else {
-            1
-        };
+        let mifu_active =
+            if opc == OP_MIFU && self.rt.mifu_stage > 1 && self.rt.mifu_stage_until > self.rt.t {
+                self.rt.mifu_stage
+            } else {
+                1
+            };
         let needed = if opc == OP_MIFU && mifu_active > 1 {
             50.0
         } else {
@@ -1112,8 +1209,7 @@ impl<'a> StandardPlanner<'a> {
             let non_cryst = if opc == OP_JSSPSI {
                 self.jsspsi_battle_elem != ELEM_CRYST
             } else {
-                (op.battle_tags_mask
-                    & (TAG_FIRE_INFLICT | TAG_PULSE_INFLICT | TAG_NATURAL_INFLICT))
+                (op.battle_tags_mask & (TAG_FIRE_INFLICT | TAG_PULSE_INFLICT | TAG_NATURAL_INFLICT))
                     != 0
                     || opc == OP_JUE
             };
@@ -1356,6 +1452,82 @@ impl<'a> StandardPlanner<'a> {
                     sc = 84;
                 }
             }
+            TeamContract::JueWisdCorrupt => {
+                let js = self.jue_slot.unwrap_or(self.req.primary_carry_slot);
+                let wears_donghuo = self.panels[js].suit_code == SUIT_FIRE_NATR01;
+                let donghuo_active = !wears_donghuo || self.rt.buff_rem(620 + js as u16) > 1.8;
+                let need_corrupt = self.rt.corrupt_until <= self.rt.t + 3.5 || !donghuo_active;
+                let has_off_elem = self.rt.inflict_elem != ELEM_NONE
+                    && self.rt.inflict_elem != ELEM_NATURAL
+                    && self.rt.inflict_stacks > 0;
+                let is_off_starter = opc != OP_JUE
+                    && opc != OP_LIINO
+                    && (opc == OP_JSSPSI
+                        || opc == OP_TANGTANG
+                        || (op.battle_tags_mask
+                            & (TAG_PULSE_INFLICT | TAG_CRYST_INFLICT | TAG_FIRE_INFLICT))
+                            != 0);
+                let squad_has_off = (0..self.n).any(|k| {
+                    let kop = &self.req.slots[k];
+                    if kop.op_code == OP_JUE || kop.op_code == OP_LIINO {
+                        return false;
+                    }
+                    if kop.op_code == OP_JSSPSI {
+                        return self.rt.jsspsi_ink_until <= self.rt.t;
+                    }
+                    kop.op_code == OP_TANGTANG
+                        || (kop.battle_tags_mask
+                            & (TAG_PULSE_INFLICT | TAG_CRYST_INFLICT | TAG_FIRE_INFLICT))
+                            != 0
+                });
+
+                if opc == OP_JUE
+                    && self.rt.jue_prison_until > self.rt.t
+                    && self.req.micro.jue_prison_pull_and_detonate
+                {
+                    sc = 99;
+                } else if opc == OP_JUE && has_off_elem {
+                    sc = 98;
+                } else if has_off_elem && is_off_starter {
+                    return None;
+                } else if opc == OP_JSSPSI && self.rt.jsspsi_ink_until <= self.rt.t {
+                    sc = 96;
+                } else if opc == OP_TANGTANG
+                    && self.rt.tang_vortex >= 1
+                    && (need_corrupt
+                        || self.rt.tang_vortex >= 2
+                        || self.rt.inflict_elem == ELEM_NATURAL)
+                {
+                    sc = 95;
+                } else if is_off_starter
+                    && need_corrupt
+                    && (self.rt.inflict_elem == ELEM_NONE || self.rt.inflict_elem == ELEM_NATURAL)
+                {
+                    sc = if self.rt.inflict_elem == ELEM_NONE {
+                        94
+                    } else {
+                        93
+                    };
+                } else if opc == OP_GILBERTA
+                    && self.panels[slot_idx].suit_code == SUIT_USP01
+                    && !self.rt.disaster_suit_used[slot_idx]
+                    && !has_off_elem
+                {
+                    sc = 91;
+                } else if opc == OP_JUE
+                    && self.rt.combo_ready_at[js] <= self.rt.t + 1.5
+                    && (!need_corrupt || !squad_has_off || self.rt.sp >= 180.0)
+                {
+                    sc = 92;
+                } else if opc == OP_JUE && (!need_corrupt || !squad_has_off || self.rt.sp >= 165.0)
+                {
+                    sc = 86;
+                } else if self.rt.sp >= 230.0 && opc != OP_GILBERTA {
+                    sc = 76;
+                } else {
+                    return None;
+                }
+            }
             TeamContract::PhysicalBreak => {
                 if opc == OP_MINGHE && self.rt.minghe_enhanced_until > self.rt.t {
                     sc = if self.rt.inflict_elem == ELEM_PULSE {
@@ -1382,19 +1554,15 @@ impl<'a> StandardPlanner<'a> {
                         || !self.rt.has_active_buff(BUFF_LIFENG_VULN))
                 {
                     sc = 92;
-                } else if opc == OP_POGRANI
+                } else if (opc == OP_POGRANI
                     && self.rt.armor_break_stacks >= 3
-                    && self.rt.fracture_until <= self.rt.t + 2.0
+                    && self.rt.fracture_until <= self.rt.t + 2.0)
+                    || (opc == OP_ROSSI
+                        && self.rt.armor_break_stacks >= 1
+                        && self.rt.rossi_claw_until <= self.rt.t + 3.0)
                 {
                     sc = 93;
-                } else if opc == OP_ROSSI
-                    && self.rt.armor_break_stacks >= 1
-                    && self.rt.rossi_claw_until <= self.rt.t + 3.0
-                {
-                    sc = 93;
-                } else if opc == OP_CHEN && self.rt.armor_break_stacks < 3 {
-                    sc = 86;
-                } else if opc == OP_MINGHE && self.rt.armor_break_stacks < 3 {
+                } else if (opc == OP_CHEN || opc == OP_MINGHE) && self.rt.armor_break_stacks < 3 {
                     sc = 86;
                 } else if opc == OP_LIFENG && self.rt.armor_break_stacks < 3 {
                     sc = 84;
@@ -1581,7 +1749,7 @@ impl<'a> StandardPlanner<'a> {
             let pk = self.recent_steps[(self.step_len - 1).min(63)].kind;
             pk == ACT_ATTACK_CHAIN || pk == ACT_WAIT_SP
         };
-        if self.contract != TeamContract::CrystStack && !prev_heavy_or_wait && self.rt.sp < 72.0 {
+        if self.contract != TeamContract::CrystStack && !prev_heavy_or_wait && self.rt.sp < 85.0 {
             self.push_exec(driver, ACT_ATTACK_CHAIN, PH_CHARGE, None);
             return AxisStepResult::Stepped;
         }

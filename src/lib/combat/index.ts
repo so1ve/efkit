@@ -70,18 +70,25 @@ export {
 } from "./synergy";
 
 export {
+  EMPTY_ENEMY_SNAPSHOT,
+  EMPTY_HUD_SNAPSHOT,
+  type ActiveBuffChip,
+  type JueP2HudState,
+  type OperatorMechanismBadge,
+  type StepEnemySnapshot,
+  type StepHudSnapshot,
+} from "./hud-snapshot";
+
+export {
   AXIS_LABELS,
   PHASE_LABELS,
   SP_NATURAL_REGEN_PER_SEC,
-  type ActiveBuffChip,
   type DamageMultiplierBreakdown,
-  type JueP2HudState,
-  type OperatorMechanismBadge,
   type RotationAxis,
   type RotationPhase,
   type SimulatedTimelineStep,
-  type StepHudSnapshot,
   type StepRuntimeDiagnostics,
+  type WaitStepReason,
 } from "./runtime";
 
 export {
@@ -166,14 +173,12 @@ export {
   buildStepOperationGuide,
   describeElementStackTitle,
   interpolatePlaybackFrame,
-  parseEnemyVisualState,
   PLAYBACK_SPEED_OPTIONS,
   resolvePlaybackWindow,
   resolveStepActionElement,
   type BeatMotionKind,
   type KeyTokenCategory,
   type LitComboPrompt,
-  type ParsedEnemyVisualState,
   type PlaybackFrameSnapshot,
   type PlaybackSpeed,
   type PlaybackSubBeat,
@@ -183,8 +188,35 @@ export {
 } from "./playback";
 
 export {
+  ELEM_PALETTES,
+  renderCombatStageFrame,
+  type ElemPalette,
+} from "./stage-renderer";
+
+export {
   OFFICIAL_INFLICTION_ICONS,
   resolveEnemyOfficialStatusTiles,
   resolveOfficialSubNoteIcon,
   type OfficialHudStatusTile,
 } from "./status-icons";
+
+export {
+  addTimelineChargeRound,
+  applyTrackDrop,
+  buildOperatorPaletteActions,
+  deleteTimelineRound,
+  deleteTimelineStep,
+  duplicateTimelineRound,
+  duplicateTimelineStep,
+  insertTimelineSkill,
+  moveTimelineStep,
+  mutateTimelineStep,
+  normalizeKindForOperator,
+  renumberChargeRounds,
+  resolveInkWaitSeconds,
+  splitTimelineRoundFromStep,
+  type AxisFilter,
+  type InsertionCursor,
+  type StepPatch,
+  type TrackDropTarget,
+} from "./timeline-editor";

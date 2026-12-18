@@ -291,11 +291,14 @@ function MiniStepPill({
         ? "border-[var(--warn)] bg-[var(--warn-bg)] text-[var(--warn)]"
         : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]";
 
+  const durSec = Math.max(0.1, step.timeEnd - step.timeStart).toFixed(1);
   const shortText =
     step.kind === "wait_sp"
-      ? step.orbHint === "笔意结算"
-        ? `等笔意${Math.max(0.1, step.timeEnd - step.timeStart).toFixed(1)}s`
-        : `走位${Math.max(0.1, step.timeEnd - step.timeStart).toFixed(1)}s`
+      ? step.waitReason === "ink_settle" || step.orbHint === "等待笔意炸"
+        ? `等待笔意${durSec}s`
+        : step.waitReason === "combo_cd"
+          ? `${step.orbHint ?? "等待连携"}${durSec}s`
+          : `→${ step.orbHint ?? `回技${durSec}s` }`
       : formatStepShortToken({
           id: step.specId,
           operatorName: step.operatorName,
@@ -462,11 +465,11 @@ export function CombatRotationAuditPanel({
         </div>
 
         <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 p-2">
+          <div className="min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 p-2">
             <div className="text-[11px] text-[var(--ink-muted)]">秒伤</div>
-            <div className="mt-0.5 flex items-baseline gap-1 font-display-num text-sm font-bold tabular-nums text-[var(--ink)]">
+            <div className="mt-0.5 flex flex-wrap items-baseline gap-1 whitespace-nowrap font-display-num text-xs font-bold tabular-nums text-[var(--ink)] sm:text-sm">
               <span>{formatWan(comparison.dpsCurrent)}</span>
-              <ArrowRight className="h-3 w-3 text-[var(--ink-muted)]" />
+              <ArrowRight className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
               <span
                 className={
                   canImproveDps ? "text-[var(--ok)]" : "text-[var(--ink)]"
@@ -489,29 +492,29 @@ export function CombatRotationAuditPanel({
             </div>
           </div>
 
-          <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 p-2">
+          <div className="min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 p-2">
             <div className="text-[11px] text-[var(--ink-muted)]">总伤</div>
-            <div className="mt-0.5 flex items-baseline gap-1 font-display-num text-sm font-bold tabular-nums text-[var(--ink)]">
+            <div className="mt-0.5 flex flex-wrap items-baseline gap-1 whitespace-nowrap font-display-num text-xs font-bold tabular-nums text-[var(--ink)] sm:text-sm">
               <span>{formatWan(comparison.totalDamageCurrent)}</span>
-              <ArrowRight className="h-3 w-3 text-[var(--ink-muted)]" />
+              <ArrowRight className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
               <span>{formatWan(comparison.totalDamageCandidate)}</span>
             </div>
-            <div className="mt-0.5 text-[11px] tabular-nums text-[var(--ink-muted)]">
+            <div className="mt-0.5 whitespace-nowrap text-[11px] tabular-nums text-[var(--ink-muted)]">
               {comparison.durationCurrentSec.toFixed(1)}s →{" "}
               {comparison.durationCandidateSec.toFixed(1)}s
             </div>
           </div>
 
-          <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 p-2">
+          <div className="min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 p-2">
             <div className="text-[11px] text-[var(--ink-muted)]">爆发秒伤</div>
-            <div className="mt-0.5 flex items-baseline gap-1 font-display-num text-sm font-bold tabular-nums text-[var(--ink)]">
+            <div className="mt-0.5 flex flex-wrap items-baseline gap-1 whitespace-nowrap font-display-num text-xs font-bold tabular-nums text-[var(--ink)] sm:text-sm">
               <span>{formatWan(comparison.burstDpsCurrent)}</span>
-              <ArrowRight className="h-3 w-3 text-[var(--ink-muted)]" />
+              <ArrowRight className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
               <span className="text-[var(--ok)]">
                 {formatWan(comparison.burstDpsCandidate)}/s
               </span>
             </div>
-            <div className="mt-0.5 text-[11px] tabular-nums text-[var(--ink-muted)]">
+            <div className="mt-0.5 whitespace-nowrap text-[11px] tabular-nums text-[var(--ink-muted)]">
               {comparison.burstEntryCurrentSec != null &&
               comparison.burstEntryCandidateSec != null
                 ? `${comparison.burstEntryCurrentSec.toFixed(1)}s → ${comparison.burstEntryCandidateSec.toFixed(1)}s 进爆发`
@@ -519,9 +522,9 @@ export function CombatRotationAuditPanel({
             </div>
           </div>
 
-          <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 p-2">
+          <div className="min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 p-2">
             <div className="text-[11px] text-[var(--ink-muted)]">问题 / 空等</div>
-            <div className="mt-0.5 flex items-baseline gap-1 font-display-num text-sm font-bold tabular-nums text-[var(--ink)]">
+            <div className="mt-0.5 flex flex-wrap items-baseline gap-1 whitespace-nowrap font-display-num text-xs font-bold tabular-nums text-[var(--ink)] sm:text-sm">
               <span
                 className={
                   comparison.issueCountCurrent > 0
@@ -531,12 +534,12 @@ export function CombatRotationAuditPanel({
               >
                 {comparison.issueCountCurrent}处
               </span>
-              <ArrowRight className="h-3 w-3 text-[var(--ink-muted)]" />
+              <ArrowRight className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
               <span className="text-[var(--ok)]">
                 {comparison.issueCountCandidate}处
               </span>
             </div>
-            <div className="mt-0.5 text-[11px] tabular-nums text-[var(--ink-muted)]">
+            <div className="mt-0.5 whitespace-nowrap text-[11px] tabular-nums text-[var(--ink-muted)]">
               空等 {comparison.forcedWaitCurrentSec.toFixed(1)}s →{" "}
               {comparison.forcedWaitCandidateSec.toFixed(1)}s
             </div>
@@ -552,44 +555,52 @@ export function CombatRotationAuditPanel({
         )}
 
         <div className="mt-2.5 overflow-x-auto">
-          <table className="w-full text-left text-xs tabular-nums">
+          <table className="w-full min-w-[300px] text-left text-xs tabular-nums">
             <thead>
               <tr className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--ink-muted)]">
-                <th className="py-1 pr-2 font-medium">干员</th>
-                <th className="px-2 py-1 font-medium">当前轴</th>
-                <th className="px-2 py-1 font-medium">推荐轴</th>
-                <th className="py-1 pl-2 text-right font-medium">差值</th>
+                <th className="whitespace-nowrap py-1 pr-2 font-medium">干员</th>
+                <th className="whitespace-nowrap px-1.5 py-1 font-medium sm:px-2">
+                  当前轴
+                </th>
+                <th className="whitespace-nowrap px-1.5 py-1 font-medium sm:px-2">
+                  推荐轴
+                </th>
+                <th className="whitespace-nowrap py-1 pl-2 text-right font-medium">
+                  差值
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
               {comparison.byOperatorDiff.map((row) => (
                 <tr key={row.operatorName}>
-                  <td className="py-1 pr-2">
+                  <td className="whitespace-nowrap py-1.5 pr-2">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ink)]">
                       <OperatorAvatar name={row.operatorName} size="xs" />
                       <span>{row.operatorName}</span>
                     </span>
                   </td>
-                  <td className="px-2 py-1 text-[var(--ink-secondary)]">
-                    <span className="text-[11px] text-[var(--ink-muted)]">
-                      {row.currentCasts}
-                    </span>
-                    <SlashDivider />
-                    <span className="font-semibold text-[var(--ink)]">
-                      {formatWan(row.currentDamage)}
-                    </span>
+                  <td className="whitespace-nowrap px-1.5 py-1.5 text-[var(--ink-secondary)] sm:px-2">
+                    <div className="flex flex-col leading-tight sm:flex-row sm:items-baseline sm:gap-1">
+                      <span className="font-semibold text-[var(--ink)]">
+                        {formatWan(row.currentDamage)}
+                      </span>
+                      <span className="text-[10px] text-[var(--ink-muted)] sm:text-[11px]">
+                        {row.currentCasts}
+                      </span>
+                    </div>
                   </td>
-                  <td className="px-2 py-1 text-[var(--ink-secondary)]">
-                    <span className="text-[11px] text-[var(--ink-muted)]">
-                      {row.candidateCasts}
-                    </span>
-                    <SlashDivider />
-                    <span className="font-semibold text-[var(--ink)]">
-                      {formatWan(row.candidateDamage)}
-                    </span>
+                  <td className="whitespace-nowrap px-1.5 py-1.5 text-[var(--ink-secondary)] sm:px-2">
+                    <div className="flex flex-col leading-tight sm:flex-row sm:items-baseline sm:gap-1">
+                      <span className="font-semibold text-[var(--ink)]">
+                        {formatWan(row.candidateDamage)}
+                      </span>
+                      <span className="text-[10px] text-[var(--ink-muted)] sm:text-[11px]">
+                        {row.candidateCasts}
+                      </span>
+                    </div>
                   </td>
                   <td
-                    className={`py-1 pl-2 text-right font-semibold ${
+                    className={`whitespace-nowrap py-1.5 pl-2 text-right font-semibold ${
                       row.damageDelta > 5000
                         ? "text-[var(--ok)]"
                         : row.damageDelta < -5000

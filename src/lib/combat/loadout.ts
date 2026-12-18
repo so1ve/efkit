@@ -94,7 +94,7 @@ export const MICRO_TECH_ITEMS: ReadonlyArray<{
 ];
 
 export interface CombatPlannerState {
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
   presetId: string;
   startMode: StartMode;
   horizonSeconds: number;
@@ -414,10 +414,10 @@ export function recommendGearForRole(
   }
 
   if (operatorName === "诀") {
+    const sigWpn = COMBAT_CATALOG.weapons["wpn_funnel_0016"]
+      ? "wpn_funnel_0016"
+      : (op.recommendedWeapons[0] ?? op.defaultWeaponId);
     if (role === "support" || role === "battery") {
-      const sigWpn = COMBAT_CATALOG.weapons["wpn_funnel_0016"]
-        ? "wpn_funnel_0016"
-        : (op.recommendedWeapons[0] ?? op.defaultWeaponId);
       const willChangxiEquips: [string, string, string, string] =
         EQUIP_BY_ID.has("item_equip_t4_suit_usp02_body_03") &&
         EQUIP_BY_ID.has("item_equip_t4_parts_wuling02_hand_02") &&
@@ -436,9 +436,21 @@ export function recommendGearForRole(
         ultRule: "align_burst",
       };
     }
+    const wisdDonghuoEquips: [string, string, string, string] =
+      EQUIP_BY_ID.has("item_equip_t4_suit_fire_natr01_body_02") &&
+      EQUIP_BY_ID.has("item_equip_t4_suit_fire_natr01_hand_04") &&
+      EQUIP_BY_ID.has("item_equip_t4_suit_fire_natr01_edc_02") &&
+      EQUIP_BY_ID.has("item_equip_t4_suit_fire_natr01_edc_04")
+        ? [
+            "item_equip_t4_suit_fire_natr01_body_02",
+            "item_equip_t4_suit_fire_natr01_hand_04",
+            "item_equip_t4_suit_fire_natr01_edc_02",
+            "item_equip_t4_suit_fire_natr01_edc_04",
+          ]
+        : pickEquipSetForSuit("suit_fire_natr01", "wisd", "elem_dmg");
     return {
-      weaponId: op.recommendedWeapons[0] ?? op.defaultWeaponId,
-      equipIds: pickEquipSetForSuit("suit_burst01", "wisd", "skill_dmg"),
+      weaponId: sigWpn,
+      equipIds: wisdDonghuoEquips,
       battleRule: "auto",
       ultRule: "align_burst",
     };
@@ -622,7 +634,7 @@ export function createOperatorLoadout(
     Boolean(rosterWpn && rosterWpn.rarity >= 5) &&
     !hasDedicatedUtilityWeapon &&
     !(operatorName === "小刻" && role === "sub_dps") &&
-    !(operatorName === "诀" && role === "support");
+    operatorName !== "诀";
 
   return {
     operatorName,
@@ -733,6 +745,7 @@ export function buildEquipCandidatesForSlot(
           : "Will";
 
   const isUtilityRole = slot.role === "support" || slot.role === "battery";
+  const isMainDpsRole = slot.role === "main_dps";
   let suitPool: string[];
   if (isJueSupport) {
     suitPool = ["suit_usp02", "suit_usp01", "suit_atb01", "suit_will01"];
@@ -758,51 +771,87 @@ export function buildEquipCandidatesForSlot(
       "suit_combo_cd01",
     ];
   } else if (op.element === "Physical") {
-    suitPool = [
-      "suit_crush_fracture",
-      "suit_poise01",
-      "suit_phy01",
-      "suit_atk01",
-      "suit_atk02",
-      "suit_attri01",
-      "suit_atb01",
-      "suit_usp01",
-    ];
+    suitPool = isMainDpsRole
+      ? [
+          "suit_crush_fracture",
+          "suit_poise01",
+          "suit_phy01",
+          "suit_atk01",
+          "suit_atk02",
+          "suit_attri01",
+        ]
+      : [
+          "suit_crush_fracture",
+          "suit_poise01",
+          "suit_phy01",
+          "suit_atk01",
+          "suit_atk02",
+          "suit_attri01",
+          "suit_atb01",
+          "suit_usp01",
+        ];
   } else if (op.element === "Fire") {
-    suitPool = [
-      "suit_fire_natr01",
-      "suit_burst01",
-      "suit_spellburst",
-      "suit_atk01",
-      "suit_atk02",
-      "suit_attri01",
-      "suit_atb01",
-      "suit_usp01",
-    ];
+    suitPool = isMainDpsRole
+      ? [
+          "suit_fire_natr01",
+          "suit_burst01",
+          "suit_spellburst",
+          "suit_atk01",
+          "suit_atk02",
+          "suit_attri01",
+        ]
+      : [
+          "suit_fire_natr01",
+          "suit_burst01",
+          "suit_spellburst",
+          "suit_atk01",
+          "suit_atk02",
+          "suit_attri01",
+          "suit_atb01",
+          "suit_usp01",
+        ];
   } else if (op.element === "Cryst" || op.element === "Pulse") {
-    suitPool = [
-      "suit_burst01",
-      "suit_pulse_cryst01",
-      "suit_spellburst",
-      "suit_atk01",
-      "suit_atk02",
-      "suit_attri01",
-      "suit_atb01",
-      "suit_usp02",
-      "suit_usp01",
-    ];
+    suitPool = isMainDpsRole
+      ? [
+          "suit_burst01",
+          "suit_pulse_cryst01",
+          "suit_spellburst",
+          "suit_atk01",
+          "suit_atk02",
+          "suit_attri01",
+        ]
+      : [
+          "suit_burst01",
+          "suit_pulse_cryst01",
+          "suit_spellburst",
+          "suit_atk01",
+          "suit_atk02",
+          "suit_attri01",
+          "suit_combo_cd01",
+          "suit_atb01",
+          "suit_usp01",
+        ];
   } else {
-    suitPool = [
-      "suit_spellburst",
-      "suit_fire_natr01",
-      "suit_burst01",
-      "suit_atk01",
-      "suit_atk02",
-      "suit_attri01",
-      "suit_atb01",
-      "suit_usp02",
-      "suit_usp01",
-    ];
+    suitPool = isMainDpsRole
+      ? [
+          "suit_fire_natr01",
+          "suit_spellburst",
+          "suit_burst01",
+          "suit_atk01",
+          "suit_atk02",
+          "suit_attri01",
+        ]
+      : [
+          "suit_fire_natr01",
+          "suit_spellburst",
+          "suit_burst01",
+          "suit_atk01",
+          "suit_atk02",
+          "suit_attri01",
+          "suit_atb01",
+          "suit_usp02",
+          "suit_usp01",
+        ];
   }
 
   const rawCombos: Array<[string, string, string, string]> = [
@@ -1005,6 +1054,7 @@ export function buildEquipCandidatesForSlot(
       equipIds: [string, string, string, string];
       panel: OperatorPanelStats;
       utilityScore: number;
+      hasAnyChargePiece: boolean;
     }
   >();
 
@@ -1042,19 +1092,22 @@ export function buildEquipCandidatesForSlot(
       panel.panelAtk * critFactor * bonusFactor * artsFactor * suitBonusHint +
       (isJueSupport ? Math.min(640, panel.will) * 12 + panel.will * 3 : 0);
 
+    const hasAnyChargePiece = eqIds.some((id) => {
+      const item = EQUIP_BY_ID.get(id);
+      return item ? hasChargeMod(item) : false;
+    });
     const chargeStep = Math.round(panel.ultChargeEff * 1000);
-    const focusTag =
-      chargeStep <= 1001
-        ? panel.comboSkillDmgBonus >= 0.7
-          ? "combo"
-          : panel.ultSkillDmgBonus >= 0.7
-            ? "ult"
-            : panel.battleSkillDmgBonus >= 0.7
-              ? "battle"
-              : panel.panelAtk >= 6000
-                ? "atk"
-                : "gen"
-        : "chg";
+    const focusTag = !hasAnyChargePiece
+      ? panel.comboSkillDmgBonus >= 0.7
+        ? "combo"
+        : panel.ultSkillDmgBonus >= 0.7
+          ? "ult"
+          : panel.battleSkillDmgBonus >= 0.7
+            ? "battle"
+            : panel.panelAtk >= 6000
+              ? "atk"
+              : "gen"
+      : "chg";
     const suitKeyForBucket = panel.activeSuit?.id ?? "__mixed__";
     const chargeStepKey = `${suitKeyForBucket}@${chargeStep}@${focusTag}`;
     const prevBest = bestBySuitAndChargeStep.get(chargeStepKey);
@@ -1063,6 +1116,7 @@ export function buildEquipCandidatesForSlot(
         equipIds: eqIds,
         panel,
         utilityScore,
+        hasAnyChargePiece,
       });
     }
   }
@@ -1078,7 +1132,7 @@ export function buildEquipCandidatesForSlot(
     panel: OperatorPanelStats;
   }> = [];
   for (const cand of byChargeAsc) {
-    if (cand.panel.ultChargeEff <= 1.001) {
+    if (!cand.hasAnyChargePiece) {
       pruned.push({ equipIds: cand.equipIds, panel: cand.panel });
       continue;
     }
@@ -1151,16 +1205,20 @@ export const COMBAT_SQUAD_PRESETS: readonly CombatSquadPreset[] = [
   {
     id: "nature_jue_main",
     name: "智诀主C",
-    tag: "阵诀 智 1号位主控",
+    tag: "阵诀 智 腐蚀动火",
     description:
-      "01号位诀（实战主控/阵诀 智 高频战技提前引爆囹圄返0.3格技力+强制25s腐蚀+1440%破晦诀明）+ 小刻（J.E.T.邪修副C回技力）+ 洁尔佩塔（信使充能+重力场法术脆弱）+ 梨诺（开关战技补能+高歌自然增幅）",
+      "01号位诀（实战主控 / 四二式 肃阵+动火3件，跨属性22s腐蚀+50%自然增伤+应龙设囹圄战技提前引爆返0.3格技力+1440%破晦诀明）+ 佩丽卡（重击闪链常驻导电易伤+电磁垫标触发腐蚀）+ 洁尔佩塔（信使充能+使命必达法伤+重力场法术脆弱）+ 梨诺（演唱攻刃+连携返技+高歌自然增幅）",
     mainControlOp: "诀",
-    buildSquad: (r) => [
-      createOperatorLoadout("诀", r?.["诀"], "main_dps"),
-      createOperatorLoadout("小刻", r?.["小刻"], "sub_dps"),
-      createOperatorLoadout("洁尔佩塔", r?.["洁尔佩塔"], "support"),
-      createOperatorLoadout("梨诺", r?.["梨诺"], "support"),
-    ],
+    buildSquad: (r) => {
+      const aglina = createOperatorLoadout("洁尔佩塔", r?.["洁尔佩塔"], "support");
+      aglina.equipIds = pickEquipSetForSuit("suit_atk02", "wisd", "elem_dmg");
+      return [
+        createOperatorLoadout("诀", r?.["诀"], "main_dps"),
+        createOperatorLoadout("佩丽卡", r?.["佩丽卡"], "sub_dps"),
+        aglina,
+        createOperatorLoadout("梨诺", r?.["梨诺"], "support"),
+      ];
+    },
   },
   {
     id: "pulse_zhuangfy_conduct",
@@ -1214,7 +1272,7 @@ export function createDefaultCombatState(
   const defaultEnemy = COMBAT_CATALOG.enemies[0];
   const defaultPreset = COMBAT_SQUAD_PRESETS[0];
   return {
-    version: 7,
+    version: 8,
     presetId: defaultPreset.id,
     startMode: "cold",
     horizonSeconds: 0,
@@ -1240,8 +1298,15 @@ export function sanitizeCombatState(
   const fallback = createDefaultCombatState(roster);
   if (!raw || typeof raw !== "object") return fallback;
 
-  const squad =
-    Array.isArray(raw.squad) && raw.squad.length === 4
+  const migrateLegacyJueMainPreset =
+    (raw.version ?? 1) < 8 && raw.presetId === "nature_jue_main";
+  const jueMainPreset = migrateLegacyJueMainPreset
+    ? COMBAT_SQUAD_PRESETS.find((p) => p.id === "nature_jue_main")
+    : undefined;
+
+  const squad = migrateLegacyJueMainPreset && jueMainPreset
+    ? jueMainPreset.buildSquad(roster)
+    : Array.isArray(raw.squad) && raw.squad.length === 4
       ? (raw.squad.map((slot, idx) => {
           if (!slot || !COMBAT_CATALOG.operators[slot.operatorName]) {
             return fallback.squad[idx];
@@ -1274,16 +1339,32 @@ export function sanitizeCombatState(
             raw.presetId !== "custom";
           const migrateUtilityGear =
             (raw.version ?? 1) < 6 && roleWasInvalidUtilityDps;
+          const migrateLegacyJueDpsGear =
+            (raw.version ?? 1) < 8 &&
+            slot.operatorName === "诀" &&
+            (sanitizedRole === "main_dps" || sanitizedRole === "sub_dps") &&
+            (slot.weaponId === "wpn_funnel_0009" ||
+              (Array.isArray(slot.equipIds) &&
+                slot.equipIds.some(
+                  (id) =>
+                    typeof id === "string" &&
+                    (id.includes("suit_atb01") || id.includes("suit_usp"))
+                )));
           return {
             ...base,
             ...slot,
             role: sanitizedRole,
             weaponId:
-              !savedWpn || isLegacyPresetStarterWpn || migrateUtilityGear
+              !savedWpn ||
+              isLegacyPresetStarterWpn ||
+              migrateUtilityGear ||
+              migrateLegacyJueDpsGear
                 ? base.weaponId
                 : slot.weaponId,
             equipIds:
-              isLegacyPresetEquipRefresh || migrateUtilityGear
+              isLegacyPresetEquipRefresh ||
+              migrateUtilityGear ||
+              migrateLegacyJueDpsGear
                 ? base.equipIds
                 : slot.equipIds,
             battleRule: migrateUtilityGear ? base.battleRule : slot.battleRule,
@@ -1364,7 +1445,7 @@ export function sanitizeCombatState(
     Math.max(-80, Math.min(90, Number(val ?? defVal)));
 
   return {
-    version: 7,
+    version: 8,
     presetId:
       typeof raw.presetId === "string" ? raw.presetId : fallback.presetId,
     startMode: raw.startMode === "hot" ? "hot" : "cold",

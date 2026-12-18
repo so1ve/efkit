@@ -10,12 +10,17 @@ import type {
   RotationRoundSummary,
   SingleModeSimulationResult,
 } from "./evaluate";
+import {
+  EMPTY_ENEMY_SNAPSHOT,
+  EMPTY_HUD_SNAPSHOT,
+  type StepEnemySnapshot,
+  type StepHudSnapshot,
+} from "./hud-snapshot";
 import type { OperatorCombatLoadout } from "./panel";
 import {
   SP_NATURAL_REGEN_PER_SEC,
   type RotationAxis,
   type SimulatedTimelineStep,
-  type StepHudSnapshot,
 } from "./runtime";
 
 export const PLAYBACK_SPEED_OPTIONS = [0.5, 1, 1.5, 2] as const;
@@ -96,25 +101,10 @@ export interface RecentKeyToken {
   key: string;
   category: KeyTokenCategory;
   operatorName: string;
+  actionTag?: string;
   slotNumber: number;
   timeSec: number;
   isLatest: boolean;
-}
-
-export interface ParsedEnemyVisualState {
-  inflictElement: CombatElement | null;
-  inflictStacks: number;
-  armorBreakStacks: number;
-  isStaggered: boolean;
-  hasTangWaterField: boolean;
-  hasJueMatrix: boolean;
-  hasJsspsiInkPool: boolean;
-  isFrozen: boolean;
-  isBurning: boolean;
-  isConduct: boolean;
-  isCorrupt: boolean;
-  anomalyTags: string[];
-  fieldAndDebuffTags: string[];
 }
 
 export interface PlaybackFrameSnapshot {
@@ -149,8 +139,7 @@ export interface PlaybackFrameSnapshot {
   liveMainControlOp: string;
   /** 0..1 long-press hold progress during Ultimate initiation, or 0 otherwise */
   ultHoldProgress: number;
-  liveEnemyBadges: readonly string[];
-  enemyVisual: ParsedEnemyVisualState;
+  enemyVisual: StepEnemySnapshot;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -488,8 +477,8 @@ export function buildStepOperationGuide(
       beats.push({
         index: 0,
         subHitCount: 1,
-        label: "等技力",
-        keyToken: "走位",
+        label: "过程回技",
+        keyToken: "",
         startFrac: 0,
         endFrac: waitFrac,
         impactFrac: waitFrac * 0.5,
@@ -657,7 +646,12 @@ export function buildStepOperationGuide(
   }
 
   const isInkWait =
-    step.orbHint === "笔意结算" || step.actionLabel.includes("笔意");
+    step.waitReason === "ink_settle" ||
+    step.orbHint?.includes("笔意") ||
+    step.actionLabel.includes("笔意");
+  const isComboCdWait =
+    step.waitReason === "combo_cd" ||
+    Boolean(step.orbHint?.startsWith("等待") && !isInkWait);
   return {
     slotNumber,
     isOnFieldMain: true,
@@ -668,8 +662,12 @@ export function buildStepOperationGuide(
       {
         index: 0,
         subHitCount: 1,
-        label: isInkWait ? "等笔意炸" : `攒至${formatSpBars(step.spAfter)}`,
-        keyToken: "走位",
+        label: isInkWait
+          ? "等待笔意炸"
+          : isComboCdWait
+            ? (step.orbHint ?? "等待连携")
+            : `回至${formatSpBars(step.spAfter)}`,
+        keyToken: isInkWait || isComboCdWait ? "等待" : "",
         startFrac: 0,
         endFrac: 1,
         impactFrac: isInkWait ? 0.92 : 0.5,
@@ -704,15 +702,35 @@ function collectRecentKeyTokens(
       if (timeSec + 1e-5 < beatTime) break;
 
       let category: KeyTokenCategory = "skill";
-      if (st.kind === "combo_skill") category = "combo";
-      else if (st.kind === "ultimate_skill" || st.kind === "ultimate_p2") {
+      let actionTag = "战技";
+      if (st.kind === "combo_skill") {
+        category = "combo";
+        actionTag = "连携";
+      } else if (st.kind === "ultimate_skill" || st.kind === "ultimate_p2") {
         category = "ult";
+        actionTag = st.kind === "ultimate_p2" ? "二段" : "终结";
       } else if (st.kind === "attack_chain") {
         category = beat.isHeavyFinal ? "heavy" : "attack";
+        actionTag = beat.isHeavyFinal ? "重击" : beat.label;
       } else if (st.kind === "plunging_attack") {
         category = beat.isHeavyFinal ? "heavy" : "move";
+        actionTag = beat.isHeavyFinal ? "下落" : "起跳";
+      } else if (st.kind === "stance_cancel") {
+        category = "skill";
+        actionTag = st.operatorName === "祀" ? "收笔" : "收尾";
+      } else if (st.kind === "liino_toggle") {
+        category = "skill";
+        actionTag = "开关";
       } else if (st.kind === "wait_sp" || st.kind === "field_pickup") {
         category = "wait";
+        actionTag =
+          st.kind === "field_pickup"
+            ? "拾取"
+            : st.waitReason === "combo_cd" && st.waitTargetOperator
+              ? `等${st.waitTargetOperator}连携`
+              : st.waitReason === "ink_settle"
+                ? "等笔意"
+                : "等待";
       }
 
       tokens.push({
@@ -720,6 +738,7 @@ function collectRecentKeyTokens(
         key: beat.keyToken,
         category,
         operatorName: st.operatorName,
+        actionTag,
         slotNumber: guide.slotNumber,
         timeSec: beatTime,
         isLatest: false,
@@ -789,14 +808,13 @@ function collectLitComboPrompts(
       (immediateNext.actionLabel.includes("二段") ||
         immediateNext.triggerSource.includes("二段"));
 
-    // Unified QTE circle ripples & consumes cleanly on E press (0..0.42 of cast); if 洛茜 二段 follows immediately, transition cleanly to Stage 2 ready at 0.30!
-    if (
-      stepProgress <= (hasSameOpStage2FollowUp ? 0.3 : 0.42)
-    ) {
+    // Unified QTE circle slams & ripples conspicuously on E press (0..0.72 of cast); if 洛茜 二段 follows immediately, transition cleanly to Stage 2 ready at 0.40!
+    const firingSpan = hasSameOpStage2FollowUp ? 0.4 : 0.72;
+    if (stepProgress <= firingSpan) {
       pushPrompt(
         activeStep,
         "firing",
-        clamp(stepProgress / (hasSameOpStage2FollowUp ? 0.3 : 0.42), 0, 1),
+        clamp(stepProgress / firingSpan, 0, 1),
         true
       );
     }
@@ -864,102 +882,6 @@ function collectLitComboPrompts(
   return prompts;
 }
 
-const CN_TO_ELEMENT: Record<string, CombatElement> = {
-  物理: "Physical",
-  灼热: "Fire",
-  电磁: "Pulse",
-  寒冷: "Cryst",
-  自然: "Natural",
-};
-
-export function parseEnemyVisualState(
-  badges: readonly string[]
-): ParsedEnemyVisualState {
-  let inflictElement: CombatElement | null = null;
-  let inflictStacks = 0;
-  let armorBreakStacks = 0;
-  let isStaggered = false;
-  let hasTangWaterField = false;
-  let hasJueMatrix = false;
-  let hasJsspsiInkPool = false;
-  let isFrozen = false;
-  let isBurning = false;
-  let isConduct = false;
-  let isCorrupt = false;
-  const anomalyTags: string[] = [];
-  const fieldAndDebuffTags: string[] = [];
-
-  for (const b of badges) {
-    if (b.startsWith("失衡易伤")) {
-      isStaggered = true;
-      continue;
-    }
-    const breakMatch = /^破防\s*(\d+)层/.exec(b);
-    if (breakMatch) {
-      armorBreakStacks = Number(breakMatch[1]);
-      continue;
-    }
-    const infMatch = /^(寒冷|灼热|电磁|自然)附着\s*(\d+)层/.exec(b);
-    if (infMatch) {
-      inflictElement = CN_TO_ELEMENT[infMatch[1]] ?? null;
-      inflictStacks = Number(infMatch[2]);
-      continue;
-    }
-    if (b === "冻结") {
-      isFrozen = true;
-      anomalyTags.push(b);
-      continue;
-    }
-    if (b === "燃烧") {
-      isBurning = true;
-      anomalyTags.push(b);
-      continue;
-    }
-    if (b.startsWith("导电") || b.startsWith("全伤导电")) {
-      isConduct = true;
-      anomalyTags.push(b);
-      continue;
-    }
-    if (b.startsWith("腐蚀")) {
-      isCorrupt = true;
-      anomalyTags.push(b);
-      continue;
-    }
-    if (b.startsWith("碎甲")) {
-      anomalyTags.push(b);
-      continue;
-    }
-    if (b.startsWith("古老图形")) hasTangWaterField = true;
-    if (b.startsWith("破晦阵") || b.startsWith("囹圄")) hasJueMatrix = true;
-    if (b.startsWith("笔意真伤池")) hasJsspsiInkPool = true;
-    fieldAndDebuffTags.push(b);
-  }
-
-  return {
-    inflictElement,
-    inflictStacks,
-    armorBreakStacks,
-    isStaggered,
-    hasTangWaterField,
-    hasJueMatrix,
-    hasJsspsiInkPool,
-    isFrozen,
-    isBurning,
-    isConduct,
-    isCorrupt,
-    anomalyTags,
-    fieldAndDebuffTags,
-  };
-}
-
-const EMPTY_HUD_SNAPSHOT: StepHudSnapshot = {
-  poisePct: 0,
-  mechanisms: [],
-  activeUltDurations: {},
-  battleSkillOverride: {},
-  hudBuffChips: [],
-};
-
 function interpolateHudSnapshotAtTime(
   base: StepHudSnapshot | undefined,
   dtAfterBaseEndSec: number
@@ -990,21 +912,22 @@ function interpolateHudSnapshotAtTime(
       jueP2.windowTotalSec,
       jueP2.windowRemainSec - dtAfterBaseEndSec
     );
-    jueP2 =
-      rem > 0.04
-        ? { ...jueP2, windowRemainSec: rem }
-        : undefined;
+    jueP2 = rem > 0.04 ? { ...jueP2, windowRemainSec: rem } : undefined;
   }
 
   const hudBuffChips = base.hudBuffChips
     .map((c) => ({
       ...c,
-      remainSec: Math.min(c.totalSec, Math.max(0, c.remainSec - dtAfterBaseEndSec)),
+      remainSec: Math.min(
+        c.totalSec,
+        Math.max(0, c.remainSec - dtAfterBaseEndSec)
+      ),
     }))
     .filter((c) => c.remainSec > 0.04);
 
   return {
     poisePct: base.poisePct,
+    enemy: base.enemy,
     mechanisms,
     activeUltDurations,
     battleSkillOverride: base.battleSkillOverride,
@@ -1088,8 +1011,7 @@ export function interpolatePlaybackFrame(
       liveHud: EMPTY_HUD_SNAPSHOT,
       liveMainControlOp: mainControlOp,
       ultHoldProgress: 0,
-      liveEnemyBadges: [],
-      enemyVisual: parseEnemyVisualState([]),
+      enemyVisual: EMPTY_ENEMY_SNAPSHOT,
     };
   }
 
@@ -1331,10 +1253,8 @@ export function interpolatePlaybackFrame(
   const mainImpactFrac =
     operation.beats[operation.beats.length - 1]?.impactFrac ?? 0.3;
   const impactLanded = stepProgress >= mainImpactFrac;
-  const prevBadges = prevGlobalStep?.enemyBadges ?? [];
-  const prevVisual = parseEnemyVisualState(prevBadges);
-  const postVisual = parseEnemyVisualState(activeStep.enemyBadges);
-  const liveEnemyBadges = impactLanded ? activeStep.enemyBadges : prevBadges;
+  const prevVisual = prevGlobalStep?.hudState.enemy ?? EMPTY_ENEMY_SNAPSHOT;
+  const postVisual = activeStep.hudState.enemy;
   const enemyVisual = impactLanded ? postVisual : prevVisual;
 
   const liveHud = impactLanded
@@ -1402,7 +1322,6 @@ export function interpolatePlaybackFrame(
     liveHud,
     liveMainControlOp,
     ultHoldProgress,
-    liveEnemyBadges,
     enemyVisual,
   };
 }

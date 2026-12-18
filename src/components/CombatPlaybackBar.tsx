@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -18,6 +18,7 @@ import {
   type PlaybackWindow,
 } from "../lib/combat";
 import { CombatStageCanvas } from "./CombatStageCanvas";
+import { OperatorAvatar } from "./OperatorAvatar";
 
 function keycapClass(cat: KeyTokenCategory, isLatest: boolean): string {
   const latestRing = isLatest
@@ -91,7 +92,19 @@ export function CombatPlaybackHud({
   onClose: () => void;
 }) {
   const scrubRef = useRef<HTMLDivElement>(null);
+  const keyStripRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
+
+  const latestKeyId =
+    frame.recentKeys.length > 0
+      ? frame.recentKeys[frame.recentKeys.length - 1].id
+      : "";
+  useEffect(() => {
+    const el = keyStripRef.current;
+    if (el) {
+      el.scrollLeft = el.scrollWidth;
+    }
+  }, [latestKeyId]);
 
   const seekFromClientX = (clientX: number) => {
     const el = scrubRef.current;
@@ -352,25 +365,42 @@ export function CombatPlaybackHud({
         {/* Centered Compact Recent Key Strip Right Above Boss Bar */}
         <div
           data-testid="recent-key-history"
-          className="flex h-7 items-center justify-center gap-1.5 overflow-hidden rounded border border-[var(--border)] bg-[var(--surface)] px-2"
+          className="flex min-h-7 items-center justify-between gap-1.5 overflow-hidden rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5"
         >
-          <span className="shrink-0 text-[11px] font-bold text-[var(--ink-muted)]">
-            最近键位
-          </span>
-          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto py-0.5">
+          <div
+            ref={keyStripRef}
+            className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5 pr-1"
+          >
+            <span className="shrink-0 text-[11px] font-bold text-[var(--ink-muted)]">
+              键位
+            </span>
             {compactRecentKeys.length === 0 ? (
               <span className="text-[11px] text-[var(--ink-muted)]">—</span>
             ) : (
               compactRecentKeys.map((tok) => (
                 <span
                   key={tok.id}
-                  title={`${tok.operatorName} (${tok.timeSec.toFixed(1)}s)`}
-                  className={`inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded border border-b-2 px-1.5 font-display-num text-[11px] font-bold whitespace-nowrap transition-transform ${keycapClass(
+                  title={`${tok.operatorName} ${tok.actionTag ?? ""} (${tok.timeSec.toFixed(1)}s)`}
+                  className={`inline-flex h-5 min-w-5 shrink-0 items-center justify-center gap-1 rounded border border-b-2 px-1.5 font-display-num text-[11px] font-bold whitespace-nowrap transition-transform ${keycapClass(
                     tok.category,
                     tok.isLatest
                   )}`}
                 >
-                  {tok.key}
+                  {tok.isLatest && tok.category !== "wait" && (
+                    <OperatorAvatar
+                      name={tok.operatorName}
+                      size="xs"
+                      className="!h-3.5 !w-3.5 !rounded-full ring-1 ring-white/75"
+                    />
+                  )}
+                  <span>{tok.key}</span>
+                  {tok.isLatest && tok.actionTag && (
+                    <span className="font-sans text-[10.5px] font-extrabold">
+                      {tok.category === "wait"
+                        ? tok.actionTag
+                        : `${tok.operatorName}${tok.actionTag}`}
+                    </span>
+                  )}
                 </span>
               ))
             )}

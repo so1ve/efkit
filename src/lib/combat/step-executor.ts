@@ -19,6 +19,10 @@ import {
   type OperatorPanelStats,
 } from "./panel";
 import {
+  collectEnemyBadges,
+  snapshotStepHudState,
+} from "./hud-snapshot";
+import {
   activeEffects,
   addPoiseDamage,
   addSp,
@@ -28,13 +32,11 @@ import {
   applyPhysicalAnomaly,
   applyWeaponAndSuitProcsOnCast,
   checkComboTriggerReady,
-  collectEnemyBadges,
   computeDamageBreakdown,
   describeMissingComboCondition,
   distributeTeamSpUltCharge,
   recordPograniSpRecovery,
   settleExpiredJsspsiInk,
-  snapshotStepHudState,
   SP_NATURAL_REGEN_PER_SEC,
   triggerChangxiSuitIfEquipped,
   triggerForcedAnomaly,
@@ -45,6 +47,7 @@ import {
   type SimRuntime,
   type SimulatedTimelineStep,
   type StepRuntimeDiagnostics,
+  type WaitStepReason,
 } from "./runtime";
 
 const TEAM_ULT_BUFFER_OPERATORS = new Set([
@@ -1314,12 +1317,31 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
       refundSp += skills.jue_sp_return_wisd;
       mult += skills.jue_prison_det_mult;
       rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
-        id: "vuln:jue_nc",
-        label: "诀(阵诀 智)引爆双脆弱",
-        element: "All",
+        id: "vuln:jue_combo_cryst",
+        label: "应龙寒冷脆弱",
+        element: "Cryst",
         value: skills.jue_vuln_base,
-        expiresAt: rt.t + 6,
+        expiresAt: rt.t + 8,
       });
+      rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
+        id: "vuln:jue_combo_nat",
+        label: "应龙自然脆弱",
+        element: "Natural",
+        value: skills.jue_vuln_base,
+        expiresAt: rt.t + 8,
+      });
+      if (
+        panel.weaponSkillId === "sk_wpn_funnel_0016" &&
+        panel.weaponSkillBb.atk_up2
+      ) {
+        rt.selfAtkBuffs = upsertTimedEffect(rt.selfAtkBuffs, {
+          id: `${opName}:suzhen_atk`,
+          owner: opName,
+          label: "四二式肃阵攻刃",
+          value: panel.weaponSkillBb.atk_up2,
+          expiresAt: rt.t + (panel.weaponSkillBb.duration2 ?? 20),
+        });
+      }
       actionLabel = "摧玉网格（阵诀 智 提前引爆囹圄 +500%激光 / 返0.3格技力）";
       microTechTag = "提前引爆囹圄 (返0.3格技力)";
     } else if (!isWisd && microTechs.juePrisonPullAndDetonate) {
@@ -1335,9 +1357,11 @@ function execBattleSkillStep(ctx: StepExecContext): StepOutcome {
     );
     orbHint = detonatedPrison
       ? "引爆囹圄"
-      : rt.inflictElem && rt.inflictStacks > 0
-        ? formatInflictionOrbHint(rt.inflictElem, rt.inflictStacks)
-        : "挂自然";
+      : reactionBreakdown?.hitLabel.includes("腐蚀")
+        ? "触发腐蚀"
+        : rt.inflictElem && rt.inflictStacks > 0
+          ? formatInflictionOrbHint(rt.inflictElem, rt.inflictStacks)
+          : "挂自然";
   } else if (opName === "庄方宜") {
     const inUlt = rt.zhuangUltUntil > rt.t;
     const hadConduct = rt.conductUntil > rt.t;
@@ -3016,24 +3040,17 @@ function execUltimateSkillStep(ctx: StepExecContext): StepOutcome {
     rt.jueP2Ready = false;
     rt.jueP2WindowUntil = 0;
     if (isWisd) {
+      const ampRate = (loadout.potential ?? 0) >= 5 ? 0.4 : 0.24;
       rt.teamAmpBuffs = upsertTimedEffect(rt.teamAmpBuffs, {
         id: "self_jue_amp",
         owner: "诀",
         label: "阵诀 智法术增幅",
         element: "Spell",
-        value: 0.24,
+        value: ampRate,
         expiresAt: rt.t + 15,
       });
-      reactionBreakdown = triggerForcedAnomaly(
-        rt,
-        panel,
-        loadout,
-        target,
-        "corrupt",
-        skills.jue_corrupt_dur
-      );
-      actionLabel = "破晦（设破晦阵+强制25s腐蚀+24%法术增幅，待2重击开二段）";
-      orbHint = "破晦腐蚀";
+      actionLabel = `破晦（设破晦阵+${Math.round(ampRate * 100)}%法术增幅，待2重击开二段）`;
+      orbHint = "设破晦阵";
     } else {
       const vul = Math.min(0.128, panel.will * 0.0002);
       rt.enemyVulnDebuffs = upsertTimedEffect(rt.enemyVulnDebuffs, {
@@ -3603,8 +3620,15 @@ export function executeStepOnRuntime(
     const waitDur = Math.max(0.4, spec.waitSeconds ?? 1.5);
     const hadInkBeforeWait = rt.jsspsiInkUntil > rt.t;
     const coolingCombosBefore = squad
-      .map((s) => s.operatorName)
-      .filter((nm) => (rt.comboReadyAt[nm] ?? 0) > rt.t + 0.15);
+      .map((s) => ({
+        nm: s.operatorName,
+        remBefore: (rt.comboReadyAt[s.operatorName] ?? 0) - rt.t,
+      }))
+      .filter((x) => x.remBefore > 0.25)
+      .sort((a, b) => a.remBefore - b.remBefore);
+    const pureSpToOneBarSec =
+      spBefore < 100 ? (100 - spBefore) / SP_NATURAL_REGEN_PER_SEC : 0;
+
     advanceTime(rt, waitDur);
     rt.recentEvents.clear();
     const expiredDuringWait = settleExpiredJsspsiInk(rt, false);
@@ -3617,26 +3641,48 @@ export function executeStepOnRuntime(
       }
     }
     const waitGain = Math.round(rt.sp - spBefore);
-    const readyComboOp = coolingCombosBefore.find(
-      (nm) => (rt.comboReadyAt[nm] ?? 0) <= rt.t + 0.35
-    );
     const settledInkNow = hadInkBeforeWait && rt.jsspsiInkUntil === 0;
 
+    // Detect if this wait is genuinely holding for a teammate's Combo Skill cooldown
+    // (including 0..2.65s lead-in alignment before the triggering battle skill)
+    const comboBottleneck = coolingCombosBefore.find(({ nm, remBefore }) => {
+      const remAfter = (rt.comboReadyAt[nm] ?? 0) - rt.t;
+      const unlockedOrAligned =
+        remAfter <= 0.45 || (remBefore > 2.65 && remAfter <= 2.65);
+      return (
+        unlockedOrAligned &&
+        (spBefore >= 100 || waitDur > pureSpToOneBarSec + 0.45)
+      );
+    });
+    const fallbackComboWaitOp =
+      !comboBottleneck && spBefore >= 100 && coolingCombosBefore.length > 0
+        ? coolingCombosBefore[0].nm
+        : undefined;
+    const comboWaitOp = comboBottleneck?.nm ?? fallbackComboWaitOp;
+
+    let waitReason: WaitStepReason;
+    let waitTargetOperator: string | undefined;
     let waitCue: string;
+    let waitActionLabel: string;
+    let waitTriggerSource: string;
+
     if (settledInkNow) {
-      waitCue = "笔意结算";
-    } else if (rt.sp >= 295 && spBefore < 288) {
-      waitCue = "攒满3格技力";
-    } else if (Math.abs(rt.sp - 200) <= 7 && spBefore < 188) {
-      waitCue = "攒满2格技力";
-    } else if (Math.abs(rt.sp - 100) <= 7 && spBefore < 90) {
-      waitCue = "攒满1格技力";
-    } else if (waitGain >= 12 && spBefore < 285) {
-      waitCue = `攒至${formatSpBars(rt.sp)}`;
-    } else if (readyComboOp) {
-      waitCue = `等${readyComboOp}连携`;
+      waitReason = "ink_settle";
+      waitTargetOperator = "祀";
+      waitCue = "等待笔意炸";
+      waitActionLabel = `等待笔意到期结算（约 ${waitDur.toFixed(1)}s）`;
+      waitTriggerSource = "等待机制结算";
+    } else if (comboWaitOp) {
+      waitReason = "combo_cd";
+      waitTargetOperator = comboWaitOp;
+      waitCue = `等待${comboWaitOp}连携`;
+      waitActionLabel = `等待 ${comboWaitOp} 连携冷却转好（约 ${waitDur.toFixed(1)}s）`;
+      waitTriggerSource = "等待连携冷却";
     } else {
-      waitCue = "走位等连携";
+      waitReason = "sp_process";
+      waitCue = `回至${formatSpBars(rt.sp)}`;
+      waitActionLabel = `过程回技至 ${formatSpBars(rt.sp)}（约 ${waitDur.toFixed(1)}s，无需死等，可穿插平A/重击加速）`;
+      waitTriggerSource = "过程回技过渡";
     }
 
     const inkRemAfterWait =
@@ -3653,18 +3699,16 @@ export function executeStepOnRuntime(
       roundKey,
       roundLabel,
       orbHint: waitCue,
+      waitReason,
+      ...(waitTargetOperator ? { waitTargetOperator } : {}),
       operatorName: opName,
       kind: "wait_sp",
-      actionLabel: settledInkNow
-        ? `等笔意炸完并攒至 ${formatSpBars(rt.sp)}（约 ${waitDur.toFixed(1)}s）`
-        : readyComboOp && waitGain < 12
-          ? `走位等 ${readyComboOp} 连携转好（约 ${waitDur.toFixed(1)}s）`
-          : `走位${waitCue}（约 ${waitDur.toFixed(1)}s）`,
-      triggerSource: "实战走位攒技",
+      actionLabel: waitActionLabel,
+      triggerSource: waitTriggerSource,
       spBefore: Math.round(spBefore),
       spAfter: Math.round(rt.sp),
       spDeltaNote:
-        waitGain > 0 ? `+${formatSpBars(waitGain)} 自然回转` : "技力已满3格",
+        waitGain > 0 ? `+${formatSpBars(waitGain)} 过程回转` : "技力已满3格",
       ...(inkRemAfterWait != null ? { inkRemainingSec: inkRemAfterWait } : {}),
       ultPctAfter: snapshotUltPct(rt, squad),
       enemyBadges: collectEnemyBadges(rt),
