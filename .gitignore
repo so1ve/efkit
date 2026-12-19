@@ -1,7 +1,10 @@
 node_modules/
 dist/
-crates/solver/target/
+target/
 .DS_Store
 *.log
 .env
 .env.*
+.devenv/
+.direnv/
+devenv.local.nix

@@ -25,20 +25,32 @@
 
 ## 本地开发
 
-前端开发与构建（仓库已内置预编译 WASM，直接运行即可）：
+devenv 通过 `so1ve/js-toolchain-overlay` 使用 Node.js 26，并通过 `rust-toolchain.toml` 使用最新 Rust nightly 与 `wasm-bindgen` 工具链，同时已配置 direnv：
 
 ```bash
+direnv allow
+# 或手动进入开发环境
+devenv shell
+
 npm install
 npm run dev
 ```
 
-如需修改 Rust 求解器并重新编译 WASM（需要 `rustup target add wasm32-unknown-unknown` 与 `wasm-bindgen-cli`）：
+若未使用 Nix / devenv，请准备 Node.js 26+、Rust nightly（含 `wasm32-unknown-unknown` 目标）以及与 `crates/solver/Cargo.toml` 一致的 `wasm-bindgen` CLI（当前为 `0.2.130`）。
+
+常用命令：
 
 ```bash
+npm run typecheck
+npm run test:ts
 npm run test:rust
-npm run build:wasm
+npm test
 npm run build
+npm run build:wasm
+npm run build:all
 ```
+
+仓库已内置预编译 WASM。修改 Rust 求解器后，`npm run build:wasm` 会重新生成 `src/wasm`，`npm run build:all` 会先更新 WASM 再构建前端；`npm run build` 仅执行类型检查与前端打包。`npm test` 同时运行 TypeScript 回归测试与 Rust 求解器测试。
 
 ## 部署（GitHub Pages）
 

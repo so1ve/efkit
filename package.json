@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5180",
-    "build:wasm": "cargo build --manifest-path crates/solver/Cargo.toml --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir src/wasm crates/solver/target/wasm32-unknown-unknown/release/endfield_solver.wasm",
-    "test:rust": "cargo test --manifest-path crates/solver/Cargo.toml --release",
+    "build:wasm": "cargo build -p endfield_solver --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir src/wasm target/wasm32-unknown-unknown/release/endfield_solver.wasm",
+    "typecheck": "tsc --noEmit",
+    "test:ts": "node scripts/test-ts.mjs",
+    "test:rust": "cargo test -p endfield_solver --release",
+    "test": "npm run test:ts && npm run test:rust",
     "build": "tsc --noEmit && vite build",
     "build:all": "npm run build:wasm && npm run build",
     "preview": "vite preview --host 127.0.0.1 --port 5180"
@@ -14,17 +17,19 @@
   "dependencies": {
     "@fontsource/barlow-condensed": "^5.3.1",
     "driver.js": "^1.14.0",
-    "lucide-react": "^0.511.0",
+    "lucide-react": "^1.94.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.7",
-    "@types/react": "^19.1.4",
-    "@types/react-dom": "^19.1.5",
-    "@vitejs/plugin-react": "^4.5.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "esbuild": "^0.28.2",
     "tailwindcss": "^4.1.7",
-    "typescript": "^5.8.3",
-    "vite": "^6.3.5"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   }
 }
