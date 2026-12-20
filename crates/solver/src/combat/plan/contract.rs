@@ -455,7 +455,7 @@ pub fn resolve_squad_roles(
             && panel.weapon_passive.kind == crate::combat::equipment::weapons::WeaponProcKind::Jet
             && resolved != ResolvedRole::PureSupport
         {
-            badge = Some("J.E.T.副核".to_string());
+            badge = Some("J.E.T.副C".to_string());
         }
         raw_roles.push((resolved, badge));
     }

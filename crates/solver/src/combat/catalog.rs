@@ -30,12 +30,28 @@ pub struct BattleConst {
     pub atk_rate_of_sub: f64,
     #[serde(rename = "efficiencyOfDEF", default = "default_def_eff")]
     pub efficiency_of_def: f64,
+    #[serde(rename = "efficiencyOfSTR", default = "default_str_eff")]
+    pub efficiency_of_str: f64,
+    #[serde(rename = "efficiencyOfAGI", default = "default_milli_eff")]
+    pub efficiency_of_agi: f64,
+    #[serde(rename = "efficiencyOfWISD", default = "default_milli_eff")]
+    pub efficiency_of_wisd: f64,
+    #[serde(rename = "recoverEfficiencyOfWILL", default = "default_milli_eff")]
+    pub recover_efficiency_of_will: f64,
     pub max_resistance: f64,
     pub equip_enhance_ratios: Vec<f64>,
 }
 
 fn default_def_eff() -> f64 {
     0.01
+}
+
+fn default_str_eff() -> f64 {
+    5.0
+}
+
+fn default_milli_eff() -> f64 {
+    0.001
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -258,7 +274,8 @@ impl CatalogOperator {
         for tier in group {
             if tier.break_stage <= break_stage {
                 match chosen {
-                    Some(prev) if prev.break_stage > tier.break_stage => {}
+                    Some(prev)
+                        if (prev.break_stage, prev.level) > (tier.break_stage, tier.level) => {}
                     _ => chosen = Some(tier),
                 }
             }
@@ -366,6 +383,10 @@ pub struct CatalogEquip {
     pub name: String,
     pub part: u8,
     pub suit_id: String,
+    #[serde(default)]
+    pub min_wear_lv: u8,
+    #[serde(default)]
+    pub base_def: i32,
     pub mods: Vec<CatalogEquipMod>,
 }
 

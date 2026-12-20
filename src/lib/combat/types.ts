@@ -125,7 +125,11 @@ export interface OperatorPanelReport {
   baseOpAtk: number;
   baseWeaponAtk: number;
   baseAtkTotal: number;
+  baseHp: number;
   hp: number;
+  equipDef: number;
+  def: number;
+  baseAttrs: [number, number, number, number];
   strVal: number;
   agiVal: number;
   wisdVal: number;
@@ -145,6 +149,11 @@ export interface OperatorPanelReport {
   comboCdReduction: number;
   poiseBonus: number;
   brokenDmgBonus: number;
+  healOutputBonus: number;
+  healTakenBonus: number;
+  dmgTakenReduction: number;
+  physRes: number;
+  spellRes: number;
   normalAttackDmgBonus: number;
   battleSkillDmgBonus: number;
   comboSkillDmgBonus: number;
@@ -486,6 +495,34 @@ export interface ResistanceTierEvalReport {
   combatDps: number;
 }
 
+export interface SkillMasteryEntryReport {
+  skillIndex: number;
+  slotKey: "attack" | "battle" | "combo" | "ultimate";
+  slotLabel: string;
+  skillName: string;
+  priorityTier: number;
+  tierLabel: string;
+  casts: number;
+  teamDpsGainPct: number;
+  personalGainPct: number;
+  isThresholdCritical: boolean;
+  highlightNote: string;
+}
+
+export interface OperatorMasteryPriorityReport {
+  slot: number;
+  operatorId: string;
+  operatorName: string;
+  expression: string;
+  fullM3TeamGainPct: number;
+  skills: [
+    SkillMasteryEntryReport,
+    SkillMasteryEntryReport,
+    SkillMasteryEntryReport,
+    SkillMasteryEntryReport,
+  ];
+}
+
 export interface TierSolutionReport {
   tier: TierKey;
   tierLabel: string;
@@ -521,6 +558,7 @@ export interface TierSolutionReport {
   multiLane: MultiLaneReport;
   byOperator: OperatorContributionReport[];
   resistanceCurve: ResistanceTierEvalReport[];
+  masteryBySlot?: OperatorMasteryPriorityReport[];
   issues: AuditIssueReport[];
 }
 
@@ -605,11 +643,8 @@ export interface ChargeGearTierRowReport {
   isCurrent: boolean;
 }
 
-export interface WeaponTableRowReport {
-  weaponId: string;
-  weaponName: string;
-  rarity: number;
-  refineLabel: string;
+export interface WeaponPotentialTierReport {
+  potential: number;
   weaponRanks: [number, number, number];
   panelAtk: number;
   ultChargeEff: number;
@@ -618,7 +653,18 @@ export interface WeaponTableRowReport {
   relPersonalPct: number;
   relTeamPct: number;
   meetsCharge: boolean;
-  isCurrent: boolean;
+}
+
+export interface WeaponTableRowReport {
+  weaponId: string;
+  weaponName: string;
+  rarity: number;
+  skillSummary: string;
+  defaultPotential: number;
+  isSignature: boolean;
+  isRecommended: boolean;
+  isCurrentWeapon: boolean;
+  tiers: WeaponPotentialTierReport[];
 }
 
 export interface SuitTableRowReport {

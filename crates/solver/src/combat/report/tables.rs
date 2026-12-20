@@ -1,6 +1,7 @@
 use crate::combat::api::{
     ChargeGearTierRowReport, CombatTablesV2Request, CombatTablesV2Response,
-    PotentialLadderRowReport, ScenarioMode, SuitTableRowReport, WeaponTableRowReport,
+    PotentialLadderRowReport, ScenarioMode, SuitTableRowReport, WeaponPotentialTierReport,
+    WeaponTableRowReport,
 };
 use crate::combat::build::domain::{
     count_charge_pieces, enumerate_equip_tuples_for_suit, score_panel_damage_proxy,
@@ -236,7 +237,7 @@ pub fn compute_theorycraft_tables(
         });
     }
 
-    // 2. Weapon Comparison Table (all compatible 5★/6★ weapons at R1 & R6)
+    // 2. Weapon Comparison Table (1 row per compatible 5★/6★ weapon, pre-evaluating 0潜..5潜 tiers)
     let mut compat_weapons: Vec<&crate::combat::catalog::CatalogWeapon> = catalog
         .raw
         .weapons
@@ -247,19 +248,46 @@ pub fn compute_theorycraft_tables(
         .collect();
     compat_weapons.sort_by(|a, b| b.rarity.cmp(&a.rarity).then_with(|| a.id.cmp(&b.id)));
 
+    // Decompose focus slot's current weapon_ranks into essence bonuses + weapon potential (0..=5)
+    let r0 = focus_in.weapon_ranks[0].clamp(1, 9);
+    let r1 = focus_in.weapon_ranks[1].clamp(1, 9);
+    let r2 = focus_in.weapon_ranks[2].clamp(1, 9);
+    let ess3 = if r0 >= 8 && r1 >= 8 {
+        r2.saturating_sub(1).min(3)
+    } else if r0 <= 4 && r1 <= 4 {
+        0
+    } else {
+        r2.saturating_sub(1).min(1)
+    };
+    let cur_wpn_pot = r2.saturating_sub(1 + ess3).min(5);
+    let sig_wpn_id = cat_op.recommended_weapons.first().map(|s| s.as_str());
+
     let mut weapon_rows = Vec::new();
     mod_squad = req.squad.clone();
     for wpn in compat_weapons {
-        for &(r_label, ranks) in &[("精1 (0+1)", [9u8, 9, 4]), ("满精 (精6)", [9u8, 9, 9])] {
+        let skill_summary = wpn
+            .skills
+            .iter()
+            .map(|s| {
+                s.name
+                    .replace('\u{00b7}', " ")
+                    .replace("提升 大", "")
+                    .replace("提升 中", "")
+                    .replace("提升 小", "")
+                    .replace("终结技充能效率", "充能")
+                    .replace("源石技艺强度", "技艺")
+            })
+            .collect::<Vec<_>>()
+            .join(" / ");
+
+        let mut tiers = Vec::with_capacity(6);
+        for pot in 0..=5u8 {
+            let ranks = [r0, r1, (1 + ess3 + pot).clamp(1, 9)];
             mod_squad[focus_idx].weapon_id = wpn.id.clone();
             mod_squad[focus_idx].weapon_ranks = ranks;
             let (patk, eff, _, pers, tdps) = eval_variant(&mod_squad);
-            let is_cur = wpn.id == focus_in.weapon_id && focus_in.weapon_ranks[2] == ranks[2];
-            weapon_rows.push(WeaponTableRowReport {
-                weapon_id: wpn.id.clone(),
-                weapon_name: wpn.name.clone(),
-                rarity: wpn.rarity,
-                refine_label: r_label.to_string(),
+            tiers.push(WeaponPotentialTierReport {
+                potential: pot,
                 weapon_ranks: ranks,
                 panel_atk: patk,
                 ult_charge_eff: eff,
@@ -268,11 +296,37 @@ pub fn compute_theorycraft_tables(
                 rel_personal_pct: rel_pct(pers, base_personal),
                 rel_team_pct: rel_pct(tdps, base_team_dps),
                 meets_charge: eff + 1e-4 >= req_charge_eff,
-                is_current: is_cur,
             });
         }
+
+        let is_cur_wpn = wpn.id == focus_in.weapon_id;
+        let is_sig = sig_wpn_id == Some(wpn.id.as_str());
+        let is_rec = cat_op.recommended_weapons.iter().any(|id| id == &wpn.id);
+        weapon_rows.push(WeaponTableRowReport {
+            weapon_id: wpn.id.clone(),
+            weapon_name: wpn.name.replace('\u{00b7}', " "),
+            rarity: wpn.rarity,
+            skill_summary,
+            default_potential: cur_wpn_pot,
+            is_signature: is_sig,
+            is_recommended: is_rec,
+            is_current_weapon: is_cur_wpn,
+            tiers,
+        });
     }
-    weapon_rows.sort_by(|a, b| b.team_elapsed_dps.total_cmp(&a.team_elapsed_dps));
+    weapon_rows.sort_by(|a, b| {
+        let da = a
+            .tiers
+            .get(cur_wpn_pot as usize)
+            .map(|t| t.team_elapsed_dps)
+            .unwrap_or(0.0);
+        let db = b
+            .tiers
+            .get(cur_wpn_pot as usize)
+            .map(|t| t.team_elapsed_dps)
+            .unwrap_or(0.0);
+        db.total_cmp(&da)
+    });
 
     // 3. Equipment Suit Comparison Table
     let mut suit_rows = Vec::new();
@@ -387,15 +441,15 @@ pub fn compute_theorycraft_tables(
     }
     suit_rows.sort_by(|a, b| b.team_elapsed_dps.total_cmp(&a.team_elapsed_dps));
 
-    // 4. Potential & Signature Refine Ladder (`P0 R1` -> `P5 R1` -> `P5 R6`)
+    // 4. Operator & Weapon Potential Ladder (`0潜+0潜` -> `5潜+0潜` -> `5潜+满潜`)
     let ladder: &[(u8, u8, &str)] = &[
-        (0, 1, "0+1 基准"),
-        (1, 1, "1潜 + 专武精1"),
-        (2, 1, "2潜 + 专武精1"),
-        (3, 1, "3潜 + 专武精1"),
-        (4, 1, "4潜 + 专武精1"),
-        (5, 1, "5潜满潜 + 专武精1"),
-        (5, 6, "5+6 完全体"),
+        (0, 1, "干员0潜 + 武器0潜 (0+1基准)"),
+        (1, 1, "干员1潜 + 武器0潜"),
+        (2, 1, "干员2潜 + 武器0潜"),
+        (3, 1, "干员3潜 + 武器0潜"),
+        (4, 1, "干员4潜 + 武器0潜"),
+        (5, 1, "干员满潜 + 武器0潜"),
+        (5, 6, "干员满潜 + 武器满潜 (5+6)"),
     ];
     let mut potential_rows = Vec::new();
     mod_squad = req.squad.clone();

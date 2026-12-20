@@ -10,6 +10,7 @@ use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::plan::contract::SquadContractGraph;
 use crate::combat::plan::energy::compute_slot_charge_reports;
 use crate::combat::report::audit::audit_coverage_and_slack;
+use crate::combat::report::mastery::compute_squad_mastery_priorities;
 
 pub fn build_cue_sections(
     program: &[ProgramInstruction],
@@ -169,6 +170,21 @@ pub fn build_tier_solution_report(
 
     let graph = SquadContractGraph::build(squad, chosen_inputs);
     let charge_by_slot = compute_slot_charge_reports(squad, &sim.world, &graph, scenario);
+    let mastery_by_slot = if evaluate_res_curve {
+        compute_squad_mastery_priorities(
+            catalog,
+            squad,
+            chosen_inputs,
+            &sim,
+            target,
+            scenario,
+            horizon_combat_ms,
+            controller_slot,
+            &program,
+        )
+    } else {
+        Vec::new()
+    };
 
     let mut cues = Vec::with_capacity(program.len());
     let mut cum_dmg = 0.0_f64;
@@ -438,6 +454,7 @@ pub fn build_tier_solution_report(
         },
         by_operator,
         resistance_curve,
+        mastery_by_slot,
         issues,
     }
 }

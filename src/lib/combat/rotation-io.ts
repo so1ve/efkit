@@ -846,7 +846,7 @@ export function buildSampleFlawedRotationText(
 
   if (has(OPERATOR_META[OPERATOR_ID.si].name) && has(OPERATOR_META[OPERATOR_ID.last_rite].name) && has(OPERATOR_META[OPERATOR_ID.tangtang].name) && has(OPERATOR_META[OPERATOR_ID.arcane].name)) {
     return {
-      title: "社区常见错轴：不满冰强开噬冬 + 主核先大丢破晦增幅",
+      title: "社区常见错轴：不满冰强开噬冬 + 主C先大丢破晦增幅",
       text: [
         "# 外部排轴示例（测试阻塞定位与掉拐审计）",
         "充能第 1 轮: 祀战技 > 别礼连携 > 汤汤战技 > 祀连携 > 诀战技",
@@ -859,7 +859,7 @@ export function buildSampleFlawedRotationText(
     const sup = has(OPERATOR_META[OPERATOR_ID.arclight].name) ? OPERATOR_META[OPERATOR_ID.arclight].name : (names[2] ?? OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name);
     const fourth = names[3] ?? mainControlOp;
     return {
-      title: "社区常见错轴：未触发连携硬按 + 主核先大丢拐",
+      title: "社区常见错轴：未触发连携硬按 + 主C先大丢拐",
       text: [
         "# 外部电队错轴示例",
         `充能第 1 轮: 佩丽卡连携 > ${sup}战技 > 庄方宜战技 > 庄方宜战技`,
@@ -872,7 +872,7 @@ export function buildSampleFlawedRotationText(
   const sup1 = names.find((n) => n !== carry) ?? carry;
   const sup2 = names.find((n) => n !== carry && n !== sup1) ?? sup1;
   return {
-    title: "常见错轴示例：无前置强开连携 + 主核裸开终结技",
+    title: "常见错轴示例：无前置强开连携 + 主C裸开终结技",
     text: [
       `充能第 1 轮: ${carry}连携 > ${sup1}战技 > ${sup2}战技 > ${carry}战技`,
       `爆发轴: ${carry}终结 > ${sup1}终结 > ${sup2}终结 > ${carry}战技`,

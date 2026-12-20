@@ -1,14 +1,17 @@
 use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TacticalContract, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule,
+    CompileView, CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag,
+    HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit,
+    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
+    standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct State;
+pub struct State {
+    pub enh_battle_count: u8,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
@@ -35,6 +38,9 @@ pub struct Kit {
     ult_cd_ms: u64,
     ult_hit1_mult: f64,
     ult_hit2_mult: f64,
+    talent_pulse_per_wisd: f64,
+    talent_pulse_dur_ms: u64,
+    talent_trigger_count: u8,
 }
 
 impl OperatorKit for Kit {
@@ -48,6 +54,16 @@ impl OperatorKit for Kit {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
+        let t1 = view.op.talent_bb(0, view.elite);
+        let talent_pulse_per_wisd = t1.and_then(|t| t.get("pulse_up")).copied().unwrap_or(0.0);
+        let talent_pulse_dur_ms =
+            (t1.and_then(|t| t.get("duration")).copied().unwrap_or(15.0) * 1000.0).round() as u64;
+        let talent_trigger_count = t1
+            .and_then(|t| t.get("count"))
+            .copied()
+            .unwrap_or(3.0)
+            .round()
+            .max(1.0) as u8;
 
         Self {
             skills: view.skill_labels(),
@@ -72,6 +88,9 @@ impl OperatorKit for Kit {
             ult_cd_ms: view.ult_cd_ms(),
             ult_hit1_mult: bb_val(&ubb, "atk_scale1", 3.5),
             ult_hit2_mult: bb_val(&ubb, "atk_scale2", 5.5),
+            talent_pulse_per_wisd,
+            talent_pulse_dur_ms,
+            talent_trigger_count,
         }
     }
 
@@ -88,7 +107,7 @@ impl OperatorKit for Kit {
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State
+        State::default()
     }
 
     fn describe_moves(
@@ -148,7 +167,7 @@ impl OperatorKit for Kit {
 
     fn resolve_cue(
         &self,
-        _state: &mut Self::State,
+        state: &mut Self::State,
         cue: Self::Cue,
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
@@ -166,6 +185,27 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::RecoverSkillSp {
                         sp_milli: (self.consume_atb * 1000.0).round() as i64,
                     });
+                    if self.talent_pulse_per_wisd > 0.0 {
+                        state.enh_battle_count = state.enh_battle_count.saturating_add(1);
+                        if state.enh_battle_count >= self.talent_trigger_count {
+                            state.enh_battle_count = 0;
+                            let pulse_bonus =
+                                (view.runtime_wisd.max(0) as f64) * self.talent_pulse_per_wisd;
+                            if pulse_bonus > 0.0 {
+                                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
+                                    key: "arclight_wild_pulse_dmg",
+                                    label: "荒野游人全队电伤",
+                                    kind: BuffKind::TeamDmg,
+                                    elem_filter: ElemFilter::Exact(Elem::Pulse),
+                                    value: pulse_bonus,
+                                    dur_combat_ms: self.talent_pulse_dur_ms,
+                                    triggers_changxi: false,
+                                    triggers_spell_vuln_wpn: false,
+                                    triggers_phys_vuln_wpn_from_battle: None,
+                                }));
+                            }
+                        }
+                    }
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Pulse,
                         self.consume_battle_mult,

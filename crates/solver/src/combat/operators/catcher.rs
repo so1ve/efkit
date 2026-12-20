@@ -42,6 +42,20 @@ impl OperatorKit for Kit {
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
+        let shockwave_bonus = view
+            .op
+            .talent_bb(1, view.elite)
+            .map(|t| {
+                let extra_waves = t.get("talent_1").copied().unwrap_or(0.0);
+                let wave_scale = t.get("atk_scale_shockwave").copied().unwrap_or(0.0);
+                if wave_scale > 0.0 {
+                    (extra_waves + 1.0) * wave_scale
+                } else {
+                    0.0
+                }
+            })
+            .unwrap_or(0.0);
+
         Self {
             skills: view.skill_labels(),
             attack_chain: standard_attack_chain(
@@ -60,7 +74,8 @@ impl OperatorKit for Kit {
             ult_cd_ms: view.ult_cd_ms(),
             ult_mult: bb_val(&ubb, "atk_scale", 2.0)
                 + bb_val(&ubb, "atk_scale_1", 2.7)
-                + bb_val(&ubb, "atk_scale_2", 4.0),
+                + bb_val(&ubb, "atk_scale_2", 4.0)
+                + shockwave_bonus,
         }
     }
 

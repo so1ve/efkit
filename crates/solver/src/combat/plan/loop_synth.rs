@@ -892,7 +892,7 @@ fn build_single_charge_round(
     let mut armed_cc_unit_slots: Vec<u8> = Vec::new();
     let mut used_in_round: FxHashMap<&'static str, u8> = FxHashMap::default();
 
-    // Cross-element Corrupt + Prison Detonation backward-aligned parity (`智诀主核`):
+    // Cross-element Corrupt + Prison Detonation backward-aligned parity (`智诀主C`):
     // - `hold_tail == true`: non-tail rounds detonate `囹圄` once per round (`dist % 2 == 0` runs `[佩丽卡, 诀 -> 应龙四式 -> 引爆囹圄]`;
     //   `dist % 2 == 1` runs `[诀 -> 应龙四式 -> 引爆囹圄, 佩丽卡]` clearing stacks to 0 via Conduct), and the final `is_tail_before_burst`
     //   round (`dist == 0`) runs `[佩丽卡, 诀]` to trigger fresh 22s Corrupt + 10s `动火用` (+50% Natural Dmg) right before BurstPayoff!
@@ -1902,7 +1902,131 @@ fn build_burst_payoff_template(
         }
     }
 
-    // 4. Plunge-Interactive Field (`汤汤 大当家盯着呢！` -> controller `Plunge` inside water field!)
+    // 4. Long (> 10_000ms) Timed Buffs & Slot-0 Combo CD Reducer Ultimates (`谁都不许扫兴` 20s, `赛希 栈溢出` 12s, `梨诺 晨星的协奏曲` 15s)
+    // Placed BEFORE `PlungeInteractiveField`; `<= 10_000ms` / `OnArtsInflictionApplied` buff Ultimates (`阵诀 意 破晦` 10s) run right AFTER
+    // `PlungeInteractiveField` so `诀` gains `应龙四式` combo energy first and preserves full 10s vulnerability across the main nuke!
+    // Ultra-short `<= 6_000ms` buffs (`洁尔佩塔 秘杖 重力场` 5s!) are deferred to Step 6 right before the climax nuke!
+    let has_active_plunge_field = graph.items.iter().any(|ac| {
+        matches!(ac.contract, TacticalContract::PlungeInteractiveField { .. })
+            && include_ult_for_slot
+                .get(ac.slot as usize)
+                .copied()
+                .unwrap_or(false)
+            && !ult_scheduled[ac.slot as usize]
+    });
+    let mut short_ult_buffs: Vec<(u8, &'static str)> = Vec::new();
+    let mut mid_after_plunge_ult_buffs: Vec<(u8, &'static str)> = Vec::new();
+    let mut timed_buffs = graph.buffs_matching_elem(dom);
+    timed_buffs.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| b.5.cmp(&a.5)));
+
+    let mut shortest_burst_team_buff_ms: u64 = u64::MAX;
+    for (bslot, action, form_id, dur, is_pool, _weight) in timed_buffs {
+        if is_pool {
+            continue;
+        }
+        let is_stance_opener = graph.items.iter().any(|ac| {
+            ac.slot == bslot
+                && matches!(ac.contract, TacticalContract::StanceOpenerAndToggle { .. })
+        });
+        let has_plunge_ult = include_ult_for_slot
+            .get(bslot as usize)
+            .copied()
+            .unwrap_or(false)
+            && graph.items.iter().any(|ac| {
+                ac.slot == bslot
+                    && matches!(ac.contract, TacticalContract::PlungeInteractiveField { .. })
+            });
+        if (is_stance_opener && action == InstructionActionKind::Battle)
+            || (has_plunge_ult && action == InstructionActionKind::Battle)
+            || (dom == Elem::Physical && action == InstructionActionKind::Battle)
+        {
+            continue;
+        }
+        let bfslot = squad[bslot as usize].slot;
+        let has_slot0_cd_reduce = graph.items.iter().any(|ac| {
+            ac.slot == bslot
+                && matches!(
+                    ac.contract,
+                    TacticalContract::ReducesSlot0ComboCd {
+                        action: InstructionActionKind::Ultimate,
+                        ..
+                    }
+                )
+        });
+        if action == InstructionActionKind::Ultimate {
+            if has_slot0_cd_reduce {
+                // Defer `ReducesSlot0ComboCd` Ultimates (`祀 谁都不许扫兴`) to Step 4c right after `PlungeInteractiveField`
+                // so slot-0's earlier Combo is already on cooldown when the -20s reset fires!
+                continue;
+            }
+            if include_ult_for_slot
+                .get(bslot as usize)
+                .copied()
+                .unwrap_or(false)
+                && !ult_scheduled[bslot as usize]
+            {
+                if dur <= 6_000 {
+                    if !short_ult_buffs.iter().any(|(s, _)| *s == bslot) {
+                        short_ult_buffs.push((bslot, form_id));
+                    }
+                    shortest_burst_team_buff_ms = shortest_burst_team_buff_ms.min(dur);
+                } else if has_active_plunge_field
+                    && (dur <= 10_000
+                        || matches!(
+                            graph.combo_trigger_for_slot(bslot),
+                            Some(ComboTriggerRule::OnArtsInflictionApplied { elem_filter, .. })
+                                if elem_filter.matches(dom)
+                        ))
+                {
+                    if !mid_after_plunge_ult_buffs.iter().any(|(s, _)| *s == bslot) {
+                        mid_after_plunge_ult_buffs.push((bslot, form_id));
+                    }
+                    shortest_burst_team_buff_ms = shortest_burst_team_buff_ms.min(dur);
+                } else {
+                    shortest_burst_team_buff_ms = shortest_burst_team_buff_ms.min(dur);
+                    schedule_ult_with_hooks(
+                        seq_id,
+                        bslot,
+                        form_id,
+                        &mut ult_scheduled,
+                        &mut burst_used_policies,
+                        &mut burst,
+                    );
+                }
+            }
+        } else if action == InstructionActionKind::Battle
+            && !burst.iter().any(|x| {
+                x.slot == bfslot && x.action == action && x.form_id.as_deref() == Some(form_id)
+            })
+        {
+            burst.push(mk_inst(
+                seq_id,
+                squad,
+                bslot,
+                action,
+                Some(form_id),
+                CueConditionKind::OnReady,
+                0,
+                SectionKind::BurstPayoff,
+                0,
+            ));
+            weave_derived_followups(
+                seq_id,
+                squad,
+                graph,
+                tier,
+                policies,
+                &mut burst_used_policies,
+                bslot,
+                action,
+                SectionKind::BurstPayoff,
+                0,
+                &mut burst,
+            );
+        }
+    }
+
+    // 4b. Plunge-Interactive Field (`汤汤 大当家盯着呢！` -> controller `Plunge` inside water field!)
     for ac in &graph.items {
         if let TacticalContract::PlungeInteractiveField {
             policy_key,
@@ -1973,87 +2097,14 @@ fn build_burst_payoff_template(
         }
     }
 
-    // 4b. Medium/Long (> 6_000ms) Timed Buffs & Slot-0 Combo CD Reducer Ultimates (`谁都不许扫兴`, `赛希 栈溢出`, `梨诺 晨星的协奏曲`, `阵诀 意 破晦`)
-    // Ultra-short `<= 6_000ms` buffs (`洁尔佩塔 秘杖 重力场` 5s!) are deferred to Step 5b right before the primary nuke!
-    let mut short_ult_buffs: Vec<(u8, &'static str)> = Vec::new();
-    let mut timed_buffs = graph.buffs_matching_elem(dom);
-    timed_buffs.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| b.5.cmp(&a.5)));
-
-    let mut shortest_burst_team_buff_ms: u64 = u64::MAX;
-    for (bslot, action, form_id, dur, is_pool, _weight) in timed_buffs {
-        if is_pool {
-            continue;
-        }
-        let is_stance_opener = graph.items.iter().any(|ac| {
-            ac.slot == bslot
-                && matches!(ac.contract, TacticalContract::StanceOpenerAndToggle { .. })
-        });
-        let has_plunge_ult = include_ult_for_slot
-            .get(bslot as usize)
-            .copied()
-            .unwrap_or(false)
-            && graph.items.iter().any(|ac| {
-                ac.slot == bslot
-                    && matches!(ac.contract, TacticalContract::PlungeInteractiveField { .. })
-            });
-        if (is_stance_opener && action == InstructionActionKind::Battle)
-            || (has_plunge_ult && action == InstructionActionKind::Battle)
-            || (dom == Elem::Physical && action == InstructionActionKind::Battle)
-        {
-            continue;
-        }
-        let bfslot = squad[bslot as usize].slot;
-        if action == InstructionActionKind::Ultimate {
-            if include_ult_for_slot
-                .get(bslot as usize)
-                .copied()
-                .unwrap_or(false)
-                && !ult_scheduled[bslot as usize]
-            {
-                if dur <= 6_000 {
-                    if !short_ult_buffs.iter().any(|(s, _)| *s == bslot) {
-                        short_ult_buffs.push((bslot, form_id));
-                    }
-                    shortest_burst_team_buff_ms = shortest_burst_team_buff_ms.min(dur);
-                } else {
-                    shortest_burst_team_buff_ms = shortest_burst_team_buff_ms.min(dur);
-                    schedule_ult_with_hooks(
-                        seq_id,
-                        bslot,
-                        form_id,
-                        &mut ult_scheduled,
-                        &mut burst_used_policies,
-                        &mut burst,
-                    );
-                }
-            }
-        } else if action == InstructionActionKind::Battle
-            && !burst.iter().any(|x| {
-                x.slot == bfslot && x.action == action && x.form_id.as_deref() == Some(form_id)
-            })
-        {
-            burst.push(mk_inst(
+    for (uslot, uform) in mid_after_plunge_ult_buffs {
+        if !ult_scheduled[uslot as usize] {
+            schedule_ult_with_hooks(
                 seq_id,
-                squad,
-                bslot,
-                action,
-                Some(form_id),
-                CueConditionKind::OnReady,
-                0,
-                SectionKind::BurstPayoff,
-                0,
-            ));
-            weave_derived_followups(
-                seq_id,
-                squad,
-                graph,
-                tier,
-                policies,
+                uslot,
+                uform,
+                &mut ult_scheduled,
                 &mut burst_used_policies,
-                bslot,
-                action,
-                SectionKind::BurstPayoff,
-                0,
                 &mut burst,
             );
         }
@@ -2164,8 +2215,22 @@ fn build_burst_payoff_template(
             .then_with(|| b.4.cmp(&a.4))
     });
 
-    // If there are NO `TwoStageUltimate` primary nukes waiting on 2 Final Strikes, open ultra-short `<= 6s` buffs right now!
-    if two_stage_slots.is_empty() {
+    let total_active_takeovers = anchors
+        .iter()
+        .filter(|(aslot, action, _, takeover_opt, _)| {
+            takeover_opt.is_some()
+                && (*action != InstructionActionKind::Ultimate
+                    || (include_ult_for_slot
+                        .get(*aslot as usize)
+                        .copied()
+                        .unwrap_or(false)
+                        && !ult_scheduled[*aslot as usize]))
+        })
+        .count();
+
+    // If there are NO `TwoStageUltimate` primary nukes AND NO Takeover Ultimates (which spend several seconds inside
+    // enhanced stance before their final Battle finisher), open ultra-short `<= 6s` buffs right now!
+    if two_stage_slots.is_empty() && total_active_takeovers == 0 {
         for &(uslot, uform) in &short_ult_buffs {
             if !ult_scheduled[uslot as usize] {
                 schedule_ult_with_hooks(
@@ -2180,7 +2245,7 @@ fn build_burst_payoff_template(
         }
     }
 
-    let mut seen_takeovers = 0u8;
+    let mut seen_takeovers = 0usize;
     for (aslot, action, form_id, takeover_opt, _prio) in anchors {
         if action == InstructionActionKind::Ultimate {
             if !include_ult_for_slot
@@ -2251,6 +2316,41 @@ fn build_burst_payoff_template(
                 1usize
             };
             for p_idx in 0..pairs {
+                // Inside the final Takeover Ultimate, open ultra-short `<= 6s` buffs (`洁尔佩塔 秘杖 重力场` 5s)
+                // right before the climax finisher Battle so the 5s window never expires during early takeover attacks!
+                if two_stage_slots.is_empty()
+                    && seen_takeovers == total_active_takeovers
+                    && p_idx + 1 == pairs
+                {
+                    let wait_fs = win_ms < 20_000 && dom == Elem::Fire;
+                    for &(uslot, uform) in &short_ult_buffs {
+                        if !ult_scheduled[uslot as usize] {
+                            if wait_fs {
+                                ult_scheduled[uslot as usize] = true;
+                                burst.push(mk_inst(
+                                    seq_id,
+                                    squad,
+                                    uslot,
+                                    InstructionActionKind::Ultimate,
+                                    Some(uform),
+                                    CueConditionKind::AfterFinalStrike,
+                                    1,
+                                    SectionKind::BurstPayoff,
+                                    0,
+                                ));
+                            } else {
+                                schedule_ult_with_hooks(
+                                    seq_id,
+                                    uslot,
+                                    uform,
+                                    &mut ult_scheduled,
+                                    &mut burst_used_policies,
+                                    &mut burst,
+                                );
+                            }
+                        }
+                    }
+                }
                 burst.push(mk_inst(
                     seq_id,
                     squad,

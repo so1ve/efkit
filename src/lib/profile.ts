@@ -44,9 +44,7 @@ export function sanitizeProfileEntry(raw: Partial<OperatorProfileEntry> & { name
   const rawLevel =
     typeof raw.level === "number"
       ? Math.round(raw.level)
-      : rawElite === 4
-        ? 80
-        : ELITE_MAX_LEVEL[Math.max(0, Math.min(4, rawElite))];
+      : ELITE_MAX_LEVEL[Math.max(0, Math.min(4, rawElite))];
   const level = Math.max(1, Math.min(90, rawLevel || 1));
   const elite = Math.max(
     minBreakForLevel(level),
@@ -58,7 +56,7 @@ export function sanitizeProfileEntry(raw: Partial<OperatorProfileEntry> & { name
   );
 
   const maxSk = maxSkillForElite(elite);
-  const defaultSk = Math.min(maxSk, elite >= 3 ? 9 : elite >= 2 ? 6 : elite >= 1 ? 3 : 1);
+  const defaultSk = maxSk;
   const skills = (
     Array.isArray(raw.skills) && raw.skills.length === 4
       ? raw.skills
@@ -131,11 +129,11 @@ export function createDefaultProfileRoster(mode: "maxed" | "fresh" = "maxed"): R
         name: op.name,
         owned: true,
         elite: 4,
-        level: 80,
-        skills: [9, 9, 9, 9],
+        level: 90,
+        skills: [12, 12, 12, 12],
         weaponId: defaultWeaponForOperator(op.name),
         weaponBreak: 4,
-        weaponLevel: 80,
+        weaponLevel: 90,
       });
     }
   }
@@ -150,13 +148,27 @@ export function loadProfileRoster(): Record<string, OperatorProfileEntry> {
       const parsed = JSON.parse(raw) as Record<string, Partial<OperatorProfileEntry>>;
       if (parsed && typeof parsed === "object") {
         const out: Record<string, OperatorProfileEntry> = {};
+        let isUntouchedLegacy80Default = true;
         for (const op of PLANNER_OPERATORS) {
           const saved = parsed[op.id] ?? parsed[op.name];
-          out[op.name] = saved
+          const entry = saved
             ? sanitizeProfileEntry({ ...saved, name: op.name })
             : base[op.name];
+          out[op.name] = entry;
+          if (
+            !saved ||
+            entry.owned !== true ||
+            entry.elite !== 4 ||
+            entry.level !== 80 ||
+            entry.weaponBreak !== 4 ||
+            entry.weaponLevel !== 80 ||
+            entry.weaponId !== defaultWeaponForOperator(op.name) ||
+            entry.skills.some((lv) => lv !== 9)
+          ) {
+            isUntouchedLegacy80Default = false;
+          }
         }
-        return out;
+        return isUntouchedLegacy80Default ? base : out;
       }
     }
 
@@ -178,7 +190,7 @@ export function loadProfileRoster(): Record<string, OperatorProfileEntry> {
               name: op.name,
               owned: true,
               elite: found.elite,
-              level: found.elite === 4 ? 80 : ELITE_MAX_LEVEL[found.elite] ?? 1,
+              level: ELITE_MAX_LEVEL[found.elite] ?? 1,
               latestSpaceshipSkillNodes: found.latestSpaceshipSkillNodes,
             });
           } else {
@@ -240,9 +252,7 @@ export function mergeSolverEntriesIntoProfile(
       const nextLv =
         cur && cur.elite === incoming.elite
           ? cur.level
-          : incoming.elite === 4
-            ? Math.max(cur?.level ?? 80, 80)
-            : ELITE_MAX_LEVEL[incoming.elite];
+          : ELITE_MAX_LEVEL[incoming.elite];
       next[catOp.name] = sanitizeProfileEntry({
         ...cur,
         name: catOp.name,

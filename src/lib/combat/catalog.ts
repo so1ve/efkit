@@ -55,15 +55,15 @@ export const ATTR_LABELS: Record<AttrKey, string> = {
 
 export const ROLE_INTENT_LABELS: Record<RoleIntent, string> = {
   auto: "自动识别",
-  primary_core: "主核输出",
-  sub_core: "副核协同",
-  pure_support: "纯辅工具人",
+  primary_core: "主C",
+  sub_core: "副C",
+  pure_support: "辅助",
 };
 
 export const RESOLVED_ROLE_LABELS: Record<ResolvedRole, string> = {
-  primary_core: "主核输出",
-  sub_core: "副核协同",
-  pure_support: "纯辅工具人",
+  primary_core: "主C",
+  sub_core: "副C",
+  pure_support: "辅助",
 };
 
 export const PROGRESSION_SOURCE_LABELS: Record<ProgressionSource, string> = {
@@ -74,9 +74,9 @@ export const PROGRESSION_SOURCE_LABELS: Record<ProgressionSource, string> = {
 };
 
 export const GEAR_SCOPE_LABELS: Record<GearScope, string> = {
-  keep_weapons: "保武配装",
-  weapons_and_equips: "武+装全配",
-  locked_only: "全锁排轴",
+  keep_weapons: "仅配金装",
+  weapons_and_equips: "武+装全自动",
+  locked_only: "装备全固定",
 };
 
 export const SCENARIO_MODE_LABELS: Record<ScenarioMode, string> = {
@@ -149,26 +149,39 @@ export function formatSpBars(spPoints: number, withUnit = true): string {
   return withUnit ? `${numStr}格` : numStr;
 }
 
+export interface CombatSubSkillDescRow {
+  label: string;
+  values: string[];
+}
+
 export interface CombatSubSkill {
   id: string;
+  name?: string;
   icon?: string;
   costType: number;
   costValue: number;
   cds: number[];
   levels: Record<string, number>[];
+  subDescs?: CombatSubSkillDescRow[];
 }
 
 export interface CombatSkillEntry {
   name: string;
   icon: string;
   desc: string;
+  rawDesc?: string;
   triggerHint: string;
   tags: string[];
   spCost: number;
   ultCost: number;
   cd: number;
   subSkills: CombatSubSkill[];
-  dualForms?: Array<{ name: string; desc: string; tags: string[] }>;
+  dualForms?: Array<{
+    name: string;
+    desc: string;
+    rawDesc?: string;
+    tags: string[];
+  }>;
 }
 
 export interface CombatTalentTier {
@@ -252,6 +265,7 @@ export interface CombatCatalogWeapon {
 export interface CombatEquipSuit {
   id: string;
   name: string;
+  icon?: string;
   equipCount: number;
   skillId: string;
   desc: string;
@@ -262,9 +276,12 @@ export interface CombatEquipSuit {
 export interface CombatT4Equip {
   id: string;
   name: string;
+  icon?: string;
   /** 0 = 护甲, 1 = 护手, 2 = 配件 */
   part: number;
   suitId: string;
+  minWearLv?: number;
+  baseDef?: number;
   mods: Array<{
     attr: string;
     values: [number, number, number, number];
@@ -537,4 +554,111 @@ export function resolveCueSkillIcon(
     actionKindToTimelineKind(action, formId),
     actionLabel
   );
+}
+
+export function resolveEquipPartIcon(part: number): string {
+  const clamped = Math.max(0, Math.min(2, Math.round(part)));
+  return `/images/equips/icon_equip_part_${clamped + 1}.png`;
+}
+
+export function resolveEquipIcon(
+  equipOrId: CombatT4Equip | string | null | undefined,
+  fallbackPart = 0
+): string {
+  const eq =
+    typeof equipOrId === "string"
+      ? EQUIP_BY_ID.get(equipOrId)
+      : equipOrId ?? undefined;
+  if (eq?.icon) return eq.icon;
+  if (eq?.id) return `/images/equips/${eq.id}.png`;
+  return resolveEquipPartIcon(eq?.part ?? fallbackPart);
+}
+
+export function resolveSuitIcon(suitId: string | null | undefined): string {
+  if (!suitId || suitId === "__custom__") {
+    return resolveEquipPartIcon(0);
+  }
+  const suit = COMBAT_CATALOG.suits[suitId];
+  if (suit?.icon) return suit.icon;
+  const firstBody = EQUIPS_BY_PART[0].find((e) => e.suitId === suitId);
+  if (firstBody) return resolveEquipIcon(firstBody, 0);
+  const firstAny = COMBAT_CATALOG.t4Equips.find((e) => e.suitId === suitId);
+  return firstAny ? resolveEquipIcon(firstAny, firstAny.part) : resolveEquipPartIcon(0);
+}
+
+function evalCatalogBbExpr(
+  expr: string,
+  bb: Record<string, number>,
+  bbLower: Record<string, number>
+): number | undefined {
+  const s = expr.trim();
+  if (!s) return undefined;
+
+  const atom = (tok: string): number | undefined => {
+    const t = tok.trim();
+    if (!t) return undefined;
+    const num = Number(t);
+    if (!Number.isNaN(num)) return num;
+    if (t.startsWith("-") && t.length > 1) {
+      const inner = atom(t.slice(1));
+      return inner !== undefined ? -inner : undefined;
+    }
+    if (bb[t] !== undefined) return bb[t];
+    return bbLower[t.toLowerCase()];
+  };
+
+  if (s.includes("*")) {
+    let acc = 1;
+    for (const part of s.split("*")) {
+      const v = atom(part);
+      if (v === undefined) return undefined;
+      acc *= v;
+    }
+    return acc;
+  }
+  if (s.includes("+")) {
+    let acc = 0;
+    for (const part of s.split("+")) {
+      const v = atom(part);
+      if (v === undefined) return undefined;
+      acc += v;
+    }
+    return acc;
+  }
+  const dashIdx = s.indexOf("-", 1);
+  if (dashIdx > 0) {
+    const lv = atom(s.slice(0, dashIdx));
+    const rv = atom(s.slice(dashIdx + 1));
+    if (lv !== undefined && rv !== undefined) return lv - rv;
+  }
+  return atom(s);
+}
+
+export function interpolateGameDesc(
+  rawDesc: string | undefined,
+  bb: Record<string, number> | undefined,
+  fallbackDesc = ""
+): string {
+  if (!rawDesc || !bb) return fallbackDesc || rawDesc || "";
+  const bbLower: Record<string, number> = {};
+  for (const [k, v] of Object.entries(bb)) {
+    bbLower[k.toLowerCase()] = v;
+  }
+  return rawDesc.replace(/\{([^{}]+)\}/g, (full, inner: string) => {
+    const [keyPart = "", fmtPart = ""] = inner.split(":");
+    const val = evalCatalogBbExpr(keyPart, bb, bbLower);
+    if (val === undefined) return full;
+    const fmt = fmtPart.trim();
+    if (fmt.includes("%")) {
+      const digits = fmt.includes(".00%") ? 2 : fmt.includes(".0%") ? 1 : 0;
+      return `${(val * 100).toFixed(digits)}%`;
+    }
+    if (fmt.includes(".0")) {
+      return val.toFixed(1);
+    }
+    if (Math.abs(val - Math.round(val)) < 1e-4) {
+      return String(Math.round(val));
+    }
+    return val.toFixed(2);
+  });
 }

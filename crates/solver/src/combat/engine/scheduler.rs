@@ -1169,7 +1169,7 @@ fn find_matching_move(
     let is_pure_support = squad[slot_idx].role == crate::combat::api::ResolvedRole::PureSupport;
     let guard_pure_support = |mut mv: MoveDescriptor| -> MoveDescriptor {
         if is_pure_support && mv.consumes_team_reaction_for_self && mv.block_reason.is_none() {
-            mv.block_reason = Some("纯辅定位下保留主核元素附着与异常状态");
+            mv.block_reason = Some("辅助定位下保留主C元素附着与异常状态");
         }
         mv
     };

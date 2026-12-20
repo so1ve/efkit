@@ -136,7 +136,7 @@ pub fn audit_coverage_and_slack(
                 operator_name: Some(cue.operator_name.clone()),
                 title: format!("{} 后段命中掉出增益窗口", cue.action_label),
                 detail: joined,
-                suggestion: "建议将短时脆弱/增幅延后至主核终结技前施放，缩短爆发前置耗时"
+                suggestion: "建议将短时脆弱/增幅延后至主C终结技前施放，缩短爆发前置耗时"
                     .to_string(),
             });
         } else if has_anchor

@@ -321,7 +321,7 @@ impl PreCompiledSquadTemplate {
                     == crate::combat::equipment::weapons::WeaponProcKind::Jet
                 && role != ResolvedRole::PureSupport
             {
-                badge = Some("J.E.T.副核".to_string());
+                badge = Some("J.E.T.副C".to_string());
             }
             let kit = if panel.report.wisd_val >= panel.report.will_val {
                 tmpl.kit_wisd.clone()

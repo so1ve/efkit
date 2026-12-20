@@ -78,7 +78,8 @@ pub fn compute_single_slot_panel(
 
     let lv_idx = (loadout.level.max(1).min(90) - 1) as usize;
     let base_op_atk = op.base_curves.atk.get(lv_idx).copied().unwrap_or(300.0);
-    let mut hp = op.base_curves.hp.get(lv_idx).copied().unwrap_or(5000.0);
+    let base_op_hp = op.base_curves.hp.get(lv_idx).copied().unwrap_or(5000.0);
+    let mut hp = base_op_hp;
 
     let mut raw_attrs = [
         op.base_curves.str.get(lv_idx).copied().unwrap_or(100.0),
@@ -90,6 +91,12 @@ pub fn compute_single_slot_panel(
     for s in 0..(loadout.elite.min(4) as usize) {
         raw_attrs[op.main_attr.idx()] += op.attr_node_bonuses[s];
     }
+    let base_attrs = [
+        raw_attrs[0].floor() as i32,
+        raw_attrs[1].floor() as i32,
+        raw_attrs[2].floor() as i32,
+        raw_attrs[3].floor() as i32,
+    ];
 
     let mut ult_cost_mult = 1.0_f64;
     let mut potential_combo_cd_delta = 0.0_f64;
@@ -98,6 +105,10 @@ pub fn compute_single_slot_panel(
 
     let mut permanent_atk_pct = loadout.extra_atk_pct / 100.0;
     let mut flat_atk = 0.0_f64;
+    let mut equip_def = 0_i32;
+    let mut extra_def = 0.0_f64;
+    let mut heal_output_bonus = 0.0_f64;
+    let mut dmg_taken_scalar = 1.0_f64;
     let mut crit_rate = 0.05 + loadout.extra_crit_rate / 100.0;
     let crit_dmg = 0.5 + loadout.extra_crit_dmg / 100.0;
     let mut ult_charge_eff = 1.0 + loadout.extra_ult_charge / 100.0;
@@ -153,6 +164,8 @@ pub fn compute_single_slot_panel(
                         }
                     }
                     "CriticalRate" => crit_rate += am.value,
+                    "Def" => extra_def += am.value,
+                    "HealOutputIncrease" => heal_output_bonus += am.value,
                     "NormalAttackDamageIncrease" => normal_attack_dmg_bonus += am.value,
                     "NormalSkillDamageIncrease" => battle_skill_dmg_bonus += am.value,
                     "PhysicalDamageIncrease" => elem_dmg[Elem::Physical.idx()] += am.value,
@@ -264,6 +277,12 @@ pub fn compute_single_slot_panel(
             if let Some(v) = get_perm("hp_up") {
                 hp *= 1.0 + v;
             }
+            if let Some(v) = get_perm("heal") {
+                heal_output_bonus += v;
+            }
+            if let Some(v) = get_perm("heal_up") {
+                heal_output_bonus += v;
+            }
             if let Some(v) = get_perm("ultimate_gain_up") {
                 ult_charge_eff += v;
             }
@@ -359,6 +378,7 @@ pub fn compute_single_slot_panel(
         let Some(eq) = catalog.equip_by_id(eid) else {
             continue;
         };
+        equip_def += eq.base_def;
         if !eq.suit_id.is_empty() {
             let mut found = false;
             for entry in suit_counts.iter_mut().take(suit_unique) {
@@ -428,6 +448,12 @@ pub fn compute_single_slot_panel(
                     elem_dmg[Elem::Pulse.idx()] += val;
                 }
                 "DamageToBrokenUnitIncrease" => broken_dmg_bonus += val,
+                "HealOutputIncrease" => heal_output_bonus += val,
+                "AllDamageTakenScalar" => {
+                    if val > 0.0 && val < 1.0 {
+                        dmg_taken_scalar *= val;
+                    }
+                }
                 _ => {}
             }
         }
@@ -499,6 +525,17 @@ pub fn compute_single_slot_panel(
                 if let Some(&v) = bb.get("dmg_up") {
                     all_dmg_bonus += v;
                 }
+                if let Some(&v) = bb.get("dmg_taken_down")
+                    && v > 0.0
+                    && v < 1.0
+                {
+                    dmg_taken_scalar *= v;
+                }
+            }
+            "suit_heal01" => {
+                if let Some(&v) = bb.get("heal_up") {
+                    heal_output_bonus += v;
+                }
             }
             "suit_spellburst" => {
                 if let Some(&v) = bb.get("spell_dmg_up") {
@@ -546,7 +583,13 @@ pub fn compute_single_slot_panel(
     let panel_atk =
         (base_atk_total * (1.0 + permanent_atk_pct) + flat_atk) * (1.0 + ability_atk_scalar);
 
-    hp += (final_attrs[0] as f64) * 5.0;
+    hp += (final_attrs[0] as f64) * bc.efficiency_of_str;
+    let total_def = equip_def + (extra_def.round() as i32);
+    let max_res_frac = (bc.max_resistance / 100.0).clamp(0.0, 0.99);
+    let phys_res = ((final_attrs[1] as f64) * bc.efficiency_of_agi).clamp(0.0, max_res_frac);
+    let spell_res = ((final_attrs[2] as f64) * bc.efficiency_of_wisd).clamp(0.0, max_res_frac);
+    let heal_taken_bonus = (final_attrs[3] as f64) * bc.recover_efficiency_of_will;
+    let dmg_taken_reduction = (1.0 - dmg_taken_scalar).max(0.0);
     let active_stance =
         query_stance_label(op_idx, final_attrs[2], final_attrs[3]).map(String::from);
 
@@ -567,7 +610,11 @@ pub fn compute_single_slot_panel(
         base_op_atk: base_op_atk.round() as i32,
         base_weapon_atk: base_weapon_atk.round() as i32,
         base_atk_total: base_atk_total.round() as i32,
+        base_hp: base_op_hp.round() as i32,
         hp: hp.round() as i32,
+        equip_def,
+        def: total_def,
+        base_attrs,
         str_val: final_attrs[0],
         agi_val: final_attrs[1],
         wisd_val: final_attrs[2],
@@ -587,6 +634,11 @@ pub fn compute_single_slot_panel(
         combo_cd_reduction,
         poise_bonus,
         broken_dmg_bonus,
+        heal_output_bonus,
+        heal_taken_bonus,
+        dmg_taken_reduction,
+        phys_res,
+        spell_res,
         normal_attack_dmg_bonus,
         battle_skill_dmg_bonus,
         combo_skill_dmg_bonus,

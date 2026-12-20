@@ -79,9 +79,9 @@ pub enum ResolvedRole {
 impl ResolvedRole {
     pub const fn zh_label(self) -> &'static str {
         match self {
-            ResolvedRole::PrimaryCore => "主核输出",
-            ResolvedRole::SubCore => "副核协同",
-            ResolvedRole::PureSupport => "纯辅工具人",
+            ResolvedRole::PrimaryCore => "主C",
+            ResolvedRole::SubCore => "副C",
+            ResolvedRole::PureSupport => "辅助",
         }
     }
 }
@@ -280,7 +280,11 @@ pub struct OperatorPanelReport {
     pub base_op_atk: i32,
     pub base_weapon_atk: i32,
     pub base_atk_total: i32,
+    pub base_hp: i32,
     pub hp: i32,
+    pub equip_def: i32,
+    pub def: i32,
+    pub base_attrs: [i32; 4],
     pub str_val: i32,
     pub agi_val: i32,
     pub wisd_val: i32,
@@ -300,6 +304,11 @@ pub struct OperatorPanelReport {
     pub combo_cd_reduction: f64,
     pub poise_bonus: f64,
     pub broken_dmg_bonus: f64,
+    pub heal_output_bonus: f64,
+    pub heal_taken_bonus: f64,
+    pub dmg_taken_reduction: f64,
+    pub phys_res: f64,
+    pub spell_res: f64,
     pub normal_attack_dmg_bonus: f64,
     pub battle_skill_dmg_bonus: f64,
     pub combo_skill_dmg_bonus: f64,
@@ -822,6 +831,35 @@ pub struct ResistanceTierEvalReport {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SkillMasteryEntryReport {
+    pub skill_index: u8,
+    pub slot_key: String,
+    pub slot_label: String,
+    pub skill_name: String,
+    /// 1 = 首专, 2 = 次专, 3 = 选专, 0 = 可缓 (supports ties where multiple skills share the same tier!)
+    pub priority_tier: u8,
+    pub tier_label: String,
+    pub casts: u32,
+    pub team_dps_gain_pct: f64,
+    pub personal_gain_pct: f64,
+    pub is_threshold_critical: bool,
+    pub highlight_note: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OperatorMasteryPriorityReport {
+    pub slot: u8,
+    pub operator_id: String,
+    pub operator_name: String,
+    /// Non-strict priority expression allowing `=` ties, e.g. `战技 = 终结 > 连携` or `终结 > 连携`
+    pub expression: String,
+    pub full_m3_team_gain_pct: f64,
+    pub skills: [SkillMasteryEntryReport; 4],
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TierSolutionReport {
     pub tier: TierKey,
     pub tier_label: String,
@@ -858,6 +896,8 @@ pub struct TierSolutionReport {
     pub multi_lane: MultiLaneReport,
     pub by_operator: Vec<OperatorContributionReport>,
     pub resistance_curve: Vec<ResistanceTierEvalReport>,
+    #[serde(default)]
+    pub mastery_by_slot: Vec<OperatorMasteryPriorityReport>,
     pub issues: Vec<AuditIssueReport>,
 }
 
@@ -1013,11 +1053,8 @@ pub struct ChargeGearTierRowReport {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WeaponTableRowReport {
-    pub weapon_id: String,
-    pub weapon_name: String,
-    pub rarity: u8,
-    pub refine_label: String,
+pub struct WeaponPotentialTierReport {
+    pub potential: u8,
     pub weapon_ranks: [u8; 3],
     pub panel_atk: f64,
     pub ult_charge_eff: f64,
@@ -1026,7 +1063,20 @@ pub struct WeaponTableRowReport {
     pub rel_personal_pct: f64,
     pub rel_team_pct: f64,
     pub meets_charge: bool,
-    pub is_current: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeaponTableRowReport {
+    pub weapon_id: String,
+    pub weapon_name: String,
+    pub rarity: u8,
+    pub skill_summary: String,
+    pub default_potential: u8,
+    pub is_signature: bool,
+    pub is_recommended: bool,
+    pub is_current_weapon: bool,
+    pub tiers: Vec<WeaponPotentialTierReport>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
