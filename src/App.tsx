@@ -956,6 +956,18 @@ export function App() {
             <p className="max-w-3xl text-[11px] leading-relaxed text-[var(--ink-muted)]">
               非官方玩家同人工具，与鹰角网络（Hypergryph）、峘形山（Mountain Contour）及 Gryphline 无任何关联。游戏内干员图像、图标与数值文本等素材版权归原权利人所有；所有配置与档案仅保存在当前浏览器本地。
             </p>
+            <p className="max-w-3xl text-[11px] leading-relaxed text-[var(--ink-muted)]">
+              Credits / 致谢：部分实战配队构筑与循环排轴思路参考自 Bilibili 攻略创作者{" "}
+              <a
+                href="https://search.bilibili.com/all?keyword=YZ-%E6%9C%88%E5%92%92+%E7%BB%88%E6%9C%AB%E5%9C%B0"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-[var(--ink-secondary)] underline-offset-4 transition-colors hover:text-[var(--ink)] hover:underline"
+              >
+                @YZ-月咒
+              </a>{" "}
+              及终末地玩家社区测试整理。
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs md:shrink-0">

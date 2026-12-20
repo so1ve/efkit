@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, ChevronUp, GripVertical, Layers, Plus, RotateCcw } from "lucide-react";
+import { Check, ChevronUp, GripVertical, Layers, LayoutGrid, Plus, RotateCcw } from "lucide-react";
+import type { CombatSquadPreset } from "../lib/combat";
 import {
   clearEfkitDrag,
   reorderArrayByDrop,
@@ -40,6 +41,7 @@ import {
 } from "./OperatorControls";
 import { GOAL_PRESETS, PlannerGoalCard } from "./PlannerGoalCard";
 import { PlannerMaterialsPanel } from "./PlannerMaterialsPanel";
+import { SquadPresetBrowser } from "./SquadPresetBrowser";
 
 interface UpgradePlannerProps {
   state: PlannerState;
@@ -88,6 +90,7 @@ export function UpgradePlanner({
   onApplyRecommendedMfg,
 }: UpgradePlannerProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [squadBrowserOpen, setSquadBrowserOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [rarityFilter, setRarityFilter] = useState<number>(0);
   const [addPreset, setAddPreset] = useState<GoalPresetId>("core_m3");
@@ -191,6 +194,34 @@ export function UpgradePlanner({
     onChangeState(
       (prev) => ({ ...prev, goals: [newGoal, ...prev.goals] }),
       { label: `添加养成目标「${operatorName}」` }
+    );
+  };
+
+  const handleImportSquadPreset = (preset: CombatSquadPreset) => {
+    const missingMembers = preset.members.filter(
+      (m) => !existingNames.has(m.name)
+    );
+    if (missingMembers.length === 0) return;
+    const addedGoals = missingMembers.map((m) => {
+      const baseGoal = createGoalFromRosterEntry(
+        m.name,
+        addPreset,
+        roster[m.name]
+      );
+      const shouldUsePresetWeapon =
+        m.weaponId && (m.isLockedWeapon || !roster[m.name]?.owned);
+      return shouldUsePresetWeapon
+        ? sanitizeGoal({ ...baseGoal, weaponId: m.weaponId })
+        : baseGoal;
+    });
+    onChangeState(
+      (prev) => ({ ...prev, goals: [...prev.goals, ...addedGoals] }),
+      {
+        label: `按配队「${preset.name}」并入 ${addedGoals.length} 名干员`,
+        undoNotice: `已按「${preset.name}」并入 ${addedGoals
+          .map((g) => g.operatorName)
+          .join("、")}`,
+      }
     );
   };
 
@@ -536,7 +567,25 @@ export function UpgradePlanner({
               )}
               <button
                 type="button"
-                onClick={() => setPickerOpen((v) => !v)}
+                onClick={() => {
+                  setSquadBrowserOpen((v) => !v);
+                  setPickerOpen(false);
+                }}
+                className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-semibold transition-colors ${
+                  squadBrowserOpen
+                    ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
+                    : "border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--ink)]"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>按配队导入</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPickerOpen((v) => !v);
+                  setSquadBrowserOpen(false);
+                }}
                 className={`inline-flex h-7 items-center gap-1 rounded px-2.5 text-xs font-semibold transition-colors ${
                   pickerOpen
                     ? "bg-[var(--accent-bright)] text-[var(--accent-ink)]"
@@ -557,6 +606,16 @@ export function UpgradePlanner({
               </button>
             </div>
           </div>
+
+          {/* Squad Preset Importer (Reuses SquadPresetBrowser & SquadLineupStrip) */}
+          <SquadPresetBrowser
+            open={squadBrowserOpen}
+            mode="planner"
+            roster={roster}
+            queuedNames={existingNames}
+            onSelectPreset={handleImportSquadPreset}
+            onClose={() => setSquadBrowserOpen(false)}
+          />
 
           {/* Batch Multi-Select Operator Picker Drawer */}
           {pickerOpen && (

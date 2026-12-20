@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ClipboardPaste, Copy, FileWarning, X } from "lucide-react";
 import {
   buildSampleFlawedRotationText,
+  buildSquadMemberPreviewsFromNames,
   formatInstructionToken,
   formatProgramBlueprint,
   parseRotationText,
@@ -10,6 +11,7 @@ import {
   type SlotLoadoutState,
 } from "../lib/combat";
 import { SwitchToggle } from "./OperatorControls";
+import { SquadLineupStrip } from "./SquadPresetBrowser";
 
 export function CombatImportModal({
   open,
@@ -85,6 +87,23 @@ export function CombatImportModal({
   const parsed = useMemo(
     () => parseRotationText(text, squad, mainControlOp),
     [text, squad, mainControlOp]
+  );
+
+  const previewMembers = useMemo(
+    () =>
+      parsed.mentionedOperators.length > 0
+        ? buildSquadMemberPreviewsFromNames(
+            parsed.mentionedOperators.slice(0, 4),
+            parsed.detectedMainControl ?? mainControlOp,
+            new Set(parsed.missingFromSquad)
+          )
+        : [],
+    [
+      parsed.mentionedOperators,
+      parsed.detectedMainControl,
+      parsed.missingFromSquad,
+      mainControlOp,
+    ]
   );
 
   if (!open) return null;
@@ -197,6 +216,15 @@ export function CombatImportModal({
                 </span>
               )}
             </div>
+            {previewMembers.length > 0 && (
+              <div className="mt-2 border-t border-[var(--border-subtle)] pt-2">
+                <SquadLineupStrip
+                  members={previewMembers}
+                  size="sm"
+                  showWeapons={false}
+                />
+              </div>
+            )}
           </div>
         )}
 

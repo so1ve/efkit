@@ -1,6 +1,7 @@
 export * from "../operators.gen";
 export * from "./types";
 export * from "./catalog";
+export * from "./presets";
 export * from "./client";
 export * from "./state";
 export * from "./rotation-io";

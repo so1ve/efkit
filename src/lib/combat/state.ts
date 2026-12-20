@@ -56,20 +56,19 @@ export interface CombatPlannerState {
   customProgram: ProgramInstruction[] | null;
 }
 
-export interface CombatSquadPreset {
-  id: string;
-  name: string;
-  tag: string;
-  description: string;
-  pinnedMainControl: string | null;
-  buildSquad: (
-    roster?: Record<string, OperatorProfileEntry>
-  ) => CombatPlannerState["squad"];
-}
+export type { CombatSquadPreset } from "./presets";
 
 /**
- * Weapon refinement mapping: R1 = `[9, 9, 4]` (maxed essence + base skill rank 4), R6 = `[9, 9, 9]`.
+ * Weapon refinement / potential mapping:
+ * - Weapon potential `0..5` (`0潜` .. `5潜/满潜`): with graduated flawless essence (`+5/+5/+3`),
+ *   `0潜` = `[9, 9, 4]` (`0+1` baseline), `5潜` (`满潜`) = `[9, 9, 9]` (`5+6` maxed).
  */
+export type WeaponEssencePreset =
+  | "flawless"
+  | "transitional"
+  | "none"
+  | "custom";
+
 export function weaponRanksFromRefine(refine: number): [number, number, number] {
   const clamped = Math.max(1, Math.min(6, Math.round(refine)));
   return [9, 9, 3 + clamped];
@@ -78,6 +77,67 @@ export function weaponRanksFromRefine(refine: number): [number, number, number] 
 export function weaponRefineFromRanks(ranks: readonly number[]): number {
   const r2 = Number(ranks[2] ?? 4);
   return Math.max(1, Math.min(6, r2 - 3));
+}
+
+export function decomposeWeaponRanks(ranks: readonly number[]): {
+  potential: 0 | 1 | 2 | 3 | 4 | 5;
+  essencePreset: WeaponEssencePreset;
+  ess3: number;
+  ranks: [number, number, number];
+} {
+  const r0 = Math.max(1, Math.min(9, Math.round(Number(ranks[0]) || 9)));
+  const r1 = Math.max(1, Math.min(9, Math.round(Number(ranks[1]) || 9)));
+  const r2 = Math.max(1, Math.min(9, Math.round(Number(ranks[2]) || 4)));
+  const ess3 =
+    r0 >= 8 && r1 >= 8
+      ? Math.max(0, Math.min(3, r2 - 1))
+      : r0 <= 4 && r1 <= 4
+        ? 0
+        : Math.max(0, Math.min(1, r2 - 1));
+  const potential = Math.max(0, Math.min(5, r2 - 1 - ess3)) as
+    | 0
+    | 1
+    | 2
+    | 3
+    | 4
+    | 5;
+
+  let essencePreset: WeaponEssencePreset = "custom";
+  if (r0 === 9 && r1 === 9 && r2 === 4 + potential) {
+    essencePreset = "flawless";
+  } else if (r0 === 6 && r1 === 6 && r2 === 2 + potential) {
+    essencePreset = "transitional";
+  } else if (r0 === 4 && r1 === 4 && r2 === 1 + potential) {
+    essencePreset = "none";
+  }
+  return { potential, essencePreset, ess3, ranks: [r0, r1, r2] };
+}
+
+export function weaponRanksForPotential(
+  potential: number,
+  prevRanks?: readonly number[]
+): [number, number, number] {
+  const pot = Math.max(0, Math.min(5, Math.round(potential)));
+  if (!prevRanks) return [9, 9, 4 + pot];
+  const { essencePreset, ess3, ranks } = decomposeWeaponRanks(prevRanks);
+  if (essencePreset === "flawless") return [9, 9, 4 + pot];
+  if (essencePreset === "transitional") return [6, 6, 2 + pot];
+  if (essencePreset === "none") return [4, 4, 1 + pot];
+  return [ranks[0], ranks[1], Math.max(1, Math.min(9, 1 + ess3 + pot))];
+}
+
+export function weaponRanksForEssencePreset(
+  preset: Exclude<WeaponEssencePreset, "custom">,
+  potential: number
+): [number, number, number] {
+  const pot = Math.max(0, Math.min(5, Math.round(potential)));
+  if (preset === "flawless") return [9, 9, 4 + pot];
+  if (preset === "transitional") return [6, 6, 2 + pot];
+  return [4, 4, 1 + pot];
+}
+
+export function formatWeaponPotentialLabel(pot: number): string {
+  return pot >= 5 ? "满潜" : `${pot}潜`;
 }
 
 function pickSeedEquipsForSuit(
@@ -503,111 +563,118 @@ export function buildCombatSolveV2Request(
   };
 }
 
-export const COMBAT_SQUAD_PRESETS: readonly CombatSquadPreset[] = [
-  {
-    id: "cryst_jsspsi_lastrite",
-    name: "祀别汤诀 冰队",
-    tag: "01祀主控 + 三充一爆",
-    description:
-      "01号位祀主控（开大减01位20s连携CD + 笔意20s记录13%固定真伤）+ 别礼（低温脆性1.5倍寒冷脆弱三段安魂核爆）+ 汤汤（大招水阵内下落爆浪补冰）+ 诀（阵诀 意 双技能复制寒冷附着）",
-    pinnedMainControl: OPERATOR_META[OPERATOR_ID.si].name,
-    buildSquad: (r) => [
-      createOperatorLoadout(OPERATOR_ID.si, r?.[OPERATOR_META[OPERATOR_ID.si].name], "auto"),
-      createOperatorLoadout(OPERATOR_ID.last_rite, r?.[OPERATOR_META[OPERATOR_ID.last_rite].name], "primary_core"),
-      createOperatorLoadout(OPERATOR_ID.tangtang, r?.[OPERATOR_META[OPERATOR_ID.tangtang].name], "sub_core"),
-      createOperatorLoadout(OPERATOR_ID.arcane, r?.[OPERATOR_META[OPERATOR_ID.arcane].name], "auto"),
-    ],
-  },
-  {
-    id: "fire_laevat_jsspsi",
-    name: "莱万汀 火队",
-    tag: "01火主控转祀挂火",
-    description:
-      "01号位莱万汀主控（激活祀战技转挂灼热附着 + 黄昏魔剑强化重击）+ 祀（挂火 + 36%灼热增幅 + 笔意真伤）+ 卡缪（吸火回技 + 大招派生0技力追猎）+ 诀（阵诀 意 复制灼热附着速叠熔火）",
-    pinnedMainControl: OPERATOR_META[OPERATOR_ID.laevatain].name,
-    buildSquad: (r) => [
-      createOperatorLoadout(OPERATOR_ID.laevatain, r?.[OPERATOR_META[OPERATOR_ID.laevatain].name], "primary_core"),
-      createOperatorLoadout(OPERATOR_ID.si, r?.[OPERATOR_META[OPERATOR_ID.si].name], "auto"),
-      createOperatorLoadout(OPERATOR_ID.camille, r?.[OPERATOR_META[OPERATOR_ID.camille].name], "auto"),
-      createOperatorLoadout(OPERATOR_ID.arcane, r?.[OPERATOR_META[OPERATOR_ID.arcane].name], "auto"),
-    ],
-  },
-  {
-    id: "nature_jet_offmeta",
-    name: "小刻 J.E.T.",
-    tag: "邪修双核 + 意诀拐",
-    description:
-      "提弗洛斯主控 + 小刻（锁定 J.E.T. 强制燃烧点亮动火双乘区邪修副核）+ 诀（阵诀 意 复制自然附着速叠启示）+ 梨诺（0.25格技力穿插开关战技刷充能）",
-    pinnedMainControl: OPERATOR_META[OPERATOR_ID.typhoeus].name,
-    buildSquad: (r) => [
-      createOperatorLoadout(OPERATOR_ID.typhoeus, r?.[OPERATOR_META[OPERATOR_ID.typhoeus].name], "primary_core"),
-      createOperatorLoadout(OPERATOR_ID.kay, r?.[OPERATOR_META[OPERATOR_ID.kay].name], "sub_core", "wpn_lance_0011"),
-      createOperatorLoadout(OPERATOR_ID.arcane, r?.[OPERATOR_META[OPERATOR_ID.arcane].name], "auto"),
-      createOperatorLoadout(OPERATOR_ID.liino, r?.[OPERATOR_META[OPERATOR_ID.liino].name], "auto"),
-    ],
-  },
-  {
-    id: "nature_jue_main",
-    name: "智诀主核",
-    tag: "阵诀 智 腐蚀动火",
-    description:
-      "01号位诀主控（四二式 肃阵 + 动火3件，跨属性22s腐蚀 + 囹圄提前引爆返0.3格技力 + 1440%破晦诀明）+ 佩丽卡（重击闪链导电垫标）+ 洁尔佩塔（法术脆弱）+ 梨诺（高歌自然增幅）",
-    pinnedMainControl: OPERATOR_META[OPERATOR_ID.arcane].name,
-    buildSquad: (r) => [
-      createOperatorLoadout(OPERATOR_ID.arcane, r?.[OPERATOR_META[OPERATOR_ID.arcane].name], "primary_core", "wpn_funnel_0016"),
-      createOperatorLoadout(OPERATOR_ID.perlica, r?.[OPERATOR_META[OPERATOR_ID.perlica].name], "sub_core"),
-      createOperatorLoadout(OPERATOR_ID.gilberta, r?.[OPERATOR_META[OPERATOR_ID.gilberta].name], "pure_support"),
-      createOperatorLoadout(OPERATOR_ID.liino, r?.[OPERATOR_META[OPERATOR_ID.liino].name], "pure_support"),
-    ],
-  },
-  {
-    id: "pulse_zhuangfy_conduct",
-    name: "庄方宜 电磁",
-    tag: "高频连携雷暴",
-    description:
-      "庄方宜主控（破茧成雷天理合真3段重击）+ 佩丽卡（重击闪链常驻导电）+ 弧光（短CD连携 + 消导电高额回技）+ 诀（阵诀 意 复制电磁附着）",
-    pinnedMainControl: OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name,
-    buildSquad: (r) => [
-      createOperatorLoadout(OPERATOR_ID.zhuang_fangyi, r?.[OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name], "primary_core"),
-      createOperatorLoadout(OPERATOR_ID.perlica, r?.[OPERATOR_META[OPERATOR_ID.perlica].name], "auto"),
-      createOperatorLoadout(OPERATOR_ID.arclight, r?.[OPERATOR_META[OPERATOR_ID.arclight].name], "auto"),
-      createOperatorLoadout(OPERATOR_ID.arcane, r?.[OPERATOR_META[OPERATOR_ID.arcane].name], "auto"),
-    ],
-  },
-  {
-    id: "cryst_yvonne_freeze",
-    name: "伊冯 碎冰",
-    tag: "冻结重击 + 下落爆浪",
-    description:
-      "伊冯主控（冰冰弹消多层冰强制冻结高额回能 + 冷冻射手碎冰核爆）+ 汤汤（水阵内下落爆浪补冰）+ 赛希（晶球法术增幅）+ 诀（阵诀 意 复制寒冷附着）",
-    pinnedMainControl: OPERATOR_META[OPERATOR_ID.yvonne].name,
-    buildSquad: (r) => [
-      createOperatorLoadout(OPERATOR_ID.yvonne, r?.[OPERATOR_META[OPERATOR_ID.yvonne].name], "primary_core"),
-      createOperatorLoadout(OPERATOR_ID.tangtang, r?.[OPERATOR_META[OPERATOR_ID.tangtang].name], "sub_core"),
-      createOperatorLoadout(OPERATOR_ID.xaihi, r?.[OPERATOR_META[OPERATOR_ID.xaihi].name], "pure_support"),
-      createOperatorLoadout(OPERATOR_ID.arcane, r?.[OPERATOR_META[OPERATOR_ID.arcane].name], "auto"),
-    ],
-  },
-  {
-    id: "phys_lifeng_pograni",
-    name: "管理员 物理",
-    tag: "4破防碎甲 + 源石结晶",
-    description:
-      "管理员主控（连携封存源石结晶 + 80能量大招核爆）+ 陈千语（破防追击）+ 黎风（物理脆弱 + 连击增幅）+ 骏卫（消破防挂碎甲物易伤 + 高额回技）",
-    pinnedMainControl: OPERATOR_META[OPERATOR_ID.endministrator].name,
-    buildSquad: (r) => [
-      createOperatorLoadout(OPERATOR_ID.endministrator, r?.[OPERATOR_META[OPERATOR_ID.endministrator].name], "primary_core"),
-      createOperatorLoadout(OPERATOR_ID.chen_qianyu, r?.[OPERATOR_META[OPERATOR_ID.chen_qianyu].name], "auto"),
-      createOperatorLoadout(OPERATOR_ID.lifeng, r?.[OPERATOR_META[OPERATOR_ID.lifeng].name], "sub_core"),
-      createOperatorLoadout(OPERATOR_ID.pogranichnik, r?.[OPERATOR_META[OPERATOR_ID.pogranichnik].name], "auto"),
-    ],
-  },
-];
+export interface CombatOverrideSummary {
+  count: number;
+  items: string[];
+}
+
+/**
+ * Counts active user overrides on solver-inferred dimensions
+ * (pinned main control, manual role intent, locked weapons/equips within active auto-gear scope,
+ * non-auto derived policies, and hand-edited custom rotation).
+ * Pure user inputs (squad operators, potential, refine, forge, levels, enemy, scenario) are NOT overrides.
+ */
+export function summarizeCombatOverrides(
+  state: CombatPlannerState
+): CombatOverrideSummary {
+  const items: string[] = [];
+
+  if (state.pinnedMainControl) {
+    items.push(`主控锁定: ${state.pinnedMainControl}`);
+  }
+
+  for (const slot of state.squad) {
+    if (!slot.operatorName) continue;
+    if (slot.roleIntent !== "auto") {
+      const rl =
+        slot.roleIntent === "primary_core"
+          ? "主C"
+          : slot.roleIntent === "sub_core"
+            ? "副C"
+            : "辅助";
+      items.push(`${slot.operatorName}定位: ${rl}`);
+    }
+    if (state.gearScope === "weapons_and_equips" && slot.weaponLocked) {
+      items.push(`${slot.operatorName}武器已锁`);
+    }
+    if (state.gearScope !== "locked_only") {
+      const lockedCnt = slot.equipLocked.filter(Boolean).length;
+      if (lockedCnt > 0) {
+        items.push(`${slot.operatorName}金装锁定${lockedCnt}件`);
+      }
+    }
+  }
+
+  const activePolicies = Object.values(state.derivedPolicies).filter(
+    (m) => m && m !== "auto"
+  ).length;
+  if (activePolicies > 0) {
+    items.push(`高级派生约束${activePolicies}项`);
+  }
+
+  if (state.customProgram !== null) {
+    items.push("手排自定义轴");
+  }
+
+  return { count: items.length, items };
+}
+
+/**
+ * Clears manual overrides on solver-inferred dimensions while preserving all pure user inputs
+ * (operators, formation order, progression levels, potentials, weapon refine, forge, scenario, target,
+ * and fixed weapons when `gearScope !== "weapons_and_equips"`).
+ */
+export function resetCombatOverridesToAuto(
+  state: CombatPlannerState,
+  effectiveSquad?: readonly SlotLoadoutState[]
+): CombatPlannerState {
+  const nextSquad = state.squad.map((slot, idx) => {
+    const eff = effectiveSquad?.[idx];
+    return {
+      ...slot,
+      weaponId:
+        state.gearScope === "weapons_and_equips"
+          ? (eff?.weaponId ?? slot.weaponId)
+          : slot.weaponId,
+      equipIds:
+        state.gearScope !== "locked_only" && eff
+          ? ([...eff.equipIds] as [string, string, string, string])
+          : slot.equipIds,
+      roleIntent: "auto" as const,
+      weaponLocked: false,
+      equipLocked: [false, false, false, false] as [
+        boolean,
+        boolean,
+        boolean,
+        boolean,
+      ],
+    };
+  }) as CombatPlannerState["squad"];
+
+  return {
+    ...state,
+    pinnedMainControl: null,
+    squad: nextSquad,
+    derivedPolicies: {},
+    customProgram: null,
+  };
+}
+
+import {
+  instantiateCombatSquadPresets,
+  type CombatSquadPreset,
+} from "./presets";
+
+export const COMBAT_SQUAD_PRESETS: readonly CombatSquadPreset[] =
+  instantiateCombatSquadPresets(createOperatorLoadout);
+
+export const FEATURED_SQUAD_PRESETS: readonly CombatSquadPreset[] =
+  COMBAT_SQUAD_PRESETS.filter((p) => p.featured);
 
 const COMBAT_STORAGE_KEY = "efkit:combat:v1";
 
 export function createDefaultCombatState(
-  roster?: Record<string, OperatorProfileEntry>
+  _roster?: Record<string, OperatorProfileEntry>
 ): CombatPlannerState {
   const defaultEnemy = COMBAT_CATALOG.enemies[0];
   const defaultPreset = COMBAT_SQUAD_PRESETS[0];
@@ -620,7 +687,7 @@ export function createDefaultCombatState(
     progressionSource: "benchmark_01",
     gearScope: "keep_weapons",
     pinnedMainControl: defaultPreset.pinnedMainControl,
-    squad: defaultPreset.buildSquad(roster),
+    squad: defaultPreset.buildSquad(),
     target: {
       enemyId: defaultEnemy.id,
       level: 90,
@@ -821,9 +888,12 @@ export function sanitizeCombatState(
           }
           const opName = OPERATOR_META[resolvedOpId].name;
           const roleIntent = migrateLegacyRole(s.roleIntent ?? s.role);
+          const useRosterFallback =
+            rec.progressionSource !== "benchmark_01" &&
+            rec.progressionSource !== "benchmark_56";
           const base = createOperatorLoadout(
             resolvedOpId,
-            roster?.[opName],
+            useRosterFallback ? roster?.[opName] : undefined,
             roleIntent
           );
           const savedWpn =

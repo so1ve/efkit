@@ -220,14 +220,14 @@ export function RosterPage({
               type="button"
               onClick={() =>
                 onChangeRoster(createDefaultProfileRoster("maxed"), {
-                  label: "全员设为精四 Lv.80",
-                  undoNotice: `已将全部 ${PLANNER_OPERATORS.length} 名干员设为精四 Lv.80`,
+                  label: "全员设为满级满专三",
+                  undoNotice: `已将全部 ${PLANNER_OPERATORS.length} 名干员与武器设为 Lv.90 满级满专三`,
                 })
               }
               className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--border-strong)]"
             >
               <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              全员设为精四 Lv.80
+              全员满级满专三
             </button>
             <button
               type="button"
