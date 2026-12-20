@@ -23,27 +23,50 @@ from _tablecfg import (
 )
 
 SKILLS_IMG_DIR = ROOT / "public" / "images" / "skills"
+EQUIPS_IMG_DIR = ROOT / "public" / "images" / "equips"
 SKILL_ICON_BASE = "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/skillicon"
+EQUIP_ICON_BASES = (
+    "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon",
+    "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon",
+)
+EQUIP_PART_ICON_BASES = (
+    "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/equip",
+    "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/equip",
+)
+
+
+def download_png_from_bases(icon_id: str, dest_dir, bases: tuple[str, ...]) -> bool:
+    if not icon_id:
+        return False
+    dest = dest_dir / f"{icon_id}.png"
+    if dest.exists() and dest.stat().st_size > 100:
+        return True
+    for base in bases:
+        url = f"{base}/{icon_id}.png"
+        req = urllib.request.Request(url, headers={"User-Agent": "efkit-combat-sync"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = resp.read()
+                if data[:8] == b"\x89PNG\r\n\x1a\n":
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(data)
+                    return True
+        except Exception:
+            continue
+    print(f"WARN: failed icon {icon_id}")
+    return False
 
 
 def download_skill_png(icon_id: str) -> bool:
-    if not icon_id:
-        return False
-    dest = SKILLS_IMG_DIR / f"{icon_id}.png"
-    if dest.exists() and dest.stat().st_size > 100:
-        return True
-    url = f"{SKILL_ICON_BASE}/{icon_id}.png"
-    req = urllib.request.Request(url, headers={"User-Agent": "efkit-combat-sync"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = resp.read()
-            if data[:8] == b"\x89PNG\r\n\x1a\n":
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(data)
-                return True
-    except Exception as exc:
-        print(f"WARN: failed skill icon {icon_id}: {exc}")
-    return False
+    return download_png_from_bases(icon_id, SKILLS_IMG_DIR, (SKILL_ICON_BASE,))
+
+
+def download_equip_png(icon_id: str) -> bool:
+    return download_png_from_bases(icon_id, EQUIPS_IMG_DIR, EQUIP_ICON_BASES)
+
+
+def download_equip_part_png(icon_id: str) -> bool:
+    return download_png_from_bases(icon_id, EQUIPS_IMG_DIR, EQUIP_PART_ICON_BASES)
 
 ATTR_TYPE_KEY = {
     39: "str",
@@ -107,6 +130,54 @@ def bb_to_dict(bb_list) -> dict[str, float]:
     return out
 
 
+def eval_bb_expr(expr: str, bb: dict[str, float]) -> float | None:
+    s = expr.strip()
+    if not s:
+        return None
+    bb_ci = {k.lower(): v for k, v in bb.items()}
+
+    def atom(tok: str) -> float | None:
+        t = tok.strip()
+        if not t:
+            return None
+        try:
+            return float(t)
+        except ValueError:
+            pass
+        if t.startswith("-") and len(t) > 1:
+            inner = atom(t[1:])
+            return -inner if inner is not None else None
+        if t in bb:
+            return bb[t]
+        return bb_ci.get(t.lower())
+
+    if "*" in s:
+        factors = s.split("*")
+        acc = 1.0
+        for f in factors:
+            v = atom(f)
+            if v is None:
+                return None
+            acc *= v
+        return acc
+    if "+" in s:
+        terms = s.split("+")
+        acc = 0.0
+        for t in terms:
+            v = atom(t)
+            if v is None:
+                return None
+            acc += v
+        return acc
+    if "-" in s and not s.startswith("-"):
+        left, right = s.split("-", 1)
+        lv = atom(left)
+        rv = atom(right)
+        if lv is not None and rv is not None:
+            return lv - rv
+    return atom(s)
+
+
 def interpolate_desc(raw_desc: str, bb: dict[str, float]) -> str:
     txt = clean_rich_text(raw_desc)
     if not txt or not bb:
@@ -117,23 +188,11 @@ def interpolate_desc(raw_desc: str, bb: dict[str, float]) -> str:
         parts = expr.split(":")
         key_expr = parts[0].strip()
         fmt = parts[1].strip() if len(parts) > 1 else ""
-        neg = False
-        one_minus = False
-        if key_expr.startswith("1-"):
-            one_minus = True
-            key_expr = key_expr[2:].strip()
-        elif key_expr.startswith("-"):
-            neg = True
-            key_expr = key_expr[1:].strip()
-        if key_expr not in bb:
+        val = eval_bb_expr(key_expr, bb)
+        if val is None:
             return match.group(0)
-        val = bb[key_expr]
-        if one_minus:
-            val = 1.0 - val
-        elif neg:
-            val = -val
         if "%" in fmt:
-            digits = 1 if ".0%" in fmt else 0
+            digits = 2 if ".00%" in fmt else 1 if ".0%" in fmt else 0
             return f"{val * 100:.{digits}f}%"
         if ".0" in fmt:
             return f"{val:.1f}"
@@ -274,25 +333,17 @@ def main():
                 continue
 
             raw_desc = tr(gv.get("desc"))
-            dual_forms = None
+            dual_forms_raw = None
             if not raw_desc and tr(gv.get("conditionPostDesc1")):
                 c1_name = tr(gv.get("conditionName1"))
                 c1_desc = tr(gv.get("conditionPostDesc1"))
                 c2_name = tr(gv.get("conditionName2"))
                 c2_desc = tr(gv.get("conditionPostDesc2"))
                 raw_desc = f"【{c1_name}】{c1_desc}\n【{c2_name}】{c2_desc}"
-                dual_forms = [
-                    {
-                        "name": c1_name,
-                        "desc": clean_rich_text(c1_desc),
-                        "tags": extract_tags(c1_desc),
-                    },
-                    {
-                        "name": c2_name,
-                        "desc": clean_rich_text(c2_desc),
-                        "tags": extract_tags(c2_desc),
-                    },
-                ]
+                dual_forms_raw = (
+                    (c1_name, c1_desc),
+                    (c2_name, c2_desc),
+                )
 
             sids = gv.get("skillIdList", [])
             # For Endministrator, deduplicate male/female identical sub-skills by keeping chr_0002_endminm_*
@@ -334,29 +385,66 @@ def main():
 
                 lv_bbs = []
                 lv_cds = []
+                sub_desc_by_lbl: dict[str, list[str]] = {}
+                sub_desc_order: list[str] = []
                 for lv_i in range(12):
                     b_lv = bundles[min(lv_i, len(bundles) - 1)]
                     d_lv = bb_to_dict(b_lv.get("blackboard"))
                     lv_bbs.append(d_lv)
                     lv_cds.append(round(float(b_lv.get("coolDown", 0.0)), 2))
+                    for sd_item in b_lv.get("subDescDataList") or []:
+                        sd_lbl = clean_rich_text(tr(sd_item.get("name", {})))
+                        if not sd_lbl:
+                            continue
+                        if sd_lbl not in sub_desc_by_lbl:
+                            sub_desc_by_lbl[sd_lbl] = [""] * 12
+                            sub_desc_order.append(sd_lbl)
+                        sub_desc_by_lbl[sd_lbl][lv_i] = clean_rich_text(
+                            str(sd_item.get("desc") or "")
+                        )
                 merged_bb_max.update(lv_bbs[-1])
                 short_sid = sid.replace(f"{cid}_", "").replace("chr_0002_endminm_", "")
+                sub_name = clean_rich_text(
+                    tr(b_last.get("skillName") or b_first.get("skillName"))
+                )
+                sub_descs = []
+                for sd_lbl in sub_desc_order:
+                    sd_vals = sub_desc_by_lbl[sd_lbl]
+                    if all(v == sd_vals[0] for v in sd_vals):
+                        sub_descs.append({"label": sd_lbl, "values": [sd_vals[0]]})
+                    else:
+                        sub_descs.append({"label": sd_lbl, "values": sd_vals})
                 sub_entry = {
                     "id": short_sid,
+                    **({"name": sub_name} if sub_name else {}),
                     "costType": ctype,
                     "costValue": round(cval, 1),
                     "cds": lv_cds if any(x != lv_cds[0] for x in lv_cds) else [lv_cds[0]],
                     "levels": lv_bbs,
+                    **({"subDescs": sub_descs} if sub_descs else {}),
                 }
                 if sub_icon_id and sub_icon_id != group_icon_id:
                     sub_entry["icon"] = f"/images/skills/{sub_icon_id}.png"
                 sub_skills.append(sub_entry)
+
+            dual_forms = None
+            if dual_forms_raw:
+                dual_forms = [
+                    {
+                        "name": c_nm,
+                        "desc": interpolate_desc(c_d, merged_bb_max),
+                        "rawDesc": clean_rich_text(c_d),
+                        "tags": extract_tags(c_d),
+                    }
+                    for c_nm, c_d in dual_forms_raw
+                ]
 
             first_line = clean_rich_text(raw_desc).split("\n")[0] if raw_desc else ""
             skills_out[slot_key] = {
                 "name": tr(gv.get("name")),
                 "icon": f"/images/skills/{group_icon_id}.png" if group_icon_id else "",
                 "desc": interpolate_desc(raw_desc, merged_bb_max),
+                "rawDesc": clean_rich_text(raw_desc),
                 "triggerHint": first_line if slot_key == "combo" else "",
                 "tags": extract_tags(raw_desc),
                 "spCost": primary_sp_cost,
@@ -572,14 +660,28 @@ def main():
         }
 
     t4_equips = []
+    equip_icon_ids: set[str] = set()
+    suit_repr_icon: dict[str, tuple[int, str]] = {}
     for eid, erow in sorted(equip_tbl.items()):
         if "_t4_" not in eid:
             continue
-        nm = tr(item_tbl.get(eid, {}).get("name", {}))
+        irow = item_tbl.get(eid, {})
+        nm = tr(irow.get("name", {}))
         if not nm:
             continue
         part = int(erow.get("partType", 0))  # 0=护甲, 1=护手, 2=配件
         suit_id = erow.get("suitID", "")
+        min_wear_lv = int(erow.get("minWearLv", 70))
+        base_mod = erow.get("displayBaseAttrModifier") or {}
+        base_def = (
+            int(round(float(base_mod.get("attrValue", 0.0))))
+            if int(base_mod.get("attrType", 0)) == 3
+            else 0
+        )
+        icon_id = (irow.get("iconId") or eid).strip()
+        icon_path = f"/images/equips/{icon_id}.png" if icon_id else ""
+        if icon_id:
+            equip_icon_ids.add(icon_id)
         mods = []
         for m in erow.get("displayAttrModifiers", []):
             p_attr = m.get("packAttrType", "")
@@ -589,15 +691,39 @@ def main():
             if p_attr and base_v != 0:
                 mods.append({"attr": p_attr, "values": vals})
         if mods:
+            if suit_id and icon_path:
+                prev = suit_repr_icon.get(suit_id)
+                if prev is None or part < prev[0]:
+                    suit_repr_icon[suit_id] = (part, icon_path)
             t4_equips.append(
                 {
                     "id": eid,
                     "name": nm,
+                    "icon": icon_path,
                     "part": part,
                     "suitId": suit_id,
+                    "minWearLv": min_wear_lv,
+                    "baseDef": base_def,
                     "mods": mods,
                 }
             )
+
+    for sid, sdata in suits.items():
+        if sid in suit_repr_icon:
+            sdata["icon"] = suit_repr_icon[sid][1]
+        else:
+            # T2/T3 suits without T4 pieces: pick first equipList item icon if available
+            first_eq = next(
+                (
+                    (item_tbl.get(x, {}).get("iconId") or "").strip()
+                    for x in suit_tbl.get(sid, {}).get("equipList", [])
+                    if (item_tbl.get(x, {}).get("iconId") or "").strip()
+                ),
+                "",
+            )
+            sdata["icon"] = f"/images/equips/{first_eq}.png" if first_eq else ""
+            if first_eq:
+                equip_icon_ids.add(first_eq)
 
     # 4. Benchmark Targets & Official Bosses/Elites (Lv.1..90 HP + exact resistances)
     target_specs = [
@@ -689,9 +815,14 @@ def main():
         "enemies": enemies,
     }
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+    part_icon_ids = ["icon_equip_part_1", "icon_equip_part_2", "icon_equip_part_3"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
         results = list(pool.map(download_skill_png, sorted(skill_icon_ids)))
+        eq_results = list(pool.map(download_equip_png, sorted(equip_icon_ids)))
+        part_results = list(pool.map(download_equip_part_png, part_icon_ids))
     ok_icons = sum(1 for r in results if r)
+    ok_eq_icons = sum(1 for r in eq_results if r)
+    ok_part_icons = sum(1 for r in part_results if r)
 
     write_json_clean(OUT_JSON, out)
     size_kb = OUT_JSON.stat().st_size / 1024
@@ -699,7 +830,9 @@ def main():
         f"Synced combat-catalog.json ({size_kb:.1f} KB): "
         f"{len(operators)} operators, {len(weapons)} weapons, "
         f"{len(suits)} suits, {len(t4_equips)} T4 equips, {len(enemies)} enemy targets, "
-        f"{ok_icons}/{len(skill_icon_ids)} skill icons."
+        f"{ok_icons}/{len(skill_icon_ids)} skill icons, "
+        f"{ok_eq_icons}/{len(equip_icon_ids)} equip icons, "
+        f"{ok_part_icons}/{len(part_icon_ids)} part icons."
     )
 
 
