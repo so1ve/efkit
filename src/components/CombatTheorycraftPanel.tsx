@@ -16,6 +16,7 @@ import type {
 import { useDraggable, useDropZone } from "./dnd";
 import {
   ChargeTiersSheet,
+  MasteryPrioritySheet,
   PotentialLadderSheet,
   SuitSpreadsheetSheet,
   WeaponSpreadsheetSheet,
@@ -24,13 +25,19 @@ import {
 import { OperatorAvatar } from "./OperatorAvatar";
 import { formatWan, SegmentedControl } from "./OperatorControls";
 
-type SheetSubTab = "charge_tiers" | "weapons" | "suits" | "potentials";
+type SheetSubTab =
+  | "mastery"
+  | "charge_tiers"
+  | "weapons"
+  | "suits"
+  | "potentials";
 
 const SUB_TAB_OPTIONS: readonly { value: SheetSubTab; label: string }[] = [
+  { value: "mastery", label: "专精优先级" },
   { value: "charge_tiers", label: "充能速算" },
   { value: "weapons", label: "武器拉表" },
   { value: "suits", label: "套装拉表" },
-  { value: "potentials", label: "潜能精炼" },
+  { value: "potentials", label: "潜能阶梯" },
 ];
 
 const BASIS_OPTIONS: readonly { value: MetricBasis; label: string }[] = [
@@ -146,7 +153,7 @@ export function CombatTheorycraftPanel({
   ) => void;
 }) {
   const activeSlotIdx = Math.max(0, Math.min(3, focusSlotIndex));
-  const [subTab, setSubTab] = useState<SheetSubTab>("weapons");
+  const [subTab, setSubTab] = useState<SheetSubTab>("mastery");
   const [copiedMd, setCopiedMd] = useState(false);
 
   const focusSlot = effectiveSquad[activeSlotIdx] ?? effectiveSquad[0];
@@ -212,16 +219,40 @@ export function CombatTheorycraftPanel({
       );
     }
     lines.push("");
+    if (solution.masteryBySlot && solution.masteryBySlot.length > 0) {
+      lines.push("### 全队技能专精优先级 (= 表示同优先级)");
+      lines.push("| 干员 | 专精优先级 | 全专三总提升 | 核心收益说明 |");
+      lines.push("| --- | --- | ---: | --- |");
+      for (const m of solution.masteryBySlot) {
+        const topNotes = m.skills
+          .filter((s) => s.priorityTier === 1)
+          .map((s) => `${s.slotLabel}: ${s.highlightNote}`)
+          .join("; ");
+        lines.push(
+          `| ${m.operatorName} | ${m.expression} | +${m.fullM3TeamGainPct.toFixed(
+            1
+          )}% | ${topNotes || "常规提升"} |`
+        );
+      }
+      lines.push("");
+    }
     lines.push(`### ${focusSlot.operatorName} 武器对比`);
-    lines.push("| 武器 | 精炼 | 面板攻 | 充能 | 个人总伤 | 全队现实秒伤 | 相对% |");
-    lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: |");
+    lines.push(
+      "| 武器 | 0潜全队秒伤 | 0潜相对% | 满潜全队秒伤 | 满潜相对% | 面板攻 | 充能 |"
+    );
+    lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
     for (const w of tablesResponse.weaponRows) {
+      const t0 = w.tiers[0];
+      const t5 = w.tiers[5] ?? t0;
+      if (!t0) continue;
       lines.push(
-        `| ${w.weaponName} | ${w.refineLabel} | ${Math.round(w.panelAtk)} | ${(
-          w.ultChargeEff * 100
-        ).toFixed(1)}% | ${formatWan(w.personalDamage)} | ${formatWan(
-          w.teamElapsedDps
-        )}/s | ${w.relTeamPct.toFixed(1)}% |`
+        `| ${w.weaponName} (${w.rarity}★) | ${formatWan(
+          t0.teamElapsedDps
+        )}/s | ${t0.relTeamPct.toFixed(1)}% | ${formatWan(
+          t5.teamElapsedDps
+        )}/s | ${t5.relTeamPct.toFixed(1)}% | ${Math.round(t0.panelAtk)} | ${(
+          t0.ultChargeEff * 100
+        ).toFixed(1)}% |`
       );
     }
 
@@ -406,6 +437,16 @@ export function CombatTheorycraftPanel({
             />
           </div>
         </div>
+
+        {subTab === "mastery" && (
+          <MasteryPrioritySheet
+            effectiveSquad={effectiveSquad}
+            solution={solution}
+            activeSlotIdx={activeSlotIdx}
+            onSelectFocusSlot={onSelectFocusSlot}
+            onChangeSlot={onChangeSlot}
+          />
+        )}
 
         {subTab === "charge_tiers" && (
           <ChargeTiersSheet

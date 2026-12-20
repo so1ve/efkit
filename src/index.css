@@ -19,6 +19,9 @@
   --accent-bright: #f7d200;
   --accent-bg: rgba(247, 210, 0, 0.14);
   --accent-ink: #181714;
+  --auto: #2b6cb0;
+  --auto-bg: rgba(43, 108, 176, 0.075);
+  --auto-border: rgba(43, 108, 176, 0.44);
   --ok: #15803d;
   --ok-bg: rgba(21, 128, 61, 0.1);
   --warn: #b45309;
@@ -53,6 +56,9 @@
   --accent-bright: #ffe135;
   --accent-bg: rgba(247, 210, 0, 0.14);
   --accent-ink: #141413;
+  --auto: #60a5fa;
+  --auto-bg: rgba(96, 165, 250, 0.11);
+  --auto-border: rgba(96, 165, 250, 0.46);
   --ok: #4ade80;
   --ok-bg: rgba(74, 222, 128, 0.13);
   --warn: #fbbf24;

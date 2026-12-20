@@ -18,7 +18,9 @@ import {
   patchProgramInstruction,
   pickRecommendedEquipSetForSuit,
   replayCombatV2Sync,
+  resetCombatOverridesToAuto,
   SECTION_KIND_LABELS,
+  summarizeCombatOverrides,
   type CombatPlannerState,
   type CombatSolveV2Response,
   type CueDropTarget,
@@ -49,6 +51,10 @@ import {
   CombatRotationAuditPanel,
 } from "./CombatRotationAuditPanel";
 import { CombatSquadCard } from "./CombatSquadCard";
+import {
+  CombatStatsInspectorModal,
+  type StatsInspectorTab,
+} from "./CombatStatsInspectorModal";
 import { CombatStepInspector } from "./CombatStepInspector";
 import { CombatTheorycraftPanel } from "./CombatTheorycraftPanel";
 import { OperatorAvatar } from "./OperatorAvatar";
@@ -76,6 +82,10 @@ export function CombatPlannerPage({
   const [referenceTab, setReferenceTab] = useState<ReferenceTab>("theorycraft");
   const [theorycraftSlot, setTheorycraftSlot] = useState<number>(0);
   const [fineTuneSlot, setFineTuneSlot] = useState<number | null>(null);
+  const [statsInspector, setStatsInspector] = useState<{
+    slotIndex: number;
+    tab: StatsInspectorTab;
+  } | null>(null);
   const [solvedEntry, setSolvedEntry] = useState<{
     requestSignature: string;
     squadSignature: string;
@@ -251,11 +261,26 @@ export function CombatPlannerPage({
   );
 
   const hasUnlockedGearDiff = useMemo(() => {
-    if (!isExactSolveMatch || !recommendedSolution) return false;
-    return recommendedSolution.squadLoadout.some(
-      (c) => c.changedWeapon || c.changedEquips
-    );
-  }, [isExactSolveMatch, recommendedSolution]);
+    if (
+      !isExactSolveMatch ||
+      !recommendedSolution ||
+      state.gearScope === "locked_only"
+    ) {
+      return false;
+    }
+    return state.squad.some((slot) => {
+      if (!slot.operatorName) return false;
+      const hasAutoEquip = slot.equipLocked.some((locked) => !locked);
+      const hasAutoWeapon =
+        state.gearScope === "weapons_and_equips" && !slot.weaponLocked;
+      return hasAutoEquip || hasAutoWeapon;
+    });
+  }, [isExactSolveMatch, recommendedSolution, state.gearScope, state.squad]);
+
+  const overrideSummary = useMemo(
+    () => summarizeCombatOverrides(state),
+    [state]
+  );
 
   const derivedPoliciesMeta =
     solveResponse?.derivedPolicies ?? syncPanelsRes.derivedPolicies;
@@ -599,16 +624,44 @@ export function CombatPlannerPage({
   };
 
   const handleApplyMatchedGearToCards = () => {
-    if (!recommendedSolution) return;
+    if (!recommendedSolution || state.gearScope === "locked_only") return;
     onChangeState(
-      (prev) => ({
-        ...prev,
-        squad: applyTierGearChoicesToSquad(
+      (prev) => {
+        const applied = applyTierGearChoicesToSquad(
           prev.squad,
           recommendedSolution.squadLoadout
-        ),
-      }),
-      { label: `固化「${recommendedSolution.tierLabel}」配装` }
+        );
+        const lockedSquad = applied.map((slot) =>
+          slot.operatorName
+            ? {
+                ...slot,
+                weaponLocked:
+                  prev.gearScope === "weapons_and_equips"
+                    ? true
+                    : slot.weaponLocked,
+                equipLocked: [true, true, true, true] as [
+                  boolean,
+                  boolean,
+                  boolean,
+                  boolean,
+                ],
+              }
+            : slot
+        ) as CombatPlannerState["squad"];
+        return {
+          ...prev,
+          squad: lockedSquad,
+        };
+      },
+      { label: `锁定「${recommendedSolution.tierLabel}」自动配装` }
+    );
+  };
+
+  const handleResetOverridesToAuto = () => {
+    setSelectedProgramIndex(null);
+    onChangeState(
+      (prev) => resetCombatOverridesToAuto(prev, effectiveSquad),
+      { label: "恢复全部自动推断寻优" }
     );
   };
 
@@ -638,8 +691,10 @@ export function CombatPlannerPage({
       {/* 1. Top Toolbar: Presets + Progression Source & Gear Scope + Scenario & Dual-Clock Telemetry */}
       <CombatPlannerToolbar
         state={state}
+        roster={roster}
         activeSolution={toolbarSolution}
         resolvedMainControl={resolvedMainControl}
+        overrideSummary={overrideSummary}
         isSolving={isSolving}
         workerError={workerError}
         onSelectPreset={handleSelectPreset}
@@ -649,6 +704,7 @@ export function CombatPlannerPage({
         onChangeTimedSeconds={handleChangeTimedSeconds}
         onChangePinnedMainControl={handleChangePinnedMainControl}
         onSelectEnemy={handleSelectEnemy}
+        onResetOverridesToAuto={handleResetOverridesToAuto}
       />
 
       {/* 2. Four Squad Cards (01..04 Formation + Independent Main Control + 4-Role Intent + Point Locks) */}
@@ -685,6 +741,9 @@ export function CombatPlannerPage({
           const chargeRep = activeSolution?.chargeBySlot.find(
             (c) => c.slot === idx
           );
+          const masteryRep = activeSolution?.masteryBySlot?.find(
+            (m) => m.slot === idx
+          );
           const isMain = slot.operatorName === resolvedMainControl;
           const isMainPinned = state.pinnedMainControl === slot.operatorName;
 
@@ -693,11 +752,14 @@ export function CombatPlannerPage({
               key={`squad-card-${idx}`}
               slotIndex={idx}
               loadout={wSlot}
+              gearScope={state.gearScope}
+              progressionSource={state.progressionSource}
               effectiveWeaponId={effSlot.weaponId}
               effectiveEquipIds={effSlot.equipIds}
               panel={panel}
               roleReport={roleRep}
               chargeReport={chargeRep}
+              masteryReport={masteryRep}
               squadNames={squadNames}
               rosterEntry={roster[slot.operatorName]}
               isMainControl={isMain}
@@ -742,10 +804,46 @@ export function CombatPlannerPage({
                   block: "nearest",
                 });
               }}
+              onOpenStatsInspector={(tab = "attributes") => {
+                setFineTuneSlot(null);
+                setStatsInspector({ slotIndex: idx, tab });
+              }}
             />
           );
         })}
       </section>
+
+      <CombatStatsInspectorModal
+        open={statsInspector !== null}
+        initialTab={statsInspector?.tab ?? "attributes"}
+        activeSlotIndex={statsInspector?.slotIndex ?? 0}
+        slots={state.squad.map((slot, idx) => {
+          const wSlot = workingSquad[idx] ?? slot;
+          const effSlot = effectiveSquad[idx] ?? wSlot;
+          const panel =
+            (slot.operatorName
+              ? activeSolution?.panels.find(
+                  (p) => p.operatorName === slot.operatorName
+                )
+              : null) ??
+            syncPanelsRes.panels[idx] ??
+            null;
+          return {
+            slotIndex: idx,
+            loadout: wSlot,
+            effectiveWeaponId: effSlot.weaponId,
+            effectiveEquipIds: effSlot.equipIds,
+            panel,
+          };
+        })}
+        gearScope={state.gearScope}
+        onSelectSlot={(slotIdx) =>
+          setStatsInspector((prev) =>
+            prev ? { ...prev, slotIndex: slotIdx } : { slotIndex: slotIdx, tab: "attributes" }
+          )
+        }
+        onClose={() => setStatsInspector(null)}
+      />
 
       {/* Optional Rotation Text Blueprint Import/Export Modal */}
       <CombatImportModal

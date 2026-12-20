@@ -1,17 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, ChevronDown, Loader2, Lock, Sliders } from "lucide-react";
+import {
+  AlertCircle,
+  ChevronDown,
+  Loader2,
+  Lock,
+  RotateCcw,
+  Sliders,
+  Sparkles,
+} from "lucide-react";
 import {
   COMBAT_CATALOG,
-  COMBAT_SQUAD_PRESETS,
   GEAR_SCOPE_LABELS,
   PROGRESSION_SOURCE_LABELS,
   SCENARIO_MODE_LABELS,
+  type CombatOverrideSummary,
   type CombatPlannerState,
   type GearScope,
   type ProgressionSource,
   type ScenarioMode,
   type TierSolutionReport,
 } from "../lib/combat";
+import type { OperatorProfileEntry } from "../lib/profile";
 import { resolveEnemyAvatar } from "./EnemyAvatar";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
@@ -19,25 +28,58 @@ import {
   SegmentedControl,
   SelectMenu,
   SlashDivider,
+  usePopoverDismiss,
 } from "./OperatorControls";
+import { FeaturedPresetBar, SquadPresetBrowser } from "./SquadPresetBrowser";
+import { useRef } from "react";
 
 const PROGRESSION_OPTIONS: readonly {
   value: ProgressionSource;
   label: string;
+  title: string;
 }[] = [
-  { value: "roster", label: PROGRESSION_SOURCE_LABELS.roster },
-  { value: "benchmark_01", label: PROGRESSION_SOURCE_LABELS.benchmark_01 },
-  { value: "benchmark_56", label: PROGRESSION_SOURCE_LABELS.benchmark_56 },
-  { value: "custom", label: PROGRESSION_SOURCE_LABELS.custom },
+  {
+    value: "roster",
+    label: PROGRESSION_SOURCE_LABELS.roster,
+    title: "读取干员名册中已录入的个人等级、专精与武器",
+  },
+  {
+    value: "benchmark_01",
+    label: PROGRESSION_SOURCE_LABELS.benchmark_01,
+    title: "固定前提：全员 0潜 + 武器0潜 (毕业基质) + 精四 Lv.90 全专三 + 精锻+3",
+  },
+  {
+    value: "benchmark_56",
+    label: PROGRESSION_SOURCE_LABELS.benchmark_56,
+    title: "固定前提：全员满潜 + 武器满潜 (毕业基质) + 精四 Lv.90 全专三 + 精锻+3",
+  },
+  {
+    value: "custom",
+    label: PROGRESSION_SOURCE_LABELS.custom,
+    title: "按各干员卡片手动输入的干员潜能、武器潜能/基质与技能等级计算",
+  },
 ];
 
 const GEAR_SCOPE_OPTIONS: readonly {
   value: GearScope;
   label: string;
+  title: string;
 }[] = [
-  { value: "keep_weapons", label: GEAR_SCOPE_LABELS.keep_weapons },
-  { value: "weapons_and_equips", label: GEAR_SCOPE_LABELS.weapons_and_equips },
-  { value: "locked_only", label: GEAR_SCOPE_LABELS.locked_only },
+  {
+    value: "keep_weapons",
+    label: GEAR_SCOPE_LABELS.keep_weapons,
+    title: "武器作为固定输入保持不变，仅由求解器自动寻优 4 件金装与充能散件",
+  },
+  {
+    value: "weapons_and_equips",
+    label: GEAR_SCOPE_LABELS.weapons_and_equips,
+    title: "武器与 4 件金装均由求解器自动联合寻优（手动点锁项除外）",
+  },
+  {
+    value: "locked_only",
+    label: GEAR_SCOPE_LABELS.locked_only,
+    title: "武器与金装全部作为固定输入不自动替换，仅推导排轴",
+  },
 ];
 
 const SCENARIO_OPTIONS: readonly {
@@ -49,10 +91,119 @@ const SCENARIO_OPTIONS: readonly {
   { value: "timed", label: SCENARIO_MODE_LABELS.timed },
 ];
 
+function MainControlSelector({
+  squad,
+  pinnedMainControl,
+  resolvedMainControl,
+  onChange,
+}: {
+  squad: CombatPlannerState["squad"];
+  pinnedMainControl: string | null;
+  resolvedMainControl: string;
+  onChange: (next: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  usePopoverDismiss(open, () => setOpen(false), [wrapRef]);
+
+  const isPinned = pinnedMainControl !== null;
+
+  return (
+    <div ref={wrapRef} className="relative inline-flex h-7">
+      <button
+        type="button"
+        aria-label="驻场主控干员"
+        aria-expanded={open}
+        title={
+          isPinned
+            ? `已手动锁定驻场主控：${pinnedMainControl}（可切换回自动寻优）`
+            : `求解器自动寻优驻场主控（当前推荐：${resolvedMainControl}）`
+        }
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex h-full items-center gap-1 rounded px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+          isPinned
+            ? "border border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
+            : "border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] text-[var(--ink)]"
+        }`}
+      >
+        {isPinned ? (
+          <Lock className="h-3 w-3 shrink-0 text-[var(--ink)]" />
+        ) : (
+          <Sparkles className="h-3 w-3 shrink-0 text-[var(--auto)]" />
+        )}
+        <span>
+          {isPinned
+            ? `锁定 ${pinnedMainControl}`
+            : `自动 (${resolvedMainControl})`}
+        </span>
+        <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 z-40 mt-1 w-56 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-xl">
+          <button
+            type="button"
+            onClick={() => {
+              onChange(null);
+              setOpen(false);
+            }}
+            className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
+              !isPinned
+                ? "bg-[var(--auto-bg)] font-bold text-[var(--ink)]"
+                : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-[var(--auto)]" />
+              <span>自动寻优主控</span>
+            </span>
+            <span className="text-[10.5px] text-[var(--ink-muted)]">
+              当前 {resolvedMainControl}
+            </span>
+          </button>
+
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+          {squad.map((s, idx) => {
+            if (!s.operatorName) return null;
+            const active = pinnedMainControl === s.operatorName;
+            return (
+              <button
+                key={`${idx}-${s.operatorName}`}
+                type="button"
+                onClick={() => {
+                  onChange(s.operatorName);
+                  setOpen(false);
+                }}
+                className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
+                  active
+                    ? "bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
+                    : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <OperatorAvatar name={s.operatorName} size="xs" />
+                  <span>
+                    锁定 0{idx + 1} {s.operatorName}
+                  </span>
+                </span>
+                {active && <Lock className="h-3 w-3 text-[var(--ink)]" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CombatPlannerToolbar({
   state,
+  roster,
   activeSolution,
   resolvedMainControl,
+  overrideSummary,
   isSolving,
   workerError,
   onSelectPreset,
@@ -62,10 +213,13 @@ export function CombatPlannerToolbar({
   onChangeTimedSeconds,
   onChangePinnedMainControl,
   onSelectEnemy,
+  onResetOverridesToAuto,
 }: {
   state: CombatPlannerState;
+  roster?: Record<string, OperatorProfileEntry>;
   activeSolution: TierSolutionReport | null;
   resolvedMainControl: string;
+  overrideSummary: CombatOverrideSummary;
   isSolving: boolean;
   workerError: string | null;
   onSelectPreset: (presetId: string) => void;
@@ -75,7 +229,9 @@ export function CombatPlannerToolbar({
   onChangeTimedSeconds: (seconds: number) => void;
   onChangePinnedMainControl: (pinned: string | null) => void;
   onSelectEnemy: (enemyId: string) => void;
+  onResetOverridesToAuto: () => void;
 }) {
+  const [showPresetBrowser, setShowPresetBrowser] = useState(false);
   const [showMobileConfig, setShowMobileConfig] = useState(false);
   const [timedDraft, setTimedDraft] = useState(() =>
     String(state.timedSeconds)
@@ -101,23 +257,6 @@ export function CombatPlannerToolbar({
     []
   );
 
-  const mainControlOptions = useMemo(() => {
-    const autoOption = {
-      value: "__auto__",
-      label: `自动寻优 (当前: ${resolvedMainControl})`,
-      triggerLabel: `自动 (${resolvedMainControl})`,
-    };
-    const opOpts = state.squad
-      .map((s, idx) => ({ s, idx }))
-      .filter(({ s }) => Boolean(s.operatorName))
-      .map(({ s, idx }) => ({
-        value: s.operatorName,
-        label: `锁定 0${idx + 1} ${s.operatorName} 驻场主控`,
-        triggerLabel: `锁 ${s.operatorName}`,
-      }));
-    return [autoOption, ...opOpts];
-  }, [state.squad, resolvedMainControl]);
-
   const elapsedSec = activeSolution ? activeSolution.elapsedMs / 1000 : 0;
   const combatSec = activeSolution ? activeSolution.combatMs / 1000 : 0;
 
@@ -126,38 +265,59 @@ export function CombatPlannerToolbar({
       data-tour="combat-presets"
       className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5 md:p-3"
     >
-      {/* Row 1: Archetype Presets + Progression Source & Gear Scope */}
+      {/* Row 1: Representative Archetype Presets + More Presets Browser Trigger + 3-State Legend */}
       <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between">
-        <div className="no-scrollbar -mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pb-0.5 md:mx-0 md:flex-wrap md:overflow-visible md:px-0 md:pb-0">
-          {COMBAT_SQUAD_PRESETS.map((preset) => {
-            const active = state.presetId === preset.id;
-            const previewOps = preset.buildSquad();
-            return (
+        <FeaturedPresetBar
+          activePresetId={state.presetId}
+          browserOpen={showPresetBrowser}
+          onSelectPreset={onSelectPreset}
+          onToggleBrowser={() => setShowPresetBrowser((v) => !v)}
+        />
+
+        {/* 3-State Visual Grammar Legend + Active Manual Override Summary */}
+        <div className="hidden flex-wrap items-center gap-1.5 text-[11px] md:flex">
+          <span
+            title="实线浅灰控件：纯用户输入基线（干员、干员与武器潜能、基质、等级、场景靶场），求解器绝不自动改动"
+            className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 font-medium text-[var(--ink-secondary)]"
+          >
+            <span>固定输入</span>
+          </span>
+          <span
+            title="蓝色虚线控件：求解器按当前排轴与充能阈值实时自动推断寻优"
+            className="inline-flex h-6 items-center gap-1 rounded border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] px-1.5 font-semibold text-[var(--ink)]"
+          >
+            <Sparkles className="h-3 w-3 text-[var(--auto)]" />
+            <span>自动推断</span>
+          </span>
+
+          {overrideSummary.count > 0 ? (
+            <span
+              title={`当前已手动覆盖项：${overrideSummary.items.join(" / ")}`}
+              className="inline-flex h-6 items-center overflow-hidden rounded border border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
+            >
+              <span className="inline-flex items-center gap-1 px-1.5 font-bold">
+                <Lock className="h-2.5 w-2.5" />
+                <span>手动锁定 {overrideSummary.count} 项</span>
+              </span>
               <button
-                key={preset.id}
                 type="button"
-                title={preset.description}
-                onClick={() => onSelectPreset(preset.id)}
-                className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border px-2 text-xs transition-colors ${
-                  active
-                    ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
-                    : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                }`}
+                onClick={onResetOverridesToAuto}
+                title={`将已锁定的 ${overrideSummary.items.join("、")} 全部恢复为自动寻优（保留干员与练度输入）`}
+                className="inline-flex h-full items-center gap-0.5 border-l border-[var(--accent)]/60 bg-[var(--surface)]/75 px-1.5 font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
               >
-                <span className="flex -space-x-1">
-                  {previewOps.slice(0, 2).map((s) => (
-                    <OperatorAvatar
-                      key={s.operatorName}
-                      name={s.operatorName}
-                      size="xs"
-                      className="ring-1 ring-[var(--surface)]"
-                    />
-                  ))}
-                </span>
-                <span>{preset.name}</span>
+                <RotateCcw className="h-2.5 w-2.5" />
+                <span>恢复自动</span>
               </button>
-            );
-          })}
+            </span>
+          ) : (
+            <span
+              title="琥珀实线控件：手动选定或点锁后的强制约束，求解器将严格遵照执行"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-1.5 font-semibold text-[var(--ink)]"
+            >
+              <Lock className="h-2.5 w-2.5" />
+              <span>手动锁定</span>
+            </span>
+          )}
         </div>
 
         {/* Mobile Compact Telemetry + Disclosure */}
@@ -175,18 +335,17 @@ export function CombatPlannerToolbar({
                 <span className="inline-block h-3.5 w-12 rounded bg-[var(--border)]/65 align-middle animate-pulse motion-reduce:animate-none" />
               )}
             </span>
-            <span className="inline-flex items-baseline gap-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5">
-              <span className="text-[10px] text-[var(--ink-muted)]">
-                战斗计时
-              </span>
-              {activeSolution ? (
-                <strong className="font-display-num text-xs font-bold text-[var(--ink-secondary)]">
-                  {formatWan(activeSolution.combatDps)}/s
-                </strong>
-              ) : (
-                <span className="inline-block h-3.5 w-12 rounded bg-[var(--border)]/65 align-middle animate-pulse motion-reduce:animate-none" />
-              )}
-            </span>
+            {overrideSummary.count > 0 && (
+              <button
+                type="button"
+                onClick={onResetOverridesToAuto}
+                className="inline-flex items-center gap-0.5 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ink)]"
+              >
+                <Lock className="h-2.5 w-2.5" />
+                <span>锁{overrideSummary.count}项</span>
+                <RotateCcw className="ml-0.5 h-2.5 w-2.5" />
+              </button>
+            )}
           </div>
 
           <button
@@ -210,13 +369,26 @@ export function CombatPlannerToolbar({
             />
           </button>
         </div>
+      </div>
 
-        {/* Decoupled Status 1 (Progression Source) & Status 2 (Gear Scope) */}
-        <div
-          className={`flex-wrap items-center gap-2 ${
-            showMobileConfig ? "flex" : "hidden md:flex"
-          }`}
-        >
+      {/* Expandable 36+ Cross-Archetype Squad Preset Library */}
+      <SquadPresetBrowser
+        open={showPresetBrowser}
+        mode="combat"
+        activePresetId={state.presetId}
+        roster={roster}
+        onSelectPreset={(preset) => onSelectPreset(preset.id)}
+        onClose={() => setShowPresetBrowser(false)}
+      />
+
+      {/* Row 2: Clearly Grouped Pure Inputs (Premises) vs Solver Auto-Optimization Scope + Telemetry */}
+      <div
+        className={`mt-2 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 ${
+          showMobileConfig ? "flex" : "hidden md:flex"
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          {/* Group A: Pure Fixed Benchmark Inputs */}
           <div className="inline-flex items-center gap-1">
             <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--ink-muted)]">
               练度
@@ -224,32 +396,11 @@ export function CombatPlannerToolbar({
             <SegmentedControl
               value={state.progressionSource}
               options={PROGRESSION_OPTIONS}
-              ariaLabel="练度来源"
+              ariaLabel="固定练度基线"
               onChange={onChangeProgressionSource}
             />
           </div>
 
-          <div className="inline-flex items-center gap-1">
-            <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--ink-muted)]">
-              配装
-            </span>
-            <SegmentedControl
-              value={state.gearScope}
-              options={GEAR_SCOPE_OPTIONS}
-              ariaLabel="自动配装范围"
-              onChange={onChangeGearScope}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Row 2: Scenario Mode + Main Controller + Enemy Target + Dual-Clock DPS Telemetry */}
-      <div
-        className={`mt-2 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 ${
-          showMobileConfig ? "flex" : "hidden md:flex"
-        }`}
-      >
-        <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-1">
             <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--ink-muted)]">
               场景
@@ -261,7 +412,7 @@ export function CombatPlannerToolbar({
               onChange={onChangeScenario}
             />
             {state.scenario === "timed" && (
-              <label className="inline-flex h-7 w-[68px] items-center justify-between rounded border border-[var(--accent)] bg-[var(--accent-bg)]/60 px-1.5">
+              <label className="inline-flex h-7 w-[64px] items-center justify-between rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5">
                 <input
                   type="number"
                   min={3}
@@ -284,9 +435,10 @@ export function CombatPlannerToolbar({
                   }}
                   onBlur={() => {
                     const parsed = Number(timedDraft);
-                    const clamped = Number.isFinite(parsed) && parsed > 0
-                      ? Math.max(3, Math.min(300, parsed))
-                      : state.timedSeconds;
+                    const clamped =
+                      Number.isFinite(parsed) && parsed > 0
+                        ? Math.max(3, Math.min(300, parsed))
+                        : state.timedSeconds;
                     setTimedDraft(String(clamped));
                     if (clamped !== state.timedSeconds) {
                       onChangeTimedSeconds(clamped);
@@ -307,24 +459,6 @@ export function CombatPlannerToolbar({
           </div>
 
           <div className="inline-flex items-center gap-1">
-            <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[11px] font-medium text-[var(--ink-muted)]">
-              {state.pinnedMainControl && <Lock className="h-2.5 w-2.5" />}
-              <span>主控</span>
-            </span>
-            <SelectMenu
-              value={state.pinnedMainControl ?? "__auto__"}
-              options={mainControlOptions}
-              ariaLabel="驻场主控干员"
-              surface="subtle"
-              highlighted={state.pinnedMainControl !== null}
-              className="max-w-[164px]"
-              onChange={(val) =>
-                onChangePinnedMainControl(val === "__auto__" ? null : val)
-              }
-            />
-          </div>
-
-          <div className="inline-flex items-center gap-1">
             <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--ink-muted)]">
               靶场
             </span>
@@ -333,15 +467,46 @@ export function CombatPlannerToolbar({
               options={quickEnemyOptions}
               ariaLabel="切换靶场首领"
               surface="subtle"
-              className="max-w-[168px]"
+              className="max-w-[162px]"
               onChange={onSelectEnemy}
             />
           </div>
 
+          <span
+            aria-hidden="true"
+            className="hidden h-4 w-px bg-[var(--border)] xl:inline-block"
+          />
+
+          {/* Group B: Solver Auto-Inference Scope & Main Controller */}
+          <div className="inline-flex items-center gap-1">
+            <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[11px] font-semibold text-[var(--auto)]">
+              <Sparkles className="h-2.5 w-2.5" />
+              <span>寻优</span>
+            </span>
+            <SegmentedControl
+              value={state.gearScope}
+              options={GEAR_SCOPE_OPTIONS}
+              ariaLabel="自动配装范围"
+              onChange={onChangeGearScope}
+            />
+          </div>
+
+          <div className="inline-flex items-center gap-1">
+            <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--ink-muted)]">
+              主控
+            </span>
+            <MainControlSelector
+              squad={state.squad}
+              pinnedMainControl={state.pinnedMainControl}
+              resolvedMainControl={resolvedMainControl}
+              onChange={onChangePinnedMainControl}
+            />
+          </div>
+
           {isSolving && (
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-muted)]">
-              <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
-              <span>求解三档方案...</span>
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--auto)]">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>求解中...</span>
             </span>
           )}
         </div>

@@ -2,11 +2,11 @@ import { useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
-  Check,
   ChevronDown,
   ClipboardPaste,
   Clock,
   GanttChartSquare,
+  Lock,
   Package,
   Pause,
   Play,
@@ -495,10 +495,13 @@ export function CombatCueTrack({
                 onClick={() => onSelectTier(tierKey)}
                 className={`inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-xs transition-colors ${
                   active
-                    ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
+                    ? "border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] font-bold text-[var(--ink)] ring-1 ring-[var(--auto-border)]"
                     : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
                 }`}
               >
+                {active && (
+                  <Sparkles className="h-3 w-3 shrink-0 text-[var(--auto)]" />
+                )}
                 <span>{TIER_LABELS[tierKey]}</span>
                 {isPendingSolve ? (
                   <span
@@ -526,6 +529,7 @@ export function CombatCueTrack({
           {isCustom && (
             <>
               <span className="inline-flex h-8 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-2.5 text-xs font-bold text-[var(--ink)]">
+                <Lock className="h-3 w-3" />
                 <span>手排自定义轴</span>
                 {activeSolution && (
                   <span className="font-display-num tabular-nums">
@@ -537,9 +541,9 @@ export function CombatCueTrack({
                 type="button"
                 onClick={onOptimizeGearForCustomProgram}
                 title="锁定当前手排按键顺序，为未锁定的装备槽位重新寻优配装与充能阈值"
-                className="inline-flex h-8 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                className="inline-flex h-8 items-center gap-1 rounded border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] px-2 text-xs font-semibold text-[var(--ink)] hover:border-[var(--auto)]"
               >
-                <Sparkles className="h-3 w-3 text-[var(--accent)]" />
+                <Sparkles className="h-3 w-3 text-[var(--auto)]" />
                 <span>按此手排轴配装</span>
               </button>
               <button
@@ -548,7 +552,7 @@ export function CombatCueTrack({
                 className="inline-flex h-8 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>恢复推荐轴</span>
+                <span>恢复自动排轴</span>
               </button>
             </>
           )}
@@ -557,11 +561,11 @@ export function CombatCueTrack({
             <button
               type="button"
               onClick={onApplyMatchedGearToCards}
-              title="将此档位自动求解的武器/散件固化写入上方干员卡片"
-              className="inline-flex h-8 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
+              title="将当前档位自动寻优的装备全部转为手动锁定，防止后续调轴或切首领时被自动替换"
+              className="inline-flex h-8 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:bg-[var(--accent-bg)] hover:text-[var(--ink)]"
             >
-              <Check className="h-3 w-3 text-[var(--ok)]" />
-              <span>固化此档配装</span>
+              <Lock className="h-3 w-3" />
+              <span>锁定此套配装</span>
             </button>
           )}
         </div>

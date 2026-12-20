@@ -12,6 +12,7 @@ import {
   type CatalogWeapon,
 } from "../lib/planner-data";
 import { clearEfkitDrag, startEfkitDrag } from "../lib/dnd";
+import { ESSENCE_CATALOG, shortPrimName, termName } from "../lib/essence-data";
 
 export const WEAPON_TYPE_LABEL: Record<number, string> = {
   1: "单手剑",
@@ -678,7 +679,13 @@ export function WeaponPicker({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return options;
-    return options.filter((w) => w.name.toLowerCase().includes(q));
+    return options.filter((w) => {
+      const ew = ESSENCE_CATALOG.weapons[w.id];
+      const termStr = ew
+        ? `${ew.terms.map(termName).join(" ")} ${ew.specialtySkill}`
+        : "";
+      return `${w.name} ${termStr}`.toLowerCase().includes(q);
+    });
   }, [options, query]);
 
   const bg = borderless
@@ -731,19 +738,23 @@ export function WeaponPicker({
       </button>
 
       {open && (
-        <div className="absolute left-0 z-30 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-lg">
+        <div className="absolute left-0 z-30 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-lg">
           <SearchInput
             value={query}
             onChange={setQuery}
             allowClear
-            placeholder={`搜索${WEAPON_TYPE_LABEL[op?.weaponType ?? 1] ?? "武器"}...`}
+            placeholder={`搜索${WEAPON_TYPE_LABEL[op?.weaponType ?? 1] ?? "武器"}或词条（如 充能、夜幕）...`}
             className="mb-1.5"
           />
-          <div className="max-h-60 space-y-0.5 overflow-y-auto">
+          <div className="max-h-64 space-y-0.5 overflow-y-auto">
             {filtered.map((w) => {
               const active = w.id === selected?.id;
               const isSig = w.id === signatureId;
               const isRec = recIds.has(w.id);
+              const ew = ESSENCE_CATALOG.weapons[w.id];
+              const statLine = ew
+                ? `${shortPrimName(ew.terms[0])} / ${shortPrimName(ew.terms[1])} / ${ew.specialtySkill.replace(/\u00b7/g, " ")}`
+                : "";
               return (
                 <button
                   key={w.id}
@@ -781,20 +792,29 @@ export function WeaponPicker({
                   <img
                     src={w.icon}
                     alt={w.name}
-                    className="h-6 w-6 shrink-0 rounded-xs bg-[var(--surface-subtle)] object-contain"
+                    className="h-7 w-7 shrink-0 rounded-xs bg-[var(--surface-subtle)] object-contain"
                   />
-                  <span className="min-w-0 flex-1 truncate">
-                    {w.name.replace(/\u00b7/g, " ")}
-                  </span>
-                  {isSig ? (
-                    <span className="shrink-0 rounded-xs bg-[var(--accent-bright)] px-1 py-0.5 text-[10px] font-bold text-[var(--accent-ink)]">
-                      首推
-                    </span>
-                  ) : isRec ? (
-                    <span className="shrink-0 rounded-xs border border-[var(--border)] bg-[var(--surface-subtle)] px-1 py-0.5 text-[10px] text-[var(--ink-secondary)]">
-                      推荐
-                    </span>
-                  ) : null}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1">
+                      <span className="truncate font-semibold">
+                        {w.name.replace(/\u00b7/g, " ")}
+                      </span>
+                      {isSig ? (
+                        <span className="shrink-0 rounded-xs bg-[var(--accent-bright)] px-1 py-0.5 text-[9.5px] font-bold leading-none text-[var(--accent-ink)]">
+                          首推
+                        </span>
+                      ) : isRec ? (
+                        <span className="shrink-0 rounded-xs border border-[var(--border)] bg-[var(--surface-subtle)] px-1 py-0.5 text-[9.5px] leading-none text-[var(--ink-secondary)]">
+                          推荐
+                        </span>
+                      ) : null}
+                    </div>
+                    {statLine && (
+                      <div className="mt-0.5 truncate text-[10.5px] font-normal text-[var(--ink-muted)]">
+                        {statLine}
+                      </div>
+                    )}
+                  </div>
                   <span
                     className="w-6 shrink-0 text-right text-[11px] font-semibold tabular-nums"
                     style={{ color: rarityColorVar(w.rarity) }}

@@ -5,11 +5,11 @@ import {
   ChevronRight,
   GripVertical,
   Lock,
-  LockOpen,
   SlidersHorizontal,
+  Sparkles,
+  TableProperties,
 } from "lucide-react";
 import {
-  ACTIVE_T4_SUITS,
   ATTR_LABELS,
   COMBAT_CATALOG,
   getCombatOperator,
@@ -18,11 +18,16 @@ import {
   ELEMENT_COLORS,
   ELEMENT_LABELS,
   pickRecommendedEquipSetForSuit,
+  resolveEquipIcon,
+  resolveSuitIcon,
   RESOLVED_ROLE_LABELS,
   ROLE_INTENT_LABELS,
-  weaponRefineFromRanks,
   type CombatElement,
+  type GearScope,
+  type OperatorMasteryPriorityReport,
   type OperatorPanelReport,
+  type ProgressionSource,
+  type ResolvedRole,
   type RoleIntent,
   type SlotChargeReport,
   type SlotLoadoutState,
@@ -40,7 +45,9 @@ import {
 } from "../lib/dnd";
 import type { OperatorProfileEntry } from "../lib/profile";
 import { useActiveDrag, useDraggable, useDropZone } from "./dnd";
+import { SuitLoadoutPicker } from "./CombatEquipControls";
 import { CombatFineTuneDrawer } from "./CombatFineTuneDrawer";
+import { WeaponPotentialControl } from "./CombatWeaponControls";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   rarityColorVar,
@@ -64,28 +71,118 @@ const ELEMENT_FILTER_OPTIONS: readonly {
   { value: "Natural", label: "自然" },
 ];
 
-const ROLE_INTENT_OPTIONS: readonly {
-  value: RoleIntent;
-  label: string;
-  triggerLabel: string;
-}[] = [
-  { value: "auto", label: ROLE_INTENT_LABELS.auto, triggerLabel: "自动" },
-  {
-    value: "primary_core",
-    label: ROLE_INTENT_LABELS.primary_core,
-    triggerLabel: "主核",
-  },
-  {
-    value: "sub_core",
-    label: ROLE_INTENT_LABELS.sub_core,
-    triggerLabel: "副核",
-  },
-  {
-    value: "pure_support",
-    label: ROLE_INTENT_LABELS.pure_support,
-    triggerLabel: "纯辅",
-  },
-];
+const SHORT_ROLE_LABELS: Record<ResolvedRole, string> = {
+  primary_core: "主C",
+  sub_core: "副C",
+  pure_support: "辅助",
+};
+
+function CombatRoleIntentSelector({
+  operatorName,
+  roleIntent,
+  roleReport,
+  onChange,
+}: {
+  operatorName: string;
+  roleIntent: RoleIntent;
+  roleReport?: SlotRoleReport;
+  onChange: (next: RoleIntent) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  usePopoverDismiss(open, () => setOpen(false), [wrapRef]);
+
+  const isAuto = roleIntent === "auto";
+  const resolved = roleReport?.resolved ?? "sub_core";
+  const shortText = isAuto
+    ? SHORT_ROLE_LABELS[resolved]
+    : SHORT_ROLE_LABELS[roleIntent];
+
+  return (
+    <div ref={wrapRef} className="relative inline-flex h-8 shrink-0">
+      <button
+        type="button"
+        aria-label={`${operatorName} 战术定位`}
+        aria-expanded={open}
+        title={
+          isAuto
+            ? `求解器自动推断定位：${RESOLVED_ROLE_LABELS[resolved]}（点击可手动指定覆盖）`
+            : `已手动指定定位：${ROLE_INTENT_LABELS[roleIntent]}（点击可恢复自动推断）`
+        }
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex h-full items-center gap-1 rounded px-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+          isAuto
+            ? "border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] text-[var(--ink)] hover:border-[var(--auto)]"
+            : "border border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
+        }`}
+      >
+        {isAuto ? (
+          <Sparkles className="h-3 w-3 shrink-0 text-[var(--auto)]" />
+        ) : (
+          <Lock className="h-2.5 w-2.5 shrink-0 text-[var(--ink)]" />
+        )}
+        <span>{shortText}</span>
+        <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
+      </button>
+
+      {open && (
+        <div className="absolute right-0 z-40 mt-1 w-48 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-xl">
+          <button
+            type="button"
+            onClick={() => {
+              onChange("auto");
+              setOpen(false);
+            }}
+            className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
+              isAuto
+                ? "bg-[var(--auto-bg)] font-bold text-[var(--ink)]"
+                : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-[var(--auto)]" />
+              <span>自动推断定位</span>
+            </span>
+            <span className="text-[10.5px] text-[var(--ink-muted)]">
+              {SHORT_ROLE_LABELS[resolved]}
+            </span>
+          </button>
+
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+          {(
+            [
+              ["primary_core", ROLE_INTENT_LABELS.primary_core],
+              ["sub_core", ROLE_INTENT_LABELS.sub_core],
+              ["pure_support", ROLE_INTENT_LABELS.pure_support],
+            ] as const
+          ).map(([val, fullLabel]) => {
+            const active = roleIntent === val;
+            return (
+              <button
+                key={val}
+                type="button"
+                onClick={() => {
+                  onChange(val);
+                  setOpen(false);
+                }}
+                className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
+                  active
+                    ? "bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
+                    : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                }`}
+              >
+                <span>指定为{fullLabel}</span>
+                {active && <Lock className="h-3 w-3 text-[var(--ink)]" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const POTENTIAL_OPTIONS: readonly {
   value: 0 | 1 | 2 | 3 | 4 | 5;
@@ -98,42 +195,6 @@ const POTENTIAL_OPTIONS: readonly {
   { value: 3, label: "3潜 (P3)", triggerLabel: "3潜" },
   { value: 4, label: "4潜 (P4)", triggerLabel: "4潜" },
   { value: 5, label: "5潜 满潜 (P5)", triggerLabel: "5潜" },
-];
-
-const WEAPON_RANK_PRESETS: readonly {
-  value: string;
-  label: string;
-  triggerLabel: string;
-  ranks: [number, number, number];
-}[] = [
-  {
-    value: "9-9-4",
-    label: "精1 无瑕基质 (9/9/4)",
-    triggerLabel: "精1",
-    ranks: [9, 9, 4],
-  },
-  { value: "9-9-5", label: "精2 (9/9/5)", triggerLabel: "精2", ranks: [9, 9, 5] },
-  { value: "9-9-6", label: "精3 (9/9/6)", triggerLabel: "精3", ranks: [9, 9, 6] },
-  { value: "9-9-7", label: "精4 (9/9/7)", triggerLabel: "精4", ranks: [9, 9, 7] },
-  { value: "9-9-8", label: "精5 (9/9/8)", triggerLabel: "精5", ranks: [9, 9, 8] },
-  {
-    value: "9-9-9",
-    label: "精6 满精 (9/9/9)",
-    triggerLabel: "精6",
-    ranks: [9, 9, 9],
-  },
-  {
-    value: "6-6-2",
-    label: "过渡基质 (6/6/2)",
-    triggerLabel: "过渡",
-    ranks: [6, 6, 2],
-  },
-  {
-    value: "4-4-1",
-    label: "无基质白板 (4/4/1)",
-    triggerLabel: "白板",
-    ranks: [4, 4, 1],
-  },
 ];
 
 function CombatOperatorPicker({
@@ -305,11 +366,14 @@ type SquadCardDropPayload =
 export function CombatSquadCard({
   slotIndex,
   loadout,
+  gearScope = "keep_weapons",
+  progressionSource = "benchmark_01",
   effectiveWeaponId,
   effectiveEquipIds,
   panel,
   roleReport,
   chargeReport,
+  masteryReport,
   squadNames,
   rosterEntry,
   isMainControl,
@@ -330,14 +394,18 @@ export function CombatSquadCard({
   onToggleFineTune,
   onCloseFineTune,
   onInspectTheorycraft,
+  onOpenStatsInspector,
 }: {
   slotIndex: number;
   loadout: SlotLoadoutState;
+  gearScope?: GearScope;
+  progressionSource?: ProgressionSource;
   effectiveWeaponId: string;
   effectiveEquipIds: [string, string, string, string];
   panel: OperatorPanelReport | null;
   roleReport?: SlotRoleReport;
   chargeReport?: SlotChargeReport;
+  masteryReport?: OperatorMasteryPriorityReport;
   squadNames: readonly string[];
   rosterEntry?: OperatorProfileEntry;
   isMainControl: boolean;
@@ -361,6 +429,7 @@ export function CombatSquadCard({
   onToggleFineTune: () => void;
   onCloseFineTune: () => void;
   onInspectTheorycraft?: () => void;
+  onOpenStatsInspector?: (tab?: "attributes" | "equipment") => void;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
 
@@ -394,8 +463,11 @@ export function CombatSquadCard({
     : `${loadout.operatorName}散件`;
   const activeDrag = useActiveDrag();
 
-  const allEquipsLocked = loadout.equipLocked.every(Boolean);
-  const anyEquipLocked = loadout.equipLocked.some(Boolean);
+  const lockedEquipCount = loadout.equipLocked.filter(Boolean).length;
+  const allEquipsLocked = lockedEquipCount === 4;
+  const anyEquipLocked = lockedEquipCount > 0;
+  const isWeaponAutoScope = gearScope === "weapons_and_equips";
+  const isEquipAutoScope = gearScope !== "locked_only";
 
   const { isDragging: isSlotDragging, dragProps: slotDragProps } = useDraggable({
     payload: {
@@ -441,6 +513,15 @@ export function CombatSquadCard({
       suitName: currentSuitLabel,
       equipIds: [...effectiveEquipIds],
       fromSlotIndex: slotIndex,
+    },
+    ghost: {
+      kind: "pill",
+      badge: "装备",
+      label: currentSuitLabel,
+      iconUrl:
+        currentSuitId !== "__custom__"
+          ? resolveSuitIcon(currentSuitId)
+          : resolveEquipIcon(effectiveEquipIds[0], 0),
     },
   });
 
@@ -511,44 +592,6 @@ export function CombatSquadCard({
         return null;
     }
   }, [canAccept, activeDrag, squadNames]);
-
-  const suitOptions = useMemo(() => {
-    const suits = ACTIVE_T4_SUITS.map((s) => ({
-      value: s.id,
-      label: `${s.name} 3件套`,
-      triggerLabel: `${s.name} 3件`,
-    }));
-    return [
-      {
-        value: "__custom__",
-        label: "散件混搭 (无3件套)",
-        triggerLabel: "散件混搭",
-      },
-      ...suits,
-    ];
-  }, []);
-
-  const rankPresetVal = useMemo(() => {
-    const key = loadout.weaponRanks.join("-");
-    return WEAPON_RANK_PRESETS.some((p) => p.value === key) ? key : "custom";
-  }, [loadout.weaponRanks]);
-
-  const rankOptions = useMemo(() => {
-    const base = WEAPON_RANK_PRESETS.map((p) => ({
-      value: p.value,
-      label: p.label,
-      triggerLabel: p.triggerLabel,
-    }));
-    if (rankPresetVal === "custom") {
-      const rLv = weaponRefineFromRanks(loadout.weaponRanks);
-      base.push({
-        value: "custom",
-        label: `自定义 (${loadout.weaponRanks.join("/")})`,
-        triggerLabel: `精${rLv}*`,
-      });
-    }
-    return base;
-  }, [rankPresetVal, loadout.weaponRanks]);
 
   const handleSuitQuickPick = (suitId: string) => {
     if (suitId === "__custom__" || !op) return;
@@ -632,45 +675,66 @@ export function CombatSquadCard({
               祀挂{op.element === "Fire" ? "火" : "冰"}
             </span>
           )}
-          {roleReport && (
+          {roleReport?.badge && (
             <span
-              title={`求解器实际执行定位：${RESOLVED_ROLE_LABELS[roleReport.resolved]}`}
-              className="inline-flex h-5 min-w-0 items-center truncate rounded bg-[var(--surface-subtle)] px-1 text-[10px] font-medium text-[var(--ink-secondary)]"
+              title={`自动识别专属流派或架势：${roleReport.badge}`}
+              className="inline-flex h-5 min-w-0 items-center truncate rounded border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] px-1 text-[10px] font-semibold text-[var(--ink)]"
             >
-              {roleReport.badge ?? RESOLVED_ROLE_LABELS[roleReport.resolved]}
+              {roleReport.badge}
             </span>
           )}
         </div>
 
-        <button
-          type="button"
-          {...mainControlDragProps}
-          onClick={onTogglePinMainControl}
-          title={
-            isMainControl && isMainPinned
-              ? "已锁定驻场主控（点击恢复自动寻优，或拖动移交）"
-              : isMainControl
-                ? "当前自动主控（点击点锁固定）"
-                : "点击锁定该干员为驻场主控"
-          }
-          className={`inline-flex h-5 shrink-0 select-none items-center gap-0.5 rounded px-1.5 text-[11px] font-bold transition-colors ${
-            isMainControl
-              ? "cursor-grab bg-[var(--accent-bright)] text-[var(--accent-ink)] active:cursor-grabbing"
-              : "border border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-          }`}
-        >
-          {isMainControl && isMainPinned && <Lock className="h-2.5 w-2.5" />}
-          <span>
-            {isMainControl
-              ? isMainPinned
-                ? "锁定主控"
-                : "自动主控"
-              : "设为主控"}
-          </span>
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {onOpenStatsInspector && op && (
+            <button
+              type="button"
+              onClick={() => onOpenStatsInspector("attributes")}
+              title="查看该干员完整属性值与装备属性加成详单"
+              aria-label={`查看 ${loadout.operatorName} 属性与装备加成详情`}
+              className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            >
+              <TableProperties className="h-2.5 w-2.5" />
+              <span>属性</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            {...mainControlDragProps}
+            onClick={onTogglePinMainControl}
+            title={
+              isMainControl && isMainPinned
+                ? "已手动锁定驻场主控（点击恢复自动寻优，或拖动移交）"
+                : isMainControl
+                  ? "求解器自动推荐驻场主控（点击可手动锁定）"
+                  : "点击手动锁定该干员为驻场主控"
+            }
+            className={`inline-flex h-5 shrink-0 select-none items-center gap-0.5 rounded px-1.5 text-[11px] font-bold transition-colors ${
+              isMainControl && isMainPinned
+                ? "cursor-grab border border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)] active:cursor-grabbing"
+                : isMainControl
+                  ? "cursor-grab border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] text-[var(--ink)] active:cursor-grabbing"
+                  : "border border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            }`}
+          >
+            {isMainControl && isMainPinned ? (
+              <Lock className="h-2.5 w-2.5" />
+            ) : isMainControl ? (
+              <Sparkles className="h-2.5 w-2.5 text-[var(--auto)]" />
+            ) : null}
+            <span>
+              {isMainControl
+                ? isMainPinned
+                  ? "锁主控"
+                  : "自动主控"
+                : "设为主控"}
+            </span>
+          </button>
+        </div>
       </div>
 
-      {/* Row 2: Operator Picker + Potential + Clean 4-Role Intent Selector */}
+      {/* Row 2: Operator Picker (Pure Input) + Potential (Pure Input) + Unified Auto/Manual Role */}
       <div className="flex items-center gap-1">
         <CombatOperatorPicker
           currentName={loadout.operatorName}
@@ -685,29 +749,30 @@ export function CombatSquadCard({
           surface="subtle"
           compact
           align="right"
-          highlighted={loadout.potential > 0}
           className="shrink-0"
           onChange={(potential) =>
             onChangeSlot({ ...loadout, potential }, true)
           }
         />
-        <SelectMenu
-          value={loadout.roleIntent}
-          options={ROLE_INTENT_OPTIONS}
-          ariaLabel={`${loadout.operatorName} 战术定位`}
-          size="md"
-          surface="subtle"
-          compact
-          align="right"
-          highlighted={loadout.roleIntent !== "auto"}
-          className="shrink-0"
+        <CombatRoleIntentSelector
+          operatorName={loadout.operatorName}
+          roleIntent={loadout.roleIntent}
+          roleReport={roleReport}
           onChange={(roleIntent) => onChangeSlot({ ...loadout, roleIntent })}
         />
       </div>
 
-      {/* Row 3: Unified Weapon Control Group + Refine */}
+      {/* Row 3: Weapon Control Group (Fixed Input vs Auto-Inferred vs Manual Lock) + Pure Input Refine */}
       <div className="flex h-7 items-center gap-1">
-        <div className="flex h-7 min-w-0 flex-1 items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]">
+        <div
+          className={`flex h-7 min-w-0 flex-1 items-center rounded border transition-colors ${
+            !isWeaponAutoScope
+              ? "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
+              : loadout.weaponLocked
+                ? "border-[var(--accent)] bg-[var(--accent-bg)]"
+                : "border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] hover:border-[var(--auto)]"
+          }`}
+        >
           <span
             {...weaponDragProps}
             title="拖动可与同武器类型队友互换武器"
@@ -734,68 +799,75 @@ export function CombatSquadCard({
                 onChangeSlot({
                   ...loadout,
                   weaponId: wid,
-                  weaponLocked: true,
+                  weaponLocked: isWeaponAutoScope ? true : loadout.weaponLocked,
                 })
               }
             />
           )}
-          <button
-            type="button"
-            onClick={() =>
-              onChangeSlot({
-                ...loadout,
-                weaponId: effectiveWeaponId,
-                weaponLocked: !loadout.weaponLocked,
-              })
-            }
-            aria-pressed={loadout.weaponLocked}
-            title={
-              loadout.weaponLocked
-                ? "武器已锁定，自动配武不会替换（点击解锁）"
-                : "点击锁定当前武器"
-            }
-            className={`inline-flex h-full w-6 shrink-0 items-center justify-center rounded-r border-l border-[var(--border)] transition-colors ${
-              loadout.weaponLocked
-                ? "bg-[var(--accent-bg)] text-[var(--ink)]"
-                : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
-            }`}
-          >
-            {loadout.weaponLocked ? (
-              <Lock className="h-3 w-3" />
-            ) : (
-              <LockOpen className="h-3 w-3" />
-            )}
-          </button>
+          {isWeaponAutoScope ? (
+            <button
+              type="button"
+              onClick={() =>
+                onChangeSlot({
+                  ...loadout,
+                  weaponId: effectiveWeaponId,
+                  weaponLocked: !loadout.weaponLocked,
+                })
+              }
+              aria-pressed={loadout.weaponLocked}
+              title={
+                loadout.weaponLocked
+                  ? "武器已手动锁定（点击恢复为自动寻优）"
+                  : "武器由求解器自动寻优中（点击固定当前武器）"
+              }
+              className={`inline-flex h-full shrink-0 items-center gap-0.5 rounded-r border-l px-1.5 text-[10px] font-bold transition-colors ${
+                loadout.weaponLocked
+                  ? "border-[var(--accent)]/60 text-[var(--ink)]"
+                  : "border-[var(--auto-border)] text-[var(--auto)] hover:text-[var(--ink)]"
+              }`}
+            >
+              {loadout.weaponLocked ? (
+                <>
+                  <Lock className="h-2.5 w-2.5" />
+                  <span>已锁</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-2.5 w-2.5" />
+                  <span>自动</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <span
+              title="当前为「仅配金装 / 装备全固定」模式，武器作为纯输入固定保留（切换顶部寻优为「武+装全自动」可自动推演武器）"
+              className="inline-flex h-full shrink-0 select-none items-center border-l border-[var(--border)] px-1.5 text-[10px] font-medium text-[var(--ink-muted)]"
+            >
+              固定
+            </span>
+          )}
         </div>
 
-        <SelectMenu
-          value={rankPresetVal}
-          options={rankOptions}
-          ariaLabel={`${loadout.operatorName} 武器精炼`}
-          surface="subtle"
-          compact
+        <WeaponPotentialControl
+          operatorName={loadout.operatorName}
+          weaponId={effectiveWeaponId}
+          weaponRanks={loadout.weaponRanks}
           align="right"
-          highlighted={rankPresetVal === "9-9-9"}
-          className="shrink-0"
-          onChange={(val) => {
-            const found = WEAPON_RANK_PRESETS.find((p) => p.value === val);
-            if (found) {
-              onChangeSlot(
-                { ...loadout, weaponRanks: [...found.ranks] },
-                true
-              );
-            }
-          }}
+          onChangeRanks={(nextRanks) =>
+            onChangeSlot({ ...loadout, weaponRanks: nextRanks }, true)
+          }
         />
       </div>
 
-      {/* Row 4: Unified Active 3-Piece Suit Control Group + Co-Located Fine-Tune Trigger */}
+      {/* Row 4: 4-Piece Gold Equipment & Suit (Fixed Input vs Auto-Inferred vs Partial/Full Lock) + Fine-Tune */}
       <div className="flex h-7 items-center gap-1">
         <div
-          className={`flex h-7 min-w-0 flex-1 items-center rounded border transition-colors hover:border-[var(--border-strong)] ${
-            !isEquipPending && currentSuitId !== "__custom__"
-              ? "border-[var(--accent)] bg-[var(--accent-bg)]"
-              : "border-[var(--border)] bg-[var(--surface-subtle)]"
+          className={`flex h-7 min-w-0 flex-1 items-center rounded border transition-colors ${
+            !isEquipAutoScope
+              ? "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
+              : anyEquipLocked
+                ? "border-[var(--accent)] bg-[var(--accent-bg)]"
+                : "border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] hover:border-[var(--auto)]"
           }`}
         >
           <span
@@ -814,47 +886,64 @@ export function CombatSquadCard({
               <span className="h-3.5 w-28 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
             </div>
           ) : (
-            <SelectMenu
-              value={currentSuitId}
-              options={suitOptions}
-              ariaLabel={`${loadout.operatorName} 装备3件套`}
-              compact
-              borderless
-              className="min-w-0 flex-1"
-              onChange={handleSuitQuickPick}
+            <SuitLoadoutPicker
+              operatorName={loadout.operatorName}
+              currentSuitId={currentSuitId}
+              equipIds={effectiveEquipIds}
+              equipLocked={loadout.equipLocked}
+              isAutoScope={isEquipAutoScope}
+              forge={loadout.equipForge ?? 3}
+              mainLabel={op ? ATTR_LABELS[op.mainAttr] : "主能力"}
+              subLabel={op ? ATTR_LABELS[op.subAttr] : "副能力"}
+              onSelectSuit={handleSuitQuickPick}
             />
           )}
-          <button
-            type="button"
-            onClick={() =>
-              onChangeSlot({
-                ...loadout,
-                equipIds: [...effectiveEquipIds],
-                equipLocked: allEquipsLocked
-                  ? [false, false, false, false]
-                  : [true, true, true, true],
-              })
-            }
-            aria-pressed={allEquipsLocked}
-            title={
-              allEquipsLocked
-                ? "4 件装备已全部锁定（点击全部解锁交给自动配装）"
-                : anyEquipLocked
-                  ? "部分装备已锁定（点击全部锁定）"
-                  : "点击锁定当前 4 件装备"
-            }
-            className={`inline-flex h-full w-6 shrink-0 items-center justify-center rounded-r border-l border-[var(--border)] transition-colors ${
-              anyEquipLocked
-                ? "bg-[var(--accent-bg)] text-[var(--ink)]"
-                : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
-            }`}
-          >
-            {anyEquipLocked ? (
-              <Lock className="h-3 w-3" />
-            ) : (
-              <LockOpen className="h-3 w-3" />
-            )}
-          </button>
+          {isEquipAutoScope ? (
+            <button
+              type="button"
+              onClick={() =>
+                onChangeSlot({
+                  ...loadout,
+                  equipIds: [...effectiveEquipIds],
+                  equipLocked: anyEquipLocked
+                    ? [false, false, false, false]
+                    : [true, true, true, true],
+                })
+              }
+              aria-pressed={anyEquipLocked}
+              title={
+                allEquipsLocked
+                  ? "4 件金装已全部手动锁定（点击恢复自动寻优）"
+                  : anyEquipLocked
+                    ? `已手动锁定 ${lockedEquipCount}/4 件散件（点击全部恢复自动寻优，或点细调逐件调整）`
+                    : "4 件金装由求解器自动寻优中（点击全部锁定当前 4 件）"
+              }
+              className={`inline-flex h-full shrink-0 items-center gap-0.5 rounded-r border-l px-1.5 text-[10px] font-bold tabular-nums transition-colors ${
+                anyEquipLocked
+                  ? "border-[var(--accent)]/60 text-[var(--ink)]"
+                  : "border-[var(--auto-border)] text-[var(--auto)] hover:text-[var(--ink)]"
+              }`}
+            >
+              {anyEquipLocked ? (
+                <>
+                  <Lock className="h-2.5 w-2.5" />
+                  <span>{allEquipsLocked ? "已锁" : `${lockedEquipCount}/4`}</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-2.5 w-2.5" />
+                  <span>自动</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <span
+              title="当前为「装备全固定」模式，4 件金装作为纯输入保持不变"
+              className="inline-flex h-full shrink-0 select-none items-center border-l border-[var(--border)] px-1.5 text-[10px] font-medium text-[var(--ink-muted)]"
+            >
+              固定
+            </span>
+          )}
         </div>
 
         <button
@@ -899,7 +988,12 @@ export function CombatSquadCard({
             data-combat-panel-box="true"
             className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/75 px-2 py-1.5 text-[11px] tabular-nums"
           >
-            <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => onOpenStatsInspector?.("attributes")}
+              title="点击展开干员完整属性值与装备加成详单"
+              className="flex w-full cursor-pointer items-center justify-between gap-1.5 rounded px-0.5 text-left whitespace-nowrap transition-colors hover:bg-[var(--surface)]"
+            >
               <span className="font-display-num text-xs font-bold text-[var(--ink)]">
                 攻 {Math.round(panel.panelAtk).toLocaleString()}
               </span>
@@ -910,7 +1004,7 @@ export function CombatSquadCard({
                   ? ` / 技艺 ${panel.artsIntensity}`
                   : ` / 暴击 ${(panel.critRate * 100).toFixed(0)}%`}
               </span>
-            </div>
+            </button>
 
             <div className="mt-0.5 flex items-center justify-between gap-1.5 whitespace-nowrap">
               <span className="min-w-0 truncate text-[var(--ink-secondary)]">
@@ -965,13 +1059,18 @@ export function CombatSquadCard({
         <CombatFineTuneDrawer
           slotIndex={slotIndex}
           loadout={loadout}
+          gearScope={gearScope}
+          progressionSource={progressionSource}
+          effectiveWeaponId={effectiveWeaponId}
           effectiveEquipIds={effectiveEquipIds}
           panel={panel}
+          masteryReport={masteryReport}
           rosterEntry={rosterEntry}
           onDropSuit={onDropSuit}
           onDropEquipPiece={onDropEquipPiece}
           onChangeSlot={onChangeSlot}
           onClose={onCloseFineTune}
+          onOpenStatsInspector={onOpenStatsInspector}
         />
       )}
     </div>
