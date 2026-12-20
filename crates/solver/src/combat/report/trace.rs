@@ -57,7 +57,20 @@ pub fn build_cue_sections(
 
             let repeat_count = (rounds_map.len() as u8).max(1);
             max_charge_repeats = max_charge_repeats.max(repeat_count);
-            if has_tail && repeat_count > 1 {
+            let rounds_identical = rounds_map.windows(2).all(|w| {
+                w[0].1.len() == w[1].1.len()
+                    && w[0].1.iter().zip(w[1].1.iter()).all(|(&i0, &i1)| {
+                        let a = &program[i0];
+                        let b = &program[i1];
+                        a.slot == b.slot
+                            && a.action == b.action
+                            && a.form_id == b.form_id
+                            && a.cue == b.cue
+                            && a.cue_value == b.cue_value
+                    })
+            });
+            let has_round_variation = repeat_count > 1 && (has_tail || !rounds_identical);
+            if has_round_variation {
                 any_tail_var = true;
             }
 
@@ -74,10 +87,12 @@ pub fn build_cue_sections(
             let end_cb = cues[end_i - 1].release_combat_ms;
             let total_damage: f64 = cues[start_i..end_i].iter().map(|c| c.total_damage).sum();
 
-            let title = if repeat_count > 1 {
-                format!("充能循环 x{repeat_count}")
-            } else {
+            let title = if repeat_count <= 1 {
                 "充能铺垫".to_string()
+            } else if has_round_variation {
+                format!("充能铺垫 ({repeat_count}轮)")
+            } else {
+                format!("充能循环 x{repeat_count}")
             };
 
             sections.push(CueSectionReport {
@@ -85,7 +100,7 @@ pub fn build_cue_sections(
                 kind: SectionKind::ChargeLoop,
                 title,
                 repeat_count,
-                has_tail_variation: has_tail && repeat_count > 1,
+                has_tail_variation: has_round_variation,
                 start_elapsed_ms: start_el,
                 end_elapsed_ms: end_el,
                 start_combat_ms: start_cb,

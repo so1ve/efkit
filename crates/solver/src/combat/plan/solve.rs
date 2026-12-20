@@ -983,6 +983,8 @@ pub fn solve_combat_v2(
         (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64),
     > = FxHashMap::default();
     let mut quick_sim_cache: FxHashMap<QuickSimCacheKey, QuickSimSummary> = FxHashMap::default();
+    let mut probe_sim_cache: FxHashMap<(QuickSimCacheKey, u16), QuickSimSummary> =
+        FxHashMap::default();
     let mut tiers_out = Vec::with_capacity(3);
     let mut carry_over_solutions: Vec<(u8, Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)> =
         Vec::new();
@@ -1039,9 +1041,19 @@ pub fn solve_combat_v2(
                     })
                     .collect();
 
-                let mut quick_ranked: Vec<(bool, bool, u8, bool, f64, Vec<ProgramInstruction>)> =
-                    Vec::with_capacity(candidates.len());
-                let mut deferred_compact: Vec<(u8, Vec<ProgramInstruction>)> = Vec::new();
+                struct PreRankedCand {
+                    qkey: QuickSimCacheKey,
+                    qsum: QuickSimSummary,
+                    wants_ult: [bool; 4],
+                    all_ults_reachable: bool,
+                    any_ult_missed: bool,
+                    max_req_eff: f64,
+                    charge_repeat_count: u8,
+                    has_tail_variation: bool,
+                    program: Vec<ProgramInstruction>,
+                }
+
+                let mut pre_cands: Vec<PreRankedCand> = Vec::with_capacity(candidates.len());
 
                 for cand in candidates {
                     let qkey = QuickSimCacheKey {
@@ -1082,76 +1094,227 @@ pub fn solve_combat_v2(
                             total_base,
                             ult_cost,
                         };
-                        quick_sim_cache.insert(qkey, summary);
+                        quick_sim_cache.insert(qkey.clone(), summary);
                         summary
                     };
-                    let primary_ult_natural = seed_squad.iter().enumerate().all(|(idx, s)| {
-                        if s.role != ResolvedRole::PrimaryCore
-                            || req.scenario != ScenarioMode::Sustained
+
+                    let mut wants_ult = [false; 4];
+                    let mut all_ults_reachable = true;
+                    let mut any_ult_missed = false;
+                    let mut max_req_eff = 1.0_f64;
+                    for (idx, s) in seed_squad.iter().take(4).enumerate() {
+                        let wu = cand.program.iter().any(|inst| {
+                            inst.action == InstructionActionKind::Ultimate
+                                && (inst.matches_operator(&s.operator_id, &s.operator_name)
+                                    || inst.slot == s.slot)
+                        });
+                        wants_ult[idx] = wu;
+                        if wu && req.scenario == ScenarioMode::Sustained && qsum.ult_casts[idx] == 0
                         {
-                            return true;
+                            any_ult_missed = true;
+                            let needed = (qsum.ult_cost[idx] - qsum.start_plus_flat[idx]).max(0);
+                            if needed > 0 {
+                                let req_e = if qsum.total_base[idx] > 0 {
+                                    ((needed as f64) / (qsum.total_base[idx] as f64)).max(1.0)
+                                        + cushion
+                                } else {
+                                    9.99
+                                };
+                                max_req_eff = max_req_eff.max(req_e);
+                            }
+                            let max_eff = max_domain_eff.get(idx).copied().unwrap_or(1.0);
+                            let max_energy = (qsum.start_plus_flat[idx] as f64)
+                                + (qsum.total_base[idx] as f64) * (max_eff - cushion).max(1.0);
+                            if max_energy + 50.0 < qsum.ult_cost[idx] as f64 {
+                                all_ults_reachable = false;
+                            }
                         }
-                        let wants_ult = cand.program.iter().any(|inst| {
-                            inst.action == InstructionActionKind::Ultimate
-                                && (inst.matches_operator(&s.operator_id, &s.operator_name)
-                                    || inst.slot == s.slot)
-                        });
-                        !wants_ult || qsum.ult_casts[idx] > 0
-                    });
-                    let all_ults_reachable = seed_squad.iter().enumerate().all(|(idx, s)| {
-                        let wants_ult = cand.program.iter().any(|inst| {
-                            inst.action == InstructionActionKind::Ultimate
-                                && (inst.matches_operator(&s.operator_id, &s.operator_name)
-                                    || inst.slot == s.slot)
-                        });
-                        if !wants_ult || req.scenario != ScenarioMode::Sustained {
-                            return true;
-                        }
-                        if qsum.ult_casts[idx] > 0 {
-                            return true;
-                        }
-                        let max_eff = max_domain_eff.get(idx).copied().unwrap_or(1.0);
-                        let max_energy = (qsum.start_plus_flat[idx] as f64)
-                            + (qsum.total_base[idx] as f64) * (max_eff - cushion).max(1.0);
-                        max_energy + 50.0 >= qsum.ult_cost[idx] as f64
-                    });
-                    if all_ults_reachable && !primary_ult_natural && tier == TierKey::Limit {
-                        deferred_compact.push((cand.charge_repeat_count, cand.program.clone()));
                     }
-                    let el_sec = (qsum.elapsed_ms.max(500) as f64) / 1000.0;
-                    let quick_dps = qsum.total_damage / el_sec;
+
+                    pre_cands.push(PreRankedCand {
+                        qkey,
+                        qsum,
+                        wants_ult,
+                        all_ults_reachable,
+                        any_ult_missed,
+                        max_req_eff,
+                        charge_repeat_count: cand.charge_repeat_count,
+                        has_tail_variation: cand.has_tail_variation,
+                        program: cand.program,
+                    });
+                }
+
+                // Stratify charge-feasible probes across `k_rounds` (1, 2, 3, 4), prioritizing moderate charge
+                // thresholds (`max_req_eff <= 1.55` that keep 3-piece DPS/aura suits intact!) so 1-round extreme-charge
+                // candidates never starve 2-round / 2.5-round low-charge-deficit schedules!
+                let mut selected_probes: Vec<usize> = Vec::with_capacity(9);
+                if ctrl_ord_idx == 0 {
+                    for &(target_k, quota) in &[(1u8, 1usize), (2, 3), (3, 3), (4, 1)] {
+                        let mut bucket: Vec<usize> = pre_cands
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, pc)| {
+                                pc.all_ults_reachable
+                                    && pc.any_ult_missed
+                                    && pc.charge_repeat_count == target_k
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+                        bucket.sort_by(|&ia, &ib| {
+                            let a = &pre_cands[ia];
+                            let b = &pre_cands[ib];
+                            let a_mod = a.max_req_eff <= 1.56;
+                            let b_mod = b.max_req_eff <= 1.56;
+                            let da = a.qsum.total_damage
+                                / ((a.qsum.elapsed_ms.max(500) as f64) / 1000.0);
+                            let db = b.qsum.total_damage
+                                / ((b.qsum.elapsed_ms.max(500) as f64) / 1000.0);
+                            b_mod.cmp(&a_mod).then_with(|| db.total_cmp(&da))
+                        });
+                        selected_probes.extend(bucket.into_iter().take(quota));
+                    }
+                } else {
+                    let mut bucket: Vec<usize> = pre_cands
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, pc)| pc.all_ults_reachable && pc.any_ult_missed)
+                        .map(|(i, _)| i)
+                        .collect();
+                    bucket.sort_by(|&ia, &ib| {
+                        let a = &pre_cands[ia];
+                        let b = &pre_cands[ib];
+                        a.max_req_eff.total_cmp(&b.max_req_eff)
+                    });
+                    selected_probes.extend(bucket.into_iter().take(2));
+                }
+
+                for idx_pc in selected_probes {
+                    let pc = &mut pre_cands[idx_pc];
+                    let pkey = (pc.qkey.clone(), cushion_milli);
+                    let probed = if let Some(&cached) = probe_sim_cache.get(&pkey) {
+                        cached
+                    } else {
+                        let mut probe_in = seed_in.clone();
+                        let mut probe_panels = seed_panels.clone();
+                        for (idx, s) in seed_squad.iter().take(4).enumerate() {
+                            if !pc.wants_ult[idx] || pc.qsum.ult_casts[idx] > 0 {
+                                continue;
+                            }
+                            let needed =
+                                (pc.qsum.ult_cost[idx] - pc.qsum.start_plus_flat[idx]).max(0);
+                            let base_e = pc.qsum.total_base[idx];
+                            if needed == 0 || base_e <= 0 {
+                                continue;
+                            }
+                            let req_eff =
+                                ((needed as f64) / (base_e as f64)).max(1.0) + cushion;
+                            let sidx = s.slot as usize;
+                            let req_st = s.panel.report.active_stance.as_deref();
+                            if let Some(dom) = domains.get(sidx) {
+                                let chosen = dom
+                                    .iter()
+                                    .filter(|c| {
+                                        req_st.is_none_or(|st| {
+                                            c.panel.report.active_stance.as_deref() == Some(st)
+                                        }) && c.panel.report.ult_charge_eff + 1e-4 >= req_eff
+                                    })
+                                    .max_by(|a, b| a.damage_proxy.total_cmp(&b.damage_proxy))
+                                    .or_else(|| {
+                                        dom.iter()
+                                            .filter(|c| {
+                                                req_st.is_none_or(|st| {
+                                                    c.panel.report.active_stance.as_deref()
+                                                        == Some(st)
+                                                })
+                                            })
+                                            .max_by(|a, b| {
+                                                a.panel
+                                                    .report
+                                                    .ult_charge_eff
+                                                    .total_cmp(&b.panel.report.ult_charge_eff)
+                                            })
+                                    });
+                                if let Some(c) = chosen {
+                                    probe_in[sidx] = c.loadout.clone();
+                                    probe_panels[sidx] = Some(c.panel.clone());
+                                }
+                            }
+                        }
+                        let probe_sq = squad_template.instantiate(&probe_in, &probe_panels);
+                        sims_evaluated += 1;
+                        let sim = execute_program(
+                            &probe_sq,
+                            &req.target,
+                            req.scenario,
+                            horizon_ms,
+                            ctrl_slot,
+                            &pc.program,
+                            false,
+                        );
+                        let mut ult_casts = [0u32; 4];
+                        for (idx, sw) in sim.world.slots.iter().take(4).enumerate() {
+                            ult_casts[idx] = sw.stats.ult_casts;
+                        }
+                        let summary = QuickSimSummary {
+                            total_damage: sim.world.total_damage,
+                            elapsed_ms: sim.world.clock.elapsed_ms,
+                            button_press_count: sim.button_press_count,
+                            ult_casts,
+                            start_plus_flat: pc.qsum.start_plus_flat,
+                            total_base: pc.qsum.total_base,
+                            ult_cost: pc.qsum.ult_cost,
+                        };
+                        probe_sim_cache.insert(pkey, summary);
+                        summary
+                    };
+                    pc.qsum = probed;
+                }
+
+                let mut quick_ranked: Vec<(bool, bool, bool, u8, bool, f64, Vec<ProgramInstruction>)> =
+                    Vec::with_capacity(pre_cands.len());
+                for pc in pre_cands {
+                    let primary_ult_fired = seed_squad.iter().take(4).enumerate().all(|(idx, s)| {
+                        s.role != ResolvedRole::PrimaryCore
+                            || req.scenario != ScenarioMode::Sustained
+                            || !pc.wants_ult[idx]
+                            || pc.qsum.ult_casts[idx] > 0
+                    });
+                    let all_ults_fired = seed_squad.iter().take(4).enumerate().all(|(idx, _)| {
+                        req.scenario != ScenarioMode::Sustained
+                            || !pc.wants_ult[idx]
+                            || pc.qsum.ult_casts[idx] > 0
+                    });
+                    let el_sec = (pc.qsum.elapsed_ms.max(500) as f64) / 1000.0;
+                    let quick_dps = pc.qsum.total_damage / el_sec;
                     let rank_score = if tier == TierKey::Easy {
-                        quick_dps - (qsum.button_press_count as f64) * 45.0
+                        quick_dps
+                            - (pc.qsum.button_press_count as f64) * 45.0
+                            - if pc.has_tail_variation { 260.0 } else { 0.0 }
                     } else {
                         quick_dps
                     };
                     quick_ranked.push((
-                        all_ults_reachable,
-                        primary_ult_natural,
-                        cand.charge_repeat_count,
-                        cand.has_tail_variation,
+                        pc.all_ults_reachable,
+                        primary_ult_fired,
+                        all_ults_fired,
+                        pc.charge_repeat_count,
+                        pc.has_tail_variation,
                         rank_score,
-                        cand.program,
+                        pc.program,
                     ));
                 }
                 quick_ranked.sort_by(|a, b| {
                     b.0.cmp(&a.0)
                         .then_with(|| b.1.cmp(&a.1))
-                        .then_with(|| {
-                            if tier == TierKey::Easy {
-                                a.3.cmp(&b.3)
-                            } else {
-                                std::cmp::Ordering::Equal
-                            }
-                        })
-                        .then_with(|| b.4.total_cmp(&a.4))
+                        .then_with(|| b.2.cmp(&a.2))
+                        .then_with(|| b.5.total_cmp(&a.5))
                 });
 
                 let ctrl_is_primary = seed_squad
                     .get(ctrl_slot as usize)
                     .is_some_and(|s| s.role == ResolvedRole::PrimaryCore);
                 let base_top_cap = if ctrl_ord_idx == 0 {
-                    if tier == TierKey::Easy { 3 } else { 4 }
+                    4
                 } else if tier == TierKey::Easy || !ctrl_is_primary {
                     1
                 } else {
@@ -1175,48 +1338,22 @@ pub fn solve_combat_v2(
                         })
                     })
                 };
-                let is_asymmetric_rounds = |prog: &[ProgramInstruction]| -> bool {
-                    if tier != TierKey::Limit {
-                        return false;
-                    }
-                    let mut r0 = 0u8;
-                    let mut r1 = 0u8;
-                    let mut has_r1 = false;
-                    for inst in prog {
-                        if inst.action == InstructionActionKind::Battle
-                            && matches!(
-                                inst.section,
-                                crate::combat::api::SectionKind::ChargeLoop
-                                    | crate::combat::api::SectionKind::ChargeTail
-                            )
-                        {
-                            if inst.loop_round == 0 {
-                                r0 += 1;
-                            } else if inst.loop_round == 1 {
-                                r1 += 1;
-                                has_r1 = true;
-                            }
-                        }
-                    }
-                    has_r1 && r0 != r1
-                };
                 let mut seen_top: Vec<Vec<ProgramInstruction>> =
                     Vec::with_capacity(base_top_cap + 1);
-                let mut seen_rounds: Vec<(u8, bool, bool, bool)> =
+                let mut seen_rounds: Vec<(u8, bool, bool)> =
                     Vec::with_capacity(base_top_cap + 1);
-                for (reachable, _, k_rep, tail_var, _, raw_prog) in &quick_ranked {
+                for (reachable, _, _, k_rep, tail_var, _, raw_prog) in &quick_ranked {
                     if seen_top.len() >= base_top_cap {
                         break;
                     }
                     let p_battle = prog_has_primary_charge_battle(raw_prog);
-                    let asym = is_asymmetric_rounds(raw_prog);
-                    let r_key = (*k_rep, asym, *tail_var, p_battle);
+                    let r_key = (*k_rep, *tail_var, p_battle);
                     if *reachable && !seen_rounds.contains(&r_key) {
                         seen_rounds.push(r_key);
                         seen_top.push(raw_prog.clone());
                     }
                 }
-                for (_, _, _, _, _, raw_prog) in quick_ranked {
+                for (_, _, _, _, _, _, raw_prog) in quick_ranked {
                     if seen_top.len() >= base_top_cap {
                         break;
                     }
@@ -1229,71 +1366,6 @@ pub fn solve_combat_v2(
                         continue;
                     }
                     seen_top.push(raw_prog);
-                }
-
-                // In Limit tier, also probe compact SP-banked candidates whose PrimaryCore needed 1 charge piece
-                // (so their Ultimate was skipped on 100% seed gear) on a moderate ~135% charge probe squad,
-                // appending the single best compact candidate (4th slot) if it unlocks higher ceiling DPS!
-                if tier == TierKey::Limit && !deferred_compact.is_empty() {
-                    let mut mod_in = seed_in.clone();
-                    let mut mod_panels = seed_panels.clone();
-                    for s in &seed_squad {
-                        let sidx = s.slot as usize;
-                        let req_st = s.panel.report.active_stance.as_deref();
-                        if let Some(dom) = domains.get(sidx)
-                            && let Some(c) = dom
-                                .iter()
-                                .filter(|c| {
-                                    req_st.is_none_or(|st| {
-                                        c.panel.report.active_stance.as_deref() == Some(st)
-                                    }) && c.panel.report.ult_charge_eff >= 1.32
-                                })
-                                .max_by(|a, b| a.damage_proxy.total_cmp(&b.damage_proxy))
-                        {
-                            mod_in[sidx] = c.loadout.clone();
-                            mod_panels[sidx] = Some(c.panel.clone());
-                        }
-                    }
-                    let mod_sq = squad_template.instantiate(&mod_in, &mod_panels);
-                    let mut best_comp: Option<(f64, Vec<ProgramInstruction>)> = None;
-                    for (_k_rep, cprog) in deferred_compact.into_iter().take(6) {
-                        if !prog_has_primary_charge_battle(&cprog) {
-                            continue;
-                        }
-                        sims_evaluated += 1;
-                        let sim = execute_program(
-                            &mod_sq,
-                            &req.target,
-                            req.scenario,
-                            horizon_ms,
-                            ctrl_slot,
-                            &cprog,
-                            false,
-                        );
-                        let p_fired = mod_sq.iter().enumerate().all(|(idx, s)| {
-                            s.role != ResolvedRole::PrimaryCore
-                                || sim.world.slots[idx].stats.ult_casts > 0
-                        });
-                        if p_fired {
-                            let el_sec = (sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
-                            let dps = sim.world.total_damage / el_sec;
-                            if best_comp.as_ref().is_none_or(|(b, _)| dps > *b) {
-                                best_comp = Some((dps, cprog));
-                            }
-                        }
-                    }
-                    if let Some((_, best_cprog)) = best_comp
-                        && !seen_top.iter().any(|p| {
-                            p.len() == best_cprog.len()
-                                && p.iter().zip(best_cprog.iter()).all(|(a, b)| {
-                                    a.slot == b.slot
-                                        && a.action == b.action
-                                        && a.form_id == b.form_id
-                                })
-                        })
-                    {
-                        seen_top.push(best_cprog);
-                    }
                 }
 
                 for raw_prog in seen_top {

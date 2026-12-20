@@ -1530,3 +1530,61 @@ test("canonical OperatorId/OperatorSlug registry resolution and legacy policy/fo
     ]
   );
 });
+
+test("per-round micro-variation compresses charging cycles and honestly marks structural round variation", () => {
+  const iceState = stateForPreset("cryst_jsspsi_lastrite");
+  const iceRes = solveCombatV2Sync(buildCombatSolveV2Request(iceState));
+  assert.ok(iceRes.ok, iceRes.error);
+
+  const iceStd = iceRes.tiers.find((t) => t.tier === "standard")!;
+  assert.ok(
+    iceStd.elapsedMs < 52_000,
+    `expected per-round variation to compress ice cycle under 52s (was 63s uniform), got ${(iceStd.elapsedMs / 1000).toFixed(1)}s`
+  );
+  assert.ok(
+    iceStd.elapsedDps > 68_000,
+    `expected compact varied ice cycle > 6.8万/s, got ${(iceStd.elapsedDps / 10000).toFixed(2)}万/s`
+  );
+  const iceCharge = iceStd.sections.find((s) => s.kind === "charge_loop")!;
+  assert.ok(iceCharge);
+  assert.equal(iceCharge.hasTailVariation, true);
+  assert.ok(
+    iceCharge.title.includes("充能铺垫"),
+    `expected varied section title to say 充能铺垫, got ${iceCharge.title}`
+  );
+  const roundLengths = iceCharge.roundProgramIndices.map((r) => r.length);
+  assert.ok(
+    new Set(roundLengths).size >= 2,
+    `expected structural per-round variation across rounds, got [${roundLengths.join(", ")}]`
+  );
+
+  // Easy physical preset keeps uniform 3-round loop labeled `充能循环 x3` (`hasTailVariation === false`)
+  const physState = stateForPreset("phys_lifeng_pograni");
+  const physRes = solveCombatV2Sync(buildCombatSolveV2Request(physState));
+  assert.ok(physRes.ok, physRes.error);
+  const physEasyCharge = physRes.tiers
+    .find((t) => t.tier === "easy")!
+    .sections.find((s) => s.kind === "charge_loop")!;
+  assert.equal(physEasyCharge.hasTailVariation, false);
+  assert.ok(physEasyCharge.title.includes("充能循环"));
+
+  // Conduct team (庄方宜 + 佩丽卡 + 弧光 + 诀) prioritizes 庄方宜战技 BEFORE 弧光战技 so Conduct forges 青霆剑
+  const pulseState = stateForPreset("pulse_zhuangfy_conduct");
+  const pulseRes = solveCombatV2Sync(buildCombatSolveV2Request(pulseState));
+  assert.ok(pulseRes.ok, pulseRes.error);
+  const pulseStd = pulseRes.tiers.find((t) => t.tier === "standard")!;
+  const pulseCharge = pulseStd.sections.find((s) => s.kind === "charge_loop")!;
+  const r1Cues = pulseCharge.roundProgramIndices[0]!.map(
+    (pIdx) => pulseStd.cues.find((c) => c.programIndex === pIdx)!
+  );
+  const zhuangBattleIdx = r1Cues.findIndex(
+    (c) => c.operatorName === "庄方宜" && c.action === "battle"
+  );
+  const arcBattleIdx = r1Cues.findIndex(
+    (c) => c.operatorName === "弧光" && c.action === "battle"
+  );
+  assert.ok(
+    zhuangBattleIdx >= 0 && (arcBattleIdx < 0 || zhuangBattleIdx < arcBattleIdx),
+    `expected 庄方宜战技 before 弧光战技 in R1 so Conduct is not stolen, got zhuang=${zhuangBattleIdx}, arc=${arcBattleIdx}`
+  );
+});

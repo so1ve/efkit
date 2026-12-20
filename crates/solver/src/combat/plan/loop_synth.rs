@@ -462,7 +462,25 @@ fn rank_charge_battle_slots(
         }
 
         if s.role == ResolvedRole::PrimaryCore && !consumes_inflict_for_anom {
-            score += if consumes_phys_break { 55 } else { 75 };
+            let needs_conduct_anomaly = graph.items.iter().any(|ac| {
+                ac.slot == slot
+                    && matches!(
+                        ac.contract,
+                        TacticalContract::PayoffAnchor {
+                            requires_anomaly_on_target: Some(
+                                crate::combat::operators::ArtsAnomalyKind::Conduct
+                            ),
+                            ..
+                        }
+                    )
+            });
+            score += if needs_conduct_anomaly {
+                245
+            } else if consumes_phys_break {
+                55
+            } else {
+                75
+            };
         } else if s.role == ResolvedRole::SubCore {
             score += 25;
         }
@@ -598,7 +616,7 @@ fn push_combo_plus_ally_chains(
     true
 }
 
-/// Builds a single canonical charging round template (`2` or `3` Battle skills + triggered Combos).
+/// Builds a single charging round (`battles_per_round` Battle skills + optional extra core Battle + triggered Combos).
 #[allow(clippy::too_many_arguments)]
 fn build_single_charge_round(
     seq_id: &mut u32,
@@ -611,6 +629,7 @@ fn build_single_charge_round(
     round_idx: u8,
     total_rounds: u8,
     is_tail_before_burst: bool,
+    extra_core_battle: bool,
 ) -> Vec<ProgramInstruction> {
     let mut round = Vec::new();
     let section = if is_tail_before_burst {
@@ -834,6 +853,18 @@ fn build_single_charge_round(
         eligible_battles.truncate(battles_per_round);
         eligible_battles.sort_by_key(|x| x.2);
     }
+    let best_core_topup: Option<(u8, &'static str)> = eligible_battles
+        .iter()
+        .filter(|&&(sl, _, _, _)| squad[sl as usize].role == ResolvedRole::PrimaryCore)
+        .max_by_key(|x| x.3)
+        .or_else(|| {
+            eligible_battles
+                .iter()
+                .filter(|&&(sl, _, _, _)| squad[sl as usize].role != ResolvedRole::PureSupport)
+                .max_by_key(|x| x.3)
+        })
+        .map(|&(sl, fid, _, _)| (sl, fid));
+
     let mut chosen_battles: Vec<(u8, &'static str)> = eligible_battles
         .into_iter()
         .map(|(sl, fid, _, _)| (sl, fid))
@@ -845,6 +876,13 @@ fn build_single_charge_round(
         && let Some(&first) = chosen_battles.first()
     {
         chosen_battles.push(first);
+    }
+    if extra_core_battle && let Some(core_pair) = best_core_topup {
+        if let Some(pos) = chosen_battles.iter().rposition(|&p| p.0 == core_pair.0) {
+            chosen_battles.insert(pos + 1, core_pair);
+        } else {
+            chosen_battles.push(core_pair);
+        }
     }
 
     let mut prev_needed_final_strike = false;
@@ -896,19 +934,30 @@ fn build_single_charge_round(
             CueConditionKind::OnReady
         };
         let bfslot = squad[bslot as usize].slot;
-        let combo_already_opened_battle_stage = round.iter().any(|x: &ProgramInstruction| {
-            x.slot == bfslot && x.action == InstructionActionKind::Combo
-        }) && graph.items.iter().any(|ac| {
-            ac.slot == bslot
-                && matches!(
-                    ac.contract,
-                    TacticalContract::DerivedFollowUp {
-                        trigger_action: InstructionActionKind::Combo,
-                        follow_action: InstructionActionKind::Battle,
-                        ..
-                    }
-                )
+        let combo_followup_form = graph.items.iter().find_map(|ac| {
+            if ac.slot == bslot
+                && let TacticalContract::DerivedFollowUp {
+                    trigger_action: InstructionActionKind::Combo,
+                    follow_action: InstructionActionKind::Battle,
+                    follow_form_id,
+                    ..
+                } = ac.contract
+            {
+                Some(follow_form_id)
+            } else {
+                None
+            }
         });
+        let combo_already_opened_battle_stage =
+            combo_followup_form.is_some_and(|fform| {
+                round.iter().any(|x: &ProgramInstruction| {
+                    x.slot == bfslot && x.action == InstructionActionKind::Combo
+                }) && !round.iter().any(|x: &ProgramInstruction| {
+                    x.slot == bfslot
+                        && x.action == InstructionActionKind::Battle
+                        && x.form_id.as_deref() == Some(fform)
+                })
+            });
 
         if combo_already_opened_battle_stage {
             // An earlier Combo in this round (e.g. `弭弗 拳出无悔`) already advanced `bslot` into stage-2 `追形`,
@@ -1180,7 +1229,16 @@ fn build_single_charge_round(
         }
 
         // 2. Final-Strike Combos (`佩丽卡 闪链`, `庄方宜 一息万变`, `黎风 忿怒相`, `艾维文娜`, `伊冯 速冻仔` after Frozen)
+        // When `extra_core_battle` scheduled a repeated core Battle later in this same round, stagger multiple
+        // `OnFinalStrike` Combos (1 per step) so two anomaly/Conduct triggers don't overwrite each other on the same Final Strike!
+        let has_repeated_core_later = chosen_battles[b_idx + 1..]
+            .iter()
+            .any(|&(later_sl, _)| chosen_battles[..=b_idx].iter().any(|&(earlier_sl, _)| earlier_sl == later_sl));
+        let mut fs_combos_emitted_this_step = 0u8;
         for cslot in 0..(squad.len() as u8) {
+            if has_repeated_core_later && fs_combos_emitted_this_step >= 1 {
+                break;
+            }
             match graph.combo_trigger_for_slot(cslot) {
                 Some(ComboTriggerRule::OnFinalStrike {
                     requires_battle_arm: false,
@@ -1212,6 +1270,7 @@ fn build_single_charge_round(
                             &mut round,
                         )
                     {
+                        fs_combos_emitted_this_step += 1;
                         // e.g. 佩丽卡 闪链 applies Conduct anomaly!
                         if graph.items.iter().any(|ac| {
                             ac.slot == cslot
@@ -2449,6 +2508,7 @@ pub fn generate_candidate_programs(
                         0,
                         1,
                         true,
+                        false,
                     );
                     for inst in &mut op_round {
                         inst.section = SectionKind::Opener;
@@ -2485,8 +2545,8 @@ pub fn generate_candidate_programs(
 
             let round_choices: &[u8] = match squad.len() {
                 1 => &[2, 3, 4, 6, 8],
-                2 => &[2, 3, 4, 5],
-                _ => &[2, 3, 4],
+                2 => &[1, 2, 3, 4, 5],
+                _ => &[1, 2, 3, 4],
             };
 
             for &v in variants {
@@ -2495,6 +2555,10 @@ pub fn generate_candidate_programs(
 
                 for &b_cnt in battles_choices {
                     for &k_rounds in round_choices {
+                        // 1-round rapid charge needs >=3 Battles (or extra core top-up) on 3-4 op teams
+                        if k_rounds == 1 && squad.len() >= 3 && b_cnt < 3 {
+                            continue;
+                        }
                         for (mask_idx, ults_mask) in
                             [&all_ults, &core_ults_only].into_iter().enumerate()
                         {
@@ -2528,6 +2592,7 @@ pub fn generate_candidate_programs(
                                         r,
                                         k_rounds,
                                         is_tail,
+                                        false,
                                     );
                                     prog.append(&mut round_insts);
                                 }
@@ -2546,14 +2611,17 @@ pub fn generate_candidate_programs(
                                 out.push(CandidateProgram {
                                     program: prog,
                                     charge_repeat_count: k_rounds,
-                                    has_tail_variation: hold_tail,
+                                    has_tail_variation: hold_tail && k_rounds > 1,
                                 });
                             }
 
-                            if tier == TierKey::Limit && mask_idx == 0 {
-                                // 1a. Cold-Start Frontloaded Opener (3 Battles in Round 0 burning initial 200 SP bank,
-                                //     followed by compact 2-Battle steady-state rounds without 7s SP-starvation waits!)
-                                if b_cnt == 2 {
+                            // Quasi-periodic / per-round micro-adjusted schedules (`进阶标准` & `极限上限`):
+                            // Allow reducing total charging rounds (`k_rounds <= 3`, e.g. 3 -> 2 or 2.5 compact rounds)
+                            // via slight, purposeful per-round tweaks instead of forcing 100% identical loops!
+                            if tier != TierKey::Easy && mask_idx == 0 && k_rounds <= 3 {
+                                // 1a. Cold-Start Frontloaded Opener (`3` Battles in Round 0 burning initial 200 SP bank,
+                                //     followed by compact `2`-Battle subsequent rounds omitting still-active 20s pool filler!)
+                                if b_cnt == 2 && k_rounds >= 2 {
                                     for &fl_tail in tail_modes {
                                         let mut seq_fl = 0u32;
                                         let mut prog_fl =
@@ -2572,6 +2640,7 @@ pub fn generate_candidate_programs(
                                                 r,
                                                 k_rounds,
                                                 is_fl_tail,
+                                                false,
                                             );
                                             prog_fl.append(&mut round_insts);
                                         }
@@ -2594,8 +2663,8 @@ pub fn generate_candidate_programs(
                                 }
 
                                 // 1b. Compact SP-Banked Pre-Burst Tail (`b_cnt` Battles in early rounds, `b_cnt - 1` Battles in final round
-                                //     banking 100 SP into BurstPayoff so takeover skills & pre-Ult chains fire immediately without 6-8s SP stalls!)
-                                if b_cnt >= 2 {
+                                //     banking 100+ SP into BurstPayoff so takeover skills & pre-Ult chains fire immediately without SP stalls!)
+                                if b_cnt >= 2 && k_rounds >= 2 {
                                     let last_b = b_cnt - 1;
                                     for &tail_hold in tail_modes {
                                         let mut seq_ct = 0u32;
@@ -2615,6 +2684,7 @@ pub fn generate_candidate_programs(
                                                 r,
                                                 k_rounds,
                                                 tail_hold && is_last,
+                                                false,
                                             );
                                             prog_ct.append(&mut round_insts);
                                         }
@@ -2636,8 +2706,55 @@ pub fn generate_candidate_programs(
                                     }
                                 }
 
+                                // 1c. Focused Core Top-Up Round (`extra_core_battle` in Round 0 burning initial 200 SP bank):
+                                //     Weaves 1 extra PrimaryCore/SubCore Battle (+ triggered Combos) in Round 0 so stack/energy
+                                //     builders (`庄方宜` 9 swords, `莱万汀` 4 Molten, `别礼` 240 USP, etc.) finish in `k_rounds <= 2`
+                                //     instead of repeating an entire extra full round!
+                                if k_rounds <= 2 {
+                                    for &tu_tail in tail_modes {
+                                        let mut seq_tu = 0u32;
+                                        let mut prog_tu = build_stance_opener_prefix(
+                                            &mut seq_tu,
+                                            squad,
+                                            &graph,
+                                        );
+                                        for r in 0..k_rounds {
+                                            let is_tu_tail = tu_tail && (r + 1 == k_rounds);
+                                            let mut round_insts = build_single_charge_round(
+                                                &mut seq_tu,
+                                                squad,
+                                                &graph,
+                                                tier,
+                                                &policies,
+                                                &order,
+                                                b_cnt,
+                                                r,
+                                                k_rounds,
+                                                is_tu_tail,
+                                                r == 0,
+                                            );
+                                            prog_tu.append(&mut round_insts);
+                                        }
+                                        let mut burst_tu = build_burst_payoff_template(
+                                            &mut seq_tu,
+                                            squad,
+                                            &graph,
+                                            controller_slot,
+                                            tier,
+                                            &policies,
+                                            ults_mask,
+                                        );
+                                        prog_tu.append(&mut burst_tu);
+                                        out.push(CandidateProgram {
+                                            program: prog_tu,
+                                            charge_repeat_count: k_rounds,
+                                            has_tail_variation: k_rounds > 1,
+                                        });
+                                    }
+                                }
+
                                 // 2. Alternating round producer order
-                                if order_alt != order {
+                                if k_rounds >= 2 && order_alt != order {
                                     let mut seq_alt = 0u32;
                                     let mut prog_alt =
                                         build_stance_opener_prefix(&mut seq_alt, squad, &graph);
@@ -2655,6 +2772,7 @@ pub fn generate_candidate_programs(
                                             r,
                                             k_rounds,
                                             is_tail,
+                                            false,
                                         );
                                         prog_alt.append(&mut round_insts);
                                     }
@@ -2671,7 +2789,7 @@ pub fn generate_candidate_programs(
                                     out.push(CandidateProgram {
                                         program: prog_alt,
                                         charge_repeat_count: k_rounds,
-                                        has_tail_variation: false,
+                                        has_tail_variation: true,
                                     });
                                 }
                             }
@@ -2692,15 +2810,15 @@ pub fn generate_candidate_programs(
                 &[2, 3]
             };
 
-            for &k_rounds in k_choices {
-                let mut seq_id = 0u32;
-                let mut prog = build_stance_opener_prefix(&mut seq_id, squad, &graph);
-                let has_stack_consumer = (0..squad.len() as u8)
-                    .any(|s| graph.slot_consumes_infliction_on_combo(s).is_some());
+            let has_stack_consumer = (0..squad.len() as u8)
+                .any(|s| graph.slot_consumes_infliction_on_combo(s).is_some());
 
+            for &k_rounds in k_choices {
                 if k_rounds == 0 {
+                    let mut seq_z = 0u32;
+                    let mut prog_z = build_stance_opener_prefix(&mut seq_z, squad, &graph);
                     let mut op_round = build_single_charge_round(
-                        &mut seq_id,
+                        &mut seq_z,
                         squad,
                         &graph,
                         tier,
@@ -2710,46 +2828,78 @@ pub fn generate_candidate_programs(
                         0,
                         1,
                         false,
+                        false,
                     );
                     for inst in &mut op_round {
                         inst.section = SectionKind::Opener;
                     }
-                    prog.append(&mut op_round);
+                    let mut burst_z = build_burst_payoff_template(
+                        &mut seq_z,
+                        squad,
+                        &graph,
+                        controller_slot,
+                        tier,
+                        &policies,
+                        &all_ults,
+                    );
+                    prog_z.append(&mut op_round);
+                    prog_z.append(&mut burst_z);
+                    out.push(CandidateProgram {
+                        program: prog_z,
+                        charge_repeat_count: 0,
+                        has_tail_variation: false,
+                    });
                 } else {
-                    for _cyc in 0..approx_cycles {
-                        for r in 0..k_rounds {
-                            let is_tail = has_stack_consumer && (r + 1 == k_rounds);
-                            let mut round_insts = build_single_charge_round(
-                                &mut seq_id,
+                    let frontload_modes: &[bool] = if tier == TierKey::Easy || k_rounds < 2 {
+                        &[false]
+                    } else {
+                        &[false, true]
+                    };
+                    for &frontload_r0 in frontload_modes {
+                        let mut seq_t = 0u32;
+                        let mut prog_t = build_stance_opener_prefix(&mut seq_t, squad, &graph);
+                        for cyc in 0..approx_cycles {
+                            for r in 0..k_rounds {
+                                let is_tail = has_stack_consumer && (r + 1 == k_rounds);
+                                let r_battles = if frontload_r0 && cyc == 0 && r == 0 {
+                                    3
+                                } else {
+                                    2
+                                };
+                                let mut round_insts = build_single_charge_round(
+                                    &mut seq_t,
+                                    squad,
+                                    &graph,
+                                    tier,
+                                    &policies,
+                                    &order,
+                                    r_battles,
+                                    r,
+                                    k_rounds,
+                                    is_tail,
+                                    false,
+                                );
+                                prog_t.append(&mut round_insts);
+                            }
+                            let mut burst = build_burst_payoff_template(
+                                &mut seq_t,
                                 squad,
                                 &graph,
+                                controller_slot,
                                 tier,
                                 &policies,
-                                &order,
-                                2,
-                                r,
-                                k_rounds,
-                                is_tail,
+                                &all_ults,
                             );
-                            prog.append(&mut round_insts);
+                            prog_t.append(&mut burst);
                         }
-                        let mut burst = build_burst_payoff_template(
-                            &mut seq_id,
-                            squad,
-                            &graph,
-                            controller_slot,
-                            tier,
-                            &policies,
-                            &all_ults,
-                        );
-                        prog.append(&mut burst);
+                        out.push(CandidateProgram {
+                            program: prog_t,
+                            charge_repeat_count: k_rounds,
+                            has_tail_variation: (has_stack_consumer || frontload_r0)
+                                && k_rounds > 1,
+                        });
                     }
                 }
-                out.push(CandidateProgram {
-                    program: prog,
-                    charge_repeat_count: k_rounds,
-                    has_tail_variation: has_stack_consumer && k_rounds > 1,
-                });
             }
         }
     }
