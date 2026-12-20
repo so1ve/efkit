@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  CombatSolveV2Request,
-  CombatSolveV2Response,
+import {
+  getCompiledCombatWasmModule,
+  type CombatSolveV2Request,
+  type CombatSolveV2Response,
 } from "./combat";
 import type {
   CombatWorkerMessage,
@@ -24,22 +25,58 @@ interface PendingCallback {
 let sharedWorker: Worker | null = null;
 let globalReqId = 0;
 let nextChannelId = 1;
+let inFlightReqId: number | null = null;
+let queuedRequest: CombatWorkerRequest | null = null;
+let wasmModuleSent = false;
 const pendingByReqId = new Map<number, PendingCallback>();
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     sharedWorker?.terminate();
     sharedWorker = null;
+    inFlightReqId = null;
+    queuedRequest = null;
+    wasmModuleSent = false;
     pendingByReqId.clear();
   });
+}
+
+function postToWorker(w: Worker, req: CombatWorkerRequest): void {
+  const mod = !wasmModuleSent ? getCompiledCombatWasmModule() : null;
+  const payload: CombatWorkerRequest = mod
+    ? { ...req, wasmModule: mod }
+    : req;
+  if (mod) {
+    wasmModuleSent = true;
+  }
+  inFlightReqId = payload.id;
+  w.postMessage(payload);
+}
+
+function flushQueuedIfIdle(w: Worker): void {
+  if (inFlightReqId !== null || !queuedRequest) return;
+  const next = queuedRequest;
+  queuedRequest = null;
+  try {
+    postToWorker(w, next);
+  } catch (err) {
+    inFlightReqId = null;
+    const entry = pendingByReqId.get(next.id);
+    pendingByReqId.delete(next.id);
+    const text = err instanceof Error ? err.message : String(err);
+    entry?.onFailure(`战斗求解请求发送失败：${text}`);
+  }
 }
 
 function failAllPending(errorMessage: string, resetWorker: boolean): void {
   const entries = [...pendingByReqId.values()];
   pendingByReqId.clear();
+  inFlightReqId = null;
+  queuedRequest = null;
   if (resetWorker) {
     sharedWorker?.terminate();
     sharedWorker = null;
+    wasmModuleSent = false;
   }
   for (const entry of entries) {
     entry.onFailure(errorMessage);
@@ -48,16 +85,20 @@ function failAllPending(errorMessage: string, resetWorker: boolean): void {
 
 function getSharedCombatWorker(): Worker {
   if (!sharedWorker) {
+    wasmModuleSent = false;
+    inFlightReqId = null;
     const w = new Worker(
       new URL("../worker/combat.worker.ts", import.meta.url),
       { type: "module" }
     );
     w.onmessage = (event: MessageEvent<CombatWorkerMessage>) => {
       const data = event.data;
+      inFlightReqId = null;
       if (!data.ok && data.id < 0) {
         failAllPending(data.error, false);
         return;
       }
+      flushQueuedIfIdle(w);
       const entry = pendingByReqId.get(data.id);
       if (!entry) return;
       pendingByReqId.delete(data.id);
@@ -101,6 +142,9 @@ export function useCombatWorker() {
       for (const [id, entry] of pendingByReqId) {
         if (entry.channelId === myChannel) {
           pendingByReqId.delete(id);
+          if (queuedRequest?.id === id) {
+            queuedRequest = null;
+          }
         }
       }
     };
@@ -120,6 +164,9 @@ export function useCombatWorker() {
       for (const [oldId, entry] of pendingByReqId) {
         if (entry.channelId === myChannel) {
           pendingByReqId.delete(oldId);
+          if (queuedRequest?.id === oldId) {
+            queuedRequest = null;
+          }
         }
       }
 
@@ -151,9 +198,16 @@ export function useCombatWorker() {
       });
 
       const msg: CombatWorkerRequest = { id, request };
+      if (inFlightReqId !== null) {
+        // Coalesce while Worker is busy so rapid edits never build a multi-second FIFO backlog!
+        queuedRequest = msg;
+        return;
+      }
+
       try {
-        worker.postMessage(msg);
+        postToWorker(worker, msg);
       } catch (err) {
+        inFlightReqId = null;
         pendingByReqId.delete(id);
         const text = err instanceof Error ? err.message : String(err);
         setIsSolving(false);

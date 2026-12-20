@@ -315,6 +315,10 @@ export function CombatSquadCard({
   isMainControl,
   isMainPinned,
   isFineTuning,
+  isWeaponPending = false,
+  isEquipPending = false,
+  isPanelPending = false,
+  isChargePending = false,
   onChangeSlot,
   onTogglePinMainControl,
   onMoveSlot,
@@ -339,6 +343,10 @@ export function CombatSquadCard({
   isMainControl: boolean;
   isMainPinned: boolean;
   isFineTuning: boolean;
+  isWeaponPending?: boolean;
+  isEquipPending?: boolean;
+  isPanelPending?: boolean;
+  isChargePending?: boolean;
   onChangeSlot: (next: SlotLoadoutState, markCustomProgression?: boolean) => void;
   onTogglePinMainControl: () => void;
   onMoveSlot: (delta: -1 | 1) => void;
@@ -707,20 +715,30 @@ export function CombatSquadCard({
           >
             <GripVertical className="h-3 w-3" />
           </span>
-          <WeaponPicker
-            operatorName={loadout.operatorName}
-            weaponId={effectiveWeaponId}
-            fullWidth
-            compactTrigger
-            borderless
-            onChange={(wid) =>
-              onChangeSlot({
-                ...loadout,
-                weaponId: wid,
-                weaponLocked: true,
-              })
-            }
-          />
+          {isWeaponPending ? (
+            <div
+              data-testid={`squad-weapon-skeleton-${slotIndex}`}
+              aria-label="正在匹配最优武器"
+              className="flex h-full min-w-0 flex-1 items-center px-1.5"
+            >
+              <span className="h-3.5 w-24 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+            </div>
+          ) : (
+            <WeaponPicker
+              operatorName={loadout.operatorName}
+              weaponId={effectiveWeaponId}
+              fullWidth
+              compactTrigger
+              borderless
+              onChange={(wid) =>
+                onChangeSlot({
+                  ...loadout,
+                  weaponId: wid,
+                  weaponLocked: true,
+                })
+              }
+            />
+          )}
           <button
             type="button"
             onClick={() =>
@@ -775,7 +793,7 @@ export function CombatSquadCard({
       <div className="flex h-7 items-center gap-1">
         <div
           className={`flex h-7 min-w-0 flex-1 items-center rounded border transition-colors hover:border-[var(--border-strong)] ${
-            currentSuitId !== "__custom__"
+            !isEquipPending && currentSuitId !== "__custom__"
               ? "border-[var(--accent)] bg-[var(--accent-bg)]"
               : "border-[var(--border)] bg-[var(--surface-subtle)]"
           }`}
@@ -787,15 +805,25 @@ export function CombatSquadCard({
           >
             <GripVertical className="h-3 w-3" />
           </span>
-          <SelectMenu
-            value={currentSuitId}
-            options={suitOptions}
-            ariaLabel={`${loadout.operatorName} 装备3件套`}
-            compact
-            borderless
-            className="min-w-0 flex-1"
-            onChange={handleSuitQuickPick}
-          />
+          {isEquipPending ? (
+            <div
+              data-testid={`squad-suit-skeleton-${slotIndex}`}
+              aria-label="正在匹配最优套装与散件"
+              className="flex h-full min-w-0 flex-1 items-center px-1.5"
+            >
+              <span className="h-3.5 w-28 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+            </div>
+          ) : (
+            <SelectMenu
+              value={currentSuitId}
+              options={suitOptions}
+              ariaLabel={`${loadout.operatorName} 装备3件套`}
+              compact
+              borderless
+              className="min-w-0 flex-1"
+              onChange={handleSuitQuickPick}
+            />
+          )}
           <button
             type="button"
             onClick={() =>
@@ -846,68 +874,91 @@ export function CombatSquadCard({
         </button>
       </div>
 
-      {/* Row 5: Rust-Computed Panel Stats & Exact Charge Margin */}
-      {panel && op && (
+      {/* Row 5: Rust-Computed Panel Stats & Exact Charge Margin (or zero-shift Skeleton while auto-gear is solving) */}
+      {isPanelPending ? (
         <div
           data-combat-panel-box="true"
-          className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/75 px-2 py-1.5 text-[11px] tabular-nums"
+          data-testid={`squad-panel-skeleton-${slotIndex}`}
+          aria-busy="true"
+          aria-label="正在求解面板与充能阈值"
+          className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/75 px-2 py-1.5 text-[11px]"
         >
-          <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
-            <span className="font-display-num text-xs font-bold text-[var(--ink)]">
-              攻 {Math.round(panel.panelAtk).toLocaleString()}
-            </span>
-            <span className="truncate text-[var(--ink-secondary)]">
-              {ATTR_LABELS[op.mainAttr]} {panel.mainStatVal} /{" "}
-              {ATTR_LABELS[op.subAttr]} {panel.subStatVal}
-              {panel.artsIntensity > 0
-                ? ` / 技艺 ${panel.artsIntensity}`
-                : ` / 暴击 ${(panel.critRate * 100).toFixed(0)}%`}
-            </span>
+          <div className="flex h-4 items-center justify-between gap-2">
+            <span className="h-3.5 w-16 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+            <span className="h-3 w-28 rounded bg-[var(--border)]/65 animate-pulse motion-reduce:animate-none" />
           </div>
-
-          <div className="mt-0.5 flex items-center justify-between gap-1.5 whitespace-nowrap">
-            <span className="min-w-0 truncate text-[var(--ink-secondary)]">
-              充能{" "}
-              <strong className="font-semibold text-[var(--ink)]">
-                {(panel.ultChargeEff * 100).toFixed(1)}%
-              </strong>
-              {panel.activeStance && (
-                <span className="ml-1 rounded bg-[var(--surface)] px-1 py-0.2 text-[10px] font-semibold text-[var(--ink)]">
-                  {panel.activeStance}
-                </span>
-              )}
-            </span>
-
-            <button
-              type="button"
-              onClick={onInspectTheorycraft}
-              title="查看该干员充能阈值拆解与武器/套装/潜能拉表"
-              className="shrink-0 cursor-pointer rounded px-1 hover:bg-[var(--surface)]"
-            >
-              {!chargeReport ? (
-                <span className="text-[var(--ink-muted)]">计算中...</span>
-              ) : chargeReport.status === "no_target" ? (
-                <span className="text-[var(--ink-muted)]">
-                  {chargeReport.label}
-                </span>
-              ) : chargeReport.status === "deficit" ? (
-                <span className="font-bold text-[var(--danger)]">
-                  需 {(chargeReport.requiredEff * 100).toFixed(1)}% (缺{" "}
-                  {Math.abs(chargeReport.marginPctPoints).toFixed(1)}%)
-                </span>
-              ) : chargeReport.status === "tight" ? (
-                <span className="font-semibold text-[var(--warn)]">
-                  需 {(chargeReport.requiredEff * 100).toFixed(1)}% (卡线)
-                </span>
-              ) : (
-                <span className="font-semibold text-[var(--ok)]">
-                  需 {(chargeReport.requiredEff * 100).toFixed(1)}% (+
-                  {Math.max(0, chargeReport.marginPctPoints).toFixed(1)}%)
-                </span>
-              )}
-            </button>
+          <div className="mt-0.5 flex h-[16.5px] items-center justify-between gap-2">
+            <span className="h-3 w-20 rounded bg-[var(--border)]/65 animate-pulse motion-reduce:animate-none" />
+            <span className="h-3 w-24 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
           </div>
         </div>
+      ) : (
+        panel &&
+        op && (
+          <div
+            data-combat-panel-box="true"
+            className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/75 px-2 py-1.5 text-[11px] tabular-nums"
+          >
+            <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
+              <span className="font-display-num text-xs font-bold text-[var(--ink)]">
+                攻 {Math.round(panel.panelAtk).toLocaleString()}
+              </span>
+              <span className="truncate text-[var(--ink-secondary)]">
+                {ATTR_LABELS[op.mainAttr]} {panel.mainStatVal} /{" "}
+                {ATTR_LABELS[op.subAttr]} {panel.subStatVal}
+                {panel.artsIntensity > 0
+                  ? ` / 技艺 ${panel.artsIntensity}`
+                  : ` / 暴击 ${(panel.critRate * 100).toFixed(0)}%`}
+              </span>
+            </div>
+
+            <div className="mt-0.5 flex items-center justify-between gap-1.5 whitespace-nowrap">
+              <span className="min-w-0 truncate text-[var(--ink-secondary)]">
+                充能{" "}
+                <strong className="font-semibold text-[var(--ink)]">
+                  {(panel.ultChargeEff * 100).toFixed(1)}%
+                </strong>
+                {panel.activeStance && (
+                  <span className="ml-1 rounded bg-[var(--surface)] px-1 py-0.2 text-[10px] font-semibold text-[var(--ink)]">
+                    {panel.activeStance}
+                  </span>
+                )}
+              </span>
+
+              <button
+                type="button"
+                onClick={onInspectTheorycraft}
+                title="查看该干员充能阈值拆解与武器/套装/潜能拉表"
+                className="inline-flex shrink-0 cursor-pointer items-center rounded px-1 hover:bg-[var(--surface)]"
+              >
+                {isChargePending || !chargeReport ? (
+                  <span
+                    aria-label="正在计算充能阈值"
+                    className="inline-block h-3 w-20 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none"
+                  />
+                ) : chargeReport.status === "no_target" ? (
+                  <span className="text-[var(--ink-muted)]">
+                    {chargeReport.label}
+                  </span>
+                ) : chargeReport.status === "deficit" ? (
+                  <span className="font-bold text-[var(--danger)]">
+                    需 {(chargeReport.requiredEff * 100).toFixed(1)}% (缺{" "}
+                    {Math.abs(chargeReport.marginPctPoints).toFixed(1)}%)
+                  </span>
+                ) : chargeReport.status === "tight" ? (
+                  <span className="font-semibold text-[var(--warn)]">
+                    需 {(chargeReport.requiredEff * 100).toFixed(1)}% (卡线)
+                  </span>
+                ) : (
+                  <span className="font-semibold text-[var(--ok)]">
+                    需 {(chargeReport.requiredEff * 100).toFixed(1)}% (+
+                    {Math.max(0, chargeReport.marginPctPoints).toFixed(1)}%)
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+        )
       )}
 
       {isFineTuning && (

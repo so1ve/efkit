@@ -21,6 +21,7 @@ import type {
 
 let wasmReady = false;
 let initPromise: Promise<void> | null = null;
+let compiledModule: WebAssembly.Module | null = null;
 
 function ensureCatalogSeeded(): void {
   const raw = init_combat_catalog_json(RAW_COMBAT_CATALOG_JSON);
@@ -31,6 +32,9 @@ function ensureCatalogSeeded(): void {
 }
 
 export function initCombatWasmSync(module: SyncInitInput): void {
+  if (module instanceof WebAssembly.Module) {
+    compiledModule = module;
+  }
   if (wasmReady) return;
   initSync({ module });
   ensureCatalogSeeded();
@@ -40,12 +44,41 @@ export function initCombatWasmSync(module: SyncInitInput): void {
 export async function ensureCombatWasmReady(): Promise<void> {
   if (wasmReady) return;
   if (!initPromise) {
-    initPromise = init().then(() => {
+    initPromise = (async () => {
+      if (typeof fetch === "function" && typeof WebAssembly !== "undefined") {
+        try {
+          const wasmUrl = new URL(
+            "../../wasm/endfield_solver_bg.wasm",
+            import.meta.url
+          );
+          const mod =
+            typeof WebAssembly.compileStreaming === "function"
+              ? await WebAssembly.compileStreaming(fetch(wasmUrl)).catch(
+                  async () =>
+                    WebAssembly.compile(await (await fetch(wasmUrl)).arrayBuffer())
+                )
+              : await WebAssembly.compile(
+                  await (await fetch(wasmUrl)).arrayBuffer()
+                );
+          compiledModule = mod;
+          initSync({ module: mod });
+          ensureCatalogSeeded();
+          wasmReady = true;
+          return;
+        } catch {
+          // Fall back to default wasm-bindgen init below
+        }
+      }
+      await init();
       ensureCatalogSeeded();
       wasmReady = true;
-    });
+    })();
   }
   await initPromise;
+}
+
+export function getCompiledCombatWasmModule(): WebAssembly.Module | null {
+  return compiledModule;
 }
 
 export function isCombatWasmReady(): boolean {

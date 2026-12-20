@@ -284,6 +284,8 @@ export function CombatCueTrack({
   tiers,
   activeTier,
   activeSolution,
+  isPendingSolve = false,
+  isStale = false,
   isCustom,
   hasUnlockedGearDiff,
   squad,
@@ -310,6 +312,8 @@ export function CombatCueTrack({
   tiers: readonly TierSolutionReport[];
   activeTier: TierKey;
   activeSolution: TierSolutionReport | null;
+  isPendingSolve?: boolean;
+  isStale?: boolean;
   isCustom: boolean;
   hasUnlockedGearDiff: boolean;
   squad: readonly SlotLoadoutState[];
@@ -358,126 +362,118 @@ export function CombatCueTrack({
     (m) => m && m !== "auto"
   ).length;
 
-  const renderSection = (sec: CueSectionReport) => {
-    const canCollapse =
-      sec.repeatCount > 1 && sec.roundProgramIndices.length > 1;
-    const isExpanded = Boolean(expandedSections[sec.key]);
+  const buildTrackRows = (sections: readonly CueSectionReport[]) => {
+    const totalBursts = sections.filter((s) => s.kind === "burst_payoff").length;
+    const totalChargeRounds = sections
+      .filter((s) => s.kind === "charge_loop")
+      .reduce((acc, s) => acc + Math.max(1, s.roundProgramIndices.length), 0);
 
-    const indicesToRender: Array<{
-      roundBanner?: string;
-      indices: number[];
-    }> =
-      canCollapse && isExpanded
-        ? sec.roundProgramIndices.map((rIndices, rIdx) => ({
-            roundBanner: `第 ${rIdx + 1} 轮`,
+    let chargeRoundNo = 0;
+    let burstNo = 0;
+
+    const rows: Array<{
+      key: string;
+      title: string;
+      isBurst: boolean;
+      repeatBadge?: string;
+      startElapsedMs: number;
+      endElapsedMs: number;
+      totalDamage: number;
+      indices: readonly number[];
+      toggleAction?: { label: string; onClick: () => void };
+    }> = [];
+
+    for (const sec of sections) {
+      if (sec.kind === "charge_loop") {
+        const roundCount = sec.roundProgramIndices.length;
+        const expandStateKey = `${squadNames.join(",")}:${isCustom ? "custom" : activeTier}:${sec.key}`;
+        // Only collapse long identical solo-squad loops (>=5 identical rounds); standard 1-4 round & varied schedules stack vertically per round
+        const canCollapseLongUniform =
+          !sec.hasTailVariation && sec.repeatCount >= 5 && roundCount >= 5;
+        const isExpanded = canCollapseLongUniform
+          ? (expandedSections[expandStateKey] ?? false)
+          : true;
+
+        if (canCollapseLongUniform && !isExpanded) {
+          chargeRoundNo += roundCount;
+          rows.push({
+            key: sec.key,
+            title: "充能循环",
+            isBurst: false,
+            repeatBadge: `x${sec.repeatCount}`,
+            startElapsedMs: sec.startElapsedMs,
+            endElapsedMs: sec.endElapsedMs,
+            totalDamage: sec.totalDamage,
+            indices: sec.templateProgramIndices,
+            toggleAction: {
+              label: `展开${sec.repeatCount}轮`,
+              onClick: () =>
+                setExpandedSections((prev) => ({
+                  ...prev,
+                  [expandStateKey]: true,
+                })),
+            },
+          });
+          continue;
+        }
+
+        const rounds =
+          roundCount > 0 ? sec.roundProgramIndices : [sec.templateProgramIndices];
+        rounds.forEach((rIndices, rIdx) => {
+          chargeRoundNo += 1;
+          const firstCue =
+            rIndices.length > 0 ? cueByProgramIdx.get(rIndices[0]!) : undefined;
+          const lastCue =
+            rIndices.length > 0
+              ? cueByProgramIdx.get(rIndices[rIndices.length - 1]!)
+              : undefined;
+          const roundDamage = rIndices.reduce(
+            (sum, pIdx) => sum + (cueByProgramIdx.get(pIdx)?.totalDamage ?? 0),
+            0
+          );
+          rows.push({
+            key: `${sec.key}-r-${rIdx}`,
+            title:
+              totalChargeRounds <= 1
+                ? "充能铺垫"
+                : `充能第 ${chargeRoundNo} 轮`,
+            isBurst: false,
+            startElapsedMs: firstCue?.pressElapsedMs ?? sec.startElapsedMs,
+            endElapsedMs: lastCue?.releaseElapsedMs ?? sec.endElapsedMs,
+            totalDamage: roundDamage,
             indices: rIndices,
-          }))
-        : [{ indices: sec.templateProgramIndices }];
+            toggleAction:
+              canCollapseLongUniform && rIdx === 0
+                ? {
+                    label: "折叠循环",
+                    onClick: () =>
+                      setExpandedSections((prev) => ({
+                        ...prev,
+                        [expandStateKey]: false,
+                      })),
+                  }
+                : undefined,
+          });
+        });
+      } else {
+        const isBurst = sec.kind === "burst_payoff";
+        if (isBurst) burstNo += 1;
+        rows.push({
+          key: sec.key,
+          title:
+            isBurst && totalBursts > 1
+              ? `第 ${burstNo} 轮爆发`
+              : sec.title,
+          isBurst,
+          startElapsedMs: sec.startElapsedMs,
+          endElapsedMs: sec.endElapsedMs,
+          totalDamage: sec.totalDamage,
+          indices: sec.templateProgramIndices,
+        });
+      }
+    }
 
-    const isBurst = sec.kind === "burst_payoff";
-
-    return (
-      <div
-        key={sec.key}
-        className={`flex shrink-0 flex-col rounded-md border p-2 ${
-          isBurst
-            ? "border-[var(--accent)]/65 bg-[var(--accent-bg)]/20"
-            : "border-[var(--border)] bg-[var(--surface-subtle)]/45"
-        }`}
-      >
-        <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1 text-[11px]">
-          <div className="flex items-center gap-1.5">
-            <span className="font-bold text-[var(--ink)]">{sec.title}</span>
-            {canCollapse && (
-              <span className="rounded bg-[var(--ink)] px-1.5 py-0.2 font-display-num text-[10px] font-bold text-[var(--surface)]">
-                x{sec.repeatCount}
-              </span>
-            )}
-            {sec.hasTailVariation && !isExpanded && (
-              <span
-                title="最后一轮充能有收尾微调（展开全部轮次可逐轮查看）"
-                className="rounded border border-[var(--cat-op)]/45 bg-[var(--cat-op)]/10 px-1 py-0.2 text-[10px] font-semibold text-[var(--ink)]"
-              >
-                含末轮微调
-              </span>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap tabular-nums text-[10px] text-[var(--ink-muted)]">
-            <span className="shrink-0 whitespace-nowrap">
-              {(sec.startElapsedMs / 1000).toFixed(1)}s -{" "}
-              {(sec.endElapsedMs / 1000).toFixed(1)}s
-            </span>
-            {sec.totalDamage > 0 && (
-              <span className="font-semibold text-[var(--ink-secondary)]">
-                {formatWan(sec.totalDamage)}
-              </span>
-            )}
-            {canCollapse && (
-              <button
-                type="button"
-                onClick={() =>
-                  setExpandedSections((prev) => ({
-                    ...prev,
-                    [sec.key]: !prev[sec.key],
-                  }))
-                }
-                className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-              >
-                {isExpanded ? "折叠模板" : `展开${sec.repeatCount}轮`}
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-start gap-2">
-          {indicesToRender.map((group, gIdx) => (
-            <div
-              key={`${sec.key}-g-${gIdx}`}
-              className={`flex items-start gap-1 ${
-                group.roundBanner
-                  ? "rounded border border-[var(--border-subtle)] bg-[var(--surface)]/60 px-1.5 py-1"
-                  : ""
-              }`}
-            >
-              {group.roundBanner && (
-                <span className="mr-0.5 self-center rounded bg-[var(--surface-subtle)] px-1 py-0.5 font-display-num text-[10px] font-bold text-[var(--ink-muted)]">
-                  {group.roundBanner}
-                </span>
-              )}
-              {group.indices.map((pIdx) => {
-                const cue = cueByProgramIdx.get(pIdx);
-                if (!cue) return null;
-                return (
-                  <CueOrbButton
-                    key={`cue-${pIdx}`}
-                    cue={cue}
-                    isSelected={selectedProgramIndex === pIdx}
-                    isPlayingActive={playback.activePlayStepIndex === pIdx}
-                    onSelect={() => {
-                      const simStep = playback.playbackWindow.steps.find(
-                        (s) => s.index === pIdx
-                      );
-                      if (simStep) {
-                        playback.handleOrbClick(
-                          simStep,
-                          selectedProgramIndex === pIdx
-                        );
-                      } else {
-                        onSelectProgramIndex(
-                          selectedProgramIndex === pIdx ? null : pIdx
-                        );
-                      }
-                    }}
-                    onDropCue={onDropCue}
-                  />
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      </div>
-    );
+    return rows;
   };
 
   return (
@@ -504,15 +500,24 @@ export function CombatCueTrack({
                 }`}
               >
                 <span>{TIER_LABELS[tierKey]}</span>
-                {tierSol && (
-                  <span className="font-display-num text-[11px] font-bold tabular-nums text-[var(--ink)]">
-                    {formatWan(tierSol.elapsedDps)}/s
-                  </span>
-                )}
-                {tierSol && (
-                  <span className="hidden text-[10px] text-[var(--ink-muted)] sm:inline">
-                    ({tierSol.buttonPressCount}键)
-                  </span>
+                {isPendingSolve ? (
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-3.5 w-14 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none"
+                  />
+                ) : (
+                  <>
+                    {tierSol && (
+                      <span className="font-display-num text-[11px] font-bold tabular-nums text-[var(--ink)]">
+                        {formatWan(tierSol.elapsedDps)}/s
+                      </span>
+                    )}
+                    {tierSol && (
+                      <span className="hidden text-[10px] text-[var(--ink-muted)] sm:inline">
+                        ({tierSol.buttonPressCount}键)
+                      </span>
+                    )}
+                  </>
                 )}
               </button>
             );
@@ -651,9 +656,13 @@ export function CombatCueTrack({
         </div>
       </div>
 
-      {/* Concise Sub-bar: Cycle Badge + Timing Summary */}
-      {activeSolution && (
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ink-secondary)]">
+      {/* Concise Sub-bar: Cycle Badge + Timing Summary (or Skeleton when solving new squad) */}
+      {activeSolution ? (
+        <div
+          className={`mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ink-secondary)] transition-opacity ${
+            isStale ? "opacity-55" : ""
+          }`}
+        >
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-semibold text-[var(--ink)]">
               {activeSolution.cycleBadge}
@@ -668,13 +677,32 @@ export function CombatCueTrack({
             </span>
           </div>
           <span className="tabular-nums text-[var(--ink-muted)]">
-            {activeSolution.timingNote}
-            {activeSolution.tightestSlackMs > 0 &&
-              activeSolution.tightestSlackMs < 9000 && (
-                <> / 最紧增益余量 {activeSolution.tightestSlackMs}ms</>
-              )}
+            {isStale ? (
+              "正在同步最新配置重算排轴..."
+            ) : (
+              <>
+                {activeSolution.timingNote}
+                {activeSolution.tightestSlackMs > 0 &&
+                  activeSolution.tightestSlackMs < 9000 && (
+                    <> / 最紧增益余量 {activeSolution.tightestSlackMs}ms</>
+                  )}
+              </>
+            )}
           </span>
         </div>
+      ) : (
+        isPendingSolve && (
+          <div
+            aria-hidden="true"
+            className="mt-1.5 flex h-5 items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2">
+              <span className="h-4 w-24 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+              <span className="h-3.5 w-52 max-w-[55vw] rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
+            </div>
+            <span className="hidden h-3.5 w-40 rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none sm:inline-block" />
+          </div>
+        )
       )}
 
       {/* Optional Derived Policy Inline Disclosure Drawer (Mobile & Desktop Safe) */}
@@ -741,17 +769,138 @@ export function CombatCueTrack({
         </div>
       )}
 
-      {/* Horizontal Player Cue Track */}
+      {/* Vertical Per-Round Player Cue Track (with geometry-matched vertical skeleton while solving a new squad) */}
       {activeSolution && activeSolution.sections.length > 0 ? (
         <div
-          data-round-scroller
-          className="mt-2 flex items-stretch gap-2.5 overflow-x-auto pb-1"
+          aria-busy={isStale}
+          className={`mt-2 flex flex-col gap-2 transition-opacity ${
+            isStale ? "pointer-events-none opacity-45 select-none" : ""
+          }`}
         >
-          {activeSolution.sections.map(renderSection)}
+          {buildTrackRows(activeSolution.sections).map((row) => (
+            <div
+              key={row.key}
+              className={`flex flex-col gap-1.5 rounded-md border px-2.5 py-2 sm:flex-row sm:items-center sm:gap-3 ${
+                row.isBurst
+                  ? "border-[var(--accent)]/65 bg-[var(--accent-bg)]/20"
+                  : "border-[var(--border)] bg-[var(--surface-subtle)]/45"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1 sm:w-28 sm:shrink-0 sm:flex-col sm:items-start sm:justify-center sm:gap-0.5 sm:self-stretch sm:border-r sm:border-b-0 sm:pr-2.5 sm:pb-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-[var(--ink)]">
+                    {row.title}
+                  </span>
+                  {row.repeatBadge && (
+                    <span className="rounded bg-[var(--ink)] px-1.5 py-0.2 font-display-num text-[10px] font-bold text-[var(--surface)]">
+                      {row.repeatBadge}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 whitespace-nowrap tabular-nums text-[10.5px] text-[var(--ink-muted)] sm:flex-col sm:items-start sm:gap-0.5">
+                  <span>
+                    {(row.startElapsedMs / 1000).toFixed(1)}s -{" "}
+                    {(row.endElapsedMs / 1000).toFixed(1)}s
+                  </span>
+                  <span className="font-medium text-[var(--ink-secondary)]">
+                    {row.indices.length}步
+                    {row.totalDamage > 0
+                      ? ` / ${formatWan(row.totalDamage)}`
+                      : ""}
+                  </span>
+                </div>
+                {row.toggleAction && (
+                  <button
+                    type="button"
+                    onClick={row.toggleAction.onClick}
+                    className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:mt-0.5"
+                  >
+                    {row.toggleAction.label}
+                  </button>
+                )}
+              </div>
+
+              <div
+                data-round-scroller
+                className="flex min-w-0 flex-1 items-start gap-1 overflow-x-auto pb-0.5"
+              >
+                {row.indices.map((pIdx) => {
+                  const cue = cueByProgramIdx.get(pIdx);
+                  if (!cue) return null;
+                  return (
+                    <CueOrbButton
+                      key={`cue-${pIdx}`}
+                      cue={cue}
+                      isSelected={selectedProgramIndex === pIdx}
+                      isPlayingActive={playback.activePlayStepIndex === pIdx}
+                      onSelect={() => {
+                        const simStep = playback.playbackWindow.steps.find(
+                          (s) => s.index === pIdx
+                        );
+                        if (simStep) {
+                          playback.handleOrbClick(
+                            simStep,
+                            selectedProgramIndex === pIdx
+                          );
+                        } else {
+                          onSelectProgramIndex(
+                            selectedProgramIndex === pIdx ? null : pIdx
+                          );
+                        }
+                      }}
+                      onDropCue={onDropCue}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : isPendingSolve ? (
+        <div
+          data-testid="combat-cue-track-skeleton"
+          aria-busy="true"
+          aria-label="正在求解排轴与配装"
+          className="mt-2 flex flex-col gap-2"
+        >
+          {(
+            [
+              ["skel-r1", 7, false],
+              ["skel-r2", 6, false],
+              ["skel-burst", 7, true],
+            ] as const
+          ).map(([key, count, isBurst]) => (
+            <div
+              key={key}
+              className={`flex flex-col gap-1.5 rounded-md border px-2.5 py-2 sm:flex-row sm:items-center sm:gap-3 ${
+                isBurst
+                  ? "border-[var(--accent)]/40 bg-[var(--accent-bg)]/12"
+                  : "border-[var(--border)] bg-[var(--surface-subtle)]/45"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1 sm:w-28 sm:shrink-0 sm:flex-col sm:items-start sm:justify-center sm:gap-1 sm:self-stretch sm:border-r sm:border-b-0 sm:pr-2.5 sm:pb-0">
+                <span className="h-3.5 w-16 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+                <span className="h-3 w-20 rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
+              </div>
+              <div className="flex min-w-0 flex-1 items-start gap-1 overflow-hidden pb-0.5">
+                {Array.from({ length: count }, (_, idx) => (
+                  <div
+                    key={`${key}-${idx}`}
+                    className="flex w-[80px] shrink-0 flex-col items-center"
+                  >
+                    <span className="mb-1 h-3 w-7 rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
+                    <span className="h-11 w-11 rounded-full border-2 border-[var(--border)] bg-[var(--surface-subtle)] animate-pulse motion-reduce:animate-none" />
+                    <span className="mt-1 h-3 w-14 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+                    <span className="mt-1 h-2.5 w-12 rounded bg-[var(--border)]/55 animate-pulse motion-reduce:animate-none" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       ) : (
         <div className="mt-2 rounded border border-dashed border-[var(--border)] py-6 text-center text-xs text-[var(--ink-muted)]">
-          {activeSolution?.infeasibleReason ?? "正在生成排轴拍点..."}
+          {activeSolution?.infeasibleReason ?? "暂无可用排轴"}
         </div>
       )}
 

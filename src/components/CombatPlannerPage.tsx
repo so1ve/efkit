@@ -76,8 +76,12 @@ export function CombatPlannerPage({
   const [referenceTab, setReferenceTab] = useState<ReferenceTab>("theorycraft");
   const [theorycraftSlot, setTheorycraftSlot] = useState<number>(0);
   const [fineTuneSlot, setFineTuneSlot] = useState<number | null>(null);
-  const [solveResponse, setSolveResponse] =
-    useState<CombatSolveV2Response | null>(null);
+  const [solvedEntry, setSolvedEntry] = useState<{
+    requestSignature: string;
+    squadSignature: string;
+    response: CombatSolveV2Response;
+  } | null>(null);
+  const [isOptimizingCustomGear, setIsOptimizingCustomGear] = useState(false);
   const [customOptimizedGear, setCustomOptimizedGear] = useState<{
     signature: string;
     loadout: import("../lib/combat").SlotGearChoice[];
@@ -120,16 +124,46 @@ export function CombatPlannerPage({
     ]
   );
 
+  const currentSquadSignature = useMemo(
+    () => workingSquad.map((s) => s.operatorId || s.operatorName).join("|"),
+    [workingSquad]
+  );
+
   const solveRequestSignature = useMemo(
     () => JSON.stringify(solveRequest),
     [solveRequest]
   );
 
   useEffect(() => {
+    const reqSig = solveRequestSignature;
+    const sqSig = currentSquadSignature;
     dispatchSolve(solveRequest, (res) => {
-      setSolveResponse(res);
+      setSolvedEntry({
+        requestSignature: reqSig,
+        squadSignature: sqSig,
+        response: res,
+      });
     });
-  }, [solveRequestSignature, dispatchSolve, solveRequest]);
+  }, [
+    solveRequestSignature,
+    currentSquadSignature,
+    dispatchSolve,
+    solveRequest,
+  ]);
+
+  const isExactSolveMatch =
+    solvedEntry !== null &&
+    solvedEntry.requestSignature === solveRequestSignature;
+  const isSameSquadStale =
+    !isExactSolveMatch &&
+    solvedEntry !== null &&
+    solvedEntry.squadSignature === currentSquadSignature;
+  const isRosterChangedPending = !isExactSolveMatch && !isSameSquadStale;
+
+  // Discard stale solveResponse immediately when squad composition changes so old squad's rotation/gear never flashes
+  const solveResponse = isRosterChangedPending
+    ? null
+    : (solvedEntry?.response ?? null);
 
   const tiers = solveResponse?.tiers ?? [];
   const recommendedSolution = useMemo(() => {
@@ -217,11 +251,11 @@ export function CombatPlannerPage({
   );
 
   const hasUnlockedGearDiff = useMemo(() => {
-    if (!recommendedSolution) return false;
+    if (!isExactSolveMatch || !recommendedSolution) return false;
     return recommendedSolution.squadLoadout.some(
       (c) => c.changedWeapon || c.changedEquips
     );
-  }, [recommendedSolution]);
+  }, [isExactSolveMatch, recommendedSolution]);
 
   const derivedPoliciesMeta =
     solveResponse?.derivedPolicies ?? syncPanelsRes.derivedPolicies;
@@ -531,23 +565,37 @@ export function CombatPlannerPage({
     const req = buildCombatSolveV2Request(state, roster, {
       pinCurrentProgram: true,
     });
-    dispatchSolve(req, (res) => {
-      setSolveResponse(res);
-      if (res.pinnedSolution) {
-        const pinnedLoadout = res.pinnedSolution.squadLoadout;
-        setCustomOptimizedGear({
-          signature: progSig,
-          loadout: pinnedLoadout,
+    const reqSig = JSON.stringify(buildCombatSolveV2Request(state, roster));
+    const sqSig = currentSquadSignature;
+    setIsOptimizingCustomGear(true);
+    dispatchSolve(
+      req,
+      (res) => {
+        setIsOptimizingCustomGear(false);
+        setSolvedEntry({
+          requestSignature: reqSig,
+          squadSignature: sqSig,
+          response: res,
         });
-        onChangeState(
-          (prev) => ({
-            ...prev,
-            squad: applyTierGearChoicesToSquad(prev.squad, pinnedLoadout),
-          }),
-          { label: "按手排轴自动配装" }
-        );
+        if (res.pinnedSolution) {
+          const pinnedLoadout = res.pinnedSolution.squadLoadout;
+          setCustomOptimizedGear({
+            signature: progSig,
+            loadout: pinnedLoadout,
+          });
+          onChangeState(
+            (prev) => ({
+              ...prev,
+              squad: applyTierGearChoicesToSquad(prev.squad, pinnedLoadout),
+            }),
+            { label: "按手排轴自动配装" }
+          );
+        }
+      },
+      () => {
+        setIsOptimizingCustomGear(false);
       }
-    });
+    );
   };
 
   const handleApplyMatchedGearToCards = () => {
@@ -579,12 +627,18 @@ export function CombatPlannerPage({
       ? editableProgram[selectedProgramIndex]
       : undefined;
 
+  const isAutoSolvePending =
+    (!isExactSolveMatch && !isCustom && workerError === null) ||
+    isOptimizingCustomGear;
+  const toolbarSolution =
+    isAutoSolvePending && !isCustom ? null : activeSolution;
+
   return (
     <div className="flex w-full flex-col gap-3">
       {/* 1. Top Toolbar: Presets + Progression Source & Gear Scope + Scenario & Dual-Clock Telemetry */}
       <CombatPlannerToolbar
         state={state}
-        activeSolution={activeSolution}
+        activeSolution={toolbarSolution}
         resolvedMainControl={resolvedMainControl}
         isSolving={isSolving}
         workerError={workerError}
@@ -603,7 +657,20 @@ export function CombatPlannerPage({
         className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4"
       >
         {state.squad.map((slot, idx) => {
-          const effSlot = effectiveSquad[idx] ?? slot;
+          const wSlot = workingSquad[idx] ?? slot;
+          const effSlot = effectiveSquad[idx] ?? wSlot;
+          const allEquipsLocked = wSlot.equipLocked.every(Boolean);
+          const slotWeaponPending =
+            isAutoSolvePending &&
+            state.gearScope === "weapons_and_equips" &&
+            !wSlot.weaponLocked;
+          const slotEquipPending =
+            isAutoSolvePending &&
+            state.gearScope !== "locked_only" &&
+            !allEquipsLocked;
+          const slotPanelPending = slotWeaponPending || slotEquipPending;
+          const slotChargePending =
+            !isExactSolveMatch && !isCustom && workerError === null;
           const panel =
             (slot.operatorName
               ? activeSolution?.panels.find(
@@ -625,7 +692,7 @@ export function CombatPlannerPage({
             <CombatSquadCard
               key={`squad-card-${idx}`}
               slotIndex={idx}
-              loadout={workingSquad[idx] ?? slot}
+              loadout={wSlot}
               effectiveWeaponId={effSlot.weaponId}
               effectiveEquipIds={effSlot.equipIds}
               panel={panel}
@@ -636,6 +703,10 @@ export function CombatPlannerPage({
               isMainControl={isMain}
               isMainPinned={isMainPinned}
               isFineTuning={fineTuneSlot === idx}
+              isWeaponPending={slotWeaponPending}
+              isEquipPending={slotEquipPending}
+              isPanelPending={slotPanelPending}
+              isChargePending={slotChargePending}
               onChangeSlot={(next, markCustom) =>
                 handleChangeSlot(idx, next, markCustom)
               }
@@ -748,6 +819,8 @@ export function CombatPlannerPage({
         tiers={tiers}
         activeTier={state.activeTier}
         activeSolution={activeSolution}
+        isPendingSolve={!isExactSolveMatch && !isCustom && workerError === null}
+        isStale={isSameSquadStale && !isCustom && workerError === null}
         isCustom={isCustom}
         hasUnlockedGearDiff={hasUnlockedGearDiff}
         squad={effectiveSquad}
@@ -906,24 +979,35 @@ export function CombatPlannerPage({
       )}
 
       {/* 5. Rotation Audit & Custom-vs-Recommended Comparison */}
-      {activeSolution && (
-        <CombatRotationAuditPanel
-          activeSolution={activeSolution}
-          benchmarkSolution={recommendedSolution}
-          comparison={customReplay?.comparison}
-          isCustom={isCustom}
-          onSelectProgramIndex={(idx) => setSelectedProgramIndex(idx)}
-          onOptimizeGearForCustom={handleOptimizeGearForCustomProgram}
-          onResetToRecommended={() => {
-            setSelectedProgramIndex(null);
-            commitCustomProgram(null, "恢复推荐排轴");
-          }}
-        />
-      )}
+      {activeSolution ? (
+        <div
+          className={`transition-opacity ${
+            isSameSquadStale && !isCustom ? "opacity-55" : ""
+          }`}
+        >
+          <CombatRotationAuditPanel
+            activeSolution={activeSolution}
+            benchmarkSolution={recommendedSolution}
+            comparison={customReplay?.comparison}
+            isCustom={isCustom}
+            onSelectProgramIndex={(idx) => setSelectedProgramIndex(idx)}
+            onOptimizeGearForCustom={handleOptimizeGearForCustomProgram}
+            onResetToRecommended={() => {
+              setSelectedProgramIndex(null);
+              commitCustomProgram(null, "恢复推荐排轴");
+            }}
+          />
+        </div>
+      ) : null}
 
       {/* 6. Bottom Reference Tabs: Theorycraft Spreadsheets / Analytics / Cue Damage Ledger */}
-      {activeSolution && (
-        <div ref={referenceSectionRef} className="space-y-3">
+      {activeSolution ? (
+        <div
+          ref={referenceSectionRef}
+          className={`space-y-3 transition-opacity ${
+            isSameSquadStale && !isCustom ? "opacity-55" : ""
+          }`}
+        >
           <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] pb-2">
             {(
               [
@@ -1064,6 +1148,31 @@ export function CombatPlannerPage({
             </section>
           )}
         </div>
+      ) : (
+        !isCustom &&
+        workerError === null && (
+          <section
+            aria-hidden="true"
+            className="space-y-3 rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+              <span className="h-4 w-44 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+              <span className="h-6 w-28 rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
+            </div>
+            <div className="space-y-2">
+              {[0, 1, 2, 3].map((row) => (
+                <div
+                  key={`skel-sheet-${row}`}
+                  className="flex h-8 items-center justify-between gap-3 rounded bg-[var(--surface-subtle)]/65 px-2.5"
+                >
+                  <span className="h-3.5 w-24 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+                  <span className="h-3 w-48 max-w-[50vw] rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
+                  <span className="h-3.5 w-20 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+                </div>
+              ))}
+            </div>
+          </section>
+        )
       )}
     </div>
   );

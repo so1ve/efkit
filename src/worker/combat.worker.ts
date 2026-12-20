@@ -1,5 +1,6 @@
 import init, {
   init_combat_catalog_json,
+  initSync,
   solve_combat_v2_json,
 } from "../wasm/endfield_solver.js";
 import wasmUrl from "../wasm/endfield_solver_bg.wasm?url";
@@ -9,18 +10,31 @@ import {
   type CombatSolveV2Response,
 } from "../lib/combat";
 
+let wasmReady = false;
 let initialized: Promise<void> | null = null;
 
-function ensureWasmReady(): Promise<void> {
+function seedCatalog(): void {
+  const res = JSON.parse(init_combat_catalog_json(RAW_COMBAT_CATALOG_JSON)) as {
+    ok?: boolean;
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(res.error ?? "Rust 战斗数据目录初始化失败");
+  }
+  wasmReady = true;
+}
+
+function ensureWasmReady(precompiled?: WebAssembly.Module): Promise<void> {
+  if (wasmReady) return Promise.resolve();
+  if (precompiled) {
+    initSync({ module: precompiled });
+    seedCatalog();
+    return Promise.resolve();
+  }
   if (!initialized) {
     initialized = init({ module_or_path: wasmUrl })
       .then(() => {
-        const res = JSON.parse(
-          init_combat_catalog_json(RAW_COMBAT_CATALOG_JSON)
-        ) as { ok?: boolean; error?: string };
-        if (!res.ok) {
-          throw new Error(res.error ?? "Rust 战斗数据目录初始化失败");
-        }
+        seedCatalog();
       })
       .catch((err: unknown) => {
         initialized = null;
@@ -30,11 +44,10 @@ function ensureWasmReady(): Promise<void> {
   return initialized;
 }
 
-void ensureWasmReady().catch(() => {});
-
 export interface CombatWorkerRequest {
   id: number;
   request: CombatSolveV2Request;
+  wasmModule?: WebAssembly.Module;
 }
 
 export interface CombatWorkerSuccess {
@@ -63,10 +76,10 @@ self.onmessageerror = () => {
 };
 
 self.onmessage = async (event: MessageEvent<CombatWorkerRequest>) => {
-  const { id, request } = event.data;
+  const { id, request, wasmModule } = event.data;
   const tStart = performance.now();
   try {
-    await ensureWasmReady();
+    await ensureWasmReady(wasmModule);
     const tWasm0 = performance.now();
     const raw = solve_combat_v2_json(JSON.stringify(request));
     const wasmElapsedMs = Math.round((performance.now() - tWasm0) * 10) / 10;
