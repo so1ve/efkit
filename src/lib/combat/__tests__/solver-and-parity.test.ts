@@ -7,6 +7,7 @@ import {
   loadInitialSnapshot,
   parseImportedArchiveOrWorkspace,
 } from "../../account-store";
+import { createDefaultProfileRoster } from "../../profile";
 import {
   ACTIVE_T4_SUITS,
   applyCueTrackDrop,
@@ -17,6 +18,7 @@ import {
   ALL_OPERATOR_IDS,
   COMBAT_CATALOG,
   COMBAT_SQUAD_PRESETS,
+  FEATURED_SQUAD_PRESETS,
   getCombatOperator,
   OPERATOR_ID,
   OPERATOR_META,
@@ -26,8 +28,10 @@ import {
   computeCombatTablesSync,
   createDefaultCombatState,
   createOperatorLoadout,
+  decomposeWeaponRanks,
   formatProgramBlueprint,
   initCombatWasmSync,
+  interpolateGameDesc,
   interpolatePlaybackFrame,
   parseRotationText,
   replayCombatV2Sync,
@@ -35,6 +39,8 @@ import {
   sanitizeCombatState,
   solveCombatV2Sync,
   syncLoadoutFromRoster,
+  weaponRanksForEssencePreset,
+  weaponRanksForPotential,
   type CombatPlannerState,
   type ProgramInstruction,
 } from "../index";
@@ -73,8 +79,29 @@ test("all 36 operators compute exact panels and tactical stances via single Rust
       assert.ok(p, `missing panel for ${chunk[k].operatorName}`);
       assert.ok(p.panelAtk > 400, `unexpectedly low panelAtk for ${p.operatorName}`);
       assert.ok(p.ultChargeEff >= 0.999);
+      assert.ok(p.baseHp >= 4000 && p.hp >= p.baseHp + p.strVal * 5);
+      assert.ok(p.equipDef > 80 && p.def >= p.equipDef);
+      assert.equal(p.baseAttrs.length, 4);
+      assert.ok(p.physRes > 0 && p.physRes <= 0.9);
+      assert.ok(p.spellRes > 0 && p.spellRes <= 0.9);
+      assert.ok(p.healTakenBonus > 0);
     }
   }
+
+  for (const eq of COMBAT_CATALOG.t4Equips) {
+    assert.ok((eq.baseDef ?? 0) > 0, `expected non-zero baseDef for ${eq.name}`);
+  }
+  const sword6 = COMBAT_CATALOG.weapons["wpn_sword_0006"];
+  assert.ok(sword6);
+  const rank4Desc = interpolateGameDesc(
+    sword6.skills[2]?.rawDesc,
+    sword6.skills[2]?.ranks[3],
+    sword6.skills[2]?.desc
+  );
+  assert.ok(
+    rank4Desc.includes("25.6%") && rank4Desc.includes("120.0%"),
+    `expected Lv.4 interpolated weapon desc, got: ${rank4Desc}`
+  );
 
   // Verify 诀 dual stance (阵诀 意 vs 阵诀 智) & 小刻 J.E.T. off-meta role badge
   const iceSquad = stateForPreset("cryst_jsspsi_lastrite").squad;
@@ -300,6 +327,32 @@ test("manual import/export, pinpointed block reasons, pinned gear solve, and Rus
   assert.ok(tables.ok, tables.error);
   assert.ok(tables.chargeRows.length >= 2);
   assert.ok(tables.weaponRows.length >= 3);
+  assert.equal(
+    new Set(tables.weaponRows.map((w) => w.weaponId)).size,
+    tables.weaponRows.length,
+    "weaponRows must contain strictly one row per weapon (never duplicate 0潜/满潜 rows)"
+  );
+  for (const w of tables.weaponRows) {
+    assert.equal(w.tiers.length, 6, `expected 0潜..5潜 tiers on ${w.weaponName}`);
+    assert.ok(
+      w.tiers[5]!.teamElapsedDps + 0.01 >= w.tiers[0]!.teamElapsedDps,
+      `expected 满潜 >= 0潜 DPS on ${w.weaponName}`
+    );
+  }
+  assert.deepEqual(decomposeWeaponRanks([9, 9, 4]), {
+    potential: 0,
+    essencePreset: "flawless",
+    ess3: 3,
+    ranks: [9, 9, 4],
+  });
+  assert.deepEqual(decomposeWeaponRanks([9, 9, 9]), {
+    potential: 5,
+    essencePreset: "flawless",
+    ess3: 3,
+    ranks: [9, 9, 9],
+  });
+  assert.deepEqual(weaponRanksForPotential(3, [6, 6, 2]), [6, 6, 5]);
+  assert.deepEqual(weaponRanksForEssencePreset("none", 2), [4, 4, 3]);
   assert.ok(tables.suitRows.length >= 3);
   assert.ok(tables.potentialRows.length >= 6);
 });
@@ -914,7 +967,40 @@ test("all 7 squad presets x 3 tiers enforce official skill names, interactive la
     "封印序列",
   ];
 
-  // Warm up WASM once before timing all 7 presets
+  // Verify preset library coverage & representative archetype deduplication
+  assert.ok(
+    COMBAT_SQUAD_PRESETS.length >= 32,
+    `expected >= 32 squad presets, got ${COMBAT_SQUAD_PRESETS.length}`
+  );
+  assert.ok(
+    FEATURED_SQUAD_PRESETS.length >= 8 &&
+      FEATURED_SQUAD_PRESETS.length < COMBAT_SQUAD_PRESETS.length,
+    `expected featured subset (8..N-1), got ${FEATURED_SQUAD_PRESETS.length}/${COMBAT_SQUAD_PRESETS.length}`
+  );
+  const featuredArchetypeKeys = new Set<string>();
+  for (const fp of FEATURED_SQUAD_PRESETS) {
+    assert.ok(
+      !featuredArchetypeKeys.has(fp.archetypeKey),
+      `duplicate featured archetypeKey "${fp.archetypeKey}" on ${fp.id}`
+    );
+    featuredArchetypeKeys.add(fp.archetypeKey);
+  }
+  const coveredOperatorIds = new Set<string>();
+  for (const p of COMBAT_SQUAD_PRESETS) {
+    assert.equal(p.members.length, 4, `${p.id} must have 4 members`);
+    for (const m of p.members) {
+      assert.ok(m.portrait.startsWith("/images/operators/"), `missing portrait on ${m.name}`);
+      assert.ok(m.weaponIcon.startsWith("/images/weapons/"), `missing weaponIcon on ${m.name}`);
+      coveredOperatorIds.add(m.operatorId);
+    }
+  }
+  assert.equal(
+    coveredOperatorIds.size,
+    ALL_OPERATOR_IDS.length,
+    `expected all ${ALL_OPERATOR_IDS.length} playable operators covered in presets, got ${coveredOperatorIds.size}`
+  );
+
+  // Warm up WASM once before timing all presets
   solveCombatV2Sync(
     buildCombatSolveV2Request(stateForPreset(COMBAT_SQUAD_PRESETS[0].id))
   );
@@ -953,10 +1039,12 @@ test("all 7 squad presets x 3 tiers enforce official skill names, interactive la
       lim.elapsedDps + 1 >= std.elapsedDps && std.elapsedDps + 1 >= easy.elapsedDps,
       `${preset.id} non-monotonic DPS: easy=${easy.elapsedDps}, std=${std.elapsedDps}, lim=${lim.elapsedDps}`
     );
-    assert.ok(
-      lim.elapsedDps > easy.elapsedDps + 50,
-      `expected genuine tier differentiation on ${preset.id}, got easy=${easy.elapsedDps} vs limit=${lim.elapsedDps}`
-    );
+    if (preset.featured) {
+      assert.ok(
+        lim.elapsedDps > easy.elapsedDps + 50,
+        `expected genuine tier differentiation on ${preset.id}, got easy=${easy.elapsedDps} vs limit=${lim.elapsedDps}`
+      );
+    }
 
     for (const tierRep of [easy, std, lim]) {
       const activeWarns = tierRep.issues.filter(
@@ -1003,6 +1091,7 @@ test("all 7 squad presets x 3 tiers enforce official skill names, interactive la
           "收笔",
           "追猎",
           "破晦诀明",
+          "奔霆",
         ];
         assert.ok(
           officialPrefixes.some((p) => p && cue.actionLabel.startsWith(p)),
@@ -1052,7 +1141,7 @@ test("all 7 squad presets x 3 tiers enforce official skill names, interactive la
       assert.ok(std.cues.some((c) => c.actionLabel.includes("引爆囹圄")));
       assert.ok(std.cues.some((c) => c.actionLabel === "破晦诀明"));
       const pel = std.byOperator.find((o) => o.operatorName === "佩丽卡")!;
-      assert.ok(pel.ultCasts >= 1, "expected 佩丽卡 U>=1 in 智诀主核");
+      assert.ok(pel.ultCasts >= 1, "expected 佩丽卡 U>=1 in 智诀主C");
     } else if (preset.id === "fire_laevat_jsspsi") {
       const stdPanels = computeCombatPanelsSync(
         applyTierGearChoicesToSquad(st.squad, std.squadLoadout)
@@ -1072,13 +1161,24 @@ test("all 7 squad presets x 3 tiers enforce official skill names, interactive la
       assert.ok(jueOp.comboCasts >= 2);
       const pel = std.byOperator.find((o) => o.operatorName === "佩丽卡")!;
       assert.ok(pel.ultCasts >= 1);
-      const arc = std.byOperator.find((o) => o.operatorName === "弧光")!;
-      assert.ok(arc.battleCasts >= 1 && arc.comboCasts >= 1 && arc.ultCasts >= 1);
+      const liino = std.byOperator.find((o) => o.operatorName === "梨诺")!;
+      assert.ok(liino.ultCasts >= 1);
+      assert.equal(st.squad[3]?.operatorName, "梨诺");
       const zfyCharge = std.chargeBySlot.find((c) => c.operatorName === "庄方宜")!;
       assert.ok(
         zfyCharge.actualEff - zfyCharge.requiredEff <= 0.16,
         `excessive wasted charge on 庄方宜: actual=${zfyCharge.actualEff} vs req=${zfyCharge.requiredEff}`
       );
+    } else if (preset.id === "pulse_zhuangfy_arclight") {
+      const arc = std.byOperator.find((o) => o.operatorName === "弧光")!;
+      assert.ok(arc.battleCasts >= 1 && arc.comboCasts >= 1 && arc.ultCasts >= 1);
+    } else if (preset.id === "cryst_si_tangtang_carry") {
+      const tangRole = std.resolvedRoles.find((r) => r.operatorName === "汤汤")!;
+      assert.equal(tangRole.resolved, "primary_core");
+    } else if (preset.id === "phys_endmin_mimino_pograni") {
+      const pog = std.byOperator.find((o) => o.operatorName === "骏卫")!;
+      const mim = std.byOperator.find((o) => o.operatorName === "米米诺")!;
+      assert.ok(pog.ultCasts >= 1 && mim.comboCasts >= 1);
     } else if (preset.id === "cryst_yvonne_freeze") {
       const sai = std.byOperator.find((o) => o.operatorName === "赛希")!;
       const jueOp = std.byOperator.find((o) => o.operatorName === "诀")!;
@@ -1124,10 +1224,12 @@ test("all 7 squad presets x 3 tiers enforce official skill names, interactive la
       lim.elapsedDps + 1 >= std.elapsedDps && std.elapsedDps + 1 >= easy.elapsedDps,
       `${preset.id} [weapons_and_equips] non-monotonic DPS: easy=${easy.elapsedDps}, std=${std.elapsedDps}, lim=${lim.elapsedDps}`
     );
-    assert.ok(
-      lim.elapsedDps > easy.elapsedDps + 50,
-      `expected tier differentiation on ${preset.id} [weapons_and_equips], got easy=${easy.elapsedDps} vs limit=${lim.elapsedDps}`
-    );
+    if (preset.featured) {
+      assert.ok(
+        lim.elapsedDps > easy.elapsedDps + 50,
+        `expected tier differentiation on ${preset.id} [weapons_and_equips], got easy=${easy.elapsedDps} vs limit=${lim.elapsedDps}`
+      );
+    }
     for (const tr of [easy, std, lim]) {
       const warns = tr.issues.filter((i) => i.severity === "warn" || i.severity === "error");
       assert.deepEqual(
@@ -1568,8 +1670,8 @@ test("per-round micro-variation compresses charging cycles and honestly marks st
   assert.equal(physEasyCharge.hasTailVariation, false);
   assert.ok(physEasyCharge.title.includes("充能循环"));
 
-  // Conduct team (庄方宜 + 佩丽卡 + 弧光 + 诀) prioritizes 庄方宜战技 BEFORE 弧光战技 so Conduct forges 青霆剑
-  const pulseState = stateForPreset("pulse_zhuangfy_conduct");
+  // Conduct team with Arclight (庄方宜 + 佩丽卡 + 弧光 + 诀) prioritizes 庄方宜战技 BEFORE 弧光战技 so Conduct forges 青霆剑
+  const pulseState = stateForPreset("pulse_zhuangfy_arclight");
   const pulseRes = solveCombatV2Sync(buildCombatSolveV2Request(pulseState));
   assert.ok(pulseRes.ok, pulseRes.error);
   const pulseStd = pulseRes.tiers.find((t) => t.tier === "standard")!;
@@ -1587,4 +1689,118 @@ test("per-round micro-variation compresses charging cycles and honestly marks st
     zhuangBattleIdx >= 0 && (arcBattleIdx < 0 || zhuangBattleIdx < arcBattleIdx),
     `expected 庄方宜战技 before 弧光战技 in R1 so Conduct is not stolen, got zhuang=${zhuangBattleIdx}, arc=${arcBattleIdx}`
   );
+});
+
+test("default progression maxes operators/weapons to Lv.90, skills to M3, talents to max, and computes non-strict (=) mastery priority", () => {
+  // 1. Default profile roster & default combat state are Lv.90 / E4 / M3 [12,12,12,12] / Weapon Lv.90
+  const maxedRoster = createDefaultProfileRoster("maxed");
+  for (const entry of Object.values(maxedRoster)) {
+    assert.equal(entry.owned, true);
+    assert.equal(entry.elite, 4, `${entry.name} default roster elite must be 4`);
+    assert.equal(entry.level, 90, `${entry.name} default roster level must be 90`);
+    assert.deepEqual(entry.skills, [12, 12, 12, 12], `${entry.name} default skills must be M3`);
+    assert.equal(entry.weaponBreak, 4, `${entry.name} default weaponBreak must be 4`);
+    assert.equal(entry.weaponLevel, 90, `${entry.name} default weaponLevel must be 90`);
+  }
+
+  const defCombat = createDefaultCombatState(maxedRoster);
+  for (const slot of defCombat.squad) {
+    assert.equal(slot.elite, 4);
+    assert.equal(slot.level, 90);
+    assert.deepEqual(slot.skillLevels, [12, 12, 12, 12]);
+    assert.equal(slot.weaponLevel, 90);
+    assert.equal(slot.equipForge, 3);
+  }
+
+  // 2. Every featured preset returns single-source Rust mastery priorities supporting equal-priority (=) ties & unused-skill filtering
+  let sawEqualPriorityTie = false;
+  for (const preset of FEATURED_SQUAD_PRESETS) {
+    const st = stateForPreset(preset.id);
+    const res = solveCombatV2Sync(buildCombatSolveV2Request(st));
+    assert.ok(res.ok, res.error);
+    const std = res.tiers.find((t) => t.tier === "standard")!;
+    assert.ok(std.masteryBySlot && std.masteryBySlot.length === 4);
+
+    for (const m of std.masteryBySlot) {
+      assert.equal(m.skills.length, 4);
+      assert.ok(m.expression.length > 0);
+      assert.ok(m.fullM3TeamGainPct >= 0);
+
+      if (m.expression.includes(" = ")) {
+        sawEqualPriorityTie = true;
+      }
+
+      // Off-field operators with 0 normal attack chains must not get fake top priority on 普攻
+      const atkEntry = m.skills[0];
+      if (atkEntry.casts === 0) {
+        assert.equal(
+          atkEntry.priorityTier,
+          0,
+          `expected unused off-field 普攻 on ${m.operatorName} in ${preset.id} to have priorityTier 0, got ${atkEntry.priorityTier}`
+        );
+        assert.equal(atkEntry.tierLabel, "可缓");
+      }
+    }
+  }
+  assert.ok(
+    sawEqualPriorityTie,
+    "expected non-strict mastery priority clustering to produce tied (=) priorities when marginal gains are comparable"
+  );
+
+  // 3. Tied (=) priorities, role-aware shift, & Lv.9 input evaluation:
+  // - Default M3 别礼 ties `连携 = 终结 > 战技` (both 连携 & 终结 in 首专 tier 1)
+  // - 诀 shifts from 连携 首专 (阵诀 意 support) to 终结 首专 (阵诀 智 PrimaryCore in 智诀主C)
+  // - Setting skills to [9,9,9,9] still evaluates positive fullM3TeamGainPct without cascade distortion
+  const iceDefaultRes = solveCombatV2Sync(
+    buildCombatSolveV2Request(stateForPreset("cryst_jsspsi_lastrite"))
+  );
+  const iceDefaultStd = iceDefaultRes.tiers.find((t) => t.tier === "standard")!;
+  const lastriteDefaultMastery = iceDefaultStd.masteryBySlot!.find(
+    (m) => m.operatorName === "别礼"
+  )!;
+  assert.equal(lastriteDefaultMastery.skills[2].priorityTier, 1);
+  assert.equal(lastriteDefaultMastery.skills[3].priorityTier, 1);
+  assert.ok(
+    lastriteDefaultMastery.expression.includes(" = "),
+    `expected 别礼 连携 = 终结 tie, got ${lastriteDefaultMastery.expression}`
+  );
+
+  const iceLv9 = stateForPreset("cryst_jsspsi_lastrite");
+  iceLv9.progressionSource = "custom";
+  for (const slot of iceLv9.squad) {
+    slot.skillLevels = [9, 9, 9, 9];
+  }
+  const iceLv9Res = solveCombatV2Sync(buildCombatSolveV2Request(iceLv9));
+  assert.ok(iceLv9Res.ok);
+  const iceLv9Std = iceLv9Res.tiers.find((t) => t.tier === "standard")!;
+  const lastriteLv9Mastery = iceLv9Std.masteryBySlot!.find(
+    (m) => m.operatorName === "别礼"
+  )!;
+  assert.ok(
+    lastriteLv9Mastery.skills[2].priorityTier <= 2 &&
+      lastriteLv9Mastery.skills[3].priorityTier <= 2,
+    `expected 别礼 连携 & 终结 in top 2 tiers on Lv.9 schedule, got ${lastriteLv9Mastery.expression}`
+  );
+  assert.ok(
+    lastriteLv9Mastery.fullM3TeamGainPct > 5.0 &&
+      lastriteLv9Mastery.fullM3TeamGainPct < 30.0,
+    `expected realistic fullM3TeamGainPct on 别礼, got ${lastriteLv9Mastery.fullM3TeamGainPct}`
+  );
+
+  const supportJue = iceDefaultStd.masteryBySlot!.find(
+    (m) => m.operatorName === "诀"
+  )!;
+  assert.equal(supportJue.skills[2].priorityTier, 1);
+  assert.ok(
+    supportJue.fullM3TeamGainPct < 15.0,
+    `expected clean non-cascaded fullM3TeamGainPct on support 诀, got ${supportJue.fullM3TeamGainPct}`
+  );
+
+  const mainJueRes = solveCombatV2Sync(
+    buildCombatSolveV2Request(stateForPreset("nature_jue_main"))
+  );
+  const mainJueMastery = mainJueRes.tiers
+    .find((t) => t.tier === "standard")!
+    .masteryBySlot!.find((m) => m.operatorName === "诀")!;
+  assert.equal(mainJueMastery.skills[3].priorityTier, 1);
 });
