@@ -1,5 +1,5 @@
 import { resolveOperatorPortraitUrl } from "./game-data";
-import { minBreakForLevel, PLANNER_CATALOG, PLANNER_OPERATORS } from "./planner-data";
+import { getPlannerOperator, minBreakForLevel, PLANNER_CATALOG, PLANNER_OPERATORS } from "./planner-data";
 
 const TPL_SIZE = 20;
 
@@ -149,11 +149,9 @@ async function getOperatorTemplates(): Promise<MaskedTemplate[]> {
   if (!cachedOperatorTemplatesPromise) {
     cachedOperatorTemplatesPromise = Promise.all(
       PLANNER_OPERATORS.map(async (op) => {
-        const url =
-          resolveOperatorPortraitUrl(op.name) ||
-          `/images/operators/portrait_${op.id}.png`;
+        const url = op.portrait || resolveOperatorPortraitUrl(op.id);
         const img = await loadImage(url);
-        return buildTemplateFromImage(op.name, op.name, url, img, true);
+        return buildTemplateFromImage(op.id, op.name, url, img, true);
       })
     );
   }
@@ -1024,7 +1022,7 @@ export async function recognizeRosterScreenshots(
       true
     );
     for (const det of detections) {
-      const op = PLANNER_CATALOG.operators[det.templateId];
+      const op = getPlannerOperator(det.templateId);
       if (!op) continue;
 
       // det is the central 80%×74% portrait face crop; card level footer sits at +0.85..+1.90 of det.size

@@ -139,19 +139,19 @@
       },
       "3": {
         "key": "GrowSpeedUp",
-        "cn": "培养舱 · 指定质料培养速度提升"
+        "cn": "培养舱 指定质料培养速度提升"
       },
       "4": {
         "key": "ClueEfficiencyUp",
-        "cn": "会客室 · 线索收集效率提升"
+        "cn": "会客室 线索收集效率提升"
       },
       "6": {
         "key": "ClueProbabilityUp",
-        "cn": "会客室 · 指定线索出现概率提升"
+        "cn": "会客室 指定线索出现概率提升"
       },
       "7": {
         "key": "ManufactureEfficiencyUp",
-        "cn": "制造舱 · 指定经验素材生产效率提升"
+        "cn": "制造舱 指定经验素材生产效率提升"
       }
     },
     "effectParam": {
@@ -1738,41 +1738,13 @@
       "department": "ENDFIELD INDUSTRIES",
       "maxSkillCount": 0,
       "shipSkills": [],
-      "behaviourTypes": null
-    },
-    {
-      "charId": "chr_0002_endminm",
-      "name": "管理员",
-      "enName": "Endministrator",
-      "rarity": 6,
-      "profession": 0,
-      "professionName": "近卫",
-      "charType": "Physical",
-      "charTypeName": "物理",
-      "weaponType": 1,
-      "weaponTypeName": "单手剑",
-      "sortOrder": 2,
-      "department": "ENDFIELD INDUSTRIES",
-      "maxSkillCount": 0,
-      "shipSkills": [],
-      "behaviourTypes": null
-    },
-    {
-      "charId": "chr_0003_endminf",
-      "name": "管理员",
-      "enName": "Endministrator",
-      "rarity": 6,
-      "profession": 0,
-      "professionName": "近卫",
-      "charType": "Physical",
-      "charTypeName": "物理",
-      "weaponType": 1,
-      "weaponTypeName": "单手剑",
-      "sortOrder": 3,
-      "department": "ENDFIELD INDUSTRIES",
-      "maxSkillCount": 0,
-      "shipSkills": [],
-      "behaviourTypes": null
+      "behaviourTypes": null,
+      "slug": "endministrator",
+      "portrait": "/images/operators/portrait_chr_0002_endminm.png",
+      "aliases": [
+        "chr_0002_endminm",
+        "chr_0003_endminf"
+      ]
     },
     {
       "charId": "chr_0004_pelica",
@@ -1794,7 +1766,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0004_pelica_1_1",
-          "name": "监督·α",
+          "name": "监督 α",
           "talentName": "监督",
           "level": 1,
           "postfix": "α",
@@ -1816,7 +1788,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0004_pelica_1_2",
-          "name": "监督·β",
+          "name": "监督 β",
           "talentName": "监督",
           "level": 2,
           "postfix": "β",
@@ -1838,7 +1810,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0004_pelica_2_1",
-          "name": "协议调度·β",
+          "name": "协议调度 β",
           "talentName": "协议调度",
           "level": 1,
           "postfix": "β",
@@ -1847,7 +1819,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -1863,7 +1835,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0004_pelica_2_2",
-          "name": "协议调度·γ",
+          "name": "协议调度 γ",
           "talentName": "协议调度",
           "level": 2,
           "postfix": "γ",
@@ -1872,7 +1844,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.3,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -1887,7 +1859,9 @@
       "behaviourTypes": [
         2,
         1
-      ]
+      ],
+      "slug": "perlica",
+      "portrait": "/images/operators/portrait_chr_0004_pelica.png"
     },
     {
       "charId": "chr_0005_chen",
@@ -1909,7 +1883,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0005_chen_1_1",
-          "name": "名剑选评·α",
+          "name": "名剑选评 α",
           "talentName": "名剑选评",
           "level": 1,
           "postfix": "α",
@@ -1918,7 +1892,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.1,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -1934,7 +1908,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0005_chen_1_2",
-          "name": "名剑选评·β",
+          "name": "名剑选评 β",
           "talentName": "名剑选评",
           "level": 2,
           "postfix": "β",
@@ -1943,7 +1917,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -1959,7 +1933,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0005_chen_2_1",
-          "name": "琢玉·β",
+          "name": "琢玉 β",
           "talentName": "琢玉",
           "level": 1,
           "postfix": "β",
@@ -1968,7 +1942,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 3,
             "materialName": "矿物质料"
@@ -1984,7 +1958,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0005_chen_2_2",
-          "name": "琢玉·γ",
+          "name": "琢玉 γ",
           "talentName": "琢玉",
           "level": 2,
           "postfix": "γ",
@@ -1993,7 +1967,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.3,
             "materialType": 3,
             "materialName": "矿物质料"
@@ -2008,7 +1982,9 @@
       "behaviourTypes": [
         1,
         0
-      ]
+      ],
+      "slug": "chen_qianyu",
+      "portrait": "/images/operators/portrait_chr_0005_chen.png"
     },
     {
       "charId": "chr_0006_wolfgd",
@@ -2030,7 +2006,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0006_wolfgd_1_1",
-          "name": "狼群的技巧·α",
+          "name": "狼群的技巧 α",
           "talentName": "狼群的技巧",
           "level": 1,
           "postfix": "α",
@@ -2039,7 +2015,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.1,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -2055,7 +2031,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0006_wolfgd_1_2",
-          "name": "狼群的技巧·β",
+          "name": "狼群的技巧 β",
           "talentName": "狼群的技巧",
           "level": 2,
           "postfix": "β",
@@ -2064,7 +2040,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -2080,7 +2056,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0006_wolfgd_2_1",
-          "name": "荒野卓识·β",
+          "name": "荒野卓识 β",
           "talentName": "荒野卓识",
           "level": 1,
           "postfix": "β",
@@ -2089,7 +2065,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 3,
             "materialName": "矿物质料"
@@ -2105,7 +2081,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0006_wolfgd_2_2",
-          "name": "荒野卓识·γ",
+          "name": "荒野卓识 γ",
           "talentName": "荒野卓识",
           "level": 2,
           "postfix": "γ",
@@ -2114,7 +2090,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.3,
             "materialType": 3,
             "materialName": "矿物质料"
@@ -2129,7 +2105,9 @@
       "behaviourTypes": [
         1,
         0
-      ]
+      ],
+      "slug": "wulfgard",
+      "portrait": "/images/operators/portrait_chr_0006_wolfgd.png"
     },
     {
       "charId": "chr_0007_ikut",
@@ -2151,7 +2129,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0007_ikut_1_1",
-          "name": "荒野锋刃·α",
+          "name": "荒野锋刃 α",
           "talentName": "荒野锋刃",
           "level": 1,
           "postfix": "α",
@@ -2160,7 +2138,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.1,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -2176,7 +2154,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0007_ikut_1_2",
-          "name": "荒野锋刃·β",
+          "name": "荒野锋刃 β",
           "talentName": "荒野锋刃",
           "level": 2,
           "postfix": "β",
@@ -2185,7 +2163,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -2201,7 +2179,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0007_ikut_2_1",
-          "name": "歌谣传唱·α",
+          "name": "歌谣传唱 α",
           "talentName": "歌谣传唱",
           "level": 1,
           "postfix": "α",
@@ -2210,7 +2188,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 6,
             "clueName": "众生长地的线索",
             "tier": 1,
@@ -2226,7 +2204,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0007_ikut_2_2",
-          "name": "歌谣传唱·β",
+          "name": "歌谣传唱 β",
           "talentName": "歌谣传唱",
           "level": 2,
           "postfix": "β",
@@ -2235,7 +2213,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 6,
             "clueName": "众生长地的线索",
             "tier": 2,
@@ -2250,7 +2228,9 @@
       "behaviourTypes": [
         1,
         7
-      ]
+      ],
+      "slug": "arclight",
+      "portrait": "/images/operators/portrait_chr_0007_ikut.png"
     },
     {
       "charId": "chr_0009_azrila",
@@ -2272,7 +2252,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0009_azrila_1_1",
-          "name": "北地特训·β",
+          "name": "北地特训 β",
           "talentName": "北地特训",
           "level": 1,
           "postfix": "β",
@@ -2281,7 +2261,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -2297,7 +2277,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0009_azrila_1_2",
-          "name": "北地特训·γ",
+          "name": "北地特训 γ",
           "talentName": "北地特训",
           "level": 2,
           "postfix": "γ",
@@ -2306,7 +2286,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.3,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -2322,7 +2302,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0009_azrila_2_1",
-          "name": "同袍相系·α",
+          "name": "同袍相系 α",
           "talentName": "同袍相系",
           "level": 1,
           "postfix": "α",
@@ -2331,7 +2311,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 4,
             "clueName": "铁誓军的线索",
             "tier": 1,
@@ -2347,7 +2327,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0009_azrila_2_2",
-          "name": "同袍相系·β",
+          "name": "同袍相系 β",
           "talentName": "同袍相系",
           "level": 2,
           "postfix": "β",
@@ -2356,7 +2336,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 4,
             "clueName": "铁誓军的线索",
             "tier": 2,
@@ -2371,7 +2351,9 @@
       "behaviourTypes": [
         1,
         7
-      ]
+      ],
+      "slug": "ember",
+      "portrait": "/images/operators/portrait_chr_0009_azrila.png"
     },
     {
       "charId": "chr_0011_seraph",
@@ -2393,7 +2375,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0011_seraph_1_1",
-          "name": "标准化编译·α",
+          "name": "标准化编译 α",
           "talentName": "标准化编译",
           "level": 1,
           "postfix": "α",
@@ -2402,7 +2384,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.1,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -2418,7 +2400,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0011_seraph_1_2",
-          "name": "标准化编译·β",
+          "name": "标准化编译 β",
           "talentName": "标准化编译",
           "level": 2,
           "postfix": "β",
@@ -2427,7 +2409,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -2443,7 +2425,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0011_seraph_2_1",
-          "name": "会话与细语·α",
+          "name": "会话与细语 α",
           "talentName": "会话与细语",
           "level": 1,
           "postfix": "α",
@@ -2452,7 +2434,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 5,
             "clueName": "寂语修会的线索",
             "tier": 1,
@@ -2468,7 +2450,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0011_seraph_2_2",
-          "name": "会话与细语·β",
+          "name": "会话与细语 β",
           "talentName": "会话与细语",
           "level": 2,
           "postfix": "β",
@@ -2477,7 +2459,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 5,
             "clueName": "寂语修会的线索",
             "tier": 2,
@@ -2492,7 +2474,9 @@
       "behaviourTypes": [
         1,
         7
-      ]
+      ],
+      "slug": "xaihi",
+      "portrait": "/images/operators/portrait_chr_0011_seraph.png"
     },
     {
       "charId": "chr_0012_avywen",
@@ -2514,7 +2498,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0012_avywen_1_1",
-          "name": "居家顾问·α",
+          "name": "居家顾问 α",
           "talentName": "居家顾问",
           "level": 1,
           "postfix": "α",
@@ -2536,7 +2520,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0012_avywen_1_2",
-          "name": "居家顾问·β",
+          "name": "居家顾问 β",
           "talentName": "居家顾问",
           "level": 2,
           "postfix": "β",
@@ -2558,7 +2542,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0012_avywen_2_1",
-          "name": "信使的秘密·α",
+          "name": "信使的秘密 α",
           "talentName": "信使的秘密",
           "level": 1,
           "postfix": "α",
@@ -2567,7 +2551,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 2,
             "clueName": "环塔商会的线索",
             "tier": 1,
@@ -2583,7 +2567,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0012_avywen_2_2",
-          "name": "信使的秘密·β",
+          "name": "信使的秘密 β",
           "talentName": "信使的秘密",
           "level": 2,
           "postfix": "β",
@@ -2592,7 +2576,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 2,
             "clueName": "环塔商会的线索",
             "tier": 2,
@@ -2607,7 +2591,9 @@
       "behaviourTypes": [
         2,
         7
-      ]
+      ],
+      "slug": "avywenna",
+      "portrait": "/images/operators/portrait_chr_0012_avywen.png"
     },
     {
       "charId": "chr_0013_aglina",
@@ -2629,7 +2615,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0013_aglina_1_1",
-          "name": "信使的加工艺术·β",
+          "name": "信使的加工艺术 β",
           "talentName": "信使的加工艺术",
           "level": 1,
           "postfix": "β",
@@ -2651,7 +2637,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0013_aglina_1_2",
-          "name": "信使的加工艺术·γ",
+          "name": "信使的加工艺术 γ",
           "talentName": "信使的加工艺术",
           "level": 2,
           "postfix": "γ",
@@ -2673,7 +2659,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0013_aglina_2_1",
-          "name": "信使的武器知识·β",
+          "name": "信使的武器知识 β",
           "talentName": "信使的武器知识",
           "level": 1,
           "postfix": "β",
@@ -2682,7 +2668,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -2698,7 +2684,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0013_aglina_2_2",
-          "name": "信使的武器知识·γ",
+          "name": "信使的武器知识 γ",
           "talentName": "信使的武器知识",
           "level": 2,
           "postfix": "γ",
@@ -2707,7 +2693,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.3,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -2721,7 +2707,9 @@
       ],
       "behaviourTypes": [
         1
-      ]
+      ],
+      "slug": "gilberta",
+      "portrait": "/images/operators/portrait_chr_0013_aglina.png"
     },
     {
       "charId": "chr_0014_aurora",
@@ -2743,7 +2731,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0014_aurora_1_1",
-          "name": "救援者的恒心·α",
+          "name": "救援者的恒心 α",
           "talentName": "救援者的恒心",
           "level": 1,
           "postfix": "α",
@@ -2765,7 +2753,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0014_aurora_1_2",
-          "name": "救援者的恒心·β",
+          "name": "救援者的恒心 β",
           "talentName": "救援者的恒心",
           "level": 2,
           "postfix": "β",
@@ -2787,7 +2775,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0014_aurora_2_1",
-          "name": "乐天派·β",
+          "name": "乐天派 β",
           "talentName": "乐天派",
           "level": 1,
           "postfix": "β",
@@ -2809,7 +2797,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0014_aurora_2_2",
-          "name": "乐天派·γ",
+          "name": "乐天派 γ",
           "talentName": "乐天派",
           "level": 2,
           "postfix": "γ",
@@ -2830,7 +2818,9 @@
       "behaviourTypes": [
         1,
         2
-      ]
+      ],
+      "slug": "snowshine",
+      "portrait": "/images/operators/portrait_chr_0014_aurora.png"
     },
     {
       "charId": "chr_0015_lifeng",
@@ -2852,7 +2842,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0015_lifeng_1_1",
-          "name": "少年意气·β",
+          "name": "少年意气 β",
           "talentName": "少年意气",
           "level": 1,
           "postfix": "β",
@@ -2874,7 +2864,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0015_lifeng_1_2",
-          "name": "少年意气·γ",
+          "name": "少年意气 γ",
           "talentName": "少年意气",
           "level": 2,
           "postfix": "γ",
@@ -2896,7 +2886,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0015_lifeng_2_1",
-          "name": "小大人·α",
+          "name": "小大人 α",
           "talentName": "小大人",
           "level": 1,
           "postfix": "α",
@@ -2905,7 +2895,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 3,
             "clueName": "宏山科学院的线索",
             "tier": 1,
@@ -2921,7 +2911,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0015_lifeng_2_2",
-          "name": "小大人·β",
+          "name": "小大人 β",
           "talentName": "小大人",
           "level": 2,
           "postfix": "β",
@@ -2930,7 +2920,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 3,
             "clueName": "宏山科学院的线索",
             "tier": 2,
@@ -2945,7 +2935,9 @@
       "behaviourTypes": [
         7,
         2
-      ]
+      ],
+      "slug": "lifeng",
+      "portrait": "/images/operators/portrait_chr_0015_lifeng.png"
     },
     {
       "charId": "chr_0016_laevat",
@@ -2967,7 +2959,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0016_laevat_1_1",
-          "name": "记忆熔炉·β",
+          "name": "记忆熔炉 β",
           "talentName": "记忆熔炉",
           "level": 1,
           "postfix": "β",
@@ -2976,7 +2968,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -2992,7 +2984,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0016_laevat_1_2",
-          "name": "记忆熔炉·γ",
+          "name": "记忆熔炉 γ",
           "talentName": "记忆熔炉",
           "level": 2,
           "postfix": "γ",
@@ -3001,7 +2993,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.3,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -3017,7 +3009,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0016_laevat_2_1",
-          "name": "不熄炎火·β",
+          "name": "不熄炎火 β",
           "talentName": "不熄炎火",
           "level": 1,
           "postfix": "β",
@@ -3039,7 +3031,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0016_laevat_2_2",
-          "name": "不熄炎火·γ",
+          "name": "不熄炎火 γ",
           "talentName": "不熄炎火",
           "level": 2,
           "postfix": "γ",
@@ -3059,7 +3051,9 @@
       ],
       "behaviourTypes": [
         1
-      ]
+      ],
+      "slug": "laevatain",
+      "portrait": "/images/operators/portrait_chr_0016_laevat.png"
     },
     {
       "charId": "chr_0017_yvonne",
@@ -3081,7 +3075,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0017_yvonne_1_1",
-          "name": "菌类颜料提取·β",
+          "name": "菌类颜料提取 β",
           "talentName": "菌类颜料提取",
           "level": 1,
           "postfix": "β",
@@ -3090,7 +3084,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 1,
             "materialName": "菌类质料"
@@ -3106,7 +3100,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0017_yvonne_1_2",
-          "name": "菌类颜料提取·γ",
+          "name": "菌类颜料提取 γ",
           "talentName": "菌类颜料提取",
           "level": 2,
           "postfix": "γ",
@@ -3115,7 +3109,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.3,
             "materialType": 1,
             "materialName": "菌类质料"
@@ -3131,7 +3125,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0017_yvonne_2_1",
-          "name": "时尚达人·β",
+          "name": "时尚达人 β",
           "talentName": "时尚达人",
           "level": 1,
           "postfix": "β",
@@ -3153,7 +3147,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0017_yvonne_2_2",
-          "name": "时尚达人·γ",
+          "name": "时尚达人 γ",
           "talentName": "时尚达人",
           "level": 2,
           "postfix": "γ",
@@ -3173,7 +3167,9 @@
       ],
       "behaviourTypes": [
         0
-      ]
+      ],
+      "slug": "yvonne",
+      "portrait": "/images/operators/portrait_chr_0017_yvonne.png"
     },
     {
       "charId": "chr_0018_dapan",
@@ -3195,7 +3191,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0018_dapan_1_1",
-          "name": "擅烹山珍·α",
+          "name": "擅烹山珍 α",
           "talentName": "擅烹山珍",
           "level": 1,
           "postfix": "α",
@@ -3204,7 +3200,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.1,
             "materialType": 1,
             "materialName": "菌类质料"
@@ -3220,7 +3216,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0018_dapan_1_2",
-          "name": "擅烹山珍·β",
+          "name": "擅烹山珍 β",
           "talentName": "擅烹山珍",
           "level": 2,
           "postfix": "β",
@@ -3229,7 +3225,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 1,
             "materialName": "菌类质料"
@@ -3245,7 +3241,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0018_dapan_2_1",
-          "name": "人情练达·β",
+          "name": "人情练达 β",
           "talentName": "人情练达",
           "level": 1,
           "postfix": "β",
@@ -3267,7 +3263,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0018_dapan_2_2",
-          "name": "人情练达·γ",
+          "name": "人情练达 γ",
           "talentName": "人情练达",
           "level": 2,
           "postfix": "γ",
@@ -3288,7 +3284,9 @@
       "behaviourTypes": [
         2,
         0
-      ]
+      ],
+      "slug": "da_pan",
+      "portrait": "/images/operators/portrait_chr_0018_dapan.png"
     },
     {
       "charId": "chr_0019_karin",
@@ -3310,7 +3308,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0019_karin_1_1",
-          "name": "咖啡或茶·α",
+          "name": "咖啡或茶 α",
           "talentName": "咖啡或茶",
           "level": 1,
           "postfix": "α",
@@ -3332,7 +3330,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0019_karin_1_2",
-          "name": "咖啡或茶·β",
+          "name": "咖啡或茶 β",
           "talentName": "咖啡或茶",
           "level": 2,
           "postfix": "β",
@@ -3354,7 +3352,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0019_karin_2_1",
-          "name": "破冰游戏·β",
+          "name": "破冰游戏 β",
           "talentName": "破冰游戏",
           "level": 1,
           "postfix": "β",
@@ -3376,7 +3374,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0019_karin_2_2",
-          "name": "破冰游戏·γ",
+          "name": "破冰游戏 γ",
           "talentName": "破冰游戏",
           "level": 2,
           "postfix": "γ",
@@ -3397,7 +3395,9 @@
       "behaviourTypes": [
         1,
         7
-      ]
+      ],
+      "slug": "akekuri",
+      "portrait": "/images/operators/portrait_chr_0019_karin.png"
     },
     {
       "charId": "chr_0020_meurs",
@@ -3419,7 +3419,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0020_meurs_1_1",
-          "name": "缄默关怀·α",
+          "name": "缄默关怀 α",
           "talentName": "缄默关怀",
           "level": 1,
           "postfix": "α",
@@ -3441,7 +3441,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0020_meurs_1_2",
-          "name": "缄默关怀·β",
+          "name": "缄默关怀 β",
           "talentName": "缄默关怀",
           "level": 2,
           "postfix": "β",
@@ -3463,7 +3463,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0020_meurs_2_1",
-          "name": "务实心态·β",
+          "name": "务实心态 β",
           "talentName": "务实心态",
           "level": 1,
           "postfix": "β",
@@ -3485,7 +3485,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0020_meurs_2_2",
-          "name": "务实心态·γ",
+          "name": "务实心态 γ",
           "talentName": "务实心态",
           "level": 2,
           "postfix": "γ",
@@ -3506,7 +3506,9 @@
       "behaviourTypes": [
         2,
         0
-      ]
+      ],
+      "slug": "catcher",
+      "portrait": "/images/operators/portrait_chr_0020_meurs.png"
     },
     {
       "charId": "chr_0021_whiten",
@@ -3528,7 +3530,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0021_whiten_1_1",
-          "name": "碎片化休息·α",
+          "name": "碎片化休息 α",
           "talentName": "碎片化休息",
           "level": 1,
           "postfix": "α",
@@ -3550,7 +3552,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0021_whiten_1_2",
-          "name": "碎片化休息·β",
+          "name": "碎片化休息 β",
           "talentName": "碎片化休息",
           "level": 2,
           "postfix": "β",
@@ -3572,7 +3574,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0021_whiten_2_1",
-          "name": "监听频段·β",
+          "name": "监听频段 β",
           "talentName": "监听频段",
           "level": 1,
           "postfix": "β",
@@ -3581,7 +3583,7 @@
           "effect": {
             "type": 4,
             "key": "ClueEfficiencyUp",
-            "cn": "会客室 · 线索收集效率提升",
+            "cn": "会客室 线索收集效率提升",
             "rate": 0.2
           },
           "rawParams": [
@@ -3594,7 +3596,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0021_whiten_2_2",
-          "name": "监听频段·γ",
+          "name": "监听频段 γ",
           "talentName": "监听频段",
           "level": 2,
           "postfix": "γ",
@@ -3603,7 +3605,7 @@
           "effect": {
             "type": 4,
             "key": "ClueEfficiencyUp",
-            "cn": "会客室 · 线索收集效率提升",
+            "cn": "会客室 线索收集效率提升",
             "rate": 0.3
           },
           "rawParams": [
@@ -3615,7 +3617,9 @@
       "behaviourTypes": [
         2,
         7
-      ]
+      ],
+      "slug": "estella",
+      "portrait": "/images/operators/portrait_chr_0021_whiten.png"
     },
     {
       "charId": "chr_0022_bounda",
@@ -3637,7 +3641,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0022_bounda_1_1",
-          "name": "荒芜行者·α",
+          "name": "荒芜行者 α",
           "talentName": "荒芜行者",
           "level": 1,
           "postfix": "α",
@@ -3646,7 +3650,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.1,
             "materialType": 3,
             "materialName": "矿物质料"
@@ -3662,7 +3666,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0022_bounda_1_2",
-          "name": "荒芜行者·β",
+          "name": "荒芜行者 β",
           "talentName": "荒芜行者",
           "level": 2,
           "postfix": "β",
@@ -3671,7 +3675,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 3,
             "materialName": "矿物质料"
@@ -3687,7 +3691,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0022_bounda_2_1",
-          "name": "知人所想·β",
+          "name": "知人所想 β",
           "talentName": "知人所想",
           "level": 1,
           "postfix": "β",
@@ -3709,7 +3713,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0022_bounda_2_2",
-          "name": "知人所想·γ",
+          "name": "知人所想 γ",
           "talentName": "知人所想",
           "level": 2,
           "postfix": "γ",
@@ -3730,7 +3734,9 @@
       "behaviourTypes": [
         2,
         0
-      ]
+      ],
+      "slug": "fluorite",
+      "portrait": "/images/operators/portrait_chr_0022_bounda.png"
     },
     {
       "charId": "chr_0023_antal",
@@ -3752,7 +3758,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0023_antal_1_1",
-          "name": "实验性施术单元·α",
+          "name": "实验性施术单元 α",
           "talentName": "实验性施术单元",
           "level": 1,
           "postfix": "α",
@@ -3761,7 +3767,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.1,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -3777,7 +3783,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0023_antal_1_2",
-          "name": "实验性施术单元·β",
+          "name": "实验性施术单元 β",
           "talentName": "实验性施术单元",
           "level": 2,
           "postfix": "β",
@@ -3786,7 +3792,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -3802,7 +3808,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0023_antal_2_1",
-          "name": "冷笑话学习·β",
+          "name": "冷笑话学习 β",
           "talentName": "冷笑话学习",
           "level": 1,
           "postfix": "β",
@@ -3824,7 +3830,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0023_antal_2_2",
-          "name": "冷笑话学习·γ",
+          "name": "冷笑话学习 γ",
           "talentName": "冷笑话学习",
           "level": 2,
           "postfix": "γ",
@@ -3845,7 +3851,9 @@
       "behaviourTypes": [
         1,
         0
-      ]
+      ],
+      "slug": "antal",
+      "portrait": "/images/operators/portrait_chr_0023_antal.png"
     },
     {
       "charId": "chr_0024_deepfin",
@@ -3867,7 +3875,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0024_deepfin_1_1",
-          "name": "悠闲垂钓·α",
+          "name": "悠闲垂钓 α",
           "talentName": "悠闲垂钓",
           "level": 1,
           "postfix": "α",
@@ -3889,7 +3897,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0024_deepfin_1_2",
-          "name": "悠闲垂钓·β",
+          "name": "悠闲垂钓 β",
           "talentName": "悠闲垂钓",
           "level": 2,
           "postfix": "β",
@@ -3911,7 +3919,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0024_deepfin_2_1",
-          "name": "钓友情报网·α",
+          "name": "钓友情报网 α",
           "talentName": "钓友情报网",
           "level": 1,
           "postfix": "α",
@@ -3920,7 +3928,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 1,
             "clueName": "联盟工团的线索",
             "tier": 1,
@@ -3936,7 +3944,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0024_deepfin_2_2",
-          "name": "钓友情报网·β",
+          "name": "钓友情报网 β",
           "talentName": "钓友情报网",
           "level": 2,
           "postfix": "β",
@@ -3945,7 +3953,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 1,
             "clueName": "联盟工团的线索",
             "tier": 2,
@@ -3960,7 +3968,9 @@
       "behaviourTypes": [
         2,
         7
-      ]
+      ],
+      "slug": "alesh",
+      "portrait": "/images/operators/portrait_chr_0024_deepfin.png"
     },
     {
       "charId": "chr_0025_ardelia",
@@ -3982,7 +3992,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0025_ardelia_1_1",
-          "name": "大地的故事·β",
+          "name": "大地的故事 β",
           "talentName": "大地的故事",
           "level": 1,
           "postfix": "β",
@@ -3991,7 +4001,7 @@
           "effect": {
             "type": 4,
             "key": "ClueEfficiencyUp",
-            "cn": "会客室 · 线索收集效率提升",
+            "cn": "会客室 线索收集效率提升",
             "rate": 0.2
           },
           "rawParams": [
@@ -4004,7 +4014,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0025_ardelia_1_2",
-          "name": "大地的故事·γ",
+          "name": "大地的故事 γ",
           "talentName": "大地的故事",
           "level": 2,
           "postfix": "γ",
@@ -4013,7 +4023,7 @@
           "effect": {
             "type": 4,
             "key": "ClueEfficiencyUp",
-            "cn": "会客室 · 线索收集效率提升",
+            "cn": "会客室 线索收集效率提升",
             "rate": 0.3
           },
           "rawParams": [
@@ -4026,7 +4036,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0025_ardelia_2_1",
-          "name": "多利先生的游戏·β",
+          "name": "多利先生的游戏 β",
           "talentName": "多利先生的游戏",
           "level": 1,
           "postfix": "β",
@@ -4048,7 +4058,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0025_ardelia_2_2",
-          "name": "多利先生的游戏·γ",
+          "name": "多利先生的游戏 γ",
           "talentName": "多利先生的游戏",
           "level": 2,
           "postfix": "γ",
@@ -4068,7 +4078,9 @@
       ],
       "behaviourTypes": [
         7
-      ]
+      ],
+      "slug": "ardelia",
+      "portrait": "/images/operators/portrait_chr_0025_ardelia.png"
     },
     {
       "charId": "chr_0026_lastrite",
@@ -4090,7 +4102,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0026_lastrite_1_1",
-          "name": "墓地园艺·β",
+          "name": "墓地园艺 β",
           "talentName": "墓地园艺",
           "level": 1,
           "postfix": "β",
@@ -4099,7 +4111,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 2,
             "materialName": "晶植质料"
@@ -4115,7 +4127,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0026_lastrite_1_2",
-          "name": "墓地园艺·γ",
+          "name": "墓地园艺 γ",
           "talentName": "墓地园艺",
           "level": 2,
           "postfix": "γ",
@@ -4124,7 +4136,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.3,
             "materialType": 2,
             "materialName": "晶植质料"
@@ -4140,7 +4152,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0026_lastrite_2_1",
-          "name": "王庭盛名·α",
+          "name": "王庭盛名 α",
           "talentName": "王庭盛名",
           "level": 1,
           "postfix": "α",
@@ -4149,7 +4161,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 7,
             "clueName": "塞什卡的线索",
             "tier": 1,
@@ -4165,7 +4177,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0026_lastrite_2_2",
-          "name": "王庭盛名·β",
+          "name": "王庭盛名 β",
           "talentName": "王庭盛名",
           "level": 2,
           "postfix": "β",
@@ -4174,7 +4186,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 7,
             "clueName": "塞什卡的线索",
             "tier": 2,
@@ -4189,7 +4201,9 @@
       "behaviourTypes": [
         7,
         0
-      ]
+      ],
+      "slug": "last_rite",
+      "portrait": "/images/operators/portrait_chr_0026_lastrite.png"
     },
     {
       "charId": "chr_0029_pograni",
@@ -4211,7 +4225,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0029_pograni_1_1",
-          "name": "先利其器·β",
+          "name": "先利其器 β",
           "talentName": "先利其器",
           "level": 1,
           "postfix": "β",
@@ -4220,7 +4234,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -4236,7 +4250,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0029_pograni_1_2",
-          "name": "先利其器·γ",
+          "name": "先利其器 γ",
           "talentName": "先利其器",
           "level": 2,
           "postfix": "γ",
@@ -4245,7 +4259,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.3,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -4261,7 +4275,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0029_pograni_2_1",
-          "name": "鼓舞士气·β",
+          "name": "鼓舞士气 β",
           "talentName": "鼓舞士气",
           "level": 1,
           "postfix": "β",
@@ -4283,7 +4297,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0029_pograni_2_2",
-          "name": "鼓舞士气·γ",
+          "name": "鼓舞士气 γ",
           "talentName": "鼓舞士气",
           "level": 2,
           "postfix": "γ",
@@ -4303,7 +4317,9 @@
       ],
       "behaviourTypes": [
         1
-      ]
+      ],
+      "slug": "pogranichnik",
+      "portrait": "/images/operators/portrait_chr_0029_pograni.png"
     },
     {
       "charId": "chr_0027_tangtang",
@@ -4325,7 +4341,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0027_tangtang_1_1",
-          "name": "大当家·β",
+          "name": "大当家 β",
           "talentName": "大当家",
           "level": 1,
           "postfix": "β",
@@ -4347,7 +4363,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0027_tangtang_1_2",
-          "name": "大当家·γ",
+          "name": "大当家 γ",
           "talentName": "大当家",
           "level": 2,
           "postfix": "γ",
@@ -4369,7 +4385,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0027_tangtang_2_1",
-          "name": "河流的女儿·β",
+          "name": "河流的女儿 β",
           "talentName": "河流的女儿",
           "level": 1,
           "postfix": "β",
@@ -4378,7 +4394,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 2,
             "materialName": "晶植质料"
@@ -4394,7 +4410,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0027_tangtang_2_2",
-          "name": "河流的女儿·γ",
+          "name": "河流的女儿 γ",
           "talentName": "河流的女儿",
           "level": 2,
           "postfix": "γ",
@@ -4403,7 +4419,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.3,
             "materialType": 2,
             "materialName": "晶植质料"
@@ -4417,7 +4433,9 @@
       ],
       "behaviourTypes": [
         0
-      ]
+      ],
+      "slug": "tangtang",
+      "portrait": "/images/operators/portrait_chr_0027_tangtang.png"
     },
     {
       "charId": "chr_0028_wulfa",
@@ -4439,7 +4457,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0028_wulfa_1_1",
-          "name": "氏族的礼仪·β",
+          "name": "氏族的礼仪 β",
           "talentName": "氏族的礼仪",
           "level": 1,
           "postfix": "β",
@@ -4461,7 +4479,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0028_wulfa_1_2",
-          "name": "氏族的礼仪·γ",
+          "name": "氏族的礼仪 γ",
           "talentName": "氏族的礼仪",
           "level": 2,
           "postfix": "γ",
@@ -4483,7 +4501,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0028_wulfa_2_1",
-          "name": "狩猎嗅觉·β",
+          "name": "狩猎嗅觉 β",
           "talentName": "狩猎嗅觉",
           "level": 1,
           "postfix": "β",
@@ -4492,7 +4510,7 @@
           "effect": {
             "type": 4,
             "key": "ClueEfficiencyUp",
-            "cn": "会客室 · 线索收集效率提升",
+            "cn": "会客室 线索收集效率提升",
             "rate": 0.2
           },
           "rawParams": [
@@ -4505,7 +4523,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0028_wulfa_2_2",
-          "name": "狩猎嗅觉·γ",
+          "name": "狩猎嗅觉 γ",
           "talentName": "狩猎嗅觉",
           "level": 2,
           "postfix": "γ",
@@ -4514,7 +4532,7 @@
           "effect": {
             "type": 4,
             "key": "ClueEfficiencyUp",
-            "cn": "会客室 · 线索收集效率提升",
+            "cn": "会客室 线索收集效率提升",
             "rate": 0.3
           },
           "rawParams": [
@@ -4525,7 +4543,9 @@
       ],
       "behaviourTypes": [
         7
-      ]
+      ],
+      "slug": "rossi",
+      "portrait": "/images/operators/portrait_chr_0028_wulfa.png"
     },
     {
       "charId": "chr_0030_zhuangfy",
@@ -4547,7 +4567,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0030_zhuangfy_1_1",
-          "name": "管代经验·β",
+          "name": "管代经验 β",
           "talentName": "管代经验",
           "level": 1,
           "postfix": "β",
@@ -4569,7 +4589,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0030_zhuangfy_1_2",
-          "name": "管代经验·γ",
+          "name": "管代经验 γ",
           "talentName": "管代经验",
           "level": 2,
           "postfix": "γ",
@@ -4591,7 +4611,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0030_zhuangfy_2_1",
-          "name": "天师养气法·β",
+          "name": "天师养气法 β",
           "talentName": "天师养气法",
           "level": 1,
           "postfix": "β",
@@ -4600,7 +4620,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -4616,7 +4636,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0030_zhuangfy_2_2",
-          "name": "天师养气法·γ",
+          "name": "天师养气法 γ",
           "talentName": "天师养气法",
           "level": 2,
           "postfix": "γ",
@@ -4625,7 +4645,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.3,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -4639,7 +4659,9 @@
       ],
       "behaviourTypes": [
         1
-      ]
+      ],
+      "slug": "zhuang_fangyi",
+      "portrait": "/images/operators/portrait_chr_0030_zhuangfy.png"
     },
     {
       "charId": "chr_0031_mifu",
@@ -4661,7 +4683,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0031_mifu_1_1",
-          "name": "暗桩眼线·α",
+          "name": "暗桩眼线 α",
           "talentName": "暗桩眼线",
           "level": 1,
           "postfix": "α",
@@ -4670,7 +4692,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 3,
             "clueName": "宏山科学院的线索",
             "tier": 1,
@@ -4686,7 +4708,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0031_mifu_1_2",
-          "name": "暗桩眼线·β",
+          "name": "暗桩眼线 β",
           "talentName": "暗桩眼线",
           "level": 2,
           "postfix": "β",
@@ -4695,7 +4717,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 3,
             "clueName": "宏山科学院的线索",
             "tier": 2,
@@ -4711,7 +4733,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0031_mifu_2_1",
-          "name": "草药偏方·β",
+          "name": "草药偏方 β",
           "talentName": "草药偏方",
           "level": 1,
           "postfix": "β",
@@ -4720,7 +4742,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 1,
             "materialName": "菌类质料"
@@ -4736,7 +4758,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0031_mifu_2_2",
-          "name": "草药偏方·γ",
+          "name": "草药偏方 γ",
           "talentName": "草药偏方",
           "level": 2,
           "postfix": "γ",
@@ -4745,7 +4767,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.3,
             "materialType": 1,
             "materialName": "菌类质料"
@@ -4760,7 +4782,9 @@
       "behaviourTypes": [
         7,
         0
-      ]
+      ],
+      "slug": "mifu",
+      "portrait": "/images/operators/portrait_chr_0031_mifu.png"
     },
     {
       "charId": "chr_0032_lizhiyan",
@@ -4782,7 +4806,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0032_lizhiyan_1_1",
-          "name": "摘山煮海·β",
+          "name": "摘山煮海 β",
           "talentName": "摘山煮海",
           "level": 1,
           "postfix": "β",
@@ -4791,7 +4815,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 3,
             "materialName": "矿物质料"
@@ -4807,7 +4831,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0032_lizhiyan_1_2",
-          "name": "摘山煮海·γ",
+          "name": "摘山煮海 γ",
           "talentName": "摘山煮海",
           "level": 2,
           "postfix": "γ",
@@ -4816,7 +4840,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.3,
             "materialType": 3,
             "materialName": "矿物质料"
@@ -4832,7 +4856,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0032_lizhiyan_2_1",
-          "name": "多识草木·β",
+          "name": "多识草木 β",
           "talentName": "多识草木",
           "level": 1,
           "postfix": "β",
@@ -4841,7 +4865,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 2,
             "materialName": "晶植质料"
@@ -4857,7 +4881,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0032_lizhiyan_2_2",
-          "name": "多识草木·γ",
+          "name": "多识草木 γ",
           "talentName": "多识草木",
           "level": 2,
           "postfix": "γ",
@@ -4866,7 +4890,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.3,
             "materialType": 2,
             "materialName": "晶植质料"
@@ -4880,7 +4904,9 @@
       ],
       "behaviourTypes": [
         0
-      ]
+      ],
+      "slug": "arcane",
+      "portrait": "/images/operators/portrait_chr_0032_lizhiyan.png"
     },
     {
       "charId": "chr_0033_camille",
@@ -4902,7 +4928,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0033_camille_1_1",
-          "name": "血晶层析·β",
+          "name": "血晶层析 β",
           "talentName": "血晶层析",
           "level": 1,
           "postfix": "β",
@@ -4911,7 +4937,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 2,
             "materialName": "晶植质料"
@@ -4927,7 +4953,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0033_camille_1_2",
-          "name": "血晶层析·γ",
+          "name": "血晶层析 γ",
           "talentName": "血晶层析",
           "level": 2,
           "postfix": "γ",
@@ -4936,7 +4962,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.3,
             "materialType": 2,
             "materialName": "晶植质料"
@@ -4952,7 +4978,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0033_camille_2_1",
-          "name": "看护人手册·β",
+          "name": "看护人手册 β",
           "talentName": "看护人手册",
           "level": 1,
           "postfix": "β",
@@ -4961,7 +4987,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -4977,7 +5003,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0033_camille_2_2",
-          "name": "看护人手册·γ",
+          "name": "看护人手册 γ",
           "talentName": "看护人手册",
           "level": 2,
           "postfix": "γ",
@@ -4986,7 +5012,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.3,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -5001,7 +5027,9 @@
       "behaviourTypes": [
         0,
         1
-      ]
+      ],
+      "slug": "camille",
+      "portrait": "/images/operators/portrait_chr_0033_camille.png"
     },
     {
       "charId": "chr_0034_typhoea",
@@ -5023,7 +5051,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0034_typhoea_1_1",
-          "name": "晶石低语·β",
+          "name": "晶石低语 β",
           "talentName": "晶石低语",
           "level": 1,
           "postfix": "β",
@@ -5032,7 +5060,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 3,
             "materialName": "矿物质料"
@@ -5048,7 +5076,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0034_typhoea_1_2",
-          "name": "晶石低语·γ",
+          "name": "晶石低语 γ",
           "talentName": "晶石低语",
           "level": 2,
           "postfix": "γ",
@@ -5057,7 +5085,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.3,
             "materialType": 3,
             "materialName": "矿物质料"
@@ -5073,7 +5101,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0034_typhoea_2_1",
-          "name": "孢子生灵·β",
+          "name": "孢子生灵 β",
           "talentName": "孢子生灵",
           "level": 1,
           "postfix": "β",
@@ -5082,7 +5110,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.2,
             "materialType": 1,
             "materialName": "菌类质料"
@@ -5098,7 +5126,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0034_typhoea_2_2",
-          "name": "孢子生灵·γ",
+          "name": "孢子生灵 γ",
           "talentName": "孢子生灵",
           "level": 2,
           "postfix": "γ",
@@ -5107,7 +5135,7 @@
           "effect": {
             "type": 3,
             "key": "GrowSpeedUp",
-            "cn": "培养舱 · 指定质料培养速度提升",
+            "cn": "培养舱 指定质料培养速度提升",
             "rate": 0.3,
             "materialType": 1,
             "materialName": "菌类质料"
@@ -5121,7 +5149,9 @@
       ],
       "behaviourTypes": [
         0
-      ]
+      ],
+      "slug": "typhoeus",
+      "portrait": "/images/operators/portrait_chr_0034_typhoea.png"
     },
     {
       "charId": "chr_0038_purrche",
@@ -5143,7 +5173,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0038_purrche_1_1",
-          "name": "形象代言人·α",
+          "name": "形象代言人 α",
           "talentName": "形象代言人",
           "level": 1,
           "postfix": "α",
@@ -5152,7 +5182,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 2,
             "clueName": "环塔商会的线索",
             "tier": 1,
@@ -5168,7 +5198,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0038_purrche_1_2",
-          "name": "形象代言人·β",
+          "name": "形象代言人 β",
           "talentName": "形象代言人",
           "level": 2,
           "postfix": "β",
@@ -5177,7 +5207,7 @@
           "effect": {
             "type": 6,
             "key": "ClueProbabilityUp",
-            "cn": "会客室 · 指定线索出现概率提升",
+            "cn": "会客室 指定线索出现概率提升",
             "clueIndex": 2,
             "clueName": "环塔商会的线索",
             "tier": 2,
@@ -5193,7 +5223,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0038_purrche_2_1",
-          "name": "任务后的点心·β",
+          "name": "任务后的点心 β",
           "talentName": "任务后的点心",
           "level": 1,
           "postfix": "β",
@@ -5202,7 +5232,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -5218,7 +5248,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0038_purrche_2_2",
-          "name": "任务后的点心·γ",
+          "name": "任务后的点心 γ",
           "talentName": "任务后的点心",
           "level": 2,
           "postfix": "γ",
@@ -5227,7 +5257,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.3,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -5242,7 +5272,9 @@
       "behaviourTypes": [
         1,
         7
-      ]
+      ],
+      "slug": "purrchena",
+      "portrait": "/images/operators/portrait_chr_0038_purrche.png"
     },
     {
       "charId": "chr_0035_liino",
@@ -5264,7 +5296,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0035_liino_1_1",
-          "name": "偶像的热忱·β",
+          "name": "偶像的热忱 β",
           "talentName": "偶像的热忱",
           "level": 1,
           "postfix": "β",
@@ -5286,7 +5318,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0035_liino_1_2",
-          "name": "偶像的热忱·γ",
+          "name": "偶像的热忱 γ",
           "talentName": "偶像的热忱",
           "level": 2,
           "postfix": "γ",
@@ -5308,7 +5340,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0035_liino_2_1",
-          "name": "演出余韵·β",
+          "name": "演出余韵 β",
           "talentName": "演出余韵",
           "level": 1,
           "postfix": "β",
@@ -5330,7 +5362,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0035_liino_2_2",
-          "name": "演出余韵·γ",
+          "name": "演出余韵 γ",
           "talentName": "演出余韵",
           "level": 2,
           "postfix": "γ",
@@ -5351,7 +5383,9 @@
       "behaviourTypes": [
         2,
         7
-      ]
+      ],
+      "slug": "liino",
+      "portrait": "/images/operators/portrait_chr_0035_liino.png"
     },
     {
       "charId": "chr_0036_jsspsi",
@@ -5373,7 +5407,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0036_jsspsi_1_1",
-          "name": "点器为伥·β",
+          "name": "点器为伥 β",
           "talentName": "点器为伥",
           "level": 1,
           "postfix": "β",
@@ -5382,7 +5416,7 @@
           "effect": {
             "type": 4,
             "key": "ClueEfficiencyUp",
-            "cn": "会客室 · 线索收集效率提升",
+            "cn": "会客室 线索收集效率提升",
             "rate": 0.2
           },
           "rawParams": [
@@ -5395,7 +5429,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0036_jsspsi_1_2",
-          "name": "点器为伥·γ",
+          "name": "点器为伥 γ",
           "talentName": "点器为伥",
           "level": 2,
           "postfix": "γ",
@@ -5404,7 +5438,7 @@
           "effect": {
             "type": 4,
             "key": "ClueEfficiencyUp",
-            "cn": "会客室 · 线索收集效率提升",
+            "cn": "会客室 线索收集效率提升",
             "rate": 0.3
           },
           "rawParams": [
@@ -5417,7 +5451,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0036_jsspsi_2_1",
-          "name": "墨魉代劳·β",
+          "name": "墨魉代劳 β",
           "talentName": "墨魉代劳",
           "level": 1,
           "postfix": "β",
@@ -5439,7 +5473,7 @@
           "roomType": 5,
           "roomName": "会客室(线索)",
           "skillId": "spaceship_skill_chr_0036_jsspsi_2_2",
-          "name": "墨魉代劳·γ",
+          "name": "墨魉代劳 γ",
           "talentName": "墨魉代劳",
           "level": 2,
           "postfix": "γ",
@@ -5459,7 +5493,9 @@
       ],
       "behaviourTypes": [
         7
-      ]
+      ],
+      "slug": "si",
+      "portrait": "/images/operators/portrait_chr_0036_jsspsi.png"
     },
     {
       "charId": "chr_0037_minghe",
@@ -5481,7 +5517,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0037_minghe_1_1",
-          "name": "百兵一理·β",
+          "name": "百兵一理 β",
           "talentName": "百兵一理",
           "level": 1,
           "postfix": "β",
@@ -5490,7 +5526,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -5506,7 +5542,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0037_minghe_1_2",
-          "name": "百兵一理·γ",
+          "name": "百兵一理 γ",
           "talentName": "百兵一理",
           "level": 2,
           "postfix": "γ",
@@ -5515,7 +5551,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.3,
             "expType": 1,
             "expTypeName": "干员经验素材"
@@ -5531,7 +5567,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0037_minghe_2_1",
-          "name": "因势应物·β",
+          "name": "因势应物 β",
           "talentName": "因势应物",
           "level": 1,
           "postfix": "β",
@@ -5553,7 +5589,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0037_minghe_2_2",
-          "name": "因势应物·γ",
+          "name": "因势应物 γ",
           "talentName": "因势应物",
           "level": 2,
           "postfix": "γ",
@@ -5570,7 +5606,9 @@
           ],
           "unlock": 4
         }
-      ]
+      ],
+      "slug": "argent_flow",
+      "portrait": "/images/operators/portrait_chr_0037_minghe.png"
     },
     {
       "charId": "chr_0040_sweetpie",
@@ -5592,7 +5630,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0040_sweetpie_1_1",
-          "name": "野路子铁匠·β",
+          "name": "野路子铁匠 β",
           "talentName": "野路子铁匠",
           "level": 1,
           "postfix": "β",
@@ -5601,7 +5639,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.2,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -5617,7 +5655,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0040_sweetpie_1_2",
-          "name": "野路子铁匠·γ",
+          "name": "野路子铁匠 γ",
           "talentName": "野路子铁匠",
           "level": 2,
           "postfix": "γ",
@@ -5626,7 +5664,7 @@
           "effect": {
             "type": 7,
             "key": "ManufactureEfficiencyUp",
-            "cn": "制造舱 · 指定经验素材生产效率提升",
+            "cn": "制造舱 指定经验素材生产效率提升",
             "rate": 0.3,
             "expType": 2,
             "expTypeName": "武器经验素材"
@@ -5642,7 +5680,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0040_sweetpie_2_1",
-          "name": "蜜饼小歇·β",
+          "name": "蜜饼小歇 β",
           "talentName": "蜜饼小歇",
           "level": 1,
           "postfix": "β",
@@ -5664,7 +5702,7 @@
           "roomType": 1,
           "roomName": "制造舱",
           "skillId": "spaceship_skill_chr_0040_sweetpie_2_2",
-          "name": "蜜饼小歇·γ",
+          "name": "蜜饼小歇 γ",
           "talentName": "蜜饼小歇",
           "level": 2,
           "postfix": "γ",
@@ -5681,7 +5719,9 @@
           ],
           "unlock": 4
         }
-      ]
+      ],
+      "slug": "kay",
+      "portrait": "/images/operators/portrait_chr_0040_sweetpie.png"
     },
     {
       "charId": "chr_0039_mimino",
@@ -5703,7 +5743,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0039_mimino_1_1",
-          "name": "光荣的劳动者·α",
+          "name": "光荣的劳动者 α",
           "talentName": "光荣的劳动者",
           "level": 1,
           "postfix": "α",
@@ -5725,7 +5765,7 @@
           "roomType": 2,
           "roomName": "培养舱",
           "skillId": "spaceship_skill_chr_0039_mimino_1_2",
-          "name": "光荣的劳动者·β",
+          "name": "光荣的劳动者 β",
           "talentName": "光荣的劳动者",
           "level": 2,
           "postfix": "β",
@@ -5747,7 +5787,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0039_mimino_2_1",
-          "name": "团结的胜利·β",
+          "name": "团结的胜利 β",
           "talentName": "团结的胜利",
           "level": 1,
           "postfix": "β",
@@ -5769,7 +5809,7 @@
           "roomType": 0,
           "roomName": "总控中枢",
           "skillId": "spaceship_skill_chr_0039_mimino_2_2",
-          "name": "团结的胜利·γ",
+          "name": "团结的胜利 γ",
           "talentName": "团结的胜利",
           "level": 2,
           "postfix": "γ",
@@ -5786,7 +5826,9 @@
           ],
           "unlock": 4
         }
-      ]
+      ],
+      "slug": "mimino",
+      "portrait": "/images/operators/portrait_chr_0039_mimino.png"
     }
   ]
 }

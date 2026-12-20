@@ -1,9 +1,17 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export function compute_combat_panels_json(input_json: string): string;
+
+export function compute_combat_tables_json(input_json: string): string;
+
 export function evaluate_manual_json(input_json: string): string;
 
-export function solve_combat_json(input_json: string): string;
+export function init_combat_catalog_json(raw_catalog_json: string): string;
+
+export function replay_combat_v2_json(input_json: string): string;
+
+export function solve_combat_v2_json(input_json: string): string;
 
 export function solve_json(input_json: string): string;
 
@@ -11,8 +19,12 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly compute_combat_panels_json: (a: number, b: number) => [number, number];
+    readonly compute_combat_tables_json: (a: number, b: number) => [number, number];
     readonly evaluate_manual_json: (a: number, b: number) => [number, number];
-    readonly solve_combat_json: (a: number, b: number) => [number, number];
+    readonly init_combat_catalog_json: (a: number, b: number) => [number, number];
+    readonly replay_combat_v2_json: (a: number, b: number) => [number, number];
+    readonly solve_combat_v2_json: (a: number, b: number) => [number, number];
     readonly solve_json: (a: number, b: number) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

@@ -1,3 +1,4 @@
+import { OPERATOR_ID } from "./operators.gen";
 import {
   CATALOG,
   CATALOG_BY_NAME,
@@ -117,7 +118,7 @@ export function createDefaultProfileRoster(mode: "maxed" | "fresh" = "maxed"): R
     if (mode === "fresh") {
       out[op.name] = sanitizeProfileEntry({
         name: op.name,
-        owned: op.name === "管理员",
+        owned: op.id === OPERATOR_ID.endministrator,
         elite: 0,
         level: 1,
         skills: [1, 1, 1, 1],
@@ -150,7 +151,7 @@ export function loadProfileRoster(): Record<string, OperatorProfileEntry> {
       if (parsed && typeof parsed === "object") {
         const out: Record<string, OperatorProfileEntry> = {};
         for (const op of PLANNER_OPERATORS) {
-          const saved = parsed[op.name];
+          const saved = parsed[op.id] ?? parsed[op.name];
           out[op.name] = saved
             ? sanitizeProfileEntry({ ...saved, name: op.name })
             : base[op.name];
@@ -167,7 +168,7 @@ export function loadProfileRoster(): Record<string, OperatorProfileEntry> {
         const byName = new Map(ws.operators.map((o) => [o.name, o]));
         const out: Record<string, OperatorProfileEntry> = {};
         for (const op of PLANNER_OPERATORS) {
-          if (op.name === "管理员") {
+          if (op.id === OPERATOR_ID.endministrator) {
             out[op.name] = base[op.name];
             continue;
           }

@@ -1,5 +1,6 @@
-import { COMBAT_CATALOG, type CombatElement } from "./catalog";
-import type { StepEnemySnapshot } from "./hud-snapshot";
+import { OPERATOR_ID, type OperatorId } from "../operators.gen";
+import { getCombatOperator, type CombatElement } from "./catalog";
+import type { StepEnemySnapshot } from "./types";
 
 /**
  * Official Arknights: Endfield status, infliction, physical break, and anomaly
@@ -61,11 +62,11 @@ export interface OfficialHudStatusTile {
 }
 
 function opSkillIcon(
-  opName: string,
+  opId: OperatorId,
   slot: "attack" | "battle" | "combo" | "ultimate"
 ): string {
   return (
-    COMBAT_CATALOG.operators[opName]?.skills[slot].icon ??
+    getCombatOperator(opId)?.skills[slot].icon ??
     "/images/status/icon_term_ba_vulnerable.png"
   );
 }
@@ -132,7 +133,7 @@ export function resolveEnemyOfficialStatusTiles(
   if (enemy.hasJsspsiInkPool) {
     tiles.push({
       id: "jsspsi-ink",
-      icon: opSkillIcon("祀", "battle"),
+      icon: opSkillIcon(OPERATOR_ID.si, "battle"),
       label: enemy.jsspsiInkPoolText,
       accent: "#86efac",
     });
@@ -140,7 +141,7 @@ export function resolveEnemyOfficialStatusTiles(
   if (enemy.hasTangWaterField) {
     tiles.push({
       id: "tang-graphic",
-      icon: opSkillIcon("汤汤", "ultimate"),
+      icon: opSkillIcon(OPERATOR_ID.tangtang, "ultimate"),
       label: "古老图形 (可下落爆浪)",
       accent: "#38bdf8",
     });
@@ -148,7 +149,7 @@ export function resolveEnemyOfficialStatusTiles(
   if (enemy.hasJuePrison) {
     tiles.push({
       id: "jue-prison",
-      icon: opSkillIcon("诀", "combo"),
+      icon: opSkillIcon(OPERATOR_ID.arcane, "combo"),
       label: "囹圄 (可提前引爆)",
       accent: "#a3e635",
     });
@@ -156,7 +157,7 @@ export function resolveEnemyOfficialStatusTiles(
   if (enemy.hasEndminCrystal) {
     tiles.push({
       id: "endmin-crystal",
-      icon: opSkillIcon("管理员", "combo"),
+      icon: opSkillIcon(OPERATOR_ID.endministrator, "combo"),
       label: "源石结晶",
       accent: "#cbd5e1",
     });
@@ -164,7 +165,7 @@ export function resolveEnemyOfficialStatusTiles(
   if (enemy.hasBoundaBomb) {
     tiles.push({
       id: "bounda-bomb",
-      icon: opSkillIcon("萤石", "battle"),
+      icon: opSkillIcon(OPERATOR_ID.fluorite, "battle"),
       label: "自制炸弹黏附",
       accent: "#a3e635",
     });
@@ -172,7 +173,7 @@ export function resolveEnemyOfficialStatusTiles(
   if (enemy.hasMiminoUnit) {
     tiles.push({
       id: "mimino-unit",
-      icon: opSkillIcon("米米诺", "battle"),
+      icon: opSkillIcon(OPERATOR_ID.mimino, "battle"),
       label: "守备单元黏附",
       accent: "#cbd5e1",
     });
@@ -180,7 +181,7 @@ export function resolveEnemyOfficialStatusTiles(
   if (enemy.mingheYinleiStacks > 0) {
     tiles.push({
       id: "minghe-yinlei",
-      icon: opSkillIcon("明河", "ultimate"),
+      icon: opSkillIcon(OPERATOR_ID.argent_flow, "ultimate"),
       label: `殷雷 ${enemy.mingheYinleiStacks}/12层`,
       stackText: String(enemy.mingheYinleiStacks),
       accent: "#facc15",
@@ -189,7 +190,7 @@ export function resolveEnemyOfficialStatusTiles(
   if (enemy.hasRossiClaw) {
     tiles.push({
       id: "rossi-claw",
-      icon: opSkillIcon("洛茜", "battle"),
+      icon: opSkillIcon(OPERATOR_ID.rossi, "battle"),
       label: "爪印斫痕 (流血+物/火易伤)",
       accent: "#ff6438",
     });

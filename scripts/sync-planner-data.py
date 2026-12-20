@@ -6,24 +6,27 @@ src/data/planner-catalog.json, and download missing item/weapon PNG icons.
 """
 import concurrent.futures
 import json
-import os
 import pathlib
 import urllib.request
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-OUT_JSON = ROOT / "src" / "data" / "planner-catalog.json"
+from _tablecfg import (
+    PLANNER_JSON as OUT_JSON,
+    ROOT,
+    TABLE_VERSION,
+    build_operator_identities,
+    load_table,
+    make_translator,
+    write_json_clean,
+)
+
 ITEMS_DIR = ROOT / "public" / "images" / "items"
 WEAPONS_DIR = ROOT / "public" / "images" / "weapons"
 
-TABLE_BASE = "https://data.akedata.wiki/public/1.7.2/12641590-7/TableCfg"
 ASSET_BASE = "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon"
 
 
 def fetch_json(name: str):
-    url = f"{TABLE_BASE}/{name}.json"
-    req = urllib.request.Request(url, headers={"User-Agent": "efkit-planner-sync"})
-    with urllib.request.urlopen(req, timeout=45) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return load_table(name)
 
 
 def download_png(icon_id: str, dest: pathlib.Path) -> bool:
@@ -72,11 +75,7 @@ def main():
     item_tbl = tables["ItemTable"]
     zh = tables["I18nTextTable_CN"]
 
-    def tr(obj) -> str:
-        if isinstance(obj, dict):
-            k = str(obj.get("id", ""))
-            return zh.get(k) or obj.get("text") or ""
-        return zh.get(str(obj), "")
+    tr = make_translator(zh)
 
     # 1. CharLevelUpTable: index 1..89 gives exp & gold to advance from lv -> lv+1
     char_level_up = []
@@ -210,19 +209,8 @@ def main():
         "item_weapon_expcard_high",
     }
 
-    # Load ship-data.json to align operator list with efkit (all schedulable + Endministrator if desired)
-    ship_data = json.loads((ROOT / "src" / "data" / "ship-data.json").read_text("utf-8"))
-    known_char_ids = []
-    seen_names = set()
-    for op in ship_data["operators"]:
-        cid = op["charId"]
-        nm = op["name"]
-        # Deduplicate Endministrator variants down to one playable entry if needed, keep all 35 unique named operators + 管理员
-        if nm in seen_names:
-            continue
-        if cid in cg_all:
-            seen_names.add(nm)
-            known_char_ids.append(cid)
+    identities = build_operator_identities(chars, zh)
+    known_char_ids = [cid for cid in identities.keys() if cid in cg_all]
 
     # 4. Operators exact growth data
     SKILL_ORDER = [0, 1, 3, 2]  # 0=普攻, 1=战技, 3=连携技, 2=终结技
@@ -356,9 +344,13 @@ def main():
         if def_wpn in wpn_basic:
             used_weapons.add(def_wpn)
 
-        operators_out[op_name] = {
+        ident = identities[cid]
+        operators_out[cid] = {
             "id": cid,
+            "slug": ident["slug"],
             "name": op_name,
+            "enName": ident["enName"],
+            "portrait": ident["portrait"],
             "rarity": int(c_info.get("rarity") or cg.get("rarity") or 5),
             "weaponType": int(c_info.get("weaponType") or cg.get("weaponType") or 1),
             "recommendedWeapons": rec_ids,
@@ -482,7 +474,7 @@ def main():
     print(f"Icons ready: {sum(results)} / {len(results)}")
 
     catalog = {
-        "version": "1.7.2@12641590-7",
+        "version": TABLE_VERSION,
         "charLevelUp": char_level_up,
         "items": items_out,
         "weapons": weapons_out,
@@ -490,8 +482,7 @@ def main():
         "weaponBreakTemplates": weapon_break_templates,
         "operators": operators_out,
     }
-    OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
-    OUT_JSON.write_text(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")), "utf-8")
+    write_json_clean(OUT_JSON, catalog)
     print(
         f"Wrote {OUT_JSON} ({OUT_JSON.stat().st_size / 1024:.1f} KB) | "
         f"{len(operators_out)} operators, {len(weapons_out)} weapons, {len(items_out)} items"

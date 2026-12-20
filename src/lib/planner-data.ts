@@ -1,4 +1,5 @@
 import rawCatalog from "../data/planner-catalog.json";
+import { OPERATOR_ID, resolveOperatorId, type OperatorId, type OperatorSlug } from "./operators.gen";
 import type { GrowAllocation, MfgKind } from "./types";
 
 export const LEVEL_MILESTONES = [1, 20, 40, 60, 80, 90] as const;
@@ -77,8 +78,11 @@ export interface OperatorSkillCatalog {
 }
 
 export interface PlannerOperatorCatalog {
-  id: string;
+  id: OperatorId;
+  slug: OperatorSlug;
   name: string;
+  enName: string;
+  portrait: string;
   rarity: number;
   weaponType: number;
   recommendedWeapons: string[];
@@ -103,18 +107,25 @@ interface RawPlannerCatalog {
 
 export const PLANNER_CATALOG = rawCatalog as unknown as RawPlannerCatalog;
 
+export function getPlannerOperator(
+  idOrName: string | null | undefined
+): PlannerOperatorCatalog | undefined {
+  const id = resolveOperatorId(idOrName);
+  return id ? PLANNER_CATALOG.operators[id] : undefined;
+}
+
 export const PLANNER_OPERATORS: PlannerOperatorCatalog[] = Object.values(
   PLANNER_CATALOG.operators
 ).sort((a, b) => {
-  if (a.name === "米米诺") return -1;
-  if (b.name === "米米诺") return 1;
-  if (a.name === "小刻") return -1;
-  if (b.name === "小刻") return 1;
+  if (a.id === OPERATOR_ID.mimino) return -1;
+  if (b.id === OPERATOR_ID.mimino) return 1;
+  if (a.id === OPERATOR_ID.kay) return -1;
+  if (b.id === OPERATOR_ID.kay) return 1;
   return b.rarity - a.rarity || a.name.localeCompare(b.name, "zh-CN");
 });
 
-export function weaponsForOperator(operatorName: string): CatalogWeapon[] {
-  const op = PLANNER_CATALOG.operators[operatorName];
+export function weaponsForOperator(operatorIdOrName: string): CatalogWeapon[] {
+  const op = getPlannerOperator(operatorIdOrName);
   if (!op) return [];
   const recSet = new Set(op.recommendedWeapons);
   const matching = Object.values(PLANNER_CATALOG.weapons).filter(
@@ -132,7 +143,7 @@ export function weaponsForOperator(operatorName: string): CatalogWeapon[] {
 }
 
 export function defaultWeaponForOperator(operatorName: string): string {
-  const op = PLANNER_CATALOG.operators[operatorName];
+  const op = getPlannerOperator(operatorName);
   if (!op) return "";
   for (const wid of op.recommendedWeapons) {
     if (PLANNER_CATALOG.weapons[wid]) return wid;
@@ -410,7 +421,7 @@ export interface GoalCostBreakdown {
 
 export function computeGoalCost(rawGoal: UpgradeGoal): GoalCostBreakdown {
   const goal = sanitizeGoal(rawGoal);
-  const op = PLANNER_CATALOG.operators[goal.operatorName];
+  const op = getPlannerOperator(goal.operatorName);
 
   let combatExp = 0;
   let cognitiveExp = 0;
@@ -1117,8 +1128,8 @@ export function createDefaultPlannerState(): PlannerState {
   return {
     version: 2,
     goals: [
-      createGoalForOperator("米米诺", "base_e4"),
-      createGoalForOperator("小刻", "core_m3"),
+      createGoalForOperator(PLANNER_CATALOG.operators[OPERATOR_ID.mimino].name, "base_e4"),
+      createGoalForOperator(PLANNER_CATALOG.operators[OPERATOR_ID.kay].name, "core_m3"),
     ],
     inventory: {},
     dailySanity: DEFAULT_DAILY_SANITY,
@@ -1135,7 +1146,7 @@ export function loadPlannerState(): PlannerState {
         return {
           version: 2,
           goals: parsed.goals
-            .filter((g) => g && PLANNER_CATALOG.operators[g.operatorName])
+            .filter((g) => g && Boolean(getPlannerOperator(g.operatorName)))
             .map(sanitizeGoal),
           inventory:
             parsed.inventory && typeof parsed.inventory === "object"
@@ -1169,7 +1180,7 @@ export function loadPlannerState(): PlannerState {
       };
       if (Array.isArray(old.goals) && old.goals.length > 0) {
         const migratedGoals = old.goals
-          .filter((g) => g?.operatorName && PLANNER_CATALOG.operators[g.operatorName])
+          .filter((g) => g?.operatorName && Boolean(getPlannerOperator(g.operatorName)))
           .map((g) => {
             const base = createGoalForOperator(g.operatorName!, "combat_80");
             return sanitizeGoal({

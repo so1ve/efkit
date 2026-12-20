@@ -13,7 +13,7 @@ use crate::types::{
     OperatorInput, RoomLock, RoomResult, SolveInput, SolveOutput,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ParsedLock {
     hour: Option<u8>,
     lock_a: u64,
@@ -725,6 +725,10 @@ fn generate_room_candidates(
 
     let all_non_rel: Vec<usize> = (0..ops.len())
         .filter(|&i| {
+            let bit = 1u64 << i;
+            if ((forbidden | lock.lock_a | lock.lock_b) & bit) != 0 {
+                return false;
+            }
             let op = &ops[i];
             op_mood_down_for_room(op, spec) <= EPS
                 && (0..spec.num_kinds).all(|j| op_bonus_for_room(op, spec, j) <= EPS)
@@ -968,8 +972,8 @@ fn generate_room_candidates(
                     let clue_score = if is_guest {
                         let (_, cs) = evaluate_clue_distribution(
                             ops,
-                            ma.mask,
-                            mb.mask,
+                            sim_a,
+                            sim_b,
                             best_sim_h,
                             best_val,
                             spec,
@@ -1101,6 +1105,69 @@ fn generate_room_candidates(
     out_buckets
 }
 
+fn compare_lex_category(
+    cat: Category,
+    va: f64,
+    a_clue: f64,
+    vb: f64,
+    b_clue: f64,
+    clue_speed_tol: f64,
+    strong_snipe: bool,
+) -> std::cmp::Ordering {
+    if cat == Category::Clue && strong_snipe {
+        if (a_clue - b_clue).abs() > 1e-3 {
+            return a_clue.total_cmp(&b_clue);
+        }
+        if (va - vb).abs() > 1e-5 {
+            return va.total_cmp(&vb);
+        }
+        return std::cmp::Ordering::Equal;
+    }
+    let tol = if cat == Category::Clue && clue_speed_tol > EPS {
+        va.max(vb) * clue_speed_tol
+    } else {
+        1e-5
+    };
+    if (va - vb).abs() > tol {
+        return va.total_cmp(&vb);
+    }
+    // Within clue speed tolerance, prefer higher clue balance/policy score!
+    if cat == Category::Clue && (a_clue - b_clue).abs() > 1e-4 {
+        return a_clue.total_cmp(&b_clue);
+    }
+    std::cmp::Ordering::Equal
+}
+
+fn compare_lex_prefix(
+    step: usize,
+    step_groups: &[(Category, Vec<usize>)],
+    priority: &[Category],
+    cur_scores: &[f64],
+    cur_clue: f64,
+    inc_scores: &[f64],
+    inc_clue: f64,
+    clue_speed_tol: f64,
+    strong_snipe: bool,
+) -> std::cmp::Ordering {
+    for prev in 0..step {
+        let pcat = step_groups[prev].0;
+        let pi = priority.iter().position(|&c| c == pcat).unwrap();
+        let ord = compare_lex_category(
+            pcat,
+            cur_scores[pi],
+            cur_clue,
+            inc_scores[pi],
+            inc_clue,
+            clue_speed_tol,
+            strong_snipe,
+        );
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
 fn compare_lex(
     a_scores: &[f64],
     a_clue: f64,
@@ -1111,28 +1178,17 @@ fn compare_lex(
     strong_snipe: bool,
 ) -> std::cmp::Ordering {
     for (i, &cat) in priority.iter().enumerate() {
-        let va = a_scores[i];
-        let vb = b_scores[i];
-        if cat == Category::Clue && strong_snipe {
-            if (a_clue - b_clue).abs() > 1e-3 {
-                return a_clue.total_cmp(&b_clue);
-            }
-            if (va - vb).abs() > 1e-5 {
-                return va.total_cmp(&vb);
-            }
-            continue;
-        }
-        let tol = if cat == Category::Clue && clue_speed_tol > EPS {
-            va.max(vb) * clue_speed_tol
-        } else {
-            1e-5
-        };
-        if (va - vb).abs() > tol {
-            return va.total_cmp(&vb);
-        }
-        // Within clue speed tolerance, prefer higher clue balance/policy score!
-        if cat == Category::Clue && (a_clue - b_clue).abs() > 1e-4 {
-            return a_clue.total_cmp(&b_clue);
+        let ord = compare_lex_category(
+            cat,
+            a_scores[i],
+            a_clue,
+            b_scores[i],
+            b_clue,
+            clue_speed_tol,
+            strong_snipe,
+        );
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
         }
     }
     a_clue.total_cmp(&b_clue)
@@ -1165,6 +1221,44 @@ fn weighted_value(
     total + clue_score * 0.02
 }
 
+fn room_candidate_buckets_equal(a: &[Vec<RoomCandidate>], b: &[Vec<RoomCandidate>]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|(ba, bb)| {
+            ba.len() == bb.len()
+                && ba.iter().zip(bb.iter()).all(|(ca, cb)| {
+                    ca.h == cb.h
+                        && ca.rel_a == cb.rel_a
+                        && ca.rel_b == cb.rel_b
+                        && ca.fill_a == cb.fill_a
+                        && ca.fill_b == cb.fill_b
+                        && ca.used == cb.used
+                        && ca.value.to_bits() == cb.value.to_bits()
+                        && ca.clue_score.to_bits() == cb.clue_score.to_bits()
+                        && ca.assist_plan == cb.assist_plan
+                })
+        })
+}
+
+fn paired_specs_are_symmetric(
+    a: &RoomSpec,
+    b: &RoomSpec,
+    lock_a: &ParsedLock,
+    lock_b: &ParsedLock,
+) -> bool {
+    matches!(
+        (a.kind, b.kind),
+        (RoomKind::Mfg1, RoomKind::Mfg2) | (RoomKind::Mfg2, RoomKind::Mfg1)
+    ) && a.category == b.category
+        && a.level == b.level
+        && a.slots == b.slots
+        && a.num_kinds == b.num_kinds
+        && a.weights
+            .iter()
+            .zip(b.weights.iter())
+            .all(|(x, y)| x.to_bits() == y.to_bits())
+        && lock_a == lock_b
+}
+
 pub fn solve(input: &SolveInput) -> SolveOutput {
     if input.operators.is_empty() {
         return error_output("干员名单为空，请先选择干员或一键全精四");
@@ -1175,7 +1269,7 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
     if input.levels.center < 1 || input.levels.center > 5 {
         return error_output("总控中枢等级需在 1–5 之间");
     }
-    if input.grow.total() > input.levels.grow * 3 {
+    if input.grow.total() > u16::from(input.levels.grow) * 3 {
         return error_output("培养位总数超过培养舱等级上限");
     }
 
@@ -1272,33 +1366,42 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
         if !feasible {
             continue;
         }
+        let step_symmetric: Vec<bool> = step_groups
+            .iter()
+            .map(|(_, idxs)| {
+                if idxs.len() != 2 {
+                    return false;
+                }
+                let s1 = idxs[0];
+                let s2 = idxs[1];
+                let lock1 = locks.get(specs[s1].key).cloned().unwrap_or_default();
+                let lock2 = locks.get(specs[s2].key).cloned().unwrap_or_default();
+                paired_specs_are_symmetric(&specs[s1], &specs[s2], &lock1, &lock2)
+                    && room_candidate_buckets_equal(&spec_cands[s1], &spec_cands[s2])
+            })
+            .collect();
 
         // Precompute step-level optimistic upper bounds (for fast B&B pruning)
         let n_steps = step_groups.len();
         let mut step_ub = vec![[0.0f64; 3]; n_steps];
+        let bucket_max = |bucket: &[RoomCandidate]| -> f64 {
+            bucket.iter().map(|c| c.value).fold(0.0f64, f64::max)
+        };
         for (si, (_, idxs)) in step_groups.iter().enumerate() {
             for a_left in 0..=max_assist {
                 if idxs.len() == 1 {
                     let mut m = 0.0f64;
                     for p in 0..=a_left {
-                        if let Some(first) = spec_cands[idxs[0]][p].first() {
-                            m = m.max(first.value);
-                        }
+                        m = m.max(bucket_max(&spec_cands[idxs[0]][p]));
                     }
                     step_ub[si][a_left] = m;
                 } else {
                     // 2 rooms of same category (e.g., 2干员 or 2武器)
                     let mut m = 0.0f64;
                     for p1 in 0..=a_left {
-                        let v1 = spec_cands[idxs[0]][p1]
-                            .first()
-                            .map(|c| c.value)
-                            .unwrap_or(0.0);
+                        let v1 = bucket_max(&spec_cands[idxs[0]][p1]);
                         for p2 in 0..=(a_left - p1) {
-                            let v2 = spec_cands[idxs[1]][p2]
-                                .first()
-                                .map(|c| c.value)
-                                .unwrap_or(0.0);
+                            let v2 = bucket_max(&spec_cands[idxs[1]][p2]);
                             m = m.max(v1 + v2);
                         }
                     }
@@ -1306,18 +1409,30 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                 }
             }
         }
+        let clue_score_ub = specs
+            .iter()
+            .enumerate()
+            .filter(|(_, spec)| spec.category == Category::Clue)
+            .flat_map(|(si, _)| spec_cands[si].iter())
+            .flat_map(|bucket| bucket.iter())
+            .map(|c| c.clue_score)
+            .fold(0.0f64, f64::max);
 
         // Quick global upper-bound check before entering DFS for this center
         if let Some(ref inc) = best {
             match input.objective {
                 ObjectiveMode::Lexicographic => {
                     if !(step_groups[0].0 == Category::Clue && strong_snipe) {
+                        let pi = priority
+                            .iter()
+                            .position(|&c| c == step_groups[0].0)
+                            .unwrap();
                         let tol = if step_groups[0].0 == Category::Clue {
-                            inc.cat_scores[0] * eff_clue_tol
+                            inc.cat_scores[pi] * eff_clue_tol
                         } else {
                             1e-5
                         };
-                        if step_ub[0][max_assist] < inc.cat_scores[0] - tol - 1e-5 {
+                        if step_ub[0][max_assist] < inc.cat_scores[pi] - tol - 1e-5 {
                             continue;
                         }
                     }
@@ -1329,7 +1444,7 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                             ub_scores[pi] = step_ub[si][max_assist];
                         }
                     }
-                    let w_ub = weighted_value(&ub_scores, &priority, &input.weights, 1000.0);
+                    let w_ub = weighted_value(&ub_scores, &priority, &input.weights, clue_score_ub);
                     if w_ub < inc.weighted_score - 1e-5 {
                         continue;
                     }
@@ -1350,11 +1465,13 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
             step_groups: &[(Category, Vec<usize>)],
             spec_cands: &[Vec<Vec<RoomCandidate>>],
             step_ub: &[[f64; 3]],
+            step_symmetric: &[bool],
             priority: &[Category],
             objective: ObjectiveMode,
             weights: &ObjectiveWeights,
             clue_speed_tol: f64,
             strong_snipe: bool,
+            clue_score_ub: f64,
             n_ops: u32,
             center: &CenterCandidate,
             cur_picks: &mut Vec<(usize, RoomCandidate)>,
@@ -1405,54 +1522,32 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
             if let Some(inc) = best.as_ref() {
                 match objective {
                     ObjectiveMode::Lexicographic => {
-                        for prev in 0..step {
-                            let pcat = step_groups[prev].0;
-                            let pi = priority.iter().position(|&c| c == pcat).unwrap();
-                            if pcat == Category::Clue && strong_snipe {
-                                if cur_clue < inc.clue_score - 1e-3 {
-                                    return;
-                                }
-                                if cur_clue > inc.clue_score + 1e-3 {
-                                    break;
-                                }
-                                continue;
-                            }
-                            let tol = if pcat == Category::Clue && clue_speed_tol > EPS {
-                                inc.cat_scores[pi] * clue_speed_tol
-                            } else {
-                                1e-5
-                            };
-                            if cur_scores[pi] < inc.cat_scores[pi] - tol - 1e-5 {
-                                return;
-                            }
-                            if cur_scores[pi] > inc.cat_scores[pi] + tol + 1e-5 {
-                                break;
-                            }
-                        }
-                        // Check optimistic bound at current step if all previous tied
-                        let all_prev_tied = (0..step).all(|prev| {
-                            let pcat = step_groups[prev].0;
-                            let pi = priority.iter().position(|&c| c == pcat).unwrap();
-                            if pcat == Category::Clue && strong_snipe {
-                                return (cur_clue - inc.clue_score).abs() <= 1e-3;
-                            }
-                            let tol = if pcat == Category::Clue && clue_speed_tol > EPS {
-                                inc.cat_scores[pi] * clue_speed_tol
-                            } else {
-                                1e-5
-                            };
-                            (cur_scores[pi] - inc.cat_scores[pi]).abs() <= tol + 1e-5
-                        });
-                        if all_prev_tied {
-                            let cur_cat = step_groups[step].0;
-                            let ci = priority.iter().position(|&c| c == cur_cat).unwrap();
-                            if !(cur_cat == Category::Clue && strong_snipe) {
-                                let tol = if cur_cat == Category::Clue && clue_speed_tol > EPS {
-                                    inc.cat_scores[ci] * clue_speed_tol
-                                } else {
-                                    1e-5
-                                };
-                                if step_ub[step][assist_left] < inc.cat_scores[ci] - tol - 1e-5 {
+                        match compare_lex_prefix(
+                            step,
+                            step_groups,
+                            priority,
+                            cur_scores,
+                            cur_clue,
+                            &inc.cat_scores,
+                            inc.clue_score,
+                            clue_speed_tol,
+                            strong_snipe,
+                        ) {
+                            std::cmp::Ordering::Less => return,
+                            std::cmp::Ordering::Greater => {}
+                            std::cmp::Ordering::Equal => {
+                                let cur_cat = step_groups[step].0;
+                                let ci = priority.iter().position(|&c| c == cur_cat).unwrap();
+                                let ub_ord = compare_lex_category(
+                                    cur_cat,
+                                    step_ub[step][assist_left],
+                                    clue_score_ub,
+                                    inc.cat_scores[ci],
+                                    inc.clue_score,
+                                    clue_speed_tol,
+                                    strong_snipe,
+                                );
+                                if ub_ord == std::cmp::Ordering::Less {
                                     return;
                                 }
                             }
@@ -1466,7 +1561,12 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                                 rem_scores[pi] = step_ub[s][assist_left];
                             }
                         }
-                        let ub_w = weighted_value(&rem_scores, priority, weights, 1000.0);
+                        let ub_w = weighted_value(
+                            &rem_scores,
+                            priority,
+                            weights,
+                            clue_score_ub.max(cur_clue),
+                        );
                         if ub_w <= inc.weighted_score + 1e-6 {
                             return;
                         }
@@ -1507,33 +1607,34 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                         // Step-level immediate prune
                         if let Some(inc) = best.as_ref() {
                             if objective == ObjectiveMode::Lexicographic {
-                                let all_prev_tied = (0..step).all(|prev| {
-                                    let pcat = step_groups[prev].0;
-                                    let ppi = priority.iter().position(|&c| c == pcat).unwrap();
-                                    if pcat == Category::Clue && strong_snipe {
-                                        return (cur_clue - inc.clue_score).abs() <= 1e-3;
-                                    }
-                                    let tol = if pcat == Category::Clue && clue_speed_tol > EPS {
-                                        inc.cat_scores[ppi] * clue_speed_tol
+                                let pref_ord = compare_lex_prefix(
+                                    step,
+                                    step_groups,
+                                    priority,
+                                    cur_scores,
+                                    cur_clue,
+                                    &inc.cat_scores,
+                                    inc.clue_score,
+                                    clue_speed_tol,
+                                    strong_snipe,
+                                );
+                                if pref_ord == std::cmp::Ordering::Equal {
+                                    let cand_clue = if cat == Category::Clue {
+                                        cand.clue_score
                                     } else {
-                                        1e-5
+                                        cur_clue
                                     };
-                                    (cur_scores[ppi] - inc.cat_scores[ppi]).abs() <= tol + 1e-5
-                                });
-                                if all_prev_tied {
-                                    if cat == Category::Clue && strong_snipe {
-                                        if cand.clue_score < inc.clue_score - 1e-3 {
-                                            break;
-                                        }
-                                    } else {
-                                        let tol = if cat == Category::Clue && clue_speed_tol > EPS {
-                                            inc.cat_scores[pi] * clue_speed_tol
-                                        } else {
-                                            1e-5
-                                        };
-                                        if cand.value < inc.cat_scores[pi] - tol - 1e-5 {
-                                            break;
-                                        }
+                                    if compare_lex_category(
+                                        cat,
+                                        cand.value,
+                                        cand_clue,
+                                        inc.cat_scores[pi],
+                                        inc.clue_score,
+                                        clue_speed_tol,
+                                        strong_snipe,
+                                    ) == std::cmp::Ordering::Less
+                                    {
+                                        continue;
                                     }
                                 }
                             }
@@ -1555,11 +1656,13 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                             step_groups,
                             spec_cands,
                             step_ub,
+                            step_symmetric,
                             priority,
                             objective,
                             weights,
                             clue_speed_tol,
                             strong_snipe,
+                            clue_score_ub,
                             n_ops,
                             center,
                             cur_picks,
@@ -1577,7 +1680,8 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                 // Exact disjoint joint search over 2 rooms of the same category (mfg1 + mfg2)
                 let s1 = idxs[0];
                 let s2 = idxs[1];
-                let mut pairs: Vec<(f64, usize, usize, &RoomCandidate, &RoomCandidate)> =
+                let use_symmetry = step_symmetric[step];
+                let mut pairs: Vec<(f64, usize, usize, u32, &RoomCandidate, &RoomCandidate)> =
                     Vec::new();
                 let mut best_sum_seen = -1.0f64;
                 for p1 in 0..=assist_left {
@@ -1589,7 +1693,7 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                         }
                         let max2 = list2[0].value;
                         for (i1, c1) in list1.iter().enumerate() {
-                            // Exact upper-bound break (keep a small margin so Pareto non-dominated lower-mask pairs aren't lost)
+                            // Upper-bound break (keep margin so Pareto non-dominated lower-mask pairs survive)
                             if best_sum_seen > 0.0 && c1.value + max2 < best_sum_seen - 12.0 {
                                 break;
                             }
@@ -1597,11 +1701,7 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                                 continue;
                             }
                             let u1 = used | c1.used;
-                            let start2 = if p1 == p2 && list1.len() == list2.len() {
-                                i1
-                            } else {
-                                0
-                            };
+                            let start2 = if use_symmetry && p1 == p2 { i1 } else { 0 };
                             for c2 in &list2[start2..] {
                                 let sum = c1.value + c2.value;
                                 if best_sum_seen > 0.0 && sum < best_sum_seen - 12.0 {
@@ -1622,22 +1722,24 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                                 if sum > best_sum_seen {
                                     best_sum_seen = sum;
                                 }
-                                pairs.push((sum, p1, p2, c1, c2));
+                                pairs.push((sum, p1, p2, f2, c1, c2));
                             }
                         }
                     }
                 }
                 pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
-                // Keep Pareto non-dominated pairs over combined mask
+                // Keep Pareto non-dominated pairs over combined mask + assist + fillers
                 let mut kept_pairs = Vec::new();
                 for item in pairs {
-                    let comb_mask = item.3.used | item.4.used;
+                    let comb_mask = item.4.used | item.5.used;
                     let comb_pts = item.1 + item.2;
+                    let comb_fill = item.3;
                     if kept_pairs.iter().any(
-                        |k: &(f64, usize, usize, &RoomCandidate, &RoomCandidate)| {
-                            let km = k.3.used | k.4.used;
+                        |k: &(f64, usize, usize, u32, &RoomCandidate, &RoomCandidate)| {
+                            let km = k.4.used | k.5.used;
                             (km & comb_mask) == km
                                 && (k.1 + k.2) <= comb_pts
+                                && k.3 <= comb_fill
                                 && k.0 >= item.0 - 1e-5
                         },
                     ) {
@@ -1649,25 +1751,36 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                     }
                 }
 
-                for (sum_val, p1, p2, c1, c2) in kept_pairs {
+                for (sum_val, p1, p2, f2, c1, c2) in kept_pairs {
                     if let Some(inc) = best.as_ref() {
                         if objective == ObjectiveMode::Lexicographic {
-                            let all_prev_tied = (0..step).all(|prev| {
-                                let pcat = step_groups[prev].0;
-                                let ppi = priority.iter().position(|&c| c == pcat).unwrap();
-                                (cur_scores[ppi] - inc.cat_scores[ppi]).abs() <= 1e-5
-                            });
-                            if all_prev_tied && sum_val < inc.cat_scores[pi] - 1e-5 {
-                                break;
+                            let pref_ord = compare_lex_prefix(
+                                step,
+                                step_groups,
+                                priority,
+                                cur_scores,
+                                cur_clue,
+                                &inc.cat_scores,
+                                inc.clue_score,
+                                clue_speed_tol,
+                                strong_snipe,
+                            );
+                            if pref_ord == std::cmp::Ordering::Equal
+                                && compare_lex_category(
+                                    cat,
+                                    sum_val,
+                                    cur_clue,
+                                    inc.cat_scores[pi],
+                                    inc.clue_score,
+                                    clue_speed_tol,
+                                    strong_snipe,
+                                ) == std::cmp::Ordering::Less
+                            {
+                                continue;
                             }
                         }
                     }
                     let u2 = used | c1.used | c2.used;
-                    let f2 = fillers_used
-                        + c1.fill_a as u32
-                        + c1.fill_b as u32
-                        + c2.fill_a as u32
-                        + c2.fill_b as u32;
                     cur_scores[pi] = sum_val;
                     cur_picks.push((s1, c1.clone()));
                     cur_picks.push((s2, c2.clone()));
@@ -1680,11 +1793,13 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
                         step_groups,
                         spec_cands,
                         step_ub,
+                        step_symmetric,
                         priority,
                         objective,
                         weights,
                         clue_speed_tol,
                         strong_snipe,
+                        clue_score_ub,
                         n_ops,
                         center,
                         cur_picks,
@@ -1711,11 +1826,13 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
             &step_groups,
             &spec_cands,
             &step_ub,
+            &step_symmetric,
             &priority,
             input.objective,
             &input.weights,
             eff_clue_tol,
             strong_snipe,
+            clue_score_ub,
             n_ops,
             &center,
             &mut cur_picks,

@@ -145,9 +145,9 @@ export function startOnboardingTour({
         {
           element: () => findVisibleElement('[data-tour="combat-presets"]'),
           popover: {
-            title: "第一步：切换流派预设与冷/热启动工况",
+            title: "第一步：选择配队预设、练度来源与配装范围",
             description:
-              "顶部预置主流与邪修配队（如小刻 J.E.T. 动火套邪修副C、莱万汀×小刻燃腐双核、汤汤下落爆浪队），可随时切换「冷启动 (0能)」与「热启动 (满能进战)」或同步干员名册当前练度。",
+              "顶部将「练度来源（我的名册 / 0+1 基准 / 5+6 满配 / 自定义）」与「配装范围（保武器配装 / 武器+装备全自动 / 全锁定仅排轴）」清晰拆开，并支持常态循环、满能爆发与自定义秒数限时挑战。",
             side: "bottom",
             align: "start",
           },
@@ -155,9 +155,9 @@ export function startOnboardingTour({
         {
           element: () => findVisibleElement('[data-tour="combat-squad"]'),
           popover: {
-            title: "第二步：串联 36 名干员、专武基质与 T4 金装",
+            title: "第二步：站位、独立主控、简洁定位与部位点锁",
             description:
-              "自由搭配 4 名干员、87 把武器与 24 套 3 件套金装，实时演算面板攻击、四维主副能力、充能效率与诀的智识/意志双阵诀阈值；点「细调」可修改散件精锻与技能施放策略。",
+              "01–04 站位与驻场主控独立配置（主控支持自动寻优或手动点锁）；四档简洁定位自动识别多核与邪修构筑，手动改过的武器或金装部位会自动点锁固定。",
             side: "bottom",
             align: "start",
           },
@@ -166,20 +166,21 @@ export function startOnboardingTour({
           element: () =>
             findVisibleElement('[data-tour="combat-horizontal-axis"]'),
           popover: {
-            title: "第三步：横向四轨排轴总览与竖向详细演示联动",
+            title: "第三步：三档方案、清爽按键拍点与多轨并发时间轴",
             description:
-              "横向四轨排轴图清晰拆分「充能轴（蓄能循环→恰好满能）」与「爆发轴（爆发铺垫→终结倾泻）」，支持一键只看充能轴或爆发轴、切换时序节拍轨与秒级比例尺；点击任意横向轨道块，即可在下方竖向详细演示列表自动定位并展开 8 大乘区公式验算。",
+              "一次求解并列产出「省心循环 / 进阶标准 / 极限上限」三档方案。默认展示折叠循环模板的玩家按键拍点轨（主控平A连段由底层持续编织），支持一键展开多轨并发时间刻度图与实机动画播放。",
             side: "bottom",
             align: "start",
           },
         },
         {
-          element: () => findVisibleElement('[data-tour="combat-synergy"]'),
+          element: () =>
+            findVisibleElement('[data-tour="combat-horizontal-axis"]'),
           popover: {
-            title: "第四步：连携闭环诊断、邪修预测与抗性矩阵",
+            title: "第四步：手排/口令对齐拍点与底部充能武器拉表",
             description:
-              "右侧自动校验全队连携触发闭环、主动预测高收益邪修构筑（支持一键应用），并结合首领等级与弱点~S级六档抗性对比冷/热启动 DPS 与减抗收益。",
-            side: isCompact ? "top" : "left",
+              "手排或导入口令自动对齐最早合法拍点并在球上标出阻塞或掉拐原因，支持「按此手排轴配装」；底部同步联动全队精确充能阈值与武器、套装、潜能阶梯拉表。",
+            side: "bottom",
             align: "start",
           },
         },

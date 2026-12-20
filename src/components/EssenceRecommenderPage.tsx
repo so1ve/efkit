@@ -30,6 +30,7 @@ import {
 import type { OperatorProfileEntry } from "../lib/profile";
 import { useDraggable, useDropZone } from "./dnd";
 import { HelpTip } from "./HelpPopover";
+import { resolveOperatorName } from "../lib/operators.gen";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   ItemIconBox,
@@ -365,9 +366,9 @@ export function EssenceRecommenderPage({
       if (rarityFilter === -1 && !rosterWeaponSet.has(w.id)) return false;
       if (rarityFilter > 0 && w.rarity !== rarityFilter) return false;
       if (!q) return true;
-      const hay = `${w.name} ${w.signatureFor.join(" ")} ${w.recommendedFor.join(
-        " "
-      )} ${w.terms.map(termName).join(" ")}`.toLowerCase();
+      const hay = `${w.name} ${w.signatureFor.map(resolveOperatorName).join(" ")} ${w.recommendedFor
+        .map(resolveOperatorName)
+        .join(" ")} ${w.terms.map(termName).join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
   }, [weaponQuery, rarityFilter, rosterWeaponSet]);
@@ -786,10 +787,10 @@ export function EssenceRecommenderPage({
                 if (!w) return null;
                 const graduated = gradSet.has(w.id);
                 const equippedOwner = equippedOwnerByWeapon.get(w.id);
+                const rawSigId = w.signatureFor[0] ?? w.recommendedFor[0];
                 const sigOp =
                   equippedOwner?.name ??
-                  w.signatureFor[0] ??
-                  w.recommendedFor[0];
+                  (rawSigId ? resolveOperatorName(rawSigId) : undefined);
                 const ownerInPlanner = sigOp
                   ? plannedOperatorNames.has(sigOp)
                   : false;
@@ -1347,10 +1348,10 @@ export function EssenceRecommenderPage({
                       {lookupMatches.map((w) => {
                         const isTarget = selectedSet.has(w.id);
                         const isGrad = gradSet.has(w.id);
+                        const rawSigId = w.signatureFor[0] ?? w.recommendedFor[0];
                         const sigOp =
                           equippedOwnerByWeapon.get(w.id)?.name ??
-                          w.signatureFor[0] ??
-                          w.recommendedFor[0];
+                          (rawSigId ? resolveOperatorName(rawSigId) : undefined);
                         return (
                           <div
                             key={w.id}

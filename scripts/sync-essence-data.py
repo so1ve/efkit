@@ -5,34 +5,25 @@ and all 14 Severe Energy Alluvium (重度能量淤积点) drop pools from offici
 src/data/essence-catalog.json.
 """
 import concurrent.futures
-import gzip
 import json
 import pathlib
 import urllib.request
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-OUT_JSON = ROOT / "src" / "data" / "essence-catalog.json"
-PLANNER_JSON = ROOT / "src" / "data" / "planner-catalog.json"
-ITEMS_DIR = ROOT / "public" / "images" / "items"
-CACHE_DIR = pathlib.Path("/tmp/efkit_tablecfg")
+from _tablecfg import (
+    ESSENCE_JSON as OUT_JSON,
+    PLANNER_JSON,
+    ROOT,
+    load_table,
+    make_translator,
+    write_json_clean,
+)
 
-TABLE_BASE = "https://data.akedata.wiki/public/1.7.2/12641590-7/TableCfg"
+ITEMS_DIR = ROOT / "public" / "images" / "items"
 ASSET_BASE = "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon"
 
 
 def fetch_json(name: str):
-    cached = CACHE_DIR / f"{name}.json"
-    if cached.exists() and cached.stat().st_size > 10:
-        return json.loads(cached.read_text(encoding="utf-8"))
-    req = urllib.request.Request(
-        f"{TABLE_BASE}/{name}.json",
-        headers={"User-Agent": "efkit-essence-sync", "Accept-Encoding": "gzip"},
-    )
-    with urllib.request.urlopen(req, timeout=45) as resp:
-        raw = resp.read()
-        if resp.headers.get("Content-Encoding") == "gzip" or raw[:2] == b"\x1f\x8b":
-            raw = gzip.decompress(raw)
-        return json.loads(raw.decode("utf-8"))
+    return load_table(name)
 
 
 def download_png(icon_id: str, dest: pathlib.Path) -> bool:
@@ -80,21 +71,18 @@ def main():
 
     planner = json.loads(PLANNER_JSON.read_text(encoding="utf-8"))
 
-    def tr(obj) -> str:
-        if isinstance(obj, dict):
-            k = str(obj.get("id", ""))
-            return zh.get(k) or obj.get("text") or ""
-        return zh.get(str(obj), "")
+    tr = make_translator(zh)
 
-    # Reverse operator recommendations per weaponId
+    # Reverse operator recommendations per weaponId (canonical charId + Chinese display name)
     rec_ops_by_wpn: dict[str, list[str]] = {}
     sig_ops_by_wpn: dict[str, list[str]] = {}
-    for op_name, op in planner["operators"].items():
+    for op_key, op in planner["operators"].items():
+        op_id = op.get("id", op_key)
         recs = op.get("recommendedWeapons", [])
         for idx, wid in enumerate(recs):
-            rec_ops_by_wpn.setdefault(wid, []).append(op_name)
+            rec_ops_by_wpn.setdefault(wid, []).append(op_id)
             if idx == 0:
-                sig_ops_by_wpn.setdefault(wid, []).append(op_name)
+                sig_ops_by_wpn.setdefault(wid, []).append(op_id)
 
     # 1. All 31 GemTable terms
     terms = {}
@@ -157,9 +145,8 @@ def main():
             key=lambda x: int(x.get("worldLevel", 0)),
         )
         m_last = mids[-1] if mids else {}
-        raw_game_name = tr(m_last.get("gameName", {}))
-        # Split "重度能量淤积点·枢纽区" cleanly without middle dot
-        short_name = raw_game_name.split("·")[-1] if "·" in raw_game_name else raw_game_name
+        raw_game_name = (zh.get(str((m_last.get("gameName") or {}).get("id", ""))) or "")
+        short_name = raw_game_name.split("\u00b7")[-1].strip() if "\u00b7" in raw_game_name else tr(m_last.get("gameName", {}))
         cust_id = g.get("gemCustomItemId", "")
         cust_item = it.get(cust_id, {})
         ticket_name = tr(cust_item.get("name", {}))
@@ -186,7 +173,7 @@ def main():
         "weapons": weapons,
         "spots": spots,
     }
-    OUT_JSON.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    write_json_clean(OUT_JSON, out)
     print(f"Wrote {OUT_JSON} ({len(terms)} terms, {len(weapons)} weapons, {len(spots)} spots)")
 
 

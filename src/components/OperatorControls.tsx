@@ -6,6 +6,7 @@ import {
   formatSkillLevel,
   LEVEL_MILESTONES,
   minBreakForLevel,
+  getPlannerOperator,
   PLANNER_CATALOG,
   weaponsForOperator,
   type CatalogWeapon,
@@ -244,7 +245,7 @@ export function SegmentedControl<T extends string | number>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className={`${wrapCls} ${heightCls} items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5`}
+      className={`${wrapCls} ${heightCls} no-scrollbar max-w-full items-center overflow-x-auto rounded border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5`}
     >
       {options.map((opt) => {
         const active = opt.value === value;
@@ -255,7 +256,7 @@ export function SegmentedControl<T extends string | number>({
             title={opt.title}
             disabled={opt.disabled}
             onClick={() => onChange(opt.value)}
-            className={`${btnWidthCls} h-full rounded-xs px-2 text-xs tabular-nums transition-colors disabled:opacity-25 ${
+            className={`${btnWidthCls} h-full whitespace-nowrap rounded-xs px-2 text-xs tabular-nums transition-colors disabled:opacity-25 ${
               active
                 ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs"
                 : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
@@ -280,6 +281,7 @@ export function LevelInput({
   ariaLabel,
   onChange,
   surface = "raised",
+  compact = false,
 }: {
   value: number;
   min?: number;
@@ -287,12 +289,14 @@ export function LevelInput({
   ariaLabel: string;
   onChange: (nextLevel: number) => void;
   surface?: "raised" | "subtle";
+  compact?: boolean;
 }) {
   const bg =
     surface === "subtle" ? "bg-[var(--surface-subtle)]" : "bg-[var(--surface)]";
+  const widthCls = compact ? "w-[58px] px-1.5" : "w-[68px] px-2";
   return (
     <label
-      className={`inline-flex h-7 w-[68px] shrink-0 items-center justify-between rounded border border-[var(--border)] ${bg} px-2 focus-within:border-[var(--border-strong)]`}
+      className={`inline-flex h-7 ${widthCls} shrink-0 items-center justify-between rounded border border-[var(--border)] ${bg} focus-within:border-[var(--border-strong)]`}
     >
       <span className="select-none text-[11px] font-medium text-[var(--ink-muted)]">
         Lv.
@@ -307,7 +311,7 @@ export function LevelInput({
           const lv = Math.max(min, Math.min(max, Number(e.target.value) || min));
           onChange(lv);
         }}
-        className="w-8 bg-transparent text-right text-xs font-semibold tabular-nums text-[var(--ink)] focus:outline-none"
+        className="w-7 bg-transparent text-right text-xs font-semibold tabular-nums text-[var(--ink)] focus:outline-none"
       />
     </label>
   );
@@ -324,6 +328,8 @@ export function SelectMenu<T extends string | number>({
   size = "sm",
   surface = "raised",
   highlighted = false,
+  compact = false,
+  borderless = false,
   align = "left",
   className = "",
   onChange,
@@ -339,6 +345,8 @@ export function SelectMenu<T extends string | number>({
   size?: "sm" | "md";
   surface?: "raised" | "subtle";
   highlighted?: boolean;
+  compact?: boolean;
+  borderless?: boolean;
   align?: "left" | "right";
   className?: string;
   onChange: (next: T) => void;
@@ -350,11 +358,14 @@ export function SelectMenu<T extends string | number>({
 
   const current = options.find((o) => o.value === value) ?? options[0];
   const hCls = size === "md" ? "h-8" : "h-7";
-  const bgCls = highlighted
-    ? "border-[var(--accent)] bg-[var(--accent-bg)]"
-    : surface === "subtle"
-      ? "border-[var(--border)] bg-[var(--surface-subtle)]"
-      : "border-[var(--border)] bg-[var(--surface)]";
+  const padCls = compact ? "gap-1 px-1.5" : "gap-1.5 px-2";
+  const bgCls = borderless
+    ? "border-0 bg-transparent"
+    : highlighted
+      ? "border border-[var(--accent)] bg-[var(--accent-bg)] hover:border-[var(--border-strong)]"
+      : surface === "subtle"
+        ? "border border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
+        : "border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]";
 
   return (
     <div ref={wrapRef} className={`relative inline-flex ${hCls} ${className}`}>
@@ -364,7 +375,7 @@ export function SelectMenu<T extends string | number>({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex h-full w-full items-center justify-between gap-1.5 rounded border px-2 text-xs font-semibold tabular-nums whitespace-nowrap text-[var(--ink)] transition-colors hover:border-[var(--border-strong)] ${bgCls}`}
+        className={`inline-flex h-full w-full items-center justify-between rounded ${padCls} text-xs font-semibold tabular-nums whitespace-nowrap text-[var(--ink)] transition-colors ${bgCls}`}
       >
         <span className="inline-flex min-w-0 items-center gap-1.5">
           {current?.icon && (
@@ -432,6 +443,8 @@ export function SkillLevelSelect({
   minLevel = 1,
   maxLevel,
   ariaLabel,
+  prefix,
+  compact = false,
   highlightMastery = false,
   surface = "raised",
   className = "",
@@ -441,6 +454,8 @@ export function SkillLevelSelect({
   minLevel?: number;
   maxLevel: number;
   ariaLabel: string;
+  prefix?: string;
+  compact?: boolean;
   highlightMastery?: boolean;
   surface?: "raised" | "subtle";
   className?: string;
@@ -451,9 +466,15 @@ export function SkillLevelSelect({
     () =>
       Array.from({ length: hi - minLevel + 1 }, (_, i) => {
         const lv = minLevel + i;
-        return { value: lv, label: formatSkillLevel(lv) };
+        const formatted = formatSkillLevel(lv);
+        const shortLv = lv <= 9 ? String(lv) : formatted;
+        return {
+          value: lv,
+          label: prefix ? `${prefix} ${formatted}` : formatted,
+          triggerLabel: prefix ? `${prefix} ${shortLv}` : formatted,
+        };
       }),
-    [minLevel, hi]
+    [minLevel, hi, prefix]
   );
 
   return (
@@ -462,6 +483,7 @@ export function SkillLevelSelect({
       options={options}
       ariaLabel={ariaLabel}
       surface={surface}
+      compact={compact}
       highlighted={highlightMastery && value >= 10}
       className={className}
       onChange={onChange}
@@ -482,6 +504,7 @@ export function StageLevelControl({
   minLevel = 1,
   tone = "current",
   showMilestones = true,
+  inline = false,
   ariaLabelPrefix,
   onChange,
 }: {
@@ -493,6 +516,7 @@ export function StageLevelControl({
   minLevel?: number;
   tone?: "current" | "target";
   showMilestones?: boolean;
+  inline?: boolean;
   ariaLabelPrefix: string;
   onChange: (nextStage: number, nextLevel: number) => void;
 }) {
@@ -524,7 +548,13 @@ export function StageLevelControl({
 
   if (!showMilestones) {
     return (
-      <div className="flex items-center justify-between gap-2">
+      <div
+        className={
+          inline
+            ? "inline-flex items-center gap-1.5"
+            : "flex items-center justify-between gap-2"
+        }
+      >
         <div className="inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
           {stageLabels.map((label, s) => (
             <button
@@ -532,7 +562,9 @@ export function StageLevelControl({
               type="button"
               disabled={s < minStage}
               onClick={() => handleSelectStage(s)}
-              className={`h-full rounded-xs px-2 text-[11px] font-semibold tabular-nums transition-colors disabled:opacity-25 ${
+              className={`h-full rounded-xs ${
+                inline ? "px-1.5" : "px-2"
+              } text-[11px] font-semibold tabular-nums transition-colors disabled:opacity-25 ${
                 stage === s
                   ? activeCls
                   : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
@@ -546,6 +578,7 @@ export function StageLevelControl({
           value={level}
           min={minLevel}
           max={90}
+          compact={inline}
           surface="subtle"
           ariaLabel={`${ariaLabelPrefix}等级`}
           onChange={handleSelectLevel}
@@ -617,19 +650,23 @@ export function WeaponPicker({
   weaponId,
   fullWidth = false,
   surface = "raised",
+  compactTrigger = false,
+  borderless = false,
   onChange,
 }: {
   operatorName: string;
   weaponId: string;
   fullWidth?: boolean;
   surface?: "raised" | "subtle";
+  compactTrigger?: boolean;
+  borderless?: boolean;
   onChange: (nextWeaponId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  const op = PLANNER_CATALOG.operators[operatorName];
+  const op = getPlannerOperator(operatorName);
   const recIds = useMemo(() => new Set(op?.recommendedWeapons ?? []), [op]);
   const signatureId = op?.recommendedWeapons?.[0] ?? "";
   const options = useMemo(() => weaponsForOperator(operatorName), [operatorName]);
@@ -644,21 +681,24 @@ export function WeaponPicker({
     return options.filter((w) => w.name.toLowerCase().includes(q));
   }, [options, query]);
 
-  const bg =
-    surface === "subtle"
-      ? "bg-[var(--surface-subtle)]"
-      : "bg-[var(--surface-raised)]";
+  const bg = borderless
+    ? "border-0 bg-transparent"
+    : surface === "subtle"
+      ? "border border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
+      : "border border-[var(--border)] bg-[var(--surface-raised)] hover:border-[var(--border-strong)]";
+  const triggerPadCls = compactTrigger ? "gap-1 px-1.5" : "gap-1.5 px-2";
+  const innerGapCls = compactTrigger ? "gap-1" : "gap-1.5";
 
   return (
     <div ref={wrapRef} className={`relative ${fullWidth ? "min-w-0 flex-1" : ""}`}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex h-7 items-center gap-1.5 rounded border border-[var(--border)] ${bg} px-2 text-xs text-[var(--ink)] transition-colors hover:border-[var(--border-strong)] ${
+        className={`inline-flex h-7 items-center rounded ${bg} ${triggerPadCls} text-xs text-[var(--ink)] transition-colors ${
           fullWidth ? "w-full justify-between" : "max-w-full"
         }`}
       >
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span className={`flex min-w-0 items-center ${innerGapCls}`}>
           {selected && (
             <img
               src={selected.icon}
@@ -677,11 +717,11 @@ export function WeaponPicker({
               {selected.rarity}★
             </span>
           )}
-          {selected && selected.id === signatureId ? (
+          {!compactTrigger && selected && selected.id === signatureId ? (
             <span className="shrink-0 rounded-xs bg-[var(--accent-bg)] px-1 py-0.5 text-[10px] font-semibold leading-none text-[var(--ink)]">
               首推
             </span>
-          ) : selected && recIds.has(selected.id) ? (
+          ) : !compactTrigger && selected && recIds.has(selected.id) ? (
             <span className="shrink-0 rounded-xs bg-[var(--surface)] px-1 py-0.5 text-[10px] font-medium leading-none text-[var(--ink-secondary)]">
               适配
             </span>

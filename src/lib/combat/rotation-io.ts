@@ -1,205 +1,437 @@
-import {
-  COMBAT_CATALOG,
-  type RotationStepSpec,
-  type StartMode,
-  type TimelineActionKind,
-} from "./catalog";
-import { normalizeCustomTimelineMeta } from "./evaluate";
-import { resolveMainControlOp, resolvePrimaryCarryLoadout } from "./loadout";
-import type { OperatorCombatLoadout } from "./panel";
-import type { RotationPhase } from "./runtime";
+import { OPERATOR_ID, OPERATOR_META, resolveOperatorId, type OperatorId } from "../operators.gen";
+import { COMBAT_CATALOG, getCombatOperator } from "./catalog";
+import { normalizeCanonicalFormId } from "./state";
+import type {
+  HoldKind,
+  InstructionActionKind,
+  ProgramInstruction,
+  ScenarioMode,
+  SectionKind,
+  SlotLoadoutState,
+} from "./types";
 
-export interface ParsedRotationResult {
-  steps: RotationStepSpec[];
+export interface ParsedProgramResult {
+  program: ProgramInstruction[];
   mentionedOperators: string[];
   missingFromSquad: string[];
   detectedMainControl?: string;
-  detectedStartMode?: StartMode;
+  detectedScenario?: ScenarioMode;
   unparsedTokens: string[];
 }
 
-const ACTION_SHORT_TEXT: Record<TimelineActionKind, string> = {
-  attack_chain: "重击",
-  plunging_attack: "下落",
-  battle_skill: "战技",
-  liino_toggle: "开关",
-  stance_cancel: "收尾",
-  combo_skill: "连携",
-  ultimate_skill: "终结",
-  ultimate_p2: "二段",
-  field_pickup: "拾取",
-  finisher: "重击",
-  wait_sp: "走位",
-};
-
 const OPERATOR_ALIASES: Record<string, string> = {
-  "42": "莱万汀",
-  安洁: "洁尔佩塔",
-  安洁莉娜: "洁尔佩塔",
-  jet: "提弗洛斯",
-  JET: "提弗洛斯",
-  爷: "管理员",
-  主角: "管理员",
-  刻: "小刻",
+  "42": OPERATOR_META[OPERATOR_ID.laevatain].name,
+  安洁: OPERATOR_META[OPERATOR_ID.gilberta].name,
+  安洁莉娜: OPERATOR_META[OPERATOR_ID.gilberta].name,
+  jet: OPERATOR_META[OPERATOR_ID.typhoeus].name,
+  JET: OPERATOR_META[OPERATOR_ID.typhoeus].name,
+  爷: OPERATOR_META[OPERATOR_ID.endministrator].name,
+  主角: OPERATOR_META[OPERATOR_ID.endministrator].name,
+  刻: OPERATOR_META[OPERATOR_ID.kay].name,
 };
 
 interface SkillKeywordRule {
   keyword: string;
   operatorName: string;
-  kind: TimelineActionKind;
+  action: InstructionActionKind;
+  formId?: string;
 }
 
 const EXPLICIT_SKILL_KEYWORDS: readonly SkillKeywordRule[] = [
-  { keyword: "破晦诀明", operatorName: "诀", kind: "ultimate_p2" },
-  { keyword: "诀明", operatorName: "诀", kind: "ultimate_p2" },
-  { keyword: "破晦", operatorName: "诀", kind: "ultimate_skill" },
-  { keyword: "应龙", operatorName: "诀", kind: "combo_skill" },
-  { keyword: "拉球", operatorName: "诀", kind: "combo_skill" },
-  { keyword: "摧玉", operatorName: "诀", kind: "battle_skill" },
-  { keyword: "河山", operatorName: "祀", kind: "battle_skill" },
-  { keyword: "起墨", operatorName: "祀", kind: "battle_skill" },
-  { keyword: "收笔结算", operatorName: "祀", kind: "stance_cancel" },
-  { keyword: "收笔引爆", operatorName: "祀", kind: "stance_cancel" },
-  { keyword: "笔意引爆", operatorName: "祀", kind: "stance_cancel" },
-  { keyword: "笔意结算", operatorName: "祀", kind: "stance_cancel" },
-  { keyword: "收笔", operatorName: "祀", kind: "stance_cancel" },
-  { keyword: "成竹", operatorName: "祀", kind: "combo_skill" },
-  { keyword: "墨龙", operatorName: "祀", kind: "combo_skill" },
-  { keyword: "谁都不许", operatorName: "祀", kind: "ultimate_skill" },
-  { keyword: "塞什", operatorName: "别礼", kind: "battle_skill" },
-  { keyword: "噬冬", operatorName: "别礼", kind: "combo_skill" },
-  { keyword: "临终", operatorName: "别礼", kind: "ultimate_skill" },
-  { keyword: "踏潮", operatorName: "汤汤", kind: "battle_skill" },
-  { keyword: "河水", operatorName: "汤汤", kind: "combo_skill" },
-  { keyword: "涡流", operatorName: "汤汤", kind: "combo_skill" },
-  { keyword: "大当家", operatorName: "汤汤", kind: "ultimate_skill" },
-  { keyword: "惊霆", operatorName: "庄方宜", kind: "battle_skill" },
-  { keyword: "万钧", operatorName: "庄方宜", kind: "ultimate_skill" },
-  { keyword: "闪链", operatorName: "佩丽卡", kind: "combo_skill" },
-  { keyword: "鸣雷", operatorName: "弧光", kind: "combo_skill" },
-  { keyword: "轰雷", operatorName: "弧光", kind: "ultimate_skill" },
-  { keyword: "焚灭", operatorName: "莱万汀", kind: "battle_skill" },
-  { keyword: "沸腾", operatorName: "莱万汀", kind: "combo_skill" },
-  { keyword: "黄昏", operatorName: "莱万汀", kind: "ultimate_skill" },
-  { keyword: "衔火", operatorName: "卡缪", kind: "battle_skill" },
-  { keyword: "追猎", operatorName: "卡缪", kind: "battle_skill" },
-  { keyword: "猩红", operatorName: "卡缪", kind: "ultimate_skill" },
-  { keyword: "冰冰弹", operatorName: "伊冯", kind: "battle_skill" },
-  { keyword: "冷冻射手", operatorName: "伊冯", kind: "ultimate_skill" },
-  { keyword: "风矢", operatorName: "提弗洛斯", kind: "battle_skill" },
-  { keyword: "野棘", operatorName: "提弗洛斯", kind: "combo_skill" },
-  { keyword: "冰山", operatorName: "提弗洛斯", kind: "ultimate_skill" },
-  { keyword: "开关闪耀", operatorName: "梨诺", kind: "liino_toggle" },
-  { keyword: "闪耀焦点", operatorName: "梨诺", kind: "battle_skill" },
-  { keyword: "区域肃清", operatorName: "米米诺", kind: "stance_cancel" },
-  { keyword: "构成序列", operatorName: "管理员", kind: "battle_skill" },
-  { keyword: "锁闭序列", operatorName: "管理员", kind: "combo_skill" },
-  { keyword: "轰击序列", operatorName: "管理员", kind: "ultimate_skill" },
+  { keyword: "破晦诀明", operatorName: OPERATOR_META[OPERATOR_ID.arcane].name, action: "ultimate_p2" },
+  { keyword: "诀明", operatorName: OPERATOR_META[OPERATOR_ID.arcane].name, action: "ultimate_p2" },
+  { keyword: "破晦", operatorName: OPERATOR_META[OPERATOR_ID.arcane].name, action: "ultimate" },
+  { keyword: "应龙", operatorName: OPERATOR_META[OPERATOR_ID.arcane].name, action: "combo" },
+  { keyword: "拉球", operatorName: OPERATOR_META[OPERATOR_ID.arcane].name, action: "combo" },
+  { keyword: "摧玉", operatorName: OPERATOR_META[OPERATOR_ID.arcane].name, action: "battle" },
+  { keyword: "河山", operatorName: OPERATOR_META[OPERATOR_ID.si].name, action: "battle" },
+  { keyword: "起墨", operatorName: OPERATOR_META[OPERATOR_ID.si].name, action: "battle", formId: "si_ink_open" },
+  {
+    keyword: "收笔结算",
+    operatorName: OPERATOR_META[OPERATOR_ID.si].name,
+    action: "battle",
+    formId: "si_ink_close",
+  },
+  {
+    keyword: "收笔引爆",
+    operatorName: OPERATOR_META[OPERATOR_ID.si].name,
+    action: "battle",
+    formId: "si_ink_close",
+  },
+  {
+    keyword: "收笔",
+    operatorName: OPERATOR_META[OPERATOR_ID.si].name,
+    action: "battle",
+    formId: "si_ink_close",
+  },
+  { keyword: "成竹", operatorName: OPERATOR_META[OPERATOR_ID.si].name, action: "combo" },
+  { keyword: "墨龙", operatorName: OPERATOR_META[OPERATOR_ID.si].name, action: "combo" },
+  { keyword: "谁都不许", operatorName: OPERATOR_META[OPERATOR_ID.si].name, action: "ultimate" },
+  { keyword: "流华", operatorName: OPERATOR_META[OPERATOR_ID.si].name, action: "ultimate" },
+  { keyword: "塞什", operatorName: OPERATOR_META[OPERATOR_ID.last_rite].name, action: "battle" },
+  { keyword: "噬冬", operatorName: OPERATOR_META[OPERATOR_ID.last_rite].name, action: "combo" },
+  { keyword: "临终", operatorName: OPERATOR_META[OPERATOR_ID.last_rite].name, action: "ultimate" },
+  { keyword: "安魂", operatorName: OPERATOR_META[OPERATOR_ID.last_rite].name, action: "ultimate" },
+  { keyword: "踏潮", operatorName: OPERATOR_META[OPERATOR_ID.tangtang].name, action: "battle" },
+  { keyword: "河水", operatorName: OPERATOR_META[OPERATOR_ID.tangtang].name, action: "combo" },
+  { keyword: "涡流", operatorName: OPERATOR_META[OPERATOR_ID.tangtang].name, action: "combo" },
+  { keyword: "大当家", operatorName: OPERATOR_META[OPERATOR_ID.tangtang].name, action: "ultimate" },
+  { keyword: "惊霆", operatorName: OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name, action: "battle" },
+  { keyword: "万钧", operatorName: OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name, action: "ultimate" },
+  { keyword: "破茧", operatorName: OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name, action: "ultimate" },
+  { keyword: "闪链", operatorName: OPERATOR_META[OPERATOR_ID.perlica].name, action: "combo" },
+  { keyword: "鸣雷", operatorName: OPERATOR_META[OPERATOR_ID.arclight].name, action: "combo" },
+  { keyword: "轰雷", operatorName: OPERATOR_META[OPERATOR_ID.arclight].name, action: "ultimate" },
+  { keyword: "焚灭", operatorName: OPERATOR_META[OPERATOR_ID.laevatain].name, action: "battle" },
+  { keyword: "沸腾", operatorName: OPERATOR_META[OPERATOR_ID.laevatain].name, action: "combo" },
+  { keyword: "黄昏", operatorName: OPERATOR_META[OPERATOR_ID.laevatain].name, action: "ultimate" },
+  { keyword: "衔火", operatorName: OPERATOR_META[OPERATOR_ID.camille].name, action: "battle" },
+  {
+    keyword: "血影追猎",
+    operatorName: OPERATOR_META[OPERATOR_ID.camille].name,
+    action: "battle",
+    formId: "camille_hunt",
+  },
+  {
+    keyword: "追猎",
+    operatorName: OPERATOR_META[OPERATOR_ID.camille].name,
+    action: "battle",
+    formId: "camille_hunt",
+  },
+  { keyword: "猩红", operatorName: OPERATOR_META[OPERATOR_ID.camille].name, action: "ultimate" },
+  { keyword: "冰冰弹", operatorName: OPERATOR_META[OPERATOR_ID.yvonne].name, action: "battle" },
+  { keyword: "冷冻射手", operatorName: OPERATOR_META[OPERATOR_ID.yvonne].name, action: "ultimate" },
+  { keyword: "风矢", operatorName: OPERATOR_META[OPERATOR_ID.typhoeus].name, action: "battle" },
+  { keyword: "野棘", operatorName: OPERATOR_META[OPERATOR_ID.typhoeus].name, action: "combo" },
+  { keyword: "冰山", operatorName: OPERATOR_META[OPERATOR_ID.typhoeus].name, action: "ultimate" },
+  {
+    keyword: "开关闪耀",
+    operatorName: OPERATOR_META[OPERATOR_ID.liino].name,
+    action: "battle",
+    formId: "liino_cancel",
+  },
+  {
+    keyword: "姿态中止",
+    operatorName: OPERATOR_META[OPERATOR_ID.liino].name,
+    action: "battle",
+    formId: "liino_cancel",
+  },
+  { keyword: "闪耀焦点", operatorName: OPERATOR_META[OPERATOR_ID.liino].name, action: "battle" },
+  {
+    keyword: "抗敌突击战术 区域肃清",
+    operatorName: OPERATOR_META[OPERATOR_ID.mimino].name,
+    action: "battle",
+    formId: "mimino_cancel",
+  },
+  {
+    keyword: "抗敌突击战术 区域标记",
+    operatorName: OPERATOR_META[OPERATOR_ID.mimino].name,
+    action: "battle",
+  },
+  {
+    keyword: "区域肃清",
+    operatorName: OPERATOR_META[OPERATOR_ID.mimino].name,
+    action: "battle",
+    formId: "mimino_cancel",
+  },
+  {
+    keyword: "区域标记",
+    operatorName: OPERATOR_META[OPERATOR_ID.mimino].name,
+    action: "battle",
+  },
+  {
+    keyword: "摧玉网格 引爆囹圄",
+    operatorName: OPERATOR_META[OPERATOR_ID.arcane].name,
+    action: "battle",
+    formId: "arcane_detonate",
+  },
+  {
+    keyword: "引爆囹圄",
+    operatorName: OPERATOR_META[OPERATOR_ID.arcane].name,
+    action: "battle",
+    formId: "arcane_detonate",
+  },
+  {
+    keyword: "清波三艺 断云",
+    operatorName: OPERATOR_META[OPERATOR_ID.mifu].name,
+    action: "battle",
+  },
+  {
+    keyword: "清波三艺 追形",
+    operatorName: OPERATOR_META[OPERATOR_ID.mifu].name,
+    action: "battle",
+    formId: "mifu_s2",
+  },
+  {
+    keyword: "清波三艺 开天",
+    operatorName: OPERATOR_META[OPERATOR_ID.mifu].name,
+    action: "battle",
+    formId: "mifu_s3",
+  },
+  {
+    keyword: "断云",
+    operatorName: OPERATOR_META[OPERATOR_ID.mifu].name,
+    action: "battle",
+  },
+  {
+    keyword: "追形",
+    operatorName: OPERATOR_META[OPERATOR_ID.mifu].name,
+    action: "battle",
+    formId: "mifu_s2",
+  },
+  {
+    keyword: "开天",
+    operatorName: OPERATOR_META[OPERATOR_ID.mifu].name,
+    action: "battle",
+    formId: "mifu_s3",
+  },
+  {
+    keyword: "燎影时刻 二段",
+    operatorName: OPERATOR_META[OPERATOR_ID.rossi].name,
+    action: "combo",
+    formId: "rossi_combo_p2",
+  },
+  {
+    keyword: "终结追猎",
+    operatorName: OPERATOR_META[OPERATOR_ID.rossi].name,
+    action: "combo",
+    formId: "rossi_combo_p2",
+  },
+  {
+    keyword: "奔霆",
+    operatorName: OPERATOR_META[OPERATOR_ID.argent_flow].name,
+    action: "battle",
+    formId: "argent_flow_benting",
+  },
+  {
+    keyword: "焚灭 满熔火",
+    operatorName: OPERATOR_META[OPERATOR_ID.laevatain].name,
+    action: "battle",
+  },
+  {
+    keyword: "焚灭 强化",
+    operatorName: OPERATOR_META[OPERATOR_ID.laevatain].name,
+    action: "battle",
+  },
+  {
+    keyword: "惊霆诀 免费",
+    operatorName: OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name,
+    action: "battle",
+  },
+  {
+    keyword: "惊霆诀 天理合真",
+    operatorName: OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name,
+    action: "battle",
+  },
+  {
+    keyword: "顺路拾武捡点心",
+    operatorName: OPERATOR_META[OPERATOR_ID.kay].name,
+    action: "pickup",
+  },
+  { keyword: "构成序列", operatorName: OPERATOR_META[OPERATOR_ID.endministrator].name, action: "battle" },
+  { keyword: "锁闭序列", operatorName: OPERATOR_META[OPERATOR_ID.endministrator].name, action: "combo" },
+  { keyword: "轰击序列", operatorName: OPERATOR_META[OPERATOR_ID.endministrator].name, action: "ultimate" },
 ];
 
-const ALL_OPERATOR_NAMES = Object.keys(COMBAT_CATALOG.operators).sort(
-  (a, b) => b.length - a.length
-);
+const ALL_OPERATOR_NAMES = Object.values(COMBAT_CATALOG.operators)
+  .map((op) => op.name)
+  .sort((a, b) => b.length - a.length);
 
 const CATALOG_SKILL_RULES: SkillKeywordRule[] = (() => {
   const rules: SkillKeywordRule[] = [...EXPLICIT_SKILL_KEYWORDS];
   for (const opName of ALL_OPERATOR_NAMES) {
-    const op = COMBAT_CATALOG.operators[opName];
+    const op = getCombatOperator(opName);
     if (!op) continue;
-    if (op.skills.battle.name.length >= 2) {
-      rules.push({
-        keyword: op.skills.battle.name,
-        operatorName: opName,
-        kind: "battle_skill",
-      });
-    }
-    if (op.skills.combo.name.length >= 2) {
-      rules.push({
-        keyword: op.skills.combo.name,
-        operatorName: opName,
-        kind: "combo_skill",
-      });
-    }
-    if (op.skills.ultimate.name.length >= 2) {
-      rules.push({
-        keyword: op.skills.ultimate.name,
-        operatorName: opName,
-        kind: "ultimate_skill",
-      });
-    }
+    const addSlot = (
+      entry: (typeof op.skills)["battle"],
+      action: InstructionActionKind
+    ) => {
+      if (entry.name.length >= 2) {
+        rules.push({
+          keyword: entry.name,
+          operatorName: opName,
+          action,
+        });
+      }
+      for (const df of entry.dualForms ?? []) {
+        if (df.name.length >= 2) {
+          rules.push({
+            keyword: df.name,
+            operatorName: opName,
+            action,
+          });
+        }
+      }
+    };
+    addSlot(op.skills.battle, "battle");
+    addSlot(op.skills.combo, "combo");
+    addSlot(op.skills.ultimate, "ultimate");
   }
   return rules.sort((a, b) => b.keyword.length - a.keyword.length);
 })();
 
-export function formatStepShortToken(step: RotationStepSpec): string {
-  if (step.kind === "wait_sp") {
-    return `走位${(step.waitSeconds ?? 1.5).toFixed(1)}s`;
+const MULTI_PART_SKILL_KEYWORDS: readonly string[] = [
+  ...new Set(
+    CATALOG_SKILL_RULES.map((r) => r.keyword).filter((k) =>
+      /[\s,，]/.test(k)
+    )
+  ),
+].sort((a, b) => b.length - a.length);
+
+const SPACE_SENTINEL = "\uE000";
+const COMMA_SENTINEL = "\uE001";
+const FCOMMA_SENTINEL = "\uE002";
+
+function shieldMultiPartSkillKeywords(input: string): string {
+  let out = input;
+  for (const kw of MULTI_PART_SKILL_KEYWORDS) {
+    if (!out.includes(kw)) continue;
+    const shielded = kw
+      .replace(/ /g, SPACE_SENTINEL)
+      .replace(/,/g, COMMA_SENTINEL)
+      .replace(/，/g, FCOMMA_SENTINEL);
+    out = out.split(kw).join(shielded);
   }
-  if (step.operatorName === "祀" && step.kind === "stance_cancel") {
-    return "祀收笔";
-  }
-  if (step.operatorName === "米米诺" && step.kind === "stance_cancel") {
-    return "米米诺肃清";
-  }
-  return `${step.operatorName}${ACTION_SHORT_TEXT[step.kind] ?? "战技"}`;
+  return out;
 }
 
-export function formatRotationBlueprint(
-  steps: readonly RotationStepSpec[],
-  squad: readonly OperatorCombatLoadout[],
+function unshieldToken(tok: string): string {
+  return tok
+    .replace(/\uE000/g, " ")
+    .replace(/\uE001/g, ",")
+    .replace(/\uE002/g, "，");
+}
+
+export function formatInstructionToken(inst: ProgramInstruction): string {
+  if (inst.action === "hold") {
+    if (inst.holdKind === "pool_settle") return "等笔意结算";
+    if (inst.holdKind === "max_stacks") return "等满层";
+    const sec = ((inst.holdMs ?? 1500) / 1000).toFixed(1);
+    return `停手${sec}s`;
+  }
+  if (inst.action === "plunge") return `${inst.operatorName}下落`;
+  if (inst.action === "pickup") return `${inst.operatorName}拾取`;
+  if (inst.action === "ultimate_p2") return `${inst.operatorName}二段`;
+  if (inst.action === "ultimate") return `${inst.operatorName}终结`;
+  if (inst.action === "combo") {
+    if (inst.formId === "rossi_combo_p2" || inst.formId === "combo_p2") return `${inst.operatorName}二段连携`;
+    return `${inst.operatorName}连携`;
+  }
+  if (inst.formId === "si_ink_open" || inst.formId === "ink_open") return `${inst.operatorName}起墨`;
+  if (inst.formId === "si_ink_close" || inst.formId === "ink_close") return `${inst.operatorName}收笔`;
+  if (inst.formId === "liino_cancel" || inst.formId === "toggle") {
+    return `${inst.operatorName}开关`;
+  }
+  if (inst.formId === "camille_hunt" || inst.formId === "hunt") {
+    return `${inst.operatorName}追猎`;
+  }
+  if (inst.formId === "mimino_cancel") return `${inst.operatorName}肃清`;
+  if (inst.formId === "arcane_detonate" || inst.formId === "battle_detonate" || inst.formId === "detonate") {
+    return `${inst.operatorName}引爆`;
+  }
+  if (inst.formId === "mifu_s2") return `${inst.operatorName}追形`;
+  if (inst.formId === "mifu_s3") return `${inst.operatorName}开天`;
+  if (inst.formId === "argent_flow_benting" || inst.formId === "minghe_benting") return `${inst.operatorName}奔霆`;
+  return `${inst.operatorName}战技`;
+}
+
+export function formatProgramBlueprint(
+  program: readonly ProgramInstruction[],
+  squad: readonly SlotLoadoutState[],
   mainControlOp: string,
-  startMode: StartMode
+  scenario: ScenarioMode
 ): string {
-  const normalized = normalizeCustomTimelineMeta(steps, startMode);
   const squadNames = squad.map((s) => s.operatorName).filter(Boolean);
-  const header = `# efkit 排轴 | 编队: ${squadNames.join(" / ")} | 主控: ${mainControlOp} | ${
-    startMode === "hot" ? "热启动" : "冷启动"
-  }`;
+  const scenarioLabel =
+    scenario === "hot_burst"
+      ? "满能爆发"
+      : scenario === "timed"
+        ? "限时挑战"
+        : "常态循环";
+  const header = `# efkit 排轴 | 编队: ${squadNames.join(" / ")} | 主控: ${mainControlOp} | ${scenarioLabel}`;
 
   const groups: Array<{ label: string; tokens: string[] }> = [];
-  for (const item of normalized) {
-    const token = formatStepShortToken(item.spec);
+  for (const inst of program) {
+    const label =
+      inst.section === "burst_payoff"
+        ? "爆发轴"
+        : inst.section === "opener"
+          ? "起手铺垫"
+          : `充能第 ${Math.max(1, inst.loopRound + 1)} 轮`;
+    const token = formatInstructionToken(inst);
     const last = groups[groups.length - 1];
-    if (last && last.label === item.roundLabel) {
+    if (last && last.label === label) {
       last.tokens.push(token);
     } else {
-      groups.push({ label: item.roundLabel, tokens: [token] });
+      groups.push({ label, tokens: [token] });
     }
   }
-
   const lines = groups.map((g) => `${g.label}: ${g.tokens.join(" > ")}`);
   return [header, ...lines].join("\n");
 }
 
-function resolveActionSuffix(raw: string): TimelineActionKind | null {
+function resolveActionSuffix(raw: string): {
+  action: InstructionActionKind | "ignore_normal";
+  formId?: string;
+} | null {
   const s = raw.trim();
   if (!s) return null;
   if (/^(二段终结技|二段终结|二段大招|二段大|二段|P2|p2)$/i.test(s)) {
-    return "ultimate_p2";
+    return { action: "ultimate_p2" };
   }
   if (/^(终结技|终结|大招|开大|大|ult|ULT|R|U)$/.test(s)) {
-    return "ultimate_skill";
+    return { action: "ultimate" };
+  }
+  if (/^(二段连携|燎影时刻\s*二段|终结追猎)$/.test(s)) {
+    return { action: "combo", formId: "rossi_combo_p2" };
   }
   if (/^(连携技|连携|连|combo|Q|C)$/i.test(s)) {
-    return "combo_skill";
+    return { action: "combo" };
   }
-  if (/^(开关战技|开关|穿插开关)$/.test(s)) {
-    return "liino_toggle";
+  if (/^(开关战技|开关|穿插开关|姿态中止|中止|切姿态)$/.test(s)) {
+    return { action: "battle", formId: "liino_cancel" };
   }
-  if (/^(收笔结算|收笔引爆|笔意引爆|笔意结算|收笔|姿态中止|收尾|中止|切姿态|肃清|区域肃清)$/.test(s)) {
-    return "stance_cancel";
+  if (/^(起墨)$/.test(s)) {
+    return { action: "battle", formId: "si_ink_open" };
   }
-  if (/^(拾取|捡武器|捡蜜饼|捡包|捡)$/.test(s)) {
-    return "field_pickup";
+  if (/^(收笔结算|收笔引爆|笔意引爆|笔意结算|收笔)$/.test(s)) {
+    return { action: "battle", formId: "si_ink_close" };
+  }
+  if (/^(血影追猎|追猎)$/.test(s)) {
+    return { action: "battle", formId: "camille_hunt" };
+  }
+  if (/^(肃清|抗敌突击战术\s*区域肃清|区域肃清)$/.test(s)) {
+    return { action: "battle", formId: "mimino_cancel" };
+  }
+  if (/^(抗敌突击战术\s*区域标记|区域标记)$/.test(s)) {
+    return { action: "battle" };
+  }
+  if (/^(摧玉网格\s*引爆囹圄|引爆囹圄|收尾|引爆)$/.test(s)) {
+    return { action: "battle", formId: "arcane_detonate" };
+  }
+  if (/^(清波三艺\s*断云|清波\s*断云|断云)$/.test(s)) {
+    return { action: "battle" };
+  }
+  if (/^(清波三艺\s*追形|清波\s*追形|追形)$/.test(s)) {
+    return { action: "battle", formId: "mifu_s2" };
+  }
+  if (/^(清波三艺\s*开天|清波\s*开天|开天)$/.test(s)) {
+    return { action: "battle", formId: "mifu_s3" };
+  }
+  if (/^(奔霆)$/.test(s)) {
+    return { action: "battle", formId: "argent_flow_benting" };
+  }
+  if (/^(顺路拾武捡点心|拾取|捡武器|捡蜜饼|捡包|捡)$/.test(s)) {
+    return { action: "pickup" };
   }
   if (/^(下落攻击|下落|跳劈|爆浪)$/.test(s)) {
-    return "plunging_attack";
+    return { action: "plunge" };
   }
-  if (/^(战技|技能|战|起墨|skill|E)$/i.test(s)) {
-    return "battle_skill";
+  if (/^(战技|技能|战|skill|E)$/i.test(s)) {
+    return { action: "battle" };
   }
   if (/^(普攻连段\+重击|驻场重击|普攻连段|重击|普攻|平A|平a|重|A)$/.test(s)) {
-    return "attack_chain";
+    return { action: "ignore_normal" };
   }
   return null;
 }
@@ -221,7 +453,6 @@ function matchOperatorPrefix(
       }
     }
   }
-  // 1-char shorthand: prioritize current squad first, then unique catalog match
   const firstChar = token.slice(0, 1);
   if (firstChar && token.length >= 2) {
     const squadMatch = squadNames.find((nm) => nm.startsWith(firstChar));
@@ -238,11 +469,19 @@ function matchOperatorPrefix(
   return null;
 }
 
+interface ParsedAtom {
+  operatorName: string;
+  action: InstructionActionKind | "ignore_normal";
+  formId?: string;
+  holdKind?: HoldKind;
+  holdMs?: number;
+}
+
 function parseSingleToken(
   rawToken: string,
   squadNames: readonly string[],
   defaultControlOp: string
-): Array<Omit<RotationStepSpec, "id">> | null {
+): ParsedAtom[] | null {
   let tok = rawToken
     .trim()
     .replace(/^(?:#?\d+[.)、:：]\s*)/, "")
@@ -252,7 +491,6 @@ function parseSingleToken(
     .trim();
   if (!tok) return [];
 
-  // Repetition suffix: *2, x2, ×2
   let repeat = 1;
   const repMatch = /^(.*?)\s*(?:[*xX×])\s*(\d+)$/.exec(tok);
   if (repMatch && repMatch[1].trim().length > 0) {
@@ -260,44 +498,64 @@ function parseSingleToken(
     repeat = Math.max(1, Math.min(8, Number(repMatch[2]) || 1));
   }
 
-  // Wait / reposition token: 走位2s, 等笔意3.6s, 等1.5秒, wait 2s, 走位
+  // Semantic holds: 等满层, 等笔意结算, 停手 2s
+  if (/^(等满层|等4层|等满冰|等满火|等满破防)$/.test(tok)) {
+    return [
+      {
+        operatorName: defaultControlOp,
+        action: "hold",
+        holdKind: "max_stacks",
+      },
+    ];
+  }
+  if (/^(等笔意到期|等笔意结算|等笔意)$/.test(tok)) {
+    return [
+      {
+        operatorName: defaultControlOp,
+        action: "hold",
+        holdKind: "pool_settle",
+      },
+    ];
+  }
   const waitMatch =
-    /^(?:等笔意到期|等笔意结算|等笔意|走位回技|走位|等待|等|发呆|空等|wait)\s*[（(]?\s*(\d+(?:\.\d+)?)?\s*(?:s|sec|秒)?\s*[）)]?$/i.exec(
+    /^(?:停手|走位回技|走位|等待|等|发呆|空等|wait)\s*[（(]?\s*(\d+(?:\.\d+)?)?\s*(?:s|sec|秒)?\s*[）)]?$/i.exec(
       tok
     );
   if (waitMatch) {
     const sec = waitMatch[1]
-      ? Math.max(0.4, Math.min(12, Number(waitMatch[1]) || 1.5))
+      ? Math.max(0.3, Math.min(15, Number(waitMatch[1]) || 1.5))
       : 1.5;
+    return [
+      {
+        operatorName: defaultControlOp,
+        action: "hold",
+        holdKind: "custom_duration",
+        holdMs: Math.round(sec * 1000),
+      },
+    ];
+  }
+
+  const bare = resolveActionSuffix(tok);
+  if (bare?.action === "ignore_normal") {
+    return [];
+  }
+  if (bare?.action === "plunge") {
     return Array.from({ length: repeat }, () => ({
       operatorName: defaultControlOp,
-      kind: "wait_sp" as const,
-      waitSeconds: Math.round(sec * 10) / 10,
+      action: "plunge" as const,
     }));
   }
 
-  // Standalone main-control actions: 重击, 下落
-  const bareKind = resolveActionSuffix(tok);
-  if (bareKind === "attack_chain" || bareKind === "plunging_attack") {
-    return Array.from({ length: repeat }, () => ({
-      operatorName: defaultControlOp,
-      kind: bareKind,
-    }));
-  }
-
-  // Operator prefix + action suffix (e.g. "祀战技", "别连", "42大", "诀 二段")
   const opPref = matchOperatorPrefix(tok, squadNames);
   if (opPref) {
     const cleanedRest = opPref.rest.replace(/^[-_:：\s]+/, "");
-    const suffixKind = resolveActionSuffix(cleanedRest);
-    if (suffixKind) {
-      const normalizedKind: TimelineActionKind =
-        suffixKind === "liino_toggle" && opPref.operatorName !== "梨诺"
-          ? "battle_skill"
-          : suffixKind;
+    const suffix = resolveActionSuffix(cleanedRest);
+    if (suffix) {
+      if (suffix.action === "ignore_normal") return [];
       return Array.from({ length: repeat }, () => ({
         operatorName: opPref.operatorName,
-        kind: normalizedKind,
+        action: suffix.action as InstructionActionKind,
+        formId: suffix.formId,
       }));
     }
     for (const rule of CATALOG_SKILL_RULES) {
@@ -307,18 +565,19 @@ function parseSingleToken(
       ) {
         return Array.from({ length: repeat }, () => ({
           operatorName: opPref.operatorName,
-          kind: rule.kind,
+          action: rule.action,
+          formId: rule.formId,
         }));
       }
     }
   }
 
-  // Skill keyword without operator name (e.g. "噬冬", "墨龙", "河山", "起墨", "破晦诀明")
   for (const rule of CATALOG_SKILL_RULES) {
     if (tok === rule.keyword || tok.includes(rule.keyword)) {
       return Array.from({ length: repeat }, () => ({
         operatorName: rule.operatorName,
-        kind: rule.kind,
+        action: rule.action,
+        formId: rule.formId,
       }));
     }
   }
@@ -328,23 +587,26 @@ function parseSingleToken(
 
 export function parseRotationText(
   rawText: string,
-  squad: readonly OperatorCombatLoadout[],
+  squad: readonly SlotLoadoutState[],
   preferredMainControlOp?: string
-): ParsedRotationResult {
+): ParsedProgramResult {
   const trimmed = rawText.trim();
   const squadNames = squad.map((s) => s.operatorName).filter(Boolean);
-  let mainCtrl = resolveMainControlOp(squad, preferredMainControlOp);
+  let mainCtrl =
+    preferredMainControlOp && squadNames.includes(preferredMainControlOp)
+      ? preferredMainControlOp
+      : (squadNames[0] ?? "");
 
   if (!trimmed) {
     return {
-      steps: [],
+      program: [],
       mentionedOperators: [],
       missingFromSquad: [],
       unparsedTokens: [],
     };
   }
 
-  // 1. Direct JSON array support
+  // 1. Direct JSON ProgramInstruction[] support
   if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
     try {
       const parsed = JSON.parse(trimmed) as unknown;
@@ -352,37 +614,45 @@ export function parseRotationText(
         ? parsed
         : parsed &&
             typeof parsed === "object" &&
-            Array.isArray((parsed as { timeline?: unknown[] }).timeline)
-          ? (parsed as { timeline: unknown[] }).timeline
+            Array.isArray((parsed as { program?: unknown[] }).program)
+          ? (parsed as { program: unknown[] }).program
           : null;
       if (arr) {
-        const steps: RotationStepSpec[] = [];
+        const program: ProgramInstruction[] = [];
         const mentioned = new Set<string>();
         arr.forEach((item, idx) => {
           if (!item || typeof item !== "object") return;
-          const rec = item as Partial<RotationStepSpec>;
-          if (
-            typeof rec.operatorName === "string" &&
-            COMBAT_CATALOG.operators[rec.operatorName] &&
-            typeof rec.kind === "string"
-          ) {
-            mentioned.add(rec.operatorName);
-            steps.push({
+          const rec = item as Partial<ProgramInstruction>;
+          const resolvedOp = getCombatOperator(rec.operatorId || rec.operatorName);
+          if (resolvedOp && typeof rec.action === "string") {
+            mentioned.add(resolvedOp.name);
+            const slotIdx = Math.max(
+              0,
+              squad.findIndex(
+                (s) =>
+                  s.operatorId === resolvedOp.id ||
+                  s.operatorName === resolvedOp.name
+              )
+            );
+            program.push({
               id: `imp-${Date.now()}-${idx + 1}`,
-              operatorName: rec.operatorName,
-              kind: rec.kind as TimelineActionKind,
-              ...(typeof rec.waitSeconds === "number"
-                ? { waitSeconds: rec.waitSeconds }
-                : {}),
-              ...(rec.phase ? { phase: rec.phase } : {}),
-              ...(rec.roundKey ? { roundKey: rec.roundKey } : {}),
-              ...(rec.roundLabel ? { roundLabel: rec.roundLabel } : {}),
+              slot: slotIdx,
+              operatorId: resolvedOp.id,
+              operatorName: resolvedOp.name,
+              action: rec.action,
+              formId: normalizeCanonicalFormId(rec.formId),
+              cue: rec.cue ?? "on_ready",
+              cueValue: rec.cueValue ?? 0,
+              holdKind: rec.holdKind,
+              holdMs: rec.holdMs,
+              section: rec.section ?? "charge_loop",
+              loopRound: rec.loopRound ?? 0,
             });
           }
         });
         const mentionedOperators = [...mentioned];
         return {
-          steps,
+          program,
           mentionedOperators,
           missingFromSquad: mentionedOperators.filter(
             (n) => !squadNames.includes(n)
@@ -391,44 +661,48 @@ export function parseRotationText(
         };
       }
     } catch {
-      // Fall through to text shorthand parser
+      // fall through to shorthand parser
     }
   }
 
-  // 2. Shorthand / Blueprint line-by-line parser
-  const steps: RotationStepSpec[] = [];
+  const program: ProgramInstruction[] = [];
   const unparsedTokens: string[] = [];
   const mentioned = new Set<string>();
   let detectedMainControl: string | undefined;
-  let detectedStartMode: StartMode | undefined;
+  let detectedScenario: ScenarioMode | undefined;
   let seq = 0;
 
-  let explicitRoundKey: string | undefined;
-  let explicitRoundLabel: string | undefined;
-  let explicitPhase: RotationPhase | undefined;
+  let currentSection: SectionKind = "charge_loop";
+  let currentRound = 0;
 
   const lines = trimmed.split(/\r?\n/);
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line) continue;
 
-    // Header comment metadata (# efkit 排轴 | 编队: ... | 主控: ... | 冷启动)
-    if (line.startsWith("#") || line.startsWith("//") || line.startsWith("[efkit")) {
+    if (
+      line.startsWith("#") ||
+      line.startsWith("//") ||
+      line.startsWith("[efkit")
+    ) {
       const ctrlMatch = /主控\s*[:：]\s*([^\s|,，/]+)/.exec(line);
-      if (ctrlMatch && COMBAT_CATALOG.operators[ctrlMatch[1]]) {
-        detectedMainControl = ctrlMatch[1];
-        mainCtrl = ctrlMatch[1];
+      const ctrlOp = ctrlMatch ? getCombatOperator(ctrlMatch[1]) : undefined;
+      if (ctrlOp) {
+        detectedMainControl = ctrlOp.name;
+        mainCtrl = ctrlOp.name;
       }
-      if (line.includes("热启动")) detectedStartMode = "hot";
-      else if (line.includes("冷启动")) detectedStartMode = "cold";
-
+      if (line.includes("热启动") || line.includes("满能爆发")) {
+        detectedScenario = "hot_burst";
+      } else if (line.includes("冷启动") || line.includes("常态循环")) {
+        detectedScenario = "sustained";
+      }
       const squadMatch = /编队\s*[:：]\s*([^|#]+)/.exec(line);
       if (squadMatch) {
         squadMatch[1]
           .split(/[/、,，+\s]+/)
-          .map((x) => x.trim())
-          .filter((x) => Boolean(COMBAT_CATALOG.operators[x]))
-          .forEach((op) => mentioned.add(op));
+          .map((x) => getCombatOperator(x.trim()))
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+          .forEach((op) => mentioned.add(op.name));
       }
       continue;
     }
@@ -442,11 +716,13 @@ export function parseRotationText(
       /^(?:充能轴?\s*第?\s*([一二三四])\s*轮|第\s*([一二三四])\s*轮)\s*[:：|-]\s*(.*)$/.exec(
         line
       );
-    const genericChargeHeader = /^(?:充能轴|充能阶段|蓄能轴)\s*[:：|-]\s*(.*)$/.exec(
-      line
-    );
+    const openerHeader = /^(?:起手铺垫|起手)\s*[:：|-]\s*(.*)$/.exec(line);
+    const genericChargeHeader =
+      /^(?:充能轴|充能阶段|充能循环|蓄能轴)\s*[:：|-]\s*(.*)$/.exec(line);
     const burstHeader =
-      /^(?:爆发轴|爆发阶段|爆发期|爆发|Burst)\s*[:：|-]\s*(.*)$/i.exec(line);
+      /^(?:爆发轴|爆发收尾|爆发阶段|爆发期|爆发|Burst)\s*[:：|-]\s*(.*)$/i.exec(
+        line
+      );
 
     if (chargeHeader) {
       const rNum = Number(
@@ -456,47 +732,53 @@ export function parseRotationText(
           chargeHeader[4] ||
           1
       );
-      explicitRoundKey = `charge-${Math.max(1, rNum)}`;
-      explicitRoundLabel = `充能第 ${Math.max(1, rNum)} 轮`;
-      explicitPhase = "charge";
+      currentSection = "charge_loop";
+      currentRound = Math.max(0, rNum - 1);
       body = chargeHeader[5] ?? "";
     } else if (chineseRoundHeader) {
       const mapCn: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4 };
       const rNum =
         mapCn[chineseRoundHeader[1] || chineseRoundHeader[2] || "一"] ?? 1;
-      explicitRoundKey = `charge-${rNum}`;
-      explicitRoundLabel = `充能第 ${rNum} 轮`;
-      explicitPhase = "charge";
+      currentSection = "charge_loop";
+      currentRound = Math.max(0, rNum - 1);
       body = chineseRoundHeader[3] ?? "";
+    } else if (openerHeader) {
+      currentSection = "opener";
+      currentRound = 0;
+      body = openerHeader[1] ?? "";
     } else if (genericChargeHeader) {
-      explicitRoundKey = "charge-1";
-      explicitRoundLabel = "充能第 1 轮";
-      explicitPhase = "charge";
+      currentSection = "charge_loop";
+      currentRound = 0;
       body = genericChargeHeader[1] ?? "";
     } else if (burstHeader) {
-      explicitRoundKey = "burst";
-      explicitRoundLabel = "爆发轴";
-      explicitPhase = "burst";
+      currentSection = "burst_payoff";
+      currentRound = 0;
       body = burstHeader[1] ?? "";
     }
 
     if (!body.trim()) continue;
 
-    // Split step tokens by arrows, commas, pipes, slashes, or whitespace
-    const rawTokens = body
-      .replace(/->|=>|→|➡|›|»/g, "|")
+    const rawTokens = shieldMultiPartSkillKeywords(
+      body.replace(/->|=>|→|➡|›|»/g, "|")
+    )
       .split(/[|,，;；/、>]+|\s{1,}/)
-      .map((t) => t.trim())
+      .map((t) => unshieldToken(t).trim())
       .filter(Boolean);
 
-    // Re-join split "operator + space + action" pairs like ["祀", "战技"]
     const mergedTokens: string[] = [];
     for (let i = 0; i < rawTokens.length; i++) {
       const cur = rawTokens[i];
       const next = rawTokens[i + 1];
-      const curOp =
-        COMBAT_CATALOG.operators[cur] ? cur : OPERATOR_ALIASES[cur];
-      if (curOp && next && resolveActionSuffix(next) !== null) {
+      const curOp = getCombatOperator(cur)?.name ?? OPERATOR_ALIASES[cur];
+      const nextMatchesCurOpSkill =
+        Boolean(curOp && next) &&
+        (resolveActionSuffix(next) !== null ||
+          CATALOG_SKILL_RULES.some(
+            (r) =>
+              r.operatorName === curOp &&
+              (next === r.keyword || next.includes(r.keyword))
+          ));
+      if (curOp && next && nextMatchesCurOpSkill) {
         mergedTokens.push(`${curOp}${next}`);
         i += 1;
       } else {
@@ -510,16 +792,31 @@ export function parseRotationText(
         unparsedTokens.push(tok);
         continue;
       }
-      for (const item of parsedList) {
-        mentioned.add(item.operatorName);
-        steps.push({
+      for (const atom of parsedList) {
+        if (atom.action === "ignore_normal") continue;
+        mentioned.add(atom.operatorName);
+        const slotIdx = Math.max(
+          0,
+          squad.findIndex((s) => s.operatorName === atom.operatorName)
+        );
+        const inferredSection: SectionKind =
+          atom.action === "ultimate" || atom.action === "ultimate_p2"
+            ? "burst_payoff"
+            : currentSection;
+        const atomId: OperatorId | "" = resolveOperatorId(atom.operatorName) ?? "";
+        program.push({
           id: `imp-${Date.now()}-${++seq}`,
-          operatorName: item.operatorName,
-          kind: item.kind,
-          ...(item.waitSeconds != null ? { waitSeconds: item.waitSeconds } : {}),
-          ...(explicitPhase ? { phase: explicitPhase } : {}),
-          ...(explicitRoundKey ? { roundKey: explicitRoundKey } : {}),
-          ...(explicitRoundLabel ? { roundLabel: explicitRoundLabel } : {}),
+          slot: slotIdx,
+          operatorId: atomId,
+          operatorName: atomId ? OPERATOR_META[atomId].name : atom.operatorName,
+          action: atom.action,
+          formId: normalizeCanonicalFormId(atom.formId),
+          cue: atom.action === "hold" ? "immediate" : "on_ready",
+          cueValue: 0,
+          holdKind: atom.holdKind,
+          holdMs: atom.holdMs,
+          section: inferredSection,
+          loopRound: inferredSection === "charge_loop" ? currentRound : 0,
         });
       }
     }
@@ -531,70 +828,53 @@ export function parseRotationText(
   );
 
   return {
-    steps,
+    program,
     mentionedOperators,
     missingFromSquad,
     detectedMainControl,
-    detectedStartMode,
+    detectedScenario,
     unparsedTokens,
   };
 }
 
-/**
- * Generates a realistic flawed external rotation for the user's current squad
- * so users can immediately test-drive solver problem detection and side-by-side comparison.
- */
 export function buildSampleFlawedRotationText(
-  squad: readonly OperatorCombatLoadout[],
+  squad: readonly SlotLoadoutState[],
   mainControlOp: string
 ): { title: string; text: string } {
   const names = squad.map((s) => s.operatorName).filter(Boolean);
   const has = (nm: string) => names.includes(nm);
 
-  if (has("祀") && has("别礼") && has("汤汤") && has("诀")) {
+  if (has(OPERATOR_META[OPERATOR_ID.si].name) && has(OPERATOR_META[OPERATOR_ID.last_rite].name) && has(OPERATOR_META[OPERATOR_ID.tangtang].name) && has(OPERATOR_META[OPERATOR_ID.arcane].name)) {
     return {
-      title: "社区常见错轴：不满冰强开噬冬 + 卡技力连按战技 + 主C先大丢拐",
+      title: "社区常见错轴：不满冰强开噬冬 + 主核先大丢破晦增幅",
       text: [
-        "# 外部排轴示例（含多处实战卡手与乘区错位）",
-        "充能第 1 轮: 祀战技 > 汤汤战技 > 别礼连携 > 祀连携 > 汤汤战技 > 诀战技 > 祀重击*3",
-        "爆发轴: 别礼终结 > 祀终结 > 诀终结 > 祀下落 > 汤汤终结 > 诀二段",
+        "# 外部排轴示例（测试阻塞定位与掉拐审计）",
+        "充能第 1 轮: 祀战技 > 别礼连携 > 汤汤战技 > 祀连携 > 诀战技",
+        "爆发轴: 别礼终结 > 祀终结 > 诀终结 > 汤汤终结 > 祀下落 > 诀二段",
       ].join("\n"),
     };
   }
 
-  if (has("庄方宜") && has("佩丽卡")) {
-    const sup = has("弧光") ? "弧光" : names[2] ?? "庄方宜";
+  if (has(OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name) && has(OPERATOR_META[OPERATOR_ID.perlica].name)) {
+    const sup = has(OPERATOR_META[OPERATOR_ID.arclight].name) ? OPERATOR_META[OPERATOR_ID.arclight].name : (names[2] ?? OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name);
     const fourth = names[3] ?? mainControlOp;
     return {
-      title: "社区常见错轴：辅助抢吃导电 + 无导电空放惊霆诀 + 不满9剑提前开大",
+      title: "社区常见错轴：未触发连携硬按 + 主核先大丢拐",
       text: [
         "# 外部电队错轴示例",
-        `充能第 1 轮: 佩丽卡战技 > 庄方宜重击 > 佩丽卡连携 > ${sup}战技 > 庄方宜战技 > 庄方宜战技 > 庄方宜战技 > 庄方宜重击*3`,
-        `爆发轴: 庄方宜终结 > ${fourth}终结 > 庄方宜战技 > 庄方宜战技`,
+        `充能第 1 轮: 佩丽卡连携 > ${sup}战技 > 庄方宜战技 > 庄方宜战技`,
+        `爆发轴: 庄方宜终结 > ${fourth}终结 > 庄方宜战技`,
       ].join("\n"),
     };
   }
 
-  if (has("莱万汀")) {
-    const sub1 = names.find((n) => n !== "莱万汀") ?? "莱万汀";
-    const sub2 = names.find((n) => n !== "莱万汀" && n !== sub1) ?? sub1;
-    return {
-      title: "社区常见错轴：连按高耗战技卡技力 + 未满能/未叠满熔火抢开黄昏",
-      text: [
-        "# 外部火队错轴示例",
-        `充能第 1 轮: ${sub1}战技 > 莱万汀战技 > ${sub2}战技 > 莱万汀连携 > 莱万汀重击*3`,
-        `爆发轴: 莱万汀终结 > ${sub1}终结 > 莱万汀战技 > 莱万汀重击*2`,
-      ].join("\n"),
-    };
-  }
-
-  const carry = resolvePrimaryCarryLoadout(squad).operatorName;
+  const carry = names[0] ?? mainControlOp;
   const sup1 = names.find((n) => n !== carry) ?? carry;
   const sup2 = names.find((n) => n !== carry && n !== sup1) ?? sup1;
   return {
-    title: "常见错轴示例：无前置强开连携 + 连放战技卡技力 + 主C裸开终结技",
+    title: "常见错轴示例：无前置强开连携 + 主核裸开终结技",
     text: [
-      `充能第 1 轮: ${carry}连携 > ${sup1}战技 > ${sup2}战技 > ${carry}战技 > ${mainControlOp}重击*3`,
+      `充能第 1 轮: ${carry}连携 > ${sup1}战技 > ${sup2}战技 > ${carry}战技`,
       `爆发轴: ${carry}终结 > ${sup1}终结 > ${sup2}终结 > ${carry}战技`,
     ].join("\n"),
   };

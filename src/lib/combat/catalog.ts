@@ -1,43 +1,34 @@
 import rawCombatCatalog from "../../data/combat-catalog.json";
+import { OPERATOR_ID, resolveOperatorId, type OperatorId, type OperatorSlug } from "../operators.gen";
+import type {
+  AttrKey,
+  CombatElement,
+  CueConditionKind,
+  DerivedMovePolicyMode,
+  EnemyTargetConfig,
+  GearScope,
+  HoldKind,
+  InstructionActionKind,
+  ProgressionSource,
+  ResolvedRole,
+  RoleIntent,
+  ScenarioMode,
+  SectionKind,
+  TierKey,
+  TimelineActionKind,
+} from "./types";
 
-export type CombatElement = "Physical" | "Fire" | "Pulse" | "Cryst" | "Natural";
-export type AttrKey = "str" | "agi" | "wisd" | "will";
-export type CombatRole = "main_dps" | "sub_dps" | "battery" | "support";
-export type BattleSkillRule = "auto" | "max_stack" | "conserve";
-export type UltRule = "align_burst" | "asap";
-export type StartMode = "cold" | "hot";
+export type {
+  AttrKey,
+  CombatElement,
+  EnemyTargetConfig,
+  TimelineActionKind,
+};
 
-export type TimelineActionKind =
-  | "attack_chain"
-  | "plunging_attack"
-  | "battle_skill"
-  | "liino_toggle"
-  | "stance_cancel"
-  | "combo_skill"
-  | "ultimate_skill"
-  | "ultimate_p2"
-  | "field_pickup"
-  | "finisher"
-  | "wait_sp";
-
-export interface RotationStepSpec {
-  id: string;
-  operatorName: string;
-  kind: TimelineActionKind;
-  /** Wait duration in seconds when kind === "wait_sp" */
-  waitSeconds?: number;
-  /** Optional explicit phase & round grouping preserved from Rust Beam-Search solver */
-  phase?: "charge" | "ready" | "setup" | "burst";
-  roundKey?: string;
-  roundLabel?: string;
-}
-
-export interface EnemyTargetConfig {
-  enemyId: string;
-  level: number;
-  def: number;
-  res: Record<CombatElement, number>;
-}
+/** Official Endfield SP bar natural recovery: 1 bar (100 SP) per 12.5s = 8.0 SP/s */
+export const SP_NATURAL_REGEN_PER_SEC = 8.0;
+/** Base Ultimate Energy earned per 100 SP (1 bar) consumed by the team */
+export const SP_TO_ULT_BASE_PER_BAR = 6.5;
 
 export const ELEMENT_LABELS: Record<CombatElement, string> = {
   Physical: "物理",
@@ -62,26 +53,85 @@ export const ATTR_LABELS: Record<AttrKey, string> = {
   will: "意志",
 };
 
-export const ROLE_LABELS: Record<CombatRole, string> = {
-  main_dps: "核心主C",
-  sub_dps: "速切副C",
-  battery: "充能回技",
-  support: "增伤减抗",
+export const ROLE_INTENT_LABELS: Record<RoleIntent, string> = {
+  auto: "自动识别",
+  primary_core: "主核输出",
+  sub_core: "副核协同",
+  pure_support: "纯辅工具人",
 };
 
-export const TIMELINE_ACTION_LABELS: Record<TimelineActionKind, string> = {
-  attack_chain: "普攻连段 + 重击",
-  plunging_attack: "下落攻击（引爆水阵）",
-  battle_skill: "战技",
-  liino_toggle: "开关战技（耗0.25格刷充能）",
-  stance_cancel: "收笔 / 提前引爆",
-  combo_skill: "连携技",
-  ultimate_skill: "终结技",
-  ultimate_p2: "二段大招（破晦诀明）",
-  field_pickup: "顺路拾武 / 捡点心",
-  finisher: "失衡处决",
-  wait_sp: "走位攒技力 / 等CD",
+export const RESOLVED_ROLE_LABELS: Record<ResolvedRole, string> = {
+  primary_core: "主核输出",
+  sub_core: "副核协同",
+  pure_support: "纯辅工具人",
 };
+
+export const PROGRESSION_SOURCE_LABELS: Record<ProgressionSource, string> = {
+  roster: "我的名册",
+  benchmark_01: "0+1基准",
+  benchmark_56: "5+6满配",
+  custom: "自定义",
+};
+
+export const GEAR_SCOPE_LABELS: Record<GearScope, string> = {
+  keep_weapons: "保武配装",
+  weapons_and_equips: "武+装全配",
+  locked_only: "全锁排轴",
+};
+
+export const SCENARIO_MODE_LABELS: Record<ScenarioMode, string> = {
+  sustained: "常态循环",
+  hot_burst: "满能爆发",
+  timed: "限时挑战",
+};
+
+export const TIER_LABELS: Record<TierKey, string> = {
+  easy: "省心循环",
+  standard: "进阶标准",
+  limit: "极限上限",
+};
+
+export const DERIVED_POLICY_MODE_LABELS: Record<DerivedMovePolicyMode, string> =
+  {
+    auto: "自动权衡",
+    prefer: "偏好编入",
+    once_per_round: "每轮限1次",
+    forbid: "不使用",
+  };
+
+export const SECTION_KIND_LABELS: Record<SectionKind, string> = {
+  opener: "起手铺垫",
+  charge_loop: "充能循环",
+  charge_tail: "末轮微调",
+  burst_payoff: "爆发收尾",
+};
+
+export const CUE_CONDITION_LABELS: Record<CueConditionKind, string> = {
+  on_ready: "亮起即按",
+  after_final_strike: "重击后按",
+  at_inflict_stacks: "指定附着层数按",
+  at_break_stacks: "指定破防层数按",
+  inside_field: "领域内按",
+  after_p2_open: "二段解锁按",
+  immediate: "立即衔接",
+};
+
+export const HOLD_KIND_LABELS: Record<HoldKind, string> = {
+  max_stacks: "等满层附着/破防",
+  pool_settle: "等笔意真伤结算",
+  custom_duration: "自定义停手等待",
+};
+
+export const INSTRUCTION_ACTION_LABELS: Record<InstructionActionKind, string> =
+  {
+    battle: "战技",
+    combo: "连携技",
+    ultimate: "终结技",
+    ultimate_p2: "二段终结技",
+    plunge: "下落攻击",
+    pickup: "顺路拾取",
+    hold: "战术停手等待",
+  };
 
 /**
  * Formats internal 0..300 SP points into Endfield HUD SP bars (`1 格 = 100 技力`, max `3 格`).
@@ -148,8 +198,11 @@ export interface CombatPotentialTier {
 }
 
 export interface CombatCatalogOperator {
-  id: string;
+  id: OperatorId;
+  slug: OperatorSlug;
   name: string;
+  enName: string;
+  portrait: string;
   rarity: number;
   element: CombatElement;
   profession: number;
@@ -245,15 +298,11 @@ export interface CombatCatalog {
   enemies: CombatEnemyTemplate[];
 }
 
-/**
- * Normalizes interpuncts (\u00b7) to plain spaces once at catalog ingress so
- * downstream simulation labels and UI views never need defensive string stripping.
- */
 function normalizeCatalogStrings<T>(value: T): T {
   if (typeof value === "string") {
-    return (value.includes("\u00b7")
-      ? value.replace(/\u00b7/g, " ")
-      : value) as unknown as T;
+    return (
+      value.includes("\u00b7") ? value.replace(/\u00b7/g, " ") : value
+    ) as unknown as T;
   }
   if (Array.isArray(value)) {
     return value.map((item) => normalizeCatalogStrings(item)) as unknown as T;
@@ -272,6 +321,15 @@ export const COMBAT_CATALOG: CombatCatalog = normalizeCatalogStrings(
   rawCombatCatalog as unknown as CombatCatalog
 );
 
+export function getCombatOperator(
+  idOrName: string | null | undefined
+): CombatCatalogOperator | undefined {
+  const id = resolveOperatorId(idOrName);
+  return id ? COMBAT_CATALOG.operators[id] : undefined;
+}
+
+export const RAW_COMBAT_CATALOG_JSON: string = JSON.stringify(COMBAT_CATALOG);
+
 export const EQUIP_BY_ID = new Map<string, CombatT4Equip>(
   COMBAT_CATALOG.t4Equips.map((e) => [e.id, e])
 );
@@ -281,6 +339,33 @@ export const EQUIPS_BY_PART: Record<0 | 1 | 2, CombatT4Equip[]> = {
   1: COMBAT_CATALOG.t4Equips.filter((e) => e.part === 1),
   2: COMBAT_CATALOG.t4Equips.filter((e) => e.part === 2),
 };
+
+const EQUIP_COUNT_BY_SUIT = new Map<string, number>();
+for (const partEquips of Object.values(EQUIPS_BY_PART)) {
+  for (const eq of partEquips) {
+    if (!eq.suitId) continue;
+    EQUIP_COUNT_BY_SUIT.set(
+      eq.suitId,
+      (EQUIP_COUNT_BY_SUIT.get(eq.suitId) ?? 0) + 1
+    );
+  }
+}
+
+const HAS_REAL_T4_COMBAT_SUITS = Object.values(COMBAT_CATALOG.suits).some(
+  (suit) =>
+    suit.id !== "suit_generaltype" &&
+    suit.id !== "suit_heal01" &&
+    (EQUIP_COUNT_BY_SUIT.get(suit.id) ?? 0) >= 3
+);
+
+export const ACTIVE_T4_SUITS: readonly CombatEquipSuit[] = Object.values(
+  COMBAT_CATALOG.suits
+).filter(
+  (suit) =>
+    (EQUIP_COUNT_BY_SUIT.get(suit.id) ?? 0) >= 3 &&
+    (!HAS_REAL_T4_COMBAT_SUITS ||
+      (suit.id !== "suit_generaltype" && suit.id !== "suit_heal01"))
+);
 
 export const RESISTANCE_GRADES: readonly {
   grade: string;
@@ -305,63 +390,82 @@ export function resistanceToGrade(res: number): string {
   return "S";
 }
 
-export function getSkillBlackboard(
-  skill: CombatSkillEntry | undefined,
-  subIndex: number,
-  level: number,
-  operatorName?: string,
-  potentialLevel = 0,
-  slotKey?: "attack" | "battle" | "combo" | "ultimate"
-): Record<string, number> {
-  const sub = skill?.subSkills?.[subIndex];
-  if (!sub || !sub.levels.length) return {};
-  const idx = Math.max(0, Math.min(sub.levels.length - 1, Math.round(level) - 1));
-  const base = sub.levels[idx] ?? {};
-  if (!operatorName || potentialLevel <= 0 || !slotKey) return base;
-  const pots = COMBAT_CATALOG.operators[operatorName]?.potentials;
-  if (!pots?.length) return base;
-  const out: Record<string, number> = { ...base };
-  for (const p of pots) {
-    if (p.level > potentialLevel || !p.bbMods) continue;
-    for (const mod of p.bbMods) {
-      if (mod.slot !== slotKey) continue;
-      if (mod.op === "add") {
-        out[mod.key] = (out[mod.key] ?? 0) + mod.value;
-      } else if (mod.op === "mul") {
-        if (out[mod.key] !== undefined) {
-          out[mod.key] = out[mod.key] * mod.value;
-        }
-      } else if (mod.op === "set") {
-        out[mod.key] = mod.value;
+export function actionKindToTimelineKind(
+  action: InstructionActionKind,
+  formId?: string
+): TimelineActionKind {
+  switch (action) {
+    case "plunge":
+      return "plunging_attack";
+    case "combo":
+      return "combo_skill";
+    case "ultimate":
+      return "ultimate_skill";
+    case "ultimate_p2":
+      return "ultimate_p2";
+    case "pickup":
+      return "field_pickup";
+    case "hold":
+      return "wait_sp";
+    case "battle":
+      if (
+        formId === "liino_cancel" ||
+        formId === "toggle" ||
+        formId === "cancel"
+      ) {
+        return "liino_toggle";
       }
-    }
+      if (
+        formId === "arcane_detonate" ||
+        formId === "mimino_cancel" ||
+        formId === "detonate" ||
+        formId === "si_ink_close"
+      ) {
+        return "stance_cancel";
+      }
+      return "battle_skill";
   }
-  return out;
 }
 
-export function getSkillCooldown(
-  skill: CombatSkillEntry | undefined,
-  level: number
-): number {
-  const sub = skill?.subSkills?.[0];
-  if (!sub || !sub.cds.length) return skill?.cd ?? 0;
-  if (sub.cds.length === 1) return sub.cds[0];
-  const idx = Math.max(0, Math.min(sub.cds.length - 1, Math.round(level) - 1));
-  return sub.cds[idx] ?? skill?.cd ?? 0;
+export function timelineKindToInstructionAction(kind: TimelineActionKind): {
+  action: InstructionActionKind;
+  formId?: string;
+} {
+  switch (kind) {
+    case "plunging_attack":
+      return { action: "plunge" };
+    case "combo_skill":
+      return { action: "combo" };
+    case "ultimate_skill":
+      return { action: "ultimate" };
+    case "ultimate_p2":
+      return { action: "ultimate_p2" };
+    case "field_pickup":
+      return { action: "pickup" };
+    case "wait_sp":
+      return { action: "hold" };
+    case "liino_toggle":
+      return { action: "battle", formId: "liino_cancel" };
+    case "stance_cancel":
+      return { action: "battle", formId: "arcane_detonate" };
+    case "battle_skill":
+    case "attack_chain":
+      return { action: "battle" };
+  }
 }
 
 export function resolveStepSkillIcon(
-  operatorName: string,
+  operatorIdOrName: string,
   kind: TimelineActionKind,
   actionLabel?: string
 ): string {
-  const op = COMBAT_CATALOG.operators[operatorName];
+  const op = getCombatOperator(operatorIdOrName);
   if (!op) return "/images/skills/icon_attack_sword.png";
 
   if (kind === "plunging_attack") {
     return "/images/skills/icon_attackskillbig_down.png";
   }
-  if (kind === "attack_chain" || kind === "finisher") {
+  if (kind === "attack_chain") {
     return op.skills.attack.icon;
   }
   if (kind === "combo_skill") {
@@ -383,7 +487,7 @@ export function resolveStepSkillIcon(
     );
   }
   if (kind === "battle_skill") {
-    if (operatorName === "弭弗") {
+    if (op.id === OPERATOR_ID.mifu) {
       if (
         actionLabel?.startsWith("清波 追形") ||
         (actionLabel?.includes("追形") && !actionLabel?.startsWith("清波 开天"))
@@ -400,16 +504,17 @@ export function resolveStepSkillIcon(
         );
       }
     }
-    if (operatorName === "卡缪" && actionLabel?.includes("追猎")) {
+    if (op.id === OPERATOR_ID.camille && actionLabel?.includes("追猎")) {
       return op.skills.combo.icon;
     }
     if (
-      (operatorName === "莱万汀" &&
+      (op.id === OPERATOR_ID.laevatain &&
         (actionLabel?.includes("强化") || actionLabel?.includes("黄昏"))) ||
-      (operatorName === "明河" && actionLabel?.includes("奔霆")) ||
-      (operatorName === "祀" && actionLabel?.includes("起墨")) ||
-      (operatorName === "米米诺" && actionLabel?.includes("区域肃清")) ||
-      (operatorName === "噗切娜" && actionLabel?.includes("离我的朋友远点"))
+      (op.id === OPERATOR_ID.argent_flow && actionLabel?.includes("奔霆")) ||
+      (op.id === OPERATOR_ID.si &&
+        (actionLabel?.includes("起墨") || actionLabel?.includes("收笔"))) ||
+      (op.id === OPERATOR_ID.mimino && actionLabel?.includes("区域肃清")) ||
+      (op.id === OPERATOR_ID.purrchena && actionLabel?.includes("离我的朋友远点"))
     ) {
       return (
         op.skills.battle.subSkills.find((s) => s.icon)?.icon ??
@@ -419,4 +524,17 @@ export function resolveStepSkillIcon(
     return op.skills.battle.icon;
   }
   return op.skills.attack.icon;
+}
+
+export function resolveCueSkillIcon(
+  operatorName: string,
+  action: InstructionActionKind,
+  formId?: string,
+  actionLabel?: string
+): string {
+  return resolveStepSkillIcon(
+    operatorName,
+    actionKindToTimelineKind(action, formId),
+    actionLabel
+  );
 }

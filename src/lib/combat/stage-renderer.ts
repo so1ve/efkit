@@ -1,10 +1,11 @@
 import { resolveOperatorPortraitUrl } from "../game-data";
+import { OPERATOR_ID, OPERATOR_META, resolveOperatorId } from "../operators.gen";
 import {
-  COMBAT_CATALOG,
+  getCombatOperator,
   resolveStepSkillIcon,
   type CombatElement,
 } from "./catalog";
-import type { OperatorCombatLoadout } from "./panel";
+import type { OperatorCombatLoadout } from "./types";
 import type { PlaybackFrameSnapshot } from "./playback";
 
 export interface ElemPalette {
@@ -531,7 +532,7 @@ export function renderCombatStageFrame({
     const isAssist = followUpOp === nm;
     if (!isDirectCaster && !isAssist) return;
 
-    const opMeta = COMBAT_CATALOG.operators[nm];
+    const opMeta = getCombatOperator(nm);
     const isMeleeTeammate =
       (opMeta?.weaponType ?? 1) !== 2 && (opMeta?.weaponType ?? 1) !== 6;
     const entryOriginX = mainHomeX - (isCompact ? 32 : 52);
@@ -596,8 +597,8 @@ export function renderCombatStageFrame({
       }
       activeCasterPos = { x: drawX, y: drawY };
     } else if (isAssist) {
-      drawX = nm === "别礼" ? bossX - 46 : mainHomeX + 34;
-      drawY = nm === "别礼" ? bossY - 24 : groundY - 38;
+      drawX = resolveOperatorId(nm) === OPERATOR_ID.last_rite ? bossX - 46 : mainHomeX + 34;
+      drawY = resolveOperatorId(nm) === OPERATOR_ID.last_rite ? bossY - 24 : groundY - 38;
     }
 
     const offAirH = Math.max(0, groundY - baseGroundOffset - drawY);
@@ -639,7 +640,7 @@ export function renderCombatStageFrame({
     const mainImg = imageCache.get(resolveOperatorPortraitUrl(mainName));
     const mainIsCaster =
       activeStep != null && activeStep.operatorName === mainName;
-    const mainWpn = COMBAT_CATALOG.operators[mainName]?.weaponType ?? 1;
+    const mainWpn = getCombatOperator(mainName)?.weaponType ?? 1;
     const isMeleeMain = mainWpn !== 2 && mainWpn !== 6;
 
     const mainGroundOffset = isCompact ? 22 : 24;
@@ -751,7 +752,7 @@ export function renderCombatStageFrame({
     ctx.fill();
 
     const zhuangMech = frame.liveHud.mechanisms.find(
-      (m) => m.operatorName === "庄方宜" && m.label === "青霆剑"
+      (m) => resolveOperatorId(m.operatorName) === OPERATOR_ID.zhuang_fangyi && m.label === "青霆剑"
     );
     if (zhuangMech && (zhuangMech.stacks ?? 0) > 0) {
       const cnt = zhuangMech.stacks ?? 0;
@@ -792,7 +793,7 @@ export function renderCombatStageFrame({
       ctx.restore();
     }
 
-    if (frame.liveHud.activeUltDurations["莱万汀"]) {
+    if (frame.liveHud.activeUltDurations[OPERATOR_META[OPERATOR_ID.laevatain].name]) {
       ctx.save();
       ctx.strokeStyle = "#ff5a36";
       ctx.shadowColor = "rgba(255, 90, 54, 0.9)";
@@ -804,7 +805,7 @@ export function renderCombatStageFrame({
       ctx.restore();
     }
 
-    if (frame.liveHud.activeUltDurations["伊冯"]) {
+    if (frame.liveHud.activeUltDurations[OPERATOR_META[OPERATOR_ID.yvonne].name]) {
       const orbitAng = frame.timeSec * 3.6;
       const dx = mx - 24 + Math.cos(orbitAng) * 8;
       const dy = my - 18 + Math.sin(orbitAng * 1.4) * 5;
@@ -1150,7 +1151,7 @@ export function renderCombatStageFrame({
       ctx.stroke();
       ctx.restore();
 
-      if (followUpOp === "汤汤") {
+      if (resolveOperatorId(followUpOp) === OPERATOR_ID.tangtang) {
         const wPal = ELEM_PALETTES.Cryst;
         ctx.save();
         ctx.globalAlpha = fade;
@@ -1179,7 +1180,7 @@ export function renderCombatStageFrame({
         beatP,
         16,
         60,
-        followUpOp === "汤汤" ? ELEM_PALETTES.Cryst : palette,
+        resolveOperatorId(followUpOp) === OPERATOR_ID.tangtang ? ELEM_PALETTES.Cryst : palette,
         42
       );
     } else if (
@@ -1277,7 +1278,7 @@ export function renderCombatStageFrame({
         ctx.restore();
       }
 
-      if (casterName === "别礼" || casterName === "赛希") {
+      if (resolveOperatorId(casterName) === OPERATOR_ID.last_rite || resolveOperatorId(casterName) === OPERATOR_ID.xaihi) {
         ctx.save();
         ctx.globalAlpha = fade;
         ctx.shadowColor = palette.glow;
@@ -1302,9 +1303,9 @@ export function renderCombatStageFrame({
           fade
         );
         ctx.restore();
-      } else if (casterName === "庄方宜" || casterName === "佩丽卡") {
+      } else if (resolveOperatorId(casterName) === OPERATOR_ID.zhuang_fangyi || resolveOperatorId(casterName) === OPERATOR_ID.perlica) {
         const swordCnt =
-          casterName === "庄方宜"
+          resolveOperatorId(casterName) === OPERATOR_ID.zhuang_fangyi
             ? Math.max(
                 3,
                 Math.min(
@@ -1338,7 +1339,7 @@ export function renderCombatStageFrame({
           ctx.stroke();
         }
         ctx.restore();
-      } else if (casterName === "汤汤") {
+      } else if (resolveOperatorId(casterName) === OPERATOR_ID.tangtang) {
         ctx.save();
         ctx.globalAlpha = fade;
         ctx.shadowColor = palette.glow;
@@ -1358,7 +1359,7 @@ export function renderCombatStageFrame({
           ctx.fillRect(bossX + dx - 8, groundY - hCol, 16, hCol);
         });
         ctx.restore();
-      } else if (casterName === "祀" || casterName === "诀") {
+      } else if (resolveOperatorId(casterName) === OPERATOR_ID.si || resolveOperatorId(casterName) === OPERATOR_ID.arcane) {
         ctx.save();
         ctx.globalAlpha = fade;
         ctx.shadowColor = palette.glow;
@@ -1668,7 +1669,7 @@ export function renderCombatStageFrame({
       );
     }
 
-    if (followUpOp === "别礼") {
+    if (resolveOperatorId(followUpOp) === OPERATOR_ID.last_rite) {
       drawCrescentSlash(
         ctx,
         hitCenterX,
@@ -1682,7 +1683,7 @@ export function renderCombatStageFrame({
         ELEM_PALETTES.Cryst,
         Math.max(0.25, frame.hitPulse)
       );
-    } else if (followUpOp === "诀") {
+    } else if (resolveOperatorId(followUpOp) === OPERATOR_ID.arcane) {
       ctx.save();
       ctx.globalAlpha = Math.max(0.35, frame.hitPulse);
       ctx.shadowColor = ELEM_PALETTES.Natural.glow;

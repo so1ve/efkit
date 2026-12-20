@@ -1,37 +1,39 @@
+import { OPERATOR_ID, resolveOperatorId } from "../operators.gen";
 import {
-  COMBAT_CATALOG,
-  ELEMENT_LABELS,
-  formatSpBars,
+  actionKindToTimelineKind,
+  getCombatOperator,
+  ELEMENT_COLORS,
   resolveStepSkillIcon,
   type CombatElement,
-  type StartMode,
 } from "./catalog";
 import type {
-  RotationRoundSummary,
-  SingleModeSimulationResult,
-} from "./evaluate";
-import {
-  EMPTY_ENEMY_SNAPSHOT,
-  EMPTY_HUD_SNAPSHOT,
-  type StepEnemySnapshot,
-  type StepHudSnapshot,
-} from "./hud-snapshot";
-import type { OperatorCombatLoadout } from "./panel";
-import {
-  SP_NATURAL_REGEN_PER_SEC,
-  type RotationAxis,
-  type SimulatedTimelineStep,
-} from "./runtime";
+  CueInstructionReport,
+  HudKeyframe,
+  OperatorCombatLoadout,
+  OperatorMechanismBadge,
+  SimulatedTimelineStep,
+  StepEnemySnapshot,
+  StepHudSnapshot,
+  TierSolutionReport,
+} from "./types";
 
 export const PLAYBACK_SPEED_OPTIONS = [0.5, 1, 1.5, 2] as const;
 export type PlaybackSpeed = (typeof PLAYBACK_SPEED_OPTIONS)[number];
+
+export interface PlaybackRoundZone {
+  roundKey: string;
+  label: string;
+  startTime: number;
+  endTime: number;
+  axis: "charge" | "burst";
+}
 
 export interface PlaybackWindow {
   startSec: number;
   endSec: number;
   durationSec: number;
   steps: readonly SimulatedTimelineStep[];
-  rounds: readonly RotationRoundSummary[];
+  rounds: readonly PlaybackRoundZone[];
 }
 
 export type BeatMotionKind =
@@ -49,7 +51,6 @@ export type BeatMotionKind =
 
 export interface PlaybackSubBeat {
   index: number;
-  /** 1-based attack segment index (1..N) for attack_chain beats */
   segmentNumber?: number;
   subHitCount: number;
   label: string;
@@ -82,7 +83,6 @@ export interface LitComboPrompt {
   element: CombatElement;
   triggerSource: string;
   state: "ready" | "firing";
-  /** 0..1 progress (ring pulse when ready, activation burst when firing) */
   progress: number;
   isPrimaryNextE: boolean;
 }
@@ -109,6 +109,7 @@ export interface RecentKeyToken {
 
 export interface PlaybackFrameSnapshot {
   timeSec: number;
+  combatTimeSec: number;
   progressPct: number;
   activeStep: SimulatedTimelineStep | null;
   prevStep: SimulatedTimelineStep | null;
@@ -137,302 +138,128 @@ export interface PlaybackFrameSnapshot {
   livePoisePct: number;
   liveHud: StepHudSnapshot;
   liveMainControlOp: string;
-  /** 0..1 long-press hold progress during Ultimate initiation, or 0 otherwise */
   ultHoldProgress: number;
   enemyVisual: StepEnemySnapshot;
 }
+
+const EMPTY_ENEMY_VISUAL: StepEnemySnapshot = {
+  inflictElement: null,
+  inflictStacks: 0,
+  armorBreakStacks: 0,
+  isStaggered: false,
+  isFrozen: false,
+  isBurning: false,
+  isConduct: false,
+  isOmniConduct: false,
+  conductLevel: 0,
+  isCorrupt: false,
+  corruptResShred: 0,
+  fractureBonus: 0,
+  hasJsspsiInkPool: false,
+  jsspsiInkPoolText: "",
+  hasTangWaterField: false,
+  hasJueMatrix: false,
+  hasJuePrison: false,
+  hasEndminCrystal: false,
+  hasBoundaBomb: false,
+  hasMiminoUnit: false,
+  mingheYinleiStacks: 0,
+  hasRossiClaw: false,
+  vulnLabels: [],
+};
+
+const EMPTY_HUD_SNAPSHOT: StepHudSnapshot = {
+  mechanisms: [],
+  hudBuffChips: [],
+  activeUltDurations: {},
+  battleSkillOverride: {},
+};
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function easeOutCubic(x: number): number {
-  const t = clamp(x, 0, 1);
-  return 1 - (1 - t) * (1 - t) * (1 - t);
+export function cueToSimulatedStep(
+  cue: CueInstructionReport
+): SimulatedTimelineStep {
+  const kind = actionKindToTimelineKind(cue.action, cue.formId);
+  const startSec = cue.pressElapsedMs / 1000;
+  const minDur =
+    cue.action === "ultimate" || cue.action === "ultimate_p2"
+      ? Math.max(0.6, cue.cinematicMs / 1000)
+      : 0.45;
+  const endSec = Math.max(startSec + minDur, cue.releaseElapsedMs / 1000);
+  return {
+    index: cue.programIndex,
+    programIndex: cue.programIndex,
+    operatorName: cue.operatorName,
+    kind,
+    actionLabel: cue.actionLabel,
+    timeStart: startSec,
+    timeEnd: endSec,
+    spBefore: cue.spBefore,
+    spAfter: cue.spAfter,
+    totalDamage: cue.totalDamage,
+    cumulativeDamage: cue.cumulativeDamage,
+    triggerSource: cue.cueBadge,
+    orbHint: cue.cueBadge,
+    creditedFollowUpOperator: cue.followUpOperator,
+    creditedFollowUpDamage: cue.followUpDamage,
+    primaryBreakdown: cue.primaryBreakdown,
+    reactionBreakdown: cue.reactionBreakdown,
+  };
 }
 
-interface RawAttackSegment {
-  scale: number;
-  subHits: number;
-  poise: number;
-  atb: number;
+export function resolvePlaybackWindow(
+  solution: TierSolutionReport | null
+): PlaybackWindow {
+  if (!solution || solution.elapsedMs <= 0) {
+    return {
+      startSec: 0,
+      endSec: 1,
+      durationSec: 1,
+      steps: [],
+      rounds: [],
+    };
+  }
+  const endSec = Math.max(0.5, solution.elapsedMs / 1000);
+  const steps = solution.cues.map(cueToSimulatedStep);
+  const rounds: PlaybackRoundZone[] = solution.sections.map((s) => ({
+    roundKey: s.key,
+    label: s.title,
+    startTime: s.startElapsedMs / 1000,
+    endTime: Math.max(s.startElapsedMs / 1000 + 0.1, s.endElapsedMs / 1000),
+    axis: s.kind === "burst_payoff" ? "burst" : "charge",
+  }));
+  return {
+    startSec: 0,
+    endSec,
+    durationSec: endSec,
+    steps,
+    rounds,
+  };
 }
 
-function extractOperatorAttackSegments(
-  operatorName: string,
-  attackLevel = 12
-): RawAttackSegment[] {
-  const op = COMBAT_CATALOG.operators[operatorName];
-  const lvIdx = clamp(Math.round(attackLevel) - 1, 0, 11);
-  if (!op) {
-    return [
-      { scale: 0.45, subHits: 1, poise: 0, atb: 0 },
-      { scale: 0.55, subHits: 1, poise: 0, atb: 0 },
-      { scale: 0.65, subHits: 1, poise: 0, atb: 0 },
-      { scale: 1.15, subHits: 1, poise: 18, atb: 19 },
-    ];
-  }
-  const segs: RawAttackSegment[] = [];
-  for (const sub of op.skills.attack.subSkills) {
-    if (sub.id.includes("plunging") || sub.id.includes("power")) continue;
-    if (!sub.id.startsWith("attack")) continue;
-    const lv = sub.levels[lvIdx] ?? sub.levels[sub.levels.length - 1] ?? {};
-    const disp = lv.display_atk_scale ?? lv.atk_scale ?? 0.5;
-    const single = lv.atk_scale ?? disp;
-    const subHits =
-      single > 0.01 && disp > single * 1.45
-        ? clamp(Math.round(disp / single), 2, 6)
-        : 1;
-    segs.push({
-      scale: disp,
-      subHits,
-      poise: lv.poise ?? lv.attack_poise ?? 0,
-      atb: lv.atb ?? 0,
-    });
-  }
-  if (segs.length === 0) {
-    return [
-      { scale: 0.45, subHits: 1, poise: 0, atb: 0 },
-      { scale: 0.55, subHits: 1, poise: 0, atb: 0 },
-      { scale: 0.65, subHits: 1, poise: 0, atb: 0 },
-      { scale: 1.15, subHits: 1, poise: 18, atb: 19 },
-    ];
-  }
-  const last = segs[segs.length - 1];
-  if (last.poise <= 0) last.poise = 17;
-  if (last.atb <= 0) last.atb = 18;
-  return segs;
-}
-
-export function resolveStepActionElement(
-  step: SimulatedTimelineStep
-): CombatElement {
-  if (step.primaryBreakdown) {
-    return step.primaryBreakdown.element;
-  }
-  if (step.reactionBreakdown) {
-    return step.reactionBreakdown.element;
-  }
-  const op = COMBAT_CATALOG.operators[step.operatorName];
-  if (!op) return "Physical";
-  if (
-    (step.kind === "attack_chain" || step.kind === "plunging_attack") &&
-    op.skills.attack.desc.includes("物理伤害") &&
-    !step.actionLabel.includes("魔剑")
-  ) {
-    return "Physical";
-  }
-  return op.element;
-}
-
-export function buildStepOperationGuide(
+function buildCueGuide(
   step: SimulatedTimelineStep,
   squad: readonly OperatorCombatLoadout[],
   mainControlOp: string
 ): StepOperationGuide {
   const slotIdx = squad.findIndex((s) => s.operatorName === step.operatorName);
   const slotNumber = slotIdx >= 0 ? slotIdx + 1 : 1;
-  const loadout = slotIdx >= 0 ? squad[slotIdx] : squad[0];
-  const op = COMBAT_CATALOG.operators[step.operatorName];
+  const op = getCombatOperator(step.operatorName);
   const weaponType = op?.weaponType ?? 1;
-  const actionElement = resolveStepActionElement(step);
+  const actionElement =
+    step.primaryBreakdown?.element ??
+    step.reactionBreakdown?.element ??
+    op?.element ??
+    "Physical";
   const isOnFieldMain = step.operatorName === mainControlOp;
-  const stepDur = Math.max(0.05, step.timeEnd - step.timeStart);
-
-  if (step.kind === "attack_chain") {
-    if (step.actionLabel.includes("小嘀嗒强化连射")) {
-      return {
-        slotNumber,
-        isOnFieldMain,
-        weaponType,
-        actionElement,
-        attackSegmentCount: 4,
-        beats: [0, 1, 2, 3].map((idx) => ({
-          index: idx,
-          segmentNumber: idx + 1,
-          subHitCount: 2,
-          label: `连射${idx + 1}`,
-          keyToken: idx === 0 ? "连射" : "A",
-          startFrac: idx * 0.25,
-          endFrac: (idx + 1) * 0.25,
-          impactFrac: idx * 0.25 + 0.11,
-          motion: "light_slash" as const,
-          isHeavyFinal: false,
-          damageWeight: 0.25,
-        })),
-      };
-    }
-
-    if (step.actionLabel.includes("冷冻终结重击")) {
-      return {
-        slotNumber,
-        isOnFieldMain,
-        weaponType,
-        actionElement,
-        attackSegmentCount: 2,
-        beats: [
-          {
-            index: 0,
-            segmentNumber: 1,
-            subHitCount: 2,
-            label: "收尾连射",
-            keyToken: "A",
-            startFrac: 0,
-            endFrac: 0.42,
-            impactFrac: 0.2,
-            motion: "light_slash",
-            isHeavyFinal: false,
-            damageWeight: 0.18,
-          },
-          {
-            index: 1,
-            segmentNumber: 2,
-            subHitCount: 1,
-            label: "终结重击",
-            keyToken: "终结重",
-            startFrac: 0.42,
-            endFrac: 1.0,
-            impactFrac: 0.56,
-            motion: "heavy_strike",
-            isHeavyFinal: true,
-            damageWeight: 0.82,
-            poiseHit: 22,
-            spBurstGain: Math.max(0, step.spAfter - step.spBefore),
-          },
-        ],
-      };
-    }
-
-    const isInstantHeavy = step.actionLabel.includes("科技连击");
-    if (isInstantHeavy) {
-      return {
-        slotNumber,
-        isOnFieldMain,
-        weaponType,
-        actionElement,
-        attackSegmentCount: 1,
-        beats: [
-          {
-            index: 0,
-            segmentNumber: 1,
-            subHitCount: 1,
-            label: "瞬发重击",
-            keyToken: "重",
-            startFrac: 0,
-            endFrac: 1,
-            impactFrac: 0.26,
-            motion: "heavy_strike",
-            isHeavyFinal: true,
-            damageWeight: 1,
-            poiseHit: 18,
-            spBurstGain: Math.max(0, step.spAfter - step.spBefore),
-          },
-        ],
-      };
-    }
-
-    const isZhuangUlt3Hit = step.actionLabel.includes("天理合真");
-    const isLaevatUlt4Hit = step.actionLabel.includes("魔剑");
-    let segs = extractOperatorAttackSegments(
-      step.operatorName,
-      loadout?.skillLevels[0] ?? 12
-    );
-    if (isZhuangUlt3Hit) {
-      segs = [
-        { scale: 1.5, subHits: 1, poise: 0, atb: 0 },
-        { scale: 2.1, subHits: 2, poise: 0, atb: 0 },
-        { scale: 3.0, subHits: 1, poise: 18, atb: 20 },
-      ];
-    } else if (isLaevatUlt4Hit) {
-      segs = [
-        { scale: 1.46, subHits: 1, poise: 0, atb: 0 },
-        { scale: 1.82, subHits: 1, poise: 0, atb: 0 },
-        { scale: 2.6, subHits: 2, poise: 0, atb: 0 },
-        { scale: 4.56, subHits: 1, poise: 24, atb: 22 },
-      ];
-    }
-
-    const segCount = segs.length;
-    const totalScale = Math.max(
-      0.1,
-      segs.reduce((acc, s) => acc + s.scale, 0)
-    );
-    const lightCount = Math.max(1, segCount - 1);
-    // Natural, unhurried Endfield normal-attack pacing across 0.00..0.72, windup 0.72..0.80, heavy climax 0.80..1.00
-    const lightTotalSpan = 0.72;
-    const weights = segs
-      .slice(0, lightCount)
-      .map((s) => (s.subHits > 1 ? 1.16 : 1.0));
-    const weightSum = weights.reduce((a, b) => a + b, 0);
-    const beats: PlaybackSubBeat[] = [];
-
-    let cursor = 0;
-    for (let i = 0; i < lightCount; i++) {
-      const s = segs[i];
-      const span = (weights[i] / weightSum) * lightTotalSpan;
-      const startFrac = cursor;
-      const endFrac = cursor + span;
-      cursor = endFrac;
-      beats.push({
-        index: i,
-        segmentNumber: i + 1,
-        subHitCount: s.subHits,
-        label: `普攻${i + 1}段`,
-        keyToken: "A",
-        startFrac,
-        endFrac,
-        impactFrac: startFrac + span * 0.44,
-        motion: "light_slash",
-        isHeavyFinal: false,
-        damageWeight: s.scale / totalScale,
-      });
-    }
-
-    const finalSeg = segs[segCount - 1];
-    beats.push({
-      index: lightCount,
-      segmentNumber: segCount,
-      subHitCount: 1,
-      label: "重击蓄力",
-      keyToken: "",
-      startFrac: lightTotalSpan,
-      endFrac: 0.8,
-      impactFrac: 0.79,
-      motion: "heavy_windup",
-      isHeavyFinal: false,
-      damageWeight: 0,
-    });
-    beats.push({
-      index: lightCount + 1,
-      segmentNumber: segCount,
-      subHitCount: finalSeg.subHits,
-      label: `第${segCount}段 重击`,
-      keyToken: "重",
-      startFrac: 0.8,
-      endFrac: 1.0,
-      impactFrac: 0.82,
-      motion: "heavy_strike",
-      isHeavyFinal: true,
-      damageWeight: finalSeg.scale / totalScale,
-      poiseHit: finalSeg.poise,
-      spBurstGain: finalSeg.atb,
-    });
-
-    return {
-      slotNumber,
-      isOnFieldMain,
-      weaponType,
-      actionElement,
-      attackSegmentCount: segCount,
-      beats,
-    };
-  }
 
   if (step.kind === "plunging_attack") {
-    const triggersTangWave = step.creditedFollowUpOperator === "汤汤";
     return {
       slotNumber,
-      isOnFieldMain,
+      isOnFieldMain: true,
       weaponType,
       actionElement,
       attackSegmentCount: 0,
@@ -443,7 +270,7 @@ export function buildStepOperationGuide(
           label: "起跳",
           keyToken: "跳",
           startFrac: 0,
-          endFrac: 0.42,
+          endFrac: 0.38,
           impactFrac: 0.2,
           motion: "jump_rise",
           isHeavyFinal: false,
@@ -452,61 +279,17 @@ export function buildStepOperationGuide(
         {
           index: 1,
           subHitCount: 1,
-          label: triggersTangWave ? "下落爆浪" : "下落",
+          label: "下落爆浪",
           keyToken: "下落",
-          startFrac: 0.42,
-          endFrac: 1.0,
-          impactFrac: 0.5,
+          startFrac: 0.38,
+          endFrac: 1,
+          impactFrac: 0.52,
           motion: "plunge_slam",
           isHeavyFinal: true,
           damageWeight: 1,
-          poiseHit: triggersTangWave ? 20 : 10,
+          poiseHit: 20,
         },
       ],
-    };
-  }
-
-  if (step.kind === "battle_skill") {
-    const forcedWait = step.diag?.forcedSpWaitSec ?? 0;
-    const waitFrac =
-      forcedWait > 0.05 && forcedWait < stepDur
-        ? clamp(forcedWait / stepDur, 0.12, 0.75)
-        : 0;
-    const beats: PlaybackSubBeat[] = [];
-    if (waitFrac > 0) {
-      beats.push({
-        index: 0,
-        subHitCount: 1,
-        label: "过程回技",
-        keyToken: "",
-        startFrac: 0,
-        endFrac: waitFrac,
-        impactFrac: waitFrac * 0.5,
-        motion: "footwork_wait",
-        isHeavyFinal: false,
-        damageWeight: 0,
-      });
-    }
-    beats.push({
-      index: beats.length,
-      subHitCount: 1,
-      label: "战技",
-      keyToken: String(slotNumber),
-      startFrac: waitFrac,
-      endFrac: 1.0,
-      impactFrac: waitFrac + (1 - waitFrac) * 0.32,
-      motion: "skill_cast",
-      isHeavyFinal: false,
-      damageWeight: 1,
-    });
-
-    return {
-      slotNumber,
-      isOnFieldMain,
-      weaponType,
-      actionElement,
-      attackSegmentCount: 0,
-      beats,
     };
   }
 
@@ -549,8 +332,8 @@ export function buildStepOperationGuide(
           label: "长按蓄力",
           keyToken: `长按${slotNumber}`,
           startFrac: 0,
-          endFrac: 0.3,
-          impactFrac: 0.29,
+          endFrac: 0.26,
+          impactFrac: 0.25,
           motion: "ult_hold",
           isHeavyFinal: false,
           damageWeight: 0,
@@ -560,7 +343,7 @@ export function buildStepOperationGuide(
           subHitCount: 1,
           label: "终结技",
           keyToken: "",
-          startFrac: 0.3,
+          startFrac: 0.26,
           endFrac: 1,
           impactFrac: 0.42,
           motion: "ult_burst",
@@ -597,7 +380,7 @@ export function buildStepOperationGuide(
     };
   }
 
-  if (step.kind === "stance_cancel" || step.kind === "liino_toggle") {
+  if (step.kind === "liino_toggle" || step.kind === "stance_cancel") {
     return {
       slotNumber,
       isOnFieldMain,
@@ -608,7 +391,7 @@ export function buildStepOperationGuide(
         {
           index: 0,
           subHitCount: 1,
-          label: step.operatorName === "祀" ? "收笔" : "开关",
+          label: "派生",
           keyToken: String(slotNumber),
           startFrac: 0,
           endFrac: 1,
@@ -621,7 +404,7 @@ export function buildStepOperationGuide(
     };
   }
 
-  if (step.kind === "field_pickup") {
+  if (step.kind === "wait_sp" || step.kind === "field_pickup") {
     return {
       slotNumber,
       isOnFieldMain: true,
@@ -632,8 +415,8 @@ export function buildStepOperationGuide(
         {
           index: 0,
           subHitCount: 1,
-          label: "拾取",
-          keyToken: "拾取",
+          label: step.kind === "field_pickup" ? "拾取" : "停手等待",
+          keyToken: step.kind === "field_pickup" ? "拾取" : "等待",
           startFrac: 0,
           endFrac: 1,
           impactFrac: 0.5,
@@ -645,16 +428,9 @@ export function buildStepOperationGuide(
     };
   }
 
-  const isInkWait =
-    step.waitReason === "ink_settle" ||
-    step.orbHint?.includes("笔意") ||
-    step.actionLabel.includes("笔意");
-  const isComboCdWait =
-    step.waitReason === "combo_cd" ||
-    Boolean(step.orbHint?.startsWith("等待") && !isInkWait);
   return {
     slotNumber,
-    isOnFieldMain: true,
+    isOnFieldMain,
     weaponType,
     actionElement,
     attackSegmentCount: 0,
@@ -662,330 +438,68 @@ export function buildStepOperationGuide(
       {
         index: 0,
         subHitCount: 1,
-        label: isInkWait
-          ? "等待笔意炸"
-          : isComboCdWait
-            ? (step.orbHint ?? "等待连携")
-            : `回至${formatSpBars(step.spAfter)}`,
-        keyToken: isInkWait || isComboCdWait ? "等待" : "",
+        label: "战技",
+        keyToken: String(slotNumber),
         startFrac: 0,
         endFrac: 1,
-        impactFrac: isInkWait ? 0.92 : 0.5,
-        motion: "footwork_wait",
-        isHeavyFinal: isInkWait && step.totalDamage > 0,
-        damageWeight: step.totalDamage > 0 ? 1 : 0,
+        impactFrac: 0.32,
+        motion: "skill_cast",
+        isHeavyFinal: false,
+        damageWeight: 1,
       },
     ],
   };
 }
 
-function collectRecentKeyTokens(
-  steps: readonly SimulatedTimelineStep[],
-  uptoLocalIdx: number,
-  squad: readonly OperatorCombatLoadout[],
-  mainControlOp: string,
-  timeSec: number,
-  maxTokens = 16
-): RecentKeyToken[] {
-  const tokens: RecentKeyToken[] = [];
-  const startScan = Math.max(0, uptoLocalIdx - 12);
-
-  for (let i = startScan; i <= uptoLocalIdx; i++) {
-    const st = steps[i];
-    if (!st || timeSec + 1e-5 < st.timeStart) break;
-    const guide = buildStepOperationGuide(st, squad, mainControlOp);
-    const dur = Math.max(0.05, st.timeEnd - st.timeStart);
-
-    for (const beat of guide.beats) {
-      if (!beat.keyToken) continue;
-      const beatTime = st.timeStart + beat.startFrac * dur;
-      if (timeSec + 1e-5 < beatTime) break;
-
-      let category: KeyTokenCategory = "skill";
-      let actionTag = "战技";
-      if (st.kind === "combo_skill") {
-        category = "combo";
-        actionTag = "连携";
-      } else if (st.kind === "ultimate_skill" || st.kind === "ultimate_p2") {
-        category = "ult";
-        actionTag = st.kind === "ultimate_p2" ? "二段" : "终结";
-      } else if (st.kind === "attack_chain") {
-        category = beat.isHeavyFinal ? "heavy" : "attack";
-        actionTag = beat.isHeavyFinal ? "重击" : beat.label;
-      } else if (st.kind === "plunging_attack") {
-        category = beat.isHeavyFinal ? "heavy" : "move";
-        actionTag = beat.isHeavyFinal ? "下落" : "起跳";
-      } else if (st.kind === "stance_cancel") {
-        category = "skill";
-        actionTag = st.operatorName === "祀" ? "收笔" : "收尾";
-      } else if (st.kind === "liino_toggle") {
-        category = "skill";
-        actionTag = "开关";
-      } else if (st.kind === "wait_sp" || st.kind === "field_pickup") {
-        category = "wait";
-        actionTag =
-          st.kind === "field_pickup"
-            ? "拾取"
-            : st.waitReason === "combo_cd" && st.waitTargetOperator
-              ? `等${st.waitTargetOperator}连携`
-              : st.waitReason === "ink_settle"
-                ? "等笔意"
-                : "等待";
-      }
-
-      tokens.push({
-        id: `${st.index}-${beat.index}`,
-        key: beat.keyToken,
-        category,
-        operatorName: st.operatorName,
-        actionTag,
-        slotNumber: guide.slotNumber,
-        timeSec: beatTime,
-        isLatest: false,
-      });
+function findKeyframeAt(
+  keyframes: readonly HudKeyframe[],
+  timeMs: number
+): HudKeyframe | null {
+  if (keyframes.length === 0) return null;
+  let lo = 0;
+  let hi = keyframes.length - 1;
+  let best = keyframes[0];
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (keyframes[mid].elapsedMs <= timeMs + 1) {
+      best = keyframes[mid];
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
     }
   }
-
-  const sliced = tokens.slice(-maxTokens);
-  if (sliced.length > 0) {
-    sliced[sliced.length - 1] = {
-      ...sliced[sliced.length - 1],
-      isLatest: true,
-    };
-  }
-  return sliced;
+  return best;
 }
 
-function collectLitComboPrompts(
-  steps: readonly SimulatedTimelineStep[],
-  localIdx: number,
-  activeStep: SimulatedTimelineStep,
-  activeGuide: StepOperationGuide,
-  stepProgress: number,
-  squad: readonly OperatorCombatLoadout[]
-): LitComboPrompt[] {
-  const prompts: LitComboPrompt[] = [];
-  const seenOps = new Set<string>();
-
-  const pushPrompt = (
-    st: SimulatedTimelineStep,
-    state: "ready" | "firing",
-    progress: number,
-    isPrimaryNextE: boolean
-  ) => {
-    if (seenOps.has(st.operatorName)) return;
-    seenOps.add(st.operatorName);
-    const sIdx = squad.findIndex((s) => s.operatorName === st.operatorName);
-    const op = COMBAT_CATALOG.operators[st.operatorName];
-    const isRossiP2 =
-      st.operatorName === "洛茜" &&
-      (st.actionLabel.includes("二段") || st.triggerSource.includes("二段"));
-    prompts.push({
-      stepIndex: st.index,
-      operatorName: st.operatorName,
-      slotNumber: sIdx >= 0 ? sIdx + 1 : 1,
-      skillName: isRossiP2
-        ? "燎影时刻 二段"
-        : (op?.skills.combo.name ?? st.actionLabel),
-      skillIcon: resolveStepSkillIcon(
-        st.operatorName,
-        "combo_skill",
-        st.actionLabel
-      ),
-      element: op?.element ?? "Physical",
-      triggerSource: st.triggerSource,
-      state,
-      progress,
-      isPrimaryNextE,
-    });
-  };
-
-  if (activeStep.kind === "combo_skill") {
-    const immediateNext = steps[localIdx + 1];
-    const hasSameOpStage2FollowUp =
-      immediateNext?.kind === "combo_skill" &&
-      immediateNext.operatorName === activeStep.operatorName &&
-      (immediateNext.actionLabel.includes("二段") ||
-        immediateNext.triggerSource.includes("二段"));
-
-    // Unified QTE circle slams & ripples conspicuously on E press (0..0.72 of cast); if 洛茜 二段 follows immediately, transition cleanly to Stage 2 ready at 0.40!
-    const firingSpan = hasSameOpStage2FollowUp ? 0.4 : 0.72;
-    if (stepProgress <= firingSpan) {
-      pushPrompt(
-        activeStep,
-        "firing",
-        clamp(stepProgress / firingSpan, 0, 1),
-        true
-      );
-    }
-    // Downstream chained combos: co-triggered combos stay lit from t=0; reaction-triggered combos (e.g. 祀 墨龙 after 别礼 consumes Cryst, or 洛茜 二段 after 一段) light up right as the hit lands!
-    let firstDownstream = true;
-    for (let j = localIdx + 1; j < steps.length; j++) {
-      const nxt = steps[j];
-      if (nxt.kind !== "combo_skill") break;
-      const isStage2SameOp =
-        nxt.operatorName === activeStep.operatorName &&
-        (nxt.actionLabel.includes("二段") || nxt.triggerSource.includes("二段"));
-      const waitsForCurrentConsume =
-        isStage2SameOp ||
-        nxt.triggerSource.includes("消耗") ||
-        nxt.triggerSource.includes("友方连携");
-      const gateFrac = isStage2SameOp ? 0.3 : 0.26;
-      if (waitsForCurrentConsume && stepProgress < gateFrac) {
-        break;
-      }
-      if (!firstDownstream && waitsForCurrentConsume) {
-        break;
-      }
-      const appear = waitsForCurrentConsume
-        ? clamp((stepProgress - gateFrac) / 0.22, 0, 1)
-        : 1;
-      pushPrompt(
-        nxt,
-        "ready",
-        appear,
-        firstDownstream && stepProgress > gateFrac - 0.02
-      );
-      firstDownstream = false;
-    }
-    return prompts;
-  }
-
-  // Non-combo step: as soon as its hit/Final Strike lands, upcoming triggered combos LIGHT UP ON SCREEN!
-  const lastBeat = activeGuide.beats[activeGuide.beats.length - 1];
-  const triggerMoment = lastBeat?.impactFrac ?? 0.3;
-  if (stepProgress >= triggerMoment - 0.04) {
-    let first = true;
-    for (let j = localIdx + 1; j < steps.length; j++) {
-      const nxt = steps[j];
-      if (nxt.kind !== "combo_skill") break;
-      // If a downstream combo specifically requires another combo's hit/consume (e.g. 墨龙 after 噬冬),
-      // light up the immediate triggered combo(s) now and chain the reaction combo when the first fires
-      if (
-        !first &&
-        (nxt.triggerSource.includes("消耗") ||
-          nxt.triggerSource.includes("友方连携"))
-      ) {
-        break;
-      }
-      const appearProgress = clamp(
-        (stepProgress - (triggerMoment - 0.04)) /
-          Math.max(0.08, 1 - triggerMoment),
-        0,
-        1
-      );
-      pushPrompt(nxt, "ready", appearProgress, first);
-      first = false;
-    }
-  }
-
-  return prompts;
-}
-
-function interpolateHudSnapshotAtTime(
-  base: StepHudSnapshot | undefined,
-  dtAfterBaseEndSec: number
-): StepHudSnapshot {
-  if (!base) return EMPTY_HUD_SNAPSHOT;
-  if (Math.abs(dtAfterBaseEndSec) < 1e-4) return base;
-
-  const mechanisms = base.mechanisms
-    .map((m) => {
-      if (m.remainSec == null) return m;
-      const cap = m.totalSec ?? Infinity;
-      const nextRem = Math.min(cap, m.remainSec - dtAfterBaseEndSec);
-      return { ...m, remainSec: Math.max(0, nextRem) };
-    })
-    .filter((m) => m.remainSec == null || m.remainSec > 0.02);
-
-  const activeUltDurations: StepHudSnapshot["activeUltDurations"] = {};
-  for (const [opName, d] of Object.entries(base.activeUltDurations)) {
-    const rem = Math.min(d.totalSec, d.remainSec - dtAfterBaseEndSec);
-    if (rem > 0.04) {
-      activeUltDurations[opName] = { ...d, remainSec: rem };
-    }
-  }
-
-  let jueP2 = base.jueP2;
-  if (jueP2?.active) {
-    const rem = Math.min(
-      jueP2.windowTotalSec,
-      jueP2.windowRemainSec - dtAfterBaseEndSec
-    );
-    jueP2 = rem > 0.04 ? { ...jueP2, windowRemainSec: rem } : undefined;
-  }
-
-  const hudBuffChips = base.hudBuffChips
-    .map((c) => ({
-      ...c,
-      remainSec: Math.min(
-        c.totalSec,
-        Math.max(0, c.remainSec - dtAfterBaseEndSec)
-      ),
-    }))
-    .filter((c) => c.remainSec > 0.04);
-
-  return {
-    poisePct: base.poisePct,
-    enemy: base.enemy,
-    mechanisms,
-    activeUltDurations,
-    battleSkillOverride: base.battleSkillOverride,
-    ...(jueP2 ? { jueP2 } : {}),
-    hudBuffChips,
-  };
-}
-
-export function resolvePlaybackWindow(
-  simResult: SingleModeSimulationResult,
-  axisFilter: "all" | RotationAxis
-): PlaybackWindow {
-  const steps =
-    axisFilter === "all"
-      ? simResult.steps
-      : simResult.steps.filter((s) => s.axis === axisFilter);
-  const rounds =
-    axisFilter === "all"
-      ? simResult.rounds
-      : simResult.rounds.filter((r) => r.axis === axisFilter);
-
-  if (steps.length === 0) {
-    return {
-      startSec: 0,
-      endSec: 0,
-      durationSec: 0,
-      steps: [],
-      rounds: [],
-    };
-  }
-
-  const startSec = steps[0].timeStart;
-  const endSec = Math.max(startSec + 0.05, steps[steps.length - 1].timeEnd);
-  return {
-    startSec,
-    endSec,
-    durationSec: Math.max(0.05, endSec - startSec),
-    steps,
-    rounds,
-  };
+function resolveMedallionIcon(opName: string, iconSlot: string): string {
+  const op = getCombatOperator(opName);
+  if (!op) return "/images/status/icon_term_ba_vulnerable.png";
+  if (iconSlot === "ultimate") return op.skills.ultimate.icon;
+  if (iconSlot === "combo") return op.skills.combo.icon;
+  if (iconSlot === "attack") return op.skills.attack.icon;
+  return op.skills.battle.icon;
 }
 
 export function interpolatePlaybackFrame(
-  simResult: SingleModeSimulationResult,
+  solution: TierSolutionReport | null,
   window: PlaybackWindow,
   squad: readonly OperatorCombatLoadout[],
-  startMode: StartMode,
   mainControlOp: string,
-  rawTimeSec: number
+  rawTimeSec: number,
+  targetMaxHp = 1_500_000
 ): PlaybackFrameSnapshot {
-  if (window.steps.length === 0) {
-    const emptyUlt: Record<string, number> = {};
-    for (const s of squad) {
-      emptyUlt[s.operatorName] = startMode === "hot" ? 100 : 0;
-    }
+  const timeSec = clamp(rawTimeSec, window.startSec, window.endSec);
+  const timeMs = timeSec * 1000;
+  const progressPct =
+    window.durationSec > 0
+      ? clamp(((timeSec - window.startSec) / window.durationSec) * 100, 0, 100)
+      : 0;
+
+  if (!solution) {
     return {
-      timeSec: 0,
-      progressPct: 0,
+      timeSec,
+      combatTimeSec: timeSec,
+      progressPct,
       activeStep: null,
       prevStep: null,
       nextStep: null,
@@ -1000,333 +514,461 @@ export function interpolatePlaybackFrame(
       stepProgress: 0,
       stepRemainingSec: 0,
       liveSp: 200,
-      liveUltPctByOp: emptyUlt,
+      liveUltPctByOp: {},
       liveCumulativeDamage: 0,
       liveStepDamage: 0,
       liveBeatDamage: 0,
       liveDps: 0,
       liveHpRemainingPct: 100,
       liveHpCutPct: 0,
-      livePoisePct: 0,
+      livePoisePct: 100,
       liveHud: EMPTY_HUD_SNAPSHOT,
       liveMainControlOp: mainControlOp,
       ultHoldProgress: 0,
-      enemyVisual: EMPTY_ENEMY_SNAPSHOT,
+      enemyVisual: EMPTY_ENEMY_VISUAL,
     };
   }
 
-  const timeSec = clamp(rawTimeSec, window.startSec, window.endSec);
-  const progressPct = clamp(
-    ((timeSec - window.startSec) / Math.max(0.05, window.durationSec)) * 100,
-    0,
-    100
-  );
+  const ml = solution.multiLane;
+  const kf = findKeyframeAt(ml.hudKeyframes, timeMs);
+  const combatTimeSec = kf ? kf.combatMs / 1000 : timeSec;
 
-  let localIdx = 0;
-  for (let i = 0; i < window.steps.length; i++) {
-    if (window.steps[i].timeStart <= timeSec + 1e-5) {
-      localIdx = i;
+  // Interpolate natural SP recovery between keyframes when not inside cinematic freeze
+  const inCinematic = ml.cinematicSpans.some(
+    (c) => timeMs >= c.startElapsedMs && timeMs <= c.endElapsedMs
+  );
+  const dtFromKfSec = kf && !inCinematic ? Math.max(0, (timeMs - kf.elapsedMs) / 1000) : 0;
+  const liveSp = kf ? clamp(kf.sp + dtFromKfSec * 8.0, 0, 300) : 200;
+
+  const liveUltPctByOp: Record<string, number> = {};
+  squad.forEach((slot, idx) => {
+    if (!kf) {
+      liveUltPctByOp[slot.operatorName] = 0;
+      return;
+    }
+    const cap = Math.max(1, kf.ultMax[idx] ?? 100);
+    const cur = kf.ultEnergy[idx] ?? 0;
+    liveUltPctByOp[slot.operatorName] = clamp((cur / cap) * 100, 0, 100);
+  });
+
+  // Cumulative damage & recent hit flash from real hit ticks
+  let liveCumulativeDamage = 0;
+  let liveBeatDamage = 0;
+  let hitPulse = 0;
+  let isHeavyImpactMoment = false;
+  for (const hit of ml.hits) {
+    if (hit.elapsedMs <= timeMs + 1) {
+      liveCumulativeDamage += hit.damage;
+      const ageMs = timeMs - hit.elapsedMs;
+      if (ageMs >= 0 && ageMs <= 340 && hit.damage > 0) {
+        const pulse = 1 - ageMs / 340;
+        if (pulse >= hitPulse) {
+          hitPulse = pulse;
+          liveBeatDamage = hit.damage;
+          isHeavyImpactMoment = hit.isAnchorHit || hit.isReaction;
+        }
+      }
     } else {
       break;
     }
   }
 
-  const activeStep = window.steps[localIdx];
-  const nextStep =
-    localIdx + 1 < window.steps.length ? window.steps[localIdx + 1] : null;
-  const prevGlobalStep =
-    activeStep.index > 0 ? simResult.steps[activeStep.index - 1] : null;
-
-  const stepDur = Math.max(0.05, activeStep.timeEnd - activeStep.timeStart);
-  const stepElapsed = clamp(timeSec - activeStep.timeStart, 0, stepDur);
-  const stepProgress = clamp(stepElapsed / stepDur, 0, 1);
-  const stepRemainingSec = Math.max(0, stepDur - stepElapsed);
-
-  const preImpactHud = interpolateHudSnapshotAtTime(
-    prevGlobalStep?.hudState,
-    timeSec - activeStep.timeStart
-  );
-  const resolveHudMainOp = (hud: StepHudSnapshot): string =>
-    hud.activeUltDurations["莱万汀"]
-      ? "莱万汀"
-      : hud.activeUltDurations["伊冯"]
-        ? "伊冯"
-        : hud.activeUltDurations["庄方宜"]
-          ? "庄方宜"
-          : mainControlOp;
-  const preStepMainOp =
-    activeStep.kind === "ultimate_skill" &&
-    stepProgress >= 0.3 &&
-    (activeStep.operatorName === "莱万汀" ||
-      activeStep.operatorName === "伊冯" ||
-      activeStep.operatorName === "庄方宜")
-      ? activeStep.operatorName
-      : resolveHudMainOp(preImpactHud);
-
-  const operation = buildStepOperationGuide(activeStep, squad, preStepMainOp);
-
-  let activeBeat = operation.beats[0] ?? null;
-  for (const beat of operation.beats) {
-    if (stepProgress >= beat.startFrac - 1e-6) {
-      activeBeat = beat;
-    }
-  }
-  const activeBeatLocalProgress = activeBeat
-    ? clamp(
-        (stepProgress - activeBeat.startFrac) /
-          Math.max(0.02, activeBeat.endFrac - activeBeat.startFrac),
-        0,
-        1
-      )
-    : stepProgress;
-
-  const recentKeys = collectRecentKeyTokens(
-    window.steps,
-    localIdx,
-    squad,
-    preStepMainOp,
-    timeSec,
-    16
-  );
-
-  const litComboPrompts = collectLitComboPrompts(
-    window.steps,
-    localIdx,
-    activeStep,
-    operation,
-    stepProgress,
-    squad
-  );
-
-  let hitPulse = 0;
-  let isHeavyImpactMoment = false;
-  for (const beat of operation.beats) {
-    if (beat.damageWeight <= 0 && !beat.isHeavyFinal) continue;
-    const distAfterImpact = stepProgress - beat.impactFrac;
-    if (distAfterImpact >= -0.01 && distAfterImpact <= 0.18) {
-      const p =
-        distAfterImpact < 0
-          ? 0.4
-          : Math.max(
-              0,
-              1 - distAfterImpact / (beat.isHeavyFinal ? 0.18 : 0.12)
-            );
-      if (p > hitPulse) hitPulse = p;
-      if (beat.isHeavyFinal && p > 0.22) {
-        isHeavyImpactMoment = true;
-      }
-    }
-  }
-
-  // 1. Live SP (0..300)
-  let liveSp = activeStep.spBefore;
-  if (activeStep.kind === "attack_chain" && operation.beats.length > 1) {
-    const heavyBeat = operation.beats[operation.beats.length - 1];
-    const naturalRegenTotal = Math.min(
-      Math.max(0, activeStep.spAfter - activeStep.spBefore),
-      stepDur * SP_NATURAL_REGEN_PER_SEC
-    );
-    const heavyBurst = Math.max(
-      0,
-      activeStep.spAfter - activeStep.spBefore - naturalRegenTotal
-    );
-    const burstApplied =
-      stepProgress >= heavyBeat.impactFrac
-        ? heavyBurst *
-          easeOutCubic(
-            (stepProgress - heavyBeat.impactFrac) /
-              Math.max(0.05, 1 - heavyBeat.impactFrac)
-          )
-        : 0;
-    liveSp =
-      activeStep.spBefore + naturalRegenTotal * stepProgress + burstApplied;
-  } else if (activeStep.kind === "wait_sp") {
-    liveSp =
-      activeStep.spBefore +
-      (activeStep.spAfter - activeStep.spBefore) * stepProgress;
-  } else if (activeStep.kind === "battle_skill") {
-    const forcedWait = activeStep.diag?.forcedSpWaitSec ?? 0;
-    if (forcedWait > 0.05 && forcedWait < stepDur) {
-      if (stepElapsed < forcedWait) {
-        liveSp = clamp(
-          activeStep.spBefore + SP_NATURAL_REGEN_PER_SEC * stepElapsed,
-          0,
-          300
-        );
-      } else {
-        const postFrac = clamp(
-          (stepElapsed - forcedWait) / Math.max(0.05, stepDur - forcedWait),
-          0,
-          1
-        );
-        const lowSp = Math.min(activeStep.spBefore, activeStep.spAfter);
-        liveSp = lowSp + (activeStep.spAfter - lowSp) * postFrac;
-      }
-    } else if (activeStep.spAfter < activeStep.spBefore) {
-      const dipSp = Math.max(0, activeStep.spBefore - 100);
-      liveSp =
-        stepProgress < 0.14
-          ? activeStep.spBefore +
-            (dipSp - activeStep.spBefore) * (stepProgress / 0.14)
-          : dipSp +
-            (activeStep.spAfter - dipSp) * ((stepProgress - 0.14) / 0.86);
-    } else {
-      liveSp =
-        activeStep.spBefore +
-        (activeStep.spAfter - activeStep.spBefore) * stepProgress;
-    }
-  } else {
-    liveSp =
-      activeStep.spBefore +
-      (activeStep.spAfter - activeStep.spBefore) * stepProgress;
-  }
-  liveSp = clamp(liveSp, 0, 300);
-
-  // 2. Live 4-operator Ultimate Energy %
-  const defaultInitUlt = startMode === "hot" ? 100 : 0;
-  const liveUltPctByOp: Record<string, number> = {};
-  for (const slot of squad) {
-    const nm = slot.operatorName;
-    if (!nm) continue;
-    const ultBefore = prevGlobalStep
-      ? (prevGlobalStep.ultPctAfter[nm] ?? defaultInitUlt)
-      : defaultInitUlt;
-    const ultAfter = activeStep.ultPctAfter[nm] ?? 0;
-
-    if (
-      activeStep.kind === "ultimate_skill" &&
-      activeStep.operatorName === nm
-    ) {
-      // Hold key 0.00..0.30 at 100%, then discharge cleanly at 0.30..0.44 on release!
-      liveUltPctByOp[nm] =
-        stepProgress < 0.3
-          ? ultBefore
-          : stepProgress < 0.44
-            ? clamp(ultBefore * (1 - (stepProgress - 0.3) / 0.14), 0, 100)
-            : clamp(ultAfter * ((stepProgress - 0.44) / 0.56), 0, 100);
-    } else {
-      liveUltPctByOp[nm] = clamp(
-        ultBefore + (ultAfter - ultBefore) * stepProgress,
-        0,
-        100
-      );
-    }
-  }
-
-  // 3. Multi-Beat Stepped Damage Accumulation
-  const prevCumDmg = prevGlobalStep ? prevGlobalStep.cumulativeDamage : 0;
-  let accumulatedWeight = 0;
-  let liveBeatDamage = 0;
-  for (const beat of operation.beats) {
-    if (beat.damageWeight <= 0) continue;
-    if (stepProgress >= beat.endFrac) {
-      accumulatedWeight += beat.damageWeight;
-    } else if (stepProgress >= beat.impactFrac - 0.04) {
-      const subSpan = Math.max(0.05, beat.endFrac - beat.impactFrac);
-      const w = easeOutCubic((stepProgress - beat.impactFrac + 0.02) / subSpan);
-      accumulatedWeight += beat.damageWeight * w;
-      liveBeatDamage = activeStep.totalDamage * beat.damageWeight;
-    }
-  }
-  if (liveBeatDamage <= 0 && activeBeat && activeBeat.damageWeight > 0) {
-    liveBeatDamage = activeStep.totalDamage * activeBeat.damageWeight;
-  }
-  const liveStepDamage =
-    activeStep.totalDamage * clamp(accumulatedWeight, 0, 1);
-  const liveCumulativeDamage = prevCumDmg + liveStepDamage;
-
-  const elapsedForDps = Math.max(0.25, timeSec - window.startSec);
-  const windowStartDmg =
-    window.steps[0].index > 0
-      ? (simResult.steps[window.steps[0].index - 1]?.cumulativeDamage ?? 0)
-      : 0;
-  const liveDps =
-    timeSec - window.startSec > 0.15
-      ? Math.max(0, liveCumulativeDamage - windowStartDmg) / elapsedForDps
-      : 0;
-
-  const enemyMaxHp = Math.max(1, simResult.enemyMaxHp);
-  const liveHpCutPct = (liveCumulativeDamage / enemyMaxHp) * 100;
+  const liveDps = timeSec > 0.15 ? liveCumulativeDamage / timeSec : solution.elapsedDps;
+  const liveHpCutPct =
+    targetMaxHp > 0 ? (liveCumulativeDamage / targetMaxHp) * 100 : solution.hpCutPct;
   const liveHpRemainingPct = clamp(100 - liveHpCutPct, 0, 100);
 
-  // 4. Live Enemy Status Transition, Poise Gauge & Stack Consume Shatter
-  const mainImpactFrac =
-    operation.beats[operation.beats.length - 1]?.impactFrac ?? 0.3;
-  const impactLanded = stepProgress >= mainImpactFrac;
-  const prevVisual = prevGlobalStep?.hudState.enemy ?? EMPTY_ENEMY_SNAPSHOT;
-  const postVisual = activeStep.hudState.enemy;
-  const enemyVisual = impactLanded ? postVisual : prevVisual;
-
-  const liveHud = impactLanded
-    ? interpolateHudSnapshotAtTime(
-        activeStep.hudState,
-        timeSec - activeStep.timeEnd
-      )
-    : preImpactHud;
-  const liveMainControlOp = resolveHudMainOp(liveHud);
-
-  const livePoisePct = enemyVisual.isStaggered ? 100 : liveHud.poisePct;
-  const ultHoldProgress =
-    activeStep.kind === "ultimate_skill" && stepProgress < 0.3
-      ? clamp(stepProgress / 0.3, 0, 1)
-      : 0;
-
-  let consumedStacksFlash: PlaybackFrameSnapshot["consumedStacksFlash"] = null;
-  if (impactLanded && stepProgress <= Math.min(0.96, mainImpactFrac + 0.45)) {
-    if (
-      prevVisual.inflictElement &&
-      prevVisual.inflictStacks > 0 &&
-      (postVisual.inflictStacks === 0 ||
-        postVisual.inflictElement !== prevVisual.inflictElement)
-    ) {
-      consumedStacksFlash = {
-        element: prevVisual.inflictElement,
-        count: prevVisual.inflictStacks,
-      };
-    } else if (
-      prevVisual.armorBreakStacks > 0 &&
-      postVisual.armorBreakStacks < prevVisual.armorBreakStacks
-    ) {
-      consumedStacksFlash = {
-        element: "Break",
-        count: prevVisual.armorBreakStacks,
-      };
+  // Active cue step vs continuous controller normal attack stage
+  let activeCueIdx = -1;
+  for (let i = 0; i < window.steps.length; i++) {
+    const st = window.steps[i];
+    if (timeSec >= st.timeStart && timeSec <= st.timeEnd) {
+      activeCueIdx = i;
     }
   }
+
+  let activeStep: SimulatedTimelineStep | null = null;
+  let prevStep: SimulatedTimelineStep | null = null;
+  let nextStep: SimulatedTimelineStep | null = null;
+  let operation: StepOperationGuide | null = null;
+  let activeBeat: PlaybackSubBeat | null = null;
+  let activeBeatLocalProgress = 0;
+  let stepProgress = 0;
+  let stepRemainingSec = 0;
+  let ultHoldProgress = 0;
+
+  if (activeCueIdx >= 0) {
+    activeStep = window.steps[activeCueIdx];
+    prevStep = activeCueIdx > 0 ? window.steps[activeCueIdx - 1] : null;
+    nextStep =
+      activeCueIdx + 1 < window.steps.length
+        ? window.steps[activeCueIdx + 1]
+        : null;
+    const dur = Math.max(0.08, activeStep.timeEnd - activeStep.timeStart);
+    stepProgress = clamp((timeSec - activeStep.timeStart) / dur, 0, 1);
+    stepRemainingSec = Math.max(0, activeStep.timeEnd - timeSec);
+    operation = buildCueGuide(activeStep, squad, solution.mainControlOperator);
+    activeBeat =
+      operation.beats.find(
+        (b) => stepProgress >= b.startFrac && stepProgress <= b.endFrac
+      ) ?? operation.beats[operation.beats.length - 1];
+    if (activeBeat) {
+      const span = Math.max(0.05, activeBeat.endFrac - activeBeat.startFrac);
+      activeBeatLocalProgress = clamp(
+        (stepProgress - activeBeat.startFrac) / span,
+        0,
+        1
+      );
+      if (activeBeat.motion === "ult_hold") {
+        ultHoldProgress = activeBeatLocalProgress;
+      }
+    }
+  } else {
+    // Project active controller normal-attack stage from bottom lane
+    const chainStage = ml.controllerChains.find(
+      (c) => timeMs >= c.startElapsedMs && timeMs <= c.endElapsedMs
+    );
+    const nextIdx = window.steps.findIndex((s) => s.timeStart > timeSec);
+    nextStep = nextIdx >= 0 ? window.steps[nextIdx] : null;
+    prevStep =
+      nextIdx > 0
+        ? window.steps[nextIdx - 1]
+        : nextIdx < 0 && window.steps.length > 0
+          ? window.steps[window.steps.length - 1]
+          : null;
+
+    if (chainStage) {
+      const startS = chainStage.startElapsedMs / 1000;
+      const endS = Math.max(startS + 0.1, chainStage.endElapsedMs / 1000);
+      stepProgress = clamp((timeSec - startS) / (endS - startS), 0, 1);
+      stepRemainingSec = Math.max(0, endS - timeSec);
+      const slotNumber = chainStage.slot + 1;
+      const opMeta = getCombatOperator(chainStage.operatorName);
+      const elem: CombatElement = chainStage.isEnhancedForm
+        ? (opMeta?.element ?? "Physical")
+        : "Physical";
+      const stageNum = Math.max(1, chainStage.stageIndex);
+      const beat: PlaybackSubBeat = {
+        index: 0,
+        segmentNumber: stageNum,
+        subHitCount: 1,
+        label: chainStage.isFinalStrike
+          ? `第${stageNum}段 重击`
+          : `普攻${stageNum}段`,
+        keyToken: chainStage.isFinalStrike ? "重" : "A",
+        startFrac: 0,
+        endFrac: 1,
+        impactFrac: 0.55,
+        motion: chainStage.isFinalStrike ? "heavy_strike" : "light_slash",
+        isHeavyFinal: chainStage.isFinalStrike,
+        damageWeight: 1,
+      };
+      activeStep = {
+        index: prevStep?.index ?? 0,
+        programIndex: null,
+        operatorName: chainStage.operatorName,
+        kind: "attack_chain",
+        actionLabel: beat.label,
+        timeStart: startS,
+        timeEnd: endS,
+        spBefore: liveSp,
+        spAfter: liveSp,
+        totalDamage: chainStage.damage,
+        cumulativeDamage: liveCumulativeDamage,
+        triggerSource: "驻场主控连段",
+      };
+      operation = {
+        slotNumber,
+        isOnFieldMain: true,
+        weaponType: opMeta?.weaponType ?? 1,
+        actionElement: elem,
+        attackSegmentCount: chainStage.totalStages,
+        beats: [beat],
+      };
+      activeBeat = beat;
+      activeBeatLocalProgress = stepProgress;
+    }
+  }
+
+  // Recent key history tokens (normal attacks + player button cues)
+  const recentKeys: RecentKeyToken[] = [];
+  for (const c of ml.controllerChains) {
+    if (c.startElapsedMs > timeMs) break;
+    if (timeMs - c.startElapsedMs > 9000) continue;
+    recentKeys.push({
+      id: `ch-${c.startElapsedMs}`,
+      key: c.isFinalStrike ? "重" : "A",
+      category: c.isFinalStrike ? "heavy" : "attack",
+      operatorName: c.operatorName,
+      actionTag: c.isFinalStrike ? "重击" : `A${Math.max(1, c.stageIndex)}`,
+      slotNumber: c.slot + 1,
+      timeSec: c.startElapsedMs / 1000,
+      isLatest: false,
+    });
+  }
+  for (const cue of solution.cues) {
+    if (cue.pressElapsedMs > timeMs) break;
+    if (timeMs - cue.pressElapsedMs > 12000) continue;
+    const sNum = cue.slot + 1;
+    let cat: KeyTokenCategory = "skill";
+    let key = String(sNum);
+    let tag = "战技";
+    if (cue.action === "combo") {
+      cat = "combo";
+      key = "E";
+      tag = "连携";
+    } else if (cue.action === "ultimate") {
+      cat = "ult";
+      key = `长按${sNum}`;
+      tag = "终结";
+    } else if (cue.action === "ultimate_p2") {
+      cat = "ult";
+      key = String(sNum);
+      tag = "二段";
+    } else if (cue.action === "plunge") {
+      cat = "heavy";
+      key = "下落";
+      tag = "下落";
+    } else if (cue.action === "hold") {
+      cat = "wait";
+      key = "等";
+      tag = cue.actionLabel;
+    } else if (cue.action === "pickup") {
+      cat = "move";
+      key = "拾取";
+      tag = "拾取";
+    }
+    recentKeys.push({
+      id: `cue-${cue.programIndex}`,
+      key,
+      category: cat,
+      operatorName: cue.operatorName,
+      actionTag: tag,
+      slotNumber: sNum,
+      timeSec: cue.pressElapsedMs / 1000,
+      isLatest: false,
+    });
+  }
+  recentKeys.sort((a, b) => a.timeSec - b.timeSec);
+  const trimmedKeys = recentKeys.slice(-14);
+  if (trimmedKeys.length > 0) {
+    trimmedKeys[trimmedKeys.length - 1] = {
+      ...trimmedKeys[trimmedKeys.length - 1],
+      isLatest: true,
+    };
+  }
+
+  // Lit QTE combo prompts from active HudKeyframe + firing combo cues
+  const litComboPrompts: LitComboPrompt[] = [];
+  if (activeStep?.kind === "combo_skill") {
+    const op = getCombatOperator(activeStep.operatorName);
+    const sIdx = squad.findIndex(
+      (s) => s.operatorName === activeStep!.operatorName
+    );
+    litComboPrompts.push({
+      stepIndex: activeStep.index,
+      operatorName: activeStep.operatorName,
+      slotNumber: sIdx >= 0 ? sIdx + 1 : 1,
+      skillName: op?.skills.combo.name ?? activeStep.actionLabel,
+      skillIcon: resolveStepSkillIcon(
+        activeStep.operatorName,
+        "combo_skill",
+        activeStep.actionLabel
+      ),
+      element: op?.element ?? "Physical",
+      triggerSource: activeStep.triggerSource,
+      state: "firing",
+      progress: stepProgress,
+      isPrimaryNextE: true,
+    });
+  } else if (kf) {
+    kf.prompts.forEach((p, pIdx) => {
+      const op = getCombatOperator(p.operatorName);
+      const nextComboStep = window.steps.find(
+        (s) =>
+          s.timeStart >= timeSec - 0.05 &&
+          s.kind === "combo_skill" &&
+          s.operatorName === p.operatorName
+      );
+      litComboPrompts.push({
+        stepIndex: nextComboStep?.index ?? (prevStep?.index ?? 0),
+        operatorName: p.operatorName,
+        slotNumber: p.slot + 1,
+        skillName: op?.skills.combo.name ?? "连携技",
+        skillIcon: resolveStepSkillIcon(p.operatorName, "combo_skill"),
+        element: op?.element ?? "Physical",
+        triggerSource: p.reason,
+        state: "ready",
+        progress: clamp(p.remainSec / 4.0, 0.15, 1),
+        isPrimaryNextE: pIdx === 0,
+      });
+    });
+  }
+
+  // Build HUD snapshot & enemy visual from keyframe + active buff spans
+  const activeBuffs = ml.buffSpans.filter(
+    (b) => timeMs >= b.startElapsedMs && timeMs <= b.endElapsedMs
+  );
+  const mechanisms: OperatorMechanismBadge[] = (kf?.medallions ?? []).map(
+    (m) => ({
+      operatorName: m.operatorName,
+      element: m.element,
+      label: m.label,
+      valueText: m.valueText,
+      icon: resolveMedallionIcon(m.operatorName, m.iconSlot),
+      isPrimaryGauge: true,
+      stacks: m.stacks,
+      maxStacks: m.maxStacks,
+      remainSec: m.remainSec,
+      totalSec: m.totalSec,
+    })
+  );
+
+  const hudBuffChips = activeBuffs.slice(0, 7).map((b) => {
+    const ownerName =
+      b.ownerSlot != null ? squad[b.ownerSlot]?.operatorName : undefined;
+    const elem = b.element ?? "Physical";
+    const totalSec = Math.max(0.5, (b.endElapsedMs - b.startElapsedMs) / 1000);
+    const remainSec = Math.max(0, (b.endElapsedMs - timeMs) / 1000);
+    return {
+      id: `${b.key}-${b.startElapsedMs}`,
+      label: `${b.label} ${b.valueLabel}`.trim(),
+      icon: ownerName
+        ? resolveMedallionIcon(ownerName, "ultimate")
+        : "/images/status/icon_term_ba_vulnerable.png",
+      accent:
+        elem === "Physical" ? "#cbd5e1" : (ELEMENT_COLORS[elem] ?? "#ebe028"),
+      remainSec,
+      totalSec,
+    };
+  });
+
+  const activeUltDurations: StepHudSnapshot["activeUltDurations"] = {};
+  for (const b of activeBuffs) {
+    if (b.ownerSlot == null) continue;
+    if (
+      b.category === "amp" ||
+      b.label.includes("黄昏") ||
+      b.label.includes("破茧") ||
+      b.label.includes("古老图形") ||
+      b.label.includes("破晦") ||
+      b.label.includes("高歌")
+    ) {
+      const nm = squad[b.ownerSlot]?.operatorName;
+      if (nm && !activeUltDurations[nm]) {
+        activeUltDurations[nm] = {
+          label: b.label,
+          remainSec: Math.max(0, (b.endElapsedMs - timeMs) / 1000),
+          totalSec: Math.max(1, (b.endElapsedMs - b.startElapsedMs) / 1000),
+        };
+      }
+    }
+  }
+
+  let jueP2: StepHudSnapshot["jueP2"] | undefined;
+  const jueField = activeBuffs.find((b) => b.label.includes("破晦"));
+  if (
+    jueField &&
+    squad.some(
+      (s) =>
+        (s.operatorId || resolveOperatorId(s.operatorName)) ===
+        OPERATOR_ID.arcane
+    )
+  ) {
+    const jueMed = kf?.medallions.find(
+      (m) => resolveOperatorId(m.operatorName) === OPERATOR_ID.arcane
+    );
+    const hits = Math.min(2, jueMed?.stacks ?? 0);
+    jueP2 = {
+      active: true,
+      clusterHits: hits,
+      p2Ready: hits >= 2,
+      windowRemainSec: Math.max(0, (jueField.endElapsedMs - timeMs) / 1000),
+      windowTotalSec: Math.max(
+        1,
+        (jueField.endElapsedMs - jueField.startElapsedMs) / 1000
+      ),
+    };
+  }
+
+  const en = kf?.enemy;
+  const inflictElement =
+    en?.inflictElem && en.inflictElem !== "Physical" ? en.inflictElem : null;
+  const vulnLabels = activeBuffs
+    .filter((b) => b.category === "vuln" || b.category === "fragile")
+    .map((b) => `${b.label}${b.valueLabel ? ` ${b.valueLabel}` : ""}`);
+
+  const enemyVisual: StepEnemySnapshot = en
+    ? {
+        inflictElement,
+        inflictStacks: en.inflictStacks,
+        armorBreakStacks: en.armorBreakStacks,
+        isStaggered: en.staggerRemainSec > 0.01,
+        isFrozen: en.frozenRemainSec > 0.01,
+        isBurning: en.burningRemainSec > 0.01,
+        isConduct: en.conductRemainSec > 0.01,
+        isOmniConduct: false,
+        conductLevel: en.conductLevel,
+        isCorrupt: en.corruptRemainSec > 0.01,
+        corruptResShred: en.corruptRemainSec > 0.01 ? 12 : 0,
+        fractureBonus: en.fractureRemainSec > 0.01 ? 0.24 : 0,
+        hasJsspsiInkPool: en.damagePoolRemainSec > 0.01,
+        jsspsiInkPoolText:
+          en.damagePoolRemainSec > 0.01
+            ? `笔意记录 ${Math.round(en.damagePoolAmount)}`
+            : "",
+        hasTangWaterField: activeBuffs.some((b) =>
+          b.label.includes("古老图形")
+        ),
+        hasJueMatrix: Boolean(jueField),
+        hasJuePrison: activeBuffs.some((b) => b.label.includes("囹圄")),
+        hasEndminCrystal: activeBuffs.some((b) => b.label.includes("源石结晶")),
+        hasBoundaBomb: activeBuffs.some((b) => b.label.includes("炸弹")),
+        hasMiminoUnit: activeBuffs.some((b) => b.label.includes("守备单元")),
+        mingheYinleiStacks:
+          kf?.medallions.find((m) => resolveOperatorId(m.operatorName) === OPERATOR_ID.argent_flow)?.stacks ?? 0,
+        hasRossiClaw: activeBuffs.some((b) => b.label.includes("爪印")),
+        vulnLabels,
+      }
+    : EMPTY_ENEMY_VISUAL;
+
+  const livePoisePct = en ? clamp(en.poiseRatio * 100, 0, 100) : 100;
 
   return {
     timeSec,
+    combatTimeSec,
     progressPct,
     activeStep,
-    prevStep: prevGlobalStep,
+    prevStep,
     nextStep,
     operation,
     activeBeat,
     activeBeatLocalProgress,
     litComboPrompts,
-    recentKeys,
+    recentKeys: trimmedKeys,
     hitPulse,
     isHeavyImpactMoment,
-    consumedStacksFlash,
+    consumedStacksFlash: null,
     stepProgress,
     stepRemainingSec,
     liveSp,
     liveUltPctByOp,
     liveCumulativeDamage,
-    liveStepDamage,
+    liveStepDamage: activeStep?.totalDamage ?? 0,
     liveBeatDamage,
     liveDps,
     liveHpRemainingPct,
     liveHpCutPct,
     livePoisePct,
-    liveHud,
-    liveMainControlOp,
+    liveHud: {
+      mechanisms,
+      hudBuffChips,
+      jueP2,
+      activeUltDurations,
+      battleSkillOverride: {},
+    },
+    liveMainControlOp: solution.mainControlOperator || mainControlOp,
     ultHoldProgress,
     enemyVisual,
   };
-}
-
-export function describeElementStackTitle(elem: CombatElement | null): string {
-  if (!elem) return "法术附着";
-  return `${ELEMENT_LABELS[elem]}附着`;
 }

@@ -81,8 +81,8 @@ pub struct GrowAllocation {
 }
 
 impl GrowAllocation {
-    pub fn total(&self) -> u8 {
-        self.crystal + self.fungus + self.mineral
+    pub fn total(&self) -> u16 {
+        u16::from(self.crystal) + u16::from(self.fungus) + u16::from(self.mineral)
     }
 }
 

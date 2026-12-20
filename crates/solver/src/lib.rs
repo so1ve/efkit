@@ -6,12 +6,60 @@ pub mod types;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
-pub fn solve_combat_json(input_json: &str) -> String {
-    let out = match serde_json::from_str::<combat::CombatSolveRequest>(input_json) {
-        Ok(req) => combat::solve_combat(&req),
-        Err(err) => combat::CombatSolveResponse::err(format!("战斗求解参数解析失败: {err}")),
-    };
+pub fn init_combat_catalog_json(raw_catalog_json: &str) -> String {
+    match combat::init_catalog(raw_catalog_json) {
+        Ok(()) => "{\"ok\":true}".to_string(),
+        Err(e) => {
+            let escaped = e.replace('\\', "\\\\").replace('"', "\\\"");
+            format!("{{\"ok\":false,\"error\":\"{escaped}\"}}")
+        }
+    }
+}
 
+#[wasm_bindgen]
+pub fn compute_combat_panels_json(input_json: &str) -> String {
+    let out = match serde_json::from_str::<combat::api::ComputePanelsRequest>(input_json) {
+        Ok(req) => combat::compute_panels(&req),
+        Err(err) => combat::api::ComputePanelsResponse {
+            ok: false,
+            error: Some(format!("面板请求解析失败: {err}")),
+            panels: Vec::new(),
+            derived_policies: Vec::new(),
+            resolved_roles: Vec::new(),
+            palette_by_slot: Vec::new(),
+        },
+    };
+    serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"ok\":false,\"error\":\"{e}\"}}"))
+}
+
+#[wasm_bindgen]
+pub fn solve_combat_v2_json(input_json: &str) -> String {
+    let out = match serde_json::from_str::<combat::api::CombatSolveV2Request>(input_json) {
+        Ok(req) => combat::solve_v2(&req),
+        Err(err) => {
+            combat::api::CombatSolveV2Response::err(format!("V2战斗求解参数解析失败: {err}"))
+        }
+    };
+    serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"ok\":false,\"error\":\"{e}\"}}"))
+}
+
+#[wasm_bindgen]
+pub fn replay_combat_v2_json(input_json: &str) -> String {
+    let out = match serde_json::from_str::<combat::api::CombatReplayV2Request>(input_json) {
+        Ok(req) => combat::replay_v2(&req),
+        Err(err) => {
+            combat::api::CombatReplayV2Response::err(format!("V2手排回放参数解析失败: {err}"))
+        }
+    };
+    serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"ok\":false,\"error\":\"{e}\"}}"))
+}
+
+#[wasm_bindgen]
+pub fn compute_combat_tables_json(input_json: &str) -> String {
+    let out = match serde_json::from_str::<combat::api::CombatTablesV2Request>(input_json) {
+        Ok(req) => combat::compute_tables_v2(&req),
+        Err(err) => combat::api::CombatTablesV2Response::err(format!("V2拉表参数解析失败: {err}")),
+    };
     serde_json::to_string(&out).unwrap_or_else(|e| format!("{{\"ok\":false,\"error\":\"{e}\"}}"))
 }
 
@@ -365,260 +413,974 @@ mod tests {
     }
 
     #[test]
-    fn test_combat_gear_and_beam_search_via_public_json_api() {
-        let mk_panel = |atk: f64, chg: f64, cost: f64, suit: u8, will_stance: bool, wpn: u8| {
-            serde_json::json!({
-                "base_atk_total": atk / 1.5,
-                "permanent_atk_pct": 0.5,
-                "flat_atk": 0.0,
-                "ability_atk_scalar": 0.0,
-                "panel_atk": atk,
-                "wisd": if will_stance { 320.0 } else { 580.0 },
-                "will": if will_stance { 680.0 } else { 260.0 },
-                "crit_rate": 0.15,
-                "crit_dmg": 0.50,
-                "ult_charge_eff": chg,
-                "effective_ult_cost": cost / chg,
-                "arts_intensity": 80.0,
-                "combo_cd_reduction": 0.0,
-                "poise_bonus": 0.0,
-                "broken_dmg_bonus": 0.0,
-                "normal_atk_bonus": 0.0,
-                "battle_dmg_bonus": 0.25,
-                "combo_dmg_bonus": 0.35,
-                "ult_dmg_bonus": 0.35,
-                "all_skill_bonus": 0.0,
-                "all_dmg_bonus": 0.0,
-                "spell_dmg_bonus": 0.20,
-                "elem_dmg_bonus": [0.0, 0.0, 0.0, 0.35, 0.20],
-                "suit_code": suit,
-                "suit_val1": 0.16,
-                "suit_val2": 0.35,
-                "suit_dur": 15.0,
-                "stance_is_will": will_stance,
-                "wpn_code": wpn,
-                "wpn_vals": [0.30, 0.16, 0.12, 0.16, 0.0, 0.0, 0.0, 0.0]
-            })
-        };
+    fn test_v2_all_36_operators_registered_and_compile() {
+        let cat = combat::catalog::global_catalog().expect("load embedded combat-catalog.json");
+        assert_eq!(
+            combat::operators::REGISTERED_CHAR_IDS.len(),
+            36,
+            "All 36 operators must have dedicated Rust modules"
+        );
+        for (name, op) in &cat.raw.operators {
+            assert!(
+                !name.contains('\u{00b7}'),
+                "Catalog ingress must strip U+00B7"
+            );
+            let idx = combat::operators::find_op_idx_by_char_id(&op.id)
+                .unwrap_or_else(|| panic!("Missing Rust module for {} ({})", name, op.id));
+            let eqs = [
+                cat.raw.t4_equips[cat.equips_by_part[0][0]].id.clone(),
+                cat.raw.t4_equips[cat.equips_by_part[1][0]].id.clone(),
+                cat.raw.t4_equips[cat.equips_by_part[2][0]].id.clone(),
+                cat.raw.t4_equips[cat.equips_by_part[2][1]].id.clone(),
+            ];
+            let slot = combat::api::SlotLoadoutInput {
+                operator_id: op.id.clone(),
+                operator_name: op.name.clone(),
+                level: 90,
+                elite: 4,
+                potential: 0,
+                skill_levels: [12, 12, 12, 12],
+                weapon_id: op
+                    .recommended_weapons
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| op.default_weapon_id.clone()),
+                weapon_level: 90,
+                weapon_ranks: [9, 9, 4],
+                equip_ids: eqs,
+                equip_forge: 3,
+                role_intent: combat::api::RoleIntent::Auto,
+                weapon_locked: false,
+                equip_locked: [false; 4],
+                extra_atk_pct: 0.0,
+                extra_elem_dmg: 0.0,
+                extra_crit_rate: 0.0,
+                extra_crit_dmg: 0.0,
+                extra_ult_charge: 0.0,
+                extra_arts_intensity: 0.0,
+            };
+            let resp =
+                combat::compute_panels(&combat::api::ComputePanelsRequest { squad: vec![slot] });
+            assert!(resp.ok, "Panel computation failed for {name}");
+            let panel = resp.panels[0].as_ref().expect("panel present");
+            assert!(panel.panel_atk > 500.0, "Unexpected panel_atk for {name}");
+            let _ = idx;
+        }
+    }
 
-        let mk_slot = |name: &str,
-                       op_code: u8,
-                       elem: u8,
-                       role: u8,
-                       b_rule: u8,
-                       tags: u32,
-                       skills: serde_json::Value,
-                       cur_idx: usize,
-                       cands: serde_json::Value| {
-            serde_json::json!({
-                "name": name,
-                "op_code": op_code,
-                "element": elem,
-                "role": role,
-                "battle_rule": b_rule,
-                "ult_rule": 0,
-                "potential": 0,
-                "level": 90,
-                "battle_tags_mask": tags,
-                "skills": skills,
-                "current_cand_idx": cur_idx,
-                "candidates": cands
-            })
-        };
+    #[test]
+    fn test_v2_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
+        use combat::api::*;
 
-        let s0 = mk_slot(
-            "祀",
-            1,
-            3,
-            1,
-            0,
-            4,
-            serde_json::json!({
-                "attack_mult": 3.2,
-                "attack_poise": 16.0,
-                "attack_atb": 20.0,
-                "battle_mult": 1.5,
-                "jsspsi_ink_rate": 0.16,
-                "combo_base_cd": 14.0,
-                "combo_mult": 9.77,
-                "combo_poise": 12.0,
-                "combo_usp": 15.0,
-                "jsspsi_combo_base_mult": 4.97,
-                "jsspsi_combo_per_layer_mult": 1.20,
-                "ult_base_cost": 90.0,
-                "ult_cd": 15.0,
-                "ult_mult": 7.5,
-                "jsspsi_amp": 0.36
-            }),
-            1,
-            serde_json::json!([
-                { "equip_ids": ["b_off", "h_off", "e1_off", "e2_off"], "charge_piece_mask": 0, "panel": mk_panel(4600.0, 1.000, 90.0, 2, false, 7) },
-                { "equip_ids": ["b_chg", "h_chg", "e1_chg", "e2_chg"], "charge_piece_mask": 15, "panel": mk_panel(3800.0, 1.464, 90.0, 9, false, 7) }
-            ]),
-        );
-        let s1 = mk_slot(
-            "别礼",
-            2,
-            3,
-            0,
-            0,
-            4,
-            serde_json::json!({
-                "attack_phys": true,
-                "attack_mult": 4.2,
-                "attack_poise": 20.0,
-                "attack_atb": 19.0,
-                "battle_mult": 4.8,
-                "lastrite_sp_return": 30.0,
-                "lastrite_usp": 16.0,
-                "combo_base_cd": 12.0,
-                "combo_mult": 8.4,
-                "combo_poise": 12.0,
-                "combo_usp": 70.0,
-                "lastrite_combo_usp_base": 40.0,
-                "lastrite_combo_usp_per_layer": 15.0,
-                "lastrite_combo_base_mult": 4.8,
-                "lastrite_combo_per_layer_mult": 3.6,
-                "ult_base_cost": 240.0,
-                "ult_cd": 20.0,
-                "ult_mult": 24.0
-            }),
-            1,
-            serde_json::json!([
-                { "equip_ids": ["lr_b_off", "lr_h_off", "lr_e1_off", "lr_e2_off"], "charge_piece_mask": 0, "panel": mk_panel(5100.0, 1.000, 240.0, 4, false, 9) },
-                { "equip_ids": ["lr_b_chg", "lr_h_chg", "lr_e1_chg", "lr_e2_chg"], "charge_piece_mask": 3, "panel": mk_panel(4300.0, 1.246, 240.0, 4, false, 9) }
-            ]),
-        );
-        let s2 = mk_slot(
-            "汤汤",
-            3,
-            3,
-            1,
-            0,
-            4,
-            serde_json::json!({
-                "attack_mult": 3.0,
-                "attack_poise": 14.0,
-                "attack_atb": 18.0,
-                "battle_mult": 7.8,
-                "tang_water_mult": 2.7,
-                "tang_tornado_mult": 4.5,
-                "tang_vuln_1": 0.10,
-                "tang_vuln_2": 0.15,
-                "combo_base_cd": 12.0,
-                "combo_mult": 3.6,
-                "combo_poise": 12.0,
-                "combo_usp": 12.0,
-                "ult_base_cost": 80.0,
-                "ult_cd": 15.0,
-                "ult_mult": 4.8,
-                "tang_field_mult": 4.8,
-                "tang_natural_wave_mult": 6.0,
-                "tang_plunge_wave_mult": 10.5
-            }),
-            1,
-            serde_json::json!([
-                { "equip_ids": ["tt_b_off", "tt_h_off", "tt_e1_off", "tt_e2_off"], "charge_piece_mask": 0, "panel": mk_panel(4500.0, 1.000, 80.0, 3, false, 10) },
-                { "equip_ids": ["tt_b_chg", "tt_h_chg", "tt_e1_chg", "tt_e2_chg"], "charge_piece_mask": 3, "panel": mk_panel(3900.0, 1.246, 80.0, 9, false, 10) }
-            ]),
-        );
-        let s3 = mk_slot(
-            "诀",
-            4,
-            4,
-            3,
-            2,
-            8,
-            serde_json::json!({
-                "attack_mult": 2.8,
-                "attack_poise": 14.0,
-                "attack_atb": 18.0,
-                "battle_mult": 4.5,
-                "jue_wisd_battle_mult": 7.5,
-                "jue_will_battle_mult": 4.5,
-                "combo_base_cd": 18.0,
-                "combo_mult": 3.0,
-                "combo_poise": 12.0,
-                "combo_usp": 10.0,
-                "jue_prison_det_mult": 9.3,
-                "jue_touch_mult": 1.2,
-                "jue_boom_mult": 1.8,
-                "ult_base_cost": 120.0,
-                "ult_cd": 15.0,
-                "ult_mult": 2.7,
-                "jue_cluster_mult": 5.4,
-                "jue_p2_wisd_mult": 21.6,
-                "jue_p2_will_mult": 5.4
-            }),
-            0,
-            serde_json::json!([
-                { "equip_ids": ["jue_b_off", "jue_h_off", "jue_e1_off", "jue_e2_off"], "charge_piece_mask": 0, "panel": mk_panel(3900.0, 1.000, 120.0, 1, true, 5) },
-                { "equip_ids": ["jue_b_chg", "jue_h_chg", "jue_e1_chg", "jue_e2_chg"], "charge_piece_mask": 15, "panel": mk_panel(3400.0, 1.464, 120.0, 9, true, 5) }
-            ]),
-        );
-
-        let mk_req = |mode: &str, cur_idxs: [usize; 4]| {
-            let mut slots = [s0.clone(), s1.clone(), s2.clone(), s3.clone()];
-            for i in 0..4 {
-                slots[i]["current_cand_idx"] = serde_json::json!(cur_idxs[i]);
+        let cat = combat::catalog::global_catalog().unwrap();
+        let default_eqs = [
+            cat.raw.t4_equips[cat.equips_by_part[0][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[1][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[2][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[2][1]].id.clone(),
+        ];
+        let mk_op = |name: &str| {
+            let op = cat.operator_by_name(name).unwrap();
+            SlotLoadoutInput {
+                operator_id: op.id.clone(),
+                operator_name: op.name.clone(),
+                level: 90,
+                elite: 4,
+                potential: 0,
+                skill_levels: [12, 12, 12, 12],
+                weapon_id: op
+                    .recommended_weapons
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| op.default_weapon_id.clone()),
+                weapon_level: 90,
+                weapon_ranks: [9, 9, 4],
+                equip_ids: default_eqs.clone(),
+                equip_forge: 3,
+                role_intent: RoleIntent::Auto,
+                weapon_locked: false,
+                equip_locked: [false; 4],
+                extra_atk_pct: 0.0,
+                extra_elem_dmg: 0.0,
+                extra_crit_rate: 0.0,
+                extra_crit_dmg: 0.0,
+                extra_ult_charge: 0.0,
+                extra_arts_intensity: 0.0,
             }
-            serde_json::json!({
-                "mode": mode,
-                "start_mode": "cold",
-                "horizon_seconds": 0.0,
-                "charge_rounds": 3,
-                "main_control_slot": 0,
-                "primary_carry_slot": 1,
-                "max_resistance": 90.0,
-                "beam_width": 48,
-                "target": {
-                    "def": 100.0,
-                    "poise": 300.0,
-                    "break_atb": 100.0,
-                    "res": [0.0, 0.0, 0.0, 0.0, 0.0]
-                },
-                "micro": {
-                    "liino_toggle_charge": true,
-                    "jue_prison_pull_and_detonate": true,
-                    "tang_plunge_detonate": true,
-                    "jsspsi_ink_soul_detonate": true,
-                    "sweetpie_field_pickup": true,
-                    "early_bomb_and_derived_tech": true
-                },
-                "slots": slots
-            })
         };
 
-        let t0 = Instant::now();
-        let gear_raw = solve_combat_json(&mk_req("optimize_gear", [1, 1, 1, 0]).to_string());
-        let gear_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        let gear_resp: serde_json::Value = serde_json::from_str(&gear_raw).unwrap();
-        assert_eq!(gear_resp["ok"], true, "optimize_gear failed: {gear_raw}");
-        assert_eq!(gear_resp["equip_ids_by_slot"][0][0], "b_off");
-        assert_eq!(gear_resp["equip_ids_by_slot"][1][0], "lr_b_off");
-        assert_eq!(gear_resp["equip_ids_by_slot"][2][0], "tt_b_off");
-        assert_eq!(gear_resp["equip_ids_by_slot"][3][0], "jue_b_chg");
-        assert!(gear_resp["timeline"].is_null());
+        let squad = vec![mk_op("别礼"), mk_op("祀"), mk_op("汤汤"), mk_op("诀")];
+        let target = TargetInput {
+            enemy_id: cat.raw.enemies[0].id.clone(),
+            level: 90,
+            def: 100.0,
+            poise: 300.0,
+            res: ElemResMap::default(),
+        };
 
-        let t1 = Instant::now();
-        let beam_raw = solve_combat_json(&mk_req("beam_search_rotation", [0, 0, 0, 1]).to_string());
-        let beam_ms = t1.elapsed().as_secs_f64() * 1000.0;
-        let beam_resp: serde_json::Value = serde_json::from_str(&beam_raw).unwrap();
-        println!(
-            "Rust combat gear ({:.2} ms, sims={}) + beam ({:.2} ms, nodes={}) | dmg={:.0} | dps={:.0}",
-            gear_ms,
-            gear_resp["sims_evaluated"],
-            beam_ms,
-            beam_resp["nodes_visited"],
-            beam_resp["total_damage"].as_f64().unwrap_or(0.0),
-            beam_resp["dps"].as_f64().unwrap_or(0.0)
+        let solve_req = CombatSolveV2Request {
+            squad: squad.clone(),
+            target: target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 45.0,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: None,
+            derived_policies: Vec::new(),
+            pinned_program: None,
+        };
+        let raw_json = solve_combat_v2_json(&serde_json::to_string(&solve_req).unwrap());
+        assert!(
+            !raw_json.contains('\u{00b7}'),
+            "Output JSON must never contain U+00B7"
+        );
+        let resp: CombatSolveV2Response = serde_json::from_str(&raw_json).unwrap();
+        assert!(resp.ok, "solve_v2 failed: {:?}", resp.error);
+        assert_eq!(resp.tiers.len(), 3);
+
+        let std_tier = &resp.tiers[1];
+        assert_eq!(std_tier.tier, TierKey::Standard);
+        assert!(
+            std_tier.feasible,
+            "Standard tier must be feasible: {:?} | charge={:?} | cues={:?}",
+            std_tier.infeasible_reason,
+            std_tier.charge_by_slot,
+            std_tier
+                .cues
+                .iter()
+                .map(|c| (&c.operator_name, &c.action_label, &c.blocked_reason))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            std_tier.elapsed_ms > std_tier.combat_ms + 2_000,
+            "Dual clock must account for ultimate cutscene stops (elapsed={}, combat={})",
+            std_tier.elapsed_ms,
+            std_tier.combat_ms
+        );
+        assert!(
+            std_tier.total_damage > 1_800_000.0,
+            "Ice team 0+1 sustained cycle damage too low: {}",
+            std_tier.total_damage
+        );
+        assert!(
+            std_tier.charge_repeat_count <= 4,
+            "Ice team 0+1 cycle should complete within <=4 charge rounds, got {}",
+            std_tier.charge_repeat_count
+        );
+        assert!(
+            resp.tiers[2].elapsed_dps + 1.0 >= resp.tiers[1].elapsed_dps
+                && resp.tiers[1].elapsed_dps + 1.0 >= resp.tiers[0].elapsed_dps,
+            "Expected Limit >= Standard >= Easy DPS, got Easy={}, Std={}, Limit={}",
+            resp.tiers[0].elapsed_dps,
+            resp.tiers[1].elapsed_dps,
+            resp.tiers[2].elapsed_dps
+        );
+        assert!(
+            !std_tier.multi_lane.controller_chains.is_empty(),
+            "Controller bottom-lane normal attack chain must run continuously"
+        );
+        assert!(
+            std_tier.cues.iter().all(|c| c.blocked_reason.is_none()),
+            "Synthesized rotation must have 0 blocked cues"
+        );
+
+        // Check all 3 distinct slashes of 别礼 临终别礼 exist and have 0 missed coverages!
+        let lastrite_slashes: Vec<&HitTickReport> = std_tier
+            .multi_lane
+            .hits
+            .iter()
+            .filter(|h| h.operator_name == "别礼" && h.label.starts_with("临终别礼 第"))
+            .collect();
+        assert_eq!(
+            lastrite_slashes.len(),
+            3,
+            "别礼 Ult must emit 3 distinct post-cutscene slash impacts"
+        );
+        assert!(
+            lastrite_slashes[2].combat_ms > lastrite_slashes[0].combat_ms + 1_200,
+            "Slash 3 must occur >1.2s after Slash 1"
+        );
+        for sl in &lastrite_slashes {
+            assert!(
+                sl.missed_coverages.is_empty(),
+                "Slash {} dropped coverage: {:?}",
+                sl.label,
+                sl.missed_coverages
+            );
+        }
+
+        // Verify strict single-instance combo consumption:
+        // Manual sequence trying to cast 祀 成竹在胸 TWICE off a SINGLE 噬冬 Cryo consume after 谁都不许扫兴 -20s CD MUST block the 2nd 成竹在胸!
+        let fake_double_prog = vec![
+            ProgramInstruction {
+                id: "m1".into(),
+                slot: 2,
+                operator_id: String::new(),
+                operator_name: "汤汤".into(),
+                action: InstructionActionKind::Battle,
+                form_id: Some("battle".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::Opener,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "m2".into(),
+                slot: 1,
+                operator_id: String::new(),
+                operator_name: "祀".into(),
+                action: InstructionActionKind::Battle,
+                form_id: Some("battle".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::Opener,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "m3".into(),
+                slot: 2,
+                operator_id: String::new(),
+                operator_name: "汤汤".into(),
+                action: InstructionActionKind::Battle,
+                form_id: Some("battle".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::Opener,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "m4".into(),
+                slot: 0,
+                operator_id: String::new(),
+                operator_name: "别礼".into(),
+                action: InstructionActionKind::Combo,
+                form_id: Some("combo".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "m5".into(),
+                slot: 1,
+                operator_id: String::new(),
+                operator_name: "祀".into(),
+                action: InstructionActionKind::Combo,
+                form_id: Some("combo".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "m6".into(),
+                slot: 1,
+                operator_id: String::new(),
+                operator_name: "祀".into(),
+                action: InstructionActionKind::Ultimate,
+                form_id: Some("ult".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "m7".into(),
+                slot: 1,
+                operator_id: String::new(),
+                operator_name: "祀".into(),
+                action: InstructionActionKind::Combo,
+                form_id: Some("combo".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+        ];
+        let mut fake_squad = squad.clone();
+        // Put 祀 in slot 0 so her Ult reduces her own CD by -20s to test prompt exhaustion directly!
+        fake_squad.swap(0, 1);
+        let replay = combat::replay_v2(&CombatReplayV2Request {
+            squad: fake_squad,
+            target: target.clone(),
+            scenario: ScenarioMode::HotBurst,
+            timed_seconds: 0.0,
+            main_control_operator_id: String::new(),
+            main_control_operator: "别礼".into(),
+            program: fake_double_prog,
+            benchmark_program: None,
+        });
+        let r_rep = replay.report.unwrap();
+        assert!(
+            r_rep.cues[4].blocked_reason.is_none(),
+            "1st 成竹在胸 after 噬冬 should succeed: {:?}",
+            r_rep.cues[4].blocked_reason
+        );
+        assert!(
+            r_rep.cues[6].blocked_reason.is_some(),
+            "2nd 成竹在胸 without a new Cryo/Fire consume MUST be blocked even after CD reset!"
+        );
+
+        // Theorycraft tables check
+        let tbl = combat::compute_tables_v2(&CombatTablesV2Request {
+            squad,
+            target,
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            main_control_operator_id: std_tier.main_control_operator_id.clone(),
+            main_control_operator: std_tier.main_control_operator.clone(),
+            focus_slot: 0,
+            program: std_tier.program.clone(),
+        });
+        assert!(tbl.ok);
+        assert!(!tbl.charge_rows.is_empty());
+        assert!(!tbl.weapon_rows.is_empty());
+        assert!(!tbl.suit_rows.is_empty());
+        assert_eq!(tbl.potential_rows.len(), 7);
+    }
+
+    #[test]
+    fn test_v2_multi_archetype_offmeta_and_physical_teams() {
+        use combat::api::*;
+
+        let cat = combat::catalog::global_catalog().unwrap();
+        let default_eqs = [
+            cat.raw.t4_equips[cat.equips_by_part[0][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[1][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[2][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[2][1]].id.clone(),
+        ];
+        let mk_op = |name: &str, wpn_override: Option<&str>, role: RoleIntent| {
+            let op = cat.operator_by_name(name).unwrap();
+            SlotLoadoutInput {
+                operator_id: op.id.clone(),
+                operator_name: op.name.clone(),
+                level: 90,
+                elite: 4,
+                potential: 0,
+                skill_levels: [12, 12, 12, 12],
+                weapon_id: wpn_override
+                    .map(String::from)
+                    .unwrap_or_else(|| op.default_weapon_id.clone()),
+                weapon_level: 90,
+                weapon_ranks: [9, 9, 4],
+                equip_ids: default_eqs.clone(),
+                equip_forge: 3,
+                role_intent: role,
+                weapon_locked: wpn_override.is_some(),
+                equip_locked: [false; 4],
+                extra_atk_pct: 0.0,
+                extra_elem_dmg: 0.0,
+                extra_crit_rate: 0.0,
+                extra_crit_dmg: 0.0,
+                extra_ult_charge: 0.0,
+                extra_arts_intensity: 0.0,
+            }
+        };
+        let target = TargetInput {
+            enemy_id: cat.raw.enemies[0].id.clone(),
+            level: 90,
+            def: 100.0,
+            poise: 300.0,
+            res: ElemResMap::default(),
+        };
+
+        // 1. Fire + Off-meta J.E.T. 小刻 (`wpn_lance_0011`) + PureSupport 狼卫 (must NOT steal Fire stacks!)
+        let jet_wpn_id = cat
+            .raw
+            .weapons
+            .values()
+            .find(|w| w.skills.last().is_some_and(|s| s.id == "sk_wpn_lance_0011"))
+            .map(|w| w.id.as_str())
+            .unwrap();
+        let fire_squad = vec![
+            mk_op("莱万汀", None, RoleIntent::PrimaryCore),
+            mk_op("小刻", Some(jet_wpn_id), RoleIntent::Auto),
+            mk_op("狼卫", None, RoleIntent::PureSupport),
+            mk_op("艾尔黛拉", None, RoleIntent::PureSupport),
+        ];
+        let fire_resp = combat::solve_v2(&CombatSolveV2Request {
+            squad: fire_squad,
+            target: target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: None,
+            derived_policies: Vec::new(),
+            pinned_program: None,
+        });
+        assert!(fire_resp.ok);
+        let fire_std = &fire_resp.tiers[1];
+        assert!(
+            fire_std.feasible,
+            "Fire tier must be feasible: {:?} | charge={:?} | cues={:?}",
+            fire_std.infeasible_reason,
+            fire_std.charge_by_slot,
+            fire_std
+                .cues
+                .iter()
+                .map(|c| (&c.operator_name, &c.action_label, &c.blocked_reason))
+                .collect::<Vec<_>>()
         );
         assert_eq!(
-            beam_resp["ok"], true,
-            "beam_search_rotation failed: {beam_raw}"
+            fire_std.resolved_roles[1].resolved,
+            ResolvedRole::SubCore,
+            "Locked J.E.T. on 小刻 must auto-resolve to SubCore"
         );
-        let tl = beam_resp["timeline"].as_array().unwrap();
-        assert!(!tl.is_empty(), "Beam search should return a valid timeline");
-        assert!(beam_resp["total_damage"].as_f64().unwrap() > 1_500_000.0);
+        assert!(
+            fire_std
+                .cues
+                .iter()
+                .all(|c| !(c.operator_name == "狼卫" && c.form_id == "battle_consume")),
+            "PureSupport 狼卫 must never steal reactions via consuming battle skill"
+        );
+
+        // 2. Physical Team (`管理员 / 黎风 / 骏卫 / 陈千语`)
+        let phys_squad = vec![
+            mk_op("管理员", None, RoleIntent::Auto),
+            mk_op("黎风", None, RoleIntent::Auto),
+            mk_op("骏卫", None, RoleIntent::Auto),
+            mk_op("陈千语", None, RoleIntent::Auto),
+        ];
+        let phys_resp = combat::solve_v2(&CombatSolveV2Request {
+            squad: phys_squad,
+            target,
+            scenario: ScenarioMode::Timed,
+            timed_seconds: 35.0,
+            gear_scope: GearScope::WeaponsAndEquips,
+            pinned_main_control: None,
+            derived_policies: Vec::new(),
+            pinned_program: None,
+        });
+        assert!(phys_resp.ok);
+        assert!(phys_resp.tiers[1].combat_ms <= 35_050);
+        assert!(phys_resp.tiers[1].total_damage > 500_000.0);
+    }
+
+    #[test]
+    fn test_v2_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear() {
+        use combat::api::*;
+
+        let cat = combat::catalog::global_catalog().unwrap();
+        let default_eqs = [
+            cat.raw.t4_equips[cat.equips_by_part[0][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[1][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[2][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[2][1]].id.clone(),
+        ];
+        let mk_op = |name: &str| {
+            if name.is_empty() {
+                return SlotLoadoutInput {
+                    operator_id: String::new(),
+                    operator_name: String::new(),
+                    level: 90,
+                    elite: 4,
+                    potential: 0,
+                    skill_levels: [12, 12, 12, 12],
+                    weapon_id: String::new(),
+                    weapon_level: 90,
+                    weapon_ranks: [9, 9, 4],
+                    equip_ids: default_eqs.clone(),
+                    equip_forge: 3,
+                    role_intent: RoleIntent::Auto,
+                    weapon_locked: false,
+                    equip_locked: [false; 4],
+                    extra_atk_pct: 0.0,
+                    extra_elem_dmg: 0.0,
+                    extra_crit_rate: 0.0,
+                    extra_crit_dmg: 0.0,
+                    extra_ult_charge: 0.0,
+                    extra_arts_intensity: 0.0,
+                };
+            }
+            let op = cat.operator_by_name(name).unwrap();
+            SlotLoadoutInput {
+                operator_id: op.id.clone(),
+                operator_name: op.name.clone(),
+                level: 90,
+                elite: 4,
+                potential: 0,
+                skill_levels: [12, 12, 12, 12],
+                weapon_id: op
+                    .recommended_weapons
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| op.default_weapon_id.clone()),
+                weapon_level: 90,
+                weapon_ranks: [9, 9, 4],
+                equip_ids: default_eqs.clone(),
+                equip_forge: 3,
+                role_intent: RoleIntent::Auto,
+                weapon_locked: false,
+                equip_locked: [false; 4],
+                extra_atk_pct: 0.0,
+                extra_elem_dmg: 0.0,
+                extra_crit_rate: 0.0,
+                extra_crit_dmg: 0.0,
+                extra_ult_charge: 0.0,
+                extra_arts_intensity: 0.0,
+            }
+        };
+        let target = TargetInput {
+            enemy_id: cat.raw.enemies[0].id.clone(),
+            level: 90,
+            def: 100.0,
+            poise: 300.0,
+            res: ElemResMap::default(),
+        };
+
+        // 1. Sparse 3-operator squad with empty slot 02 (`[祀, "", 别礼, 汤汤]`): must not panic and must preserve slots 0, 2, 3!
+        let sparse_squad = vec![mk_op("祀"), mk_op(""), mk_op("别礼"), mk_op("汤汤")];
+        let sparse_res = combat::solve_v2(&CombatSolveV2Request {
+            squad: sparse_squad.clone(),
+            target: target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::WeaponsAndEquips,
+            pinned_main_control: Some("别礼".to_string()),
+            derived_policies: Vec::new(),
+            pinned_program: None,
+        });
+        assert!(sparse_res.ok, "sparse solve failed: {:?}", sparse_res.error);
+        let sp_std = &sparse_res.tiers[1];
+        assert_eq!(
+            sp_std.main_control_slot, 2,
+            "Pinned 别礼 in formation slot 03 must report main_control_slot == 2"
+        );
+        for span in &sp_std.multi_lane.actor_spans {
+            assert_ne!(
+                span.slot, 1,
+                "Empty formation slot 1 must have no actor spans"
+            );
+        }
+        for inst in &sp_std.program {
+            assert_ne!(
+                inst.slot, 1,
+                "Empty formation slot 1 must have no program instructions"
+            );
+        }
+
+        // 2. Derived action policies (`liino_toggle`, `sweetpie_pickup`, `camille_hunt`, `mimino_unit_detonate`) genuinely toggle!
+        let nat_squad = vec![mk_op("提弗洛斯"), mk_op("小刻"), mk_op("诀"), mk_op("梨诺")];
+        let nat_prefer = combat::solve_v2(&CombatSolveV2Request {
+            squad: nat_squad.clone(),
+            target: target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: None,
+            derived_policies: vec![
+                DerivedPolicyEntry {
+                    key: "liino_toggle".into(),
+                    mode: DerivedMovePolicyMode::Prefer,
+                },
+                DerivedPolicyEntry {
+                    key: "kay_pickup".into(),
+                    mode: DerivedMovePolicyMode::Prefer,
+                },
+            ],
+            pinned_program: None,
+        });
+        assert!(nat_prefer.ok);
+        let nat_std = &nat_prefer.tiers[1];
+        assert!(
+            nat_std.cues.iter().any(|c| c.form_id == "liino_cancel"),
+            "Prefer liino_toggle must weave liino_cancel"
+        );
+        assert!(
+            nat_std
+                .cues
+                .iter()
+                .any(|c| c.action == InstructionActionKind::Pickup),
+            "Prefer sweetpie_pickup must weave Pickup"
+        );
+
+        let nat_forbid = combat::solve_v2(&CombatSolveV2Request {
+            squad: nat_squad,
+            target: target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: None,
+            derived_policies: vec![
+                DerivedPolicyEntry {
+                    key: "liino_toggle".into(),
+                    mode: DerivedMovePolicyMode::Forbid,
+                },
+                DerivedPolicyEntry {
+                    key: "kay_pickup".into(),
+                    mode: DerivedMovePolicyMode::Forbid,
+                },
+            ],
+            pinned_program: None,
+        });
+        for t in &nat_forbid.tiers {
+            assert!(
+                t.cues
+                    .iter()
+                    .all(|c| c.form_id != "liino_cancel"
+                        && c.action != InstructionActionKind::Pickup),
+                "Forbid must eliminate liino_cancel and Pickup across all tiers"
+            );
+        }
+
+        let fire_cam_squad = vec![mk_op("莱万汀"), mk_op("祀"), mk_op("卡缪"), mk_op("诀")];
+        let fire_cam = combat::solve_v2(&CombatSolveV2Request {
+            squad: fire_cam_squad,
+            target: target.clone(),
+            scenario: ScenarioMode::HotBurst,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: None,
+            derived_policies: vec![DerivedPolicyEntry {
+                key: "camille_hunt".into(),
+                mode: DerivedMovePolicyMode::Prefer,
+            }],
+            pinned_program: None,
+        });
+        assert!(
+            fire_cam.tiers[1]
+                .cues
+                .iter()
+                .any(|c| c.form_id == "camille_hunt"),
+            "camille_hunt must be synthesized after 卡缪 Ultimate"
+        );
+
+        let mim_squad = vec![
+            mk_op("弭弗"),
+            mk_op("米米诺"),
+            mk_op("骏卫"),
+            mk_op("管理员"),
+        ];
+        let mim_res = combat::solve_v2(&CombatSolveV2Request {
+            squad: mim_squad,
+            target: target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: None,
+            derived_policies: vec![DerivedPolicyEntry {
+                key: "mimino_unit_detonate".into(),
+                mode: DerivedMovePolicyMode::Prefer,
+            }],
+            pinned_program: None,
+        });
+        assert!(
+            mim_res.tiers[1]
+                .cues
+                .iter()
+                .any(|c| c.form_id == "mimino_cancel"),
+            "Prefer mimino_unit_detonate must weave mimino_cancel"
+        );
+
+        // 3. Explicit manual derived forms without prerequisite state MUST block (never fall back to 100-SP base battle!)
+        //    AND expired-before-press buffs/pools MUST flag coverage_warning & slack_ms == 0!
+        let ice_squad = vec![mk_op("别礼"), mk_op("祀"), mk_op("汤汤"), mk_op("诀")];
+        let manual_prog = vec![
+            ProgramInstruction {
+                id: "t1".into(),
+                slot: 1,
+                operator_id: String::new(),
+                operator_name: "祀".into(),
+                action: InstructionActionKind::Battle,
+                form_id: Some("si_ink_open".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::Opener,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "t2".into(),
+                slot: 1,
+                operator_id: String::new(),
+                operator_name: "祀".into(),
+                action: InstructionActionKind::Battle,
+                form_id: Some("battle".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "t3".into(),
+                slot: 1,
+                operator_id: String::new(),
+                operator_name: "祀".into(),
+                action: InstructionActionKind::Ultimate,
+                form_id: Some("ult".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "t4".into(),
+                slot: 0,
+                operator_id: String::new(),
+                operator_name: "别礼".into(),
+                action: InstructionActionKind::Hold,
+                form_id: None,
+                cue: CueConditionKind::Immediate,
+                cue_value: 0,
+                hold_kind: Some(HoldKind::PoolSettle),
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "t5".into(),
+                slot: 0,
+                operator_id: String::new(),
+                operator_name: "别礼".into(),
+                action: InstructionActionKind::Ultimate,
+                form_id: Some("ult".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+        ];
+        let manual_rep = combat::replay_v2(&CombatReplayV2Request {
+            squad: ice_squad.clone(),
+            target: target.clone(),
+            scenario: ScenarioMode::HotBurst,
+            timed_seconds: 0.0,
+            main_control_operator_id: String::new(),
+            main_control_operator: "别礼".into(),
+            program: manual_prog,
+            benchmark_program: None,
+        })
+        .report
+        .unwrap();
+        assert!(
+            manual_rep.cues[0]
+                .blocked_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("笔意")),
+            "ink_open without 笔意 must block instead of falling back to 河山共影: {:?}",
+            manual_rep.cues[0]
+        );
+        assert!(
+            manual_rep.cues[4].coverage_warning.is_some() && manual_rep.cues[4].slack_ms == 0,
+            "Expired 笔意 & 流华增幅 before 临终别礼 MUST trigger coverage_warning & slack_ms == 0: {:?}",
+            manual_rep.cues[4].coverage_warning
+        );
+
+        // Verify cinematic shift on active BuffCoverageSpan (`end_elapsed_ms - start_elapsed_ms > end_combat_ms - start_combat_ms`)
+        let pool_span = manual_rep
+            .multi_lane
+            .buff_spans
+            .iter()
+            .find(|b| b.category == "pool")
+            .expect("pool span recorded");
+        assert!(
+            (pool_span.end_elapsed_ms - pool_span.start_elapsed_ms)
+                >= (pool_span.end_combat_ms - pool_span.start_combat_ms) + 1_300,
+            "Active pool span must shift end_elapsed_ms across 祀 Ultimate cutscene: {:?}",
+            pool_span
+        );
+
+        // 4. Short 6.0s Timed Challenge must respect 6.0s horizon instead of clamping to 10.0s!
+        let short_timed = combat::solve_v2(&CombatSolveV2Request {
+            squad: ice_squad,
+            target: target.clone(),
+            scenario: ScenarioMode::Timed,
+            timed_seconds: 6.0,
+            gear_scope: GearScope::LockedOnly,
+            pinned_main_control: None,
+            derived_policies: Vec::new(),
+            pinned_program: None,
+        });
+        assert!(short_timed.ok);
+        assert!(
+            short_timed.tiers[1].combat_ms <= 6_050,
+            "6.0s Timed challenge must stop at ~6000ms combat clock, got {}",
+            short_timed.tiers[1].combat_ms
+        );
+
+        // 5. Same-suit team aura (`suit_atb01` 拓荒) worn by 2 supports must NOT double-stack!
+        let tuohuang_eqs: Vec<String> = [0usize, 1, 2]
+            .into_iter()
+            .map(|part| {
+                cat.equips_by_part[part]
+                    .iter()
+                    .map(|&i| &cat.raw.t4_equips[i])
+                    .find(|e| e.suit_id == "suit_atb01")
+                    .unwrap()
+                    .id
+                    .clone()
+            })
+            .collect();
+        let th4 = [
+            tuohuang_eqs[0].clone(),
+            tuohuang_eqs[1].clone(),
+            tuohuang_eqs[2].clone(),
+            default_eqs[3].clone(),
+        ];
+        let mut one_th_squad = vec![mk_op("莱万汀"), mk_op("卡缪"), mk_op("佩丽卡")];
+        one_th_squad[1].equip_ids = th4.clone();
+        let mut two_th_squad = one_th_squad.clone();
+        two_th_squad[2].equip_ids = th4;
+        let th_prog = vec![
+            ProgramInstruction {
+                id: "g1".into(),
+                slot: 1,
+                operator_id: String::new(),
+                operator_name: "卡缪".into(),
+                action: InstructionActionKind::Ultimate,
+                form_id: Some("ult".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "g2".into(),
+                slot: 1,
+                operator_id: String::new(),
+                operator_name: "卡缪".into(),
+                action: InstructionActionKind::Battle,
+                form_id: Some("camille_hunt".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "g3".into(),
+                slot: 2,
+                operator_id: String::new(),
+                operator_name: "佩丽卡".into(),
+                action: InstructionActionKind::Battle,
+                form_id: Some("battle".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "g4".into(),
+                slot: 0,
+                operator_id: String::new(),
+                operator_name: "莱万汀".into(),
+                action: InstructionActionKind::Battle,
+                form_id: Some("battle".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+        ];
+        // Equip 佩丽卡 with a skill-SP-recovering weapon or compare 2nd wearer of 拓荒 (`卡缪` + `小刻` both recovering SP!)
+        let mut s1 = vec![mk_op("莱万汀"), mk_op("卡缪"), mk_op("小刻")];
+        s1[1].equip_ids = one_th_squad[1].equip_ids.clone();
+        let mut s2 = s1.clone();
+        s2[2].equip_ids = one_th_squad[1].equip_ids.clone();
+        let p_th = vec![
+            ProgramInstruction {
+                id: "p1".into(),
+                slot: 1,
+                operator_id: String::new(),
+                operator_name: "卡缪".into(),
+                action: InstructionActionKind::Ultimate,
+                form_id: Some("ult".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "p2".into(),
+                slot: 2,
+                operator_id: String::new(),
+                operator_name: "小刻".into(),
+                action: InstructionActionKind::Ultimate,
+                form_id: Some("ult".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "p3".into(),
+                slot: 0,
+                operator_id: String::new(),
+                operator_name: "莱万汀".into(),
+                action: InstructionActionKind::Battle,
+                form_id: Some("battle".into()),
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+        ];
+        let _ = th_prog;
+        let rep1 = combat::replay_v2(&CombatReplayV2Request {
+            squad: s1,
+            target: target.clone(),
+            scenario: ScenarioMode::HotBurst,
+            timed_seconds: 0.0,
+            main_control_operator_id: String::new(),
+            main_control_operator: "莱万汀".into(),
+            program: p_th.clone(),
+            benchmark_program: None,
+        })
+        .report
+        .unwrap();
+        let rep2 = combat::replay_v2(&CombatReplayV2Request {
+            squad: s2,
+            target,
+            scenario: ScenarioMode::HotBurst,
+            timed_seconds: 0.0,
+            main_control_operator_id: String::new(),
+            main_control_operator: "莱万汀".into(),
+            program: p_th,
+            benchmark_program: None,
+        })
+        .report
+        .unwrap();
+        let bd1 = rep1.cues[2].primary_breakdown.as_ref().unwrap();
+        let bd2 = rep2.cues[2].primary_breakdown.as_ref().unwrap();
+        assert!(
+            (bd1.dmg_bonus_mult - bd2.dmg_bonus_mult).abs() < 1e-6,
+            "Two wearers of 拓荒 must NOT double-stack team dmg bonus on 莱万汀 ({} vs {})",
+            bd1.dmg_bonus_mult,
+            bd2.dmg_bonus_mult
+        );
     }
 }

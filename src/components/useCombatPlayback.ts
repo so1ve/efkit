@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -8,16 +9,15 @@ import {
   type SetStateAction,
 } from "react";
 import {
+  COMBAT_CATALOG,
   interpolatePlaybackFrame,
   resolvePlaybackWindow,
-  type AxisFilter,
   type OperatorCombatLoadout,
   type PlaybackFrameSnapshot,
   type PlaybackSpeed,
   type PlaybackWindow,
   type SimulatedTimelineStep,
-  type SingleModeSimulationResult,
-  type StartMode,
+  type TierSolutionReport,
 } from "../lib/combat";
 
 export interface CombatPlaybackController {
@@ -41,31 +41,27 @@ export interface CombatPlaybackController {
   handleTogglePlay: () => void;
   handleStepJump: (delta: -1 | 1) => void;
   syncStepSelection: (nextStepIndex: number | null) => void;
-  handleSyncStagePostStep: (st: SimulatedTimelineStep) => void;
-  handlePlayFromStep: (st: SimulatedTimelineStep) => void;
   handleOrbClick: (st: SimulatedTimelineStep, isSelected: boolean) => void;
 }
 
 export function useCombatPlayback({
-  simResult,
-  axisFilter,
+  solution,
   squad,
-  startMode,
   mainControlOp,
-  selectedStepIndex,
-  onSelectStep,
+  enemyId,
+  enemyLevel,
+  selectedProgramIndex,
+  onSelectProgramIndex,
   trackContainerRef,
-  onClearInlineInsert,
 }: {
-  simResult: SingleModeSimulationResult;
-  axisFilter: AxisFilter;
+  solution: TierSolutionReport | null;
   squad: readonly OperatorCombatLoadout[];
-  startMode: StartMode;
   mainControlOp: string;
-  selectedStepIndex: number | null;
-  onSelectStep: (stepIndex: number | null) => void;
+  enemyId: string;
+  enemyLevel: number;
+  selectedProgramIndex: number | null;
+  onSelectProgramIndex: (idx: number | null) => void;
   trackContainerRef: RefObject<HTMLDivElement | null>;
-  onClearInlineInsert: () => void;
 }): CombatPlaybackController {
   const [isPlayerOpen, setIsPlayerOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -76,31 +72,45 @@ export function useCombatPlayback({
   const playTimeRef = useRef(0);
   playTimeRef.current = playTimeSec;
 
+  const targetMaxHp = useMemo(() => {
+    const en =
+      COMBAT_CATALOG.enemies.find((e) => e.id === enemyId) ??
+      COMBAT_CATALOG.enemies[0];
+    const lvIdx = Math.max(
+      0,
+      Math.min((en?.hpByLevel.length ?? 1) - 1, Math.round(enemyLevel) - 1)
+    );
+    return en?.hpByLevel[lvIdx] ?? 1_500_000;
+  }, [enemyId, enemyLevel]);
+
   const playbackWindow = useMemo(
-    () => resolvePlaybackWindow(simResult, axisFilter),
-    [simResult, axisFilter]
+    () => resolvePlaybackWindow(solution),
+    [solution]
   );
 
   const playbackFrame = useMemo(
     () =>
       interpolatePlaybackFrame(
-        simResult,
+        solution,
         playbackWindow,
         squad,
-        startMode,
         mainControlOp,
-        playTimeSec
+        playTimeSec,
+        targetMaxHp
       ),
-    [simResult, playbackWindow, squad, startMode, mainControlOp, playTimeSec]
+    [solution, playbackWindow, squad, mainControlOp, playTimeSec, targetMaxHp]
   );
 
-  const postStepPlaybackTime = (st: SimulatedTimelineStep): number => {
-    const targetT = Math.max(st.timeStart, st.timeEnd - 0.01);
-    return Math.max(
-      playbackWindow.startSec,
-      Math.min(playbackWindow.endSec, targetT)
-    );
-  };
+  const postStepPlaybackTime = useCallback(
+    (st: SimulatedTimelineStep): number => {
+      const targetT = Math.max(st.timeStart, st.timeEnd - 0.02);
+      return Math.max(
+        playbackWindow.startSec,
+        Math.min(playbackWindow.endSec, targetT)
+      );
+    },
+    [playbackWindow.startSec, playbackWindow.endSec]
+  );
 
   const handleRestart = () => {
     playTimeRef.current = playbackWindow.startSec;
@@ -123,8 +133,8 @@ export function useCombatPlayback({
           break;
         }
       }
-      prevSelectedStepRef.current = matched.index;
-      onSelectStep(matched.index);
+      prevSelectedRef.current = matched.index;
+      onSelectProgramIndex(matched.index);
     }
   };
 
@@ -148,13 +158,11 @@ export function useCombatPlayback({
   ]);
 
   useEffect(() => {
-    if (!isPlaying || playbackWindow.steps.length === 0) return;
+    if (!isPlaying || playbackWindow.durationSec <= 0.1) return;
     let rafId = 0;
     let lastTs: number | null = null;
     const tick = (ts: number) => {
-      if (lastTs == null) {
-        lastTs = ts;
-      }
+      if (lastTs == null) lastTs = ts;
       const dtSec = Math.min(0.1, Math.max(0, (ts - lastTs) / 1000));
       lastTs = ts;
       const next = playTimeRef.current + dtSec * playSpeed;
@@ -183,7 +191,7 @@ export function useCombatPlayback({
   }, [isPlaying, playSpeed, playLoop, playbackWindow]);
 
   const activePlayStepIndex = isPlayerOpen
-    ? (playbackFrame.activeStep?.index ?? null)
+    ? (playbackFrame.activeStep?.programIndex ?? null)
     : null;
 
   const prevPlayStepRef = useRef<number | null>(activePlayStepIndex);
@@ -198,40 +206,33 @@ export function useCombatPlayback({
     ) {
       return;
     }
-    onSelectStep(activePlayStepIndex);
+    onSelectProgramIndex(activePlayStepIndex);
   }, [
     isPlayerOpen,
     isPlaying,
     followInspect,
     activePlayStepIndex,
-    onSelectStep,
+    onSelectProgramIndex,
   ]);
 
-  const prevSelectedStepRef = useRef<number | null>(selectedStepIndex);
+  const prevSelectedRef = useRef<number | null>(selectedProgramIndex);
   useEffect(() => {
-    if (prevSelectedStepRef.current === selectedStepIndex) return;
-    prevSelectedStepRef.current = selectedStepIndex;
-    if (!isPlayerOpen || isPlaying || selectedStepIndex == null) return;
+    if (prevSelectedRef.current === selectedProgramIndex) return;
+    prevSelectedRef.current = selectedProgramIndex;
+    if (!isPlayerOpen || isPlaying || selectedProgramIndex == null) return;
     const inWindow = playbackWindow.steps.find(
-      (s) => s.index === selectedStepIndex
+      (s) => s.index === selectedProgramIndex
     );
     if (!inWindow) return;
-    const targetT = Math.max(
-      playbackWindow.startSec,
-      Math.min(
-        playbackWindow.endSec,
-        Math.max(inWindow.timeStart, inWindow.timeEnd - 0.01)
-      )
-    );
+    const targetT = postStepPlaybackTime(inWindow);
     playTimeRef.current = targetT;
     setPlayTimeSec(targetT);
   }, [
     isPlayerOpen,
     isPlaying,
-    selectedStepIndex,
+    selectedProgramIndex,
     playbackWindow.steps,
-    playbackWindow.startSec,
-    playbackWindow.endSec,
+    postStepPlaybackTime,
   ]);
 
   useEffect(() => {
@@ -263,51 +264,19 @@ export function useCombatPlayback({
     }
   }, [isPlayerOpen, activePlayStepIndex, trackContainerRef]);
 
-  useEffect(() => {
-    if (!isPlayerOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== "Space" || e.altKey || e.ctrlKey || e.metaKey) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (
-        tag === "INPUT" ||
-        tag === "TEXTAREA" ||
-        tag === "SELECT" ||
-        tag === "BUTTON"
-      ) {
-        return;
-      }
-      e.preventDefault();
-      if (isPlaying) {
-        setIsPlaying(false);
-      } else {
-        if (playTimeRef.current >= playbackWindow.endSec - 0.02) {
-          playTimeRef.current = playbackWindow.startSec;
-          setPlayTimeSec(playbackWindow.startSec);
-        }
-        setIsPlaying(true);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isPlayerOpen, isPlaying, playbackWindow.startSec, playbackWindow.endSec]);
-
   const handleTogglePlay = () => {
-    if (playbackWindow.steps.length === 0) return;
-    onClearInlineInsert();
+    if (!solution) return;
     if (!isPlayerOpen) {
-      const startFrom =
-        selectedStepIndex != null && simResult.steps[selectedStepIndex]
-          ? Math.max(
-              playbackWindow.startSec,
-              Math.min(
-                playbackWindow.endSec - 0.05,
-                simResult.steps[selectedStepIndex].timeStart
-              )
-            )
-          : playbackWindow.startSec;
-      if (selectedStepIndex != null) {
-        setFollowInspect(true);
-      }
+      const selStep =
+        selectedProgramIndex != null
+          ? playbackWindow.steps.find((s) => s.index === selectedProgramIndex)
+          : undefined;
+      const startFrom = selStep
+        ? Math.max(
+            playbackWindow.startSec,
+            Math.min(playbackWindow.endSec - 0.05, selStep.timeStart)
+          )
+        : playbackWindow.startSec;
       playTimeRef.current = startFrom;
       setPlayTimeSec(startFrom);
       setIsPlayerOpen(true);
@@ -316,9 +285,6 @@ export function useCombatPlayback({
     }
     if (isPlaying) {
       setIsPlaying(false);
-      if (followInspect && playbackFrame.activeStep) {
-        onSelectStep(playbackFrame.activeStep.index);
-      }
       return;
     }
     if (isAtPlaybackEnd) {
@@ -331,12 +297,9 @@ export function useCombatPlayback({
   const handleStepJump = (delta: -1 | 1) => {
     if (playbackWindow.steps.length === 0) return;
     setIsPlaying(false);
-    const curGlobalIdx =
-      selectedStepIndex ?? playbackFrame.activeStep?.index ?? 0;
-    const localPos = playbackWindow.steps.findIndex(
-      (s) => s.index === curGlobalIdx
-    );
-    const basePos = localPos >= 0 ? localPos : 0;
+    const curIdx = selectedProgramIndex ?? activePlayStepIndex ?? 0;
+    const pos = playbackWindow.steps.findIndex((s) => s.index === curIdx);
+    const basePos = pos >= 0 ? pos : 0;
     const targetStep =
       playbackWindow.steps[
         Math.max(0, Math.min(playbackWindow.steps.length - 1, basePos + delta))
@@ -345,15 +308,14 @@ export function useCombatPlayback({
       const postT = postStepPlaybackTime(targetStep);
       playTimeRef.current = postT;
       setPlayTimeSec(postT);
-      onSelectStep(targetStep.index);
+      onSelectProgramIndex(targetStep.index);
     }
   };
 
-  const syncStepSelection = (nextStepIndex: number | null) => {
-    onClearInlineInsert();
-    onSelectStep(nextStepIndex);
-    if (nextStepIndex != null && isPlayerOpen && !isPlaying) {
-      const st = simResult.steps[nextStepIndex];
+  const syncStepSelection = (nextIdx: number | null) => {
+    onSelectProgramIndex(nextIdx);
+    if (nextIdx != null && isPlayerOpen && !isPlaying) {
+      const st = playbackWindow.steps.find((s) => s.index === nextIdx);
       if (st) {
         const postT = postStepPlaybackTime(st);
         playTimeRef.current = postT;
@@ -362,45 +324,21 @@ export function useCombatPlayback({
     }
   };
 
-  const handleSyncStagePostStep = (st: SimulatedTimelineStep) => {
-    onClearInlineInsert();
-    setIsPlaying(false);
-    const postT = postStepPlaybackTime(st);
-    playTimeRef.current = postT;
-    setPlayTimeSec(postT);
-    setIsPlayerOpen(true);
-    onSelectStep(st.index);
-  };
-
-  const handlePlayFromStep = (st: SimulatedTimelineStep) => {
-    onClearInlineInsert();
-    const startT = Math.max(
-      playbackWindow.startSec,
-      Math.min(playbackWindow.endSec - 0.05, st.timeStart)
-    );
-    playTimeRef.current = startT;
-    setPlayTimeSec(startT);
-    setFollowInspect(true);
-    setIsPlayerOpen(true);
-    setIsPlaying(true);
-  };
-
   const handleOrbClick = (st: SimulatedTimelineStep, isSelected: boolean) => {
-    onClearInlineInsert();
     if (isPlaying) {
       playTimeRef.current = st.timeStart;
       setPlayTimeSec(st.timeStart);
-      onSelectStep(st.index);
+      onSelectProgramIndex(st.index);
       return;
     }
     if (isPlayerOpen) {
       const postT = postStepPlaybackTime(st);
       playTimeRef.current = postT;
       setPlayTimeSec(postT);
-      onSelectStep(st.index);
+      onSelectProgramIndex(st.index);
       return;
     }
-    onSelectStep(isSelected ? null : st.index);
+    onSelectProgramIndex(isSelected ? null : st.index);
   };
 
   return {
@@ -424,8 +362,6 @@ export function useCombatPlayback({
     handleTogglePlay,
     handleStepJump,
     syncStepSelection,
-    handleSyncStagePostStep,
-    handlePlayFromStep,
     handleOrbClick,
   };
 }

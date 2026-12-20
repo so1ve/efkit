@@ -109,36 +109,33 @@ impl Timeline {
         }
     }
 
-    pub fn rate_at(&self, t_in_day: f64) -> f64 {
-        let at = t_in_day.rem_euclid(24.0);
-        for g in &self.segs {
-            if at >= g.t0 - EPS && at < g.t1 - EPS {
-                return g.recovery_rate;
-            }
-        }
+    fn integrate_day(&self, start: f64, end: f64) -> f64 {
         self.segs
-            .last()
-            .map(|g| g.recovery_rate)
-            .unwrap_or(REC_BASE)
+            .iter()
+            .map(|segment| {
+                let a = segment.t0.max(start);
+                let b = segment.t1.min(end);
+                if b > a {
+                    (b - a) * segment.recovery_rate
+                } else {
+                    0.0
+                }
+            })
+            .sum()
     }
 
     pub fn integrate_wrap(&self, t0: f64, t1: f64) -> f64 {
-        if t1 <= t0 + EPS {
+        let length = t1 - t0;
+        if length <= 0.0 {
             return 0.0;
         }
-        let mut total = 0.0;
-        let mut t = t0;
-        while t < t1 - EPS {
-            let at = t.rem_euclid(24.0);
-            let seg = self
-                .segs
-                .iter()
-                .find(|x| at >= x.t0 - EPS && at < x.t1 - EPS)
-                .unwrap_or_else(|| self.segs.last().unwrap());
-            let remain = (seg.t1 - at).min(t1 - t);
-            total += remain * seg.recovery_rate;
-            t += remain;
-        }
+        let start = t0.rem_euclid(24.0);
+        let first = (24.0 - start).min(length);
+        let mut total = self.integrate_day(start, start + first);
+        let remaining = length - first;
+        let full_days = (remaining / 24.0).floor();
+        total += full_days * self.cum[24];
+        total += self.integrate_day(0.0, remaining - full_days * 24.0);
         total
     }
 
@@ -257,7 +254,7 @@ pub fn shift_work_upper_bound(
     (work, stable)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssistPlanInternal {
     pub points: u8,
     /// true = shift A, false = shift B

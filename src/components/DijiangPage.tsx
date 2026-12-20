@@ -24,6 +24,7 @@ import {
   resolveOperatorForSolver,
 } from "../lib/game-data";
 import type { MutationMeta } from "../lib/history";
+import { OPERATOR_ID, resolveOperatorId } from "../lib/operators.gen";
 import type {
   Category,
   ClueSnipeMode,
@@ -213,10 +214,12 @@ export function DijiangPage({
   const previewRosterNames = useMemo(() => {
     return [...ownedNames]
       .sort((a, b) => {
-        if (a === "米米诺") return -1;
-        if (b === "米米诺") return 1;
-        if (a === "小刻") return -1;
-        if (b === "小刻") return 1;
+        const aId = resolveOperatorId(a);
+        const bId = resolveOperatorId(b);
+        if (aId === OPERATOR_ID.mimino) return -1;
+        if (bId === OPERATOR_ID.mimino) return 1;
+        if (aId === OPERATOR_ID.kay) return -1;
+        if (bId === OPERATOR_ID.kay) return 1;
         return (CATALOG_RARITY.get(b) ?? 4) - (CATALOG_RARITY.get(a) ?? 4);
       })
       .slice(0, 6);

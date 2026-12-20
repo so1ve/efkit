@@ -1,0 +1,461 @@
+use crate::combat::api::{
+    ChargeGearTierRowReport, CombatTablesV2Request, CombatTablesV2Response,
+    PotentialLadderRowReport, ScenarioMode, SuitTableRowReport, WeaponTableRowReport,
+};
+use crate::combat::build::domain::{
+    count_charge_pieces, enumerate_equip_tuples_for_suit, score_panel_damage_proxy,
+};
+use crate::combat::build::panel::{collect_team_panel_auras, compute_squad_panels};
+use crate::combat::catalog::CombatCatalogIndex;
+use crate::combat::engine::scheduler::execute_program;
+use crate::combat::engine::world::compile_squad_static;
+use crate::combat::operators::find_op_idx_by_char_id;
+use crate::combat::plan::contract::{SquadContractGraph, resolve_squad_roles};
+use crate::combat::plan::energy::compute_slot_charge_reports;
+
+pub fn compute_theorycraft_tables(
+    catalog: &CombatCatalogIndex,
+    req: &CombatTablesV2Request,
+) -> CombatTablesV2Response {
+    if req.squad.is_empty() {
+        return CombatTablesV2Response::err("队伍不能为空");
+    }
+    let focus_idx = (req.focus_slot as usize).min(req.squad.len() - 1);
+    let focus_in = &req.squad[focus_idx];
+    let Some(cat_op) = catalog.resolve_operator(focus_in.operator_key()) else {
+        return CombatTablesV2Response::err(format!("未找到干员 {}", focus_in.operator_key()));
+    };
+    let Some(op_idx) = find_op_idx_by_char_id(&cat_op.id) else {
+        return CombatTablesV2Response::err(format!("未注册干员模块 {}", cat_op.id));
+    };
+
+    let horizon_ms = if req.scenario == ScenarioMode::Timed {
+        Some((req.timed_seconds.max(3.0) * 1000.0).round() as u64)
+    } else {
+        None
+    };
+
+    // Baseline evaluation on current squad & program
+    let base_panels = compute_squad_panels(catalog, &req.squad);
+    let (base_roles, _, _) = resolve_squad_roles(catalog, &req.squad, &base_panels);
+    let base_squad = compile_squad_static(catalog, &req.squad, &base_panels, &base_roles);
+    if base_squad.is_empty() {
+        return CombatTablesV2Response::err("队伍中没有有效干员");
+    }
+    let ctrl_slot = base_squad
+        .iter()
+        .position(|s| {
+            let key = if !req.main_control_operator_id.trim().is_empty() {
+                req.main_control_operator_id.trim()
+            } else {
+                req.main_control_operator.trim()
+            };
+            s.operator_id == key
+                || s.operator_name == key
+                || crate::combat::operators::OperatorId::from_id_or_alias(key)
+                    .is_some_and(|op| op.as_char_id() == s.operator_id)
+        })
+        .unwrap_or(0) as u8;
+
+    let Some(focus_static_pos) = base_squad.iter().position(|s| s.slot as usize == focus_idx)
+    else {
+        return CombatTablesV2Response::err("聚焦槽位为空");
+    };
+    let focus_role = base_squad[focus_static_pos].role;
+
+    let base_sim = execute_program(
+        &base_squad,
+        &req.target,
+        req.scenario,
+        horizon_ms,
+        ctrl_slot,
+        &req.program,
+        false,
+    );
+    let graph = SquadContractGraph::build(&base_squad, &req.squad);
+    let charge_reports =
+        compute_slot_charge_reports(&base_squad, &base_sim.world, &graph, req.scenario);
+    let req_charge_eff = charge_reports
+        .get(focus_static_pos)
+        .map(|c| c.required_eff)
+        .unwrap_or(1.0);
+
+    let eval_variant =
+        |mod_squad_in: &[crate::combat::api::SlotLoadoutInput]| -> (f64, f64, f64, f64, f64) {
+            let panels = compute_squad_panels(catalog, mod_squad_in);
+            let (roles, _, _) = resolve_squad_roles(catalog, mod_squad_in, &panels);
+            let sq = compile_squad_static(catalog, mod_squad_in, &panels, &roles);
+            let Some(fs) = sq.get(focus_static_pos) else {
+                return (0.0, 1.0, 100.0, 0.0, 0.0);
+            };
+            let panel_atk = fs.panel.report.panel_atk;
+            let eff = fs.panel.report.ult_charge_eff;
+            let ucost = fs.panel.report.effective_ult_cost;
+
+            let sim = execute_program(
+                &sq,
+                &req.target,
+                req.scenario,
+                horizon_ms,
+                ctrl_slot,
+                &req.program,
+                false,
+            );
+            let st = &sim.world.slots[focus_static_pos].stats;
+            let personal = st.direct_damage + st.reaction_damage + st.true_damage;
+            let el_sec = (sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
+            let team_dps = sim.world.total_damage / el_sec;
+            (panel_atk, eff, ucost, personal, team_dps)
+        };
+
+    let (_, _, _, base_personal, base_team_dps) = eval_variant(&req.squad);
+    let rel_pct = |val: f64, base: f64| -> f64 {
+        if base > 1e-6 {
+            (val / base) * 100.0
+        } else {
+            100.0
+        }
+    };
+
+    // 1. Charge Gear Staircase Table (`0..=4` charge pieces)
+    let forge_idx = focus_in.equip_forge.min(3) as usize;
+    let cur_suit_id = base_squad[focus_static_pos]
+        .panel
+        .report
+        .active_suit_id
+        .clone();
+    let mut charge_pool: Vec<[String; 4]> = vec![focus_in.equip_ids.clone()];
+    charge_pool.extend(enumerate_equip_tuples_for_suit(
+        catalog,
+        cat_op,
+        op_idx,
+        forge_idx,
+        [false; 4],
+        &focus_in.equip_ids,
+        cur_suit_id.as_deref(),
+    ));
+    // Also include `suit_usp02` (长息) and scatter (`None`) so high charge piece tiers are always populated
+    if cur_suit_id.as_deref() != Some("suit_usp02") {
+        charge_pool.extend(enumerate_equip_tuples_for_suit(
+            catalog,
+            cat_op,
+            op_idx,
+            forge_idx,
+            [false; 4],
+            &focus_in.equip_ids,
+            Some("suit_usp02"),
+        ));
+    }
+    charge_pool.extend(enumerate_equip_tuples_for_suit(
+        catalog,
+        cat_op,
+        op_idx,
+        forge_idx,
+        [false; 4],
+        &focus_in.equip_ids,
+        None,
+    ));
+
+    let team_auras = collect_team_panel_auras(catalog, &req.squad);
+    let mut best_by_cp: [Option<([String; 4], f64)>; 5] = [None, None, None, None, None];
+    let mut scratch_slot = focus_in.clone();
+    for eqs in charge_pool {
+        let cp = (count_charge_pieces(catalog, &eqs) as usize).min(4);
+        scratch_slot.equip_ids = eqs.clone();
+        if let Some(p) = crate::combat::build::panel::compute_single_slot_panel(
+            catalog,
+            &scratch_slot,
+            &team_auras,
+        ) {
+            // Prefer keeping active suit when tied on charge piece count
+            let same_suit_bonus = if p.report.active_suit_id == cur_suit_id {
+                1.04
+            } else {
+                1.0
+            };
+            let proxy = score_panel_damage_proxy(&p, focus_role) * same_suit_bonus
+                + p.report.ult_charge_eff * 25.0;
+            let is_cur = eqs == focus_in.equip_ids;
+            let replace = match &best_by_cp[cp] {
+                None => true,
+                Some((prev_eq, prev_sc)) => {
+                    is_cur || (*prev_eq != focus_in.equip_ids && proxy > *prev_sc)
+                }
+            };
+            if replace {
+                best_by_cp[cp] = Some((eqs, proxy));
+            }
+        }
+    }
+
+    let mut charge_rows = Vec::new();
+    let mut mod_squad = req.squad.clone();
+    for (cp, entry) in best_by_cp.into_iter().enumerate() {
+        let Some((eqs, _)) = entry else {
+            continue;
+        };
+        mod_squad[focus_idx].equip_ids = eqs.clone();
+        let (patk, eff, _, pers, tdps) = eval_variant(&mod_squad);
+        let panels_tmp = compute_squad_panels(catalog, &mod_squad);
+        let suit_name = panels_tmp[focus_idx]
+            .as_ref()
+            .and_then(|p| p.report.active_suit_name.clone())
+            .unwrap_or_else(|| "散搭无套装".to_string());
+        let eq_names = [
+            catalog
+                .equip_by_id(&eqs[0])
+                .map(|e| e.name.clone())
+                .unwrap_or_default(),
+            catalog
+                .equip_by_id(&eqs[1])
+                .map(|e| e.name.clone())
+                .unwrap_or_default(),
+            catalog
+                .equip_by_id(&eqs[2])
+                .map(|e| e.name.clone())
+                .unwrap_or_default(),
+            catalog
+                .equip_by_id(&eqs[3])
+                .map(|e| e.name.clone())
+                .unwrap_or_default(),
+        ];
+        charge_rows.push(ChargeGearTierRowReport {
+            tier_label: format!("{cp}件充能装备"),
+            suit_name,
+            is_current: eqs == focus_in.equip_ids,
+            equip_ids: eqs,
+            equip_names: eq_names,
+            charge_pieces: cp as u8,
+            ult_charge_eff: eff,
+            panel_atk: patk,
+            personal_damage: pers,
+            team_elapsed_dps: tdps,
+            rel_personal_pct: rel_pct(pers, base_personal),
+            rel_team_pct: rel_pct(tdps, base_team_dps),
+            meets_requirement: eff + 1e-4 >= req_charge_eff,
+        });
+    }
+
+    // 2. Weapon Comparison Table (all compatible 5★/6★ weapons at R1 & R6)
+    let mut compat_weapons: Vec<&crate::combat::catalog::CatalogWeapon> = catalog
+        .raw
+        .weapons
+        .values()
+        .filter(|w| {
+            w.weapon_type == cat_op.weapon_type && (w.rarity >= 5 || w.id == focus_in.weapon_id)
+        })
+        .collect();
+    compat_weapons.sort_by(|a, b| b.rarity.cmp(&a.rarity).then_with(|| a.id.cmp(&b.id)));
+
+    let mut weapon_rows = Vec::new();
+    mod_squad = req.squad.clone();
+    for wpn in compat_weapons {
+        for &(r_label, ranks) in &[("精1 (0+1)", [9u8, 9, 4]), ("满精 (精6)", [9u8, 9, 9])] {
+            mod_squad[focus_idx].weapon_id = wpn.id.clone();
+            mod_squad[focus_idx].weapon_ranks = ranks;
+            let (patk, eff, _, pers, tdps) = eval_variant(&mod_squad);
+            let is_cur = wpn.id == focus_in.weapon_id && focus_in.weapon_ranks[2] == ranks[2];
+            weapon_rows.push(WeaponTableRowReport {
+                weapon_id: wpn.id.clone(),
+                weapon_name: wpn.name.clone(),
+                rarity: wpn.rarity,
+                refine_label: r_label.to_string(),
+                weapon_ranks: ranks,
+                panel_atk: patk,
+                ult_charge_eff: eff,
+                personal_damage: pers,
+                team_elapsed_dps: tdps,
+                rel_personal_pct: rel_pct(pers, base_personal),
+                rel_team_pct: rel_pct(tdps, base_team_dps),
+                meets_charge: eff + 1e-4 >= req_charge_eff,
+                is_current: is_cur,
+            });
+        }
+    }
+    weapon_rows.sort_by(|a, b| b.team_elapsed_dps.total_cmp(&a.team_elapsed_dps));
+
+    // 3. Equipment Suit Comparison Table
+    let mut suit_rows = Vec::new();
+    mod_squad = req.squad.clone();
+    let has_t4_combat_suits = catalog
+        .active_suit_ids
+        .iter()
+        .any(|s| s != "suit_generaltype" && s != "suit_heal01");
+    let focus_stance = base_squad[focus_static_pos]
+        .panel
+        .report
+        .active_stance
+        .clone();
+    let mut suit_targets: Vec<Option<&str>> = catalog
+        .active_suit_ids
+        .iter()
+        .filter(|s| {
+            !has_t4_combat_suits
+                || (s.as_str() != "suit_generaltype" && s.as_str() != "suit_heal01")
+                || cur_suit_id.as_deref() == Some(s.as_str())
+        })
+        .map(|s| Some(s.as_str()))
+        .collect();
+    suit_targets.push(None);
+
+    for target_sid in suit_targets {
+        let tuples = enumerate_equip_tuples_for_suit(
+            catalog,
+            cat_op,
+            op_idx,
+            forge_idx,
+            [false; 4],
+            &focus_in.equip_ids,
+            target_sid,
+        );
+        // Pick the highest-proxy tuple that matches stance & meets `req_charge_eff` (or highest charge if none meet it)
+        let mut best_eq: Option<([String; 4], bool, f64, f64)> = None;
+        for eqs in tuples {
+            scratch_slot = focus_in.clone();
+            scratch_slot.equip_ids = eqs.clone();
+            let Some(p) = crate::combat::build::panel::compute_single_slot_panel(
+                catalog,
+                &scratch_slot,
+                &team_auras,
+            ) else {
+                continue;
+            };
+            if let Some(ref req_st) = focus_stance
+                && p.report.active_stance.as_ref() != Some(req_st)
+            {
+                continue;
+            }
+            let meets = p.report.ult_charge_eff + 1e-4 >= req_charge_eff;
+            let proxy = score_panel_damage_proxy(&p, focus_role);
+            let eff = p.report.ult_charge_eff;
+            let better = match &best_eq {
+                None => true,
+                Some((_, b_meets, b_eff, b_proxy)) => {
+                    if meets != *b_meets {
+                        meets
+                    } else if !meets && (eff - *b_eff).abs() > 1e-4 {
+                        eff > *b_eff
+                    } else {
+                        proxy > *b_proxy
+                    }
+                }
+            };
+            if better {
+                best_eq = Some((eqs, meets, eff, proxy));
+            }
+        }
+
+        let Some((chosen_eq, _, _, _)) = best_eq else {
+            continue;
+        };
+        mod_squad[focus_idx].equip_ids = chosen_eq.clone();
+        let (patk, eff, _, pers, tdps) = eval_variant(&mod_squad);
+        let (sid_str, sname_str) = match target_sid {
+            Some(sid) => {
+                let sname = catalog
+                    .raw
+                    .suits
+                    .get(sid)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| sid.to_string());
+                (sid.to_string(), sname)
+            }
+            None => ("scatter".to_string(), "散搭极品 (无套装)".to_string()),
+        };
+        let cp = count_charge_pieces(catalog, &chosen_eq);
+        let summary = if cp > 0 {
+            format!("含 {cp} 件充能部位")
+        } else {
+            "全直伤输出部位".to_string()
+        };
+        let is_cur = cur_suit_id.as_deref() == target_sid;
+
+        suit_rows.push(SuitTableRowReport {
+            suit_id: sid_str,
+            suit_name: sname_str,
+            equip_ids: chosen_eq,
+            equip_summary: summary,
+            panel_atk: patk,
+            ult_charge_eff: eff,
+            personal_damage: pers,
+            team_elapsed_dps: tdps,
+            rel_personal_pct: rel_pct(pers, base_personal),
+            rel_team_pct: rel_pct(tdps, base_team_dps),
+            meets_charge: eff + 1e-4 >= req_charge_eff,
+            is_current: is_cur,
+        });
+    }
+    suit_rows.sort_by(|a, b| b.team_elapsed_dps.total_cmp(&a.team_elapsed_dps));
+
+    // 4. Potential & Signature Refine Ladder (`P0 R1` -> `P5 R1` -> `P5 R6`)
+    let ladder: &[(u8, u8, &str)] = &[
+        (0, 1, "0+1 基准"),
+        (1, 1, "1潜 + 专武精1"),
+        (2, 1, "2潜 + 专武精1"),
+        (3, 1, "3潜 + 专武精1"),
+        (4, 1, "4潜 + 专武精1"),
+        (5, 1, "5潜满潜 + 专武精1"),
+        (5, 6, "5+6 完全体"),
+    ];
+    let mut potential_rows = Vec::new();
+    mod_squad = req.squad.clone();
+    let cur_ref = focus_in.weapon_ranks[2].saturating_sub(3).clamp(1, 6);
+    let mut p0r1_pers = 0.0;
+    let mut p0r1_team = 0.0;
+    let mut prev_team = 0.0;
+
+    for (step_i, &(pot, refine, default_note)) in ladder.iter().enumerate() {
+        mod_squad[focus_idx].potential = pot;
+        mod_squad[focus_idx].weapon_ranks = [9, 9, 3 + refine];
+        let (patk, _, ucost, pers, tdps) = eval_variant(&mod_squad);
+        if step_i == 0 {
+            p0r1_pers = pers.max(1.0);
+            p0r1_team = tdps.max(1.0);
+            prev_team = tdps.max(1.0);
+        }
+        let step_gain = if step_i == 0 || prev_team <= 1e-6 {
+            0.0
+        } else {
+            ((tdps - prev_team) / prev_team) * 100.0
+        };
+        prev_team = tdps.max(1.0);
+
+        let pot_name = if pot > 0 && refine == 1 {
+            cat_op
+                .potentials
+                .iter()
+                .find(|p| p.level == pot)
+                .map(|p| p.name.as_str())
+                .unwrap_or(default_note)
+        } else {
+            default_note
+        };
+
+        potential_rows.push(PotentialLadderRowReport {
+            label: format!("{pot}+{refine}"),
+            potential: pot,
+            refine,
+            note: pot_name.to_string(),
+            effective_ult_cost: ucost,
+            panel_atk: patk,
+            personal_damage: pers,
+            team_elapsed_dps: tdps,
+            rel_from_p0r1_personal_pct: (pers / p0r1_pers) * 100.0,
+            rel_from_p0r1_team_pct: (tdps / p0r1_team) * 100.0,
+            step_gain_pct: step_gain,
+            is_current: focus_in.potential == pot && cur_ref == refine,
+        });
+    }
+
+    CombatTablesV2Response {
+        ok: true,
+        error: None,
+        focus_operator_id: cat_op.id.clone(),
+        focus_operator: cat_op.name.clone(),
+        required_charge_eff: req_charge_eff,
+        charge_rows,
+        weapon_rows,
+        suit_rows,
+        potential_rows,
+    }
+}

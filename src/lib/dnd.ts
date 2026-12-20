@@ -1,5 +1,5 @@
 import type { DragEvent as ReactDragEvent } from "react";
-import type { TimelineActionKind } from "./combat";
+import type { InstructionActionKind, TimelineActionKind } from "./combat";
 
 /**
  * Unified, discriminated drag-and-drop payload across all efkit tools:
@@ -22,6 +22,8 @@ export type CombatStepDragPayload =
       mode: "new";
       operatorName: string;
       kind: TimelineActionKind;
+      action?: InstructionActionKind;
+      formId?: string;
       waitSeconds?: number;
     };
 

@@ -1,46 +1,48 @@
-import init, { solve_combat_json } from "../wasm/endfield_solver.js";
+import init, {
+  init_combat_catalog_json,
+  solve_combat_v2_json,
+} from "../wasm/endfield_solver.js";
+import wasmUrl from "../wasm/endfield_solver_bg.wasm?url";
 import {
-  applyRustCombatResponseToSquad,
-  buildCombatSolveRequest,
-  optimizeSquadLoadoutsDirect,
-  type CombatPlannerState,
-  type CombatWasmMode,
-  type RotationStepSpec,
-  type RustCombatSolveResponse,
+  RAW_COMBAT_CATALOG_JSON,
+  type CombatSolveV2Request,
+  type CombatSolveV2Response,
 } from "../lib/combat";
 
-let initialized: Promise<unknown> | null = null;
+let initialized: Promise<void> | null = null;
 
-function ensureWasmReady(): Promise<unknown> {
+function ensureWasmReady(): Promise<void> {
   if (!initialized) {
-    initialized = init();
+    initialized = init({ module_or_path: wasmUrl })
+      .then(() => {
+        const res = JSON.parse(
+          init_combat_catalog_json(RAW_COMBAT_CATALOG_JSON)
+        ) as { ok?: boolean; error?: string };
+        if (!res.ok) {
+          throw new Error(res.error ?? "Rust 战斗数据目录初始化失败");
+        }
+      })
+      .catch((err: unknown) => {
+        initialized = null;
+        throw err;
+      });
   }
   return initialized;
 }
 
-// Pre-warm WASM module immediately when worker boots off the main thread
-void ensureWasmReady().catch(() => {
-  initialized = null;
-});
+void ensureWasmReady().catch(() => {});
 
 export interface CombatWorkerRequest {
   id: number;
-  state: CombatPlannerState;
-  mode: CombatWasmMode;
-  presetTier?: "0+1" | "5+6";
-  beamWidth?: number;
+  request: CombatSolveV2Request;
 }
 
 export interface CombatWorkerSuccess {
   id: number;
   ok: true;
-  mode: CombatWasmMode;
-  squad: CombatPlannerState["squad"];
-  timeline: RotationStepSpec[] | null;
+  response: CombatSolveV2Response;
   wasmElapsedMs: number;
   totalElapsedMs: number;
-  simsEvaluated: number;
-  nodesVisited: number;
 }
 
 export interface CombatWorkerFailure {
@@ -51,50 +53,34 @@ export interface CombatWorkerFailure {
 
 export type CombatWorkerMessage = CombatWorkerSuccess | CombatWorkerFailure;
 
+self.onmessageerror = () => {
+  const fail: CombatWorkerFailure = {
+    id: -1,
+    ok: false,
+    error: "战斗求解请求反序列化失败，请重试",
+  };
+  self.postMessage(fail);
+};
+
 self.onmessage = async (event: MessageEvent<CombatWorkerRequest>) => {
-  const { id, state, mode, presetTier, beamWidth } = event.data;
+  const { id, request } = event.data;
   const tStart = performance.now();
   try {
     await ensureWasmReady();
-    const { workingSquad, request } = buildCombatSolveRequest(state, {
-      mode,
-      presetTier,
-      beamWidth,
-    });
     const tWasm0 = performance.now();
-    const raw = solve_combat_json(JSON.stringify(request));
+    const raw = solve_combat_v2_json(JSON.stringify(request));
     const wasmElapsedMs = Math.round((performance.now() - tWasm0) * 10) / 10;
-    const parsed = JSON.parse(raw) as RustCombatSolveResponse;
-    if (!parsed.ok) {
-      throw new Error(parsed.error ?? "Rust WASM 战斗求解返回异常");
+    const response = JSON.parse(raw) as CombatSolveV2Response;
+    if (!response.ok) {
+      throw new Error(response.error ?? "Rust WASM 战斗求解返回异常");
     }
-    const { squad: wasmSquad, timeline } = applyRustCombatResponseToSquad(
-      workingSquad,
-      parsed
-    );
-    const squad =
-      mode === "optimize_gear" &&
-      state.startMode === "cold" &&
-      (state.tolerancePct ?? 0) > 0
-        ? optimizeSquadLoadoutsDirect(
-            { ...state, squad: wasmSquad },
-            {
-              presetTier,
-              ceilingSeedSquad: wasmSquad,
-            }
-          )
-        : wasmSquad;
     const totalElapsedMs = Math.round((performance.now() - tStart) * 10) / 10;
     const msg: CombatWorkerSuccess = {
       id,
       ok: true,
-      mode,
-      squad,
-      timeline,
+      response,
       wasmElapsedMs,
       totalElapsedMs,
-      simsEvaluated: parsed.sims_evaluated,
-      nodesVisited: parsed.nodes_visited,
     };
     self.postMessage(msg);
   } catch (err) {

@@ -5,13 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5180",
+    "sync:data": "python3 scripts/sync-data.py --target normalize",
+    "codegen": "node scripts/codegen-operators.mjs",
+    "check:operators": "node scripts/check-operators.mjs",
     "build:wasm": "cargo build -p endfield_solver --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir src/wasm target/wasm32-unknown-unknown/release/endfield_solver.wasm",
     "typecheck": "tsc --noEmit",
     "test:ts": "node scripts/test-ts.mjs",
     "test:rust": "cargo test -p endfield_solver --release",
-    "test": "npm run test:ts && npm run test:rust",
+    "test": "npm run check:operators && npm run test:ts && npm run test:rust",
     "build": "tsc --noEmit && vite build",
-    "build:all": "npm run build:wasm && npm run build",
+    "build:all": "npm run codegen && npm run build:wasm && npm run build",
     "preview": "vite preview --host 127.0.0.1 --port 5180"
   },
   "dependencies": {

@@ -8,16 +8,21 @@ into src/data/combat-catalog.json.
 """
 import concurrent.futures
 import json
-import pathlib
 import re
 import urllib.request
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-PLANNER_JSON = ROOT / "src" / "data" / "planner-catalog.json"
-OUT_JSON = ROOT / "src" / "data" / "combat-catalog.json"
+from _tablecfg import (
+    COMBAT_JSON as OUT_JSON,
+    PLANNER_JSON,
+    ROOT,
+    TABLE_VERSION,
+    build_operator_identities,
+    load_table,
+    make_translator,
+    write_json_clean,
+)
+
 SKILLS_IMG_DIR = ROOT / "public" / "images" / "skills"
-CACHE_DIR = pathlib.Path("/tmp/efkit_tablecfg")
-TABLE_BASE = "https://data.akedata.wiki/public/1.7.2/12641590-7/TableCfg"
 SKILL_ICON_BASE = "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/skillicon"
 
 
@@ -67,17 +72,7 @@ POTENTIAL_ATTR_KEY = {
 }
 
 
-def load_table(name: str):
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cached = CACHE_DIR / f"{name}.json"
-    if cached.exists() and cached.stat().st_size > 20:
-        return json.loads(cached.read_text("utf-8"))
-    url = f"{TABLE_BASE}/{name}.json"
-    req = urllib.request.Request(url, headers={"User-Agent": "efkit-combat-sync"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        raw = resp.read()
-    cached.write_bytes(raw)
-    return json.loads(raw.decode("utf-8"))
+
 
 
 def clean_rich_text(text: str) -> str:
@@ -167,19 +162,30 @@ def main():
     enemy_disp = load_table("EnemyTemplateDisplayInfoTable")
     enemy_attr = load_table("EnemyAttributeTemplateTable")
 
-    def tr(obj) -> str:
-        if isinstance(obj, dict):
-            k = str(obj.get("id", ""))
-            return zh.get(k) or obj.get("text") or ""
-        return zh.get(str(obj), "")
+    tr = make_translator(zh)
+    identities = build_operator_identities(char_tbl, zh)
 
     # 1. Operators (all 36 playable operators in planner-catalog.json)
     operators = {}
     skill_icon_ids: set[str] = {"icon_attackskillbig_down"}
-    for op_name, op_meta in planner["operators"].items():
+    for op_key, op_meta in planner["operators"].items():
         cid = op_meta["id"]
+        op_name = op_meta["name"]
+        ident = identities[cid]
         crow = char_tbl[cid]
         grow = growth_tbl[cid]
+        skill_slot_by_id: dict[str, str] = {}
+        for gv in grow.get("skillGroupMap", {}).values():
+            gtype = int(gv.get("skillGroupType", -1))
+            slot_key = {
+                0: "attack",
+                1: "battle",
+                2: "ultimate",
+                3: "combo",
+            }.get(gtype)
+            if slot_key:
+                for sid in gv.get("skillIdList", []):
+                    skill_slot_by_id[sid.lower()] = slot_key
 
         # Build Lv.1..90 stat arrays
         by_lv = {}
@@ -414,24 +420,45 @@ def main():
                 sk_id = (sm.get("skillId") or "").lower()
                 if bkey and mtype in (1, 2, 3):
                     p_interp_bb[bkey] = round(fval, 5)
-                    slot_target = (
-                        "ultimate"
-                        if "ult" in sk_id
-                        else "combo"
-                        if "combo" in sk_id
-                        else "battle"
-                        if ("normal_skill" in sk_id or "floating" in sk_id)
-                        else "attack"
-                    )
-                    op_kind = "add" if mtype == 1 else "mul" if mtype == 2 else "set"
-                    mod_item = {
-                        "slot": slot_target,
-                        "key": bkey,
-                        "op": op_kind,
-                        "value": round(fval, 5),
-                    }
-                    if mod_item not in bb_mods:
-                        bb_mods.append(mod_item)
+                    slot_target = skill_slot_by_id.get(sk_id)
+                    if slot_target is None and cid in (
+                        "chr_0002_endminm",
+                        "chr_0003_endminf",
+                    ):
+                        variant_prefixes = (
+                            "chr_0002_endminm_",
+                            "chr_0003_endminf_",
+                        )
+                        suffix = next(
+                            (
+                                sk_id[len(prefix) :]
+                                for prefix in variant_prefixes
+                                if sk_id.startswith(prefix)
+                            ),
+                            "",
+                        )
+                        if suffix:
+                            slot_target = next(
+                                (
+                                    mapped
+                                    for mapped_id, mapped in skill_slot_by_id.items()
+                                    if any(
+                                        mapped_id == f"{prefix}{suffix}"
+                                        for prefix in variant_prefixes
+                                    )
+                                ),
+                                None,
+                            )
+                    if slot_target is not None:
+                        op_kind = "add" if mtype == 1 else "mul" if mtype == 2 else "set"
+                        mod_item = {
+                            "slot": slot_target,
+                            "key": bkey,
+                            "op": op_kind,
+                            "value": round(fval, 5),
+                        }
+                        if mod_item not in bb_mods:
+                            bb_mods.append(mod_item)
 
             potentials.append(
                 {
@@ -453,9 +480,12 @@ def main():
                 }
             )
 
-        operators[op_name] = {
+        operators[cid] = {
             "id": cid,
+            "slug": ident["slug"],
             "name": op_name,
+            "enName": ident["enName"],
+            "portrait": ident["portrait"],
             "rarity": op_meta["rarity"],
             "element": crow.get("charTypeId", "Physical"),
             "profession": int(crow.get("profession", 0)),
@@ -642,7 +672,7 @@ def main():
         )
 
     out = {
-        "version": "1.7.2@12641590-7",
+        "version": TABLE_VERSION,
         "battleConst": {
             "atkRateOfMain": round(float(battle_const["atkRateOfMain"]), 6),
             "atkRateOfSub": round(float(battle_const["atkRateOfSub"]), 6),
@@ -663,8 +693,7 @@ def main():
         results = list(pool.map(download_skill_png, sorted(skill_icon_ids)))
     ok_icons = sum(1 for r in results if r)
 
-    OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
-    OUT_JSON.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), "utf-8")
+    write_json_clean(OUT_JSON, out)
     size_kb = OUT_JSON.stat().st_size / 1024
     print(
         f"Synced combat-catalog.json ({size_kb:.1f} KB): "

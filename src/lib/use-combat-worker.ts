@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  CombatPlannerState,
-  CombatWasmMode,
-  RotationStepSpec,
+  CombatSolveV2Request,
+  CombatSolveV2Response,
 } from "./combat";
 import type {
   CombatWorkerMessage,
@@ -11,129 +10,164 @@ import type {
 } from "../worker/combat.worker";
 
 export interface CombatSolveStats {
-  mode: CombatWasmMode;
   wasmElapsedMs: number;
   totalElapsedMs: number;
   simsEvaluated: number;
-  nodesVisited: number;
+}
+
+interface PendingCallback {
+  channelId: number;
+  onSuccess: (data: CombatWorkerSuccess) => void;
+  onFailure: (errorMessage: string) => void;
+}
+
+let sharedWorker: Worker | null = null;
+let globalReqId = 0;
+let nextChannelId = 1;
+const pendingByReqId = new Map<number, PendingCallback>();
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    sharedWorker?.terminate();
+    sharedWorker = null;
+    pendingByReqId.clear();
+  });
+}
+
+function failAllPending(errorMessage: string, resetWorker: boolean): void {
+  const entries = [...pendingByReqId.values()];
+  pendingByReqId.clear();
+  if (resetWorker) {
+    sharedWorker?.terminate();
+    sharedWorker = null;
+  }
+  for (const entry of entries) {
+    entry.onFailure(errorMessage);
+  }
+}
+
+function getSharedCombatWorker(): Worker {
+  if (!sharedWorker) {
+    const w = new Worker(
+      new URL("../worker/combat.worker.ts", import.meta.url),
+      { type: "module" }
+    );
+    w.onmessage = (event: MessageEvent<CombatWorkerMessage>) => {
+      const data = event.data;
+      if (!data.ok && data.id < 0) {
+        failAllPending(data.error, false);
+        return;
+      }
+      const entry = pendingByReqId.get(data.id);
+      if (!entry) return;
+      pendingByReqId.delete(data.id);
+      if (!data.ok) {
+        entry.onFailure(data.error);
+      } else {
+        entry.onSuccess(data);
+      }
+    };
+    w.onmessageerror = () => {
+      failAllPending("战斗求解结果反序列化失败，请重试", false);
+    };
+    w.onerror = (event: ErrorEvent) => {
+      const detail = event.message?.trim();
+      failAllPending(
+        detail ? `战斗求解线程异常：${detail}` : "战斗求解线程异常，请重试",
+        true
+      );
+    };
+    sharedWorker = w;
+  }
+  return sharedWorker;
 }
 
 export function useCombatWorker() {
-  const [solvingMode, setSolvingMode] = useState<CombatWasmMode | null>(null);
-  const [lastStats, setLastStats] = useState<CombatSolveStats | null>(null);
+  const [isSolving, setIsSolving] = useState(false);
   const [workerError, setWorkerError] = useState<string | null>(null);
+  const [solveStats, setSolveStats] = useState<CombatSolveStats | null>(null);
 
-  const workerRef = useRef<Worker | null>(null);
-  const reqIdRef = useRef(0);
-  const callbacksRef = useRef<
-    Map<
-      number,
-      {
-        onResolved: (res: {
-          squad: CombatPlannerState["squad"];
-          timeline: RotationStepSpec[] | null;
-          stats: CombatSolveStats;
-        }) => void;
-        onError?: () => void;
-      }
-    >
-  >(new Map());
-
-  const ensureWorker = useCallback(() => {
-    if (!workerRef.current) {
-      const w = new Worker(
-        new URL("../worker/combat.worker.ts", import.meta.url),
-        { type: "module" }
-      );
-      w.onmessage = (event: MessageEvent<CombatWorkerMessage>) => {
-        const data = event.data;
-        const cb = callbacksRef.current.get(data.id);
-        callbacksRef.current.delete(data.id);
-        if (data.id !== reqIdRef.current) {
-          return;
-        }
-        setSolvingMode(null);
-        if (!data.ok) {
-          setWorkerError(data.error);
-          cb?.onError?.();
-          return;
-        }
-        const okData: CombatWorkerSuccess = data;
-        const stats: CombatSolveStats = {
-          mode: okData.mode,
-          wasmElapsedMs: okData.wasmElapsedMs,
-          totalElapsedMs: okData.totalElapsedMs,
-          simsEvaluated: okData.simsEvaluated,
-          nodesVisited: okData.nodesVisited,
-        };
-        setWorkerError(null);
-        setLastStats(stats);
-        cb?.onResolved({
-          squad: okData.squad,
-          timeline: okData.timeline,
-          stats,
-        });
-      };
-      w.onerror = () => {
-        const latestCb = callbacksRef.current.get(reqIdRef.current);
-        callbacksRef.current.clear();
-        setSolvingMode(null);
-        setWorkerError("战斗求解线程异常，请重试");
-        latestCb?.onError?.();
-      };
-      workerRef.current = w;
-    }
-    return workerRef.current;
-  }, []);
+  const channelIdRef = useRef<number>(0);
+  if (channelIdRef.current === 0) {
+    channelIdRef.current = nextChannelId++;
+  }
+  const latestReqIdRef = useRef<number>(0);
 
   useEffect(() => {
-    // Boot & pre-warm WASM worker on mount
-    ensureWorker();
+    getSharedCombatWorker();
+    const myChannel = channelIdRef.current;
     return () => {
-      reqIdRef.current += 1;
-      callbacksRef.current.clear();
-      workerRef.current?.terminate();
-      workerRef.current = null;
+      latestReqIdRef.current = -1;
+      for (const [id, entry] of pendingByReqId) {
+        if (entry.channelId === myChannel) {
+          pendingByReqId.delete(id);
+        }
+      }
     };
-  }, [ensureWorker]);
+  }, []);
 
-  const dispatchCombatSolve = useCallback(
+  const dispatchSolve = useCallback(
     (
-      state: CombatPlannerState,
-      opts: {
-        mode: CombatWasmMode;
-        presetTier?: "0+1" | "5+6";
-        beamWidth?: number;
-      },
-      onResolved: (res: {
-        squad: CombatPlannerState["squad"];
-        timeline: RotationStepSpec[] | null;
-        stats: CombatSolveStats;
-      }) => void,
-      onError?: () => void
+      request: CombatSolveV2Request,
+      onResolved: (
+        response: CombatSolveV2Response,
+        stats: CombatSolveStats
+      ) => void,
+      onError?: (err: string) => void
     ) => {
-      const worker = ensureWorker();
-      const id = ++reqIdRef.current;
-      callbacksRef.current.clear();
-      callbacksRef.current.set(id, { onResolved, onError });
-      setSolvingMode(opts.mode);
+      const worker = getSharedCombatWorker();
+      const myChannel = channelIdRef.current;
+      for (const [oldId, entry] of pendingByReqId) {
+        if (entry.channelId === myChannel) {
+          pendingByReqId.delete(oldId);
+        }
+      }
+
+      const id = ++globalReqId;
+      latestReqIdRef.current = id;
+      setIsSolving(true);
       setWorkerError(null);
-      const req: CombatWorkerRequest = {
-        id,
-        state,
-        mode: opts.mode,
-        presetTier: opts.presetTier,
-        beamWidth: opts.beamWidth,
-      };
-      worker.postMessage(req);
+
+      pendingByReqId.set(id, {
+        channelId: myChannel,
+        onSuccess: (okData) => {
+          if (latestReqIdRef.current !== id) return;
+          const stats: CombatSolveStats = {
+            wasmElapsedMs: okData.wasmElapsedMs,
+            totalElapsedMs: okData.totalElapsedMs,
+            simsEvaluated: okData.response.simsEvaluated,
+          };
+          setIsSolving(false);
+          setWorkerError(null);
+          setSolveStats(stats);
+          onResolved(okData.response, stats);
+        },
+        onFailure: (errorMessage) => {
+          if (latestReqIdRef.current !== id) return;
+          setIsSolving(false);
+          setWorkerError(errorMessage);
+          onError?.(errorMessage);
+        },
+      });
+
+      const msg: CombatWorkerRequest = { id, request };
+      try {
+        worker.postMessage(msg);
+      } catch (err) {
+        pendingByReqId.delete(id);
+        const text = err instanceof Error ? err.message : String(err);
+        setIsSolving(false);
+        setWorkerError(`战斗求解请求发送失败：${text}`);
+        onError?.(text);
+      }
     },
-    [ensureWorker]
+    []
   );
 
   return {
-    solvingMode,
-    lastStats,
+    isSolving,
     workerError,
-    dispatchCombatSolve,
+    solveStats,
+    dispatchSolve,
   };
 }

@@ -21,6 +21,7 @@ import {
   ELITE_MIN_LEVEL,
   formatSkillLevel,
   maxSkillForElite,
+  getPlannerOperator,
   PLANNER_CATALOG,
   sanitizeGoal,
   type GoalPresetId,
@@ -149,7 +150,7 @@ export function PlannerGoalCard({
     computePosition: (e) => computeLinearDropPosition(e, "y"),
     onDrop: (p, pos) => onDropGoal(p, pos),
   });
-  const op = PLANNER_CATALOG.operators[goal.operatorName];
+  const op = getPlannerOperator(goal.operatorName);
   const cost = computeGoalCost(goal);
   const activePreset = detectMatchingPreset(goal);
   const curMaxSk = maxSkillForElite(goal.curElite);

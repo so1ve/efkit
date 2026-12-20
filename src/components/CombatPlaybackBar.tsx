@@ -48,7 +48,7 @@ export function CombatPlaybackHud({
   enemyId,
   enemyName,
   enemyLevel,
-  window,
+  playbackWindow,
   frame,
   isPlaying,
   isAtEnd,
@@ -72,7 +72,7 @@ export function CombatPlaybackHud({
   enemyId: string;
   enemyName: string;
   enemyLevel: number;
-  window: PlaybackWindow;
+  playbackWindow: PlaybackWindow;
   frame: PlaybackFrameSnapshot;
   isPlaying: boolean;
   isAtEnd: boolean;
@@ -108,11 +108,11 @@ export function CombatPlaybackHud({
 
   const seekFromClientX = (clientX: number) => {
     const el = scrubRef.current;
-    if (!el || window.durationSec <= 0) return;
+    if (!el || playbackWindow.durationSec <= 0) return;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0) return;
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    onSeekTime(window.startSec + ratio * window.durationSec);
+    onSeekTime(playbackWindow.startSec + ratio * playbackWindow.durationSec);
   };
 
   const activeStep = frame.activeStep;
@@ -167,7 +167,8 @@ export function CombatPlaybackHud({
               type="button"
               onClick={onStepPrev}
               disabled={
-                !activeStep || activeStep.index <= (window.steps[0]?.index ?? 0)
+                !activeStep ||
+                activeStep.index <= (playbackWindow.steps[0]?.index ?? 0)
               }
               title="上一步"
               aria-label="跳到上一步"
@@ -182,7 +183,8 @@ export function CombatPlaybackHud({
               disabled={
                 !activeStep ||
                 activeStep.index >=
-                  (window.steps[window.steps.length - 1]?.index ?? 0)
+                  (playbackWindow.steps[playbackWindow.steps.length - 1]
+                    ?.index ?? 0)
               }
               title="下一步"
               aria-label="跳到下一步"
@@ -199,8 +201,8 @@ export function CombatPlaybackHud({
               role="slider"
               tabIndex={0}
               aria-label="排轴播放时间进度"
-              aria-valuemin={Number(window.startSec.toFixed(1))}
-              aria-valuemax={Number(window.endSec.toFixed(1))}
+              aria-valuemin={Number(playbackWindow.startSec.toFixed(1))}
+              aria-valuemax={Number(playbackWindow.endSec.toFixed(1))}
               aria-valuenow={Number(frame.timeSec.toFixed(1))}
               onPointerDown={(e) => {
                 draggingRef.current = true;
@@ -221,10 +223,14 @@ export function CombatPlaybackHud({
               onKeyDown={(e) => {
                 if (e.key === "ArrowLeft") {
                   e.preventDefault();
-                  onSeekTime(Math.max(window.startSec, frame.timeSec - 1.0));
+                  onSeekTime(
+                    Math.max(playbackWindow.startSec, frame.timeSec - 1.0)
+                  );
                 } else if (e.key === "ArrowRight") {
                   e.preventDefault();
-                  onSeekTime(Math.min(window.endSec, frame.timeSec + 1.0));
+                  onSeekTime(
+                    Math.min(playbackWindow.endSec, frame.timeSec + 1.0)
+                  );
                 } else if (e.key === " ") {
                   e.preventDefault();
                   onTogglePlay();
@@ -233,16 +239,16 @@ export function CombatPlaybackHud({
               className="relative h-5 flex-1 cursor-pointer select-none touch-none py-1.5"
             >
               <div className="relative h-2 w-full overflow-hidden rounded-full border border-[var(--border-strong)]/60 bg-[var(--surface)]">
-                {window.rounds.map((r) => {
+                {playbackWindow.rounds.map((r) => {
                   const leftPct =
-                    ((Math.max(window.startSec, r.startTime) -
-                      window.startSec) /
-                      window.durationSec) *
+                    ((Math.max(playbackWindow.startSec, r.startTime) -
+                      playbackWindow.startSec) /
+                      playbackWindow.durationSec) *
                     100;
                   const widthPct =
-                    ((Math.min(window.endSec, r.endTime) -
-                      Math.max(window.startSec, r.startTime)) /
-                      window.durationSec) *
+                    ((Math.min(playbackWindow.endSec, r.endTime) -
+                      Math.max(playbackWindow.startSec, r.startTime)) /
+                      playbackWindow.durationSec) *
                     100;
                   return (
                     <span
@@ -275,7 +281,7 @@ export function CombatPlaybackHud({
             <span className="shrink-0 font-display-num text-xs font-bold tabular-nums text-[var(--ink)]">
               {frame.timeSec.toFixed(1)}s
               <span className="font-normal text-[var(--ink-muted)]">
-                /{window.endSec.toFixed(1)}s
+                /{playbackWindow.endSec.toFixed(1)}s
               </span>
             </span>
           </div>
@@ -418,7 +424,7 @@ export function CombatPlaybackHud({
           enemyLevel={enemyLevel}
           frame={frame}
           onClickComboPrompt={(prompt) => {
-            const target = window.steps.find(
+            const target = playbackWindow.steps.find(
               (s) => s.index === prompt.stepIndex
             );
             if (target) {

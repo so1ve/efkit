@@ -1,4 +1,5 @@
 import shipData from "../data/ship-data.json";
+import { resolveOperatorId, resolveOperatorPortrait, type OperatorId, type OperatorSlug } from "./operators.gen";
 import type { Category, OperatorInput, RosterEntry } from "./types";
 
 export interface CatalogSkill {
@@ -18,7 +19,8 @@ export interface CatalogSkill {
 }
 
 export interface CatalogOperator {
-  id: string;
+  id: OperatorId;
+  slug?: OperatorSlug;
   name: string;
   enName: string;
   rarity: number;
@@ -73,9 +75,11 @@ interface RawShipSkill {
 }
 
 interface RawOperator {
-  charId: string;
+  charId: OperatorId;
+  slug?: OperatorSlug;
   name: string;
   enName?: string;
+  portrait?: string;
   rarity: number;
   professionName?: string;
   shipSkills?: RawShipSkill[];
@@ -85,11 +89,12 @@ export const CATALOG: CatalogOperator[] = (shipData.operators as RawOperator[])
   .filter((op) => Array.isArray(op.shipSkills) && op.shipSkills.length > 0)
   .map((op) => ({
     id: op.charId,
+    slug: op.slug,
     name: op.name,
     enName: op.enName ?? op.name,
     rarity: op.rarity,
     profession: op.professionName ?? "",
-    portrait: `/images/operators/portrait_${op.charId}.png`,
+    portrait: op.portrait ?? resolveOperatorPortrait(op.charId),
     skills: (op.shipSkills ?? []).map((s) => {
       const slot = Number(s.slot) === 1 ? 1 : 2;
       const tier = Number(s.effect?.tier) === 2 ? 2 : 1;
@@ -122,16 +127,22 @@ export const CATALOG: CatalogOperator[] = (shipData.operators as RawOperator[])
   }))
   .sort((a, b) => b.rarity - a.rarity || a.name.localeCompare(b.name, "zh-CN"));
 
+export const CATALOG_BY_ID = new Map<OperatorId, CatalogOperator>(
+  CATALOG.map((op) => [op.id, op])
+);
+
 export const CATALOG_BY_NAME = new Map<string, CatalogOperator>(
   CATALOG.map((op) => [op.name, op])
 );
 
-const EXTRA_OPERATOR_PORTRAITS: Record<string, string> = {
-  管理员: "/images/operators/portrait_chr_0002_endminm.png",
-};
+export function getShipCatalogOperator(idOrName: string | null | undefined): CatalogOperator | undefined {
+  const id = resolveOperatorId(idOrName);
+  if (id) return CATALOG_BY_ID.get(id);
+  return idOrName ? CATALOG_BY_NAME.get(idOrName) : undefined;
+}
 
-export function resolveOperatorPortraitUrl(name: string): string {
-  return CATALOG_BY_NAME.get(name)?.portrait ?? EXTRA_OPERATOR_PORTRAITS[name] ?? "";
+export function resolveOperatorPortraitUrl(idOrName: string): string {
+  return resolveOperatorPortrait(idOrName) || getShipCatalogOperator(idOrName)?.portrait || "";
 }
 
 export function maxSkillNodesFor(op: CatalogOperator, elite: number): string[] {
@@ -155,7 +166,7 @@ export function createMaxedRoster(): RosterEntry[] {
 }
 
 export function resolveOperatorForSolver(entry: RosterEntry): OperatorInput | null {
-  const cat = CATALOG_BY_NAME.get(entry.name);
+  const cat = getShipCatalogOperator(entry.name);
   if (!cat) return null;
 
   const activeSkills = Array.isArray(entry.latestSpaceshipSkillNodes)
