@@ -461,13 +461,13 @@ pub fn compute_theorycraft_tables(
 
     // 4. Operator & Weapon Potential Ladder (`0潜+0潜` -> `5潜+0潜` -> `5潜+满潜`)
     let ladder: &[(u8, u8, &str)] = &[
-        (0, 1, "干员0潜 + 武器0潜 (0+1基准)"),
+        (0, 1, "干员0潜 + 武器0潜 (基准)"),
         (1, 1, "干员1潜 + 武器0潜"),
         (2, 1, "干员2潜 + 武器0潜"),
         (3, 1, "干员3潜 + 武器0潜"),
         (4, 1, "干员4潜 + 武器0潜"),
         (5, 1, "干员满潜 + 武器0潜"),
-        (5, 6, "干员满潜 + 武器满潜 (5+6)"),
+        (5, 6, "干员满潜 + 武器满潜"),
     ];
     let mut potential_rows = Vec::new();
     mod_squad = req.squad.clone();

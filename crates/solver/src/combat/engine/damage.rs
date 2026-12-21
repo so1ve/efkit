@@ -251,10 +251,18 @@ pub fn deal_hit_damage(
         dmg_bonus += r.spell_dmg_bonus;
     }
 
+    let is_staggered = world.target.stagger_until_ms > now;
     let mut dmg_sources: Vec<String> = Vec::new();
     let mut amp_sources: Vec<String> = Vec::new();
     let mut vuln_sources: Vec<String> = Vec::new();
     let mut res_sources: Vec<String> = Vec::new();
+
+    if is_staggered && r.broken_dmg_bonus > 0.0 {
+        dmg_bonus += r.broken_dmg_bonus;
+        if world.trace.enabled {
+            dmg_sources.push(format!("对失衡增伤 +{:.1}%", r.broken_dmg_bonus * 100.0));
+        }
+    }
 
     if world.trace.enabled {
         if elem_arr[hit_elem.idx()] > 1e-4 {
@@ -705,11 +713,7 @@ pub fn deal_hit_damage(
     let crit_mult = 1.0 + c_rate * (r.crit_dmg + extra_crit_dmg);
     let amp_mult = 1.0 + amp;
     let vuln_mult = (1.0 + vuln) * (1.0 + status_taken);
-    let stagger_mult = if world.target.stagger_until_ms > now {
-        1.3 + r.broken_dmg_bonus
-    } else {
-        1.0
-    };
+    let stagger_mult = if is_staggered { 1.3 } else { 1.0 };
     let def_mult = 100.0 / (100.0 + world.target.def);
     let base_res = world.target.base_res[hit_elem.idx()];
     let eff_res = (base_res - shred).min(MAX_RESISTANCE);
@@ -837,6 +841,9 @@ pub fn deal_hit_damage(
         sens.d_elem_dmg[hit_elem.idx()] += dmg_base_sum;
         if is_spell {
             sens.d_spell_dmg += dmg_base_sum;
+        }
+        if is_staggered {
+            sens.d_broken_dmg += dmg_base_sum;
         }
         if !is_reaction {
             match hit.kind {

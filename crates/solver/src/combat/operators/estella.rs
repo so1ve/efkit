@@ -102,7 +102,7 @@ impl OperatorKit for Kit {
             Cue::BattleIceLance,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "满1格挂寒冷";
+        battle.cue_hint = "挂寒冷附着";
         out.push(battle);
 
         let can_combo = view.active_combo_prompt.is_some() || view.target_frozen;
@@ -238,7 +238,7 @@ impl OperatorKit for Kit {
             }
         ) {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "冻结触发失真",
+                reason: "敌人进入冻结",
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Cryst),

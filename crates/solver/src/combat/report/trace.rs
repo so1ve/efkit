@@ -406,7 +406,7 @@ pub fn build_tier_solution_report(
             .find(|c| c.status == ChargeStatusKind::Deficit)
             .map(|c| format!("{} {}", c.operator_name, c.label))
     } else if primary_missing_ult {
-        Some("核心主C未能攒满并施放终结技完成爆发闭环".to_string())
+        Some("核心主C未能攒满终结技能量完成爆发".to_string())
     } else {
         None
     };
@@ -428,7 +428,7 @@ pub fn build_tier_solution_report(
         }
     };
     let timing_note = format!(
-        "现实总长 {:.1}s (战斗计时 {:.1}s + 大招播片 {:.1}s)",
+        "实机总长 {:.1}s (停表计时 {:.1}s + 大招动画 {:.1}s)",
         elapsed_ms as f64 / 1000.0,
         combat_ms as f64 / 1000.0,
         cin_total_sec

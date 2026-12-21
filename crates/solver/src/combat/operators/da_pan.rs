@@ -141,7 +141,7 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.consumes_team_reaction_for_self = true;
-        combo.cue_hint = "满4破猛击";
+        combo.cue_hint = "猛击清破防";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(

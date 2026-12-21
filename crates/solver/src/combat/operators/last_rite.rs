@@ -149,7 +149,7 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.preserves_controller_chain = true;
-        battle.cue_hint = "重击前灌注";
+        battle.cue_hint = "强化挂寒冷";
         out.push(battle);
 
         let cryst_stacks = if view.target_inflict_elem == Some(Elem::Cryst) {
@@ -179,11 +179,7 @@ impl OperatorKit for Kit {
             Cue::ComboShatter,
             combo_block,
         );
-        combo.cue_hint = if cryst_stacks >= 4 {
-            "满4层冰按"
-        } else {
-            "3-4层冰按"
-        };
+        combo.cue_hint = "吞冰高伤回能";
         out.push(combo);
 
         // 3 distinct slash impacts across post-cutscene greatsword combo!
@@ -200,7 +196,7 @@ impl OperatorKit for Kit {
             ],
             view.ult_block(),
         );
-        ult.cue_hint = "满拐窗口按";
+        ult.cue_hint = "高倍寒冷斩";
         out.push(ult);
     }
 

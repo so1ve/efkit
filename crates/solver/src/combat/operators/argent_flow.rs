@@ -195,7 +195,7 @@ impl OperatorKit for Kit {
             Cue::ComboStarShift,
             combo_block,
         );
-        combo.cue_hint = "破防按挂电";
+        combo.cue_hint = "追击挂电磁";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -362,7 +362,7 @@ impl OperatorKit for Kit {
                 ..
             } if new_break_stacks > 0 => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "破防触发星移",
+                    reason: "敌人进入破防",
                     dur_combat_ms: 4000,
                     consumed_stacks: new_break_stacks,
                     elem: None,

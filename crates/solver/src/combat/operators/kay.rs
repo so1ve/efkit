@@ -359,7 +359,7 @@ impl OperatorKit for Kit {
             } => {
                 if state.weapons_held > 0 {
                     fx.emit(WorldEffect::OpenComboOpportunity {
-                        reason: "自然附着或法术爆发触发很快地砸",
+                        reason: "持武器时自然附着或法术爆发",
                         dur_combat_ms: 4000,
                         consumed_stacks: 1,
                         elem: Some(Elem::Natural),

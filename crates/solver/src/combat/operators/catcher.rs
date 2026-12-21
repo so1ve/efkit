@@ -121,7 +121,7 @@ impl OperatorKit for Kit {
                 hint: "静止靶无敌方蓄力触发，即时压制未解锁",
             }),
         );
-        combo.cue_hint = "敌方蓄力拦截";
+        combo.cue_hint = "拦截给护盾";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(

@@ -104,7 +104,7 @@ impl OperatorKit for Kit {
                 hint: "静止靶无队友低血量触发，极地救援未解锁",
             }),
         );
-        combo.cue_hint = "低血量治疗";
+        combo.cue_hint = "紧急治疗";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(

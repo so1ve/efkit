@@ -106,7 +106,7 @@ impl OperatorKit for Kit {
             Cue::BattlePulse,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "满1格挂电磁";
+        battle.cue_hint = "挂电磁附着";
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -124,7 +124,7 @@ impl OperatorKit for Kit {
             Cue::ComboFlash,
             combo_block,
         );
-        combo.cue_hint = "重击后挂导电";
+        combo.cue_hint = "强制挂导电";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -227,7 +227,7 @@ impl OperatorKit for Kit {
     ) {
         if matches!(fact, CombatFact::FinalStrikeImpact { .. }) {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "主控重击触发即时协议 闪链",
+                reason: "主控重击命中",
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Pulse),

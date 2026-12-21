@@ -154,7 +154,7 @@ impl OperatorKit for Kit {
             sing_block,
         );
         sing.preserves_controller_chain = true;
-        sing.cue_hint = "低耗开演唱";
+        sing.cue_hint = "开演唱加攻";
         out.push(sing);
 
         let cancel_block = if !is_singing {
@@ -180,8 +180,8 @@ impl OperatorKit for Kit {
         );
         cancel.icon_kind = "battle_sub1";
         cancel.preserves_controller_chain = true;
-        cancel.cue_hint = "关演唱刷能";
-        cancel.short_label = "开关";
+        cancel.cue_hint = "";
+        cancel.short_label = "中止";
         cancel.derived_policy_key = Some("liino_toggle");
         cancel.ergonomics_cost = 24;
         out.push(cancel);
@@ -213,7 +213,7 @@ impl OperatorKit for Kit {
             Cue::ComboEncore,
             combo_block,
         );
-        combo.cue_hint = "演唱中即按";
+        combo.cue_hint = "回血回能量";
         out.push(combo);
 
         let ult_block = if state.high_song_expires_ms > view.combat_ms {
@@ -232,7 +232,7 @@ impl OperatorKit for Kit {
             [(240, Cue::UltHighSongStart)],
             ult_block,
         );
-        ult.cue_hint = "开电自增幅";
+        ult.cue_hint = "提供增幅";
         out.push(ult);
     }
 
@@ -403,7 +403,7 @@ impl OperatorKit for Kit {
             | CombatFact::ArtsInflictionConsumed { .. }
             | CombatFact::ArtsAnomalyConsumed { .. } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "演唱期间异常或消耗触发悦心音调",
+                    reason: "演唱期间施加或消耗法术异常",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(Elem::Pulse),

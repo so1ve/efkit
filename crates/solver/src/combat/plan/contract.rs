@@ -741,13 +741,15 @@ pub fn select_controller_candidates(
                 .iter()
                 .any(|m| m.action == InstructionActionKind::Ultimate && !m.can_off_field);
 
-        let mut score = sp_per_sec * 120.0 + atk_dps_proxy * 0.04;
+        let mut score = sp_per_sec * 40.0 + atk_dps_proxy * 0.04;
         if i == 0 {
             // Respect the player's Slot 0 squad-leader placement as a top-2 main-control candidate
             score += 32.0;
         }
-        if s.role == ResolvedRole::PrimaryCore {
-            score += 95.0;
+        match s.role {
+            ResolvedRole::PrimaryCore => score += 95.0,
+            ResolvedRole::SubCore => score += 45.0,
+            ResolvedRole::PureSupport => {}
         }
         if requires_onfield_ult {
             score += 110.0;

@@ -171,7 +171,7 @@ impl OperatorKit for Kit {
             Cue::ComboBanner,
             combo_block,
         );
-        combo.cue_hint = "消破防回技";
+        combo.cue_hint = "追击回技力";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -183,7 +183,7 @@ impl OperatorKit for Kit {
             [(280, Cue::UltOathRush)],
             view.ult_block(),
         );
-        ult.cue_hint = "开5层铁誓";
+        ult.cue_hint = "";
         out.push(ult);
     }
 
@@ -279,7 +279,7 @@ impl OperatorKit for Kit {
             if consumed_break_stacks > 0 {
                 state.last_consumed_break = consumed_break_stacks;
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "消耗破防触发盈月邀击",
+                    reason: "猛击或碎甲消耗破防",
                     dur_combat_ms: 4000,
                     consumed_stacks: consumed_break_stacks,
                     elem: None,

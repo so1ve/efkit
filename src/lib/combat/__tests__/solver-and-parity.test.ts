@@ -1121,9 +1121,11 @@ test("all 7 squad presets x 3 tiers enforce official skill names, interactive la
     // Archetype-specific gameplay assertions (Defect 3 & Defect 4)
     if (preset.id === "cryst_jsspsi_lastrite") {
       const jss = std.byOperator.find((o) => o.operatorName === "祀")!;
-      assert.ok(jss.comboCasts >= 3, `expected 祀 C>=3, got ${jss.comboCasts}`);
-      assert.ok(std.cues.some((c) => c.actionLabel === "起墨"));
-      assert.ok(std.cues.some((c) => c.actionLabel === "收笔"));
+      assert.ok(jss.comboCasts >= 2, `expected 祀 C>=2, got ${jss.comboCasts}`);
+      assert.ok(
+        jss.trueDamage > 200_000,
+        `expected 祀 笔意 pool trueDamage > 200000, got ${jss.trueDamage}`
+      );
       assert.ok(!std.cues.some((c) => c.actionLabel === "破晦诀明"));
       const stdPanels = computeCombatPanelsSync(
         applyTierGearChoicesToSquad(st.squad, std.squadLoadout)
@@ -1132,6 +1134,18 @@ test("all 7 squad presets x 3 tiers enforce official skill names, interactive la
         stdPanels.panels.find((p) => p?.operatorName === "祀")?.activeSuitId,
         "suit_atk02"
       );
+      // Explicit si_ink_soul preference must still emit clean feasible 起墨 + 收笔
+      const inkRes = solveCombatV2Sync(
+        buildCombatSolveV2Request({
+          ...st,
+          derivedPolicies: { ...st.derivedPolicies, si_ink_soul: "prefer" },
+        })
+      );
+      assert.ok(inkRes.ok, inkRes.error);
+      const inkStd = inkRes.tiers.find((t) => t.tier === "standard")!;
+      assert.ok(inkStd.feasible, "si_ink_soul=prefer standard tier must be feasible");
+      assert.ok(inkStd.cues.some((c) => c.actionLabel === "起墨"));
+      assert.ok(inkStd.cues.some((c) => c.actionLabel === "收笔"));
     } else if (preset.id === "nature_jue_main") {
       const stdPanels = computeCombatPanelsSync(
         applyTierGearChoicesToSquad(st.squad, std.squadLoadout)

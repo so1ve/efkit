@@ -191,7 +191,7 @@ impl OperatorKit for Kit {
             Cue::ComboStage1,
             combo_block,
         );
-        c1.cue_hint = "破防附着按";
+        c1.cue_hint = "追击挂爪印";
         out.push(c1);
 
         let mut c2 = LocalMoveSpec::combo(
@@ -442,7 +442,7 @@ impl OperatorKit for Kit {
                 elem, new_stacks, ..
             } if new_stacks > 0 && view.target_break_stacks > 0 => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "破防与法术附着并存触发燎影时刻",
+                    reason: "目标同时有破防与法术附着",
                     dur_combat_ms: 4000,
                     consumed_stacks: new_stacks,
                     elem: Some(elem),
@@ -454,7 +454,7 @@ impl OperatorKit for Kit {
                 ..
             } if new_break_stacks > 0 && view.target_inflict_stacks > 0 => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "破防与法术附着并存触发燎影时刻",
+                    reason: "目标同时有破防与法术附着",
                     dur_combat_ms: 4000,
                     consumed_stacks: view.target_inflict_stacks,
                     elem: view.target_inflict_elem,

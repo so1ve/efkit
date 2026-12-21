@@ -746,13 +746,19 @@ def main():
         for i in range(90)
     ]
 
+    def read_li_attr(arow: dict, attr_type: int, default: float) -> float:
+        for x in arow.get("levelIndependentAttributes", {}).get("attrs", []):
+            if x.get("attrType") == attr_type:
+                return float(x.get("attrValue", default))
+        return default
+
     enemies = [
         {
             "id": "dummy_standard",
             "name": "全0抗标准测伤靶（D级抗性）",
             "tier": "dummy",
             "def": 100,
-            "poise": 65,
+            "poise": int(round(read_li_attr(enemy_attr["eny_0051_rodin"], 20, 280.0))),
             "breakAtb": 100,
             "res": {
                 "Physical": 0,
@@ -784,7 +790,7 @@ def main():
                 "name": label,
                 "tier": tier,
                 "def": def_val,
-                "poise": int(round(float(arow.get("maxResilience", 65.0)))),
+                "poise": int(round(read_li_attr(arow, 20, 280.0))),
                 "breakAtb": int(round(float(arow.get("breakingAttackedAtbObtain", 50.0)))),
                 "res": {
                     "Physical": int(round(float(arow.get("physicalResistance", 0.0)))),

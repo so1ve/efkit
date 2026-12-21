@@ -154,7 +154,7 @@ impl OperatorKit for Kit {
             Cue::ComboArc,
             combo_block,
         );
-        combo.cue_hint = "导电触发回技";
+        combo.cue_hint = "电击回技力";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -300,7 +300,7 @@ impl OperatorKit for Kit {
             }
         ) {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "施加或消耗导电触发连携",
+                reason: "施加或消耗导电",
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Pulse),

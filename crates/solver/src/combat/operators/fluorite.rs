@@ -145,7 +145,7 @@ impl OperatorKit for Kit {
             Cue::ComboSnipe,
             combo_block,
         );
-        combo.cue_hint = "2层附着追射";
+        combo.cue_hint = "补1层附着";
         out.push(combo);
 
         let bomb_live = state.active_bomb_id != 0 && state.bomb_expires_ms > view.combat_ms;

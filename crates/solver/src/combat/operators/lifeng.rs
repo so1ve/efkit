@@ -148,7 +148,7 @@ impl OperatorKit for Kit {
             Cue::ComboLink,
             combo_block,
         );
-        combo.cue_hint = "重击获连击";
+        combo.cue_hint = "追击获连击";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -266,7 +266,7 @@ impl OperatorKit for Kit {
             && (view.target_fracture || view.target_has_phys_vuln)
         {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "碎甲或物理脆弱下重击触发忿怒相",
+                reason: "物理脆弱或碎甲目标受重击",
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: None,

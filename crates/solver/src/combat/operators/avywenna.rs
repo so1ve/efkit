@@ -133,7 +133,7 @@ impl OperatorKit for Kit {
             Cue::ComboDeploy,
             combo_block,
         );
-        combo.cue_hint = "重击布3雷枪";
+        combo.cue_hint = "部署3柄雷枪";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -262,7 +262,7 @@ impl OperatorKit for Kit {
             && (view.target_inflict_elem == Some(Elem::Pulse) || view.target_conduct_level > 0)
         {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "电磁或导电下重击触发雷枪 掣击",
+                reason: "电磁附着或导电目标受重击",
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Pulse),

@@ -114,7 +114,7 @@ impl OperatorKit for Kit {
             Cue::ComboEcho,
             combo_block,
         );
-        combo.cue_hint = "复刻附着按";
+        combo.cue_hint = "复制挂附着";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -226,7 +226,7 @@ impl OperatorKit for Kit {
             CombatFact::ArtsInflictionApplied { elem, .. } => {
                 state.last_trigger_kind = 1;
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "法术附着触发磁暴试验场",
+                    reason: "聚焦目标受法术附着",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(elem),
@@ -235,7 +235,7 @@ impl OperatorKit for Kit {
             CombatFact::PhysAnomalyApplied { .. } => {
                 state.last_trigger_kind = 2;
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "物理异常触发磁暴试验场",
+                    reason: "聚焦目标受物理异常",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,

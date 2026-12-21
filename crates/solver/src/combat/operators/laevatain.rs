@@ -234,7 +234,7 @@ impl OperatorKit for Kit {
             Cue::ComboHit,
             combo_block,
         );
-        combo.cue_hint = "燃烧腐蚀按";
+        combo.cue_hint = "追击叠熔火";
         out.push(combo);
 
         let ult_block = if in_ult {
@@ -254,7 +254,7 @@ impl OperatorKit for Kit {
             ult_block,
         );
         ult.can_off_field = false;
-        ult.cue_hint = "开黄昏接管";
+        ult.cue_hint = "";
         out.push(ult);
         let _ = self.ult_open_mult;
     }
@@ -431,7 +431,7 @@ impl OperatorKit for Kit {
                 ..
             } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "燃烧或腐蚀触发沸腾",
+                    reason: "敌人进入燃烧或腐蚀",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(Elem::Fire),

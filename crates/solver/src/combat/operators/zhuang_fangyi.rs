@@ -215,7 +215,7 @@ impl OperatorKit for Kit {
             Cue::ComboConvert,
             combo_block,
         );
-        combo.cue_hint = "挂电重击按";
+        combo.cue_hint = "雷击补能量";
         out.push(combo);
 
         let ult_block = if in_ult {
@@ -235,7 +235,7 @@ impl OperatorKit for Kit {
             ult_block,
         );
         ult.can_off_field = false;
-        ult.cue_hint = "开天理接管";
+        ult.cue_hint = "";
         out.push(ult);
     }
 
@@ -410,7 +410,7 @@ impl OperatorKit for Kit {
                     from_battle: false,
                 });
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "雷体终结一击挂电触发一息万变",
+                    reason: "雷体终结一击挂电",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(Elem::Pulse),
@@ -418,7 +418,7 @@ impl OperatorKit for Kit {
             } else if view.target_inflict_elem == Some(Elem::Pulse) && view.target_inflict_stacks > 0
             {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "电磁附着下重击触发一息万变",
+                    reason: "电磁附着目标受重击",
                     dur_combat_ms: 4000,
                     consumed_stacks: view.target_inflict_stacks,
                     elem: Some(Elem::Pulse),

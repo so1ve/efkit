@@ -125,7 +125,7 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.cues = [(240, Cue::ComboSheepHit), (680, Cue::ComboSheepCorrupt)].into();
-        combo.cue_hint = "重击挂腐蚀";
+        combo.cue_hint = "挂腐蚀减抗";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -238,7 +238,7 @@ impl OperatorKit for Kit {
         } = *fact
         {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "无附着无破防目标重击触发火山蘑菇云",
+                reason: "无破防无附着目标受重击",
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Natural),

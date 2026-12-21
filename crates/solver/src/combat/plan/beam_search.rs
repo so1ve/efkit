@@ -2,14 +2,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::combat::api::{
-    CueConditionKind, DerivedMovePolicyMode, DerivedPolicyEntry, InstructionActionKind,
+    CueConditionKind, DerivedMovePolicyMode, DerivedPolicyEntry, Elem, InstructionActionKind,
     ProgramInstruction, ResolvedRole, ScenarioMode, SectionKind, TargetInput, TierKey,
 };
 use crate::combat::engine::scheduler::{
     ExecutedCueRecord, SimStepper, SimulationResult, execute_program,
 };
 use crate::combat::engine::world::{COLD_START_SP_MILLI, NATURAL_SP_PER_COMBAT_MS, SquadSlotStatic};
-use crate::combat::operators::{MoveBlock, MoveList};
+use crate::combat::operators::{BuffKind, MoveBlock, MoveList};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SynthesizedProgram {
@@ -109,7 +109,7 @@ fn squad_zero_sp_cancel_forms(squad: &[SquadSlotStatic]) -> [&'static str; 4] {
         enemy_id: String::new(),
         level: 90,
         def: 100.0,
-        poise: 65.0,
+        poise: 280.0,
         res: Default::default(),
     };
     let st = SimStepper::new(squad, &dummy_target, ScenarioMode::Sustained, None, 0, false, 1);
@@ -343,7 +343,12 @@ fn merge_probed_inflight_moves<'a>(
     let is_hard_locked = |b: Option<MoveBlock>| {
         matches!(
             b,
-            Some(MoveBlock::MissingComboPrompt { .. } | MoveBlock::Prerequisite { .. })
+            Some(
+                MoveBlock::MissingComboPrompt {
+                    unlock_by_final_strikes: 0,
+                    ..
+                } | MoveBlock::Prerequisite { .. }
+            )
         )
     };
     for pr_opt in [probe_380.as_mut(), probe_950.as_mut()] {
@@ -1625,6 +1630,24 @@ fn prune_pareto_trajectories(
     out
 }
 
+/// Counts distinct slots that have cast Battle/Combo PLUS distinct slots that have fired
+/// their free Combo (`0..=8`), so arming a deferred Combo via Battle (`+1`) and then
+/// cashing out that Combo (`+2`) are each protected from short-horizon eviction.
+#[inline]
+fn squad_participation_counts(stepper: &SimStepper<'_>) -> (u8, u8) {
+    let mut active = 0u8;
+    let mut combo = 0u8;
+    for sw in stepper.world.slots.iter().take(4) {
+        if sw.stats.combo_casts > 0 {
+            active += 1;
+            combo += 1;
+        } else if sw.stats.battle_casts > 0 {
+            active += 1;
+        }
+    }
+    (active + combo, combo)
+}
+
 #[derive(Clone)]
 struct ChargeBeamNode<'a> {
     stepper: SimStepper<'a>,
@@ -1632,6 +1655,8 @@ struct ChargeBeamNode<'a> {
     potential_score: f64,
     progress_bucket: u8,
     low_charge_viable: bool,
+    participation_score: u8,
+    combo_active_count: u8,
     last_zero_sp_ms: [u64; 4],
     zero_sp_count_window: u8,
     window_anchor_ms: u64,
@@ -1705,12 +1730,18 @@ fn evaluate_charge_node(
     let mut weighted_prog_num = 0.0;
     let mut weighted_prog_den = 0.0;
     let mut all_core_within_3pc = true;
+    let mut armed_fs_bonus = 0.0;
     let min_slot_weight = (calib.burst_total_dmg * 0.14).max(1.0);
+    let mut mlist = MoveList {
+        items: Vec::with_capacity(6),
+    };
 
     for i in 0..n {
         let sw = &stepper.world.slots[i];
         let slot_w = calib.slot_ult_value[i].max(min_slot_weight);
         weighted_prog_den += slot_w;
+        let mut slot_prog_3pc = 1.0;
+        let slot_cost = sw.ult_cost_milli.max(1) as f64;
         if sw.stats.ult_casts > 0 {
             let next_prog = if sw.ult_cost_milli > 0 {
                 let eff = envelopes[i].max_3pc_eff;
@@ -1723,18 +1754,47 @@ fn evaluate_charge_node(
             };
             energy_val += calib.slot_ult_value[i] * (0.85 + 0.45 * next_prog);
             weighted_prog_num += slot_w * 1.0;
-            continue;
+        } else {
+            let e_3pc = (sw.spend_acc.start_milli + sw.spend_acc.flat_milli) as f64
+                + (sw.spend_acc.total_base_milli() as f64) * envelopes[i].max_3pc_eff;
+            let prog_3pc = (e_3pc / slot_cost).clamp(0.0, 1.0);
+            slot_prog_3pc = prog_3pc;
+            energy_val += calib.slot_ult_value[i] * prog_3pc;
+            weighted_prog_num += slot_w * prog_3pc;
+
+            if calib.slot_ult_value[i] > calib.burst_total_dmg * 0.08 && prog_3pc < 0.995 {
+                all_core_within_3pc = false;
+            }
         }
 
-        let cost = sw.ult_cost_milli.max(1) as f64;
-        let e_3pc = (sw.spend_acc.start_milli + sw.spend_acc.flat_milli) as f64
-            + (sw.spend_acc.total_base_milli() as f64) * envelopes[i].max_3pc_eff;
-        let prog_3pc = (e_3pc / cost).clamp(0.0, 1.0);
-        energy_val += calib.slot_ult_value[i] * prog_3pc;
-        weighted_prog_num += slot_w * prog_3pc;
-
-        if calib.slot_ult_value[i] > calib.burst_total_dmg * 0.08 && prog_3pc < 0.995 {
-            all_core_within_3pc = false;
+        // Credit combos already armed to fire after `unlock_by_final_strikes` heavy attacks
+        // (e.g. Xaihi Battle arming crystal charges -> Combo energy & amp) so 0-immediate-damage
+        // setup moves aren't evicted before the heavy strikes land.
+        if stepper.world.combo_cd_remain_ms(i) <= 2_500
+            && stepper.world.active_prompt_for_slot(i as u8).is_none()
+        {
+            stepper.describe_slot_moves(i, false, &mut mlist);
+            if let Some(unlock_fs) = mlist.items.iter().find_map(|mv| {
+                if mv.action == InstructionActionKind::Combo
+                    && let Some(MoveBlock::MissingComboPrompt {
+                        unlock_by_final_strikes,
+                        ..
+                    }) = mv.block
+                    && unlock_by_final_strikes > 0
+                {
+                    Some(unlock_by_final_strikes)
+                } else {
+                    None
+                }
+            }) {
+                let fs = unlock_fs as f64;
+                armed_fs_bonus += (calib.ref_dps * 0.22) / fs;
+                if sw.stats.ult_casts == 0 && slot_prog_3pc < 0.995 {
+                    let pending_combo_e = 10_000.0 * envelopes[i].max_3pc_eff;
+                    let delta_prog = (pending_combo_e / slot_cost).min(1.0 - slot_prog_3pc);
+                    energy_val += calib.slot_ult_value[i] * delta_prog * 0.65;
+                }
+            }
         }
     }
 
@@ -1764,9 +1824,6 @@ fn evaluate_charge_node(
             active_pool_bonus += calib.ref_dps * 2.2;
             // Check if owner slot already armed a 0-SP finisher move (`waits_for_inflight_damage`)
             if let Some(owner_idx) = squad.iter().position(|s| s.slot == p.owner_slot) {
-                let mut mlist = MoveList {
-                    items: Vec::with_capacity(6),
-                };
                 stepper.describe_slot_moves(owner_idx, false, &mut mlist);
                 if mlist
                     .items
@@ -1782,6 +1839,41 @@ fn evaluate_charge_node(
     let active_stance_bonus =
         (count_active_persistent_team_stances(stepper, squad) as f64) * (calib.ref_dps * 1.8);
 
+    let team_prog = (weighted_prog_num / weighted_prog_den.max(1.0)).clamp(0.0, 1.0);
+
+    // Value active team buffs and enemy debuffs scaled by remaining duration and burst readiness
+    // so 0-damage support setup moves aren't systematically evicted before burst.
+    let primary_elem = squad
+        .iter()
+        .find(|s| s.role == ResolvedRole::PrimaryCore)
+        .or_else(|| squad.first())
+        .map(|s| s.panel.report.element)
+        .unwrap_or(Elem::Physical);
+    let mut active_buff_weight = 0.0;
+    for b in &stepper.world.buffs {
+        if b.expires_combat_ms <= now + 2_000 || !b.elem_filter.matches(primary_elem) {
+            continue;
+        }
+        let kind_scale = match b.kind {
+            BuffKind::TeamAmp => 1.0,
+            BuffKind::TeamAtk
+            | BuffKind::TeamAtkStack
+            | BuffKind::TeamOthersAtk
+            | BuffKind::TeamDmg
+            | BuffKind::TeamOthersDmg
+            | BuffKind::TeamOthersDmgStack => 0.65,
+            _ => 0.0,
+        };
+        if kind_scale <= 0.0 {
+            continue;
+        }
+        let coverage = ((b.expires_combat_ms - now) as f64 / 14_000.0).clamp(0.0, 1.0);
+        let eff_val = (b.value * (b.stacks.max(1) as f64)).min(0.80);
+        active_buff_weight += eff_val * kind_scale * coverage;
+    }
+    let active_buff_bonus =
+        active_buff_weight.min(0.60) * calib.burst_total_dmg * 0.30 * (0.35 + 0.65 * team_prog);
+
     let reqs = current_virtual_req_effs(stepper);
     let borrow_pen =
         charge_borrow_cost_damage(squad, envelopes, &reqs, calib.burst_total_dmg + realized_dmg);
@@ -1791,12 +1883,13 @@ fn evaluate_charge_node(
         + energy_val
         + sp_bank_val
         + stack_bonus
+        + armed_fs_bonus
+        + active_buff_bonus
         + active_pool_bonus
         + active_stance_bonus
         - borrow_pen
         - calib.ref_dps * elapsed_sec;
 
-    let team_prog = (weighted_prog_num / weighted_prog_den.max(1.0)).clamp(0.0, 1.0);
     let prog_bucket = ((team_prog * 7.0).floor() as u8).min(7);
     (score, prog_bucket, all_core_within_3pc)
 }
@@ -1875,12 +1968,15 @@ fn search_easy_repeating_trajectories<'a>(
     }
 
     let (root_sc, root_pb, root_lc) = evaluate_charge_node(&root, envelopes, calib);
+    let (root_ps, root_cc) = squad_participation_counts(&root);
     let mut beam = vec![ChargeBeamNode {
         stepper: root,
         steps: Vec::new(),
         potential_score: root_sc,
         progress_bucket: root_pb,
         low_charge_viable: root_lc,
+        participation_score: root_ps,
+        combo_active_count: root_cc,
         last_zero_sp_ms: [0; 4],
         zero_sp_count_window: 0,
         window_anchor_ms: 0,
@@ -2052,12 +2148,15 @@ fn search_easy_repeating_trajectories<'a>(
 
                         let (sc, pb, lc, sig) =
                             evaluate_settled_charge_node(&child_st, envelopes, calib);
+                        let (ps, cc) = squad_participation_counts(&child_st);
                         let cnode = ChargeBeamNode {
                             stepper: child_st,
                             steps: child_steps,
                             potential_score: sc,
                             progress_bucket: pb,
                             low_charge_viable: lc,
+                            participation_score: ps,
+                            combo_active_count: cc,
                             last_zero_sp_ms: [0; 4],
                             zero_sp_count_window: 0,
                             window_anchor_ms: 0,
@@ -2359,6 +2458,7 @@ pub fn synthesize_beam_programs<'a>(
     );
     root.world.virtual_max_charge_eff = Some(max_effs);
     let (r_sc, r_pb, r_lc) = evaluate_charge_node(&root, envelopes, &calib);
+    let (r_ps, r_cc) = squad_participation_counts(&root);
 
     let charge_beam_width: usize = match tier {
         TierKey::Easy => 10,
@@ -2377,13 +2477,15 @@ pub fn synthesize_beam_programs<'a>(
         potential_score: r_sc,
         progress_bucket: r_pb,
         low_charge_viable: r_lc,
+        participation_score: r_ps,
+        combo_active_count: r_cc,
         last_zero_sp_ms: [0; 4],
         zero_sp_count_window: 0,
         window_anchor_ms: 0,
     }];
 
     // Collect diverse Burst entry checkpoints stratified by (combat_time_band_4s, charge_tier)
-    let mut burst_checkpoints: FxHashMap<(u16, u16), ChargeBeamNode<'_>> = FxHashMap::default();
+    let mut burst_checkpoints: FxHashMap<(u16, u16, bool), ChargeBeamNode<'_>> = FxHashMap::default();
     let mut timed_terminals: Vec<CompletedTrajectory> = Vec::new();
 
     let mut move_scratch = MoveList {
@@ -2436,7 +2538,8 @@ pub fn synthesize_beam_programs<'a>(
                     | (ready_cnt << 12)
                     | ((has_cancel as u16) << 15);
                 let t_band = (now_cb / 4_500) as u16;
-                let cp_key = (t_band, c_bucket);
+                let all_combo_active = node.combo_active_count as usize == n_slots;
+                let cp_key = (t_band, c_bucket, all_combo_active);
                 let replace = burst_checkpoints
                     .get(&cp_key)
                     .is_none_or(|prev| node.potential_score > prev.potential_score);
@@ -2870,6 +2973,7 @@ pub fn synthesize_beam_programs<'a>(
                 let (mut sc, pb, lc, sig) =
                     evaluate_settled_charge_node(&child_st, envelopes, &calib);
                 sc += preferred_steps_bonus(&child_steps, calib.ref_dps);
+                let (ps, cc) = squad_participation_counts(&child_st);
                 let mut next_zsp = node.last_zero_sp_ms;
                 let (mut win_cnt, mut win_anchor) =
                     (node.zero_sp_count_window, node.window_anchor_ms);
@@ -2888,6 +2992,8 @@ pub fn synthesize_beam_programs<'a>(
                     potential_score: sc,
                     progress_bucket: pb,
                     low_charge_viable: lc,
+                    participation_score: ps,
+                    combo_active_count: cc,
                     last_zero_sp_ms: next_zsp,
                     zero_sp_count_window: win_cnt,
                     window_anchor_ms: win_anchor,
@@ -2906,12 +3012,12 @@ pub fn synthesize_beam_programs<'a>(
 
         // Stratified selection across (progress_bucket 0..=4, low_charge_viable) so slow low-charge
         // paths are NEVER evicted by fast high-charge paths!
-        beam = select_stratified_charge_beam(next_layer, charge_beam_width);
+        beam = select_stratified_charge_beam(next_layer, charge_beam_width, n_slots);
     }
 
     // Rank all candidate charging checkpoints by TRUE full-cycle simulated DPS via `\pi_0` rollout
     // (~25 checkpoints * 40us = ~1.0ms total!), so 1-round partial bursts NEVER evict 3-round full-team sync bursts!
-    let mut ranked_cps: Vec<(f64, u8, ChargeBeamNode<'_>)> = burst_checkpoints
+    let mut ranked_cps: Vec<(f64, f64, u8, ChargeBeamNode<'_>)> = burst_checkpoints
         .into_values()
         .map(|cp| {
             let ready_cnt = (0..n_slots)
@@ -2934,19 +3040,20 @@ pub fn synthesize_beam_programs<'a>(
             let pen =
                 charge_borrow_cost_damage(squad, envelopes, &req_effs, roll.world.total_damage);
             let eff_dmg = (roll.world.total_damage - pen).max(0.0);
-            let roll_obj = if scenario == ScenarioMode::Timed {
-                eff_dmg
+            let elapsed_sec = (roll.world.clock.elapsed_ms.max(1000) as f64) / 1000.0;
+            let (roll_obj, raw_obj) = if scenario == ScenarioMode::Timed {
+                (eff_dmg, roll.world.total_damage)
             } else {
-                eff_dmg / ((roll.world.clock.elapsed_ms.max(1000) as f64) / 1000.0)
+                (eff_dmg / elapsed_sec, roll.world.total_damage / elapsed_sec)
             };
-            (roll_obj, ready_cnt, cp)
+            (roll_obj, raw_obj, ready_cnt, cp)
         })
         .collect();
     ranked_cps.sort_by(|a, b| b.0.total_cmp(&a.0));
 
-    // Select up to 4 diverse checkpoints: ALWAYS guarantee at least 1 full-squad-ready checkpoint
-    // (`ready_cnt == n_slots`, even if one support needs >3pc charge off-pieces!), plus low-charge
-    // 3pc-preserving (`low_charge_viable`) and top overall `\pi_0` DPS checkpoints!
+    // Select up to 4 diverse checkpoints: guarantee (1) best penalized low-charge full-squad
+    // checkpoint, (2) best unpenalized raw full-squad checkpoint so fast high-charge synergy
+    // rotations reach exact gear optimization in FastScreen, then remaining clean/overall winners.
     let mut selected_cps: Vec<ChargeBeamNode<'a>> = Vec::with_capacity(4);
     let push_cp_uniq = |cp: &ChargeBeamNode<'a>, out: &mut Vec<ChargeBeamNode<'a>>| -> bool {
         let dup = out.iter().any(|x| {
@@ -2969,7 +3076,7 @@ pub fn synthesize_beam_programs<'a>(
             !zf.is_empty() && s.form_id == Some(zf)
         })
     };
-    for (_, ready_cnt, cp) in &ranked_cps {
+    for (_, _, ready_cnt, cp) in &ranked_cps {
         if *ready_cnt as usize == n_slots
             && cp_is_clean(cp)
             && cp.low_charge_viable
@@ -2978,22 +3085,48 @@ pub fn synthesize_beam_programs<'a>(
             push_cp_uniq(cp, &mut selected_cps);
         }
     }
-    for (_, ready_cnt, cp) in &ranked_cps {
+    for (_, _, ready_cnt, cp) in &ranked_cps {
         if *ready_cnt as usize == n_slots && cp_is_clean(cp) && selected_cps.len() < 2 {
             push_cp_uniq(cp, &mut selected_cps);
         }
     }
-    for (_, ready_cnt, cp) in &ranked_cps {
+    for (_, _, ready_cnt, cp) in &ranked_cps {
         if *ready_cnt as usize == n_slots && selected_cps.len() < 2 {
             push_cp_uniq(cp, &mut selected_cps);
         }
     }
-    for (_, _, cp) in &ranked_cps {
+    let best_clean_full_raw = ranked_cps
+        .iter()
+        .filter(|(_, _, ready_cnt, cp)| *ready_cnt as usize == n_slots && cp_is_clean(cp))
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((_, best_overall_raw_obj, _, _)) = best_clean_full_raw
+        && selected_cps.len() < 3
+        && !selected_cps
+            .iter()
+            .any(|cp| cp.combo_active_count as usize == n_slots)
+        && let Some((_, fc_raw_obj, _, best_full_combo_cp)) = ranked_cps
+            .iter()
+            .filter(|(_, _, ready_cnt, cp)| {
+                *ready_cnt as usize == n_slots
+                    && cp_is_clean(cp)
+                    && cp.combo_active_count as usize == n_slots
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+        && *fc_raw_obj >= 0.85 * *best_overall_raw_obj
+    {
+        push_cp_uniq(best_full_combo_cp, &mut selected_cps);
+    }
+    for (_, _, _, cp) in &ranked_cps {
         if cp_is_clean(cp) && selected_cps.len() < 3 {
             push_cp_uniq(cp, &mut selected_cps);
         }
     }
-    for (_, _, cp) in &ranked_cps {
+    if let Some((_, _, _, best_raw_cp)) = best_clean_full_raw
+        && selected_cps.len() < 4
+    {
+        push_cp_uniq(best_raw_cp, &mut selected_cps);
+    }
+    for (_, _, _, cp) in &ranked_cps {
         if selected_cps.len() >= 4 {
             break;
         }
@@ -3005,6 +3138,7 @@ pub fn synthesize_beam_programs<'a>(
         TierKey::Standard | TierKey::Limit => 8,
     };
     let mut all_completed = timed_terminals;
+    let mut best_per_cp: Vec<CompletedTrajectory> = Vec::with_capacity(selected_cps.len());
     for (cp_idx, cp) in selected_cps.into_iter().enumerate() {
         let bursts = run_rollout_burst_beam(
             cp.stepper.clone(),
@@ -3018,6 +3152,12 @@ pub fn synthesize_beam_programs<'a>(
             &calib,
             &policy_map,
         );
+        if let Some(best_b) = bursts
+            .iter()
+            .max_by(|a, b| a.eval_score.total_cmp(&b.eval_score))
+        {
+            best_per_cp.push(best_b.clone());
+        }
         all_completed.extend(bursts);
         if core_mask != full_mask && cp_idx < 2 {
             let sub_bursts = run_rollout_burst_beam(
@@ -3036,13 +3176,24 @@ pub fn synthesize_beam_programs<'a>(
         }
     }
 
-    let frontier = prune_pareto_trajectories(all_completed, 12, &zsp_forms);
+    let mut frontier = prune_pareto_trajectories(all_completed, 12, &zsp_forms);
+    for cp_best in best_per_cp {
+        let dup = frontier.iter().any(|x| {
+            x.steps.len() == cp_best.steps.len()
+                && (x.eval_score - cp_best.eval_score).abs() < 1e-4
+                && x.ult_cast_count == cp_best.ult_cast_count
+        });
+        if !dup {
+            frontier.push(cp_best);
+        }
+    }
     finalize_synthesized_programs(squad, scenario, tier, frontier, &zsp_forms)
 }
 
 fn select_stratified_charge_beam<'a>(
     mut layer: Vec<ChargeBeamNode<'a>>,
     total_cap: usize,
+    n_slots: usize,
 ) -> Vec<ChargeBeamNode<'a>> {
     if layer.len() <= total_cap {
         return layer;
@@ -3051,6 +3202,62 @@ fn select_stratified_charge_beam<'a>(
 
     let mut chosen_indices: Vec<usize> = Vec::with_capacity(total_cap);
     let mut used = vec![false; layer.len()];
+
+    // Reserve slots for branches that activate more squad members when the greedy leader
+    // leaves slots idle (`battle_casts == 0 && combo_casts == 0`), so deferred setup kits
+    // compete fairly in `ranked_cps` and `FastScreen` on true simulated DPS.
+    let top_pop = layer[0].participation_score;
+    let max_pop = layer
+        .iter()
+        .map(|nd| nd.participation_score)
+        .max()
+        .unwrap_or(0);
+    let full_pop_threshold = (n_slots as u8).saturating_mul(2).saturating_sub(1);
+    if max_pop >= full_pop_threshold && max_pop > top_pop {
+        let div_cap = 2.min(total_cap);
+        let max_pop_cap = if max_pop >= top_pop + 2 {
+            1.min(div_cap)
+        } else {
+            div_cap
+        };
+        let mut div_cnt = 0usize;
+        let mut seen_pb = 0u16;
+        for (idx, nd) in layer.iter().enumerate() {
+            if nd.participation_score == max_pop {
+                let pb_bit = 1u16 << (nd.progress_bucket.min(15));
+                if (seen_pb & pb_bit) == 0 {
+                    seen_pb |= pb_bit;
+                    used[idx] = true;
+                    chosen_indices.push(idx);
+                    div_cnt += 1;
+                    if div_cnt >= max_pop_cap {
+                        break;
+                    }
+                }
+            }
+        }
+        if div_cnt < max_pop_cap {
+            for (idx, nd) in layer.iter().enumerate() {
+                if !used[idx] && nd.participation_score == max_pop {
+                    used[idx] = true;
+                    chosen_indices.push(idx);
+                    div_cnt += 1;
+                    if div_cnt >= max_pop_cap {
+                        break;
+                    }
+                }
+            }
+        }
+        if max_pop >= top_pop + 2 && div_cnt < div_cap {
+            for (idx, nd) in layer.iter().enumerate() {
+                if !used[idx] && nd.participation_score == max_pop - 1 {
+                    used[idx] = true;
+                    chosen_indices.push(idx);
+                    break;
+                }
+            }
+        }
+    }
 
     // Reserve slots per (progress_bucket 0..=7, low_charge_viable) stratum
     let per_stratum = (total_cap / 12).max(1);

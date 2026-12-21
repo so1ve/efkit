@@ -142,7 +142,7 @@ impl OperatorKit for Kit {
             Cue::ComboReel,
             combo_block,
         );
-        combo.cue_hint = "消耗触发回技";
+        combo.cue_hint = "追击回技力";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -247,7 +247,7 @@ impl OperatorKit for Kit {
             | CombatFact::ArtsAnomalyConsumed { .. }
             | CombatFact::OriginiumCrystalShattered { .. } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "消耗状态或源石结晶触发凿孔底钓术",
+                    reason: "消耗异常或源石结晶",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,
@@ -268,7 +268,7 @@ impl OperatorKit for Kit {
                 ..
             } if !matches!(kind, ArtsAnomalyKind::NaturalBurst) => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "法术异常触发凿孔底钓术",
+                    reason: "敌人进入法术异常",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,

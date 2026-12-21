@@ -222,7 +222,7 @@ impl OperatorKit for Kit {
                 Cue::BattleStrike,
                 view.sp_block(100_000),
             );
-            battle.cue_hint = "满1格挂自然";
+            battle.cue_hint = "挂自然附着";
             battle.consumes_team_reaction_for_self =
                 !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
             out.push(battle);
@@ -272,7 +272,7 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.cue_hint = if self.is_wisd_stance {
-            "立囹圄待爆"
+            "立囹圄挂脆"
         } else {
             "复制挂脆弱"
         };
@@ -287,7 +287,7 @@ impl OperatorKit for Kit {
             [(240, Cue::UltP1OpenArray)],
             view.ult_block(),
         );
-        ult.cue_hint = "开破晦阵";
+        ult.cue_hint = "";
         out.push(ult);
 
         let p2_block = if state.p2_expires_ms <= view.combat_ms {
@@ -317,7 +317,7 @@ impl OperatorKit for Kit {
         p2.icon_kind = "ult_sub";
         p2.spends_ult_energy = false;
         p2.starts_ult_cd_ms = None;
-        p2.cue_hint = "2重击后按";
+        p2.cue_hint = "二段大爆发";
         out.push(p2);
     }
 
@@ -488,7 +488,11 @@ impl OperatorKit for Kit {
                 };
                 if triggers {
                     fx.emit(WorldEffect::OpenComboOpportunity {
-                        reason: "法术附着触发应龙四式",
+                        reason: if self.is_wisd_stance {
+                            "自然附着或2层法术附着"
+                        } else {
+                            "施加法术附着"
+                        },
                         dur_combat_ms: 4000,
                         consumed_stacks: new_stacks,
                         elem: Some(elem),
@@ -609,7 +613,11 @@ impl Kit {
                 from_battle,
             });
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "法术附着触发应龙四式",
+                reason: if self.is_wisd_stance {
+                    "自然附着或2层法术附着"
+                } else {
+                    "施加法术附着"
+                },
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Natural),

@@ -174,7 +174,7 @@ impl OperatorKit for Kit {
             Cue::ComboSiphon,
             combo_block,
         );
-        combo.cue_hint = "吸火后回技";
+        combo.cue_hint = "追击回技力";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -298,7 +298,7 @@ impl OperatorKit for Kit {
             }
         ) {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "消耗灼热附着触发锥心之棘",
+                reason: "消耗或吸收灼热附着",
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Fire),

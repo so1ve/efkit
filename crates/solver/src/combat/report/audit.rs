@@ -143,7 +143,7 @@ pub fn audit_coverage_and_slack(
                     let note = if active_at_press {
                         format!("{} 掉出 {} 覆盖", h_label, sp.label)
                     } else {
-                        format!("{} 施放前 {} 已过期断档", h_label, sp.label)
+                        format!("{} 施放前 {} 已过期中断", h_label, sp.label)
                     };
                     if !dropped_notes.contains(&note) {
                         dropped_notes.push(note);
@@ -168,7 +168,7 @@ pub fn audit_coverage_and_slack(
             cue.coverage_warning = Some(joined.clone());
             issues.push(AuditIssueReport {
                 severity: AuditSeverity::Warn,
-                category: "覆盖断档".to_string(),
+                category: "增益中断".to_string(),
                 program_index: Some(cue.program_index),
                 press_number: cue.press_number,
                 operator_name: Some(cue.operator_name.clone()),
@@ -190,7 +190,7 @@ pub fn audit_coverage_and_slack(
             cue.coverage_warning = Some(warn.clone());
             issues.push(AuditIssueReport {
                 severity: AuditSeverity::Warn,
-                category: "极限卡帧".to_string(),
+                category: "时间偏紧".to_string(),
                 program_index: Some(cue.program_index),
                 press_number: cue.press_number,
                 operator_name: Some(cue.operator_name.clone()),
@@ -245,12 +245,12 @@ pub fn audit_coverage_and_slack(
                 program_index: None,
                 press_number: None,
                 operator_name: None,
-                title: "全招式拍点合法，核心爆发全段覆盖完整".to_string(),
+                title: "全部步骤合法，核心爆发增益覆盖完整".to_string(),
                 detail: format!(
-                    "最紧增益覆盖余量 {}ms，所有连携与充能阈值均严格闭环",
+                    "最紧增益余量 {}ms，所有连携与充能均达标",
                     final_slack
                 ),
-                suggestion: "可直接按轨道拍点提示实机演练".to_string(),
+                suggestion: "可直接按排轴提示实战操作".to_string(),
             });
         } else {
             issues.push(AuditIssueReport {
@@ -259,9 +259,9 @@ pub fn audit_coverage_and_slack(
                 program_index: None,
                 press_number: None,
                 operator_name: None,
-                title: "全招式拍点合法，充能与技力闭环".to_string(),
-                detail: "当前排轴未检测到受阻动作、增益断档或充能缺口".to_string(),
-                suggestion: "可直接按轨道拍点提示实机演练".to_string(),
+                title: "全部步骤合法，充能与技力充足".to_string(),
+                detail: "当前排轴未检测到受阻动作、增益中断或充能缺口".to_string(),
+                suggestion: "可直接按排轴提示实战操作".to_string(),
             });
         }
     }
@@ -306,18 +306,18 @@ pub fn compare_manual_vs_benchmark(
     let mut notes = Vec::new();
     if delta_pct >= 0.5 {
         notes.push(format!(
-            "手排轴现实秒伤较推荐基准高出 {:+.1}%（按键 {} 次 vs {} 次）",
+            "自定义轴实机秒伤较推荐方案高出 {:+.1}%（按键 {} 次 vs {} 次）",
             delta_pct, manual.button_press_count, bench.button_press_count
         ));
     } else if delta_pct <= -0.5 {
         notes.push(format!(
-            "手排轴现实秒伤较推荐基准低 {:.1}%（总耗时 {:.1}s vs {:.1}s）",
+            "自定义轴实机秒伤较推荐方案低 {:.1}%（总耗时 {:.1}s vs {:.1}s）",
             -delta_pct,
             manual.elapsed_ms as f64 / 1000.0,
             bench.elapsed_ms as f64 / 1000.0
         ));
     } else {
-        notes.push("手排轴与推荐基准现实秒伤基本持平".to_string());
+        notes.push("自定义轴与推荐方案实机秒伤基本持平".to_string());
     }
 
     let blocked_cnt = manual
@@ -327,7 +327,7 @@ pub fn compare_manual_vs_benchmark(
         .count();
     if blocked_cnt > 0 {
         notes.push(format!(
-            "手排轴存在 {} 处未满足前置条件的受阻节点，已在对应球体标红",
+            "自定义轴存在 {} 处未满足前置条件的步骤，已在对应图标标红",
             blocked_cnt
         ));
     }
@@ -338,7 +338,7 @@ pub fn compare_manual_vs_benchmark(
         .count();
     if dropped_cnt > 0 {
         notes.push(format!(
-            "手排轴有 {} 处招式存在后段增益断档或卡帧风险",
+            "自定义轴有 {} 处技能存在后段增益中断或时间偏紧风险",
             dropped_cnt
         ));
     }

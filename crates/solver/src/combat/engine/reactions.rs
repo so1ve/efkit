@@ -744,13 +744,6 @@ fn trigger_weapon_on_arts_inflict_consumed(
     let s = &squad[slot_idx];
     let slot_u8 = slot_idx as u8;
 
-    if s.panel.suit_passive.kind == SuitProcKind::Rangliu {
-        world.slots[slot_idx]
-            .suit_rt
-            .stacks
-            .add_stack(3, now, now + 25_000);
-    }
-
     let wp = &s.panel.weapon_passive;
     let active_cast = world.slots[slot_idx].weapon_rt.active_cast_kind;
     match wp.kind {
@@ -1060,9 +1053,16 @@ pub fn trigger_forced_arts_anomaly(
         }
         ArtsAnomalyKind::Corrupt | ArtsAnomalyKind::NaturalBurst => {
             world.slots[slot_idx].stats.anomaly_procs += 1;
-            if world.target.corrupt_until_ms <= now {
+            let step_lv = (1 + extra_levels).max(1);
+            let was_active = world.target.corrupt_until_ms > now;
+            if !was_active {
                 world.target.corrupt_shred = 0.0;
             }
+            world.target.corrupt_level = if was_active {
+                (world.target.corrupt_level + step_lv).min(4)
+            } else {
+                step_lv.min(4)
+            };
             world.target.corrupt_until_ms = world.target.corrupt_until_ms.max(now + dur_ms);
             world.target.corrupt_shred = world
                 .target
@@ -1085,7 +1085,7 @@ pub fn trigger_forced_arts_anomaly(
             pending_facts.push(CombatFact::ArtsAnomalyApplied {
                 source_slot: slot_u8,
                 kind: ArtsAnomalyKind::Corrupt,
-                levels: 1,
+                levels: world.target.corrupt_level,
             });
             let hit = HitOrder::new(Elem::Natural, 1.4, HitSkillKind::Other, "腐蚀反应", 0.0);
             deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts)
@@ -1224,7 +1224,7 @@ pub fn apply_arts_infliction(
         anom_kind,
         dur_ms,
         1.0,
-        0,
+        consumed.saturating_sub(1),
         from_battle,
         pending_facts,
     )
@@ -1298,6 +1298,12 @@ pub fn consume_arts_anomalies(
         world.target.conduct_level = 0;
         world.buffs.retain(|b| b.kind != BuffKind::TargetConductOmni);
         trigger_weapon_on_arts_inflict_consumed(world, slot_idx, squad);
+        if squad[slot_idx].panel.suit_passive.kind == SuitProcKind::Rangliu {
+            let st = &mut world.slots[slot_idx].suit_rt.stacks;
+            for _ in 0..lv {
+                st.add_stack(3, now, now + 25_000);
+            }
+        }
         let wp = &squad[slot_idx].panel.weapon_passive;
         if wp.kind == WeaponProcKind::Huanyue && wp.vals[1] > 0.0 {
             let bdur = (wp.vals[3].max(5.0) * 1000.0).round() as u64;
@@ -1330,13 +1336,21 @@ pub fn consume_arts_anomalies(
         });
     }
     if corrupt && world.target.corrupt_until_ms > now {
+        let lv = world.target.corrupt_level.max(1);
         world.target.corrupt_until_ms = 0;
+        world.target.corrupt_level = 0;
         world.target.corrupt_shred = 0.0;
         trigger_weapon_on_arts_inflict_consumed(world, slot_idx, squad);
+        if squad[slot_idx].panel.suit_passive.kind == SuitProcKind::Rangliu {
+            let st = &mut world.slots[slot_idx].suit_rt.stacks;
+            for _ in 0..lv {
+                st.add_stack(3, now, now + 25_000);
+            }
+        }
         pending_facts.push(CombatFact::ArtsAnomalyConsumed {
             source_slot: slot_u8,
             kind: ArtsAnomalyKind::Corrupt,
-            levels: 1,
+            levels: lv,
         });
     }
 }

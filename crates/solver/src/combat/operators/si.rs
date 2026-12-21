@@ -176,7 +176,7 @@ impl OperatorKit for Kit {
         );
         open_soul.short_label = "起墨";
         open_soul.icon_kind = "battle_sub1";
-        open_soul.cue_hint = "低耗拉墨魂";
+        open_soul.cue_hint = "起墨拉墨魂";
         open_soul.derived_policy_key = Some("si_ink_soul");
         open_soul.ergonomics_cost = 14;
         out.push(open_soul);
@@ -199,7 +199,7 @@ impl OperatorKit for Kit {
         );
         close_soul.short_label = "收笔";
         close_soul.icon_kind = "battle_sub1";
-        close_soul.cue_hint = "收笔结真伤";
+        close_soul.cue_hint = "提前结真伤";
         close_soul.derived_policy_key = Some("si_ink_soul");
         close_soul.ergonomics_cost = 4;
         close_soul.waits_for_inflight_damage = true;
@@ -221,7 +221,7 @@ impl OperatorKit for Kit {
             Cue::ComboHit,
             combo_block,
         );
-        combo.cue_hint = "消冰火后按";
+        combo.cue_hint = "高倍追击";
         out.push(combo);
 
         // Ultimate: 谁都不许扫兴
@@ -234,7 +234,7 @@ impl OperatorKit for Kit {
             [(240, Cue::UltStroke), (680, Cue::UltFinisher)],
             view.ult_block(),
         );
-        ult.cue_hint = "挂增幅减CD";
+        ult.cue_hint = "增幅减冷却";
         out.push(ult);
     }
 

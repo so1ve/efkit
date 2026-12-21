@@ -1860,4 +1860,306 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_broken_dmg_bonus_is_additive_in_dmg_bonus_zone() {
+        use combat::api::*;
+        let cat = combat::catalog::global_catalog().unwrap();
+        let op = cat.operator_by_name("庄方宜").unwrap();
+        let mk_input = |name: &str| {
+            let o = cat.operator_by_name(name).unwrap();
+            SlotLoadoutInput {
+                operator_id: o.id.clone(),
+                operator_name: o.name.clone(),
+                level: 90,
+                elite: 4,
+                potential: 0,
+                skill_levels: [12, 12, 12, 12],
+                weapon_id: o.default_weapon_id.clone(),
+                weapon_level: 90,
+                weapon_ranks: [1, 1, 1],
+                equip_ids: [String::new(), String::new(), String::new(), String::new()],
+                equip_forge: 0,
+                role_intent: RoleIntent::Auto,
+                weapon_locked: false,
+                equip_locked: [false; 4],
+                locked_suit_id: None,
+                extra_atk_pct: 0.0,
+                extra_elem_dmg: 0.0,
+                extra_crit_rate: 0.0,
+                extra_crit_dmg: 0.0,
+                extra_ult_charge: 0.0,
+                extra_arts_intensity: 0.0,
+            }
+        };
+        let inputs = vec![mk_input(&op.name)];
+        let panels = combat::build::panel::compute_squad_panels(cat, &inputs);
+        let tmpl = combat::engine::world::PreCompiledSquadTemplate::build(cat, &inputs, &panels);
+        let mut squad = tmpl.instantiate_with_roles(
+            &panels,
+            &[
+                ResolvedRole::PrimaryCore,
+                ResolvedRole::SubCore,
+                ResolvedRole::PureSupport,
+                ResolvedRole::PureSupport,
+            ],
+        );
+        // Zero out all other dmg bonuses and test pure additive behavior of broken_dmg_bonus.
+        let r = &mut squad[0].panel.report;
+        r.all_dmg_bonus = 0.20;
+        r.all_skill_dmg_bonus = 0.0;
+        r.normal_attack_dmg_bonus = 0.0;
+        r.battle_skill_dmg_bonus = 0.0;
+        r.combo_skill_dmg_bonus = 0.0;
+        r.ult_skill_dmg_bonus = 0.0;
+        r.spell_dmg_bonus = 0.0;
+        r.elem_dmg_bonus = Default::default();
+        r.broken_dmg_bonus = 0.50;
+        squad[0].panel.suit_passive = combat::equipment::suits::CompiledSuitPassive::default();
+        squad[0].panel.weapon_passive = combat::equipment::weapons::CompiledWeaponPassive::default();
+
+        let target = TargetInput {
+            enemy_id: "dummy_test".to_string(),
+            level: 90,
+            def: 0.0,
+            poise: 300.0,
+            res: ElemResMap::default(),
+        };
+        let hit = combat::operators::HitOrder::new(
+            Elem::Pulse,
+            1.0,
+            combat::operators::HitSkillKind::Other,
+            "test_hit",
+            0.0,
+        );
+        let mut facts = Vec::new();
+
+        // Unstaggered: broken_dmg_bonus must have zero effect and zero sensitivity.
+        let mut w_un = combat::engine::world::WorldState::new(
+            &squad,
+            &target,
+            ScenarioMode::Sustained,
+            0,
+            false,
+            0,
+        );
+        let dmg_un = combat::engine::damage::deal_hit_damage(
+            &mut w_un,
+            0,
+            &squad,
+            &hit,
+            false,
+            &mut facts,
+        );
+        assert_eq!(w_un.slots[0].stats.sensitivity.d_broken_dmg, 0.0);
+
+        // Staggered: stagger_mult stays 1.3 and broken_dmg_bonus adds to dmg_bonus_mult (1.0 + 0.20 + 0.50).
+        let mut w_st = combat::engine::world::WorldState::new(
+            &squad,
+            &target,
+            ScenarioMode::Sustained,
+            0,
+            true,
+            1,
+        );
+        w_st.target.stagger_until_ms = 10_000;
+        w_st.trace.active_program_index = Some(0);
+        w_st.trace.active_press_slot = Some(0);
+        let dmg_st = combat::engine::damage::deal_hit_damage(
+            &mut w_st,
+            0,
+            &squad,
+            &hit,
+            false,
+            &mut facts,
+        );
+        let expected_ratio = 1.3 * (1.0 + 0.20 + 0.50) / (1.0 + 0.20);
+        assert!(
+            (dmg_st / dmg_un - expected_ratio).abs() < 1e-6,
+            "Expected additive broken_dmg_bonus ratio {expected_ratio:.6}, got {:.6}",
+            dmg_st / dmg_un
+        );
+        assert!(w_st.slots[0].stats.sensitivity.d_broken_dmg > 0.0);
+        let bd = w_st.trace.step_buckets[0].primary_breakdown.as_ref().unwrap();
+        assert!((bd.stagger_mult - 1.3).abs() < 1e-9);
+        assert!((bd.dmg_bonus_mult - 1.7).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_rangliu_stacks_only_on_conduct_or_corrupt_consume() {
+        use combat::api::*;
+        let cat = combat::catalog::global_catalog().unwrap();
+        let op = cat.operator_by_name("庄方宜").unwrap();
+        let inputs = vec![SlotLoadoutInput {
+            operator_id: op.id.clone(),
+            operator_name: op.name.clone(),
+            level: 90,
+            elite: 4,
+            potential: 0,
+            skill_levels: [12, 12, 12, 12],
+            weapon_id: op.default_weapon_id.clone(),
+            weapon_level: 90,
+            weapon_ranks: [1, 1, 1],
+            equip_ids: [String::new(), String::new(), String::new(), String::new()],
+            equip_forge: 0,
+            role_intent: RoleIntent::Auto,
+            weapon_locked: false,
+            equip_locked: [false; 4],
+            locked_suit_id: None,
+            extra_atk_pct: 0.0,
+            extra_elem_dmg: 0.0,
+            extra_crit_rate: 0.0,
+            extra_crit_dmg: 0.0,
+            extra_ult_charge: 0.0,
+            extra_arts_intensity: 0.0,
+        }];
+        let panels = combat::build::panel::compute_squad_panels(cat, &inputs);
+        let tmpl = combat::engine::world::PreCompiledSquadTemplate::build(cat, &inputs, &panels);
+        let mut squad = tmpl.instantiate_with_roles(
+            &panels,
+            &[
+                ResolvedRole::PrimaryCore,
+                ResolvedRole::SubCore,
+                ResolvedRole::PureSupport,
+                ResolvedRole::PureSupport,
+            ],
+        );
+        squad[0].panel.suit_passive = combat::equipment::suits::CompiledSuitPassive {
+            suit_id: "suit_expend_spell01".to_string(),
+            suit_name: "壤流".to_string(),
+            kind: combat::equipment::suits::SuitProcKind::Rangliu,
+            val1: 0.15,
+            val2: 0.0,
+            dur_ms: 25_000,
+        };
+        let target = TargetInput {
+            enemy_id: "dummy_test".to_string(),
+            level: 90,
+            def: 100.0,
+            poise: 300.0,
+            res: ElemResMap::default(),
+        };
+        let mut w = combat::engine::world::WorldState::new(
+            &squad,
+            &target,
+            ScenarioMode::Sustained,
+            0,
+            false,
+            0,
+        );
+        let mut facts = Vec::new();
+
+        // 1. Ordinary arts infliction consume must NOT grant Rangliu stacks.
+        w.target.inflict_elem = Some(Elem::Pulse);
+        w.target.inflict_stacks = 2;
+        combat::engine::reactions::consume_arts_infliction(
+            &mut w, 0, &squad, None, 0, true, &mut facts,
+        );
+        assert_eq!(w.slots[0].suit_rt.stacks.count(w.clock.combat_ms), 0);
+
+        // 2. Frozen consume must NOT grant Rangliu stacks.
+        w.target.frozen_until_ms = 10_000;
+        combat::engine::reactions::consume_arts_anomalies(
+            &mut w, 0, &squad, false, false, true, false, false, &mut facts,
+        );
+        assert_eq!(w.slots[0].suit_rt.stacks.count(w.clock.combat_ms), 0);
+
+        // 3. Cross-element apply consuming 2 infliction stacks creates level-2 Corrupt.
+        w.target.inflict_elem = Some(Elem::Pulse);
+        w.target.inflict_stacks = 2;
+        combat::engine::reactions::apply_arts_infliction(
+            &mut w,
+            0,
+            &squad,
+            Elem::Natural,
+            false,
+            &mut facts,
+        );
+        assert_eq!(w.target.corrupt_level, 2);
+        assert_eq!(w.slots[0].suit_rt.stacks.count(w.clock.combat_ms), 0);
+
+        // Consuming level-2 Corrupt grants 2 Rangliu stacks and resets corrupt_level.
+        combat::engine::reactions::consume_arts_anomalies(
+            &mut w, 0, &squad, false, false, false, true, false, &mut facts,
+        );
+        assert_eq!(w.target.corrupt_level, 0);
+        assert_eq!(w.slots[0].suit_rt.stacks.count(w.clock.combat_ms), 2);
+
+        // 4. Consuming level-3 Conduct adds up to cap (3 stacks).
+        combat::engine::reactions::trigger_forced_arts_anomaly(
+            &mut w,
+            0,
+            &squad,
+            combat::operators::ArtsAnomalyKind::Conduct,
+            10_000,
+            1.0,
+            2,
+            false,
+            &mut facts,
+        );
+        assert_eq!(w.target.conduct_level, 3);
+        combat::engine::reactions::consume_arts_anomalies(
+            &mut w, 0, &squad, false, true, false, false, false, &mut facts,
+        );
+        assert_eq!(w.slots[0].suit_rt.stacks.count(w.clock.combat_ms), 3);
+    }
+
+    #[test]
+    fn test_select_controller_candidates_prefers_cores_over_support() {
+        use combat::api::*;
+        let cat = combat::catalog::global_catalog().unwrap();
+        let mk_input = |name: &str| {
+            let o = cat.operator_by_name(name).unwrap();
+            SlotLoadoutInput {
+                operator_id: o.id.clone(),
+                operator_name: o.name.clone(),
+                level: 90,
+                elite: 4,
+                potential: 0,
+                skill_levels: [12, 12, 12, 12],
+                weapon_id: o
+                    .recommended_weapons
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| o.default_weapon_id.clone()),
+                weapon_level: 90,
+                weapon_ranks: [9, 9, 4],
+                equip_ids: [String::new(), String::new(), String::new(), String::new()],
+                equip_forge: 3,
+                role_intent: RoleIntent::Auto,
+                weapon_locked: false,
+                equip_locked: [false; 4],
+                locked_suit_id: None,
+                extra_atk_pct: 0.0,
+                extra_elem_dmg: 0.0,
+                extra_crit_rate: 0.0,
+                extra_crit_dmg: 0.0,
+                extra_ult_charge: 0.0,
+                extra_arts_intensity: 0.0,
+            }
+        };
+        let inputs = vec![
+            mk_input("祀"),
+            mk_input("汤汤"),
+            mk_input("诀"),
+            mk_input("梨诺"),
+        ];
+        let panels = combat::build::panel::compute_squad_panels(cat, &inputs);
+        let tmpl = combat::engine::world::PreCompiledSquadTemplate::build(cat, &inputs, &panels);
+        let squad = tmpl.instantiate_with_roles(
+            &panels,
+            &[
+                ResolvedRole::SubCore,
+                ResolvedRole::SubCore,
+                ResolvedRole::PrimaryCore,
+                ResolvedRole::PureSupport,
+            ],
+        );
+        let cands = combat::plan::contract::select_controller_candidates(&squad, None);
+        assert_eq!(cands.len(), 2, "expected 2 controller candidates, got {cands:?}");
+        assert!(
+            !cands.contains(&3),
+            "PureSupport 梨诺 (slot 3) must not displace core/subcore candidates: {cands:?}"
+        );
+    }
 }

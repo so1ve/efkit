@@ -159,7 +159,7 @@ impl OperatorKit for Kit {
         } else if live_vortex == 1 {
             "1涡流返技"
         } else {
-            "满1格挂冰"
+            "挂寒冷附着"
         };
         out.push(battle);
 
@@ -178,7 +178,7 @@ impl OperatorKit for Kit {
             Cue::ComboVortex,
             combo_block,
         );
-        combo.cue_hint = "挂冰亮起按";
+        combo.cue_hint = "生成涡流";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -190,7 +190,7 @@ impl OperatorKit for Kit {
             [(240, Cue::UltOpenField)],
             view.ult_block(),
         );
-        ult.cue_hint = "开水阵爆浪";
+        ult.cue_hint = "";
         out.push(ult);
     }
 

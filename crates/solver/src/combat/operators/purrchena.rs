@@ -113,7 +113,7 @@ impl OperatorKit for Kit {
                 hint: "静止靶无敌方攻击，点心还是“礼物”未触发",
             }),
         );
-        combo.cue_hint = "受击防反触发";
+        combo.cue_hint = "反击叠破防";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(

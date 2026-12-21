@@ -114,7 +114,7 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.preserves_controller_chain = true;
-        battle.cue_hint = "挂2重击晶球";
+        battle.cue_hint = "召唤支援晶";
         out.push(battle);
 
         let (prompt_hint, unlock_fs) = if state.crystal_charges > 0 {
@@ -133,7 +133,7 @@ impl OperatorKit for Kit {
             Cue::ComboCrystPulse,
             combo_block,
         );
-        combo.cue_hint = "耗球挂冰易伤";
+        combo.cue_hint = "追击挂寒冷";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -145,7 +145,7 @@ impl OperatorKit for Kit {
             [(200, Cue::UltAmpField)],
             view.ult_block(),
         );
-        ult.cue_hint = "挂寒自增幅";
+        ult.cue_hint = "寒自然增幅";
         out.push(ult);
     }
 
@@ -237,7 +237,7 @@ impl OperatorKit for Kit {
             });
             if state.crystal_charges == 0 {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "晶球耗尽触发压力测试",
+                    reason: "支援晶体回血耗尽",
                     dur_combat_ms: 4000,
                     consumed_stacks: 2,
                     elem: Some(Elem::Cryst),

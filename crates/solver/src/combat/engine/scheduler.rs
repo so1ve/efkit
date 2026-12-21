@@ -1188,7 +1188,7 @@ pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveD
         label: "下落攻击",
         short_label: "下落",
         icon_kind: "plunge",
-        cue_hint: "水阵内跳劈",
+        cue_hint: "水阵下落浪",
         sp_cost_milli: 0,
         spends_ult_energy: false,
         consumes_combo_prompt: false,
@@ -1333,7 +1333,7 @@ fn check_cue_condition(
             if ctx.final_strikes_completed >= baseline_final_strikes + needed {
                 None
             } else {
-                Some("等待主控普攻重击拍点")
+                Some("等待主控重击命中")
             }
         }
         CueConditionKind::AtInflictStacks => {
@@ -1341,7 +1341,7 @@ fn check_cue_condition(
             if world.target.inflict_stacks >= needed {
                 None
             } else {
-                Some("目标法术附着层数未达设定拍点")
+                Some("目标法术附着层数不足")
             }
         }
         CueConditionKind::AtBreakStacks => {
@@ -1349,7 +1349,7 @@ fn check_cue_condition(
             if world.target.break_stacks >= needed {
                 None
             } else {
-                Some("目标破防层数未达设定拍点")
+                Some("目标破防层数不足")
             }
         }
         CueConditionKind::InsideField => {

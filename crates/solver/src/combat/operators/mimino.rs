@@ -179,7 +179,7 @@ impl OperatorKit for Kit {
             Cue::ComboFocusFire,
             combo_block,
         );
-        combo.cue_hint = "受控爆单元";
+        combo.cue_hint = "引爆挂物脆";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -319,7 +319,7 @@ impl OperatorKit for Kit {
                 applied_cc: true, ..
             } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "守备单元在场且敌人受控触发连携",
+                    reason: "守备单元目标受控",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,

@@ -192,7 +192,7 @@ impl OperatorKit for Kit {
             Cue::ComboConvertArrows,
             combo_block,
         );
-        combo.cue_hint = "8启示转猎矢";
+        combo.cue_hint = "充能转猎矢";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(

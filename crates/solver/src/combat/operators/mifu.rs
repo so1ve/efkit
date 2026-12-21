@@ -229,7 +229,7 @@ impl OperatorKit for Kit {
             Cue::ComboPunch,
             combo_block,
         );
-        combo.cue_hint = "3层破防按";
+        combo.cue_hint = "挂物脆开窗";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(

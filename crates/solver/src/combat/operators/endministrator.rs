@@ -130,7 +130,7 @@ impl OperatorKit for Kit {
             Cue::ComboCrystal,
             combo_block,
         );
-        combo.cue_hint = "连携后结晶";
+        combo.cue_hint = "封印挂结晶";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -142,7 +142,7 @@ impl OperatorKit for Kit {
             [(340, Cue::UltBombard)],
             view.ult_block(),
         );
-        ult.cue_hint = "碎结晶核爆";
+        ult.cue_hint = "碎结晶高伤";
         out.push(ult);
     }
 
@@ -242,7 +242,7 @@ impl OperatorKit for Kit {
         match *fact {
             CombatFact::AllyComboExecuted { source_slot } if source_slot != view.my_slot => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "队友连携触发锁闭序列",
+                    reason: "队友连携技命中",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,

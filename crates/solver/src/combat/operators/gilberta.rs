@@ -137,7 +137,7 @@ impl OperatorKit for Kit {
             Cue::ComboAirborne,
             combo_block,
         );
-        combo.cue_hint = "异常后挂破防";
+        combo.cue_hint = "击飞叠破防";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -244,7 +244,7 @@ impl OperatorKit for Kit {
             && !matches!(kind, ArtsAnomalyKind::NaturalBurst)
         {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "法术异常触发重力浮空",
+                reason: "敌人被施加法术异常",
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Natural),

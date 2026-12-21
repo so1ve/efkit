@@ -119,7 +119,7 @@ impl OperatorKit for Kit {
             Cue::BattleFire,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "满1格挂火";
+        battle.cue_hint = "挂灼热附着";
         out.push(battle);
 
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
@@ -144,7 +144,7 @@ impl OperatorKit for Kit {
             Cue::ComboCheer,
             combo_block,
         );
-        combo.cue_hint = "失衡亮起回技";
+        combo.cue_hint = "连击回技力";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(

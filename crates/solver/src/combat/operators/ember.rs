@@ -106,7 +106,7 @@ impl OperatorKit for Kit {
                 hint: "静止靶无队友受击事件，前线援护未触发",
             }),
         );
-        combo.cue_hint = "队友受击援护";
+        combo.cue_hint = "倒地回血";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(

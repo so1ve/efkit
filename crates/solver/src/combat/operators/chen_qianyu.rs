@@ -134,7 +134,7 @@ impl OperatorKit for Kit {
             Cue::ComboRiver,
             combo_block,
         );
-        combo.cue_hint = "破防后追击";
+        combo.cue_hint = "追击叠破防";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -242,7 +242,7 @@ impl OperatorKit for Kit {
             && new_break_stacks > 0
         {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "破防触发见天河",
+                reason: "敌人进入破防",
                 dur_combat_ms: 4000,
                 consumed_stacks: new_break_stacks,
                 elem: None,

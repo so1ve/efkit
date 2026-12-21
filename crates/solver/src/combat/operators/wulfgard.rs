@@ -122,7 +122,7 @@ impl OperatorKit for Kit {
         battle.cue_hint = if will_consume {
             "吞异常爆射"
         } else {
-            "满1格挂火"
+            "挂灼热附着"
         };
         out.push(battle);
 
@@ -141,7 +141,7 @@ impl OperatorKit for Kit {
             Cue::ComboGrenade,
             combo_block,
         );
-        combo.cue_hint = "附着后挂火";
+        combo.cue_hint = "追击挂灼热";
         out.push(combo);
 
         let mut ult = LocalMoveSpec::ultimate(
@@ -262,7 +262,7 @@ impl OperatorKit for Kit {
         match *fact {
             CombatFact::ArtsInflictionApplied { elem, .. } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "法术附着触发爆裂手雷",
+                    reason: "敌人被施加法术附着",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(elem),

@@ -149,7 +149,8 @@ pub fn score_panel_with_sensitivity(
         + sens.d_battle_dmg
             * (r.battle_skill_dmg_bonus + r.all_skill_dmg_bonus + r.all_dmg_bonus)
         + sens.d_combo_dmg * (r.combo_skill_dmg_bonus + r.all_skill_dmg_bonus + r.all_dmg_bonus)
-        + sens.d_ult_dmg * (r.ult_skill_dmg_bonus + r.all_skill_dmg_bonus + r.all_dmg_bonus);
+        + sens.d_ult_dmg * (r.ult_skill_dmg_bonus + r.all_skill_dmg_bonus + r.all_dmg_bonus)
+        + sens.d_broken_dmg * r.broken_dmg_bonus;
 
     for e_idx in 0..5 {
         val += sens.d_elem_dmg[e_idx] * elem_arr[e_idx];
@@ -1046,6 +1047,7 @@ struct FastNoEquipBase {
     all_skill_dmg: f64,
     all_dmg: f64,
     spell_dmg: f64,
+    broken_dmg: f64,
     elem_dmg: [f64; 5],
 }
 
@@ -1109,6 +1111,7 @@ impl FastNoEquipBase {
             all_skill_dmg: r0.all_skill_dmg_bonus,
             all_dmg: r0.all_dmg_bonus,
             spell_dmg: r0.spell_dmg_bonus,
+            broken_dmg: r0.broken_dmg_bonus - pass0.broken_dmg_bonus,
             elem_dmg: r0.elem_dmg_bonus.to_array(),
         })
     }
@@ -1280,6 +1283,7 @@ fn eval_fast_tuple_sum(
     let all_skill_dmg = base.all_skill_dmg + suit_adj.all_skill_dmg;
     let all_dmg = base.all_dmg + suit_adj.all_dmg;
     let spell_dmg = base.spell_dmg + suit_adj.spell_dmg + v[13];
+    let broken_dmg = base.broken_dmg + passives.broken_dmg_bonus + v[17];
     let mut elem_dmg = base.elem_dmg;
     elem_dmg[Elem::Physical.idx()] += v[16];
     elem_dmg[Elem::Fire.idx()] += v[14];
@@ -1321,7 +1325,8 @@ fn eval_fast_tuple_sum(
         + sens.d_normal_dmg * (normal_dmg + all_dmg)
         + sens.d_battle_dmg * (battle_dmg + all_skill_dmg + all_dmg)
         + sens.d_combo_dmg * (combo_dmg + all_skill_dmg + all_dmg)
-        + sens.d_ult_dmg * (ult_dmg + all_skill_dmg + all_dmg);
+        + sens.d_ult_dmg * (ult_dmg + all_skill_dmg + all_dmg)
+        + sens.d_broken_dmg * broken_dmg;
     for e_idx in 0..5 {
         val += sens.d_elem_dmg[e_idx] * elem_dmg[e_idx];
     }
@@ -2177,7 +2182,16 @@ pub fn hill_climb_equips_exact<F>(
                         roles[slot_idx],
                         team_total_damage,
                     );
-                    if ev.ult_charge_eff + 1e-3 < req_eff {
+                    // Allow a bounded below-`req_eff` window (-25% charge eff) because slightly lower charge
+                    // can let an `OnReady` Ultimate wait ~0.1-0.3s to catch an in-flight energy cue and drop
+                    // true `required_eff`; `eval_fn` (`score_real_sim`) still enforces exact post-sim feasibility
+                    // and tier charge cushion.
+                    let min_trial_eff = if req_eff > 1.0005 {
+                        (req_eff - 0.25).max(1.0)
+                    } else {
+                        1.0
+                    };
+                    if ev.ult_charge_eff + 1e-3 < min_trial_eff {
                         continue;
                     }
                     if let Some(rst) = force_st

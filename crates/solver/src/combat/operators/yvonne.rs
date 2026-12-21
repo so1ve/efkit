@@ -213,7 +213,7 @@ impl OperatorKit for Kit {
             Cue::ComboDeviceTick(1),
             combo_block,
         );
-        combo.cue_hint = "冻结重击按";
+        combo.cue_hint = "聚怪冻结回能";
         out.push(combo);
 
         let in_ult = state.shooter_expires_ms > view.combat_ms;
@@ -234,7 +234,7 @@ impl OperatorKit for Kit {
             ult_block,
         );
         ult.can_off_field = false;
-        ult.cue_hint = "开速射核爆";
+        ult.cue_hint = "强化普攻爆发";
         out.push(ult);
     }
 
@@ -423,7 +423,7 @@ impl OperatorKit for Kit {
             }
             if view.target_frozen {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "冻结状态下重击触发速冻仔 υ37",
+                    reason: "冻结目标受重击",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(Elem::Cryst),
