@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Camera,
   Check,
@@ -64,6 +64,9 @@ interface RosterPageProps {
   onTogglePlanOperator: (operatorName: string) => void;
   onToggleWeaponEssenceGraduated: (weaponId: string) => void;
   onToggleWeaponInEssenceList: (weaponId: string) => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
+  initialSearchOperator?: string | null;
+  onClearInitialSearch?: () => void;
 }
 
 const OWNED_FILTER_OPTIONS = [
@@ -95,8 +98,18 @@ export function RosterPage({
   onTogglePlanOperator,
   onToggleWeaponEssenceGraduated,
   onToggleWeaponInEssenceList,
+  onInspectOperator,
+  initialSearchOperator,
+  onClearInitialSearch,
 }: RosterPageProps) {
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    if (initialSearchOperator) {
+      setQuery(initialSearchOperator);
+      setExpandedMap((prev) => ({ ...prev, [initialSearchOperator]: true }));
+      onClearInitialSearch?.();
+    }
+  }, [initialSearchOperator, onClearInitialSearch]);
   const [ownedFilter, setOwnedFilter] = useState<"all" | "owned" | "unowned">("all");
   const [rarityFilter, setRarityFilter] = useState<number>(0);
   const [roomFilter, setRoomFilter] = useState<string>("all");
@@ -214,7 +227,7 @@ export function RosterPage({
               className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-xs text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
             >
               <Layers className="h-3 w-3" />
-              {expandAll ? "收起全部微调" : "展开战技与专武"}
+              {expandAll ? "收起详情" : "展开技能与武器"}
             </button>
             <button
               type="button"
@@ -337,12 +350,34 @@ export function RosterPage({
               {/* Card Header */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <OperatorAvatar name={op.name} size="lg" />
+                  {onInspectOperator ? (
+                    <button
+                      type="button"
+                      onClick={() => onInspectOperator(op.name)}
+                      title={`查看 ${op.name} 技能与能力详情`}
+                      className="shrink-0 rounded focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
+                    >
+                      <OperatorAvatar name={op.name} size="lg" />
+                    </button>
+                  ) : (
+                    <OperatorAvatar name={op.name} size="lg" />
+                  )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <h2 className="truncate text-sm font-semibold text-[var(--ink)]">
-                        {op.name}
-                      </h2>
+                      {onInspectOperator ? (
+                        <button
+                          type="button"
+                          onClick={() => onInspectOperator(op.name)}
+                          title={`查看 ${op.name} 技能与能力详情`}
+                          className="truncate text-sm font-semibold text-[var(--ink)] underline-offset-2 hover:underline"
+                        >
+                          {op.name}
+                        </button>
+                      ) : (
+                        <h2 className="truncate text-sm font-semibold text-[var(--ink)]">
+                          {op.name}
+                        </h2>
+                      )}
                       <span
                         className="text-xs font-bold tabular-nums"
                         style={{ color: rarityColorVar(op.rarity) }}
@@ -481,7 +516,7 @@ export function RosterPage({
                           </span>
                           {wpnEssenceGrad && (
                             <span className="ml-1.5 shrink-0 rounded-xs bg-[var(--ok-bg)] px-1 py-0.5 text-[10px] font-semibold leading-none text-[var(--ok)]">
-                              珠子已毕业
+                              基质已毕业
                             </span>
                           )}
                         </>

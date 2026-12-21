@@ -472,7 +472,7 @@ const RAW_PRESET_DEFS: readonly RawSquadPresetDef[] = [
     origin: "meta",
     badge: "三拐单核",
     description:
-      "祀、梨诺与意诀三辅助保莱万汀，梨诺穿插开关战技补全队充能。",
+      "祀、梨诺与意诀三辅助保莱万汀，梨诺启停演唱补充能。",
     pinnedMain: "laevatain",
     slots: [
       { slug: "laevatain" },
@@ -910,7 +910,7 @@ const RAW_PRESET_DEFS: readonly RawSquadPresetDef[] = [
     origin: "offmeta",
     badge: "J.E.T.副C",
     description:
-      "小刻锁 J.E.T. 强制触发燃烧点亮动火套当副C，意诀复制自然叠提弗洛斯启示，梨诺开关刷充能。",
+      "小刻锁 J.E.T. 强制触发燃烧点亮动火套当副C，意诀复制自然叠提弗洛斯启示，梨诺启停演唱补充能。",
     pinnedMain: "typhoeus",
     slots: [
       { slug: "typhoeus" },

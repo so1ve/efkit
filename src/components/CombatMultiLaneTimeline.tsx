@@ -310,7 +310,7 @@ export function CombatMultiLaneTimeline({
             多轨并发真实时间刻度图
           </span>
           <span className="tabular-nums text-[var(--ink-muted)]">
-            现实 {(ml.totalElapsedMs / 1000).toFixed(1)}s / 战斗表{" "}
+            实机 {(ml.totalElapsedMs / 1000).toFixed(1)}s / 停表{" "}
             {(ml.totalCombatMs / 1000).toFixed(1)}s
           </span>
           {inspectedCue && (
@@ -338,7 +338,7 @@ export function CombatMultiLaneTimeline({
             <span className="inline-flex h-3 w-3 items-center justify-center rounded-full border border-[#4b83bd] bg-[#182636]">
               <span className="h-1 w-1 rounded-full bg-[#bfdbfe]" />
             </span>
-            <span>瞬发脱手拍点</span>
+            <span>瞬发脱手技能</span>
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="inline-flex h-3 items-center rounded-[2px] border border-[var(--accent)] bg-[var(--accent-bg)] px-0.5 text-[8.5px] leading-none font-bold text-[var(--ink)]">
@@ -422,7 +422,7 @@ export function CombatMultiLaneTimeline({
           {/* Row 1: Time Ruler */}
           <div className="flex items-center border-b border-[var(--border)] bg-[var(--surface-subtle)]/30">
             <div className="sticky left-0 z-30 flex h-5 w-22 shrink-0 items-center border-r border-[var(--border)] bg-[var(--surface)] px-1.5 text-[10px] font-semibold text-[var(--ink-muted)] sm:w-32 sm:px-2">
-              <span className="truncate">现实时间轴</span>
+              <span className="truncate">实机时间轴</span>
             </div>
             <div
               ref={trackAreaRef}
@@ -918,7 +918,7 @@ export function CombatMultiLaneTimeline({
                               : ""
                           }${
                             hasMissed
-                              ? ` | 掉拐警告: ${h.missedCoverages.join(", ")}`
+                              ? ` | 增益中断: ${h.missedCoverages.join(", ")}`
                               : ""
                           }`}
                           className={`absolute z-20 h-2 w-2 -translate-x-1/2 rotate-45 border ${

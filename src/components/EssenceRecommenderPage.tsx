@@ -54,6 +54,7 @@ interface EssenceSelectedWeaponRowProps {
   equippedOwner?: { name: string; weaponLevel: number };
   ownerInPlanner: boolean;
   onTogglePlanOperator: (operatorName: string, preferredWeaponId?: string) => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
   onToggleFocus: () => void;
   onToggleGraduated: () => void;
   onRemove: () => void;
@@ -73,6 +74,7 @@ function EssenceSelectedWeaponRow({
   equippedOwner,
   ownerInPlanner,
   onTogglePlanOperator,
+  onInspectOperator,
   onToggleFocus,
   onToggleGraduated,
   onRemove,
@@ -147,15 +149,32 @@ function EssenceSelectedWeaponRow({
               {w.rarity}★
             </span>
             {sigOp && (
-              <span className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]">
-                <OperatorAvatar name={sigOp} size="xs" />
-                <span>{sigOp}</span>
-                {equippedOwner && (
-                  <span className="tabular-nums text-[var(--ink-muted)]">
-                    Lv.{equippedOwner.weaponLevel}
-                  </span>
-                )}
-              </span>
+              onInspectOperator ? (
+                <button
+                  type="button"
+                  onClick={() => onInspectOperator(sigOp)}
+                  title={`查看 ${sigOp} 技能与能力详情`}
+                  className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:underline"
+                >
+                  <OperatorAvatar name={sigOp} size="xs" />
+                  <span>{sigOp}</span>
+                  {equippedOwner && (
+                    <span className="tabular-nums text-[var(--ink-muted)]">
+                      Lv.{equippedOwner.weaponLevel}
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]">
+                  <OperatorAvatar name={sigOp} size="xs" />
+                  <span>{sigOp}</span>
+                  {equippedOwner && (
+                    <span className="tabular-nums text-[var(--ink-muted)]">
+                      Lv.{equippedOwner.weaponLevel}
+                    </span>
+                  )}
+                </span>
+              )
             )}
             {sigOp && (
               <button
@@ -257,6 +276,9 @@ interface EssenceRecommenderPageProps {
   roster: Record<string, OperatorProfileEntry>;
   plannedOperatorNames: Set<string>;
   onTogglePlanOperator: (operatorName: string, preferredWeaponId?: string) => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
+  initialFocusWeaponId?: string | null;
+  onClearInitialFocusWeapon?: () => void;
 }
 
 export function EssenceRecommenderPage({
@@ -267,6 +289,9 @@ export function EssenceRecommenderPage({
   roster,
   plannedOperatorNames,
   onTogglePlanOperator,
+  onInspectOperator,
+  initialFocusWeaponId,
+  onClearInitialFocusWeapon,
 }: EssenceRecommenderPageProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [weaponQuery, setWeaponQuery] = useState("");
@@ -274,6 +299,13 @@ export function EssenceRecommenderPage({
   const [rightView, setRightView] = useState<"recommend" | "lookup">("recommend");
   const [regionFilter, setRegionFilter] = useState<"all" | "四号谷地" | "武陵">("all");
   const [focusWeaponId, setFocusWeaponId] = useState<string | null>(null);
+  useEffect(() => {
+    if (initialFocusWeaponId) {
+      setRightView("recommend");
+      setFocusWeaponId(initialFocusWeaponId);
+      onClearInitialFocusWeapon?.();
+    }
+  }, [initialFocusWeaponId, onClearInitialFocusWeapon]);
   const [showZeroSpots, setShowZeroSpots] = useState(false);
 
   // Anti-dismantle quick checker state
@@ -808,6 +840,7 @@ export function EssenceRecommenderPage({
                     equippedOwner={equippedOwner}
                     ownerInPlanner={ownerInPlanner}
                     onTogglePlanOperator={onTogglePlanOperator}
+                    onInspectOperator={onInspectOperator}
                     onToggleFocus={() => {
                       setFocusWeaponId(isFocused ? null : w.id);
                       setRightView("recommend");
@@ -1375,10 +1408,22 @@ export function EssenceRecommenderPage({
                                     {w.rarity}★
                                   </span>
                                   {sigOp && (
-                                    <span className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]">
-                                      <OperatorAvatar name={sigOp} size="xs" />
-                                      <span>{sigOp}</span>
-                                    </span>
+                                    onInspectOperator ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onInspectOperator(sigOp)}
+                                        title={`查看 ${sigOp} 技能与能力详情`}
+                                        className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:underline"
+                                      >
+                                        <OperatorAvatar name={sigOp} size="xs" />
+                                        <span>{sigOp}</span>
+                                      </button>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]">
+                                        <OperatorAvatar name={sigOp} size="xs" />
+                                        <span>{sigOp}</span>
+                                      </span>
+                                    )
                                   )}
                                   {isTarget && !isGrad && (
                                     <span className="rounded bg-[var(--accent-bg)] px-1 py-0.5 text-[10px] font-semibold text-[var(--ink)]">

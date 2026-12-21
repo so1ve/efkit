@@ -66,6 +66,15 @@ export const RESOLVED_ROLE_LABELS: Record<ResolvedRole, string> = {
   pure_support: "辅助",
 };
 
+export const PROFESSION_LABELS: Record<number, string> = {
+  0: "近卫",
+  2: "重装",
+  4: "辅助",
+  5: "术师",
+  7: "先锋",
+  8: "突击",
+};
+
 export const PROGRESSION_SOURCE_LABELS: Record<ProgressionSource, string> = {
   roster: "我的名册",
   benchmark_01: "0+1基准",
@@ -74,9 +83,9 @@ export const PROGRESSION_SOURCE_LABELS: Record<ProgressionSource, string> = {
 };
 
 export const GEAR_SCOPE_LABELS: Record<GearScope, string> = {
-  keep_weapons: "仅配金装",
-  weapons_and_equips: "武+装全自动",
-  locked_only: "装备全固定",
+  keep_weapons: "仅配装备",
+  weapons_and_equips: "武器+装备全自动",
+  locked_only: "全部手动",
 };
 
 export const SCENARIO_MODE_LABELS: Record<ScenarioMode, string> = {
@@ -109,10 +118,10 @@ export const SECTION_KIND_LABELS: Record<SectionKind, string> = {
 export const CUE_CONDITION_LABELS: Record<CueConditionKind, string> = {
   on_ready: "亮起即按",
   after_final_strike: "重击后按",
-  at_inflict_stacks: "指定附着层数按",
-  at_break_stacks: "指定破防层数按",
+  at_inflict_stacks: "叠够附着层数后按",
+  at_break_stacks: "叠够破防层数后按",
   inside_field: "领域内按",
-  after_p2_open: "二段解锁按",
+  after_p2_open: "二段解锁后按",
   immediate: "立即衔接",
 };
 
@@ -130,7 +139,7 @@ export const INSTRUCTION_ACTION_LABELS: Record<InstructionActionKind, string> =
     ultimate_p2: "二段终结技",
     plunge: "下落攻击",
     pickup: "顺路拾取",
-    hold: "战术停手等待",
+    hold: "停手等待",
   };
 
 /**
@@ -649,4 +658,59 @@ export function interpolateGameDesc(
     }
     return val.toFixed(2);
   });
+}
+
+/**
+ * Interpolates a combo skill trigger rule using the operator's catalog blackboard values
+ * (resolving `{trigger_hp_ratio:0%}`, `{count:0}`, etc.) and strips any middle-dot chars.
+ */
+export function resolveInterpolatedTriggerHint(
+  op: CombatCatalogOperator | null | undefined,
+  overrideRawHint?: string,
+  activeStance?: string | null
+): string {
+  if (!op) return "满足队伍附着、异常或破防前置条件后触发。";
+  const combo = op.skills.combo;
+  let stanceRaw = "";
+  if (activeStance && combo.dualForms?.length) {
+    const matched = combo.dualForms.find((f) => f.name === activeStance);
+    const firstLine = (matched?.desc ?? "").split(/\r?\n/)[0]?.trim() ?? "";
+    if (firstLine.includes("发动")) {
+      stanceRaw = firstLine;
+    }
+  }
+  const raw = (stanceRaw || overrideRawHint || combo.triggerHint || "").trim();
+  if (!raw) return "满足队伍附着、异常或破防前置条件后触发。";
+  const bb = combo.subSkills[0]?.levels[combo.subSkills[0].levels.length - 1] ?? combo.subSkills[0]?.levels[0];
+  const text = interpolateGameDesc(raw, bb, raw)
+    .replace(/\u00b7/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text || "满足队伍附着、异常或破防前置条件后触发。";
+}
+
+/**
+ * Strips the leading trigger sentence from an official skill description so the Atlas page
+ * never duplicates the trigger rule inside the skill effect body.
+ */
+export function stripTriggerSentenceFromDesc(
+  desc: string,
+  triggerHint: string
+): string {
+  const cleanedDesc = (desc ?? "").trim();
+  const hint = (triggerHint ?? "").trim();
+  if (!cleanedDesc || !hint) return cleanedDesc;
+  const lines = cleanedDesc.split(/\r?\n/);
+  const first = (lines[0] ?? "").trim();
+  const normalizedHint = hint.replace(/^【[^】]+】\s*/, "").trim();
+  if (
+    first === hint ||
+    first === normalizedHint ||
+    (normalizedHint.length >= 6 &&
+      (first.startsWith(normalizedHint) ||
+        first.replace(/^【[^】]+】\s*/, "").startsWith(normalizedHint)))
+  ) {
+    return lines.slice(1).join("\n").trim() || cleanedDesc;
+  }
+  return cleanedDesc;
 }

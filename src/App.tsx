@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
   Building2,
   Compass,
   Crosshair,
@@ -21,6 +22,7 @@ import { CombatPlannerPage } from "./components/CombatPlannerPage";
 import { DijiangPage, type DijiangTab } from "./components/DijiangPage";
 import { EssenceRecommenderPage } from "./components/EssenceRecommenderPage";
 import { InventoryPage } from "./components/InventoryPage";
+import { OperatorAtlasPage } from "./components/OperatorAtlasPage";
 import { ResponsivePopover } from "./components/FloatingOverlay";
 import { RosterPage } from "./components/RosterPage";
 import { UpgradePlanner } from "./components/UpgradePlanner";
@@ -44,7 +46,13 @@ import {
   selectRosterWeaponIds,
   type AppSnapshot,
 } from "./lib/account-store";
-import type { CombatPlannerState } from "./lib/combat";
+import { COMBAT_SQUAD_PRESETS, type CombatPlannerState } from "./lib/combat";
+import { ALL_ATLAS_OPERATOR_IDS } from "./lib/operator-atlas";
+import {
+  OPERATOR_META,
+  resolveOperatorId,
+  type OperatorId,
+} from "./lib/operators.gen";
 import {
   ESSENCE_CATALOG,
   type EssencePlannerState,
@@ -78,19 +86,29 @@ type ActiveTool =
   | "planner"
   | "essence"
   | "combat"
+  | "operators"
   | "roster"
   | "inventory";
 
-function readInitialTool(): ActiveTool {
+function readInitialRoute(): { tool: ActiveTool; operatorId: OperatorId } {
+  const defaultOp = ALL_ATLAS_OPERATOR_IDS[0] ?? "chr_9000_endmin";
   if (typeof window !== "undefined") {
     const h = window.location.hash;
-    if (h === "#planner") return "planner";
-    if (h === "#essence") return "essence";
-    if (h === "#combat") return "combat";
-    if (h === "#roster") return "roster";
-    if (h === "#inventory") return "inventory";
+    if (h === "#planner") return { tool: "planner", operatorId: defaultOp };
+    if (h === "#essence") return { tool: "essence", operatorId: defaultOp };
+    if (h === "#combat") return { tool: "combat", operatorId: defaultOp };
+    if (h === "#roster") return { tool: "roster", operatorId: defaultOp };
+    if (h === "#inventory") return { tool: "inventory", operatorId: defaultOp };
+    if (h === "#operators" || h === "#operator") {
+      return { tool: "operators", operatorId: defaultOp };
+    }
+    if (h.startsWith("#operators/") || h.startsWith("#operator/")) {
+      const slug = decodeURIComponent(h.split("/")[1] ?? "").trim();
+      const resolved = resolveOperatorId(slug);
+      return { tool: "operators", operatorId: resolved ?? defaultOp };
+    }
   }
-  return "dijiang";
+  return { tool: "dijiang", operatorId: defaultOp };
 }
 
 function EfkitBrandMark({ className = "h-[22px] w-[22px]" }: { className?: string }) {
@@ -150,8 +168,16 @@ export function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeTool, setActiveTool] = useState<ActiveTool>(() =>
-    readInitialTool()
+    readInitialRoute().tool
   );
+  const [selectedAtlasOperatorId, setSelectedAtlasOperatorId] =
+    useState<OperatorId>(() => readInitialRoute().operatorId);
+  const [rosterFocusOperator, setRosterFocusOperator] = useState<string | null>(
+    null
+  );
+  const [essenceFocusWeaponId, setEssenceFocusWeaponId] = useState<
+    string | null
+  >(null);
   const [activeDijiangTab, setActiveDijiangTab] =
     useState<DijiangTab>("schedule");
   const [mobileConfigOpen, setMobileConfigOpen] = useState(false);
@@ -191,17 +217,22 @@ export function App() {
   }, [dark]);
 
   useEffect(() => {
+    const atlasMeta = OPERATOR_META[selectedAtlasOperatorId];
     const titles: Record<ActiveTool, string> = {
       dijiang: "帝江号排班 — efkit 终末地工具箱",
       planner: "养成规划 — efkit 终末地工具箱",
       essence: "武器基质联刷 — efkit 终末地工具箱",
       combat: "连携排轴与伤害计算 — efkit 终末地工具箱",
+      operators: `${atlasMeta?.name ?? "干员"} 图鉴 — efkit 终末地工具箱`,
       roster: "干员名册 — efkit 终末地工具箱",
       inventory: "材料仓库 — efkit 终末地工具箱",
     };
     document.title = titles[activeTool];
     if (typeof window !== "undefined") {
-      const targetHash = `#${activeTool}`;
+      const targetHash =
+        activeTool === "operators" && atlasMeta
+          ? `#operators/${atlasMeta.slug}`
+          : `#${activeTool}`;
       if (
         window.location.hash !== targetHash &&
         (window.location.hash || activeTool !== "dijiang")
@@ -209,10 +240,16 @@ export function App() {
         window.history.replaceState(null, "", targetHash);
       }
     }
-  }, [activeTool]);
+  }, [activeTool, selectedAtlasOperatorId]);
 
   useEffect(() => {
-    const onHashChange = () => setActiveTool(readInitialTool());
+    const onHashChange = () => {
+      const next = readInitialRoute();
+      setActiveTool(next.tool);
+      if (next.tool === "operators") {
+        setSelectedAtlasOperatorId(next.operatorId);
+      }
+    };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
@@ -619,11 +656,101 @@ export function App() {
     [profileRoster]
   );
 
+  const handleInspectOperator = useCallback((idOrName: string) => {
+    const id = resolveOperatorId(idOrName);
+    if (!id) return;
+    setSelectedAtlasOperatorId(id);
+    setActiveTool("operators");
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  }, []);
+
+  const handleOpenCombatWithPreset = useCallback(
+    (presetId: string) => {
+      const preset = COMBAT_SQUAD_PRESETS.find((p) => p.id === presetId);
+      if (!preset) return;
+      setCombatState(
+        (prev) => ({
+          ...prev,
+          presetId: preset.id,
+          pinnedMainControl: preset.pinnedMainControl,
+          squad: preset.buildSquad(
+            prev.progressionSource === "roster" ? profileRoster : undefined
+          ),
+          derivedPolicies: {},
+          customProgram: null,
+        }),
+        { label: `切换预设「${preset.name}」` }
+      );
+      setActiveTool("combat");
+      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    },
+    [profileRoster, setCombatState]
+  );
+
+  const handleOpenCombatWithOperator = useCallback(
+    (operatorName: string) => {
+      const inCurrentSquad = combatState.squad.some(
+        (s) => s.operatorName === operatorName
+      );
+      if (inCurrentSquad) {
+        setActiveTool("combat");
+        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+        return;
+      }
+      const id = resolveOperatorId(operatorName);
+      const candidates = COMBAT_SQUAD_PRESETS.filter((p) =>
+        p.members.some((m) => (id ? m.operatorId === id : m.name === operatorName))
+      ).sort((a, b) => {
+        const aMain = a.pinnedMainControl === operatorName ? 1 : 0;
+        const bMain = b.pinnedMainControl === operatorName ? 1 : 0;
+        if (aMain !== bMain) return bMain - aMain;
+        if (a.featured !== b.featured) return a.featured ? -1 : 1;
+        return 0;
+      });
+      if (candidates[0]) {
+        handleOpenCombatWithPreset(candidates[0].id);
+      } else {
+        setActiveTool("combat");
+      }
+    },
+    [combatState.squad, handleOpenCombatWithPreset]
+  );
+
+  const handleOpenPlannerForOperator = useCallback(
+    (operatorName: string) => {
+      if (!plannedOperatorNames.has(operatorName)) {
+        handleTogglePlanOperator(operatorName);
+      }
+      setActiveTool("planner");
+      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    },
+    [handleTogglePlanOperator, plannedOperatorNames]
+  );
+
+  const handleOpenRosterForOperator = useCallback((operatorName: string) => {
+    setRosterFocusOperator(operatorName);
+    setActiveTool("roster");
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  }, []);
+
+  const handleOpenEssenceForWeapon = useCallback(
+    (weaponId: string) => {
+      if (!essenceState.selectedWeaponIds.includes(weaponId)) {
+        handleToggleWeaponInEssenceList(weaponId);
+      }
+      setEssenceFocusWeaponId(weaponId);
+      setActiveTool("essence");
+      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    },
+    [essenceState.selectedWeaponIds, handleToggleWeaponInEssenceList]
+  );
+
   const activeToolShortTitle: Record<ActiveTool, string> = {
     dijiang: "帝江号排班",
     planner: "养成规划",
     essence: "基质联刷",
     combat: "连携排轴",
+    operators: "干员图鉴",
     roster: "干员名册",
     inventory: "材料仓库",
   };
@@ -706,6 +833,7 @@ export function App() {
             <div className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
               {(
                 [
+                  ["operators", "干员图鉴", null],
                   ["roster", "干员名册", totalOwnedRoster],
                   ["inventory", "材料仓库", null],
                 ] as const
@@ -965,6 +1093,7 @@ export function App() {
             onMergeWeaponsToEssenceList={handleMergeWeaponsToEssenceList}
             onApplyRecommendedGrow={handleApplyRecommendedGrow}
             onApplyRecommendedMfg={handleApplyRecommendedMfg}
+            onInspectOperator={handleInspectOperator}
           />
         ) : activeTool === "essence" ? (
           <EssenceRecommenderPage
@@ -975,12 +1104,39 @@ export function App() {
             roster={profileRoster}
             plannedOperatorNames={plannedOperatorNames}
             onTogglePlanOperator={handleTogglePlanOperator}
+            onInspectOperator={handleInspectOperator}
+            initialFocusWeaponId={essenceFocusWeaponId}
+            onClearInitialFocusWeapon={() => setEssenceFocusWeaponId(null)}
           />
         ) : activeTool === "combat" ? (
           <CombatPlannerPage
             state={combatState}
             roster={profileRoster}
             onChangeState={setCombatState}
+            onInspectOperator={handleInspectOperator}
+          />
+        ) : activeTool === "operators" ? (
+          <OperatorAtlasPage
+            selectedOperatorId={selectedAtlasOperatorId}
+            roster={profileRoster}
+            essenceState={essenceState}
+            plannedGoalsByOperator={plannedGoalsByOperator}
+            onSelectOperator={(id) => {
+              setSelectedAtlasOperatorId(id);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            onTogglePlanOperator={handleTogglePlanOperator}
+            onToggleWeaponEssenceGraduated={handleToggleWeaponEssenceGraduated}
+            onToggleWeaponInEssenceList={handleToggleWeaponInEssenceList}
+            onOpenCombatWithPreset={handleOpenCombatWithPreset}
+            onOpenCombatWithOperator={handleOpenCombatWithOperator}
+            onOpenRoster={handleOpenRosterForOperator}
+            onOpenPlanner={handleOpenPlannerForOperator}
+            onOpenEssenceForWeapon={handleOpenEssenceForWeapon}
+            onOpenDijiang={() => {
+              setActiveTool("dijiang");
+              window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+            }}
           />
         ) : activeTool === "roster" ? (
           <RosterPage
@@ -991,6 +1147,9 @@ export function App() {
             onTogglePlanOperator={handleTogglePlanOperator}
             onToggleWeaponEssenceGraduated={handleToggleWeaponEssenceGraduated}
             onToggleWeaponInEssenceList={handleToggleWeaponInEssenceList}
+            onInspectOperator={handleInspectOperator}
+            initialSearchOperator={rosterFocusOperator}
+            onClearInitialSearch={() => setRosterFocusOperator(null)}
           />
         ) : activeTool === "inventory" ? (
           <InventoryPage
@@ -998,6 +1157,7 @@ export function App() {
             onChangeInventory={setSharedInventory}
             demandByItem={demandByItem}
             operatorsByItem={operatorsByItem}
+            onInspectOperator={handleInspectOperator}
           />
         ) : (
           <DijiangPage
@@ -1024,6 +1184,7 @@ export function App() {
             onChangeTab={setActiveDijiangTab}
             mobileConfigOpen={mobileConfigOpen}
             onChangeMobileConfigOpen={setMobileConfigOpen}
+            onInspectOperator={handleInspectOperator}
           />
         )}
       </main>
@@ -1098,7 +1259,7 @@ export function App() {
         aria-label="efkit 底部功能导航"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-strong)] bg-[var(--surface)]/96 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
       >
-        <div className="grid h-[52px] grid-cols-6">
+        <div className="grid h-[52px] grid-cols-7">
           {(
             [
               ["dijiang", "排班", Building2, null],
@@ -1112,6 +1273,7 @@ export function App() {
               ],
               ["essence", "基质", Crosshair, null],
               ["combat", "排轴", Swords, null],
+              ["operators", "图鉴", BookOpen, null],
               ["roster", "名册", Users, null],
               ["inventory", "仓库", Package, null],
             ] as const

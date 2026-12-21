@@ -5,6 +5,7 @@ export type TourPage =
   | "planner"
   | "essence"
   | "combat"
+  | "operators"
   | "roster"
   | "inventory";
 
@@ -140,14 +141,49 @@ export function startOnboardingTour({
       ];
     }
 
+    if (page === "operators") {
+      return [
+        {
+          element: () => findVisibleElement('[data-tour="atlas-directory"]'),
+          popover: {
+            title: "检索与筛选全部干员",
+            description:
+              "可按属性、星级、持有状态或关键词筛选 36 名干员。点击任一干员即可查看完整技能、天赋、潜能、推荐武器与配队。",
+            side: isCompact ? "bottom" : "right",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="atlas-skills"]'),
+          popover: {
+            title: "触发条件与技能效果分栏展示",
+            description:
+              "连携技单独列出触发条件，可切换技能等级预览倍率；双形态干员（如诀）支持就地切换阵诀 智 / 阵诀 意。",
+            side: "top",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="atlas-links"]'),
+          popover: {
+            title: "直达排轴、基质与养成",
+            description:
+              "从干员详情可一键载入推荐配队进排轴、跳转基质联刷、加入养成规划或去名册编辑练度。",
+            side: "bottom",
+            align: "end",
+          },
+        },
+      ];
+    }
+
     if (page === "combat") {
       return [
         {
           element: () => findVisibleElement('[data-tour="combat-presets"]'),
           popover: {
-            title: "第一步：选择配队预设、练度来源与配装范围",
+            title: "第一步：选择配队、练度与配装范围",
             description:
-              "顶部将「练度来源（我的名册 / 0+1 基准 / 5+6 满配 / 自定义）」与「配装范围（保武器配装 / 武器+装备全自动 / 全锁定仅排轴）」清晰拆开，并支持常态循环、满能爆发与自定义秒数限时挑战。",
+              "顶部切换练度设定（我的名册 / 0+1基准 / 5+6满配 / 自定义）与自动配装范围（仅配装备 / 武器+装备全自动 / 全部手动），并支持常态循环、满能爆发与限时挑战。",
             side: "bottom",
             align: "start",
           },
@@ -155,9 +191,9 @@ export function startOnboardingTour({
         {
           element: () => findVisibleElement('[data-tour="combat-squad"]'),
           popover: {
-            title: "第二步：站位、独立主控、简洁定位与部位点锁",
+            title: "第二步：站位、主控、定位与装备锁定",
             description:
-              "01–04 站位与驻场主控独立配置（主控支持自动寻优或手动点锁）；四档简洁定位自动识别多核与邪修构筑，手动改过的武器或金装部位会自动点锁固定。",
+              "01–04 站位与主控独立设置，支持拖拽互换；手动修改过的武器或金装部位会自动锁定，点卡片书本图标可查看该干员完整技能。",
             side: "bottom",
             align: "start",
           },
@@ -166,9 +202,9 @@ export function startOnboardingTour({
           element: () =>
             findVisibleElement('[data-tour="combat-horizontal-axis"]'),
           popover: {
-            title: "第三步：三档方案、清爽按键拍点与多轨并发时间轴",
+            title: "第三步：三档排轴与实机播放",
             description:
-              "一次求解并列产出「省心循环 / 进阶标准 / 极限上限」三档方案。按轮次纵向分行展示清爽玩家按键拍点轨（主控平A连段由底层持续编织），支持一键展开多轨并发时间刻度图与实机动画播放。",
+              "同时生成「省心循环 / 进阶标准 / 极限上限」三档方案，按轮次分行展示关键操作（主控普攻与重击会自动补齐），支持展开多轨时间轴和实机动画播放。",
             side: "bottom",
             align: "start",
           },
@@ -177,9 +213,9 @@ export function startOnboardingTour({
           element: () =>
             findVisibleElement('[data-tour="combat-horizontal-axis"]'),
           popover: {
-            title: "第四步：手排/口令对齐拍点与底部充能武器拉表",
+            title: "第四步：手动编轴、导入导出与充能拉表",
             description:
-              "手排或导入口令自动对齐最早合法拍点并在球上标出阻塞或掉拐原因，支持「按此手排轴配装」；底部同步联动全队精确充能阈值与武器、套装、潜能阶梯拉表。",
+              "支持手动调整或导入导出排轴文本，自动标出无法施放或增益中断的步骤；底部提供充能阈值、武器、套装与潜能对比表。",
             side: "bottom",
             align: "start",
           },

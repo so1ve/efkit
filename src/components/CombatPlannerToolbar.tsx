@@ -44,12 +44,12 @@ const PROGRESSION_OPTIONS: readonly {
   {
     value: "benchmark_01",
     label: PROGRESSION_SOURCE_LABELS.benchmark_01,
-    title: "固定前提：全员 0潜 + 武器0潜 (毕业基质) + 精四 Lv.90 全专三 + 精锻+3",
+    title: "全员 0潜 + 武器0潜（毕业基质）+ 精四 Lv.90 全专三 + 精锻+3",
   },
   {
     value: "benchmark_56",
     label: PROGRESSION_SOURCE_LABELS.benchmark_56,
-    title: "固定前提：全员满潜 + 武器满潜 (毕业基质) + 精四 Lv.90 全专三 + 精锻+3",
+    title: "全员满潜 + 武器满潜（毕业基质）+ 精四 Lv.90 全专三 + 精锻+3",
   },
   {
     value: "custom",
@@ -66,17 +66,17 @@ const GEAR_SCOPE_OPTIONS: readonly {
   {
     value: "keep_weapons",
     label: GEAR_SCOPE_LABELS.keep_weapons,
-    title: "武器作为固定输入保持不变，仅由求解器自动寻优 4 件金装与充能散件",
+    title: "保留当前武器不变，仅自动推荐 4 件金装与充能散件",
   },
   {
     value: "weapons_and_equips",
     label: GEAR_SCOPE_LABELS.weapons_and_equips,
-    title: "武器与 4 件金装均由求解器自动联合寻优（手动点锁项除外）",
+    title: "武器与 4 件金装均自动推荐（手动锁定项除外）",
   },
   {
     value: "locked_only",
     label: GEAR_SCOPE_LABELS.locked_only,
-    title: "武器与金装全部作为固定输入不自动替换，仅推导排轴",
+    title: "保留全部武器与金装不变，仅计算排轴",
   },
 ];
 
@@ -117,8 +117,8 @@ function MainControlSelector({
         aria-expanded={open}
         title={
           isPinned
-            ? `已手动锁定驻场主控：${pinnedMainControl}（可切换回自动寻优）`
-            : `求解器自动寻优驻场主控（当前推荐：${resolvedMainControl}）`
+            ? `已锁定驻场主控：${pinnedMainControl}（点击可切回自动推荐）`
+            : `自动推荐驻场主控（当前：${resolvedMainControl}）`
         }
         onClick={() => setOpen((v) => !v)}
         className={`inline-flex h-full items-center gap-1 rounded px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
@@ -167,7 +167,7 @@ function MainControlSelector({
         >
           <span className="inline-flex items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5 text-[var(--auto)]" />
-            <span>自动寻优主控</span>
+            <span>自动选主控</span>
           </span>
           <span className="text-[10.5px] text-[var(--ink-muted)]">
             当前 {resolvedMainControl}
@@ -304,7 +304,7 @@ export function CombatPlannerToolbar({
               <button
                 type="button"
                 onClick={onResetOverridesToAuto}
-                title={`将已锁定的 ${overrideSummary.items.join("、")} 全部恢复为自动寻优`}
+                title={`将已锁定的 ${overrideSummary.items.join("、")} 全部恢复为自动推荐`}
                 className="inline-flex h-full items-center gap-1 border-l border-[var(--accent)]/50 bg-[var(--surface)]/80 px-2 font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
               >
                 <RotateCcw className="h-2.5 w-2.5" />
@@ -318,7 +318,7 @@ export function CombatPlannerToolbar({
         <div className="flex items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] pt-1.5 md:hidden">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
             <span className="inline-flex items-baseline gap-1">
-              <span className="text-[10px] text-[var(--ink-muted)]">现实</span>
+              <span className="text-[10px] text-[var(--ink-muted)]">实机</span>
               {activeSolution ? (
                 <strong className="font-display-num text-sm font-bold text-[var(--ink)]">
                   {formatWan(activeSolution.elapsedDps)}/s
@@ -331,7 +331,7 @@ export function CombatPlannerToolbar({
             <span className="text-[var(--border-strong)]">/</span>
 
             <span className="inline-flex items-baseline gap-1">
-              <span className="text-[10px] text-[var(--ink-muted)]">表内</span>
+              <span className="text-[10px] text-[var(--ink-muted)]">停表</span>
               {activeSolution ? (
                 <strong className="font-display-num text-xs font-bold text-[var(--ok)]">
                   {formatWan(activeSolution.combatDps)}/s
@@ -386,14 +386,14 @@ export function CombatPlannerToolbar({
         <div className="space-y-2 rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5 md:hidden">
           <div className="space-y-1">
             <span className="block text-[11px] font-semibold text-[var(--ink-secondary)]">
-              练度基线
+              练度设定
             </span>
             <SegmentedControl
               value={state.progressionSource}
               options={PROGRESSION_OPTIONS}
               size="md"
               fullWidth
-              ariaLabel="固定练度基线"
+              ariaLabel="练度设定"
               onChange={onChangeProgressionSource}
             />
           </div>
@@ -459,7 +459,7 @@ export function CombatPlannerToolbar({
           <div className="space-y-1">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--auto)]">
               <Sparkles className="h-3 w-3" />
-              <span>自动配装寻优范围</span>
+              <span>自动配装范围</span>
             </span>
             <SegmentedControl
               value={state.gearScope}
@@ -512,7 +512,7 @@ export function CombatPlannerToolbar({
           <SegmentedControl
             value={state.progressionSource}
             options={PROGRESSION_OPTIONS}
-            ariaLabel="固定练度基线"
+            ariaLabel="练度设定"
             onChange={onChangeProgressionSource}
           />
         </div>
@@ -597,7 +597,7 @@ export function CombatPlannerToolbar({
         <div className="inline-flex items-center gap-1.5">
           <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-semibold text-[var(--auto)]">
             <Sparkles className="h-2.5 w-2.5" />
-            <span>寻优</span>
+            <span>配装</span>
           </span>
           <SegmentedControl
             value={state.gearScope}

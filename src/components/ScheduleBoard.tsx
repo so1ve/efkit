@@ -38,6 +38,7 @@ interface ScheduleBoardProps {
   onChangeHour: (roomKey: string, nextHour: number) => void;
   onSwapOperator: (roomKey: string, shift: "A" | "B", oldName: string, newName: string) => void;
   onInspectRoomCurve: (roomKey: string) => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
 }
 
 interface OperatorPickerMenuProps {
@@ -47,6 +48,7 @@ interface OperatorPickerMenuProps {
   ownedNames: string[];
   assignedLocation: Map<string, string>;
   onSelect: (newName: string) => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
 }
 
 function roomAccentColor(category: Category | "center"): string {
@@ -71,6 +73,7 @@ function OperatorPickerMenu({
   ownedNames,
   assignedLocation,
   onSelect,
+  onInspectOperator,
 }: OperatorPickerMenuProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -145,7 +148,20 @@ function OperatorPickerMenu({
         panelClassName="w-[264px]"
         mobileBodyClassName="p-0"
       >
-        <div className="shrink-0 border-b border-[var(--border-subtle)] p-2">
+        <div className="shrink-0 space-y-1.5 border-b border-[var(--border-subtle)] p-2">
+          {onInspectOperator && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onInspectOperator(currentName);
+              }}
+              className="flex w-full items-center justify-between rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--border-strong)]"
+            >
+              <span>查看「{currentName}」技能与能力</span>
+              <span className="text-[10px] text-[var(--ink-muted)]">图鉴</span>
+            </button>
+          )}
           <SearchInput
             inputRef={inputRef}
             value={query}
@@ -227,6 +243,7 @@ function DijiangOperatorSlotChip({
   assignedLocation,
   onSwapOperator,
   onToggleOperatorLock,
+  onInspectOperator,
 }: {
   roomKey: RoomLock["room_key"];
   shift: "A" | "B";
@@ -247,6 +264,7 @@ function DijiangOperatorSlotChip({
     shift: "A" | "B",
     operatorName: string
   ) => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
 }) {
   const { isDragging, dragProps } = useDraggable({
     payload: {
@@ -307,6 +325,7 @@ function DijiangOperatorSlotChip({
         ownedNames={ownedNames}
         assignedLocation={assignedLocation}
         onSelect={(newName) => onSwapOperator(roomKey, shift, name, newName)}
+        onInspectOperator={onInspectOperator}
       />
       <button
         type="button"
@@ -340,6 +359,7 @@ export function ScheduleBoard({
   onChangeHour,
   onSwapOperator,
   onInspectRoomCurve,
+  onInspectOperator,
 }: ScheduleBoardProps) {
   const getLock = (roomKey: string) => locks.find((l) => l.room_key === roomKey);
 
@@ -413,6 +433,7 @@ export function ScheduleBoard({
       assignedLocation={assignedLocation}
       onSwapOperator={onSwapOperator}
       onToggleOperatorLock={onToggleOperatorLock}
+                              onInspectOperator={onInspectOperator}
     />
   );
 

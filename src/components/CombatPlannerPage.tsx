@@ -90,6 +90,7 @@ export function CombatPlannerPage({
   state,
   roster,
   onChangeState,
+  onInspectOperator,
 }: {
   state: CombatPlannerState;
   roster: Record<string, OperatorProfileEntry>;
@@ -97,6 +98,7 @@ export function CombatPlannerPage({
     updater: (prev: CombatPlannerState) => CombatPlannerState,
     meta?: MutationMeta
   ) => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
 }) {
   const [selectedProgramIndex, setSelectedProgramIndex] = useState<
     number | null
@@ -437,7 +439,7 @@ export function CombatPlannerPage({
       {
         label: pinnedMainControl
           ? `锁定驻场主控「${pinnedMainControl}」`
-          : "切换驻场主控为自动寻优",
+          : "切换驻场主控为自动推荐",
       }
     );
   };
@@ -686,7 +688,7 @@ export function CombatPlannerPage({
               ...prev,
               squad: applyTierGearChoicesToSquad(prev.squad, pinnedLoadout),
             }),
-            { label: "按手排轴自动配装" }
+            { label: "按当前轴自动配装" }
           );
         }
       },
@@ -734,7 +736,7 @@ export function CombatPlannerPage({
     setSelectedProgramIndex(null);
     onChangeState(
       (prev) => resetCombatOverridesToAuto(prev, effectiveSquad),
-      { label: "恢复全部自动推断寻优" }
+      { label: "恢复全部自动推荐" }
     );
   };
 
@@ -1053,6 +1055,7 @@ export function CombatPlannerPage({
                     setFineTuneSlot(null);
                     setStatsInspector({ slotIndex: idx, tab });
                   }}
+                  onInspectOperator={onInspectOperator}
                   onCollapseMobile={() => setMobileActiveSlot(null)}
                 />
               );
@@ -1158,6 +1161,7 @@ export function CombatPlannerPage({
                     setFineTuneSlot(null);
                     setStatsInspector({ slotIndex: idx, tab });
                   }}
+                  onInspectOperator={onInspectOperator}
                 />
               );
             })}
@@ -1194,6 +1198,7 @@ export function CombatPlannerPage({
             prev ? { ...prev, slotIndex: slotIdx } : { slotIndex: slotIdx, tab: "attributes" }
           )
         }
+        onInspectOperator={onInspectOperator}
         onClose={() => setStatsInspector(null)}
       />
 
@@ -1259,7 +1264,7 @@ export function CombatPlannerPage({
                 customProgram: program,
               };
             },
-            { label: "导入外部排轴口令" }
+            { label: "导入排轴文本" }
           );
         }}
       />
@@ -1382,6 +1387,11 @@ export function CombatPlannerPage({
           instruction={selectedInstruction}
           totalCues={activeSolution.cues.length}
           squad={effectiveSquad}
+          activeStance={
+            activeSolution.panels.find(
+              (p) => p.operatorName === selectedCue.operatorName
+            )?.activeStance
+          }
           dockedMobile={!playback.isPlayerOpen}
           onSelectPrev={() =>
             setSelectedProgramIndex((prev) =>
@@ -1408,7 +1418,7 @@ export function CombatPlannerPage({
             );
             if (res) {
               setSelectedProgramIndex(res.nextSelectedIndex);
-              commitCustomProgram(res.program, "移动按键拍点顺序");
+              commitCustomProgram(res.program, "调整步骤顺序");
             }
           }}
           onDuplicateStep={() => {
@@ -1418,7 +1428,7 @@ export function CombatPlannerPage({
             );
             if (res) {
               setSelectedProgramIndex(res.nextSelectedIndex);
-              commitCustomProgram(res.program, "复制按键拍点");
+              commitCustomProgram(res.program, "复制操作步骤");
             }
           }}
           onDeleteStep={() => {
@@ -1429,7 +1439,7 @@ export function CombatPlannerPage({
             );
             if (res) {
               setSelectedProgramIndex(res.nextSelectedIndex);
-              commitCustomProgram(res.program, "删除按键拍点");
+              commitCustomProgram(res.program, "删除操作步骤");
             }
           }}
           onPatchInstruction={(patch) => {
@@ -1440,9 +1450,10 @@ export function CombatPlannerPage({
               patch
             );
             if (next) {
-              commitCustomProgram(next, "修改拍点触发条件");
+              commitCustomProgram(next, "修改施放时机");
             }
           }}
+          onInspectOperator={onInspectOperator}
           onClose={() => setSelectedProgramIndex(null)}
         />
       )}
@@ -1485,9 +1496,9 @@ export function CombatPlannerPage({
             {(
               [
                 ["theorycraft", "充能阈值与配装拉表", "充能拉表", Table2],
-                ["synergy", "配队逻辑与适配度", "配队逻辑", GitBranch],
-                ["analytics", "靶场抗性与输出占比", "抗性占比", BarChart3],
-                ["steps", "逐拍出伤明细表", "出伤明细", ListOrdered],
+                ["synergy", "配队契合与连携", "配队连携", GitBranch],
+                ["analytics", "抗性曲线与输出占比", "抗性占比", BarChart3],
+                ["steps", "伤害明细表", "伤害明细", ListOrdered],
               ] as const
             ).map(([tabId, desktopTitle, mobileTitle, Icon]) => {
               const active = referenceTab === tabId;
@@ -1529,7 +1540,7 @@ export function CombatPlannerPage({
           )}
 
           {referenceTab === "synergy" && synergyReport && (
-            <CombatSynergyPanel synergy={synergyReport} />
+            <CombatSynergyPanel synergy={synergyReport} onInspectOperator={onInspectOperator} />
           )}
 
           {referenceTab === "analytics" && (
@@ -1596,9 +1607,13 @@ export function CombatPlannerPage({
                               {c.coverageWarning}
                             </strong>
                           ) : (
-                            c.cueBadge
+                            [c.cueBadge, c.isOffField ? "脱手" : ""]
+                              .filter(Boolean)
+                              .join(" / ") || "—"
                           )}
-                          {c.isOffField ? " / 脱手" : ""}
+                          {(c.blockedReason || c.coverageWarning) && c.isOffField
+                            ? " / 脱手"
+                            : ""}
                         </span>
                         <span className="shrink-0">
                           技力 {formatSpBars(c.spBefore)} →{" "}
@@ -1617,12 +1632,12 @@ export function CombatPlannerPage({
                   <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)]/75 text-left text-[11px] font-semibold text-[var(--ink-muted)]">
                     <th className="px-2 py-2">#</th>
                     <th className="px-2 py-2">阶段</th>
-                    <th className="px-2 py-2">现实时间</th>
-                    <th className="px-2 py-2">战斗计时</th>
+                    <th className="px-2 py-2">操作时间</th>
+                    <th className="px-2 py-2">停表时间</th>
                     <th className="px-2.5 py-2">干员与动作</th>
-                    <th className="px-2 py-2">实战拍点</th>
+                    <th className="px-2 py-2">本步作用</th>
                     <th className="px-2 py-2 text-right">技力变化</th>
-                    <th className="px-2 py-2 text-right">本拍伤害</th>
+                    <th className="px-2 py-2 text-right">本步伤害</th>
                     <th className="px-2.5 py-2 text-right">累计总伤</th>
                   </tr>
                 </thead>
@@ -1674,7 +1689,7 @@ export function CombatPlannerPage({
                               {c.coverageWarning}
                             </span>
                           ) : (
-                            c.cueBadge
+                            c.cueBadge || "—"
                           )}
                         </td>
                         <td className="px-2 py-1.5 text-right text-[var(--ink-secondary)]">

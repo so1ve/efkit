@@ -113,6 +113,7 @@ interface PlannerGoalCardProps {
   ) => void;
   onToggleEssenceGraduated: (weaponId: string) => void;
   onToggleInEssenceList: (weaponId: string) => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
 }
 
 export function PlannerGoalCard({
@@ -129,6 +130,7 @@ export function PlannerGoalCard({
   onDropGoal,
   onToggleEssenceGraduated,
   onToggleInEssenceList,
+  onInspectOperator,
 }: PlannerGoalCardProps) {
   const { isDragging, dragProps } = useDraggable({
     payload: {
@@ -224,12 +226,34 @@ export function PlannerGoalCard({
             }
             className="h-4 w-4 shrink-0 accent-[var(--ink)]"
           />
-          <OperatorAvatar name={goal.operatorName} size="md" />
+          {onInspectOperator ? (
+            <button
+              type="button"
+              onClick={() => onInspectOperator(goal.operatorName)}
+              title={`查看 ${goal.operatorName} 技能与能力详情`}
+              className="shrink-0 rounded focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
+            >
+              <OperatorAvatar name={goal.operatorName} size="md" />
+            </button>
+          ) : (
+            <OperatorAvatar name={goal.operatorName} size="md" />
+          )}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
-              <h3 className="text-sm font-semibold text-[var(--ink)]">
-                {goal.operatorName}
-              </h3>
+              {onInspectOperator ? (
+                <button
+                  type="button"
+                  onClick={() => onInspectOperator(goal.operatorName)}
+                  title={`查看 ${goal.operatorName} 技能与能力详情`}
+                  className="text-sm font-semibold text-[var(--ink)] underline-offset-2 hover:underline"
+                >
+                  {goal.operatorName}
+                </button>
+              ) : (
+                <h3 className="text-sm font-semibold text-[var(--ink)]">
+                  {goal.operatorName}
+                </h3>
+              )}
               {op && (
                 <span
                   className="text-[11px] font-bold tabular-nums"

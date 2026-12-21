@@ -37,8 +37,10 @@ const DIM_BAR_CLASSES: Record<string, string> = {
 
 export function CombatSynergyPanel({
   synergy,
+  onInspectOperator,
 }: {
   synergy: SquadSynergyReport;
+  onInspectOperator?: (operatorIdOrName: string) => void;
 }) {
   return (
     <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
@@ -51,7 +53,7 @@ export function CombatSynergyPanel({
           <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
             <div>
               <h2 className="text-sm font-bold text-[var(--ink)]">
-                配队适配度与闭环评估
+                配队契合度评估
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-[var(--ink-secondary)]">
                 {synergy.summary}
@@ -218,11 +220,11 @@ export function CombatSynergyPanel({
             <div className="flex items-center gap-1.5">
               <GitBranch className="h-4 w-4 text-[var(--ink-secondary)]" />
               <h2 className="text-sm font-bold text-[var(--ink)]">
-                互相触发运转逻辑（连携链路）
+                连携触发链路
               </h2>
             </div>
             <span className="text-[11px] tabular-nums text-[var(--ink-muted)]">
-              实测 {synergy.edges.length} 条触发路径
+              共 {synergy.edges.length} 条触发链
             </span>
           </div>
 
@@ -325,7 +327,7 @@ export function CombatSynergyPanel({
         <section className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4">
           <div className="border-b border-[var(--border-subtle)] pb-2.5">
             <h2 className="text-sm font-bold text-[var(--ink)]">
-              队内分工与连携条件一览
+              队伍分工与连携条件
             </h2>
           </div>
 
@@ -340,10 +342,26 @@ export function CombatSynergyPanel({
                     <span className="rounded bg-[var(--surface)] px-1 py-0.2 font-display-num text-[10px] font-bold text-[var(--ink-muted)]">
                       0{op.slot + 1}
                     </span>
-                    <OperatorAvatar name={op.operatorName} size="xs" />
-                    <span className="truncate font-bold text-[var(--ink)]">
-                      {op.operatorName}
-                    </span>
+                    {onInspectOperator ? (
+                      <button
+                        type="button"
+                        onClick={() => onInspectOperator(op.operatorName)}
+                        title={`查看 ${op.operatorName} 能力详情`}
+                        className="inline-flex min-w-0 items-center gap-1.5 rounded hover:underline"
+                      >
+                        <OperatorAvatar name={op.operatorName} size="xs" />
+                        <span className="truncate font-bold text-[var(--ink)]">
+                          {op.operatorName}
+                        </span>
+                      </button>
+                    ) : (
+                      <>
+                        <OperatorAvatar name={op.operatorName} size="xs" />
+                        <span className="truncate font-bold text-[var(--ink)]">
+                          {op.operatorName}
+                        </span>
+                      </>
+                    )}
                     <span className="shrink-0 rounded bg-[var(--surface)] px-1 py-0.2 text-[10px] font-semibold text-[var(--ink-secondary)]">
                       {op.roleLabel}
                     </span>
@@ -365,7 +383,7 @@ export function CombatSynergyPanel({
 
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]">
                   <span className="text-[var(--ink-secondary)]">
-                    入链：
+                    触发来源：
                     <strong className="font-semibold text-[var(--ink)]">
                       {op.comboStatus === "idle"
                         ? "全程未出手"
@@ -377,7 +395,7 @@ export function CombatSynergyPanel({
                     </strong>
                   </span>
                   <span className="text-[var(--ink-secondary)]">
-                    出链：
+                    触发队友：
                     <strong className="font-semibold text-[var(--ink)]">
                       {op.triggersOthers.length > 0
                         ? op.triggersOthers.join("、")

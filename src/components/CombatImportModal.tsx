@@ -123,7 +123,7 @@ export function CombatImportModal({
       <div className="flex items-center gap-2">
         <ClipboardPaste className="h-4 w-4 text-[var(--accent)]" />
         <h3 className="text-sm font-bold text-[var(--ink)]">
-          排轴口令导入与导出
+          排轴文本导入与导出
         </h3>
       </div>
 
@@ -149,7 +149,7 @@ export function CombatImportModal({
           ) : (
             <>
               <Copy className="h-3.5 w-3.5" />
-              <span>复制当前口令</span>
+              <span>复制当前文本</span>
             </>
           )}
         </button>
@@ -168,8 +168,8 @@ export function CombatImportModal({
   return (
     <ResponsiveModal
       open={open}
-      title="排轴口令导入与导出"
-      ariaLabel="排轴口令导入与导出"
+      title="排轴文本导入与导出"
+      ariaLabel="排轴文本导入与导出"
       header={modalHeader}
       maxWidthClassName="max-w-xl"
       bodyClassName="p-3.5 sm:p-4"
@@ -180,7 +180,7 @@ export function CombatImportModal({
           rows={5}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="粘贴排轴口令（如：祀战技 > 汤汤战技 > 别礼连携 > 祀终结 > 诀终结 > 别礼终结），主控普攻重击由引擎自动编织并对齐最早合法拍点..."
+          placeholder="粘贴排轴文本（如：祀战技 > 汤汤战技 > 别礼连携 > 祀终结 > 诀终结 > 别礼终结），主控普攻与重击会自动补齐..."
           className="w-full rounded border border-[var(--border)] bg-[var(--surface-subtle)]/55 p-2.5 text-base leading-relaxed text-[var(--ink)] focus:border-[var(--border-strong)] focus:outline-none sm:text-xs"
         />
 
@@ -188,7 +188,7 @@ export function CombatImportModal({
           <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 p-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-[var(--ink)]">
-                已识别 {parsed.program.length} 个按键拍点
+                已识别 {parsed.program.length} 个操作步骤
               </span>
               {parsed.unparsedTokens.length > 0 && (
                 <span className="text-[11px] text-[var(--warn)]">
@@ -260,7 +260,7 @@ export function CombatImportModal({
             }}
             className="inline-flex h-9 items-center rounded bg-[var(--accent-bright)] px-3.5 text-xs font-bold text-[var(--accent-ink)] hover:brightness-95 disabled:opacity-45 sm:h-8 sm:px-3"
           >
-            导入并对齐拍点
+            导入排轴
           </button>
         </div>
       </div>

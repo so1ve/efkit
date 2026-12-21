@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Lock, Shield, Sparkles, X } from "lucide-react";
+import { BookOpen, Lock, Shield, Sparkles, X } from "lucide-react";
 import {
   ATTR_LABELS,
   COMBAT_CATALOG,
@@ -346,6 +346,7 @@ export function CombatStatsInspectorModal({
   slots,
   gearScope,
   onSelectSlot,
+  onInspectOperator,
   onClose,
 }: {
   open: boolean;
@@ -354,6 +355,7 @@ export function CombatStatsInspectorModal({
   slots: readonly CombatStatsInspectorSlotData[];
   gearScope: GearScope;
   onSelectSlot: (slotIdx: number) => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<StatsInspectorTab>(initialTab);
@@ -794,6 +796,22 @@ export function CombatStatsInspectorModal({
                 )}
                 <span>/</span>
                 <span>金装精锻 +{loadout.equipForge ?? 3}</span>
+                {onInspectOperator && (
+                  <>
+                    <span>/</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onInspectOperator(op.id);
+                      }}
+                      className="inline-flex items-center gap-1 font-semibold text-[var(--ink)] underline-offset-2 hover:underline"
+                    >
+                      <BookOpen className="h-3 w-3" />
+                      <span>查看完整技能与天赋</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>

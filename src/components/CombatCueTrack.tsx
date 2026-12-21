@@ -22,8 +22,10 @@ import {
 import {
   COMBAT_CATALOG,
   DERIVED_POLICY_MODE_LABELS,
+  getCombatOperator,
   instructionVisualKind,
   resolveCueSkillIcon,
+  resolveInterpolatedTriggerHint,
   resolveOfficialSubNoteIcon,
   TIER_LABELS,
   type CueDropTarget,
@@ -96,12 +98,14 @@ function CueOrbButton({
   cue,
   isSelected,
   isPlayingActive,
+  activeStance,
   onSelect,
   onDropCue,
 }: {
   cue: CueInstructionReport;
   isSelected: boolean;
   isPlayingActive: boolean;
+  activeStance?: string | null;
   onSelect: () => void;
   onDropCue: (
     payload: CombatStepDragPayload,
@@ -120,6 +124,14 @@ function CueOrbButton({
     cue.actionLabel
   );
   const noteIcon = resolveOfficialSubNoteIcon(cue.cueBadge);
+  const comboTriggerText =
+    cue.action === "combo"
+      ? resolveInterpolatedTriggerHint(
+          getCombatOperator(cue.operatorId || cue.operatorName),
+          undefined,
+          activeStance
+        )
+      : "";
 
   return (
     <div
@@ -194,8 +206,10 @@ function CueOrbButton({
         }${cue.operatorName} ${cue.actionLabel} (${(
           cue.pressElapsedMs / 1000
         ).toFixed(2)}s)${
-          cue.blockedReason ? ` | 阻塞: ${cue.blockedReason}` : ""
-        }${cue.coverageWarning ? ` | 掉拐: ${cue.coverageWarning}` : ""}`}
+          comboTriggerText ? ` | 触发：${comboTriggerText}` : ""
+        }${cue.cueBadge ? ` | 作用：${cue.cueBadge}` : ""}${
+          cue.blockedReason ? ` | 受阻：${cue.blockedReason}` : ""
+        }${cue.coverageWarning ? ` | 增益中断：${cue.coverageWarning}` : ""}`}
         className={`group relative flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border-2 transition-transform active:cursor-grabbing ${orbRingClasses(
           cue,
           isSelected || isPlayingActive
@@ -264,7 +278,7 @@ function CueOrbButton({
         >
           {cue.coverageWarning}
         </span>
-      ) : (
+      ) : cue.cueBadge ? (
         <span
           title={cue.cueBadge}
           className="mt-0.5 inline-flex max-w-full items-center justify-center gap-0.5 truncate text-[10px] leading-tight text-[var(--ink-muted)]"
@@ -279,7 +293,7 @@ function CueOrbButton({
           )}
           <span className="truncate">{cue.cueBadge}</span>
         </span>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -571,12 +585,12 @@ export function CombatCueTrack({
         {/* Focal Telemetry Block */}
         <div className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-1.5">
           <div
-            title="主排序口径：包含大招播片时停与出刀后摇的真实玩家总耗时秒伤"
+            title="含大招动画耗时的实际秒伤"
             className="flex flex-col"
           >
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
-                现实秒伤
+                实机秒伤
               </span>
               <span
                 aria-live="polite"
@@ -615,11 +629,11 @@ export function CombatCueTrack({
 
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 pb-0.5 text-xs tabular-nums">
             <div
-              title="副标口径：大招特写播片期间暂停流逝的游戏内战斗计时器秒伤"
+              title="扣除大招动画时停后的局内计时秒伤"
               className="flex flex-col"
             >
               <span className="text-[10.5px] text-[var(--ink-muted)]">
-                战斗计时
+                停表秒伤
               </span>
               {displayHero ? (
                 <span className="font-display-num text-sm font-bold text-[var(--ok)]">
@@ -650,11 +664,11 @@ export function CombatCueTrack({
               <button
                 type="button"
                 onClick={onInspectSynergy}
-                title={`点击查看完整配队互相触发逻辑与适配度拆解（${synergyScore.verdictLabel}）`}
+                title={`查看配队契合度与连携触发链（${synergyScore.verdictLabel}）`}
                 className="group flex cursor-pointer flex-col text-left"
               >
                 <span className="text-[10.5px] text-[var(--ink-muted)] group-hover:text-[var(--ink)]">
-                  配队适配
+                  配队契合
                 </span>
                 <span
                   className={`font-display-num text-sm font-bold group-hover:underline ${
@@ -755,16 +769,16 @@ export function CombatCueTrack({
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="inline-flex h-6.5 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-2 text-[11px] font-bold text-[var(--ink)]">
                 <Lock className="h-3 w-3" />
-                <span>手排自定义轴</span>
+                <span>自定义轴</span>
               </span>
               <button
                 type="button"
                 onClick={onOptimizeGearForCustomProgram}
-                title="锁定当前手排按键顺序，为未锁定的装备槽位重新寻优配装与充能阈值"
+                title="锁定当前按键顺序，为未锁定的装备槽位重新推荐配装与充能"
                 className="inline-flex h-6.5 items-center gap-1 rounded border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] px-2 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--auto)]"
               >
                 <Sparkles className="h-3 w-3 text-[var(--auto)]" />
-                <span>按此手排轴配装</span>
+                <span>按当前轴配装</span>
               </button>
               <button
                 type="button"
@@ -844,8 +858,8 @@ export function CombatCueTrack({
             }`}
           >
             <Plus className="h-3.5 w-3.5" />
-            <span className="sm:hidden">手排</span>
-            <span className="hidden sm:inline">手排按键</span>
+            <span className="sm:hidden">编轴</span>
+            <span className="hidden sm:inline">手动编轴</span>
           </button>
 
           {derivedPoliciesMeta.length > 0 && (
@@ -887,20 +901,20 @@ export function CombatCueTrack({
             className="inline-flex h-7 shrink-0 items-center gap-1 rounded px-2 text-xs font-medium whitespace-nowrap text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]"
           >
             <ClipboardPaste className="h-3.5 w-3.5" />
-            <span className="sm:hidden">口令</span>
-            <span className="hidden sm:inline">口令导入/导出</span>
+            <span className="sm:hidden">导入</span>
+            <span className="hidden sm:inline">轴文本导入/导出</span>
           </button>
 
           {!isCustom && hasUnlockedGearDiff && (
             <button
               type="button"
               onClick={onApplyMatchedGearToCards}
-              title="将当前档位自动寻优的装备全部转为手动锁定，防止后续调轴或切首领时被自动替换"
+              title="将当前自动推荐的装备全部转为手动锁定，避免后续调整被替换"
               className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium whitespace-nowrap text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-bg)] hover:text-[var(--ink)]"
             >
               <Lock className="h-3 w-3" />
               <span className="sm:hidden">锁配装</span>
-              <span className="hidden sm:inline">锁定此套配装</span>
+              <span className="hidden sm:inline">锁定当前配装</span>
             </button>
           )}
         </div>
@@ -1098,6 +1112,11 @@ export function CombatCueTrack({
                           cue={cue}
                           isSelected={selectedProgramIndex === pIdx}
                           isPlayingActive={playback.activePlayStepIndex === pIdx}
+                          activeStance={
+                            activeSolution.panels.find(
+                              (p) => p.operatorName === cue.operatorName
+                            )?.activeStance
+                          }
                           onSelect={() => {
                             const simStep = playback.playbackWindow.steps.find(
                               (s) => s.index === pIdx

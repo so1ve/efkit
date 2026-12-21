@@ -71,15 +71,15 @@ export function CombatRotationAuditPanel({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
         <div className="flex items-center gap-2 text-xs">
           <span className="font-bold text-[var(--ink)]">
-            {isCustom ? "手排轴审计与推荐轴对比" : "排轴覆盖与充能审计"}
+            {isCustom ? "自定义轴检查与对比" : "排轴检查"}
           </span>
           {actionableIssues.length > 0 ? (
             <span className="rounded bg-[var(--warn-bg)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--warn)]">
-              检出 {actionableIssues.length} 项待处理风险
+              发现 {actionableIssues.length} 项问题
             </span>
           ) : (
             <span className="rounded bg-[var(--ok-bg)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--ok)]">
-              全部拍点合法且核心出伤吃满覆盖
+              全部步骤合法且核心爆发吃满增益
             </span>
           )}
         </div>
@@ -92,7 +92,7 @@ export function CombatRotationAuditPanel({
               className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
             >
               <Sparkles className="h-3 w-3 text-[var(--accent)]" />
-              <span>按此手排轴配装</span>
+              <span>按当前轴配装</span>
             </button>
             <button
               type="button"
@@ -112,7 +112,7 @@ export function CombatRotationAuditPanel({
           <div className="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4">
             <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 p-2">
               <div className="text-[11px] text-[var(--ink-muted)]">
-                手排现实秒伤
+                自定义实机秒伤
               </div>
               <div className="mt-0.5 font-display-num text-sm font-bold text-[var(--ink)]">
                 {formatWan(comparison.manualElapsedDps)}/s
@@ -156,7 +156,7 @@ export function CombatRotationAuditPanel({
 
             <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 p-2">
               <div className="text-[11px] text-[var(--ink-muted)]">
-                游戏内战斗表秒伤
+                停表秒伤
               </div>
               <div className="mt-0.5 font-display-num text-sm font-bold text-[var(--ink-secondary)]">
                 {formatWan(comparison.manualCombatDps)}/s
@@ -240,7 +240,7 @@ export function CombatRotationAuditPanel({
                     onClick={() => onSelectProgramIndex(iss.programIndex!)}
                     className="shrink-0 rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
                   >
-                    定位拍点
+                    定位步骤
                   </button>
                 )}
               </div>

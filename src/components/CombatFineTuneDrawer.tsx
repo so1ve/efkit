@@ -390,12 +390,12 @@ export function CombatFineTuneDrawer({
             </span>
             {!isEquipAutoScope ? (
               <span className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.2 text-[10px] font-medium text-[var(--ink-secondary)]">
-                固定输入
+                手动设定
               </span>
             ) : !hasAnyEquipOverride ? (
               <span className="inline-flex items-center gap-0.5 rounded border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] px-1.5 py-0.2 text-[10px] font-semibold text-[var(--auto)]">
                 <Sparkles className="h-2.5 w-2.5" />
-                <span>4件自动寻优</span>
+                <span>4件自动推荐</span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-0.5 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-1.5 py-0.2 text-[10px] font-bold text-[var(--ink)]">
@@ -515,13 +515,13 @@ export function CombatFineTuneDrawer({
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5">
             <span className="text-xs font-bold text-[var(--ink)]">
-              练度基线
+              练度设定
             </span>
             <span
               title="以下等级、精锻、专精与额外加成均为纯用户输入前提（干员天赋与属性节点默认点满），求解器绝不自动修改"
               className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.2 text-[10px] font-medium text-[var(--ink-muted)]"
             >
-              固定输入 ({PROGRESSION_SOURCE_LABELS[progressionSource]} / 满天赋)
+              手动设定 ({PROGRESSION_SOURCE_LABELS[progressionSource]} / 满天赋)
             </span>
           </div>
 

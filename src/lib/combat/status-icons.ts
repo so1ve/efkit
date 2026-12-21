@@ -228,21 +228,24 @@ export function resolveOfficialSubNoteIcon(subNote: string): string | null {
   if (
     subNote.includes("层冰") ||
     subNote.includes("层寒") ||
-    subNote.includes("挂冰")
+    subNote.includes("挂冰") ||
+    subNote.includes("挂寒冷")
   ) {
     return "/images/status/icon_term_ba_crystinflict.png";
   }
   if (
     subNote.includes("层火") ||
     subNote.includes("层灼") ||
-    subNote.includes("挂火")
+    subNote.includes("挂火") ||
+    subNote.includes("挂灼热")
   ) {
     return "/images/status/icon_term_ba_fireinflict.png";
   }
   if (
     subNote.includes("层电") ||
     subNote.includes("层磁") ||
-    subNote.includes("挂电")
+    subNote.includes("挂电") ||
+    subNote.includes("挂电磁")
   ) {
     return "/images/status/icon_term_ba_pulseinflict.png";
   }

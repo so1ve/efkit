@@ -192,7 +192,7 @@ export function ChargeTiersSheet({
               <th className="px-2 py-2 text-right">阈值</th>
               <th className="px-2 py-2 text-right">面板攻</th>
               <th className="px-2 py-2 text-right">个人总伤</th>
-              <th className="px-2 py-2 text-right">全队现实秒伤</th>
+              <th className="px-2 py-2 text-right">全队实机秒伤</th>
               <th className="px-2 py-2 text-right">操作</th>
             </tr>
           </thead>
@@ -652,7 +652,7 @@ export function WeaponSpreadsheetSheet({
               <th className="px-2 py-2 text-center">对比潜能</th>
               <th className="px-2 py-2 text-right">面板攻 / 充能</th>
               <th className="px-2 py-2 text-right">个人总伤</th>
-              <th className="px-2 py-2 text-right">全队现实秒伤</th>
+              <th className="px-2 py-2 text-right">全队实机秒伤</th>
               <th className="w-48 px-2.5 py-2">相对基准 (浅条为满潜上限)</th>
               <th className="w-12 px-2 py-2 text-right">操作</th>
             </tr>
@@ -1009,7 +1009,7 @@ export function SuitSpreadsheetSheet({
             <th className="px-2 py-2 text-right">面板攻</th>
             <th className="px-2 py-2 text-right">充能 / 阈值</th>
             <th className="px-2 py-2 text-right">个人总伤</th>
-            <th className="px-2 py-2 text-right">全队现实秒伤</th>
+            <th className="px-2 py-2 text-right">全队实机秒伤</th>
             <th className="w-44 px-2.5 py-2">相对百分比</th>
             <th className="px-2.5 py-2 text-right">操作</th>
           </tr>
@@ -1279,7 +1279,7 @@ export function PotentialLadderSheet({
             <th className="px-2 py-2">干员与武器潜能说明</th>
             <th className="px-2 py-2 text-right">大招能量 / 面板攻</th>
             <th className="px-2 py-2 text-right">
-              {metricBasis === "personal" ? "个人总伤" : "全队现实秒伤"}
+              {metricBasis === "personal" ? "个人总伤" : "全队实机秒伤"}
             </th>
             <th className="w-44 px-2.5 py-2">相对 0+1 基准</th>
             <th className="px-2 py-2 text-right">单步提升</th>

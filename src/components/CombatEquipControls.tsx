@@ -248,7 +248,7 @@ export function EquipMiniStrip({
         const modeNote = isAutoScope
           ? isPieceLocked
             ? " [手动锁定]"
-            : " [自动寻优]"
+            : " [自动推荐]"
           : "";
         return (
           <span
@@ -659,8 +659,8 @@ function EquipSlotCard({
           aria-pressed={isLocked}
           title={
             isLocked
-              ? `${slotLabel}已手动锁定（点击恢复为求解器自动寻优）`
-              : `${slotLabel}由求解器自动寻优中（点击手动固定当前散件）`
+              ? `${slotLabel}已手动锁定（点击恢复自动推荐）`
+              : `${slotLabel}自动推荐中（点击固定当前散件）`
           }
           className={`absolute top-1.5 right-1.5 inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-[10px] font-bold transition-colors sm:h-5 sm:px-1 sm:text-[9.5px] ${
             isLocked

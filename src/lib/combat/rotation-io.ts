@@ -116,6 +116,12 @@ const EXPLICIT_SKILL_KEYWORDS: readonly SkillKeywordRule[] = [
     action: "battle",
     formId: "liino_cancel",
   },
+  {
+    keyword: "停唱",
+    operatorName: OPERATOR_META[OPERATOR_ID.liino].name,
+    action: "battle",
+    formId: "liino_cancel",
+  },
   { keyword: "闪耀焦点", operatorName: OPERATOR_META[OPERATOR_ID.liino].name, action: "battle" },
   {
     keyword: "抗敌突击战术 区域肃清",
@@ -320,7 +326,7 @@ export function formatInstructionToken(inst: ProgramInstruction): string {
   if (inst.formId === "si_ink_open" || inst.formId === "ink_open") return `${inst.operatorName}起墨`;
   if (inst.formId === "si_ink_close" || inst.formId === "ink_close") return `${inst.operatorName}收笔`;
   if (inst.formId === "liino_cancel" || inst.formId === "toggle") {
-    return `${inst.operatorName}开关`;
+    return `${inst.operatorName}中止`;
   }
   if (inst.formId === "camille_hunt" || inst.formId === "hunt") {
     return `${inst.operatorName}追猎`;
@@ -388,7 +394,7 @@ function resolveActionSuffix(raw: string): {
   if (/^(连携技|连携|连|combo|Q|C)$/i.test(s)) {
     return { action: "combo" };
   }
-  if (/^(开关战技|开关|穿插开关|姿态中止|中止|切姿态)$/.test(s)) {
+  if (/^(开关战技|开关|穿插开关|姿态中止|中止|停唱|切姿态)$/.test(s)) {
     return { action: "battle", formId: "liino_cancel" };
   }
   if (/^(起墨)$/.test(s)) {
@@ -848,7 +854,7 @@ export function buildSampleFlawedRotationText(
     return {
       title: "社区常见错轴：不满冰强开噬冬 + 主C先大丢破晦增幅",
       text: [
-        "# 外部排轴示例（测试阻塞定位与掉拐审计）",
+        "# 外部排轴示例（测试受阻定位与增益中断检查）",
         "充能第 1 轮: 祀战技 > 别礼连携 > 汤汤战技 > 祀连携 > 诀战技",
         "爆发轴: 别礼终结 > 祀终结 > 诀终结 > 汤汤终结 > 祀下落 > 诀二段",
       ].join("\n"),

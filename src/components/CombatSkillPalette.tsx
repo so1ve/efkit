@@ -98,7 +98,7 @@ export function SkillPaletteRows({
                     }
                     onDragEnd={clearEfkitDrag}
                     onClick={() => onInsertMove(opName, m.action, m.formId)}
-                    title={`插入 ${opName} ${m.label}（主控平A连段由引擎后台自动持续编织）`}
+                    title={`插入 ${opName} ${m.label}（主控普攻与重击会自动补齐）`}
                     className={`inline-flex h-8 shrink-0 cursor-grab select-none items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-bold transition-transform hover:brightness-110 active:scale-95 active:cursor-grabbing sm:h-7 sm:px-2 ${paletteChipStyle(
                       m.visualKind
                     )}`}

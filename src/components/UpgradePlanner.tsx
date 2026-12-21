@@ -64,6 +64,7 @@ interface UpgradePlannerProps {
   onMergeWeaponsToEssenceList: (weaponIds: string[]) => void;
   onApplyRecommendedGrow: (grow: GrowAllocation) => void;
   onApplyRecommendedMfg: (mfg: [MfgKind, MfgKind]) => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
 }
 
 const RARITY_FILTER_OPTIONS = [
@@ -88,6 +89,7 @@ export function UpgradePlanner({
   onMergeWeaponsToEssenceList,
   onApplyRecommendedGrow,
   onApplyRecommendedMfg,
+  onInspectOperator,
 }: UpgradePlannerProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [squadBrowserOpen, setSquadBrowserOpen] = useState(false);
@@ -780,6 +782,7 @@ export function UpgradePlanner({
                     }
                     onToggleEssenceGraduated={onToggleWeaponEssenceGraduated}
                     onToggleInEssenceList={onToggleWeaponInEssenceList}
+                    onInspectOperator={onInspectOperator}
                   />
                 );
               })}

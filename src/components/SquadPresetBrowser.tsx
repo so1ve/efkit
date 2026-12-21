@@ -45,6 +45,7 @@ export interface SquadOperatorTileProps {
   showWeapon?: boolean;
   owned?: boolean;
   queued?: boolean;
+  onSelect?: () => void;
 }
 
 export function SquadOperatorTile({
@@ -53,15 +54,20 @@ export function SquadOperatorTile({
   showWeapon = true,
   owned,
   queued,
+  onSelect,
 }: SquadOperatorTileProps) {
   const elemColor = ELEMENT_COLORS[member.element];
   const rarityColor = rarityColorVar(member.rarity);
   const portraitDim = size === "sm" ? "h-10 w-10" : "h-12 w-12";
   const weaponDim = size === "sm" ? "h-4 w-4" : "h-5 w-5";
 
+  const Tag = onSelect ? "button" : "div";
   return (
-    <div
+    <Tag
+      {...(onSelect ? { type: "button" as const, onClick: (e: React.MouseEvent) => { e.stopPropagation(); onSelect(); } } : {})}
       className={`group/tile flex min-w-0 flex-col items-center rounded border px-1 py-1 transition-colors ${
+        onSelect ? "cursor-pointer hover:border-[var(--border-strong)] hover:bg-[var(--surface)]" : ""
+      } ${
         member.isHighlightedNew
           ? "border-[var(--accent)] bg-[var(--accent-bg)]/45"
           : "border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65"
@@ -174,7 +180,7 @@ export function SquadOperatorTile({
           </span>
         )}
       </div>
-    </div>
+    </Tag>
   );
 }
 
@@ -184,6 +190,7 @@ export interface SquadLineupStripProps {
   showWeapons?: boolean;
   roster?: Record<string, OperatorProfileEntry>;
   queuedNames?: ReadonlySet<string>;
+  onSelectMember?: (member: SquadMemberPreview) => void;
   className?: string;
 }
 
@@ -198,6 +205,7 @@ export function SquadLineupStrip({
   showWeapons = true,
   roster,
   queuedNames,
+  onSelectMember,
   className = "",
 }: SquadLineupStripProps) {
   return (
@@ -210,6 +218,7 @@ export function SquadLineupStrip({
           showWeapon={showWeapons}
           owned={Boolean(roster?.[m.name]?.owned)}
           queued={queuedNames?.has(m.name)}
+          onSelect={onSelectMember ? () => onSelectMember(m) : undefined}
         />
       ))}
     </div>

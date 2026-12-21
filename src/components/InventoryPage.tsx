@@ -23,6 +23,7 @@ interface InventoryPageProps {
   demandByItem: Record<string, number>;
   /** Per-item operator attribution from active planner goals */
   operatorsByItem: Record<string, Array<{ name: string; count: number }>>;
+  onInspectOperator?: (operatorIdOrName: string) => void;
 }
 
 function unitForItem(item: CatalogItem): string {
@@ -46,6 +47,7 @@ export function InventoryPage({
   onChangeInventory,
   demandByItem,
   operatorsByItem,
+  onInspectOperator,
 }: InventoryPageProps) {
   const [query, setQuery] = useState("");
   const [visionOpen, setVisionOpen] = useState(false);
@@ -250,21 +252,39 @@ export function InventoryPage({
                           </div>
                           {consumers.length > 0 && (
                             <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                              {consumers.slice(0, 3).map((c) => (
-                                <span
-                                  key={c.name}
-                                  title={`${c.name} 需 ${c.count}${unit}`}
-                                  className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1 py-0.5 text-[10px] tabular-nums text-[var(--ink-secondary)]"
-                                >
-                                  <OperatorAvatar name={c.name} size="xs" />
-                                  <span className="max-w-14 truncate">
-                                    {c.name}
+                              {consumers.slice(0, 3).map((c) =>
+                                onInspectOperator ? (
+                                  <button
+                                    key={c.name}
+                                    type="button"
+                                    onClick={() => onInspectOperator(c.name)}
+                                    title={`${c.name} 需 ${c.count}${unit}（点击查看干员能力）`}
+                                    className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1 py-0.5 text-[10px] tabular-nums text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:underline"
+                                  >
+                                    <OperatorAvatar name={c.name} size="xs" />
+                                    <span className="max-w-14 truncate">
+                                      {c.name}
+                                    </span>
+                                    <span className="text-[var(--ink-muted)]">
+                                      ×{c.count}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <span
+                                    key={c.name}
+                                    title={`${c.name} 需 ${c.count}${unit}`}
+                                    className="inline-flex items-center gap-1 rounded bg-[var(--surface-subtle)] px-1 py-0.5 text-[10px] tabular-nums text-[var(--ink-secondary)]"
+                                  >
+                                    <OperatorAvatar name={c.name} size="xs" />
+                                    <span className="max-w-14 truncate">
+                                      {c.name}
+                                    </span>
+                                    <span className="text-[var(--ink-muted)]">
+                                      ×{c.count}
+                                    </span>
                                   </span>
-                                  <span className="text-[var(--ink-muted)]">
-                                    ×{c.count}
-                                  </span>
-                                </span>
-                              ))}
+                                )
+                              )}
                               {consumers.length > 3 && (
                                 <span className="text-[10px] text-[var(--ink-muted)]">
                                   +{consumers.length - 3}

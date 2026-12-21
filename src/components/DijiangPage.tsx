@@ -157,6 +157,7 @@ interface DijiangPageProps {
   onChangeTab: (tab: DijiangTab) => void;
   mobileConfigOpen: boolean;
   onChangeMobileConfigOpen: (open: boolean) => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
 }
 
 export function DijiangPage({
@@ -183,6 +184,7 @@ export function DijiangPage({
   onChangeTab,
   mobileConfigOpen,
   onChangeMobileConfigOpen,
+  onInspectOperator,
 }: DijiangPageProps) {
   const [selectedCurveRoom, setSelectedCurveRoom] = useState<string>("guest");
   const [rosterOpen, setRosterOpen] = useState(false);
@@ -1216,6 +1218,7 @@ export function DijiangPage({
                 setSelectedCurveRoom(roomKey);
                 onChangeTab("mood");
               }}
+              onInspectOperator={onInspectOperator}
             />
           ) : activeTab === "mood" ? (
             <MoodTimelineView

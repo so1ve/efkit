@@ -196,7 +196,7 @@ export function CombatTheorycraftPanel({
 
   const handleCopyMarkdown = async () => {
     const lines: string[] = [
-      `## ${focusSlot.operatorName} 拉表数据 (${solution.tierLabel} / 现实秒伤 ${formatWan(solution.elapsedDps)}/s)`,
+      `## ${focusSlot.operatorName} 拉表数据 (${solution.tierLabel} / 实机秒伤 ${formatWan(solution.elapsedDps)}/s)`,
       "",
       "### 全队充能阈值",
       "| 干员 | 定位 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 所需充能 | 当前充能 | 状态 |",

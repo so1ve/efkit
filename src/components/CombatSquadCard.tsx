@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -108,8 +109,8 @@ function CombatRoleIntentSelector({
         aria-expanded={open}
         title={
           isAuto
-            ? `求解器自动推断定位：${RESOLVED_ROLE_LABELS[resolved]}（点击可手动指定覆盖）`
-            : `已手动指定定位：${ROLE_INTENT_LABELS[roleIntent]}（点击可恢复自动推断）`
+            ? `自动识别定位：${RESOLVED_ROLE_LABELS[resolved]}（点击可手动修改）`
+            : `已手动指定定位：${ROLE_INTENT_LABELS[roleIntent]}（点击可恢复自动识别）`
         }
         onClick={() => setOpen((v) => !v)}
         className={`inline-flex h-full items-center gap-1 rounded px-2 text-xs font-semibold whitespace-nowrap transition-colors sm:px-1.5 ${
@@ -151,7 +152,7 @@ function CombatRoleIntentSelector({
         >
           <span className="inline-flex items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5 text-[var(--auto)]" />
-            <span>自动推断定位</span>
+            <span>自动识别定位</span>
           </span>
           <span className="text-[10.5px] text-[var(--ink-muted)]">
             {SHORT_ROLE_LABELS[resolved]}
@@ -413,6 +414,7 @@ export function CombatSquadCard({
   onCloseFineTune,
   onInspectTheorycraft,
   onOpenStatsInspector,
+  onInspectOperator,
   onCollapseMobile,
 }: {
   slotIndex: number;
@@ -450,6 +452,7 @@ export function CombatSquadCard({
   onCloseFineTune: () => void;
   onInspectTheorycraft?: () => void;
   onOpenStatsInspector?: (tab?: "attributes" | "equipment") => void;
+  onInspectOperator?: (operatorIdOrName: string) => void;
   onCollapseMobile?: () => void;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
@@ -681,7 +684,13 @@ export function CombatSquadCard({
           )}
           {roleReport?.badge && (
             <span
-              title={`自动识别专属流派或架势：${roleReport.badge}`}
+              title={
+                roleReport.badge === "阵诀 智"
+                  ? "当前智识 ≥ 意志，进入阵诀 智"
+                  : roleReport.badge === "阵诀 意"
+                    ? "当前意志 > 智识，进入阵诀 意"
+                    : `当前流派或架势：${roleReport.badge}`
+              }
               className="inline-flex h-5 min-w-0 items-center truncate rounded bg-[var(--auto-bg)] px-1.5 text-[10px] font-semibold text-[var(--auto)]"
             >
               {roleReport.badge}
@@ -690,15 +699,26 @@ export function CombatSquadCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {onInspectOperator && loadout.operatorName && (
+            <button
+              type="button"
+              onClick={() => onInspectOperator(loadout.operatorId || loadout.operatorName)}
+              title={`查看 ${loadout.operatorName} 技能与天赋详情`}
+              aria-label={`查看 ${loadout.operatorName} 技能与天赋详情`}
+              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]"
+            >
+              <BookOpen className="h-3 w-3" />
+            </button>
+          )}
           <button
             type="button"
             {...mainControlDragProps}
             onClick={onTogglePinMainControl}
             title={
               isMainControl && isMainPinned
-                ? "已手动锁定驻场主控（点击恢复自动寻优，或拖动移交）"
+                ? "已锁定驻场主控（点击恢复自动推荐，或拖动移交）"
                 : isMainControl
-                  ? "求解器自动推荐驻场主控（点击可手动锁定）"
+                  ? "自动推荐的驻场主控（点击可手动锁定）"
                   : "点击手动锁定该干员为驻场主控"
             }
             className={`inline-flex h-5 shrink-0 select-none items-center gap-0.5 rounded px-1.5 text-[10.5px] transition-colors ${
@@ -820,13 +840,13 @@ export function CombatSquadCard({
               aria-pressed={loadout.weaponLocked}
               aria-label={
                 loadout.weaponLocked
-                  ? "武器已锁定，点击恢复自动寻优"
-                  : "武器自动寻优中，点击锁定当前武器"
+                  ? "武器已锁定，点击恢复自动推荐"
+                  : "武器自动推荐中，点击锁定当前武器"
               }
               title={
                 loadout.weaponLocked
-                  ? "武器已手动锁定（点击恢复为自动寻优）"
-                  : "武器由求解器自动寻优中（点击固定当前武器）"
+                  ? "武器已手动锁定（点击恢复自动推荐）"
+                  : "武器自动推荐中（点击固定当前武器）"
               }
               className={`inline-flex h-full w-6.5 shrink-0 items-center justify-center rounded-r border-l transition-colors ${
                 loadout.weaponLocked
@@ -930,17 +950,17 @@ export function CombatSquadCard({
               aria-pressed={hasAnyEquipOverride}
               aria-label={
                 hasAnyEquipOverride
-                  ? "金装已锁定，点击恢复自动寻优"
-                  : "金装自动寻优中，点击锁定当前套装"
+                  ? "金装已锁定，点击恢复自动推荐"
+                  : "金装自动推荐中，点击锁定当前套装"
               }
               title={
                 allEquipsLocked
-                  ? "4 件金装已全部手动锁定（点击恢复自动寻优）"
+                  ? "4 件金装已全部锁定（点击恢复自动推荐）"
                   : anyEquipLocked
-                    ? `已手动锁定 ${lockedEquipCount}/4 件散件${hasSuitLock ? "及 3 件套" : ""}（点击全部恢复自动寻优，或点细调逐件调整）`
+                    ? `已锁定 ${lockedEquipCount}/4 件装备${hasSuitLock ? "及 3 件套" : ""}（点击全部恢复自动推荐，或点细调逐件调整）`
                     : hasSuitLock
-                      ? "已锁定 3 件套激活效果，3+1 部位分配与第 4 件散件仍由求解器自动寻优（点击恢复全自动）"
-                      : "套装与 4 件散件由求解器自动寻优中（点击固定当前 3 件套，或点细调锁定散件）"
+                      ? "已锁定 3 件套效果，部位分配与散件仍自动推荐（点击恢复全自动）"
+                      : "套装与散件自动推荐中（点击固定当前 3 件套，或点细调锁定散件）"
               }
               className={`inline-flex h-full shrink-0 items-center justify-center gap-0.5 rounded-r border-l px-1.5 text-[10px] font-bold tabular-nums transition-colors ${
                 hasAnyEquipOverride

@@ -611,7 +611,7 @@ export function summarizeCombatOverrides(
   }
 
   if (state.customProgram !== null) {
-    items.push("手排自定义轴");
+    items.push("自定义轴");
   }
 
   return { count: items.length, items };

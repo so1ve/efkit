@@ -2,6 +2,7 @@ import {
   ELEMENT_LABELS,
   formatSpBars,
   getCombatOperator,
+  resolveInterpolatedTriggerHint,
   SP_NATURAL_REGEN_PER_SEC,
 } from "./catalog";
 import type {
@@ -237,10 +238,12 @@ function resolveTriggerSource(
   hasRuntimePromptReason: boolean;
 } {
   const hasRuntimePromptReason = Boolean(opening?.reason);
-  const reason = (opening?.reason || comboCue.cueBadge || "满足连携前置").replace(
-    /\u00b7/g,
-    " "
-  );
+  const catOp = getCombatOperator(comboCue.operatorId || comboCue.operatorName);
+  const activeStance = solution.panels.find(
+    (p) => p.operatorName === comboCue.operatorName
+  )?.activeStance;
+  const fallbackTrigger = resolveInterpolatedTriggerHint(catOp, undefined, activeStance);
+  const reason = (opening?.reason || fallbackTrigger).replace(/\u00b7/g, " ");
   const openMs = opening?.openedElapsedMs ?? comboCue.pressElapsedMs;
   const ctrlSlot = opening?.controllerSlot ?? solution.mainControlSlot;
   const ctrlName =
@@ -442,7 +445,9 @@ export function analyzeSquadSynergy(
     const catOp = getCombatOperator(s.operatorId || s.operatorName);
     const contrib = contribBySlot.get(slot);
     const panel = panelBySlot.get(slot);
-    const hint = cleanTriggerHint(catOp?.skills.combo.triggerHint ?? "");
+    const hint = catOp
+      ? resolveInterpolatedTriggerHint(catOp, undefined, panel?.activeStance)
+      : cleanTriggerHint("");
     const reactiveOnly = isReactiveHitHint(hint);
     const isMain = slot === solution.mainControlSlot;
 
@@ -815,7 +820,7 @@ export function analyzeSquadSynergy(
     },
     {
       key: "coherence",
-      label: "体系协同",
+      label: "团队增益",
       score: dimCoherence,
       max: 25,
       note: `${buffCoverage.length} 项团队增益/脆弱`,
@@ -832,7 +837,7 @@ export function analyzeSquadSynergy(
     },
     {
       key: "charge",
-      label: "充能与终结",
+      label: "充能与大招",
       score: dimCharge,
       max: 25,
       note:
@@ -844,12 +849,12 @@ export function analyzeSquadSynergy(
 
   const verdictLabel =
     compatibilityScore >= 85
-      ? "高契合闭环"
+      ? "配队极佳"
       : compatibilityScore >= 72
-        ? "运转顺畅"
+        ? "配合顺畅"
         : compatibilityScore >= 55
-          ? "存在短板"
-          : "机制断层";
+          ? "略有短板"
+          : "配合断层";
 
   const verdictTone: SquadSynergyReport["verdictTone"] =
     compatibilityScore >= 85
@@ -871,12 +876,12 @@ export function analyzeSquadSynergy(
             .map((u) => u.operatorName)
             .join("、")} 连携未在当前轴触发，建议检查前置附着或替换站位。`
         : deficitCharges.length > 0
-          ? `连携链路可闭环，但 ${deficitCharges
+          ? `连携可以正常衔接，但 ${deficitCharges
               .map((c) => c.operatorName)
-              .join("、")} 终结技充能存在缺口。`
+              .join("、")} 终结技充能不足。`
           : compatibilityScore >= 85
-            ? `全员参战且 ${edges.length} 条连携链路顺畅咬合，团队增益、技力回转与终结循环均达标。`
-            : `全员可正常运转，但在跨干员互触发、技力回转或终结参与度上仍有提升空间。`;
+            ? `全员参战，${edges.length} 条连携触发顺畅，团队增益、技力回转与终结技循环均达标。`
+            : `全员可正常运行，但在跨干员连携、技力回转或终结技参与度上仍有提升空间。`;
 
   return {
     compatibilityScore,
