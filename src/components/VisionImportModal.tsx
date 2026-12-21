@@ -152,12 +152,18 @@ export function VisionImportModal({
       aria-modal="true"
       aria-label={kind === "inventory" ? "截图识别材料库存" : "截图识别干员名册"}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-[2px] sm:items-center sm:p-3"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+        className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl sm:rounded-lg sm:border"
       >
+        <div className="flex justify-center pt-2 pb-0.5 sm:hidden">
+          <span
+            aria-hidden="true"
+            className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
+          />
+        </div>
         <input
           ref={fileRef}
           type="file"

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, ClipboardPaste, Copy, FileWarning, X } from "lucide-react";
 import {
   buildSampleFlawedRotationText,
@@ -10,7 +11,7 @@ import {
   type ScenarioMode,
   type SlotLoadoutState,
 } from "../lib/combat";
-import { SwitchToggle } from "./OperatorControls";
+import { SwitchToggle, useIsMobileViewport } from "./OperatorControls";
 import { SquadLineupStrip } from "./SquadPresetBrowser";
 
 export function CombatImportModal({
@@ -106,6 +107,8 @@ export function CombatImportModal({
     ]
   );
 
+  const isMobileSheet = useIsMobileViewport();
+
   if (!open) return null;
 
   const canSyncSquad =
@@ -129,11 +132,15 @@ export function CombatImportModal({
     }
   };
 
-  return (
+  const panelContent = (
     <div
       role="region"
       aria-label="排轴口令导入与导出"
-      className="rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-3.5 shadow-md"
+      className={
+        isMobileSheet
+          ? "space-y-3"
+          : "rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-3.5 shadow-md"
+      }
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
         <div className="flex items-center gap-2">
@@ -143,11 +150,11 @@ export function CombatImportModal({
           </h3>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setText(sampleFlawed.text)}
-            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--warn)]/45 bg-[var(--warn-bg)] px-2 text-xs font-semibold text-[var(--warn)] hover:brightness-95"
+            className="inline-flex h-8 items-center gap-1 rounded border border-[var(--warn)]/45 bg-[var(--warn-bg)] px-2.5 text-xs font-semibold text-[var(--warn)] hover:brightness-95 sm:h-7 sm:px-2"
           >
             <FileWarning className="h-3.5 w-3.5" />
             <span>填入错轴示例</span>
@@ -155,7 +162,7 @@ export function CombatImportModal({
           <button
             type="button"
             onClick={handleCopyCurrent}
-            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+            className="inline-flex h-8 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] sm:h-7 sm:px-2"
           >
             {copiedCurrent ? (
               <>
@@ -169,14 +176,16 @@ export function CombatImportModal({
               </>
             )}
           </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭"
-            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          {!isMobileSheet && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭"
+              className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -186,7 +195,7 @@ export function CombatImportModal({
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="粘贴排轴口令（如：祀战技 > 汤汤战技 > 别礼连携 > 祀终结 > 诀终结 > 别礼终结），主控普攻重击由引擎自动编织并对齐最早合法拍点..."
-          className="w-full rounded border border-[var(--border)] bg-[var(--surface-subtle)]/55 p-2.5 text-xs leading-relaxed text-[var(--ink)] focus:border-[var(--border-strong)] focus:outline-none"
+          className="w-full rounded border border-[var(--border)] bg-[var(--surface-subtle)]/55 p-2.5 text-base leading-relaxed text-[var(--ink)] focus:border-[var(--border-strong)] focus:outline-none sm:text-xs"
         />
 
         {parsed.program.length > 0 && (
@@ -246,7 +255,7 @@ export function CombatImportModal({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-8 items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-3 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+            className="inline-flex h-9 items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] sm:h-8 sm:px-3"
           >
             取消
           </button>
@@ -263,7 +272,7 @@ export function CombatImportModal({
               });
               onClose();
             }}
-            className="inline-flex h-8 items-center rounded bg-[var(--accent-bright)] px-3 text-xs font-bold text-[var(--accent-ink)] hover:brightness-95 disabled:opacity-45"
+            className="inline-flex h-9 items-center rounded bg-[var(--accent-bright)] px-3.5 text-xs font-bold text-[var(--accent-ink)] hover:brightness-95 disabled:opacity-45 sm:h-8 sm:px-3"
           >
             导入并对齐拍点
           </button>
@@ -271,4 +280,48 @@ export function CombatImportModal({
       </div>
     </div>
   );
+
+  if (isMobileSheet && typeof document !== "undefined") {
+    return createPortal(
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="排轴口令导入与导出"
+        onClick={onClose}
+        className="fixed inset-0 z-50 flex flex-col justify-end bg-black/50 backdrop-blur-[1.5px]"
+      >
+        <div
+          data-ef-sheet-content="true"
+          onClick={(e) => e.stopPropagation()}
+          className="flex max-h-[86dvh] flex-col rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+        >
+          <div className="flex justify-center pt-2 pb-0.5">
+            <span
+              aria-hidden="true"
+              className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
+            />
+          </div>
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2">
+            <span className="text-xs font-semibold text-[var(--ink-secondary)]">
+              口令导入与导出
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭"
+              className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="overflow-y-auto px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            {panelContent}
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
+  }
+
+  return panelContent;
 }

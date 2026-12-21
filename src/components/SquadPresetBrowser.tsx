@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Check,
   ChevronDown,
@@ -21,7 +22,11 @@ import {
   type SquadPresetGroup,
 } from "../lib/combat";
 import type { OperatorProfileEntry } from "../lib/profile";
-import { rarityColorVar, SearchInput } from "./OperatorControls";
+import {
+  rarityColorVar,
+  SearchInput,
+  useIsMobileViewport,
+} from "./OperatorControls";
 
 type PresetFilterKey =
   | "all"
@@ -592,7 +597,133 @@ export function SquadPresetBrowser({
     });
   }, [filter, search]);
 
+  const isMobileSheet = useIsMobileViewport("(max-width: 767px)");
+
   if (!open) return null;
+
+  const filterBar = (
+    <div className="no-scrollbar -mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
+      {filterTabs.map((t) => {
+        const isAct = filter === t.key;
+        return (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => setFilter(t.key)}
+            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded border px-2.5 text-xs whitespace-nowrap transition-colors sm:h-7 sm:px-2 ${
+              isAct
+                ? "border-[var(--ink)] bg-[var(--ink)] font-bold text-[var(--surface)]"
+                : "border-[var(--border)] bg-[var(--surface)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            }`}
+          >
+            {t.dotColor && (
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: t.dotColor }}
+              />
+            )}
+            <span>{t.label}</span>
+            <span
+              className={`font-display-num text-[11px] tabular-nums ${
+                isAct ? "opacity-85" : "text-[var(--ink-muted)]"
+              }`}
+            >
+              {t.count}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const presetGrid =
+    filteredPresets.length === 0 ? (
+      <div className="flex flex-col items-center justify-center gap-1.5 rounded border border-dashed border-[var(--border)] bg-[var(--surface)] py-8 text-xs text-[var(--ink-muted)]">
+        <span>未找到匹配「{search}」的配队预设</span>
+        <button
+          type="button"
+          onClick={() => {
+            setFilter("all");
+            setSearch("");
+          }}
+          className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 font-semibold text-[var(--ink)] hover:border-[var(--border-strong)]"
+        >
+          重置筛选条件
+        </button>
+      </div>
+    ) : (
+      <div className="grid grid-cols-1 gap-2 md:max-h-[60vh] md:grid-cols-2 md:overflow-y-auto md:pr-0.5 xl:grid-cols-3">
+        {filteredPresets.map((preset) => (
+          <SquadPresetCard
+            key={preset.id}
+            preset={preset}
+            mode={mode}
+            active={mode === "combat" && activePresetId === preset.id}
+            roster={roster}
+            queuedNames={queuedNames}
+            onSelect={(p) => {
+              onSelectPreset(p);
+              if (mode === "combat") {
+                onClose();
+              }
+            }}
+          />
+        ))}
+      </div>
+    );
+
+  if (isMobileSheet && typeof document !== "undefined") {
+    return createPortal(
+      <div
+        data-ef-sheet-content="true"
+        className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[1.5px] md:hidden"
+        onClick={onClose}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={mode === "combat" ? "配队预设库" : "按配队导入养成目标"}
+          onClick={(e) => e.stopPropagation()}
+          className="flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+        >
+          <div className="flex justify-center bg-[var(--surface-raised)] pt-2 pb-0.5">
+            <span
+              aria-hidden="true"
+              className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
+            />
+          </div>
+          <header className="space-y-2 border-b border-[var(--border-subtle)] bg-[var(--surface-raised)] px-3.5 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[var(--ink)]">
+                {mode === "combat" ? "配队预设库" : "按配队导入养成目标"}
+              </span>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="收起配队库"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <SearchInput
+              value={search}
+              onChange={setSearch}
+              allowClear
+              placeholder="搜干员、武器、机制（如 别礼 / 洛茜 / 碎甲）..."
+              className="w-full"
+            />
+            {filterBar}
+          </header>
+          <div className="flex-1 overflow-y-auto overscroll-contain bg-[var(--surface-subtle)]/40 p-3 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
+            {presetGrid}
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
+  }
 
   return (
     <div
@@ -600,41 +731,8 @@ export function SquadPresetBrowser({
       aria-label={mode === "combat" ? "配队预设库" : "按配队导入养成目标"}
       className="mt-2.5 space-y-2.5 rounded-md border border-[var(--border-strong)] bg-[var(--surface-subtle)]/55 p-2.5 sm:p-3"
     >
-      {/* Header + Search + Close */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-1">
-          {filterTabs.map((t) => {
-            const isAct = filter === t.key;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setFilter(t.key)}
-                className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs whitespace-nowrap transition-colors ${
-                  isAct
-                    ? "border-[var(--ink)] bg-[var(--ink)] font-bold text-[var(--surface)]"
-                    : "border-[var(--border)] bg-[var(--surface)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                }`}
-              >
-                {t.dotColor && (
-                  <span
-                    aria-hidden="true"
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: t.dotColor }}
-                  />
-                )}
-                <span>{t.label}</span>
-                <span
-                  className={`font-display-num text-[11px] tabular-nums ${
-                    isAct ? "opacity-85" : "text-[var(--ink-muted)]"
-                  }`}
-                >
-                  {t.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        {filterBar}
 
         <div className="flex items-center gap-1.5">
           <SearchInput
@@ -656,41 +754,7 @@ export function SquadPresetBrowser({
         </div>
       </div>
 
-      {/* Preset Cards Grid */}
-      {filteredPresets.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-1.5 rounded border border-dashed border-[var(--border)] bg-[var(--surface)] py-8 text-xs text-[var(--ink-muted)]">
-          <span>未找到匹配「{search}」的配队预设</span>
-          <button
-            type="button"
-            onClick={() => {
-              setFilter("all");
-              setSearch("");
-            }}
-            className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 font-semibold text-[var(--ink)] hover:border-[var(--border-strong)]"
-          >
-            重置筛选条件
-          </button>
-        </div>
-      ) : (
-        <div className="grid max-h-[60vh] grid-cols-1 gap-2 overflow-y-auto pr-0.5 md:grid-cols-2 xl:grid-cols-3">
-          {filteredPresets.map((preset) => (
-            <SquadPresetCard
-              key={preset.id}
-              preset={preset}
-              mode={mode}
-              active={mode === "combat" && activePresetId === preset.id}
-              roster={roster}
-              queuedNames={queuedNames}
-              onSelect={(p) => {
-                onSelectPreset(p);
-                if (mode === "combat") {
-                  onClose();
-                }
-              }}
-            />
-          ))}
-        </div>
-      )}
+      {presetGrid}
     </div>
   );
 }

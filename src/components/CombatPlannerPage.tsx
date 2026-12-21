@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, ListOrdered, Table2 } from "lucide-react";
+import {
+  BarChart3,
+  ChevronDown,
+  ListOrdered,
+  Lock,
+  Table2,
+} from "lucide-react";
 import {
   applyCueTrackDrop,
   applyProgressionSourceToSquad,
   applyTierGearChoicesToSquad,
   buildCombatSolveV2Request,
   COMBAT_CATALOG,
+  ELEMENT_COLORS,
   getCombatOperator,
   COMBAT_SQUAD_PRESETS,
   computeCombatPanelsSync,
@@ -19,6 +26,8 @@ import {
   pickRecommendedEquipSetForSuit,
   replayCombatV2Sync,
   resetCombatOverridesToAuto,
+  resolveEquipIcon,
+  resolveSuitIcon,
   SECTION_KIND_LABELS,
   summarizeCombatOverrides,
   type CombatPlannerState,
@@ -57,9 +66,20 @@ import {
 } from "./CombatStatsInspectorModal";
 import { CombatStepInspector } from "./CombatStepInspector";
 import { CombatTheorycraftPanel } from "./CombatTheorycraftPanel";
+import { resolveOperatorPortraitUrl } from "../lib/game-data";
 import { OperatorAvatar } from "./OperatorAvatar";
-import { formatWan } from "./OperatorControls";
+import {
+  formatWan,
+  rarityColorVar,
+  useIsMobileViewport,
+} from "./OperatorControls";
 import { useCombatPlayback } from "./useCombatPlayback";
+
+const MOBILE_ROLE_SHORT: Record<string, string> = {
+  primary_core: "主C",
+  sub_core: "副C",
+  pure_support: "辅助",
+};
 
 type ReferenceTab = "theorycraft" | "analytics" | "steps";
 
@@ -82,6 +102,8 @@ export function CombatPlannerPage({
   const [referenceTab, setReferenceTab] = useState<ReferenceTab>("theorycraft");
   const [theorycraftSlot, setTheorycraftSlot] = useState<number>(0);
   const [fineTuneSlot, setFineTuneSlot] = useState<number | null>(null);
+  const [mobileActiveSlot, setMobileActiveSlot] = useState<number | null>(null);
+  const isMobileSquad = useIsMobileViewport();
   const [statsInspector, setStatsInspector] = useState<{
     slotIndex: number;
     tab: StatsInspectorTab;
@@ -747,111 +769,389 @@ export function CombatPlannerPage({
         onResetOverridesToAuto={handleResetOverridesToAuto}
       />
 
-      {/* 2. Four Squad Cards (01..04 Formation + Independent Main Control + 4-Role Intent + Point Locks) */}
-      <section
-        data-tour="combat-squad"
-        className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4"
-      >
-        {state.squad.map((slot, idx) => {
-          const wSlot = workingSquad[idx] ?? slot;
-          const effSlot = effectiveSquad[idx] ?? wSlot;
-          const allEquipsLocked = wSlot.equipLocked.every(Boolean);
-          const slotWeaponPending =
-            isAutoSolvePending &&
-            state.gearScope === "weapons_and_equips" &&
-            !wSlot.weaponLocked;
-          const slotEquipPending =
-            isAutoSolvePending &&
-            state.gearScope !== "locked_only" &&
-            !allEquipsLocked;
-          const slotPanelPending = slotWeaponPending || slotEquipPending;
-          const slotChargePending =
-            !isExactSolveMatch && !isCustom && workerError === null;
-          const panel =
-            (slot.operatorName
-              ? activeSolution?.panels.find(
-                  (p) => p.operatorName === slot.operatorName
-                )
-              : null) ??
-            syncPanelsRes.panels[idx] ??
-            null;
-          const roleRep =
-            activeSolution?.resolvedRoles.find((r) => r.slot === idx) ??
-            syncPanelsRes.resolvedRoles.find((r) => r.slot === idx);
-          const chargeRep = activeSolution?.chargeBySlot.find(
-            (c) => c.slot === idx
-          );
-          const masteryRep = activeSolution?.masteryBySlot?.find(
-            (m) => m.slot === idx
-          );
-          const isMain = slot.operatorName === resolvedMainControl;
-          const isMainPinned = state.pinnedMainControl === slot.operatorName;
+      {/* 2. Four Squad Cards (Compact 4-Column Lineup + Expandable Active Card on Mobile; 2x2 / 4-Col Grid on Tablet & Desktop) */}
+      <section data-tour="combat-squad" className="space-y-2">
+        {isMobileSquad ? (
+          <>
+            <div className="grid grid-cols-4 gap-1.5">
+              {state.squad.map((slot, idx) => {
+                const wSlot = workingSquad[idx] ?? slot;
+                const effSlot = effectiveSquad[idx] ?? wSlot;
+                const op = getCombatOperator(
+                  wSlot.operatorId || wSlot.operatorName
+                );
+                const panel =
+                  (slot.operatorName
+                    ? activeSolution?.panels.find(
+                        (p) => p.operatorName === slot.operatorName
+                      )
+                    : null) ??
+                  syncPanelsRes.panels[idx] ??
+                  null;
+                const roleRep =
+                  activeSolution?.resolvedRoles.find((r) => r.slot === idx) ??
+                  syncPanelsRes.resolvedRoles.find((r) => r.slot === idx);
+                const chargeRep = activeSolution?.chargeBySlot.find(
+                  (c) => c.slot === idx
+                );
+                const isMain = slot.operatorName === resolvedMainControl;
+                const isSelected = mobileActiveSlot === idx;
+                const portrait = resolveOperatorPortraitUrl(wSlot.operatorName);
+                const wpn = COMBAT_CATALOG.weapons[effSlot.weaponId];
+                const suitIcon = panel?.activeSuitId
+                  ? resolveSuitIcon(panel.activeSuitId)
+                  : resolveEquipIcon(effSlot.equipIds[0], 0);
+                const hasManualLock =
+                  wSlot.weaponLocked ||
+                  Boolean(wSlot.lockedSuitId) ||
+                  wSlot.equipLocked.some(Boolean) ||
+                  wSlot.roleIntent !== "auto";
+                const roleText =
+                  panel?.activeStance ||
+                  roleRep?.badge ||
+                  MOBILE_ROLE_SHORT[roleRep?.resolved ?? "sub_core"] ||
+                  "副C";
+                const chargeDotCls =
+                  chargeRep?.status === "deficit"
+                    ? "bg-[var(--danger)]"
+                    : chargeRep?.status === "tight"
+                      ? "bg-[var(--warn)]"
+                      : "bg-[var(--ok)]";
 
-          return (
-            <CombatSquadCard
-              key={`squad-card-${idx}`}
-              slotIndex={idx}
-              loadout={wSlot}
-              gearScope={state.gearScope}
-              progressionSource={state.progressionSource}
-              effectiveWeaponId={effSlot.weaponId}
-              effectiveEquipIds={effSlot.equipIds}
-              panel={panel}
-              roleReport={roleRep}
-              chargeReport={chargeRep}
-              masteryReport={masteryRep}
-              slot0CdReduceSec={squadSlot0CdReduceSec}
-              squadNames={squadNames}
-              rosterEntry={roster[slot.operatorName]}
-              isMainControl={isMain}
-              isMainPinned={isMainPinned}
-              isFineTuning={fineTuneSlot === idx}
-              isWeaponPending={slotWeaponPending}
-              isEquipPending={slotEquipPending}
-              isPanelPending={slotPanelPending}
-              isChargePending={slotChargePending}
-              onChangeSlot={(next, markCustom) =>
-                handleChangeSlot(idx, next, markCustom)
-              }
-              onTogglePinMainControl={() =>
-                handleChangePinnedMainControl(
-                  isMainPinned ? null : slot.operatorName
-                )
-              }
-              onMoveSlot={(delta) => {
-                const target = idx + delta;
-                if (target >= 0 && target < 4) {
-                  handleSwapSquadSlots(idx, target);
-                }
-              }}
-              onSwapSquadSlot={(fromIdx) => handleSwapSquadSlots(fromIdx, idx)}
-              onDropOperator={(nm) => handleDropOperatorOnSlot(idx, nm)}
-              onDropWeapon={(p) => handleDropWeaponOnSlot(idx, p)}
-              onDropSuit={(p) => handleDropSuitOnSlot(idx, p)}
-              onDropEquipPiece={(p, explicitSlot) =>
-                handleDropEquipPieceOnSlot(idx, p, explicitSlot)
-              }
-              onToggleFineTune={() =>
-                setFineTuneSlot((prev) => (prev === idx ? null : idx))
-              }
-              onCloseFineTune={() =>
-                setFineTuneSlot((prev) => (prev === idx ? null : prev))
-              }
-              onInspectTheorycraft={() => {
-                setTheorycraftSlot(idx);
-                setReferenceTab("theorycraft");
-                referenceSectionRef.current?.scrollIntoView({
-                  behavior: "smooth",
-                  block: "nearest",
-                });
-              }}
-              onOpenStatsInspector={(tab = "attributes") => {
-                setFineTuneSlot(null);
-                setStatsInspector({ slotIndex: idx, tab });
-              }}
-            />
-          );
-        })}
+                return (
+                  <button
+                    key={`m-squad-tile-${idx}`}
+                    type="button"
+                    aria-expanded={isSelected}
+                    onClick={() =>
+                      setMobileActiveSlot((prev) => (prev === idx ? null : idx))
+                    }
+                    className={`relative flex min-w-0 flex-col items-center rounded-md border px-1.5 py-1.5 text-center transition-colors ${
+                      isSelected
+                        ? "border-[var(--ink)] bg-[var(--accent-bg)]/55 ring-1 ring-[var(--ink)]/20"
+                        : isMain
+                          ? "border-[var(--accent)] bg-[var(--surface)]"
+                          : "border-[var(--border)] bg-[var(--surface)]"
+                    }`}
+                  >
+                    <div className="mb-1 flex w-full items-center justify-between gap-0.5 text-[9.5px] leading-none">
+                      <span
+                        className={`rounded-xs px-1 py-0.5 font-display-num font-bold ${
+                          idx === 0
+                            ? "bg-[var(--ink)] text-[var(--surface)]"
+                            : "bg-[var(--surface-subtle)] text-[var(--ink-secondary)]"
+                        }`}
+                      >
+                        0{idx + 1}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5">
+                        {hasManualLock && (
+                          <Lock className="h-2.5 w-2.5 text-[var(--warn)]" />
+                        )}
+                        {chargeRep && chargeRep.status !== "no_target" && (
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 rounded-full ${chargeDotCls}`}
+                          />
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded border border-[var(--border)] bg-[var(--surface-subtle)]">
+                      {portrait ? (
+                        <img
+                          src={portrait}
+                          alt={wSlot.operatorName}
+                          className="h-full w-full object-cover object-top"
+                          decoding="async"
+                        />
+                      ) : null}
+                      {op && (
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            backgroundColor: ELEMENT_COLORS[op.element],
+                          }}
+                          className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-[var(--surface)]"
+                        />
+                      )}
+                      {isMain && (
+                        <span className="absolute top-0 left-0 rounded-br-xs bg-[var(--accent-bright)] px-1 text-[8.5px] leading-[12px] font-extrabold text-[var(--accent-ink)]">
+                          主控
+                        </span>
+                      )}
+                      {suitIcon && (
+                        <span className="absolute bottom-0.5 left-0 inline-flex h-4 w-4 items-center justify-center overflow-hidden rounded-tr-xs border-t border-r border-[var(--border)] bg-[var(--surface)]/95">
+                          <img
+                            src={suitIcon}
+                            alt=""
+                            className="h-full w-full object-contain p-[0.5px]"
+                            decoding="async"
+                          />
+                        </span>
+                      )}
+                      {wpn?.icon && (
+                        <span className="absolute right-0 bottom-0.5 inline-flex h-4 w-4 items-center justify-center overflow-hidden rounded-tl-xs border-t border-l border-[var(--border)] bg-[var(--surface)]/95">
+                          <img
+                            src={wpn.icon}
+                            alt=""
+                            className="h-full w-full object-contain p-[0.5px]"
+                            decoding="async"
+                          />
+                        </span>
+                      )}
+                      {op && (
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            backgroundColor: rarityColorVar(op.rarity),
+                          }}
+                          className="absolute inset-x-0 bottom-0 h-[2px]"
+                        />
+                      )}
+                    </div>
+
+                    <div className="mt-1 flex w-full items-center justify-center gap-0.5">
+                      <span className="truncate text-[11px] leading-tight font-bold text-[var(--ink)]">
+                        {wSlot.operatorName}
+                      </span>
+                      <ChevronDown
+                        className={`h-2.5 w-2.5 shrink-0 text-[var(--ink-muted)] transition-transform ${
+                          isSelected ? "rotate-180 text-[var(--ink)]" : ""
+                        }`}
+                      />
+                    </div>
+
+                    <div className="mt-0.5 flex w-full items-center justify-center gap-1 truncate text-[9.5px] leading-none tabular-nums text-[var(--ink-muted)]">
+                      <span className="truncate">{roleText}</span>
+                      {panel && (
+                        <span
+                          className={
+                            chargeRep?.status === "deficit"
+                              ? "font-bold text-[var(--danger)]"
+                              : ""
+                          }
+                        >
+                          {Math.round(panel.ultChargeEff * 100)}%
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {mobileActiveSlot !== null && state.squad[mobileActiveSlot] && (() => {
+              const idx = mobileActiveSlot;
+              const slot = state.squad[idx]!;
+              const wSlot = workingSquad[idx] ?? slot;
+              const effSlot = effectiveSquad[idx] ?? wSlot;
+              const allEquipsLocked = wSlot.equipLocked.every(Boolean);
+              const slotWeaponPending =
+                isAutoSolvePending &&
+                state.gearScope === "weapons_and_equips" &&
+                !wSlot.weaponLocked;
+              const slotEquipPending =
+                isAutoSolvePending &&
+                state.gearScope !== "locked_only" &&
+                !allEquipsLocked;
+              const slotPanelPending = slotWeaponPending || slotEquipPending;
+              const slotChargePending =
+                !isExactSolveMatch && !isCustom && workerError === null;
+              const panel =
+                (slot.operatorName
+                  ? activeSolution?.panels.find(
+                      (p) => p.operatorName === slot.operatorName
+                    )
+                  : null) ??
+                syncPanelsRes.panels[idx] ??
+                null;
+              const roleRep =
+                activeSolution?.resolvedRoles.find((r) => r.slot === idx) ??
+                syncPanelsRes.resolvedRoles.find((r) => r.slot === idx);
+              const chargeRep = activeSolution?.chargeBySlot.find(
+                (c) => c.slot === idx
+              );
+              const masteryRep = activeSolution?.masteryBySlot?.find(
+                (m) => m.slot === idx
+              );
+              const isMain = slot.operatorName === resolvedMainControl;
+              const isMainPinned =
+                state.pinnedMainControl === slot.operatorName;
+
+              return (
+                <CombatSquadCard
+                  key={`squad-card-mobile-${idx}`}
+                  slotIndex={idx}
+                  loadout={wSlot}
+                  gearScope={state.gearScope}
+                  progressionSource={state.progressionSource}
+                  effectiveWeaponId={effSlot.weaponId}
+                  effectiveEquipIds={effSlot.equipIds}
+                  panel={panel}
+                  roleReport={roleRep}
+                  chargeReport={chargeRep}
+                  masteryReport={masteryRep}
+                  slot0CdReduceSec={squadSlot0CdReduceSec}
+                  squadNames={squadNames}
+                  rosterEntry={roster[slot.operatorName]}
+                  isMainControl={isMain}
+                  isMainPinned={isMainPinned}
+                  isFineTuning={fineTuneSlot === idx}
+                  isWeaponPending={slotWeaponPending}
+                  isEquipPending={slotEquipPending}
+                  isPanelPending={slotPanelPending}
+                  isChargePending={slotChargePending}
+                  onChangeSlot={(next, markCustom) =>
+                    handleChangeSlot(idx, next, markCustom)
+                  }
+                  onTogglePinMainControl={() =>
+                    handleChangePinnedMainControl(
+                      isMainPinned ? null : slot.operatorName
+                    )
+                  }
+                  onMoveSlot={(delta) => {
+                    const target = idx + delta;
+                    if (target >= 0 && target < 4) {
+                      handleSwapSquadSlots(idx, target);
+                      setMobileActiveSlot(target);
+                    }
+                  }}
+                  onSwapSquadSlot={(fromIdx) => handleSwapSquadSlots(fromIdx, idx)}
+                  onDropOperator={(nm) => handleDropOperatorOnSlot(idx, nm)}
+                  onDropWeapon={(p) => handleDropWeaponOnSlot(idx, p)}
+                  onDropSuit={(p) => handleDropSuitOnSlot(idx, p)}
+                  onDropEquipPiece={(p, explicitSlot) =>
+                    handleDropEquipPieceOnSlot(idx, p, explicitSlot)
+                  }
+                  onToggleFineTune={() =>
+                    setFineTuneSlot((prev) => (prev === idx ? null : idx))
+                  }
+                  onCloseFineTune={() =>
+                    setFineTuneSlot((prev) => (prev === idx ? null : prev))
+                  }
+                  onInspectTheorycraft={() => {
+                    setTheorycraftSlot(idx);
+                    setReferenceTab("theorycraft");
+                    referenceSectionRef.current?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "nearest",
+                    });
+                  }}
+                  onOpenStatsInspector={(tab = "attributes") => {
+                    setFineTuneSlot(null);
+                    setStatsInspector({ slotIndex: idx, tab });
+                  }}
+                  onCollapseMobile={() => setMobileActiveSlot(null)}
+                />
+              );
+            })()}
+          </>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+            {state.squad.map((slot, idx) => {
+              const wSlot = workingSquad[idx] ?? slot;
+              const effSlot = effectiveSquad[idx] ?? wSlot;
+              const allEquipsLocked = wSlot.equipLocked.every(Boolean);
+              const slotWeaponPending =
+                isAutoSolvePending &&
+                state.gearScope === "weapons_and_equips" &&
+                !wSlot.weaponLocked;
+              const slotEquipPending =
+                isAutoSolvePending &&
+                state.gearScope !== "locked_only" &&
+                !allEquipsLocked;
+              const slotPanelPending = slotWeaponPending || slotEquipPending;
+              const slotChargePending =
+                !isExactSolveMatch && !isCustom && workerError === null;
+              const panel =
+                (slot.operatorName
+                  ? activeSolution?.panels.find(
+                      (p) => p.operatorName === slot.operatorName
+                    )
+                  : null) ??
+                syncPanelsRes.panels[idx] ??
+                null;
+              const roleRep =
+                activeSolution?.resolvedRoles.find((r) => r.slot === idx) ??
+                syncPanelsRes.resolvedRoles.find((r) => r.slot === idx);
+              const chargeRep = activeSolution?.chargeBySlot.find(
+                (c) => c.slot === idx
+              );
+              const masteryRep = activeSolution?.masteryBySlot?.find(
+                (m) => m.slot === idx
+              );
+              const isMain = slot.operatorName === resolvedMainControl;
+              const isMainPinned =
+                state.pinnedMainControl === slot.operatorName;
+
+              return (
+                <CombatSquadCard
+                  key={`squad-card-${idx}`}
+                  slotIndex={idx}
+                  loadout={wSlot}
+                  gearScope={state.gearScope}
+                  progressionSource={state.progressionSource}
+                  effectiveWeaponId={effSlot.weaponId}
+                  effectiveEquipIds={effSlot.equipIds}
+                  panel={panel}
+                  roleReport={roleRep}
+                  chargeReport={chargeRep}
+                  masteryReport={masteryRep}
+                  slot0CdReduceSec={squadSlot0CdReduceSec}
+                  squadNames={squadNames}
+                  rosterEntry={roster[slot.operatorName]}
+                  isMainControl={isMain}
+                  isMainPinned={isMainPinned}
+                  isFineTuning={fineTuneSlot === idx}
+                  isWeaponPending={slotWeaponPending}
+                  isEquipPending={slotEquipPending}
+                  isPanelPending={slotPanelPending}
+                  isChargePending={slotChargePending}
+                  onChangeSlot={(next, markCustom) =>
+                    handleChangeSlot(idx, next, markCustom)
+                  }
+                  onTogglePinMainControl={() =>
+                    handleChangePinnedMainControl(
+                      isMainPinned ? null : slot.operatorName
+                    )
+                  }
+                  onMoveSlot={(delta) => {
+                    const target = idx + delta;
+                    if (target >= 0 && target < 4) {
+                      handleSwapSquadSlots(idx, target);
+                    }
+                  }}
+                  onSwapSquadSlot={(fromIdx) => handleSwapSquadSlots(fromIdx, idx)}
+                  onDropOperator={(nm) => handleDropOperatorOnSlot(idx, nm)}
+                  onDropWeapon={(p) => handleDropWeaponOnSlot(idx, p)}
+                  onDropSuit={(p) => handleDropSuitOnSlot(idx, p)}
+                  onDropEquipPiece={(p, explicitSlot) =>
+                    handleDropEquipPieceOnSlot(idx, p, explicitSlot)
+                  }
+                  onToggleFineTune={() =>
+                    setFineTuneSlot((prev) => (prev === idx ? null : idx))
+                  }
+                  onCloseFineTune={() =>
+                    setFineTuneSlot((prev) => (prev === idx ? null : prev))
+                  }
+                  onInspectTheorycraft={() => {
+                    setTheorycraftSlot(idx);
+                    setReferenceTab("theorycraft");
+                    referenceSectionRef.current?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "nearest",
+                    });
+                  }}
+                  onOpenStatsInspector={(tab = "attributes") => {
+                    setFineTuneSlot(null);
+                    setStatsInspector({ slotIndex: idx, tab });
+                  }}
+                />
+              );
+            })}
+          </div>
+        )}
       </section>
 
       <CombatStatsInspectorModal
@@ -1053,6 +1353,7 @@ export function CombatPlannerPage({
           instruction={selectedInstruction}
           totalCues={activeSolution.cues.length}
           squad={effectiveSquad}
+          dockedMobile={!playback.isPlayerOpen}
           onSelectPrev={() =>
             setSelectedProgramIndex((prev) =>
               prev != null && prev > 0 ? prev - 1 : prev
@@ -1147,28 +1448,29 @@ export function CombatPlannerPage({
             isSameSquadStale && !isCustom ? "opacity-55" : ""
           }`}
         >
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] pb-2">
+          <div className="grid grid-cols-3 gap-1.5 border-b border-[var(--border)] pb-2 sm:flex sm:flex-wrap sm:items-center">
             {(
               [
-                ["theorycraft", "充能阈值与配装拉表", Table2],
-                ["analytics", "靶场抗性与输出占比", BarChart3],
-                ["steps", "逐拍出伤明细表", ListOrdered],
+                ["theorycraft", "充能阈值与配装拉表", "充能与拉表", Table2],
+                ["analytics", "靶场抗性与输出占比", "抗性与占比", BarChart3],
+                ["steps", "逐拍出伤明细表", "出伤明细", ListOrdered],
               ] as const
-            ).map(([tabId, title, Icon]) => {
+            ).map(([tabId, desktopTitle, mobileTitle, Icon]) => {
               const active = referenceTab === tabId;
               return (
                 <button
                   key={tabId}
                   type="button"
                   onClick={() => setReferenceTab(tabId)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded border px-3 text-xs transition-colors ${
+                  className={`inline-flex h-8.5 items-center justify-center gap-1 rounded border px-2 text-xs transition-colors sm:h-8 sm:gap-1.5 sm:px-3 ${
                     active
                       ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
                       : "border-[var(--border)] bg-[var(--surface)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{title}</span>
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{desktopTitle}</span>
+                  <span className="truncate sm:hidden">{mobileTitle}</span>
                 </button>
               );
             })}
@@ -1204,8 +1506,73 @@ export function CombatPlannerPage({
           )}
 
           {referenceTab === "steps" && (
-            <section className="overflow-x-auto rounded-md border border-[var(--border)] bg-[var(--surface)] p-3">
-              <table className="w-full min-w-[760px] border-collapse text-xs tabular-nums">
+            <section className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5 sm:p-3">
+              {/* Mobile Zero-Horizontal-Scroll Step Damage Cards (< md) */}
+              <div className="divide-y divide-[var(--border-subtle)] text-xs tabular-nums md:hidden">
+                {activeSolution.cues.map((c) => {
+                  const isSel = selectedProgramIndex === c.programIndex;
+                  return (
+                    <button
+                      key={`m-row-cue-${c.programIndex}`}
+                      type="button"
+                      onClick={() => setSelectedProgramIndex(c.programIndex)}
+                      className={`flex w-full flex-col gap-1 px-1.5 py-2 text-left transition-colors ${
+                        isSel
+                          ? "bg-[var(--accent-bg)]/45"
+                          : "active:bg-[var(--surface-subtle)]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="w-6 shrink-0 font-display-num font-bold text-[var(--ink-secondary)]">
+                            {c.pressNumber != null ? `#${c.pressNumber}` : "等"}
+                          </span>
+                          <span className="shrink-0 font-display-num text-[11px] font-semibold text-[var(--ink-muted)]">
+                            {(c.pressElapsedMs / 1000).toFixed(2)}s
+                          </span>
+                          <OperatorAvatar name={c.operatorName} size="xs" />
+                          <span className="truncate font-bold text-[var(--ink)]">
+                            {c.operatorName} {c.actionLabel}
+                          </span>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <span className="font-bold text-[var(--ink)]">
+                            {c.totalDamage > 0 ? formatWan(c.totalDamage) : "—"}
+                          </span>
+                          <span className="ml-1 font-display-num text-[10.5px] text-[var(--ink-muted)]">
+                            累{formatWan(c.cumulativeDamage)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pl-6 text-[10.5px] text-[var(--ink-muted)]">
+                        <span className="min-w-0 truncate">
+                          {c.blockedReason ? (
+                            <strong className="text-[var(--danger)]">
+                              {c.blockedReason}
+                            </strong>
+                          ) : c.coverageWarning ? (
+                            <strong className="text-[var(--warn)]">
+                              {c.coverageWarning}
+                            </strong>
+                          ) : (
+                            c.cueBadge
+                          )}
+                          {c.isOffField ? " / 脱手" : ""}
+                        </span>
+                        <span className="shrink-0">
+                          技力 {formatSpBars(c.spBefore)} →{" "}
+                          {formatSpBars(c.spAfter)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Multi-Column Step Damage Ledger (md and up) */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[760px] border-collapse text-xs tabular-nums">
                 <thead>
                   <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)]/75 text-left text-[11px] font-semibold text-[var(--ink-muted)]">
                     <th className="px-2 py-2">#</th>
@@ -1284,6 +1651,7 @@ export function CombatPlannerPage({
                   })}
                 </tbody>
               </table>
+              </div>
             </section>
           )}
         </div>

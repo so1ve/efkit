@@ -140,7 +140,7 @@ function CueOrbButton({
           loopRound: cue.loopRound,
         });
       }}
-      className="relative flex w-[80px] shrink-0 flex-col items-center text-center select-none"
+      className="relative flex w-[70px] shrink-0 snap-start flex-col items-center text-center select-none sm:w-[80px]"
     >
       {dropSide && (
         <span
@@ -483,51 +483,53 @@ export function CombatCueTrack({
       className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5 md:p-3"
     >
       {/* Top Bar: Parallel Three-Tier Tabs + Custom Rotation Controls + Action Buttons */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(["easy", "standard", "limit"] as const).map((tierKey) => {
-            const tierSol = tiers.find((t) => t.tier === tierKey);
-            const active = !isCustom && activeTier === tierKey;
-            return (
-              <button
-                key={tierKey}
-                type="button"
-                onClick={() => onSelectTier(tierKey)}
-                className={`inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-xs transition-colors ${
-                  active
-                    ? "border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] font-bold text-[var(--ink)] ring-1 ring-[var(--auto-border)]"
-                    : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                }`}
-              >
-                {active && (
-                  <Sparkles className="h-3 w-3 shrink-0 text-[var(--auto)]" />
-                )}
-                <span>{TIER_LABELS[tierKey]}</span>
-                {isPendingSolve ? (
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-3.5 w-14 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none"
-                  />
-                ) : (
-                  <>
-                    {tierSol && (
-                      <span className="font-display-num text-[11px] font-bold tabular-nums text-[var(--ink)]">
-                        {formatWan(tierSol.elapsedDps)}/s
-                      </span>
+      <div className="flex flex-col gap-2 border-b border-[var(--border-subtle)] pb-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="grid w-full grid-cols-3 gap-1.5 sm:flex sm:w-auto sm:items-center">
+            {(["easy", "standard", "limit"] as const).map((tierKey) => {
+              const tierSol = tiers.find((t) => t.tier === tierKey);
+              const active = !isCustom && activeTier === tierKey;
+              return (
+                <button
+                  key={tierKey}
+                  type="button"
+                  onClick={() => onSelectTier(tierKey)}
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded border px-1.5 py-1.5 text-xs transition-colors sm:inline-flex sm:h-8 sm:flex-row sm:gap-1.5 sm:px-2.5 sm:py-0 ${
+                    active
+                      ? "border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] font-bold text-[var(--ink)] ring-1 ring-[var(--auto-border)]"
+                      : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                    {active && (
+                      <Sparkles className="h-3 w-3 shrink-0 text-[var(--auto)]" />
                     )}
-                    {tierSol && (
-                      <span className="hidden text-[10px] text-[var(--ink-muted)] sm:inline">
-                        ({tierSol.buttonPressCount}键)
+                    <span>{TIER_LABELS[tierKey]}</span>
+                  </span>
+                  {isPendingSolve ? (
+                    <span
+                      aria-hidden="true"
+                      className="inline-block h-3.5 w-14 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none"
+                    />
+                  ) : (
+                    tierSol && (
+                      <span className="inline-flex items-baseline gap-1 whitespace-nowrap tabular-nums">
+                        <span className="font-display-num text-[11px] font-bold text-[var(--ink)]">
+                          {formatWan(tierSol.elapsedDps)}/s
+                        </span>
+                        <span className="text-[10px] text-[var(--ink-muted)]">
+                          ({tierSol.buttonPressCount}键)
+                        </span>
                       </span>
-                    )}
-                  </>
-                )}
-              </button>
-            );
-          })}
+                    )
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
           {isCustom && (
-            <>
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className="inline-flex h-8 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-2.5 text-xs font-bold text-[var(--ink)]">
                 <Lock className="h-3 w-3" />
                 <span>手排自定义轴</span>
@@ -554,7 +556,7 @@ export function CombatCueTrack({
                 <RotateCcw className="h-3 w-3" />
                 <span>恢复自动排轴</span>
               </button>
-            </>
+            </div>
           )}
 
           {!isCustom && hasUnlockedGearDiff && (
@@ -562,7 +564,7 @@ export function CombatCueTrack({
               type="button"
               onClick={onApplyMatchedGearToCards}
               title="将当前档位自动寻优的装备全部转为手动锁定，防止后续调轴或切首领时被自动替换"
-              className="inline-flex h-8 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:bg-[var(--accent-bg)] hover:text-[var(--ink)]"
+              className="hidden h-8 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:bg-[var(--accent-bg)] hover:text-[var(--ink)] sm:inline-flex"
             >
               <Lock className="h-3 w-3" />
               <span>锁定此套配装</span>
@@ -571,11 +573,11 @@ export function CombatCueTrack({
         </div>
 
         {/* Right Controls: Live Player, Multi-Lane Timeline, Derived Constraints, Edit Palette, Import/Export */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible">
           <button
             type="button"
             onClick={playback.handleTogglePlay}
-            className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-bold transition-colors ${
+            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded border px-2.5 text-xs font-bold whitespace-nowrap transition-colors sm:h-7 sm:px-2 ${
               playback.isPlayerOpen
                 ? "border-[var(--accent)] bg-[var(--accent-bright)] text-[var(--accent-ink)]"
                 : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink)] hover:border-[var(--border-strong)]"
@@ -596,16 +598,32 @@ export function CombatCueTrack({
 
           <button
             type="button"
+            aria-pressed={showPalette}
+            onClick={() => setShowPalette((v) => !v)}
+            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded border px-2 text-xs font-medium whitespace-nowrap transition-colors sm:h-7 ${
+              showPalette
+                ? "border-[var(--accent)] bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
+                : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+            }`}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span className="sm:hidden">手排</span>
+            <span className="hidden sm:inline">手排按键</span>
+          </button>
+
+          <button
+            type="button"
             aria-pressed={showMultiLane}
             onClick={() => setShowMultiLane((v) => !v)}
-            className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-semibold transition-colors ${
+            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded border px-2 text-xs font-semibold whitespace-nowrap transition-colors sm:h-7 ${
               showMultiLane
                 ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
                 : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
             }`}
           >
             <GanttChartSquare className="h-3.5 w-3.5" />
-            <span>多轨时间轴</span>
+            <span className="sm:hidden">多轨</span>
+            <span className="hidden sm:inline">多轨时间轴</span>
           </button>
 
           {derivedPoliciesMeta.length > 0 && (
@@ -614,14 +632,20 @@ export function CombatCueTrack({
               aria-expanded={showPolicyPopover}
               aria-controls="combat-derived-policy-drawer"
               onClick={() => setShowPolicyPopover((v) => !v)}
-              className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium transition-colors ${
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded border px-2 text-xs font-medium whitespace-nowrap transition-colors sm:h-7 ${
                 showPolicyPopover || activePolicyOverrideCount > 0
                   ? "border-[var(--accent)] bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
                   : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
               }`}
             >
               <Sliders className="h-3 w-3" />
-              <span>
+              <span className="sm:hidden">
+                约束
+                {activePolicyOverrideCount > 0
+                  ? `(${activePolicyOverrideCount})`
+                  : ""}
+              </span>
+              <span className="hidden sm:inline">
                 高级约束
                 {activePolicyOverrideCount > 0
                   ? ` (${activePolicyOverrideCount})`
@@ -637,37 +661,35 @@ export function CombatCueTrack({
 
           <button
             type="button"
-            aria-pressed={showPalette}
-            onClick={() => setShowPalette((v) => !v)}
-            className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium transition-colors ${
-              showPalette
-                ? "border-[var(--accent)] bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
-                : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-            }`}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>手排按键</span>
-          </button>
-
-          <button
-            type="button"
             onClick={onOpenImportModal}
-            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium whitespace-nowrap text-[var(--ink-secondary)] hover:text-[var(--ink)] sm:h-7"
           >
             <ClipboardPaste className="h-3.5 w-3.5" />
-            <span>口令导入/导出</span>
+            <span className="sm:hidden">口令</span>
+            <span className="hidden sm:inline">口令导入/导出</span>
           </button>
+
+          {!isCustom && hasUnlockedGearDiff && (
+            <button
+              type="button"
+              onClick={onApplyMatchedGearToCards}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium whitespace-nowrap text-[var(--ink-secondary)] sm:hidden"
+            >
+              <Lock className="h-3 w-3" />
+              <span>锁配装</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Concise Sub-bar: Cycle Badge + Timing Summary (or Skeleton when solving new squad) */}
+      {/* Concise Sub-bar: Cycle Badge + Timing Summary */}
       {activeSolution ? (
         <div
-          className={`mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ink-secondary)] transition-opacity ${
+          className={`mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-[var(--ink-secondary)] transition-opacity ${
             isStale ? "opacity-55" : ""
           }`}
         >
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-semibold text-[var(--ink)]">
               {activeSolution.cycleBadge}
             </span>
@@ -675,9 +697,12 @@ export function CombatCueTrack({
               驻场主控：
               <strong className="font-bold text-[var(--ink)]">
                 {activeSolution.mainControlOperator}
-              </strong>{" "}
-              (全程持续普攻重击底轨，仅需按下方 {activeSolution.buttonPressCount}{" "}
-              次技能拍点)
+              </strong>
+              <span className="hidden sm:inline">
+                {" "}
+                (全程持续普攻重击底轨，仅需按下方{" "}
+                {activeSolution.buttonPressCount} 次技能拍点)
+              </span>
             </span>
           </div>
           <span className="tabular-nums text-[var(--ink-muted)]">
@@ -688,7 +713,7 @@ export function CombatCueTrack({
                 {activeSolution.timingNote}
                 {activeSolution.tightestSlackMs > 0 &&
                   activeSolution.tightestSlackMs < 9000 && (
-                    <> / 最紧增益余量 {activeSolution.tightestSlackMs}ms</>
+                    <> / 最紧余量 {activeSolution.tightestSlackMs}ms</>
                   )}
               </>
             )}
@@ -826,7 +851,7 @@ export function CombatCueTrack({
 
               <div
                 data-round-scroller
-                className="flex min-w-0 flex-1 items-start gap-1 overflow-x-auto pb-0.5"
+                className="flex min-w-0 flex-1 snap-x items-start gap-1 overflow-x-auto pb-0.5"
               >
                 {row.indices.map((pIdx) => {
                   const cue = cueByProgramIdx.get(pIdx);

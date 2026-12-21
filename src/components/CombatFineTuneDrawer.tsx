@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, Lock, RotateCcw, Sparkles, TableProperties, X } from "lucide-react";
 import {
   ATTR_LABELS,
@@ -31,7 +32,9 @@ import { WeaponPotentialControl } from "./CombatWeaponControls";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   LevelInput,
+  ResponsivePopover,
   SelectMenu,
+  useIsMobileViewport,
   usePopoverDismiss,
 } from "./OperatorControls";
 
@@ -194,106 +197,107 @@ function SkillIconLevelCard({
         <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
       </button>
 
-      {open && (
-        <div
-          className={`absolute ${
-            alignRight ? "right-0" : "left-0"
-          } z-50 mt-1 w-48 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-xl`}
-        >
-          <div className="mb-1.5 border-b border-[var(--border-subtle)] pb-1">
-            <div className="flex items-center justify-between gap-1">
-              <span className="truncate text-[11px] font-bold text-[var(--ink)]">
-                {skillName || slotLabel}
+      <ResponsivePopover
+        open={open}
+        title={`${operatorName} ${slotLabel} (${skillName || slotLabel})`}
+        onClose={() => setOpen(false)}
+        desktopClassName={`absolute ${
+          alignRight ? "right-0" : "left-0"
+        } z-50 mt-1 w-48 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-xl`}
+      >
+        <div className="mb-1.5 border-b border-[var(--border-subtle)] pb-1">
+          <div className="flex items-center justify-between gap-1">
+            <span className="truncate text-[11px] font-bold text-[var(--ink)]">
+              {skillName || slotLabel}
+            </span>
+            <span className="shrink-0 text-[10px] text-[var(--ink-muted)]">
+              {slotLabel}
+            </span>
+          </div>
+          {masteryEntry && (
+            <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] tabular-nums">
+              <span className="font-semibold text-[var(--ink-secondary)]">
+                {masteryEntry.tierLabel}
+                {masteryEntry.casts > 0
+                  ? ` (全队 +${masteryEntry.teamDpsGainPct.toFixed(1)}%)`
+                  : ""}
               </span>
-              <span className="shrink-0 text-[10px] text-[var(--ink-muted)]">
-                {slotLabel}
+              <span className="truncate text-[var(--ink-muted)]">
+                {masteryEntry.highlightNote}
               </span>
             </div>
-            {masteryEntry && (
-              <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] tabular-nums">
-                <span className="font-semibold text-[var(--ink-secondary)]">
-                  {masteryEntry.tierLabel}
-                  {masteryEntry.casts > 0
-                    ? ` (全队 +${masteryEntry.teamDpsGainPct.toFixed(1)}%)`
-                    : ""}
-                </span>
-                <span className="truncate text-[var(--ink-muted)]">
-                  {masteryEntry.highlightNote}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-3 gap-1">
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((lv) => {
-              const active = value === lv;
-              return (
-                <button
-                  key={lv}
-                  type="button"
-                  onClick={() => {
-                    onChange(lv);
-                    setOpen(false);
-                  }}
-                  className={`h-6 rounded border text-[11px] tabular-nums transition-colors ${
-                    active
-                      ? "border-[var(--ink)] bg-[var(--ink)] font-bold text-[var(--surface)]"
-                      : "border-[var(--border-subtle)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                  }`}
-                >
-                  Lv.{lv}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-1 grid grid-cols-3 gap-1">
-            {([10, 11, 12] as const).map((lv) => {
-              const active = value === lv;
-              return (
-                <button
-                  key={lv}
-                  type="button"
-                  onClick={() => {
-                    onChange(lv);
-                    setOpen(false);
-                  }}
-                  className={`h-6 rounded border text-[11px] font-bold transition-colors ${
-                    active
-                      ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
-                      : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink)] hover:border-[var(--border-strong)]"
-                  }`}
-                >
-                  {formatSkillLevel(lv)}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-1.5 flex items-center gap-1 border-t border-[var(--border-subtle)] pt-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                onBatchAll(9);
-                setOpen(false);
-              }}
-              className="h-6 flex-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[10.5px] font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-            >
-              全设 Lv.9
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onBatchAll(12);
-                setOpen(false);
-              }}
-              className="h-6 flex-1 rounded border border-[var(--border-strong)] bg-[var(--surface)] text-[10.5px] font-bold text-[var(--ink)] hover:border-[var(--ink)]"
-            >
-              全设专三
-            </button>
-          </div>
+          )}
         </div>
-      )}
+
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-1">
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((lv) => {
+            const active = value === lv;
+            return (
+              <button
+                key={lv}
+                type="button"
+                onClick={() => {
+                  onChange(lv);
+                  setOpen(false);
+                }}
+                className={`h-8 rounded border text-xs tabular-nums transition-colors sm:h-6 sm:text-[11px] ${
+                  active
+                    ? "border-[var(--ink)] bg-[var(--ink)] font-bold text-[var(--surface)]"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                }`}
+              >
+                Lv.{lv}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-1.5 grid grid-cols-3 gap-1.5 sm:mt-1 sm:gap-1">
+          {([10, 11, 12] as const).map((lv) => {
+            const active = value === lv;
+            return (
+              <button
+                key={lv}
+                type="button"
+                onClick={() => {
+                  onChange(lv);
+                  setOpen(false);
+                }}
+                className={`h-8 rounded border text-xs font-bold transition-colors sm:h-6 sm:text-[11px] ${
+                  active
+                    ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
+                    : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink)] hover:border-[var(--border-strong)]"
+                }`}
+              >
+                {formatSkillLevel(lv)}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-2 flex items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2 sm:mt-1.5 sm:gap-1 sm:pt-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onBatchAll(9);
+              setOpen(false);
+            }}
+            className="h-8 flex-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-xs font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink)] sm:h-6 sm:text-[10.5px]"
+          >
+            全设 Lv.9
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onBatchAll(12);
+              setOpen(false);
+            }}
+            className="h-8 flex-1 rounded border border-[var(--border-strong)] bg-[var(--surface)] text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)] sm:h-6 sm:text-[10.5px]"
+          >
+            全设专三
+          </button>
+        </div>
+      </ResponsivePopover>
     </div>
   );
 }
@@ -385,13 +389,10 @@ export function CombatFineTuneDrawer({
     onChangeSlot({ ...loadout, elite: nextElite, level: clamped }, true);
   };
 
-  return (
-    <section
-      aria-label={`${loadout.operatorName} 配装与练度细调`}
-      className={`mt-1.5 space-y-2.5 border-t border-[var(--border-subtle)] pt-2 md:absolute md:top-[calc(100%+6px)] ${popoverAlignClasses(
-        slotIndex
-      )} md:z-40 md:mt-0 md:w-[440px] md:max-w-[calc(100vw-1.5rem)] md:rounded-md md:border md:border-[var(--border-strong)] md:bg-[var(--surface)] md:p-2.5 md:shadow-xl`}
-    >
+  const isMobileSheet = useIsMobileViewport("(max-width: 767px)");
+
+  const drawerBody = (
+    <>
       {/* ZONE 1: Equipment Loadout (Auto-Inferred vs User-Locked Overrides) */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-1.5">
@@ -777,7 +778,7 @@ export function CombatFineTuneDrawer({
           </div>
 
           {showExtras && (
-            <div className="mt-1.5 grid grid-cols-3 gap-1">
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3 sm:gap-1">
               {(
                 [
                   ["extraAtkPct", "攻击%"],
@@ -790,7 +791,7 @@ export function CombatFineTuneDrawer({
               ).map(([field, label]) => (
                 <label
                   key={field}
-                  className="flex h-6.5 items-center justify-between rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 text-[11px]"
+                  className="flex h-8 items-center justify-between rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs sm:h-6.5 sm:px-1.5 sm:text-[11px]"
                 >
                   <span className="text-[var(--ink-muted)]">{label}</span>
                   <input
@@ -804,7 +805,7 @@ export function CombatFineTuneDrawer({
                         [field]: Number(e.target.value) || 0,
                       })
                     }
-                    className="w-10 bg-transparent text-right text-xs font-semibold tabular-nums text-[var(--ink)] focus:outline-none"
+                    className="w-12 bg-transparent text-right text-xs font-semibold tabular-nums text-[var(--ink)] focus:outline-none sm:w-10"
                   />
                 </label>
               ))}
@@ -812,6 +813,65 @@ export function CombatFineTuneDrawer({
           )}
         </div>
       </div>
+    </>
+  );
+
+  if (isMobileSheet && typeof document !== "undefined") {
+    return createPortal(
+      <div
+        data-ef-sheet-content="true"
+        className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[1.5px] md:hidden"
+        onClick={onClose}
+      >
+        <section
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${loadout.operatorName} 配装与练度细调`}
+          onClick={(e) => e.stopPropagation()}
+          className="flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+        >
+          <div className="flex justify-center bg-[var(--surface-raised)] pt-2 pb-0.5">
+            <span
+              aria-hidden="true"
+              className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
+            />
+          </div>
+          <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-raised)] px-3.5 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="rounded bg-[var(--ink)] px-1.5 py-0.5 font-display-num text-[11px] font-bold text-[var(--surface)]">
+                0{slotIndex + 1}
+              </span>
+              <OperatorAvatar name={loadout.operatorName} size="xs" />
+              <span className="truncate text-xs font-bold text-[var(--ink)]">
+                {loadout.operatorName} 配装与练度细调
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭细调抽屉"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </header>
+          <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3.5 pb-[max(0.9rem,env(safe-area-inset-bottom))]">
+            {drawerBody}
+          </div>
+        </section>
+      </div>,
+      document.body
+    );
+  }
+
+  return (
+    <section
+      aria-label={`${loadout.operatorName} 配装与练度细调`}
+      className={`mt-1.5 space-y-2.5 border-t border-[var(--border-subtle)] pt-2 md:absolute md:top-[calc(100%+6px)] ${popoverAlignClasses(
+        slotIndex
+      )} md:z-40 md:mt-0 md:w-[440px] md:max-w-[calc(100vw-1.5rem)] md:rounded-md md:border md:border-[var(--border-strong)] md:bg-[var(--surface)] md:p-2.5 md:shadow-xl`}
+    >
+      {drawerBody}
     </section>
   );
 }

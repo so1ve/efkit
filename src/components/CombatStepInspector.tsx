@@ -246,6 +246,7 @@ export function CombatStepInspector({
   instruction,
   totalCues,
   squad,
+  dockedMobile = false,
   onSelectPrev,
   onSelectNext,
   onPlayFromCue,
@@ -259,6 +260,7 @@ export function CombatStepInspector({
   instruction?: ProgramInstruction;
   totalCues: number;
   squad: readonly SlotLoadoutState[];
+  dockedMobile?: boolean;
   onSelectPrev: () => void;
   onSelectNext: () => void;
   onPlayFromCue: () => void;
@@ -278,7 +280,11 @@ export function CombatStepInspector({
   return (
     <section
       aria-label="按键拍点检视与编辑"
-      className="rounded-md border border-[var(--accent)]/65 bg-[var(--surface)] p-3"
+      className={`rounded-md border border-[var(--accent)]/65 bg-[var(--surface)] p-2.5 sm:p-3 ${
+        dockedMobile
+          ? "max-md:fixed max-md:inset-x-2 max-md:bottom-[calc(3.6rem+env(safe-area-inset-bottom)+0.35rem)] max-md:z-30 max-md:max-h-[46dvh] max-md:overflow-y-auto max-md:overscroll-contain max-md:rounded-lg max-md:border-[var(--accent)] max-md:shadow-2xl"
+          : ""
+      }`}
     >
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
@@ -289,7 +295,7 @@ export function CombatStepInspector({
               disabled={cue.programIndex <= 0}
               onClick={onSelectPrev}
               aria-label="检视上一拍点"
-              className="inline-flex h-6 w-6 items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35"
+              className="inline-flex h-7 w-7 items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35 sm:h-6 sm:w-6"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
@@ -298,7 +304,7 @@ export function CombatStepInspector({
               disabled={cue.programIndex >= totalCues - 1}
               onClick={onSelectNext}
               aria-label="检视下一拍点"
-              className="inline-flex h-6 w-6 items-center justify-center border-l border-[var(--border)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35"
+              className="inline-flex h-7 w-7 items-center justify-center border-l border-[var(--border)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35 sm:h-6 sm:w-6"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
@@ -334,7 +340,7 @@ export function CombatStepInspector({
           <button
             type="button"
             onClick={onPlayFromCue}
-            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+            className="inline-flex h-7.5 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)] sm:h-7"
           >
             <Play className="h-3 w-3 fill-current" />
             <span>从此处播放</span>
@@ -344,7 +350,7 @@ export function CombatStepInspector({
             disabled={cue.programIndex <= 0}
             onClick={() => onMoveStep(-1)}
             title="前移一位"
-            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35"
+            className="inline-flex h-7.5 w-7.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35 sm:h-7 sm:w-7"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
           </button>
@@ -353,7 +359,7 @@ export function CombatStepInspector({
             disabled={cue.programIndex >= totalCues - 1}
             onClick={() => onMoveStep(1)}
             title="后移一位"
-            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35"
+            className="inline-flex h-7.5 w-7.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-35 sm:h-7 sm:w-7"
           >
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
@@ -361,7 +367,7 @@ export function CombatStepInspector({
             type="button"
             onClick={onDuplicateStep}
             title="复制此拍点"
-            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+            className="inline-flex h-7.5 w-7.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)] sm:h-7 sm:w-7"
           >
             <CopyPlus className="h-3.5 w-3.5" />
           </button>
@@ -369,7 +375,7 @@ export function CombatStepInspector({
             type="button"
             onClick={onDeleteStep}
             title="删除此拍点"
-            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--danger)] hover:border-[var(--danger)]"
+            className="inline-flex h-7.5 w-7.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--danger)] hover:border-[var(--danger)] sm:h-7 sm:w-7"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -377,7 +383,7 @@ export function CombatStepInspector({
             type="button"
             onClick={onClose}
             aria-label="关闭检视栏"
-            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            className="inline-flex h-7.5 w-7.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] sm:h-7 sm:w-7"
           >
             <X className="h-3.5 w-3.5" />
           </button>

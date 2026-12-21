@@ -7,7 +7,11 @@ import {
   weaponRanksForEssencePreset,
   weaponRanksForPotential,
 } from "../lib/combat";
-import { rarityColorVar, usePopoverDismiss } from "./OperatorControls";
+import {
+  rarityColorVar,
+  ResponsivePopover,
+  usePopoverDismiss,
+} from "./OperatorControls";
 
 const WEAPON_POTENTIAL_STEPS = [0, 1, 2, 3, 4, 5] as const;
 
@@ -56,7 +60,7 @@ export function WeaponPotentialControl({
   const skillEntries = wpn?.skills ?? [];
 
   return (
-    <div ref={wrapRef} className="relative inline-flex h-7 shrink-0">
+    <div ref={wrapRef} className="relative inline-flex h-full min-h-7 shrink-0">
       <button
         type="button"
         aria-label={`${operatorName} 武器潜能与基质`}
@@ -75,12 +79,14 @@ export function WeaponPotentialControl({
         <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
       </button>
 
-      {open && (
-        <div
-          className={`absolute ${
-            align === "right" ? "right-0" : "left-0"
-          } top-[calc(100%+4px)] z-50 w-72 max-w-[calc(100vw-1.5rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2.5 shadow-xl`}
-        >
+      <ResponsivePopover
+        open={open}
+        title={`${operatorName} 武器潜能与基质`}
+        onClose={() => setOpen(false)}
+        desktopClassName={`absolute ${
+          align === "right" ? "right-0" : "left-0"
+        } top-[calc(100%+4px)] z-50 w-72 max-w-[calc(100vw-1.5rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2.5 shadow-xl`}
+      >
           {/* Header: Weapon Identity + Live Ranks Summary */}
           <div className="mb-2 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
@@ -147,7 +153,7 @@ export function WeaponPotentialControl({
                     onClick={() =>
                       onChangeRanks(weaponRanksForPotential(pot, ranks))
                     }
-                    className={`h-6.5 rounded border text-[11px] tabular-nums transition-colors ${
+                    className={`h-8 rounded border text-xs tabular-nums transition-colors sm:h-6.5 sm:text-[11px] ${
                       active
                         ? "border-[var(--ink)] bg-[var(--ink)] font-bold text-[var(--surface)]"
                         : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
@@ -179,7 +185,7 @@ export function WeaponPotentialControl({
                           weaponRanksForEssencePreset(preset.key, potential)
                         )
                       }
-                      className={`h-5.5 rounded border px-1.5 text-[10.5px] transition-colors ${
+                      className={`h-7 rounded border px-2 text-[11px] transition-colors sm:h-5.5 sm:px-1.5 sm:text-[10.5px] ${
                         active
                           ? "border-[var(--ink)] bg-[var(--surface-subtle)] font-bold text-[var(--ink)]"
                           : "border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 font-medium text-[var(--ink-muted)] hover:border-[var(--border)] hover:text-[var(--ink)]"
@@ -217,10 +223,10 @@ export function WeaponPotentialControl({
                 return (
                   <div
                     key={idx}
-                    className="flex h-6.5 items-center justify-between gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/50 px-1.5 text-[11px]"
+                    className="flex h-8.5 items-center justify-between gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/50 px-2 text-xs sm:h-6.5 sm:px-1.5 sm:text-[11px]"
                   >
                     <div className="flex min-w-0 items-center gap-1">
-                      <span className="shrink-0 rounded-xs bg-[var(--surface)] px-1 py-0.2 text-[9.5px] font-medium text-[var(--ink-muted)]">
+                      <span className="shrink-0 rounded-xs bg-[var(--surface)] px-1 py-0.2 text-[10px] font-medium text-[var(--ink-muted)] sm:text-[9.5px]">
                         {kindTag}
                       </span>
                       <span className="truncate font-medium text-[var(--ink)]">
@@ -228,15 +234,15 @@ export function WeaponPotentialControl({
                       </span>
                     </div>
 
-                    <div className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
+                    <div className="inline-flex shrink-0 items-center gap-1 tabular-nums sm:gap-0.5">
                       <button
                         type="button"
                         disabled={curLv <= 1}
                         aria-label={`${skLabel} 降一级`}
                         onClick={() => setTermLv(curLv - 1)}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-30"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-30 sm:h-5 sm:w-5"
                       >
-                        <Minus className="h-2.5 w-2.5" />
+                        <Minus className="h-3 w-3 sm:h-2.5 sm:w-2.5" />
                       </button>
                       <span className="w-8 text-center font-bold text-[var(--ink)]">
                         Lv.{curLv}
@@ -246,9 +252,9 @@ export function WeaponPotentialControl({
                         disabled={curLv >= 9}
                         aria-label={`${skLabel} 升一级`}
                         onClick={() => setTermLv(curLv + 1)}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-30"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-30 sm:h-5 sm:w-5"
                       >
-                        <Plus className="h-2.5 w-2.5" />
+                        <Plus className="h-3 w-3 sm:h-2.5 sm:w-2.5" />
                       </button>
                     </div>
                   </div>
@@ -256,8 +262,7 @@ export function WeaponPotentialControl({
               })}
             </div>
           </div>
-        </div>
-      )}
+      </ResponsivePopover>
     </div>
   );
 }
@@ -287,14 +292,14 @@ export function WeaponPotentialInlineControl({
   return (
     <div
       ref={wrapRef}
-      className="relative inline-flex h-6 items-center rounded border border-[var(--border)] bg-[var(--surface)] tabular-nums"
+      className="relative inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface)] tabular-nums sm:h-6"
     >
       <button
         type="button"
         disabled={clamped <= 0}
         aria-label={`${weaponName} 降低潜能`}
         onClick={() => onChange(Math.max(0, clamped - 1))}
-        className="inline-flex h-full w-5 items-center justify-center border-r border-[var(--border-subtle)] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)] disabled:opacity-30"
+        className="inline-flex h-full w-6 items-center justify-center border-r border-[var(--border-subtle)] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)] disabled:opacity-30 sm:w-5"
       >
         <Minus className="h-2.5 w-2.5" />
       </button>
@@ -318,13 +323,18 @@ export function WeaponPotentialInlineControl({
         disabled={clamped >= 5}
         aria-label={`${weaponName} 提升潜能`}
         onClick={() => onChange(Math.min(5, clamped + 1))}
-        className="inline-flex h-full w-5 items-center justify-center border-l border-[var(--border-subtle)] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)] disabled:opacity-30"
+        className="inline-flex h-full w-6 items-center justify-center border-l border-[var(--border-subtle)] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)] disabled:opacity-30 sm:w-5"
       >
         <Plus className="h-2.5 w-2.5" />
       </button>
 
-      {open && (
-        <div className="absolute left-1/2 top-[calc(100%+4px)] z-40 flex -translate-x-1/2 items-center gap-0.5 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-lg">
+      <ResponsivePopover
+        open={open}
+        title={`${weaponName} 对比潜能`}
+        onClose={() => setOpen(false)}
+        desktopClassName="absolute left-1/2 top-[calc(100%+4px)] z-40 flex -translate-x-1/2 items-center gap-0.5 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-lg"
+      >
+        <div className="grid grid-cols-6 gap-1 sm:contents">
           {WEAPON_POTENTIAL_STEPS.map((pot) => {
             const active = clamped === pot;
             return (
@@ -335,7 +345,7 @@ export function WeaponPotentialInlineControl({
                   onChange(pot);
                   setOpen(false);
                 }}
-                className={`h-6 rounded px-1.5 text-[11px] whitespace-nowrap transition-colors ${
+                className={`h-8 rounded border border-[var(--border-subtle)] px-1.5 text-xs whitespace-nowrap transition-colors sm:h-6 sm:border-0 sm:text-[11px] ${
                   active
                     ? "bg-[var(--ink)] font-bold text-[var(--surface)]"
                     : "font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]"
@@ -346,7 +356,7 @@ export function WeaponPotentialInlineControl({
             );
           })}
         </div>
-      )}
+      </ResponsivePopover>
     </div>
   );
 }

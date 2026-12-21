@@ -369,12 +369,12 @@ export function CombatMultiLaneTimeline({
 
       {/* Scrollable Multi-Lane Viewport with Sticky Left Label Rail */}
       <div className="overflow-x-auto rounded border border-[var(--border)] bg-[var(--surface)]">
-        <div style={{ minWidth: `${trackMinPx + 128}px` }}>
+        <div style={{ minWidth: `${trackMinPx + 100}px` }}>
           {/* Row 0: Phase / Round Band Strip */}
           {phaseBands.length > 0 && (
             <div className="flex items-center border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/50">
-              <div className="sticky left-0 z-30 flex h-6 w-32 shrink-0 items-center border-r border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-[10px] font-semibold text-[var(--ink-muted)]">
-                轮次与阶段
+              <div className="sticky left-0 z-30 flex h-6 w-22 shrink-0 items-center border-r border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 text-[10px] font-semibold text-[var(--ink-muted)] sm:w-32 sm:px-2">
+                <span className="truncate">轮次与阶段</span>
               </div>
               <div
                 onClick={(e) => handleRulerClick(e.clientX)}
@@ -406,8 +406,8 @@ export function CombatMultiLaneTimeline({
 
           {/* Row 1: Time Ruler */}
           <div className="flex items-center border-b border-[var(--border)] bg-[var(--surface-subtle)]/30">
-            <div className="sticky left-0 z-30 flex h-5 w-32 shrink-0 items-center border-r border-[var(--border)] bg-[var(--surface)] px-2 text-[10px] font-semibold text-[var(--ink-muted)]">
-              现实时间轴
+            <div className="sticky left-0 z-30 flex h-5 w-22 shrink-0 items-center border-r border-[var(--border)] bg-[var(--surface)] px-1.5 text-[10px] font-semibold text-[var(--ink-muted)] sm:w-32 sm:px-2">
+              <span className="truncate">现实时间轴</span>
             </div>
             <div
               ref={trackAreaRef}
@@ -461,7 +461,7 @@ export function CombatMultiLaneTimeline({
                   className="flex items-stretch"
                 >
                   {/* Sticky Left-Aligned Operator Header (aligned avatars!) */}
-                  <div className="sticky left-0 z-30 flex h-9 w-32 shrink-0 items-center gap-1.5 border-r border-[var(--border)] bg-[var(--surface)] px-2">
+                  <div className="sticky left-0 z-30 flex h-9 w-22 shrink-0 items-center gap-1 border-r border-[var(--border)] bg-[var(--surface)] px-1.5 sm:w-32 sm:gap-1.5 sm:px-2">
                     <OperatorAvatar name={slot.operatorName} size="xs" />
                     <span className="min-w-0 flex-1 truncate text-xs font-bold text-[var(--ink)]">
                       {slot.operatorName}
@@ -729,9 +729,9 @@ export function CombatMultiLaneTimeline({
 
             {/* Row 6: Continuous Controller Normal-Attack Chain Bottom Lane */}
             <div className="flex items-stretch bg-[var(--surface-subtle)]/35">
-              <div className="sticky left-0 z-30 flex h-6 w-32 shrink-0 items-center justify-between border-r border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-[10px]">
-                <span className="font-bold text-[var(--ink-secondary)]">
-                  主控平A底轨
+              <div className="sticky left-0 z-30 flex h-6 w-22 shrink-0 items-center justify-between border-r border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 text-[10px] sm:w-32 sm:px-2">
+                <span className="truncate font-bold text-[var(--ink-secondary)]">
+                  平A底轨
                 </span>
                 {finalStrikeCount > 0 && (
                   <span className="font-display-num font-semibold text-[var(--ink-muted)]">
@@ -800,7 +800,7 @@ export function CombatMultiLaneTimeline({
                     >
                       <div
                         title={label}
-                        className="sticky left-0 z-30 flex h-5 w-32 shrink-0 items-center gap-1.5 border-r border-[var(--border)] bg-[var(--surface)] px-2 text-[10px] font-medium text-[var(--ink-secondary)]"
+                        className="sticky left-0 z-30 flex h-5 w-22 shrink-0 items-center gap-1 border-r border-[var(--border)] bg-[var(--surface)] px-1.5 text-[10px] font-medium text-[var(--ink-secondary)] sm:w-32 sm:gap-1.5 sm:px-2"
                       >
                         <span
                           style={{ backgroundColor: accent.stroke }}

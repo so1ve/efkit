@@ -652,18 +652,24 @@ export function CombatStatsInspectorModal({
       aria-modal="true"
       aria-label={`${op.name} 属性与装备加成详情`}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[1.5px] sm:items-center sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+        className="flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom)] shadow-2xl sm:max-h-[90vh] sm:rounded-lg sm:border sm:pb-0"
       >
+        <div className="flex justify-center bg-[var(--surface-subtle)]/75 pt-2 pb-0.5 sm:hidden">
+          <span
+            aria-hidden="true"
+            className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
+          />
+        </div>
         {/* Sticky Top Bar: 01..04 Squad Switcher + 2 View Tabs + Close */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)]/75 px-3 py-2">
+        <div className="flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)]/75 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div
             role="tablist"
             aria-label="切换查看小队干员"
-            className="flex flex-wrap items-center gap-1"
+            className="grid grid-cols-4 gap-1 sm:flex sm:flex-wrap sm:items-center"
           >
             {slots.map((s) => {
               if (!s.loadout.operatorName) return null;
@@ -675,17 +681,17 @@ export function CombatStatsInspectorModal({
                   role="tab"
                   aria-selected={active}
                   onClick={() => onSelectSlot(s.slotIndex)}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded border px-2 text-xs transition-colors ${
+                  className={`inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded border px-1.5 text-xs transition-colors sm:h-7 sm:justify-start sm:gap-1.5 sm:px-2 ${
                     active
                       ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
                       : "border-[var(--border)] bg-[var(--surface)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
                   }`}
                 >
-                  <span className="font-display-num text-[11px] text-[var(--ink-muted)]">
+                  <span className="hidden font-display-num text-[11px] text-[var(--ink-muted)] sm:inline">
                     0{s.slotIndex + 1}
                   </span>
                   <OperatorAvatar name={s.loadout.operatorName} size="xs" />
-                  <span>{s.loadout.operatorName}</span>
+                  <span className="truncate">{s.loadout.operatorName}</span>
                 </button>
               );
             })}
@@ -695,7 +701,7 @@ export function CombatStatsInspectorModal({
             <div
               role="tablist"
               aria-label="面板视图切换"
-              className="inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface)] p-0.5 text-xs"
+              className="grid h-8 flex-1 grid-cols-2 items-center rounded border border-[var(--border)] bg-[var(--surface)] p-0.5 text-xs sm:inline-flex sm:h-7 sm:flex-none"
             >
               <button
                 type="button"

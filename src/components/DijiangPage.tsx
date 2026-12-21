@@ -1241,7 +1241,7 @@ export function DijiangPage({
       {/* Mobile / Tablet Configuration Sheet */}
       {mobileConfigOpen && (
         <div
-          className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 backdrop-blur-[2px] sm:items-stretch sm:justify-end sm:p-3 lg:hidden"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[2px] sm:items-stretch sm:justify-end sm:p-3 lg:hidden"
           role="dialog"
           aria-modal="true"
           aria-label="排班配置"

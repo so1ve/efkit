@@ -245,41 +245,43 @@ export function RosterPage({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <SearchInput
             value={query}
             onChange={setQuery}
             size="md"
             allowClear
             placeholder="搜索干员名、职业、武器类型或基建舱室..."
-            className="min-w-52 flex-1"
+            className="w-full sm:min-w-52 sm:flex-1"
           />
 
-          <SegmentedControl
-            size="md"
-            ariaLabel="按持有状态筛选"
-            value={ownedFilter}
-            options={OWNED_FILTER_OPTIONS}
-            onChange={setOwnedFilter}
-          />
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <SegmentedControl
+              size="md"
+              ariaLabel="按持有状态筛选"
+              value={ownedFilter}
+              options={OWNED_FILTER_OPTIONS}
+              onChange={setOwnedFilter}
+            />
 
-          <SegmentedControl
-            size="md"
-            ariaLabel="按星级筛选"
-            value={rarityFilter}
-            options={RARITY_FILTER_OPTIONS}
-            onChange={setRarityFilter}
-          />
+            <SegmentedControl
+              size="md"
+              ariaLabel="按星级筛选"
+              value={rarityFilter}
+              options={RARITY_FILTER_OPTIONS}
+              onChange={setRarityFilter}
+            />
 
-          <SelectMenu
-            size="md"
-            surface="subtle"
-            ariaLabel="按基建舱室筛选"
-            value={roomFilter}
-            options={ROOM_FILTER_OPTIONS}
-            className="w-28"
-            onChange={setRoomFilter}
-          />
+            <SelectMenu
+              size="md"
+              surface="subtle"
+              ariaLabel="按基建舱室筛选"
+              value={roomFilter}
+              options={ROOM_FILTER_OPTIONS}
+              className="w-28"
+              onChange={setRoomFilter}
+            />
+          </div>
         </div>
       </section>
 

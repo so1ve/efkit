@@ -125,77 +125,9 @@ export function CombatPlaybackHud({
     >
       {/* Compact Centered Transport + Inline Recent Keys Bar (max-w-[780px] mx-auto so eyes never scan across 1300px) */}
       <div className="mx-auto flex w-full max-w-[780px] flex-col gap-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={onTogglePlay}
-              aria-label={
-                isPlaying ? "暂停播放" : isAtEnd ? "重新播放" : "继续播放"
-              }
-              className="inline-flex h-6.5 items-center gap-1 rounded border border-transparent bg-[var(--accent-bright)] px-2 text-xs font-bold text-[var(--accent-ink)] transition-all hover:brightness-95"
-            >
-              {isPlaying ? (
-                <>
-                  <Pause className="h-3 w-3 fill-current" />
-                  <span>暂停</span>
-                </>
-              ) : isAtEnd ? (
-                <>
-                  <RotateCcw className="h-3 w-3" />
-                  <span>重播</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-3 w-3 fill-current" />
-                  <span>播放</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onRestart}
-              title="回到起点"
-              aria-label="回到排轴起点"
-              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-            >
-              <RotateCcw className="h-3 w-3" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onStepPrev}
-              disabled={
-                !activeStep ||
-                activeStep.index <= (playbackWindow.steps[0]?.index ?? 0)
-              }
-              title="上一步"
-              aria-label="跳到上一步"
-              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-35"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onStepNext}
-              disabled={
-                !activeStep ||
-                activeStep.index >=
-                  (playbackWindow.steps[playbackWindow.steps.length - 1]
-                    ?.index ?? 0)
-              }
-              title="下一步"
-              aria-label="跳到下一步"
-              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-35"
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {/* Interactive Scrubber Track */}
-          <div className="flex min-w-[160px] flex-1 items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+          {/* Interactive Scrubber Track (Full-Width Top Row on Mobile; Center Flex-1 on Desktop) */}
+          <div className="order-1 flex w-full items-center gap-2 sm:order-2 sm:w-auto sm:min-w-[160px] sm:flex-1">
             <div
               ref={scrubRef}
               role="slider"
@@ -236,9 +168,9 @@ export function CombatPlaybackHud({
                   onTogglePlay();
                 }
               }}
-              className="relative h-5 flex-1 cursor-pointer select-none touch-none py-1.5"
+              className="relative h-7 flex-1 cursor-pointer select-none touch-none py-2 sm:h-5 sm:py-1.5"
             >
-              <div className="relative h-2 w-full overflow-hidden rounded-full border border-[var(--border-strong)]/60 bg-[var(--surface)]">
+              <div className="relative h-2.5 w-full overflow-hidden rounded-full border border-[var(--border-strong)]/60 bg-[var(--surface)] sm:h-2">
                 {playbackWindow.rounds.map((r) => {
                   const leftPct =
                     ((Math.max(playbackWindow.startSec, r.startTime) -
@@ -274,7 +206,7 @@ export function CombatPlaybackHud({
 
               <span
                 style={{ left: `${frame.progressPct}%` }}
-                className="pointer-events-none absolute top-1/2 h-3.5 w-2 -translate-x-1/2 -translate-y-1/2 rounded-xs border border-[var(--ink)] bg-[var(--surface)] shadow-xs"
+                className="pointer-events-none absolute top-1/2 h-4 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-xs border border-[var(--ink)] bg-[var(--surface)] shadow-xs sm:h-3.5 sm:w-2"
               />
             </div>
 
@@ -284,13 +216,91 @@ export function CombatPlaybackHud({
                 /{playbackWindow.endSec.toFixed(1)}s
               </span>
             </span>
+
+            <button
+              type="button"
+              onClick={onClose}
+              title="关闭播放器"
+              aria-label="关闭排轴播放器"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)] sm:hidden"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="order-2 flex items-center gap-1 sm:order-1">
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              aria-label={
+                isPlaying ? "暂停播放" : isAtEnd ? "重新播放" : "继续播放"
+              }
+              className="inline-flex h-7.5 items-center gap-1 rounded border border-transparent bg-[var(--accent-bright)] px-2.5 text-xs font-bold text-[var(--accent-ink)] transition-all hover:brightness-95 sm:h-6.5 sm:px-2"
+            >
+              {isPlaying ? (
+                <>
+                  <Pause className="h-3 w-3 fill-current" />
+                  <span>暂停</span>
+                </>
+              ) : isAtEnd ? (
+                <>
+                  <RotateCcw className="h-3 w-3" />
+                  <span>重播</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3 fill-current" />
+                  <span>播放</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onRestart}
+              title="回到起点"
+              aria-label="回到排轴起点"
+              className="inline-flex h-7.5 w-7.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:h-6.5 sm:w-6.5"
+            >
+              <RotateCcw className="h-3 w-3" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onStepPrev}
+              disabled={
+                !activeStep ||
+                activeStep.index <= (playbackWindow.steps[0]?.index ?? 0)
+              }
+              title="上一步"
+              aria-label="跳到上一步"
+              className="inline-flex h-7.5 w-7.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-35 sm:h-6.5 sm:w-6.5"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onStepNext}
+              disabled={
+                !activeStep ||
+                activeStep.index >=
+                  (playbackWindow.steps[playbackWindow.steps.length - 1]
+                    ?.index ?? 0)
+              }
+              title="下一步"
+              aria-label="跳到下一步"
+              className="inline-flex h-7.5 w-7.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-35 sm:h-6.5 sm:w-6.5"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="order-3 flex items-center gap-1">
             <div
               role="group"
               aria-label="播放倍速"
-              className="inline-flex h-6.5 items-center rounded border border-[var(--border)] bg-[var(--surface)] p-0.5"
+              className="inline-flex h-7.5 items-center rounded border border-[var(--border)] bg-[var(--surface)] p-0.5 sm:h-6.5"
             >
               {PLAYBACK_SPEED_OPTIONS.map((spOpt) => {
                 const active = speed === spOpt;
@@ -299,7 +309,7 @@ export function CombatPlaybackHud({
                     key={spOpt}
                     type="button"
                     onClick={() => onChangeSpeed(spOpt)}
-                    className={`h-5 rounded-xs px-1.5 font-display-num text-[11px] font-bold tabular-nums transition-colors ${
+                    className={`h-6 rounded-xs px-1.5 font-display-num text-[11px] font-bold tabular-nums transition-colors sm:h-5 ${
                       active
                         ? "bg-[var(--ink)] text-[var(--surface)]"
                         : "text-[var(--ink-secondary)] hover:text-[var(--ink)]"
@@ -316,14 +326,15 @@ export function CombatPlaybackHud({
               onClick={onToggleLoop}
               aria-pressed={loop}
               title="循环播放"
-              className={`inline-flex h-6.5 items-center gap-1 rounded border px-1.5 text-[11px] font-semibold transition-colors ${
+              aria-label="循环播放"
+              className={`inline-flex h-7.5 items-center gap-1 rounded border px-1.5 text-[11px] font-semibold transition-colors sm:h-6.5 ${
                 loop
                   ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
                   : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
               }`}
             >
               <Repeat className="h-3 w-3" />
-              <span>循环</span>
+              <span className="hidden sm:inline">循环</span>
             </button>
 
             <button
@@ -331,14 +342,15 @@ export function CombatPlaybackHud({
               onClick={onToggleFollowInspect}
               aria-pressed={followInspect}
               title="播放或拖动进度条时，下方状态面板实时同步检视当前步骤操作后状态"
-              className={`inline-flex h-6.5 items-center gap-1 rounded border px-1.5 text-[11px] font-semibold transition-colors ${
+              className={`inline-flex h-7.5 items-center gap-1 rounded border px-1.5 text-[11px] font-semibold transition-colors sm:h-6.5 ${
                 followInspect
                   ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
                   : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
               }`}
             >
               <Eye className="h-3 w-3" />
-              <span>跟随检视</span>
+              <span className="sm:hidden">跟随</span>
+              <span className="hidden sm:inline">跟随检视</span>
             </button>
 
             {activeStep && !followInspect && (
@@ -346,13 +358,13 @@ export function CombatPlaybackHud({
                 type="button"
                 onClick={onInspectActiveStep}
                 aria-pressed={isInspectingActiveStep}
-                className={`inline-flex h-6.5 items-center gap-1 rounded border px-1.5 text-[11px] font-medium transition-colors ${
+                className={`inline-flex h-7.5 items-center gap-1 rounded border px-1.5 text-[11px] font-medium transition-colors sm:h-6.5 ${
                   isInspectingActiveStep
                     ? "border-[var(--accent)] bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
                     : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
                 }`}
               >
-                <span>检视 #{activeStep.index + 1}</span>
+                <span>#{activeStep.index + 1}</span>
               </button>
             )}
 
@@ -361,7 +373,7 @@ export function CombatPlaybackHud({
               onClick={onClose}
               title="关闭播放器"
               aria-label="关闭排轴播放器"
-              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+              className="hidden h-6.5 w-6.5 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:inline-flex"
             >
               <X className="h-3.5 w-3.5" />
             </button>

@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import {
   ELITE_MAX_LEVEL,
@@ -39,7 +47,38 @@ export function formatWan(val: number): string {
 }
 
 /**
- * Dismisses an open popover/dropdown when clicking outside all `refs` or pressing Escape.
+ * SSR-safe mobile viewport hook (`< 640px` by default).
+ */
+export function useIsMobileViewport(query = "(max-width: 639px)"): boolean {
+  const [matches, setMatches] = useState<boolean>(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return false;
+    }
+    return window.matchMedia(query).matches;
+  });
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mql = window.matchMedia(query);
+    const update = () => setMatches(mql.matches);
+    update();
+    mql.addEventListener("change", update);
+    return () => mql.removeEventListener("change", update);
+  }, [query]);
+
+  return matches;
+}
+
+/**
+ * Dismisses an open popover/dropdown when pressing outside all `refs` or pressing Escape.
  */
 export function usePopoverDismiss(
   open: boolean,
@@ -53,8 +92,15 @@ export function usePopoverDismiss(
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        target instanceof Element &&
+        target.closest("[data-ef-sheet-content]")
+      ) {
+        return;
+      }
       const inside = refsRef.current.some(
         (r) => r.current && r.current.contains(target)
       );
@@ -67,13 +113,87 @@ export function usePopoverDismiss(
         onCloseRef.current();
       }
     };
-    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
+}
+
+/**
+ * Renders an anchored absolute dropdown on `sm:` and up, and portals a viewport-safe,
+ * thumb-friendly bottom sheet on mobile (`< 640px`) so menus never clip off narrow cards.
+ */
+export function ResponsivePopover({
+  open,
+  title,
+  onClose,
+  desktopClassName,
+  role,
+  ariaLabel,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  desktopClassName: string;
+  role?: string;
+  ariaLabel?: string;
+  children: ReactNode;
+}) {
+  const isMobile = useIsMobileViewport();
+
+  if (!open) return null;
+
+  if (!isMobile || typeof document === "undefined") {
+    return (
+      <div role={role} aria-label={ariaLabel} className={desktopClassName}>
+        {children}
+      </div>
+    );
+  }
+
+  return createPortal(
+    <div
+      data-ef-sheet-content="true"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[1.5px]"
+      onClick={onClose}
+    >
+      <div
+        role={role ?? "dialog"}
+        aria-modal="true"
+        aria-label={ariaLabel ?? title}
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[80dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+      >
+        <div className="flex justify-center bg-[var(--surface-raised)] pt-2 pb-0.5">
+          <span
+            aria-hidden="true"
+            className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
+          />
+        </div>
+        <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-raised)] px-3.5 py-2">
+          <span className="truncate text-xs font-bold text-[var(--ink)]">
+            {title}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭弹窗"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </header>
+        <div className="flex-1 overflow-y-auto overscroll-contain p-3 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
+          {children}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
 }
 
 export function SlashDivider() {
@@ -130,10 +250,10 @@ export function SearchInput({
   className?: string;
   ariaLabel?: string;
 }) {
-  const hCls = size === "md" ? "h-8" : "h-7";
+  const hCls = size === "md" ? "h-9 sm:h-8" : "h-8.5 sm:h-7";
   const bgCls =
     surface === "subtle" ? "bg-[var(--surface-subtle)]" : "bg-[var(--surface)]";
-  const prCls = allowClear && value ? "pr-7" : "pr-2.5";
+  const prCls = allowClear && value ? "pr-8 sm:pr-7" : "pr-2.5";
 
   return (
     <div className={`relative ${className}`}>
@@ -145,7 +265,7 @@ export function SearchInput({
         aria-label={ariaLabel}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className={`${hCls} w-full rounded border border-[var(--border)] ${bgCls} pl-8 ${prCls} text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--border-strong)] focus:outline-none`}
+        className={`${hCls} w-full rounded border border-[var(--border)] ${bgCls} pl-8 ${prCls} text-base sm:text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--border-strong)] focus:outline-none`}
       />
       {allowClear && value && (
         <button
@@ -393,14 +513,17 @@ export function SelectMenu<T extends string | number>({
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
       </button>
 
-      {open && (
-        <div
-          role="listbox"
-          aria-label={ariaLabel}
-          className={`absolute ${
-            align === "right" ? "right-0" : "left-0"
-          } z-30 mt-1 max-h-64 w-max min-w-full max-w-[min(360px,calc(100vw-2rem))] overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-lg`}
-        >
+      <ResponsivePopover
+        open={open}
+        title={ariaLabel}
+        role="listbox"
+        ariaLabel={ariaLabel}
+        onClose={() => setOpen(false)}
+        desktopClassName={`absolute ${
+          align === "right" ? "right-0" : "left-0"
+        } z-30 mt-1 max-h-64 w-max min-w-full max-w-[min(360px,calc(100vw-2rem))] overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-lg`}
+      >
+        <div className="space-y-0.5">
           {options.map((opt) => {
             const active = opt.value === value;
             return (
@@ -413,25 +536,30 @@ export function SelectMenu<T extends string | number>({
                   onChange(opt.value);
                   setOpen(false);
                 }}
-                className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs tabular-nums whitespace-nowrap transition-colors ${
+                className={`flex min-h-9 w-full items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left text-xs tabular-nums transition-colors sm:min-h-0 sm:px-2 sm:py-1 ${
                   active
                     ? "bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
                     : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
                 }`}
               >
-                {opt.icon && (
-                  <img
-                    src={opt.icon}
-                    alt=""
-                    className="h-5 w-5 shrink-0 rounded-xs border border-[var(--border-subtle)] bg-[#1e2026] object-cover"
-                  />
+                <span className="flex min-w-0 items-center gap-2">
+                  {opt.icon && (
+                    <img
+                      src={opt.icon}
+                      alt=""
+                      className="h-5 w-5 shrink-0 rounded-xs border border-[var(--border-subtle)] bg-[#1e2026] object-cover"
+                    />
+                  )}
+                  <span className="truncate">{opt.label}</span>
+                </span>
+                {active && (
+                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ink)] sm:hidden" />
                 )}
-                <span className="truncate">{opt.label}</span>
               </button>
             );
           })}
         </div>
-      )}
+      </ResponsivePopover>
     </div>
   );
 }
@@ -611,7 +739,7 @@ export function StageLevelControl({
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <LevelInput
           value={level}
           min={minLevel}
@@ -620,7 +748,7 @@ export function StageLevelControl({
           ariaLabel={`${ariaLabelPrefix}等级`}
           onChange={handleSelectLevel}
         />
-        <div className="inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface)] p-0.5">
+        <div className="no-scrollbar inline-flex h-7 max-w-full items-center overflow-x-auto rounded border border-[var(--border)] bg-[var(--surface)] p-0.5">
           {LEVEL_MILESTONES.map((lv) => (
             <button
               key={lv}
@@ -701,7 +829,7 @@ export function WeaponPicker({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex h-7 items-center rounded ${bg} ${triggerPadCls} text-xs text-[var(--ink)] transition-colors ${
+        className={`inline-flex h-full min-h-7 items-center rounded ${bg} ${triggerPadCls} text-xs text-[var(--ink)] transition-colors ${
           fullWidth ? "w-full justify-between" : "max-w-full"
         }`}
       >
@@ -737,96 +865,99 @@ export function WeaponPicker({
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
       </button>
 
-      {open && (
-        <div className="absolute left-0 z-30 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-lg">
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            allowClear
-            placeholder={`搜索${WEAPON_TYPE_LABEL[op?.weaponType ?? 1] ?? "武器"}或词条（如 充能、夜幕）...`}
-            className="mb-1.5"
-          />
-          <div className="max-h-64 space-y-0.5 overflow-y-auto">
-            {filtered.map((w) => {
-              const active = w.id === selected?.id;
-              const isSig = w.id === signatureId;
-              const isRec = recIds.has(w.id);
-              const ew = ESSENCE_CATALOG.weapons[w.id];
-              const statLine = ew
-                ? `${shortPrimName(ew.terms[0])} / ${shortPrimName(ew.terms[1])} / ${ew.specialtySkill.replace(/\u00b7/g, " ")}`
-                : "";
-              return (
-                <button
-                  key={w.id}
-                  type="button"
-                  draggable
-                  onDragStart={(e) =>
-                    startEfkitDrag(
-                      e,
-                      {
-                        channel: "combat-weapon",
-                        weaponId: w.id,
-                        weaponName: w.name.replace(/\u00b7/g, " "),
-                        weaponType: w.weaponType,
-                      },
-                      {
-                        kind: "pill",
-                        badge: "武器",
-                        label: w.name.replace(/\u00b7/g, " "),
-                        iconUrl: w.icon,
-                      }
-                    )
-                  }
-                  onDragEnd={clearEfkitDrag}
-                  onClick={() => {
-                    onChange(w.id);
-                    setOpen(false);
-                    setQuery("");
-                  }}
-                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
-                    active
-                      ? "bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
-                      : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
-                  }`}
-                >
-                  <img
-                    src={w.icon}
-                    alt={w.name}
-                    className="h-7 w-7 shrink-0 rounded-xs bg-[var(--surface-subtle)] object-contain"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1">
-                      <span className="truncate font-semibold">
-                        {w.name.replace(/\u00b7/g, " ")}
+      <ResponsivePopover
+        open={open}
+        title={`${operatorName} 选择武器`}
+        onClose={() => setOpen(false)}
+        desktopClassName="absolute left-0 z-30 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-lg"
+      >
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          allowClear
+          placeholder={`搜索${WEAPON_TYPE_LABEL[op?.weaponType ?? 1] ?? "武器"}或词条（如 充能、夜幕）...`}
+          className="mb-2 sm:mb-1.5"
+        />
+        <div className="space-y-1 sm:max-h-64 sm:space-y-0.5 sm:overflow-y-auto">
+          {filtered.map((w) => {
+            const active = w.id === selected?.id;
+            const isSig = w.id === signatureId;
+            const isRec = recIds.has(w.id);
+            const ew = ESSENCE_CATALOG.weapons[w.id];
+            const statLine = ew
+              ? `${shortPrimName(ew.terms[0])} / ${shortPrimName(ew.terms[1])} / ${ew.specialtySkill.replace(/\u00b7/g, " ")}`
+              : "";
+            return (
+              <button
+                key={w.id}
+                type="button"
+                draggable
+                onDragStart={(e) =>
+                  startEfkitDrag(
+                    e,
+                    {
+                      channel: "combat-weapon",
+                      weaponId: w.id,
+                      weaponName: w.name.replace(/\u00b7/g, " "),
+                      weaponType: w.weaponType,
+                    },
+                    {
+                      kind: "pill",
+                      badge: "武器",
+                      label: w.name.replace(/\u00b7/g, " "),
+                      iconUrl: w.icon,
+                    }
+                  )
+                }
+                onDragEnd={clearEfkitDrag}
+                onClick={() => {
+                  onChange(w.id);
+                  setOpen(false);
+                  setQuery("");
+                }}
+                className={`flex min-h-11 w-full items-center gap-2.5 rounded px-2.5 py-2 text-left text-xs transition-colors sm:min-h-0 sm:gap-2 sm:px-2 sm:py-1.5 ${
+                  active
+                    ? "bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
+                    : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                }`}
+              >
+                <img
+                  src={w.icon}
+                  alt={w.name}
+                  className="h-8 w-8 shrink-0 rounded-xs bg-[var(--surface-subtle)] object-contain sm:h-7 sm:w-7"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1">
+                    <span className="truncate font-semibold">
+                      {w.name.replace(/\u00b7/g, " ")}
+                    </span>
+                    {isSig ? (
+                      <span className="shrink-0 rounded-xs bg-[var(--accent-bright)] px-1 py-0.5 text-[9.5px] font-bold leading-none text-[var(--accent-ink)]">
+                        首推
                       </span>
-                      {isSig ? (
-                        <span className="shrink-0 rounded-xs bg-[var(--accent-bright)] px-1 py-0.5 text-[9.5px] font-bold leading-none text-[var(--accent-ink)]">
-                          首推
-                        </span>
-                      ) : isRec ? (
-                        <span className="shrink-0 rounded-xs border border-[var(--border)] bg-[var(--surface-subtle)] px-1 py-0.5 text-[9.5px] leading-none text-[var(--ink-secondary)]">
-                          推荐
-                        </span>
-                      ) : null}
-                    </div>
-                    {statLine && (
-                      <div className="mt-0.5 truncate text-[10.5px] font-normal text-[var(--ink-muted)]">
-                        {statLine}
-                      </div>
-                    )}
+                    ) : isRec ? (
+                      <span className="shrink-0 rounded-xs border border-[var(--border)] bg-[var(--surface-subtle)] px-1 py-0.5 text-[9.5px] leading-none text-[var(--ink-secondary)]">
+                        推荐
+                      </span>
+                    ) : null}
                   </div>
-                  <span
-                    className="w-6 shrink-0 text-right text-[11px] font-semibold tabular-nums"
-                    style={{ color: rarityColorVar(w.rarity) }}
-                  >
-                    {w.rarity}★
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  {statLine && (
+                    <div className="mt-0.5 truncate text-[10.5px] font-normal text-[var(--ink-muted)]">
+                      {statLine}
+                    </div>
+                  )}
+                </div>
+                <span
+                  className="w-6 shrink-0 text-right text-[11px] font-semibold tabular-nums"
+                  style={{ color: rarityColorVar(w.rarity) }}
+                >
+                  {w.rarity}★
+                </span>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </ResponsivePopover>
     </div>
   );
 }

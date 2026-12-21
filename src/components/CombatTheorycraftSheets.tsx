@@ -87,7 +87,103 @@ export function ChargeTiersSheet({
 
   return (
     <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-12">
-      <div className="overflow-x-auto lg:col-span-8">
+      <div className="lg:col-span-8">
+        <div className="space-y-2 md:hidden">
+          {rows.map((row, rIdx) => (
+            <div
+              key={`m-tier-${row.tierLabel}-${rIdx}`}
+              className={`rounded border p-2.5 text-xs tabular-nums ${
+                row.isCurrent
+                  ? "border-[var(--accent)] bg-[var(--accent-bg)]/40"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-[var(--ink)]">
+                      {row.suitName} ({row.tierLabel})
+                    </span>
+                    {row.isCurrent && (
+                      <span className="rounded bg-[var(--accent-bright)] px-1.5 py-0.2 text-[10px] font-bold text-[var(--accent-ink)]">
+                        当前
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <EquipMiniStrip
+                      equipIds={row.equipIds}
+                      forge={forge}
+                      mainLabel={mainLabel}
+                      subLabel={subLabel}
+                      size="sm"
+                    />
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
+                    {row.equipNames.join(" / ")}
+                  </div>
+                </div>
+                {row.isCurrent ? (
+                  <span className="shrink-0 text-[11px] font-semibold text-[var(--ink-muted)]">
+                    使用中
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSlot(
+                        activeSlotIdx,
+                        {
+                          ...focusSlot,
+                          equipIds: [...row.equipIds],
+                          equipLocked: [true, true, true, true],
+                        },
+                        `切换「${focusSlot.operatorName}」至 ${row.suitName} (${row.tierLabel})`
+                      )
+                    }
+                    className="inline-flex h-7 shrink-0 items-center rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)]"
+                  >
+                    换上
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-2 grid grid-cols-3 gap-1.5 rounded bg-[var(--surface)]/80 px-2 py-1.5 text-[11px]">
+                <div>
+                  <div className="text-[10px] text-[var(--ink-muted)]">充能</div>
+                  <div className="font-display-num font-bold text-[var(--ink)]">
+                    {(row.ultChargeEff * 100).toFixed(1)}%{" "}
+                    {row.meetsRequirement ? (
+                      <span className="text-[10px] text-[var(--ok)]">达标</span>
+                    ) : (
+                      <span className="text-[10px] text-[var(--warn)]">
+                        缺
+                        {(
+                          Math.max(0, requiredChargeEff - row.ultChargeEff) * 100
+                        ).toFixed(1)}
+                        %
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-[var(--ink-muted)]">个人总伤</div>
+                  <div className="font-semibold text-[var(--ink)]">
+                    {formatWan(row.personalDamage)}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] text-[var(--ink-muted)]">全队秒伤</div>
+                  <div className="font-bold text-[var(--ink)]">
+                    {formatWan(row.teamElapsedDps)}/s ({row.relTeamPct.toFixed(1)}%)
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="hidden overflow-x-auto md:block">
         <table className="w-full min-w-[560px] border-collapse text-xs tabular-nums">
           <thead>
             <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)]/75 text-left text-[11px] font-semibold text-[var(--ink-muted)]">
@@ -204,6 +300,7 @@ export function ChargeTiersSheet({
             ))}
           </tbody>
         </table>
+        </div>
       </div>
 
       <CombatChargeCalculator
@@ -322,14 +419,14 @@ export function WeaponSpreadsheetSheet({
     <div className="mt-3 space-y-2.5">
       {/* Unified Weapon Potential Comparison Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 px-2.5 py-1.5 text-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-semibold text-[var(--ink-secondary)]">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+          <span className="shrink-0 font-semibold text-[var(--ink-secondary)]">
             对比潜能
           </span>
           <div
             role="group"
             aria-label="武器拉表统一对比潜能"
-            className="inline-flex flex-wrap items-center gap-0.5 rounded border border-[var(--border)] bg-[var(--surface)] p-0.5"
+            className="no-scrollbar flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded border border-[var(--border)] bg-[var(--surface)] p-0.5"
           >
             {GLOBAL_WPN_POT_OPTIONS.map((opt) => {
               const active = globalPotMode === opt.value && !hasRowOverrides;
@@ -375,7 +472,179 @@ export function WeaponSpreadsheetSheet({
         </span>
       </div>
 
-      <div className="overflow-x-auto">
+      {/* Mobile weapon comparison cards */}
+      <div className="space-y-2 md:hidden">
+        {resolvedRows.map(
+          ({
+            row: w,
+            pot,
+            isRowOverridden,
+            activeTier,
+            maxTier,
+          }) => {
+            if (!activeTier) return null;
+            const pct =
+              metricBasis === "personal"
+                ? activeTier.relPersonalPct
+                : activeTier.relTeamPct;
+            const maxPct =
+              metricBasis === "personal"
+                ? (maxTier?.relPersonalPct ?? pct)
+                : (maxTier?.relTeamPct ?? pct);
+            const solidWidth = Math.max(4, Math.min(100, (pct / maxBar) * 100));
+            const ceilingWidth = Math.max(
+              solidWidth,
+              Math.min(100, (maxPct / maxBar) * 100)
+            );
+            const isExactEquipped =
+              w.isCurrentWeapon && pot === curEquippedPot;
+            const wMeta = COMBAT_CATALOG.weapons[w.weaponId];
+
+            return (
+              <div
+                key={`m-wpn-${w.weaponId}`}
+                className={`rounded border p-2.5 text-xs tabular-nums ${
+                  w.isCurrentWeapon
+                    ? "border-[var(--accent)] bg-[var(--accent-bg)]/40"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    {wMeta?.icon && (
+                      <img
+                        src={wMeta.icon}
+                        alt={w.weaponName}
+                        draggable={false}
+                        className="h-8 w-8 shrink-0 rounded-xs bg-[var(--surface-subtle)] object-contain"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="font-bold text-[var(--ink)]">
+                          {w.weaponName}
+                        </span>
+                        <span
+                          className="text-[11px] font-semibold"
+                          style={{ color: rarityColorVar(w.rarity) }}
+                        >
+                          {w.rarity}★
+                        </span>
+                        {w.isSignature ? (
+                          <span className="rounded-xs bg-[var(--accent-bright)] px-1 py-0.2 text-[10px] font-bold text-[var(--accent-ink)]">
+                            首推
+                          </span>
+                        ) : w.isRecommended ? (
+                          <span className="rounded-xs border border-[var(--border)] bg-[var(--surface-subtle)] px-1 py-0.2 text-[10px] text-[var(--ink-secondary)]">
+                            推荐
+                          </span>
+                        ) : null}
+                        {w.isCurrentWeapon && (
+                          <span className="rounded-xs bg-[var(--ink)] px-1 py-0.2 text-[10px] font-bold text-[var(--surface)]">
+                            当前
+                          </span>
+                        )}
+                      </div>
+                      {w.skillSummary && (
+                        <div className="mt-0.5 line-clamp-1 text-[10.5px] text-[var(--ink-muted)]">
+                          {w.skillSummary}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <WeaponPotentialInlineControl
+                      weaponName={w.weaponName}
+                      value={pot}
+                      isOverridden={isRowOverridden}
+                      onChange={(nextPot) =>
+                        setPerWeaponPot((prev) => ({
+                          ...prev,
+                          [w.weaponId]: nextPot,
+                        }))
+                      }
+                    />
+                    {isExactEquipped ? (
+                      <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+                        使用中
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeSlot(
+                            activeSlotIdx,
+                            {
+                              ...focusSlot,
+                              weaponId: w.weaponId,
+                              weaponRanks: [...activeTier.weaponRanks],
+                              weaponLocked: true,
+                            },
+                            `切换「${focusSlot.operatorName}」武器为 ${w.weaponName} (${formatWeaponPotentialLabel(pot)})`
+                          )
+                        }
+                        className="inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px] font-semibold text-[var(--ink)]"
+                      >
+                        换上
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-2 flex items-center gap-2">
+                  <div className="relative h-2 flex-1 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                    {ceilingWidth > solidWidth + 0.5 && (
+                      <div
+                        className="absolute inset-y-0 left-0 rounded-full bg-[var(--cat-op)]/25"
+                        style={{ width: `${ceilingWidth}%` }}
+                      />
+                    )}
+                    <div
+                      className={`relative h-full rounded-full ${
+                        w.isCurrentWeapon
+                          ? "bg-[var(--accent-bright)]"
+                          : "bg-[var(--cat-op)]"
+                      }`}
+                      style={{ width: `${solidWidth}%` }}
+                    />
+                  </div>
+                  <span className="w-12 text-right font-display-num text-xs font-bold text-[var(--ink)]">
+                    {pct.toFixed(1)}%
+                  </span>
+                </div>
+
+                <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--ink-secondary)]">
+                  <span>
+                    攻 {Math.round(activeTier.panelAtk).toLocaleString()} / 充{" "}
+                    <span
+                      className={
+                        activeTier.meetsCharge
+                          ? ""
+                          : "font-semibold text-[var(--warn)]"
+                      }
+                    >
+                      {(activeTier.ultChargeEff * 100).toFixed(1)}%
+                    </span>
+                  </span>
+                  <span>
+                    个人{" "}
+                    <strong className="text-[var(--ink)]">
+                      {formatWan(activeTier.personalDamage)}
+                    </strong>{" "}
+                    / 全队{" "}
+                    <strong className="text-[var(--ink)]">
+                      {formatWan(activeTier.teamElapsedDps)}/s
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            );
+          }
+        )}
+      </div>
+
+      <div className="hidden overflow-x-auto md:block">
         <table className="w-full min-w-[720px] border-collapse text-xs tabular-nums">
           <thead>
             <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)]/75 text-left text-[11px] font-semibold text-[var(--ink-muted)]">
@@ -620,7 +889,119 @@ export function SuitSpreadsheetSheet({
   );
 
   return (
-    <div className="mt-3 overflow-x-auto">
+    <div className="mt-3">
+      <div className="space-y-2 md:hidden">
+        {rows.map((s, idx) => {
+          const pct =
+            metricBasis === "personal" ? s.relPersonalPct : s.relTeamPct;
+          return (
+            <div
+              key={`m-suit-${s.suitId}-${idx}`}
+              className={`rounded border p-2.5 text-xs tabular-nums ${
+                s.isCurrent
+                  ? "border-[var(--accent)] bg-[var(--accent-bg)]/40"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <img
+                      src={resolveSuitIcon(s.suitId)}
+                      alt={s.suitName}
+                      loading="lazy"
+                      draggable={false}
+                      className="h-6 w-6 shrink-0 rounded-xs border border-[var(--border)] bg-[var(--surface-subtle)] object-contain p-0.5"
+                    />
+                    <span className="font-bold text-[var(--ink)]">
+                      {s.suitName}
+                    </span>
+                    {s.isCurrent && (
+                      <span className="rounded bg-[var(--ink)] px-1.5 py-0.2 text-[10px] font-bold text-[var(--surface)]">
+                        当前
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <EquipMiniStrip
+                      equipIds={s.equipIds}
+                      activeSuitId={s.suitId}
+                      forge={focusSlot.equipForge ?? 3}
+                      size="xs"
+                    />
+                    <span className="truncate text-[11px] text-[var(--ink-muted)]">
+                      {s.equipSummary}
+                    </span>
+                  </div>
+                </div>
+                {s.isCurrent ? (
+                  <span className="shrink-0 text-[11px] font-semibold text-[var(--ink-muted)]">
+                    使用中
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSlot(
+                        activeSlotIdx,
+                        {
+                          ...focusSlot,
+                          equipIds: [...s.equipIds],
+                          equipLocked: [true, true, true, true],
+                        },
+                        `切换「${focusSlot.operatorName}」装备为 ${s.suitName}`
+                      )
+                    }
+                    className="inline-flex h-7 shrink-0 items-center rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)]"
+                  >
+                    换上
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-2">
+                <RelativePctBar
+                  pct={pct}
+                  maxBar={maxBar}
+                  barClassName={
+                    s.isCurrent
+                      ? "bg-[var(--accent-bright)]"
+                      : s.meetsCharge
+                        ? "bg-[var(--ok)]"
+                        : "bg-[var(--warn)]"
+                  }
+                />
+              </div>
+
+              <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--ink-secondary)]">
+                <span>
+                  攻 {Math.round(s.panelAtk).toLocaleString()} / 充{" "}
+                  {(s.ultChargeEff * 100).toFixed(1)}%{" "}
+                  {s.meetsCharge ? (
+                    <span className="font-semibold text-[var(--ok)]">达标</span>
+                  ) : (
+                    <span className="font-semibold text-[var(--warn)]">
+                      缺充能
+                    </span>
+                  )}
+                </span>
+                <span>
+                  个人{" "}
+                  <strong className="text-[var(--ink)]">
+                    {formatWan(s.personalDamage)}
+                  </strong>{" "}
+                  / 全队{" "}
+                  <strong className="text-[var(--ink)]">
+                    {formatWan(s.teamElapsedDps)}/s
+                  </strong>
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="hidden overflow-x-auto md:block">
       <table className="w-full min-w-[720px] border-collapse text-xs tabular-nums">
         <thead>
           <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)]/75 text-left text-[11px] font-semibold text-[var(--ink-muted)]">
@@ -760,6 +1141,7 @@ export function SuitSpreadsheetSheet({
           })}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
@@ -787,7 +1169,109 @@ export function PotentialLadderSheet({
   );
 
   return (
-    <div className="mt-3 overflow-x-auto">
+    <div className="mt-3">
+      <div className="space-y-2 md:hidden">
+        {rows.map((p) => {
+          const relPct =
+            metricBasis === "personal"
+              ? p.relFromP0r1PersonalPct
+              : p.relFromP0r1TeamPct;
+          return (
+            <div
+              key={`m-pot-${p.label}`}
+              className={`rounded border p-2.5 text-xs tabular-nums ${
+                p.isCurrent
+                  ? "border-[var(--accent)] bg-[var(--accent-bg)]/40"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="inline-flex min-w-10 items-center justify-center rounded bg-[var(--ink)] px-1.5 py-0.5 font-display-num text-xs font-bold text-[var(--surface)]">
+                    {p.label}
+                  </span>
+                  {p.isCurrent && (
+                    <span className="rounded bg-[var(--accent-bright)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-ink)]">
+                      当前
+                    </span>
+                  )}
+                  {Math.abs(p.stepGainPct) > 0.02 && (
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        p.stepGainPct > 0
+                          ? "text-[var(--ok)]"
+                          : "text-[var(--ink-muted)]"
+                      }`}
+                    >
+                      单步 {p.stepGainPct >= 0 ? "+" : ""}
+                      {p.stepGainPct.toFixed(1)}%
+                    </span>
+                  )}
+                </div>
+
+                {p.isCurrent ? (
+                  <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                    使用中
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSlot(
+                        activeSlotIdx,
+                        {
+                          ...focusSlot,
+                          potential: Math.max(
+                            0,
+                            Math.min(5, p.potential)
+                          ) as SlotLoadoutState["potential"],
+                          weaponRanks: weaponRanksFromRefine(p.refine),
+                        },
+                        `应用「${focusSlot.operatorName}」${p.label} 配置`
+                      )
+                    }
+                    className="inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11px] font-semibold text-[var(--ink)]"
+                  >
+                    应用
+                  </button>
+                )}
+              </div>
+
+              {p.note && (
+                <div className="mt-1 text-[11px] text-[var(--ink-secondary)]">
+                  {p.note}
+                </div>
+              )}
+
+              <div className="mt-2">
+                <RelativePctBar
+                  pct={relPct}
+                  maxBar={maxBar}
+                  barClassName={
+                    p.isCurrent
+                      ? "bg-[var(--accent-bright)]"
+                      : "bg-[var(--cat-op)]"
+                  }
+                />
+              </div>
+
+              <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--ink-secondary)]">
+                <span>
+                  {Math.round(p.effectiveUltCost)}能 /{" "}
+                  {Math.round(p.panelAtk).toLocaleString()}攻
+                </span>
+                <strong className="text-[var(--ink)]">
+                  {metricBasis === "personal"
+                    ? formatWan(p.personalDamage)
+                    : `${formatWan(p.teamElapsedDps)}/s`}
+                </strong>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="hidden overflow-x-auto md:block">
       <table className="w-full min-w-[740px] border-collapse text-xs tabular-nums">
         <thead>
           <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)]/75 text-left text-[11px] font-semibold text-[var(--ink-muted)]">
@@ -907,6 +1391,7 @@ export function PotentialLadderSheet({
           })}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
@@ -1051,7 +1536,54 @@ export function MasteryPrioritySheet({
   return (
     <div className="mt-3 space-y-3">
       {/* Part A: Squad-Wide Non-Strict Mastery Priority Overview */}
-      <div className="overflow-x-auto rounded border border-[var(--border-subtle)]">
+      <div className="space-y-2 md:hidden">
+        {effectiveSquad.map((slot, idx) => {
+          if (!slot.operatorName) return null;
+          const rep = masteryList.find((m) => m.slot === idx);
+          const rl = solution.resolvedRoles.find((r) => r.slot === idx);
+          if (!rep) return null;
+          const skipped = rep.skills.filter((s) => s.priorityTier === 0);
+          const isSelected = idx === activeSlotIdx;
+          return (
+            <button
+              key={`m-mst-${idx}-${slot.operatorName}`}
+              type="button"
+              onClick={() => onSelectFocusSlot(idx)}
+              className={`w-full rounded border p-2.5 text-left text-xs tabular-nums transition-colors ${
+                isSelected
+                  ? "border-[var(--accent)] bg-[var(--accent-bg)]/45"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <OperatorAvatar name={slot.operatorName} size="xs" />
+                  <span className="font-bold text-[var(--ink)]">
+                    {slot.operatorName}
+                  </span>
+                  <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.2 text-[10px] text-[var(--ink-muted)]">
+                    {rl?.badge ??
+                      RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}
+                  </span>
+                </div>
+                <span className="font-display-num text-xs font-bold text-[var(--ok)]">
+                  +{rep.fullM3TeamGainPct.toFixed(1)}%
+                </span>
+              </div>
+              <div className="mt-1.5">
+                <OperatorMasteryChain report={rep} />
+              </div>
+              {skipped.length > 0 && (
+                <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                  可缓: {skipped.map((s) => s.slotLabel).join(" / ")}
+                </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="hidden overflow-x-auto rounded border border-[var(--border-subtle)] md:block">
         <table className="w-full min-w-[660px] border-collapse text-xs tabular-nums">
           <thead>
             <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)]/75 text-left text-[11px] font-semibold text-[var(--ink-muted)]">
@@ -1115,7 +1647,111 @@ export function MasteryPrioritySheet({
 
       {/* Part B: Focused Operator 4-Skill Lv.9 -> M3 Attribution Breakdown */}
       {focusReport && focusSlot && (
-        <div className="overflow-x-auto">
+        <>
+          <div className="space-y-2 md:hidden">
+            {sortedFocusSkills.map((sk) => {
+              const iconSrc = focusOp?.skills[sk.slotKey]?.icon ?? "";
+              const curLv = focusSlot.skillLevels[sk.skillIndex] ?? 12;
+              const barWidth =
+                sk.teamDpsGainPct > 0.02
+                  ? Math.max(
+                      5,
+                      Math.min(100, (sk.teamDpsGainPct / maxSkillGain) * 100)
+                    )
+                  : 0;
+              const usageText =
+                sk.casts === 0
+                  ? "未施放"
+                  : sk.slotKey === "attack"
+                    ? `${sk.casts} 套`
+                    : `${sk.casts} 次`;
+              return (
+                <div
+                  key={`m-sk-${sk.slotKey}`}
+                  className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/30 p-2.5 text-xs tabular-nums"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${MASTERY_SLOT_RING[sk.slotKey]}`}
+                      >
+                        {iconSrc ? (
+                          <img
+                            src={iconSrc}
+                            alt=""
+                            loading="lazy"
+                            draggable={false}
+                            className="h-3.5 w-3.5 select-none object-contain"
+                          />
+                        ) : null}
+                      </span>
+                      <div>
+                        <span className="font-bold text-[var(--ink)]">
+                          {sk.skillName}
+                        </span>
+                        <span className="ml-1.5 text-[11px] text-[var(--ink-muted)]">
+                          {sk.slotLabel} / {usageText}
+                        </span>
+                      </div>
+                    </div>
+
+                    {curLv >= 12 ? (
+                      <span className="text-[11px] font-semibold text-[var(--ink)]">
+                        专三
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next: [number, number, number, number] = [
+                            ...focusSlot.skillLevels,
+                          ];
+                          next[sk.skillIndex] = 12;
+                          onChangeSlot(
+                            activeSlotIdx,
+                            { ...focusSlot, skillLevels: next },
+                            `将「${focusSlot.operatorName}」${sk.slotLabel}升至专三`
+                          );
+                        }}
+                        className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px] font-semibold text-[var(--ink)]"
+                      >
+                        <span>{formatSkillLevel(curLv)} -&gt; 专三</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {sk.highlightNote && (
+                    <div className="mt-1 text-[11px] text-[var(--ink-secondary)]">
+                      {sk.tierLabel}: {sk.highlightNote}
+                    </div>
+                  )}
+
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                      {barWidth > 0 && (
+                        <div
+                          className={`h-full rounded-full ${
+                            sk.priorityTier === 1
+                              ? "bg-[var(--accent-bright)]"
+                              : "bg-[var(--cat-op)]"
+                          }`}
+                          style={{ width: `${barWidth}%` }}
+                        />
+                      )}
+                    </div>
+                    <span className="font-display-num text-xs font-bold text-[var(--ink)]">
+                      全队{" "}
+                      {sk.teamDpsGainPct > 0.02
+                        ? `+${sk.teamDpsGainPct.toFixed(1)}%`
+                        : "0.0%"}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[680px] border-collapse text-xs tabular-nums">
             <thead>
               <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)]/75 text-left text-[11px] font-semibold text-[var(--ink-muted)]">
@@ -1263,7 +1899,8 @@ export function MasteryPrioritySheet({
               })}
             </tbody>
           </table>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

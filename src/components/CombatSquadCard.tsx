@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   GripVertical,
   Lock,
   SlidersHorizontal,
@@ -51,6 +52,7 @@ import { WeaponPotentialControl } from "./CombatWeaponControls";
 import { OperatorAvatar } from "./OperatorAvatar";
 import {
   rarityColorVar,
+  ResponsivePopover,
   SearchInput,
   SelectMenu,
   usePopoverDismiss,
@@ -100,7 +102,7 @@ function CombatRoleIntentSelector({
     : SHORT_ROLE_LABELS[roleIntent];
 
   return (
-    <div ref={wrapRef} className="relative inline-flex h-8 shrink-0">
+    <div ref={wrapRef} className="relative inline-flex h-9 shrink-0 sm:h-8">
       <button
         type="button"
         aria-label={`${operatorName} 战术定位`}
@@ -111,7 +113,7 @@ function CombatRoleIntentSelector({
             : `已手动指定定位：${ROLE_INTENT_LABELS[roleIntent]}（点击可恢复自动推断）`
         }
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex h-full items-center gap-1 rounded px-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+        className={`inline-flex h-full items-center gap-1 rounded px-2 text-xs font-semibold whitespace-nowrap transition-colors sm:px-1.5 ${
           isAuto
             ? "border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] text-[var(--ink)] hover:border-[var(--auto)]"
             : "border border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
@@ -126,60 +128,63 @@ function CombatRoleIntentSelector({
         <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
       </button>
 
-      {open && (
-        <div className="absolute right-0 z-40 mt-1 w-48 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-xl">
-          <button
-            type="button"
-            onClick={() => {
-              onChange("auto");
-              setOpen(false);
-            }}
-            className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
-              isAuto
-                ? "bg-[var(--auto-bg)] font-bold text-[var(--ink)]"
-                : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
-            }`}
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5 text-[var(--auto)]" />
-              <span>自动推断定位</span>
-            </span>
-            <span className="text-[10.5px] text-[var(--ink-muted)]">
-              {SHORT_ROLE_LABELS[resolved]}
-            </span>
-          </button>
+      <ResponsivePopover
+        open={open}
+        title={`${operatorName} 战术定位`}
+        onClose={() => setOpen(false)}
+        desktopClassName="absolute right-0 z-40 mt-1 w-48 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-xl"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            onChange("auto");
+            setOpen(false);
+          }}
+          className={`flex min-h-10 w-full items-center justify-between gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors sm:min-h-0 sm:px-2 sm:py-1.5 ${
+            isAuto
+              ? "bg-[var(--auto-bg)] font-bold text-[var(--ink)]"
+              : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5 text-[var(--auto)]" />
+            <span>自动推断定位</span>
+          </span>
+          <span className="text-[10.5px] text-[var(--ink-muted)]">
+            {SHORT_ROLE_LABELS[resolved]}
+          </span>
+        </button>
 
-          <div className="my-1 border-t border-[var(--border-subtle)]" />
+        <div className="my-1 border-t border-[var(--border-subtle)]" />
 
-          {(
-            [
-              ["primary_core", ROLE_INTENT_LABELS.primary_core],
-              ["sub_core", ROLE_INTENT_LABELS.sub_core],
-              ["pure_support", ROLE_INTENT_LABELS.pure_support],
-            ] as const
-          ).map(([val, fullLabel]) => {
-            const active = roleIntent === val;
-            return (
-              <button
-                key={val}
-                type="button"
-                onClick={() => {
-                  onChange(val);
-                  setOpen(false);
-                }}
-                className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
-                  active
-                    ? "bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
-                    : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
-                }`}
-              >
-                <span>指定为{fullLabel}</span>
-                {active && <Lock className="h-3 w-3 text-[var(--ink)]" />}
-              </button>
-            );
-          })}
-        </div>
-      )}
+        {(
+          [
+            ["primary_core", ROLE_INTENT_LABELS.primary_core],
+            ["sub_core", ROLE_INTENT_LABELS.sub_core],
+            ["pure_support", ROLE_INTENT_LABELS.pure_support],
+          ] as const
+        ).map(([val, fullLabel]) => {
+          const active = roleIntent === val;
+          return (
+            <button
+              key={val}
+              type="button"
+              onClick={() => {
+                onChange(val);
+                setOpen(false);
+              }}
+              className={`flex min-h-10 w-full items-center justify-between gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors sm:min-h-0 sm:px-2 sm:py-1.5 ${
+                active
+                  ? "bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
+                  : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+              }`}
+            >
+              <span>指定为{fullLabel}</span>
+              {active && <Lock className="h-3 w-3 text-[var(--ink)]" />}
+            </button>
+          );
+        })}
+      </ResponsivePopover>
     </div>
   );
 }
@@ -238,7 +243,7 @@ function CombatOperatorPicker({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={`切换干员 ${currentName}`}
-        className="flex h-8 w-full items-center justify-between gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 text-left transition-colors hover:border-[var(--border-strong)]"
+        className="flex h-9 w-full items-center justify-between gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-left transition-colors hover:border-[var(--border-strong)] sm:h-8 sm:px-1.5"
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <OperatorAvatar name={currentName} size="sm" />
@@ -267,90 +272,93 @@ function CombatOperatorPicker({
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
       </button>
 
-      {open && (
-        <div className="absolute left-0 z-40 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2.5 shadow-xl">
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            allowClear
-            placeholder="搜索干员..."
-            className="mb-2"
-          />
-          <div className="mb-2 flex flex-wrap gap-1">
-            {ELEMENT_FILTER_OPTIONS.map((opt) => {
-              const active = elemFilter === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setElemFilter(opt.value)}
-                  className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                    active
-                      ? "bg-[var(--ink)] text-[var(--surface)]"
-                      : "bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-          <div className="max-h-64 space-y-0.5 overflow-y-auto pr-0.5">
-            {filtered.map((op) => {
-              const isCurrent = op.name === currentName;
-              const inSquadOther = !isCurrent && squadNames.includes(op.name);
-              return (
-                <button
-                  key={op.id}
-                  type="button"
-                  draggable
-                  onDragStart={(e) =>
-                    startEfkitDrag(e, {
-                      channel: "combat-operator",
-                      operatorName: op.name,
-                    })
-                  }
-                  onDragEnd={clearEfkitDrag}
-                  onClick={() => {
-                    onSelect(op.name);
-                    setOpen(false);
-                    setQuery("");
-                  }}
-                  className={`flex w-full cursor-grab items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors active:cursor-grabbing ${
-                    isCurrent
-                      ? "bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
-                      : inSquadOther
-                        ? "text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)]"
-                        : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
-                  }`}
-                >
-                  <OperatorAvatar name={op.name} size="sm" />
-                  <span className="min-w-0 flex-1 truncate font-medium">
-                    {op.name}
-                  </span>
-                  <span
-                    className="shrink-0 text-[11px] font-semibold"
-                    style={{ color: ELEMENT_COLORS[op.element] }}
-                  >
-                    {ELEMENT_LABELS[op.element]}
-                  </span>
-                  <span
-                    className="w-6 shrink-0 text-right text-[11px] font-semibold tabular-nums"
-                    style={{ color: rarityColorVar(op.rarity) }}
-                  >
-                    {op.rarity}★
-                  </span>
-                  {inSquadOther && (
-                    <span className="shrink-0 rounded-xs bg-[var(--surface-subtle)] px-1 py-0.5 text-[10px] text-[var(--ink-muted)]">
-                      互换
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+      <ResponsivePopover
+        open={open}
+        title={`切换干员（当前：${currentName}）`}
+        onClose={() => setOpen(false)}
+        desktopClassName="absolute left-0 z-40 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2.5 shadow-xl"
+      >
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          allowClear
+          placeholder="搜索干员..."
+          className="mb-2"
+        />
+        <div className="mb-2 flex flex-wrap gap-1">
+          {ELEMENT_FILTER_OPTIONS.map((opt) => {
+            const active = elemFilter === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setElemFilter(opt.value)}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors sm:px-2 sm:py-0.5 sm:text-[11px] ${
+                  active
+                    ? "bg-[var(--ink)] text-[var(--surface)]"
+                    : "bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
-      )}
+        <div className="space-y-1 sm:max-h-64 sm:space-y-0.5 sm:overflow-y-auto sm:pr-0.5">
+          {filtered.map((op) => {
+            const isCurrent = op.name === currentName;
+            const inSquadOther = !isCurrent && squadNames.includes(op.name);
+            return (
+              <button
+                key={op.id}
+                type="button"
+                draggable
+                onDragStart={(e) =>
+                  startEfkitDrag(e, {
+                    channel: "combat-operator",
+                    operatorName: op.name,
+                  })
+                }
+                onDragEnd={clearEfkitDrag}
+                onClick={() => {
+                  onSelect(op.name);
+                  setOpen(false);
+                  setQuery("");
+                }}
+                className={`flex min-h-10 w-full cursor-grab items-center gap-2.5 rounded px-2.5 py-1.5 text-left text-xs transition-colors active:cursor-grabbing sm:min-h-0 sm:gap-2 sm:px-2 ${
+                  isCurrent
+                    ? "bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
+                    : inSquadOther
+                      ? "text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)]"
+                      : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                }`}
+              >
+                <OperatorAvatar name={op.name} size="sm" />
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {op.name}
+                </span>
+                <span
+                  className="shrink-0 text-[11px] font-semibold"
+                  style={{ color: ELEMENT_COLORS[op.element] }}
+                >
+                  {ELEMENT_LABELS[op.element]}
+                </span>
+                <span
+                  className="w-6 shrink-0 text-right text-[11px] font-semibold tabular-nums"
+                  style={{ color: rarityColorVar(op.rarity) }}
+                >
+                  {op.rarity}★
+                </span>
+                {inSquadOther && (
+                  <span className="shrink-0 rounded-xs bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
+                    互换
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </ResponsivePopover>
     </div>
   );
 }
@@ -396,6 +404,7 @@ export function CombatSquadCard({
   onCloseFineTune,
   onInspectTheorycraft,
   onOpenStatsInspector,
+  onCollapseMobile,
 }: {
   slotIndex: number;
   loadout: SlotLoadoutState;
@@ -432,6 +441,7 @@ export function CombatSquadCard({
   onCloseFineTune: () => void;
   onInspectTheorycraft?: () => void;
   onOpenStatsInspector?: (tab?: "attributes" | "equipment") => void;
+  onCollapseMobile?: () => void;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
 
@@ -635,18 +645,18 @@ export function CombatSquadCard({
       )}
 
       {/* Row 1: Formation Slot 01..04 + Reorder + 01 Linkage + Resolved Role + Main Controller Pin */}
-      <div className="flex h-5 items-center justify-between gap-1.5">
+      <div className="flex h-7 items-center justify-between gap-1.5 sm:h-5">
         <div className="flex min-w-0 items-center gap-1">
           <span
             {...slotDragProps}
             title="按住拖动可与其他号位互换干员站位"
-            className={`inline-flex h-5 shrink-0 cursor-grab select-none items-center gap-0.5 rounded px-1.5 font-display-num text-[11px] font-bold active:cursor-grabbing ${
+            className={`inline-flex h-6 shrink-0 cursor-grab select-none items-center gap-0.5 rounded px-1.5 font-display-num text-[11px] font-bold active:cursor-grabbing sm:h-5 ${
               slotIndex === 0
                 ? "bg-[var(--ink)] text-[var(--surface)]"
                 : "bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
             }`}
           >
-            <GripVertical className="h-3 w-3 opacity-70" />
+            <GripVertical className="hidden h-3 w-3 opacity-70 sm:inline" />
             <span>0{slotIndex + 1}</span>
           </span>
           <div className="inline-flex shrink-0 items-center rounded border border-[var(--border)] bg-[var(--surface-subtle)]">
@@ -656,9 +666,9 @@ export function CombatSquadCard({
               title="左移站位"
               aria-label={`将 ${loadout.operatorName} 左移站位`}
               onClick={() => onMoveSlot(-1)}
-              className="inline-flex h-5 w-5 items-center justify-center text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink)] disabled:opacity-30"
+              className="inline-flex h-6 w-7 items-center justify-center text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink)] disabled:opacity-30 sm:h-5 sm:w-5"
             >
-              <ChevronLeft className="h-3 w-3" />
+              <ChevronLeft className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
             </button>
             <button
               type="button"
@@ -666,9 +676,9 @@ export function CombatSquadCard({
               title="右移站位"
               aria-label={`将 ${loadout.operatorName} 右移站位`}
               onClick={() => onMoveSlot(1)}
-              className="inline-flex h-5 w-5 items-center justify-center border-l border-[var(--border)] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink)] disabled:opacity-30"
+              className="inline-flex h-6 w-7 items-center justify-center border-l border-[var(--border)] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink)] disabled:opacity-30 sm:h-5 sm:w-5"
             >
-              <ChevronRight className="h-3 w-3" />
+              <ChevronRight className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
             </button>
           </div>
           {hasSlot01Linkage && op && (
@@ -678,7 +688,7 @@ export function CombatSquadCard({
                   ? `，终结技减 ${slot0CdReduceSec.toFixed(0)}s 连携冷却`
                   : ""
               }`}
-              className="inline-flex h-5 shrink-0 items-center rounded border border-[var(--cat-op)]/35 bg-[var(--cat-op)]/10 px-1 text-[10px] font-semibold text-[var(--ink)]"
+              className="inline-flex h-6 shrink-0 items-center rounded border border-[var(--cat-op)]/35 bg-[var(--cat-op)]/10 px-1.5 text-[10.5px] font-semibold text-[var(--ink)] sm:h-5 sm:px-1 sm:text-[10px]"
             >
               祀挂{op.element === "Fire" ? "火" : "冰"}
             </span>
@@ -686,7 +696,7 @@ export function CombatSquadCard({
           {roleReport?.badge && (
             <span
               title={`自动识别专属流派或架势：${roleReport.badge}`}
-              className="inline-flex h-5 min-w-0 items-center truncate rounded border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] px-1 text-[10px] font-semibold text-[var(--ink)]"
+              className="inline-flex h-6 min-w-0 items-center truncate rounded border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] px-1.5 text-[10.5px] font-semibold text-[var(--ink)] sm:h-5 sm:px-1 sm:text-[10px]"
             >
               {roleReport.badge}
             </span>
@@ -700,9 +710,9 @@ export function CombatSquadCard({
               onClick={() => onOpenStatsInspector("attributes")}
               title="查看该干员完整属性值与装备属性加成详单"
               aria-label={`查看 ${loadout.operatorName} 属性与装备加成详情`}
-              className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:h-5 sm:gap-0.5 sm:px-1.5"
             >
-              <TableProperties className="h-2.5 w-2.5" />
+              <TableProperties className="h-3 w-3 sm:h-2.5 sm:w-2.5" />
               <span>属性</span>
             </button>
           )}
@@ -718,7 +728,7 @@ export function CombatSquadCard({
                   ? "求解器自动推荐驻场主控（点击可手动锁定）"
                   : "点击手动锁定该干员为驻场主控"
             }
-            className={`inline-flex h-5 shrink-0 select-none items-center gap-0.5 rounded px-1.5 text-[11px] font-bold transition-colors ${
+            className={`inline-flex h-6 shrink-0 select-none items-center gap-0.5 rounded px-2 text-[11px] font-bold transition-colors sm:h-5 sm:px-1.5 ${
               isMainControl && isMainPinned
                 ? "cursor-grab border border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)] active:cursor-grabbing"
                 : isMainControl
@@ -739,11 +749,23 @@ export function CombatSquadCard({
                 : "设为主控"}
             </span>
           </button>
+
+          {onCollapseMobile && (
+            <button
+              type="button"
+              onClick={onCollapseMobile}
+              aria-label="收起干员配装卡片"
+              className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 text-[11px] font-medium text-[var(--ink-secondary)] sm:hidden"
+            >
+              <ChevronUp className="h-3 w-3" />
+              <span>收起</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Row 2: Operator Picker (Pure Input) + Potential (Pure Input) + Unified Auto/Manual Role */}
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1.5 sm:gap-1">
         <CombatOperatorPicker
           currentName={loadout.operatorName}
           squadNames={squadNames}
@@ -757,7 +779,7 @@ export function CombatSquadCard({
           surface="subtle"
           compact
           align="right"
-          className="shrink-0"
+          className="h-9 shrink-0 sm:h-8"
           onChange={(potential) =>
             onChangeSlot({ ...loadout, potential }, true)
           }
@@ -771,9 +793,9 @@ export function CombatSquadCard({
       </div>
 
       {/* Row 3: Weapon Control Group (Fixed Input vs Auto-Inferred vs Manual Lock) + Pure Input Refine */}
-      <div className="flex h-7 items-center gap-1">
+      <div className="flex h-8.5 items-center gap-1.5 sm:h-7 sm:gap-1">
         <div
-          className={`flex h-7 min-w-0 flex-1 items-center rounded border transition-colors ${
+          className={`flex h-full min-w-0 flex-1 items-center rounded border transition-colors ${
             !isWeaponAutoScope
               ? "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
               : loadout.weaponLocked
@@ -784,7 +806,7 @@ export function CombatSquadCard({
           <span
             {...weaponDragProps}
             title="拖动可与同武器类型队友互换武器"
-            className="inline-flex h-full w-4 shrink-0 cursor-grab items-center justify-center pl-0.5 text-[var(--ink-muted)] hover:text-[var(--ink)] active:cursor-grabbing"
+            className="hidden h-full w-4 shrink-0 cursor-grab items-center justify-center pl-0.5 text-[var(--ink-muted)] hover:text-[var(--ink)] active:cursor-grabbing sm:inline-flex"
           >
             <GripVertical className="h-3 w-3" />
           </span>
@@ -868,9 +890,9 @@ export function CombatSquadCard({
       </div>
 
       {/* Row 4: 4-Piece Gold Equipment & Suit (Fixed Input vs Auto-Inferred vs Suit/Piece Lock) + Fine-Tune */}
-      <div className="flex h-7 items-center gap-1">
+      <div className="flex h-8.5 items-center gap-1.5 sm:h-7 sm:gap-1">
         <div
-          className={`flex h-7 min-w-0 flex-1 items-center rounded border transition-colors ${
+          className={`flex h-full min-w-0 flex-1 items-center rounded border transition-colors ${
             !isEquipAutoScope
               ? "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
               : hasAnyEquipOverride
@@ -881,7 +903,7 @@ export function CombatSquadCard({
           <span
             {...suitDragProps}
             title="拖动可与其他队友互换整套金装搭配"
-            className="inline-flex h-full w-4 shrink-0 cursor-grab items-center justify-center pl-0.5 text-[var(--ink-muted)] hover:text-[var(--ink)] active:cursor-grabbing"
+            className="hidden h-full w-4 shrink-0 cursor-grab items-center justify-center pl-0.5 text-[var(--ink-muted)] hover:text-[var(--ink)] active:cursor-grabbing sm:inline-flex"
           >
             <GripVertical className="h-3 w-3" />
           </span>
@@ -990,13 +1012,13 @@ export function CombatSquadCard({
           onClick={onToggleFineTune}
           aria-expanded={isFineTuning}
           title="就地展开 4 件金装散件锁定、干员/技能等级与额外面板加成"
-          className={`inline-flex h-7 shrink-0 items-center gap-1 rounded border px-1.5 text-[11px] font-semibold transition-colors ${
+          className={`inline-flex h-full shrink-0 items-center gap-1 rounded border px-2 text-xs font-semibold transition-colors sm:px-1.5 sm:text-[11px] ${
             isFineTuning
               ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
               : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
           }`}
         >
-          <SlidersHorizontal className="h-3 w-3" />
+          <SlidersHorizontal className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
           <span>细调</span>
         </button>
       </div>

@@ -108,7 +108,7 @@ function TheorycraftOperatorTab({
       {...dragProps}
       {...dropProps}
       onClick={onSelect}
-      className={`inline-flex h-8 cursor-grab select-none items-center gap-1.5 rounded border px-2.5 text-xs transition-all active:cursor-grabbing ${
+      className={`inline-flex h-8.5 min-w-0 cursor-grab select-none items-center justify-center gap-1 rounded border px-1.5 text-xs transition-all active:cursor-grabbing sm:h-8 sm:justify-start sm:gap-1.5 sm:px-2.5 ${
         isOver
           ? "border-[var(--accent)] bg-[var(--accent-bg)] ring-2 ring-[var(--accent-bright)] font-bold text-[var(--ink)]"
           : canAccept
@@ -118,11 +118,11 @@ function TheorycraftOperatorTab({
               : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
       }`}
     >
-      <span className="font-display-num text-[11px] text-[var(--ink-muted)]">
+      <span className="hidden font-display-num text-[11px] text-[var(--ink-muted)] sm:inline">
         0{idx + 1}
       </span>
       <OperatorAvatar name={slot.operatorName} size="xs" />
-      <span>{slot.operatorName}</span>
+      <span className="truncate">{slot.operatorName}</span>
     </button>
   );
 }
@@ -268,7 +268,7 @@ export function CombatTheorycraftPanel({
   return (
     <div className="space-y-3">
       {/* Section 1: Squad-Wide Exact Charge Threshold Ledger */}
-      <section className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5">
+      <section className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5 sm:p-3.5">
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-[var(--ink)]">
             全队充能阈值与回能拆解
@@ -277,23 +277,121 @@ export function CombatTheorycraftPanel({
           <button
             type="button"
             onClick={handleCopyMarkdown}
-            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:px-2.5"
           >
             {copiedMd ? (
               <>
                 <Check className="h-3.5 w-3.5 text-[var(--ok)]" />
-                <span className="text-[var(--ok)]">已复制 Markdown</span>
+                <span className="text-[var(--ok)]">已复制</span>
               </>
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" />
-                <span>复制 Markdown 拉表</span>
+                <span className="sm:hidden">复制拉表</span>
+                <span className="hidden sm:inline">复制 Markdown 拉表</span>
               </>
             )}
           </button>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Zero-Horizontal-Scroll Charge Breakdown Cards (< md) */}
+        <div className="grid grid-cols-1 gap-2 text-xs tabular-nums md:hidden">
+          {effectiveSquad.map((slot, idx) => {
+            if (!slot.operatorName) return null;
+            const ch = solution.chargeBySlot.find((c) => c.slot === idx);
+            const rl = solution.resolvedRoles.find((r) => r.slot === idx);
+            if (!ch) return null;
+            const isSelected = idx === activeSlotIdx;
+
+            return (
+              <button
+                key={`m-thr-${idx}-${slot.operatorName}`}
+                type="button"
+                onClick={() => onSelectFocusSlot(idx)}
+                className={`flex w-full flex-col gap-1.5 rounded border p-2 text-left transition-colors ${
+                  isSelected
+                    ? "border-[var(--accent)] bg-[var(--accent-bg)]/35"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-subtle)]/40"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <OperatorAvatar name={slot.operatorName} size="xs" />
+                    <span className="truncate font-bold text-[var(--ink)]">
+                      {slot.operatorName}
+                    </span>
+                    <span className="shrink-0 rounded bg-[var(--surface)] px-1.5 py-0.2 text-[10px] text-[var(--ink-muted)]">
+                      {rl?.badge ??
+                        RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}
+                    </span>
+                  </div>
+
+                  <div className="shrink-0 text-right">
+                    {ch.status === "no_target" ? (
+                      <span className="text-[11px] text-[var(--ink-muted)]">
+                        {ch.label} ({(ch.actualEff * 100).toFixed(1)}%)
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="text-[11px] text-[var(--ink-secondary)]">
+                          需{" "}
+                          <strong className="font-display-num text-xs font-bold text-[var(--ink)]">
+                            {(ch.requiredEff * 100).toFixed(1)}%
+                          </strong>{" "}
+                          / 面板{" "}
+                          <strong className="font-display-num text-xs font-bold text-[var(--ink)]">
+                            {(ch.actualEff * 100).toFixed(1)}%
+                          </strong>
+                        </span>
+                        {ch.status === "deficit" ? (
+                          <span className="rounded bg-[var(--danger-bg)] px-1 py-0.5 text-[10px] font-bold text-[var(--danger)]">
+                            缺{Math.abs(ch.marginPctPoints).toFixed(1)}%
+                          </span>
+                        ) : (
+                          <span
+                            className={`rounded px-1 py-0.5 text-[10px] font-bold ${
+                              ch.status === "tight"
+                                ? "bg-[var(--warn-bg)] text-[var(--warn)]"
+                                : "bg-[var(--ok-bg)] text-[var(--ok)]"
+                            }`}
+                          >
+                            +{Math.max(0, ch.marginPctPoints).toFixed(1)}%
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1 rounded bg-[var(--surface)]/80 px-2 py-1 text-[10.5px] text-[var(--ink-secondary)]">
+                  <span>
+                    能量 <strong className="text-[var(--ink)]">{Math.round(ch.ultCost)}</strong>
+                  </span>
+                  <span>
+                    耗技{" "}
+                    <strong className="text-[var(--ink)]">
+                      {ch.acceptsSpConvert === false
+                        ? "—"
+                        : `+${ch.baseFromSpConvert.toFixed(1)}`}
+                    </strong>
+                  </span>
+                  <span>
+                    战技 <strong className="text-[var(--ink)]">+{ch.baseFromBattle.toFixed(1)}</strong>
+                  </span>
+                  <span>
+                    连携{" "}
+                    <strong className="text-[var(--ink)]">
+                      +{(ch.baseFromCombo + ch.flatEnergy).toFixed(1)}
+                    </strong>
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Desktop 9-Column Charge Breakdown Table (md and up) */}
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[740px] border-collapse text-xs tabular-nums">
             <thead>
               <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)]/75 text-left text-[11px] font-semibold text-[var(--ink-muted)]">
@@ -400,9 +498,9 @@ export function CombatTheorycraftPanel({
       </section>
 
       {/* Section 2: Rust-Powered Single-Operator Theorycraft Spreadsheets */}
-      <section className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+      <section className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5 sm:p-3.5">
+        <div className="flex flex-col gap-2 border-b border-[var(--border-subtle)] pb-2.5 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
+          <div className="grid grid-cols-4 gap-1 sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
             {effectiveSquad.map((slot, idx) => (
               <TheorycraftOperatorTab
                 key={`sheet-op-${idx}`}
@@ -417,24 +515,26 @@ export function CombatTheorycraftPanel({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
+            <SegmentedControl
+              value={subTab}
+              options={SUB_TAB_OPTIONS}
+              fullWidth
+              ariaLabel="切换拉表维度"
+              onChange={setSubTab}
+            />
+
             {(subTab === "weapons" ||
               subTab === "suits" ||
               subTab === "potentials") && (
               <SegmentedControl
                 value={metricBasis}
                 options={BASIS_OPTIONS}
+                fullWidth
                 ariaLabel="拉表对比口径"
                 onChange={setMetricBasis}
               />
             )}
-
-            <SegmentedControl
-              value={subTab}
-              options={SUB_TAB_OPTIONS}
-              ariaLabel="切换拉表维度"
-              onChange={setSubTab}
-            />
           </div>
         </div>
 

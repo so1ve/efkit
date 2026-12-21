@@ -1,19 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Building2,
   Compass,
+  Crosshair,
   Download,
   Moon,
+  MoreHorizontal,
+  Package,
   Redo2,
   RotateCcw,
   Sun,
+  Swords,
+  TrendingUp,
   Undo2,
   Upload,
+  Users,
   X,
 } from "lucide-react";
 import { CombatPlannerPage } from "./components/CombatPlannerPage";
 import { DijiangPage, type DijiangTab } from "./components/DijiangPage";
 import { EssenceRecommenderPage } from "./components/EssenceRecommenderPage";
 import { InventoryPage } from "./components/InventoryPage";
+import {
+  ResponsivePopover,
+  usePopoverDismiss,
+} from "./components/OperatorControls";
 import { RosterPage } from "./components/RosterPage";
 import { UpgradePlanner } from "./components/UpgradePlanner";
 import {
@@ -147,7 +158,12 @@ export function App() {
   const [activeDijiangTab, setActiveDijiangTab] =
     useState<DijiangTab>("schedule");
   const [mobileConfigOpen, setMobileConfigOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [tourVersion, setTourVersion] = useState(0);
+  const mobileMoreRef = useRef<HTMLDivElement | null>(null);
+  usePopoverDismiss(mobileMoreOpen, () => setMobileMoreOpen(false), [
+    mobileMoreRef,
+  ]);
   const [dark, setDark] = useState<boolean>(() => {
     try {
       const saved =
@@ -609,8 +625,17 @@ export function App() {
     [profileRoster]
   );
 
+  const activeToolShortTitle: Record<ActiveTool, string> = {
+    dijiang: "帝江号排班",
+    planner: "养成规划",
+    essence: "基质联刷",
+    combat: "连携排轴",
+    roster: "干员名册",
+    inventory: "材料仓库",
+  };
+
   return (
-    <div className="flex min-h-screen flex-col ef-canvas text-[var(--ink)]">
+    <div className="flex min-h-screen flex-col pb-[calc(3.6rem+env(safe-area-inset-bottom))] md:pb-0 ef-canvas text-[var(--ink)]">
       <input
         ref={fileInputRef}
         type="file"
@@ -619,45 +644,47 @@ export function App() {
         onChange={handleFileImport}
       />
 
-      {/* Top Action Bar */}
+      {/* Top Action Bar (Single-Row Compact on Mobile; Full Inline Nav on Desktop) */}
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2 sm:px-6 sm:py-2.5 md:flex-nowrap">
+        <div className="mx-auto flex h-11 max-w-[1440px] items-center justify-between gap-2 px-3 sm:h-auto sm:px-6 sm:py-2.5">
           <a
             href={`#${activeTool}`}
             onClick={(e) => {
               e.preventDefault();
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}
-            className="order-1 flex shrink-0 items-center gap-2 rounded focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
+            className="flex min-w-0 shrink-0 items-center gap-2 rounded focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
           >
-            <EfkitBrandMark className="h-[22px] w-[22px]" />
-            <span className="text-[16.5px] font-extrabold leading-none tracking-[-0.03em] text-[var(--ink)]">
+            <EfkitBrandMark className="h-5 w-5 sm:h-[22px] sm:w-[22px]" />
+            <span className="text-[16px] font-extrabold leading-none tracking-[-0.03em] text-[var(--ink)] sm:text-[16.5px]">
               efkit
+            </span>
+            <span className="truncate rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--ink-secondary)] md:hidden">
+              {activeToolShortTitle[activeTool]}
             </span>
           </a>
 
+          {/* Desktop Inline Tool Navigation (md and up) */}
           <nav
             data-tour="nav-architecture"
             aria-label="efkit 功能切换"
-            className="order-3 flex w-full items-center gap-1.5 overflow-x-auto border-t border-[var(--border-subtle)] pt-1.5 no-scrollbar sm:gap-2 md:order-2 md:mr-auto md:ml-1 md:w-auto md:overflow-visible md:border-t-0 md:pt-0"
+            className="mr-auto ml-1 hidden items-center gap-2 md:flex"
           >
-            {/* Group 1: Planning & Solver Tools */}
             <div className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
               {(
                 [
-                  ["dijiang", "帝江号排班", "排班", null],
+                  ["dijiang", "帝江号排班", null],
                   [
                     "planner",
                     "养成规划",
-                    "养成",
                     plannerSummary.activeGoalCount > 0
                       ? plannerSummary.activeGoalCount
                       : null,
                   ],
-                  ["essence", "基质联刷", "基质", null],
-                  ["combat", "连携排轴", "排轴", null],
+                  ["essence", "基质联刷", null],
+                  ["combat", "连携排轴", null],
                 ] as const
-              ).map(([toolId, desktopLabel, mobileLabel, badge]) => {
+              ).map(([toolId, desktopLabel, badge]) => {
                 const isActive = activeTool === toolId;
                 return (
                   <button
@@ -665,14 +692,13 @@ export function App() {
                     type="button"
                     aria-current={isActive ? "page" : undefined}
                     onClick={() => setActiveTool(toolId)}
-                    className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-2 sm:px-2.5 text-xs transition-colors ${
+                    className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-2.5 text-xs transition-colors ${
                       isActive
                         ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border)]/70"
                         : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
                     }`}
                   >
-                    <span className="hidden sm:inline">{desktopLabel}</span>
-                    <span className="sm:hidden">{mobileLabel}</span>
+                    <span>{desktopLabel}</span>
                     {badge != null && (
                       <span className="rounded-xs bg-[var(--accent-bg)] px-1 text-[10px] font-bold tabular-nums text-[var(--ink)]">
                         {badge}
@@ -683,14 +709,13 @@ export function App() {
               })}
             </div>
 
-            {/* Group 2: Account Data Base Tables */}
             <div className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5">
               {(
                 [
-                  ["roster", "干员名册", "名册", totalOwnedRoster],
-                  ["inventory", "材料仓库", "仓库", null],
+                  ["roster", "干员名册", totalOwnedRoster],
+                  ["inventory", "材料仓库", null],
                 ] as const
-              ).map(([toolId, desktopLabel, mobileLabel, badge]) => {
+              ).map(([toolId, desktopLabel, badge]) => {
                 const isActive = activeTool === toolId;
                 return (
                   <button
@@ -698,17 +723,16 @@ export function App() {
                     type="button"
                     aria-current={isActive ? "page" : undefined}
                     onClick={() => setActiveTool(toolId)}
-                    className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-2 sm:px-2.5 text-xs transition-colors ${
+                    className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-2.5 text-xs transition-colors ${
                       isActive
                         ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border)]/70"
                         : "font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
                     }`}
                   >
-                    <span className="hidden sm:inline">{desktopLabel}</span>
-                    <span className="sm:hidden">{mobileLabel}</span>
+                    <span>{desktopLabel}</span>
                     {badge != null && (
                       <span
-                        className={`hidden rounded-xs px-1 text-[10px] font-semibold tabular-nums sm:inline ${
+                        className={`rounded-xs px-1 text-[10px] font-semibold tabular-nums ${
                           isActive
                             ? "bg-[var(--surface-subtle)] text-[var(--ink-secondary)]"
                             : "bg-[var(--surface)]/80 text-[var(--ink-muted)]"
@@ -723,7 +747,7 @@ export function App() {
             </div>
           </nav>
 
-          <div className="order-2 flex shrink-0 items-center gap-1 sm:gap-1.5 md:order-3">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             {/* Global Undo / Redo */}
             <div
               role="group"
@@ -759,7 +783,7 @@ export function App() {
                 aria-label={
                   nextRedoLabel ? `重做：${nextRedoLabel}` : "重做"
                 }
-                className="inline-flex h-full w-7 items-center justify-center text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)] disabled:pointer-events-none disabled:opacity-35"
+                className="inline-flex h-full w-8 items-center justify-center text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)] disabled:pointer-events-none disabled:opacity-35 sm:w-7"
               >
                 <Redo2 className="h-3.5 w-3.5" />
               </button>
@@ -769,10 +793,11 @@ export function App() {
             <button
               type="button"
               onClick={handleStartTour}
+              aria-label="功能导引"
               className="relative inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 sm:px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
             >
               <Compass className="h-3.5 w-3.5 text-[var(--cat-clue)]" />
-              <span>导引</span>
+              <span className="hidden xs:inline sm:inline">导引</span>
               {!tourSeenForActive && (
                 <span
                   aria-hidden="true"
@@ -804,7 +829,7 @@ export function App() {
               rel="noopener noreferrer"
               aria-label="GitHub 开源仓库"
               title="GitHub 开源仓库 (so1ve/efkit)"
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+              className="hidden h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:flex"
             >
               <GitHubMark className="h-4 w-4" />
             </a>
@@ -818,6 +843,71 @@ export function App() {
             >
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
+
+            {/* Mobile Archive & More Menu (exposes Import / Export / GitHub on phones!) */}
+            <div ref={mobileMoreRef} className="relative sm:hidden">
+              <button
+                type="button"
+                aria-label="档案导入导出与更多"
+                aria-expanded={mobileMoreOpen}
+                onClick={() => setMobileMoreOpen((v) => !v)}
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+              <ResponsivePopover
+                open={mobileMoreOpen}
+                title="档案管理与更多"
+                onClose={() => setMobileMoreOpen(false)}
+                desktopClassName="absolute right-0 z-40 mt-1 w-48 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-xl"
+              >
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded px-3 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                  >
+                    <Download className="h-4 w-4 text-[var(--ink-secondary)]" />
+                    <span>导入本地档案 (JSON)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      handleExportArchive();
+                    }}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded px-3 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                  >
+                    <Upload className="h-4 w-4 text-[var(--ink-secondary)]" />
+                    <span>导出本地档案 (JSON)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      handleStartTour();
+                    }}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded px-3 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                  >
+                    <Compass className="h-4 w-4 text-[var(--cat-clue)]" />
+                    <span>当前页面交互导引</span>
+                  </button>
+                  <a
+                    href="https://github.com/so1ve/efkit"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMobileMoreOpen(false)}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded px-3 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                  >
+                    <GitHubMark className="h-4 w-4 text-[var(--ink-secondary)]" />
+                    <span>GitHub 开源仓库</span>
+                  </a>
+                </div>
+              </ResponsivePopover>
+            </div>
           </div>
         </div>
       </header>
@@ -1002,6 +1092,72 @@ export function App() {
           </div>
         </div>
       </footer>
+
+      {/* Fixed Thumb-Reachable 6-Tool Bottom Tab Bar on Mobile (< md) */}
+      <nav
+        data-tour="nav-architecture"
+        data-testid="mobile-bottom-nav"
+        aria-label="efkit 底部功能导航"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-strong)] bg-[var(--surface)]/96 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+      >
+        <div className="grid h-[52px] grid-cols-6">
+          {(
+            [
+              ["dijiang", "排班", Building2, null],
+              [
+                "planner",
+                "养成",
+                TrendingUp,
+                plannerSummary.activeGoalCount > 0
+                  ? plannerSummary.activeGoalCount
+                  : null,
+              ],
+              ["essence", "基质", Crosshair, null],
+              ["combat", "排轴", Swords, null],
+              ["roster", "名册", Users, null],
+              ["inventory", "仓库", Package, null],
+            ] as const
+          ).map(([toolId, label, Icon, badge]) => {
+            const isActive = activeTool === toolId;
+            return (
+              <button
+                key={toolId}
+                type="button"
+                aria-current={isActive ? "page" : undefined}
+                onClick={() => {
+                  setActiveTool(toolId);
+                  window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+                }}
+                className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  isActive
+                    ? "font-bold text-[var(--ink)]"
+                    : "font-medium text-[var(--ink-muted)] active:text-[var(--ink)]"
+                }`}
+              >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-3 top-0 h-[2.5px] rounded-b-full bg-[var(--accent-bright)]"
+                  />
+                )}
+                <span className="relative inline-flex items-center justify-center">
+                  <Icon
+                    className={`h-[17px] w-[17px] ${
+                      isActive ? "stroke-[2.3]" : "stroke-[1.9]"
+                    }`}
+                  />
+                  {badge != null && (
+                    <span className="absolute -top-1.5 -right-3 rounded-full bg-[var(--accent-bright)] px-1 font-display-num text-[9.5px] leading-[13px] font-extrabold tabular-nums text-[var(--accent-ink)]">
+                      {badge}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[10.5px] leading-none">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }

@@ -115,12 +115,12 @@ export function InventoryPage({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <button
             type="button"
             data-tour="inventory-vision"
             onClick={() => setVisionOpen(true)}
-            className="inline-flex h-7 items-center gap-1.5 rounded bg-[var(--ink)] px-2.5 text-xs font-semibold text-[var(--surface)] transition-opacity hover:opacity-90"
+            className="inline-flex h-8 items-center gap-1.5 rounded bg-[var(--ink)] px-2.5 text-xs font-semibold text-[var(--surface)] transition-opacity hover:opacity-90 sm:h-7"
           >
             <Camera className="h-3.5 w-3.5" />
             截图识别
@@ -131,7 +131,7 @@ export function InventoryPage({
             onChange={setQuery}
             allowClear
             placeholder="搜索材料名称..."
-            className="w-52 sm:w-64"
+            className="min-w-[140px] flex-1 sm:w-64 sm:flex-none"
           />
 
           {filledKinds > 0 && (
@@ -190,7 +190,7 @@ export function InventoryPage({
                   return (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between gap-2.5 border-b border-r border-[var(--border-subtle)] px-3.5 py-2.5"
+                      className="flex flex-wrap items-center justify-between gap-2 border-b border-r border-[var(--border-subtle)] px-3 py-2.5 sm:flex-nowrap sm:gap-2.5 sm:px-3.5"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <ItemIconBox

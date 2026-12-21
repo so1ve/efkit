@@ -144,11 +144,11 @@ export function CombatStageBossHud({
     frame.consumedStacksFlash?.element === "Break";
 
   return (
-    <div className="relative flex w-full justify-center">
+    <div className="relative flex w-full justify-start sm:justify-center">
       {/* Official Endfield Boss HP Bar + 2-Half Stagger Bar + Right 4-Arc Infliction Ring */}
       <div
         data-testid="official-boss-hud"
-        className="flex w-[240px] flex-col sm:w-[332px]"
+        className="flex w-[208px] flex-col sm:w-[332px]"
       >
         <div className="flex items-center gap-1.5">
           <img
@@ -269,12 +269,12 @@ export function CombatStageBossHud({
         )}
       </div>
 
-      <div className="absolute top-0 right-0 hidden items-center gap-1 rounded-xs bg-black/55 px-1.5 py-0.5 text-[10.5px] tabular-nums text-white/80 backdrop-blur-xs sm:inline-flex">
-        <strong className="font-display-num text-xs font-bold text-white">
+      <div className="absolute top-0 right-0 inline-flex items-center gap-0.5 rounded-xs bg-black/60 px-1 py-0.5 text-[9.5px] tabular-nums text-white/85 backdrop-blur-xs sm:gap-1 sm:px-1.5 sm:text-[10.5px]">
+        <strong className="font-display-num text-[10.5px] font-bold text-white sm:text-xs">
           {formatWan(frame.liveCumulativeDamage)}
         </strong>
         <SlashDivider />
-        <span className="font-display-num text-[11px] font-semibold text-[#ebe028]">
+        <span className="font-display-num text-[10px] font-semibold text-[#ebe028] sm:text-[11px]">
           {formatWan(frame.liveDps)}/s
         </span>
       </div>

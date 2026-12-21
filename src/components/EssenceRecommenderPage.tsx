@@ -109,7 +109,7 @@ function EssenceSelectedWeaponRow({
     <div
       data-testid={`essence-weapon-row-${w.id}`}
       {...dropProps}
-      className={`relative flex items-center justify-between gap-2 px-2.5 py-2.5 transition-colors ${
+      className={`relative flex flex-col gap-2 px-2.5 py-2.5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
         isDragging ? "opacity-50" : graduated ? "opacity-55" : ""
       } ${isFocused && !graduated ? "bg-[var(--accent-bg)]/55" : ""}`}
     >
@@ -193,7 +193,7 @@ function EssenceSelectedWeaponRow({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center justify-end gap-1">
         {!graduated && canFocus && (
           <button
             type="button"
@@ -1392,7 +1392,7 @@ export function EssenceRecommenderPage({
                               </div>
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-1">
+                            <div className="flex shrink-0 items-center justify-end gap-1">
                               <button
                                 type="button"
                                 onClick={() => toggleGraduated(w.id)}

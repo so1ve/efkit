@@ -179,7 +179,7 @@ export function CombatAnalyticsPanel({
           })}
         </div>
 
-        <div className="mt-2.5 grid grid-cols-5 gap-1.5 text-xs tabular-nums">
+        <div className="mt-2.5 grid grid-cols-3 gap-1.5 text-xs tabular-nums sm:grid-cols-5">
           {ELEMENTS.map((el) => {
             const val = state.target.res[el];
             const grade = resistanceToGrade(val);
@@ -188,7 +188,7 @@ export function CombatAnalyticsPanel({
                 key={el}
                 className="flex flex-col gap-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 p-1.5"
               >
-                <div className="flex items-center justify-between text-[10px]">
+                <div className="flex items-center justify-between text-[10.5px] sm:text-[10px]">
                   <span
                     className="font-bold"
                     style={{ color: ELEMENT_COLORS[el] }}
@@ -216,7 +216,7 @@ export function CombatAnalyticsPanel({
                       },
                     })
                   }
-                  className="w-full rounded border border-[var(--border)] bg-[var(--surface)] px-1 py-0.5 text-right font-display-num text-xs font-bold text-[var(--ink)] focus:outline-none"
+                  className="h-7 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 text-right font-display-num text-xs font-bold text-[var(--ink)] focus:outline-none sm:h-6 sm:px-1"
                 />
               </label>
             );
@@ -274,8 +274,8 @@ export function CombatAnalyticsPanel({
               key={`contrib-${opRow.slot}-${opRow.operatorName}`}
               className="space-y-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/45 p-2"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <OperatorAvatar name={opRow.operatorName} size="xs" />
                   <span className="font-bold text-[var(--ink)]">
                     {opRow.operatorName}
@@ -285,7 +285,7 @@ export function CombatAnalyticsPanel({
                     {opRow.comboCasts} / 终结 {opRow.ultCasts}
                   </span>
                 </div>
-                <div className="flex items-baseline gap-1.5">
+                <div className="flex shrink-0 items-baseline gap-1.5">
                   <span className="font-display-num text-sm font-bold text-[var(--ink)]">
                     {formatWan(opRow.totalDamage)}
                   </span>

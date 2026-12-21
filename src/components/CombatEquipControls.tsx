@@ -16,7 +16,11 @@ import {
   type CombatEquipPieceDragPayload,
 } from "../lib/dnd";
 import { useDraggable, useDropZone } from "./dnd";
-import { SearchInput, usePopoverDismiss } from "./OperatorControls";
+import {
+  ResponsivePopover,
+  SearchInput,
+  usePopoverDismiss,
+} from "./OperatorControls";
 
 export interface EquipStatChip {
   label: string;
@@ -334,12 +338,12 @@ export function SuitLoadoutPicker({
   }, [query]);
 
   return (
-    <div ref={wrapRef} className="relative min-w-0 flex-1">
+    <div ref={wrapRef} className="relative h-full min-w-0 flex-1">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={`${operatorName} 装备套装`}
-        className="flex h-7 w-full items-center justify-between gap-1 px-1.5 text-left text-xs text-[var(--ink)]"
+        className="flex h-full min-h-7 w-full items-center justify-between gap-1 px-1.5 text-left text-xs text-[var(--ink)]"
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <EquipMiniStrip
@@ -359,109 +363,112 @@ export function SuitLoadoutPicker({
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
       </button>
 
-      {open && (
-        <div className="absolute left-0 z-40 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-xl">
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            allowClear
-            placeholder="搜索 3 件套名称或效果..."
-            className="mb-1.5"
-          />
-          <div className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
-            {isAutoScope && onUnlockSuit && (
+      <ResponsivePopover
+        open={open}
+        title={`${operatorName} 选择 3 件套`}
+        onClose={() => setOpen(false)}
+        desktopClassName="absolute left-0 z-40 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-xl"
+      >
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          allowClear
+          placeholder="搜索 3 件套名称或效果..."
+          className="mb-2 sm:mb-1.5"
+        />
+        <div className="space-y-1 sm:max-h-64 sm:overflow-y-auto sm:pr-0.5">
+          {isAutoScope && onUnlockSuit && (
+            <button
+              type="button"
+              onClick={() => {
+                onUnlockSuit();
+                setOpen(false);
+                setQuery("");
+              }}
+              className={`flex min-h-10 w-full items-center justify-between gap-2 rounded border px-2.5 py-2 text-left text-xs transition-colors sm:min-h-0 sm:px-2 sm:py-1.5 ${
+                !lockedSuitId && !(equipLocked?.some(Boolean))
+                  ? "border-[var(--auto-border)] bg-[var(--auto-bg)] font-bold text-[var(--ink)]"
+                  : "border-transparent text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-[var(--auto)]" />
+                <span>自动匹配 3 件套与第 4 件散件</span>
+              </span>
+              {!lockedSuitId && !(equipLocked?.some(Boolean)) && (
+                <span className="rounded bg-[var(--auto)] px-1 py-0.2 text-[9.5px] font-bold text-white">
+                  自动
+                </span>
+              )}
+            </button>
+          )}
+          {filteredSuits.map((suit) => {
+            const isCurrent = suit.id === currentSuitId;
+            const isSuitLocked = lockedSuitId === suit.id;
+            const iconUrl = resolveSuitIcon(suit.id);
+            return (
               <button
+                key={suit.id}
                 type="button"
+                draggable
+                onDragStart={(e) =>
+                  startEfkitDrag(
+                    e,
+                    {
+                      channel: "combat-suit",
+                      suitId: suit.id,
+                      suitName: `${suit.name} 3件套`,
+                    },
+                    {
+                      kind: "pill",
+                      badge: "3件套",
+                      label: suit.name,
+                      iconUrl,
+                    }
+                  )
+                }
+                onDragEnd={clearEfkitDrag}
                 onClick={() => {
-                  onUnlockSuit();
+                  onSelectSuit(suit.id);
                   setOpen(false);
                   setQuery("");
                 }}
-                className={`flex w-full items-center justify-between gap-2 rounded border px-2 py-1.5 text-left text-xs transition-colors ${
-                  !lockedSuitId && !(equipLocked?.some(Boolean))
-                    ? "border-[var(--auto-border)] bg-[var(--auto-bg)] font-bold text-[var(--ink)]"
+                className={`flex w-full cursor-grab items-start gap-2.5 rounded border px-2.5 py-2 text-left transition-colors active:cursor-grabbing sm:gap-2 sm:px-2 sm:py-1.5 ${
+                  isCurrent
+                    ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
                     : "border-transparent text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 text-[var(--auto)]" />
-                  <span>自动匹配 3 件套与第 4 件散件</span>
-                </span>
-                {!lockedSuitId && !(equipLocked?.some(Boolean)) && (
-                  <span className="rounded bg-[var(--auto)] px-1 py-0.2 text-[9.5px] font-bold text-white">
-                    自动
-                  </span>
-                )}
-              </button>
-            )}
-            {filteredSuits.map((suit) => {
-              const isCurrent = suit.id === currentSuitId;
-              const isSuitLocked = lockedSuitId === suit.id;
-              const iconUrl = resolveSuitIcon(suit.id);
-              return (
-                <button
-                  key={suit.id}
-                  type="button"
-                  draggable
-                  onDragStart={(e) =>
-                    startEfkitDrag(
-                      e,
-                      {
-                        channel: "combat-suit",
-                        suitId: suit.id,
-                        suitName: `${suit.name} 3件套`,
-                      },
-                      {
-                        kind: "pill",
-                        badge: "3件套",
-                        label: suit.name,
-                        iconUrl,
-                      }
-                    )
-                  }
-                  onDragEnd={clearEfkitDrag}
-                  onClick={() => {
-                    onSelectSuit(suit.id);
-                    setOpen(false);
-                    setQuery("");
-                  }}
-                  className={`flex w-full cursor-grab items-start gap-2 rounded border px-2 py-1.5 text-left transition-colors active:cursor-grabbing ${
-                    isCurrent
-                      ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
-                      : "border-transparent text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
-                  }`}
-                >
-                  <img
-                    src={iconUrl}
-                    alt={suit.name}
-                    loading="lazy"
-                    draggable={false}
-                    className="mt-0.5 h-7 w-7 shrink-0 rounded-xs border border-[var(--border)] bg-[var(--surface-subtle)] object-contain p-0.5"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-bold">{suit.name} 3件套</span>
-                      {isSuitLocked ? (
-                        <span className="inline-flex items-center gap-0.5 rounded bg-[var(--accent-bright)] px-1 py-0.2 text-[9.5px] font-bold text-[var(--accent-ink)]">
-                          <Lock className="h-2.5 w-2.5" />
-                          <span>已锁套装</span>
-                        </span>
-                      ) : isCurrent ? (
-                        <span className="rounded bg-[var(--ink)] px-1 py-0.2 text-[9.5px] font-bold text-[var(--surface)]">
-                          当前
-                        </span>
-                      ) : null}
-                    </div>
-                    <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-[var(--ink-muted)]">
-                      {suit.desc}
-                    </p>
+                <img
+                  src={iconUrl}
+                  alt={suit.name}
+                  loading="lazy"
+                  draggable={false}
+                  className="mt-0.5 h-8 w-8 shrink-0 rounded-xs border border-[var(--border)] bg-[var(--surface-subtle)] object-contain p-0.5 sm:h-7 sm:w-7"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-bold">{suit.name} 3件套</span>
+                    {isSuitLocked ? (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-[var(--accent-bright)] px-1 py-0.2 text-[9.5px] font-bold text-[var(--accent-ink)]">
+                        <Lock className="h-2.5 w-2.5" />
+                        <span>已锁套装</span>
+                      </span>
+                    ) : isCurrent ? (
+                      <span className="rounded bg-[var(--ink)] px-1 py-0.2 text-[9.5px] font-bold text-[var(--surface)]">
+                        当前
+                      </span>
+                    ) : null}
                   </div>
-                </button>
-              );
-            })}
-          </div>
+                  <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-[var(--ink-muted)] sm:text-[10.5px]">
+                    {suit.desc}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </ResponsivePopover>
     </div>
   );
 }
@@ -645,7 +652,7 @@ function EquipSlotCard({
               ? `${slotLabel}已手动锁定（点击恢复为求解器自动寻优）`
               : `${slotLabel}由求解器自动寻优中（点击手动固定当前散件）`
           }
-          className={`absolute top-1.5 right-1.5 inline-flex h-5 items-center gap-0.5 rounded px-1 text-[9.5px] font-bold transition-colors ${
+          className={`absolute top-1.5 right-1.5 inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-[10px] font-bold transition-colors sm:h-5 sm:px-1 sm:text-[9.5px] ${
             isLocked
               ? "border border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)] hover:brightness-95"
               : "border border-dashed border-[var(--auto-border)] bg-[var(--surface)]/85 text-[var(--auto)] hover:border-[var(--auto)]"
@@ -931,20 +938,20 @@ export function CombatEquipLoadoutGrid({
                       onSelectEquip(activeMeta.equipSlotIndex, eq.id);
                       setPickingSlot(null);
                     }}
-                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded border px-2 py-1.5 text-left transition-colors ${
+                    className={`flex w-full cursor-pointer flex-col items-start gap-1.5 rounded border px-2.5 py-2 text-left transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-2 sm:py-1.5 ${
                       isCurrent
                         ? "border-[var(--accent)] bg-[var(--accent-bg)]/60"
                         : "border-[var(--border-subtle)] bg-[var(--surface)] hover:border-[var(--border-strong)]"
                     }`}
                   >
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
                       <EquipThumb
                         equipOrId={eq}
                         part={activeMeta.part}
                         size="md"
                         inActiveSuit={inSuit}
                       />
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1">
                           <span className="truncate text-xs font-bold text-[var(--ink)]">
                             {eq.name}
@@ -963,7 +970,7 @@ export function CombatEquipLoadoutGrid({
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                    <div className="flex flex-wrap items-center gap-1 pl-10 sm:shrink-0 sm:justify-end sm:pl-0">
                       {chips.map((chip, cIdx) => (
                         <span
                           key={`${eq.id}-${cIdx}`}
