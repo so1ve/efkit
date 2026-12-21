@@ -1,5 +1,4 @@
-import { useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useRef, useState, type RefObject } from "react";
 import { ChevronDown, Lock, RotateCcw, Sparkles, TableProperties, X } from "lucide-react";
 import {
   ATTR_LABELS,
@@ -30,13 +29,8 @@ import type { OperatorProfileEntry } from "../lib/profile";
 import { CombatEquipLoadoutGrid } from "./CombatEquipControls";
 import { WeaponPotentialControl } from "./CombatWeaponControls";
 import { OperatorAvatar } from "./OperatorAvatar";
-import {
-  LevelInput,
-  ResponsivePopover,
-  SelectMenu,
-  useIsMobileViewport,
-  usePopoverDismiss,
-} from "./OperatorControls";
+import { ResponsivePopover } from "./FloatingOverlay";
+import { LevelInput, SelectMenu } from "./OperatorControls";
 
 const FORGE_OPTIONS: readonly { value: 0 | 1 | 2 | 3; label: string }[] = [
   { value: 0, label: "+0" },
@@ -84,19 +78,6 @@ const SKILL_SLOT_SPECS = [
   },
 ] as const;
 
-function popoverAlignClasses(slotIndex: number): string {
-  switch (slotIndex) {
-    case 0:
-      return "md:left-0";
-    case 1:
-      return "md:right-0 xl:left-0 xl:right-auto";
-    case 2:
-      return "md:left-0 xl:left-auto xl:right-0";
-    default:
-      return "md:right-0";
-  }
-}
-
 function SkillIconLevelCard({
   operatorName,
   slotLabel,
@@ -121,9 +102,7 @@ function SkillIconLevelCard({
   onBatchAll: (targetLv: number) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  usePopoverDismiss(open, () => setOpen(false), [wrapRef]);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const isMastery = value >= 10;
   const tier = masteryEntry?.priorityTier ?? 0;
@@ -142,10 +121,12 @@ function SkillIconLevelCard({
     : "";
 
   return (
-    <div ref={wrapRef} className="relative">
+    <div>
       <button
+        ref={triggerRef}
         type="button"
         aria-label={`${operatorName} ${slotLabel}等级`}
+        aria-haspopup="dialog"
         aria-expanded={open}
         title={`${slotLabel}${skillName ? ` (${skillName})` : ""}: ${formatSkillLevel(value)}${masteryHint}`}
         onClick={() => setOpen((v) => !v)}
@@ -194,16 +175,21 @@ function SkillIconLevelCard({
           </span>
         </span>
 
-        <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
+        <ChevronDown
+          className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
       </button>
 
       <ResponsivePopover
         open={open}
         title={`${operatorName} ${slotLabel} (${skillName || slotLabel})`}
+        anchorRef={triggerRef}
+        align={alignRight ? "end" : "start"}
+        role="dialog"
         onClose={() => setOpen(false)}
-        desktopClassName={`absolute ${
-          alignRight ? "right-0" : "left-0"
-        } z-50 mt-1 w-48 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-xl`}
+        panelClassName="w-48 p-2"
       >
         <div className="mb-1.5 border-b border-[var(--border-subtle)] pb-1">
           <div className="flex items-center justify-between gap-1">
@@ -304,6 +290,7 @@ function SkillIconLevelCard({
 
 export function CombatFineTuneDrawer({
   slotIndex,
+  anchorRef,
   loadout,
   gearScope = "keep_weapons",
   progressionSource = "benchmark_01",
@@ -319,6 +306,7 @@ export function CombatFineTuneDrawer({
   onOpenStatsInspector,
 }: {
   slotIndex: number;
+  anchorRef?: RefObject<HTMLElement | null>;
   loadout: SlotLoadoutState;
   gearScope?: GearScope;
   progressionSource?: ProgressionSource;
@@ -389,7 +377,7 @@ export function CombatFineTuneDrawer({
     onChangeSlot({ ...loadout, elite: nextElite, level: clamped }, true);
   };
 
-  const isMobileSheet = useIsMobileViewport("(max-width: 767px)");
+  const fallbackAnchorRef = useRef<HTMLDivElement>(null);
 
   const drawerBody = (
     <>
@@ -472,7 +460,7 @@ export function CombatFineTuneDrawer({
               type="button"
               onClick={onClose}
               aria-label="收起细调"
-              className="inline-flex h-6 w-6 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              className="hidden h-6 w-6 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] md:inline-flex"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -816,62 +804,46 @@ export function CombatFineTuneDrawer({
     </>
   );
 
-  if (isMobileSheet && typeof document !== "undefined") {
-    return createPortal(
-      <div
-        data-ef-sheet-content="true"
-        className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[1.5px] md:hidden"
+  const mobileHeader = (
+    <div className="flex items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="rounded bg-[var(--ink)] px-1.5 py-0.5 font-display-num text-[11px] font-bold text-[var(--surface)]">
+          0{slotIndex + 1}
+        </span>
+        <OperatorAvatar name={loadout.operatorName} size="xs" />
+        <span className="truncate text-xs font-bold text-[var(--ink)]">
+          {loadout.operatorName} 配装与练度细调
+        </span>
+      </div>
+      <button
+        type="button"
         onClick={onClose}
+        aria-label="关闭细调抽屉"
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
       >
-        <section
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${loadout.operatorName} 配装与练度细调`}
-          onClick={(e) => e.stopPropagation()}
-          className="flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
-        >
-          <div className="flex justify-center bg-[var(--surface-raised)] pt-2 pb-0.5">
-            <span
-              aria-hidden="true"
-              className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
-            />
-          </div>
-          <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-raised)] px-3.5 py-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="rounded bg-[var(--ink)] px-1.5 py-0.5 font-display-num text-[11px] font-bold text-[var(--surface)]">
-                0{slotIndex + 1}
-              </span>
-              <OperatorAvatar name={loadout.operatorName} size="xs" />
-              <span className="truncate text-xs font-bold text-[var(--ink)]">
-                {loadout.operatorName} 配装与练度细调
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="关闭细调抽屉"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </header>
-          <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3.5 pb-[max(0.9rem,env(safe-area-inset-bottom))]">
-            {drawerBody}
-          </div>
-        </section>
-      </div>,
-      document.body
-    );
-  }
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
 
   return (
-    <section
-      aria-label={`${loadout.operatorName} 配装与练度细调`}
-      className={`mt-1.5 space-y-2.5 border-t border-[var(--border-subtle)] pt-2 md:absolute md:top-[calc(100%+6px)] ${popoverAlignClasses(
-        slotIndex
-      )} md:z-40 md:mt-0 md:w-[440px] md:max-w-[calc(100vw-1.5rem)] md:rounded-md md:border md:border-[var(--border-strong)] md:bg-[var(--surface)] md:p-2.5 md:shadow-xl`}
+    <ResponsivePopover
+      open
+      title={`${loadout.operatorName} 配装与练度细调`}
+      anchorRef={anchorRef ?? fallbackAnchorRef}
+      align={slotIndex >= 2 ? "end" : "start"}
+      sideOffset={6}
+      maxDesktopHeight={640}
+      mobileQuery="(max-width: 767px)"
+      mobileHeader={mobileHeader}
+      mobileBodyClassName="space-y-3 p-3.5"
+      mobileMaxHeightClassName="max-h-[86dvh]"
+      role="dialog"
+      ariaLabel={`${loadout.operatorName} 配装与练度细调`}
+      onClose={onClose}
+      panelClassName="w-[440px] space-y-2.5 p-2.5"
     >
       {drawerBody}
-    </section>
+    </ResponsivePopover>
   );
 }

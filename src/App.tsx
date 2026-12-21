@@ -21,10 +21,7 @@ import { CombatPlannerPage } from "./components/CombatPlannerPage";
 import { DijiangPage, type DijiangTab } from "./components/DijiangPage";
 import { EssenceRecommenderPage } from "./components/EssenceRecommenderPage";
 import { InventoryPage } from "./components/InventoryPage";
-import {
-  ResponsivePopover,
-  usePopoverDismiss,
-} from "./components/OperatorControls";
+import { ResponsivePopover } from "./components/FloatingOverlay";
 import { RosterPage } from "./components/RosterPage";
 import { UpgradePlanner } from "./components/UpgradePlanner";
 import {
@@ -160,10 +157,7 @@ export function App() {
   const [mobileConfigOpen, setMobileConfigOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [tourVersion, setTourVersion] = useState(0);
-  const mobileMoreRef = useRef<HTMLDivElement | null>(null);
-  usePopoverDismiss(mobileMoreOpen, () => setMobileMoreOpen(false), [
-    mobileMoreRef,
-  ]);
+  const mobileMoreRef = useRef<HTMLButtonElement | null>(null);
   const [dark, setDark] = useState<boolean>(() => {
     try {
       const saved =
@@ -845,8 +839,9 @@ export function App() {
             </button>
 
             {/* Mobile Archive & More Menu (exposes Import / Export / GitHub on phones!) */}
-            <div ref={mobileMoreRef} className="relative sm:hidden">
+            <div className="sm:hidden">
               <button
+                ref={mobileMoreRef}
                 type="button"
                 aria-label="档案导入导出与更多"
                 aria-expanded={mobileMoreOpen}
@@ -858,8 +853,11 @@ export function App() {
               <ResponsivePopover
                 open={mobileMoreOpen}
                 title="档案管理与更多"
+                anchorRef={mobileMoreRef}
+                align="end"
+                role="menu"
                 onClose={() => setMobileMoreOpen(false)}
-                desktopClassName="absolute right-0 z-40 mt-1 w-48 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-xl"
+                panelClassName="w-48 p-1"
               >
                 <div className="space-y-1">
                   <button

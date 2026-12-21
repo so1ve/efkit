@@ -6,8 +6,20 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
-import { Check, ChevronDown, Search, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  X,
+} from "lucide-react";
+import {
+  BottomSheet,
+  PopoverMenuItem,
+  ResponsivePopover,
+  useIsMobileViewport,
+} from "./FloatingOverlay";
 import {
   ELITE_MAX_LEVEL,
   ELITE_MIN_LEVEL,
@@ -46,153 +58,131 @@ export function formatWan(val: number): string {
   return `${(val / 10_000).toFixed(1)}万`;
 }
 
-/**
- * SSR-safe mobile viewport hook (`< 640px` by default).
- */
-export function useIsMobileViewport(query = "(max-width: 639px)"): boolean {
-  const [matches, setMatches] = useState<boolean>(() => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return false;
-    }
-    return window.matchMedia(query).matches;
-  });
-
-  useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return;
-    }
-    const mql = window.matchMedia(query);
-    const update = () => setMatches(mql.matches);
-    update();
-    mql.addEventListener("change", update);
-    return () => mql.removeEventListener("change", update);
-  }, [query]);
-
-  return matches;
-}
+export {
+  BottomSheet,
+  PopoverMenuItem,
+  ResponsivePopover,
+  useIsMobileViewport,
+};
 
 /**
- * Dismisses an open popover/dropdown when pressing outside all `refs` or pressing Escape.
+ * Horizontal chip/preset strip supporting desktop mouse-wheel panning (vertical wheel -> horizontal
+ * scroll when overflowing) and crisp left/right edge fade + chevron buttons.
  */
-export function usePopoverDismiss(
-  open: boolean,
-  onClose: () => void,
-  refs: ReadonlyArray<RefObject<HTMLElement | null>>
-): void {
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const refsRef = useRef(refs);
-  refsRef.current = refs;
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (
-        target instanceof Element &&
-        target.closest("[data-ef-sheet-content]")
-      ) {
-        return;
-      }
-      const inside = refsRef.current.some(
-        (r) => r.current && r.current.contains(target)
-      );
-      if (!inside) {
-        onCloseRef.current();
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onCloseRef.current();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-}
-
-/**
- * Renders an anchored absolute dropdown on `sm:` and up, and portals a viewport-safe,
- * thumb-friendly bottom sheet on mobile (`< 640px`) so menus never clip off narrow cards.
- */
-export function ResponsivePopover({
-  open,
-  title,
-  onClose,
-  desktopClassName,
-  role,
-  ariaLabel,
+export function HorizontalScrollStrip({
   children,
+  className = "",
+  contentClassName = "flex items-center gap-1",
+  fadeFrom = "surface",
+  ariaLabel,
 }: {
-  open: boolean;
-  title: string;
-  onClose: () => void;
-  desktopClassName: string;
-  role?: string;
-  ariaLabel?: string;
   children: ReactNode;
+  className?: string;
+  contentClassName?: string;
+  fadeFrom?: "surface" | "subtle";
+  ariaLabel?: string;
 }) {
-  const isMobile = useIsMobileViewport();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
 
-  if (!open) return null;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
 
-  if (!isMobile || typeof document === "undefined") {
-    return (
-      <div role={role} aria-label={ariaLabel} className={desktopClassName}>
-        {children}
-      </div>
-    );
-  }
+    const updateArrows = () => {
+      setCanLeft(el.scrollLeft > 2);
+      setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    };
 
-  return createPortal(
-    <div
-      data-ef-sheet-content="true"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[1.5px]"
-      onClick={onClose}
-    >
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth + 2) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      }
+    };
+
+    updateArrows();
+    el.addEventListener("scroll", updateArrows, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("resize", updateArrows);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(updateArrows);
+      ro.observe(el);
+      if (el.firstElementChild) {
+        ro.observe(el.firstElementChild);
+      }
+    }
+
+    return () => {
+      el.removeEventListener("scroll", updateArrows);
+      el.removeEventListener("wheel", onWheel);
+      window.removeEventListener("resize", updateArrows);
+      ro?.disconnect();
+    };
+  }, [children]);
+
+  const scrollByDir = (dir: -1 | 1) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollBy({
+      left: dir * Math.max(150, el.clientWidth * 0.65),
+      behavior: "smooth",
+    });
+  };
+
+  const fadeColor =
+    fadeFrom === "subtle" ? "var(--surface-subtle)" : "var(--surface)";
+
+  return (
+    <div className={`relative min-w-0 ${className}`}>
       <div
-        role={role ?? "dialog"}
-        aria-modal="true"
-        aria-label={ariaLabel ?? title}
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[80dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+        ref={scrollRef}
+        aria-label={ariaLabel}
+        className="no-scrollbar w-full overflow-x-auto"
       >
-        <div className="flex justify-center bg-[var(--surface-raised)] pt-2 pb-0.5">
-          <span
-            aria-hidden="true"
-            className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
-          />
-        </div>
-        <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-raised)] px-3.5 py-2">
-          <span className="truncate text-xs font-bold text-[var(--ink)]">
-            {title}
-          </span>
+        <div className={contentClassName}>{children}</div>
+      </div>
+
+      {canLeft && (
+        <div
+          style={{
+            background: `linear-gradient(to right, ${fadeColor} 45%, transparent)`,
+          }}
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 flex items-center pr-3"
+        >
           <button
             type="button"
-            onClick={onClose}
-            aria-label="关闭弹窗"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            aria-label="向左滚动"
+            onClick={() => scrollByDir(-1)}
+            className="pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)]/95 text-[var(--ink-secondary)] shadow-xs transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
           >
-            <X className="h-3.5 w-3.5" />
+            <ChevronLeft className="h-3.5 w-3.5" />
           </button>
-        </header>
-        <div className="flex-1 overflow-y-auto overscroll-contain p-3 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
-          {children}
         </div>
-      </div>
-    </div>,
-    document.body
+      )}
+
+      {canRight && (
+        <div
+          style={{
+            background: `linear-gradient(to left, ${fadeColor} 45%, transparent)`,
+          }}
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 flex items-center pl-3"
+        >
+          <button
+            type="button"
+            aria-label="向右滚动"
+            onClick={() => scrollByDir(1)}
+            className="pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)]/95 text-[var(--ink-secondary)] shadow-xs transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -473,11 +463,13 @@ export function SelectMenu<T extends string | number>({
   onChange: (next: T) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
-  usePopoverDismiss(open, () => setOpen(false), [wrapRef]);
-
-  const current = options.find((o) => o.value === value) ?? options[0];
+  const currentIdx = Math.max(
+    0,
+    options.findIndex((o) => o.value === value)
+  );
+  const current = options[currentIdx];
   const hCls = size === "md" ? "h-8" : "h-7";
   const padCls = compact ? "gap-1 px-1.5" : "gap-1.5 px-2";
   const bgCls = borderless
@@ -488,13 +480,29 @@ export function SelectMenu<T extends string | number>({
         ? "border border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
         : "border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]";
 
+  const handleTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (options.length === 0) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        return;
+      }
+      const delta = e.key === "ArrowDown" ? 1 : -1;
+      const next = options[(currentIdx + delta + options.length) % options.length];
+      if (next) onChange(next.value);
+    }
+  };
+
   return (
-    <div ref={wrapRef} className={`relative inline-flex ${hCls} ${className}`}>
+    <div className={`inline-flex ${hCls} ${className}`}>
       <button
+        ref={triggerRef}
         type="button"
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
+        onKeyDown={handleTriggerKeyDown}
         onClick={() => setOpen((v) => !v)}
         className={`inline-flex h-full w-full items-center justify-between rounded ${padCls} text-xs font-semibold tabular-nums whitespace-nowrap text-[var(--ink)] transition-colors ${bgCls}`}
       >
@@ -510,37 +518,38 @@ export function SelectMenu<T extends string | number>({
             {current?.triggerLabel ?? current?.label ?? String(value)}
           </span>
         </span>
-        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
       </button>
 
       <ResponsivePopover
         open={open}
         title={ariaLabel}
+        anchorRef={triggerRef}
+        align={align === "right" ? "end" : "start"}
+        matchAnchorWidth
+        maxDesktopHeight={280}
         role="listbox"
         ariaLabel={ariaLabel}
         onClose={() => setOpen(false)}
-        desktopClassName={`absolute ${
-          align === "right" ? "right-0" : "left-0"
-        } z-30 mt-1 max-h-64 w-max min-w-full max-w-[min(360px,calc(100vw-2rem))] overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-lg`}
+        panelClassName="w-max max-w-[min(360px,calc(100vw-1rem))] p-1"
       >
         <div className="space-y-0.5">
           {options.map((opt) => {
             const active = opt.value === value;
             return (
-              <button
+              <PopoverMenuItem
                 key={String(opt.value)}
-                type="button"
                 role="option"
-                aria-selected={active}
+                selected={active}
                 onClick={() => {
                   onChange(opt.value);
                   setOpen(false);
                 }}
-                className={`flex min-h-9 w-full items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left text-xs tabular-nums transition-colors sm:min-h-0 sm:px-2 sm:py-1 ${
-                  active
-                    ? "bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
-                    : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
-                }`}
+                className="tabular-nums sm:py-1"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   {opt.icon && (
@@ -553,9 +562,9 @@ export function SelectMenu<T extends string | number>({
                   <span className="truncate">{opt.label}</span>
                 </span>
                 {active && (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ink)] sm:hidden" />
+                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ink)]" />
                 )}
-              </button>
+              </PopoverMenuItem>
             );
           })}
         </div>
@@ -793,7 +802,7 @@ export function WeaponPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const op = getPlannerOperator(operatorName);
   const recIds = useMemo(() => new Set(op?.recommendedWeapons ?? []), [op]);
@@ -801,8 +810,6 @@ export function WeaponPicker({
   const options = useMemo(() => weaponsForOperator(operatorName), [operatorName]);
   const selected: CatalogWeapon | undefined =
     PLANNER_CATALOG.weapons[weaponId] ?? options[0];
-
-  usePopoverDismiss(open, () => setOpen(false), [wrapRef]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -825,9 +832,12 @@ export function WeaponPicker({
   const innerGapCls = compactTrigger ? "gap-1" : "gap-1.5";
 
   return (
-    <div ref={wrapRef} className={`relative ${fullWidth ? "min-w-0 flex-1" : ""}`}>
+    <div className={fullWidth ? "min-w-0 flex-1" : ""}>
       <button
+        ref={triggerRef}
         type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className={`inline-flex h-full min-h-7 items-center rounded ${bg} ${triggerPadCls} text-xs text-[var(--ink)] transition-colors ${
           fullWidth ? "w-full justify-between" : "max-w-full"
@@ -862,23 +872,31 @@ export function WeaponPicker({
             </span>
           ) : null}
         </span>
-        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
       </button>
 
       <ResponsivePopover
         open={open}
         title={`${operatorName} 选择武器`}
+        anchorRef={triggerRef}
+        role="listbox"
+        scrollable={false}
+        maxDesktopHeight={340}
         onClose={() => setOpen(false)}
-        desktopClassName="absolute left-0 z-30 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-lg"
+        panelClassName="w-80 p-2"
       >
         <SearchInput
           value={query}
           onChange={setQuery}
           allowClear
           placeholder={`搜索${WEAPON_TYPE_LABEL[op?.weaponType ?? 1] ?? "武器"}或词条（如 充能、夜幕）...`}
-          className="mb-2 sm:mb-1.5"
+          className="mb-2 shrink-0 sm:mb-1.5"
         />
-        <div className="space-y-1 sm:max-h-64 sm:space-y-0.5 sm:overflow-y-auto">
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain sm:space-y-0.5">
           {filtered.map((w) => {
             const active = w.id === selected?.id;
             const isSig = w.id === signatureId;

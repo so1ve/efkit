@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ChevronDown,
@@ -23,16 +23,13 @@ import {
 import type { OperatorProfileEntry } from "../lib/profile";
 import { resolveEnemyAvatar } from "./EnemyAvatar";
 import { OperatorAvatar } from "./OperatorAvatar";
+import { PopoverMenuItem, ResponsivePopover } from "./FloatingOverlay";
 import {
   formatWan,
-  ResponsivePopover,
   SegmentedControl,
   SelectMenu,
-  SlashDivider,
-  usePopoverDismiss,
 } from "./OperatorControls";
 import { FeaturedPresetBar, SquadPresetBrowser } from "./SquadPresetBrowser";
-import { useRef } from "react";
 
 const PROGRESSION_OPTIONS: readonly {
   value: ProgressionSource;
@@ -106,20 +103,17 @@ function MainControlSelector({
   onChange: (next: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  usePopoverDismiss(open, () => setOpen(false), [wrapRef]);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const isPinned = pinnedMainControl !== null;
 
   return (
-    <div
-      ref={wrapRef}
-      className={`relative inline-flex ${fullWidth ? "h-8.5 w-full" : "h-7"}`}
-    >
+    <div className={`inline-flex ${fullWidth ? "h-8.5 w-full" : "h-7"}`}>
       <button
+        ref={triggerRef}
         type="button"
         aria-label="驻场主控干员"
+        aria-haspopup="listbox"
         aria-expanded={open}
         title={
           isPinned
@@ -147,26 +141,29 @@ function MainControlSelector({
               : `自动 (${resolvedMainControl})`}
           </span>
         </span>
-        <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
+        <ChevronDown
+          className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
       </button>
 
       <ResponsivePopover
         open={open}
         title="驻场主控干员"
+        anchorRef={triggerRef}
+        role="listbox"
         onClose={() => setOpen(false)}
-        desktopClassName="absolute left-0 z-40 mt-1 w-56 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-xl"
+        panelClassName="w-56 p-1"
       >
-        <button
-          type="button"
+        <PopoverMenuItem
+          role="option"
+          selected={!isPinned}
+          tone="auto"
           onClick={() => {
             onChange(null);
             setOpen(false);
           }}
-          className={`flex min-h-10 w-full items-center justify-between gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors sm:min-h-0 sm:px-2 sm:py-1.5 ${
-            !isPinned
-              ? "bg-[var(--auto-bg)] font-bold text-[var(--ink)]"
-              : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
-          }`}
         >
           <span className="inline-flex items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5 text-[var(--auto)]" />
@@ -175,7 +172,7 @@ function MainControlSelector({
           <span className="text-[10.5px] text-[var(--ink-muted)]">
             当前 {resolvedMainControl}
           </span>
-        </button>
+        </PopoverMenuItem>
 
         <div className="my-1 border-t border-[var(--border-subtle)]" />
 
@@ -183,18 +180,15 @@ function MainControlSelector({
           if (!s.operatorName) return null;
           const active = pinnedMainControl === s.operatorName;
           return (
-            <button
+            <PopoverMenuItem
               key={`${idx}-${s.operatorName}`}
-              type="button"
+              role="option"
+              selected={active}
               onClick={() => {
                 onChange(s.operatorName);
                 setOpen(false);
               }}
-              className={`flex min-h-10 w-full items-center justify-between gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors sm:min-h-0 sm:px-2 sm:py-1.5 ${
-                active
-                  ? "bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
-                  : "text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
-              }`}
+              className={active ? "font-bold" : ""}
             >
               <span className="inline-flex items-center gap-1.5">
                 <OperatorAvatar name={s.operatorName} size="xs" />
@@ -203,7 +197,7 @@ function MainControlSelector({
                 </span>
               </span>
               {active && <Lock className="h-3 w-3 text-[var(--ink)]" />}
-            </button>
+            </PopoverMenuItem>
           );
         })}
       </ResponsivePopover>
@@ -246,6 +240,7 @@ export function CombatPlannerToolbar({
 }) {
   const [showPresetBrowser, setShowPresetBrowser] = useState(false);
   const [showMobileConfig, setShowMobileConfig] = useState(false);
+  const presetTriggerRef = useRef<HTMLButtonElement>(null);
   const [timedDraft, setTimedDraft] = useState(() =>
     String(state.timedSeconds)
   );
@@ -270,76 +265,62 @@ export function CombatPlannerToolbar({
     []
   );
 
-  const elapsedSec = activeSolution ? activeSolution.elapsedMs / 1000 : 0;
-  const combatSec = activeSolution ? activeSolution.combatMs / 1000 : 0;
-
   return (
     <section
       data-tour="combat-presets"
-      className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5 md:p-3"
+      className="space-y-2 border-b border-[var(--border)] pb-2.5"
     >
-      {/* Row 1: Representative Archetype Presets + More Presets Browser Trigger + 3-State Legend */}
-      <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between">
+      {/* Row 1: Single-Line Portrait Preset Strip + Floating Dropdown (Desktop) / Drawer (Mobile) */}
+      <div className="relative flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
         <FeaturedPresetBar
           activePresetId={state.presetId}
           browserOpen={showPresetBrowser}
+          triggerRef={presetTriggerRef}
           onSelectPreset={onSelectPreset}
           onToggleBrowser={() => setShowPresetBrowser((v) => !v)}
         />
 
-        {/* 3-State Visual Grammar Legend + Active Manual Override Summary */}
-        <div className="hidden flex-wrap items-center gap-1.5 text-[11px] md:flex">
-          <span
-            title="实线浅灰控件：纯用户输入基线（干员、干员与武器潜能、基质、等级、场景靶场），求解器绝不自动改动"
-            className="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 font-medium text-[var(--ink-secondary)]"
-          >
-            <span>固定输入</span>
-          </span>
-          <span
-            title="蓝色虚线控件：求解器按当前排轴与充能阈值实时自动推断寻优"
-            className="inline-flex h-6 items-center gap-1 rounded border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] px-1.5 font-semibold text-[var(--ink)]"
-          >
-            <Sparkles className="h-3 w-3 text-[var(--auto)]" />
-            <span>自动推断</span>
-          </span>
+        <SquadPresetBrowser
+          open={showPresetBrowser}
+          mode="combat"
+          variant="dropdown"
+          anchorRef={presetTriggerRef}
+          activePresetId={state.presetId}
+          roster={roster}
+          onSelectPreset={(preset) => onSelectPreset(preset.id)}
+          onClose={() => setShowPresetBrowser(false)}
+        />
 
-          {overrideSummary.count > 0 ? (
+        {overrideSummary.count > 0 && (
+          <div className="hidden shrink-0 items-center text-[11px] md:inline-flex">
             <span
               title={`当前已手动覆盖项：${overrideSummary.items.join(" / ")}`}
-              className="inline-flex h-6 items-center overflow-hidden rounded border border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
+              className="inline-flex h-7 items-center overflow-hidden rounded border border-[var(--accent)]/80 bg-[var(--accent-bg)] text-[var(--ink)]"
             >
-              <span className="inline-flex items-center gap-1 px-1.5 font-bold">
+              <span className="inline-flex items-center gap-1 px-2 font-bold">
                 <Lock className="h-2.5 w-2.5" />
-                <span>手动锁定 {overrideSummary.count} 项</span>
+                <span>已锁 {overrideSummary.count} 项</span>
               </span>
               <button
                 type="button"
                 onClick={onResetOverridesToAuto}
-                title={`将已锁定的 ${overrideSummary.items.join("、")} 全部恢复为自动寻优（保留干员与练度输入）`}
-                className="inline-flex h-full items-center gap-0.5 border-l border-[var(--accent)]/60 bg-[var(--surface)]/75 px-1.5 font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                title={`将已锁定的 ${overrideSummary.items.join("、")} 全部恢复为自动寻优`}
+                className="inline-flex h-full items-center gap-1 border-l border-[var(--accent)]/50 bg-[var(--surface)]/80 px-2 font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
               >
                 <RotateCcw className="h-2.5 w-2.5" />
                 <span>恢复自动</span>
               </button>
             </span>
-          ) : (
-            <span
-              title="琥珀实线控件：手动选定或点锁后的强制约束，求解器将严格遵照执行"
-              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-1.5 font-semibold text-[var(--ink)]"
-            >
-              <Lock className="h-2.5 w-2.5" />
-              <span>手动锁定</span>
-            </span>
-          )}
-        </div>
+          </div>
+        )}
 
-        {/* Mobile Compact Telemetry + Disclosure */}
+        {/* Mobile Compact Telemetry + Settings Disclosure */}
         <div className="flex items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] pt-1.5 md:hidden">
-          <div className="flex min-w-0 flex-wrap items-center gap-1 text-[11px] tabular-nums">
-            <span className="inline-flex items-baseline gap-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+            <span className="inline-flex items-baseline gap-1">
               <span className="text-[10px] text-[var(--ink-muted)]">现实</span>
               {activeSolution ? (
-                <strong className="font-display-num text-xs font-bold text-[var(--ink)]">
+                <strong className="font-display-num text-sm font-bold text-[var(--ink)]">
                   {formatWan(activeSolution.elapsedDps)}/s
                 </strong>
               ) : (
@@ -347,25 +328,16 @@ export function CombatPlannerToolbar({
               )}
             </span>
 
-            <span className="inline-flex items-baseline gap-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5">
-              <span className="text-[10px] text-[var(--ink-muted)]">战斗</span>
+            <span className="text-[var(--border-strong)]">/</span>
+
+            <span className="inline-flex items-baseline gap-1">
+              <span className="text-[10px] text-[var(--ink-muted)]">表内</span>
               {activeSolution ? (
                 <strong className="font-display-num text-xs font-bold text-[var(--ok)]">
                   {formatWan(activeSolution.combatDps)}/s
                 </strong>
               ) : (
                 <span className="inline-block h-3.5 w-11 rounded bg-[var(--border)]/65 align-middle animate-pulse motion-reduce:animate-none" />
-              )}
-            </span>
-
-            <span className="inline-flex items-baseline gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5">
-              <span className="text-[10px] text-[var(--ink-muted)]">削血</span>
-              {activeSolution ? (
-                <strong className="font-display-num text-xs font-bold text-[var(--ink)]">
-                  {activeSolution.hpCutPct.toFixed(0)}%
-                </strong>
-              ) : (
-                <span className="inline-block h-3.5 w-7 rounded bg-[var(--border)]/65 align-middle animate-pulse motion-reduce:animate-none" />
               )}
             </span>
 
@@ -391,7 +363,7 @@ export function CombatPlannerToolbar({
             className={`inline-flex h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 text-[11px] font-semibold transition-colors ${
               showMobileConfig
                 ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
-                : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink)]"
+                : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
             }`}
           >
             {isSolving ? (
@@ -409,19 +381,9 @@ export function CombatPlannerToolbar({
         </div>
       </div>
 
-      {/* Expandable 36+ Cross-Archetype Squad Preset Library */}
-      <SquadPresetBrowser
-        open={showPresetBrowser}
-        mode="combat"
-        activePresetId={state.presetId}
-        roster={roster}
-        onSelectPreset={(preset) => onSelectPreset(preset.id)}
-        onClose={() => setShowPresetBrowser(false)}
-      />
-
       {/* Mobile Structured Configuration Panel (< md) */}
       {showMobileConfig && (
-        <div className="mt-2 space-y-2 border-t border-[var(--border-subtle)] pt-2 md:hidden">
+        <div className="space-y-2 rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5 md:hidden">
           <div className="space-y-1">
             <span className="block text-[11px] font-semibold text-[var(--ink-secondary)]">
               练度基线
@@ -541,198 +503,115 @@ export function CombatPlannerToolbar({
         </div>
       )}
 
-      {/* Row 2 (Desktop): Clearly Grouped Pure Inputs (Premises) vs Solver Auto-Optimization Scope + Telemetry */}
-      <div className="mt-2 hidden flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 md:flex">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-          {/* Group A: Pure Fixed Benchmark Inputs */}
-          <div className="inline-flex items-center gap-1">
-            <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--ink-muted)]">
-              练度
-            </span>
-            <SegmentedControl
-              value={state.progressionSource}
-              options={PROGRESSION_OPTIONS}
-              ariaLabel="固定练度基线"
-              onChange={onChangeProgressionSource}
-            />
-          </div>
-
-          <div className="inline-flex items-center gap-1">
-            <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--ink-muted)]">
-              场景
-            </span>
-            <SegmentedControl
-              value={state.scenario}
-              options={SCENARIO_OPTIONS}
-              ariaLabel="战斗场景模式"
-              onChange={onChangeScenario}
-            />
-            {state.scenario === "timed" && (
-              <label className="inline-flex h-7 w-[64px] items-center justify-between rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5">
-                <input
-                  type="number"
-                  min={3}
-                  max={300}
-                  step={1}
-                  aria-label="自定义限时秒数"
-                  value={timedDraft}
-                  onChange={(e) => {
-                    const raw = e.target.value;
-                    setTimedDraft(raw);
-                    const parsed = Number(raw);
-                    if (
-                      raw.trim() !== "" &&
-                      Number.isFinite(parsed) &&
-                      parsed >= 3 &&
-                      parsed <= 300
-                    ) {
-                      onChangeTimedSeconds(parsed);
-                    }
-                  }}
-                  onBlur={() => {
-                    const parsed = Number(timedDraft);
-                    const clamped =
-                      Number.isFinite(parsed) && parsed > 0
-                        ? Math.max(3, Math.min(300, parsed))
-                        : state.timedSeconds;
-                    setTimedDraft(String(clamped));
-                    if (clamped !== state.timedSeconds) {
-                      onChangeTimedSeconds(clamped);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      (e.currentTarget as HTMLInputElement).blur();
-                    }
-                  }}
-                  className="w-9 bg-transparent text-right font-display-num text-xs font-bold tabular-nums text-[var(--ink)] focus:outline-none"
-                />
-                <span className="select-none text-[11px] text-[var(--ink-muted)]">
-                  s
-                </span>
-              </label>
-            )}
-          </div>
-
-          <div className="inline-flex items-center gap-1">
-            <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--ink-muted)]">
-              靶场
-            </span>
-            <SelectMenu
-              value={state.target.enemyId}
-              options={quickEnemyOptions}
-              ariaLabel="切换靶场首领"
-              surface="subtle"
-              className="max-w-[162px]"
-              onChange={onSelectEnemy}
-            />
-          </div>
-
-          <span
-            aria-hidden="true"
-            className="hidden h-4 w-px bg-[var(--border)] xl:inline-block"
+      {/* Row 2 (Desktop): Calm Single-Line Calculation Premises Bar */}
+      <div className="hidden flex-wrap items-center gap-x-3 gap-y-1.5 md:flex">
+        <div className="inline-flex items-center gap-1.5">
+          <span className="shrink-0 text-[11px] font-medium text-[var(--ink-muted)]">
+            练度
+          </span>
+          <SegmentedControl
+            value={state.progressionSource}
+            options={PROGRESSION_OPTIONS}
+            ariaLabel="固定练度基线"
+            onChange={onChangeProgressionSource}
           />
+        </div>
 
-          {/* Group B: Solver Auto-Inference Scope & Main Controller */}
-          <div className="inline-flex items-center gap-1">
-            <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[11px] font-semibold text-[var(--auto)]">
-              <Sparkles className="h-2.5 w-2.5" />
-              <span>寻优</span>
-            </span>
-            <SegmentedControl
-              value={state.gearScope}
-              options={GEAR_SCOPE_OPTIONS}
-              ariaLabel="自动配装范围"
-              onChange={onChangeGearScope}
-            />
-          </div>
+        <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border)]" />
 
-          <div className="inline-flex items-center gap-1">
-            <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--ink-muted)]">
-              主控
-            </span>
-            <MainControlSelector
-              squad={state.squad}
-              pinnedMainControl={state.pinnedMainControl}
-              resolvedMainControl={resolvedMainControl}
-              onChange={onChangePinnedMainControl}
-            />
-          </div>
-
-          {isSolving && (
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--auto)]">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              <span>求解中...</span>
-            </span>
+        <div className="inline-flex items-center gap-1.5">
+          <span className="shrink-0 text-[11px] font-medium text-[var(--ink-muted)]">
+            场景
+          </span>
+          <SegmentedControl
+            value={state.scenario}
+            options={SCENARIO_OPTIONS}
+            ariaLabel="战斗场景模式"
+            onChange={onChangeScenario}
+          />
+          {state.scenario === "timed" && (
+            <label className="inline-flex h-7 w-[64px] items-center justify-between rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5">
+              <input
+                type="number"
+                min={3}
+                max={300}
+                step={1}
+                aria-label="自定义限时秒数"
+                value={timedDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setTimedDraft(raw);
+                  const parsed = Number(raw);
+                  if (
+                    raw.trim() !== "" &&
+                    Number.isFinite(parsed) &&
+                    parsed >= 3 &&
+                    parsed <= 300
+                  ) {
+                    onChangeTimedSeconds(parsed);
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = Number(timedDraft);
+                  const clamped =
+                    Number.isFinite(parsed) && parsed > 0
+                      ? Math.max(3, Math.min(300, parsed))
+                      : state.timedSeconds;
+                  setTimedDraft(String(clamped));
+                  if (clamped !== state.timedSeconds) {
+                    onChangeTimedSeconds(clamped);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    (e.currentTarget as HTMLInputElement).blur();
+                  }
+                }}
+                className="w-9 bg-transparent text-right font-display-num text-xs font-bold tabular-nums text-[var(--ink)] focus:outline-none"
+              />
+              <span className="select-none text-[11px] text-[var(--ink-muted)]">
+                s
+              </span>
+            </label>
           )}
         </div>
 
-        {/* Desktop Dual-Clock Telemetry Strip */}
-        <div className="hidden flex-wrap items-center gap-1.5 text-xs tabular-nums md:flex">
-          <div
-            title="主排序口径：包含大招播片时停与出刀后摇的真实玩家总耗时秒伤"
-            className="inline-flex items-baseline gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1"
-          >
-            <span className="text-[11px] text-[var(--ink-muted)]">
-              现实秒伤
-            </span>
-            {activeSolution ? (
-              <>
-                <span className="font-display-num text-sm font-bold text-[var(--ink)]">
-                  {formatWan(activeSolution.elapsedDps)}/s
-                </span>
-                <SlashDivider />
-                <span className="text-[11px] text-[var(--ink-secondary)]">
-                  {formatWan(activeSolution.totalDamage)} ({elapsedSec.toFixed(1)}
-                  s)
-                </span>
-              </>
-            ) : (
-              <span className="inline-block h-4 w-28 rounded bg-[var(--border)]/65 align-middle animate-pulse motion-reduce:animate-none" />
-            )}
-          </div>
+        <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border)]" />
 
-          <div
-            title="副标口径：大招特写播片期间暂停流逝的游戏内战斗计时器秒伤"
-            className="inline-flex items-baseline gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1"
-          >
-            <span className="text-[11px] text-[var(--ink-muted)]">
-              战斗计时
-            </span>
-            {activeSolution ? (
-              <>
-                <span className="font-display-num text-sm font-bold text-[var(--ok)]">
-                  {formatWan(activeSolution.combatDps)}/s
-                </span>
-                <SlashDivider />
-                <span className="text-[11px] text-[var(--ink-secondary)]">
-                  表内 {combatSec.toFixed(1)}s
-                </span>
-              </>
-            ) : (
-              <span className="inline-block h-4 w-20 rounded bg-[var(--border)]/65 align-middle animate-pulse motion-reduce:animate-none" />
-            )}
-          </div>
+        <div className="inline-flex items-center gap-1.5">
+          <span className="shrink-0 text-[11px] font-medium text-[var(--ink-muted)]">
+            靶场
+          </span>
+          <SelectMenu
+            value={state.target.enemyId}
+            options={quickEnemyOptions}
+            ariaLabel="切换靶场首领"
+            surface="raised"
+            className="max-w-[168px]"
+            onChange={onSelectEnemy}
+          />
+        </div>
 
-          <div className="inline-flex items-baseline gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-1">
-            <span className="text-[11px] text-[var(--ink-muted)]">
-              Lv.{state.target.level}削血
-            </span>
-            {activeSolution ? (
-              <span className="font-display-num text-sm font-bold text-[var(--ink)]">
-                {activeSolution.hpCutPct.toFixed(1)}%
-              </span>
-            ) : (
-              <span className="inline-block h-4 w-10 rounded bg-[var(--border)]/65 align-middle animate-pulse motion-reduce:animate-none" />
-            )}
-          </div>
+        <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border)]" />
+
+        <div className="inline-flex items-center gap-1.5">
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-semibold text-[var(--auto)]">
+            <Sparkles className="h-2.5 w-2.5" />
+            <span>寻优</span>
+          </span>
+          <SegmentedControl
+            value={state.gearScope}
+            options={GEAR_SCOPE_OPTIONS}
+            ariaLabel="自动配装范围"
+            onChange={onChangeGearScope}
+          />
         </div>
       </div>
 
       {workerError && (
         <div
           role="alert"
-          className="mt-2 flex items-center gap-1.5 rounded border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-2.5 py-1.5 text-xs text-[var(--danger)]"
+          className="flex items-center gap-1.5 rounded border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-2.5 py-1.5 text-xs text-[var(--danger)]"
         >
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 flex-1 break-words">{workerError}</span>

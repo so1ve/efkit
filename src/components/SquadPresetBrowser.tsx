@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -23,9 +22,14 @@ import {
 } from "../lib/combat";
 import type { OperatorProfileEntry } from "../lib/profile";
 import {
+  BottomSheet,
+  ResponsivePopover,
+  useIsMobileViewport,
+} from "./FloatingOverlay";
+import {
+  HorizontalScrollStrip,
   rarityColorVar,
   SearchInput,
-  useIsMobileViewport,
 } from "./OperatorControls";
 
 type PresetFilterKey =
@@ -213,8 +217,8 @@ export function SquadLineupStrip({
 }
 
 /**
- * Compact 4-portrait featured archetype button for the primary toolbar.
- * Shows representative archetypes first while keeping same-archetype variants in "更多配队".
+ * Single-row compact preset chip with 4 crisp miniature operator portraits.
+ * Keeps instant visual recognition of each squad while staying on one horizontal scrolling rail.
  */
 function FeaturedPresetChip({
   preset,
@@ -232,18 +236,19 @@ function FeaturedPresetChip({
       type="button"
       onClick={onSelect}
       title={`${preset.name} (${preset.badge})：${preset.description}`}
-      className={`group inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded border px-2 text-left transition-colors ${
+      className={`group inline-flex h-8 shrink-0 items-center gap-1.5 rounded border px-1.5 text-left text-xs whitespace-nowrap transition-colors ${
         active
-          ? "border-[var(--ink)] bg-[var(--accent-bg)] ring-1 ring-[var(--ink)]/15"
-          : "border-[var(--border)] bg-[var(--surface-subtle)]/75 hover:border-[var(--border-strong)] hover:bg-[var(--surface)]"
+          ? "border-[var(--ink)] bg-[var(--ink)] font-bold text-[var(--surface)] shadow-2xs"
+          : "border-[var(--border)] bg-[var(--surface)]/90 font-medium text-[var(--ink)] hover:border-[var(--border-strong)] hover:bg-[var(--surface)]"
       }`}
     >
-      {/* 4 side-by-side crisp portrait frames */}
-      <span className="flex items-center gap-0.5">
+      <span className="flex shrink-0 items-center gap-0.5">
         {preset.members.map((m) => (
           <span
             key={m.operatorId}
-            className="relative h-5.5 w-5.5 shrink-0 overflow-hidden rounded-[3px] border border-[var(--border)] bg-[var(--surface)]"
+            className={`relative h-5 w-5 shrink-0 overflow-hidden rounded-[3px] border bg-[var(--surface)] ${
+              active ? "border-white/25" : "border-[var(--border)]"
+            }`}
           >
             <img
               src={m.portrait}
@@ -266,21 +271,13 @@ function FeaturedPresetChip({
         ))}
       </span>
 
-      <span className="inline-flex items-center gap-1">
+      <span className="inline-flex items-center gap-1 pr-0.5">
         <span
           aria-hidden="true"
           className="h-1.5 w-1.5 shrink-0 rounded-full"
           style={{ backgroundColor: grp.color }}
         />
-        <span
-          className={`text-xs whitespace-nowrap ${
-            active
-              ? "font-extrabold text-[var(--ink)]"
-              : "font-semibold text-[var(--ink)]"
-          }`}
-        >
-          {preset.shortName}
-        </span>
+        <span>{preset.shortName}</span>
       </span>
     </button>
   );
@@ -289,70 +286,81 @@ function FeaturedPresetChip({
 export function FeaturedPresetBar({
   activePresetId,
   browserOpen,
+  triggerRef,
   onSelectPreset,
   onToggleBrowser,
 }: {
   activePresetId: string;
   browserOpen: boolean;
+  triggerRef?: React.RefObject<HTMLButtonElement | null>;
   onSelectPreset: (presetId: string) => void;
   onToggleBrowser: () => void;
 }) {
-  const activeNonFeatured = useMemo(
-    () =>
-      COMBAT_SQUAD_PRESETS.find(
-        (p) => p.id === activePresetId && !p.featured
-      ) ?? null,
+  const activePreset = useMemo(
+    () => COMBAT_SQUAD_PRESETS.find((p) => p.id === activePresetId) ?? null,
     [activePresetId]
   );
-
-  const extraCount = COMBAT_SQUAD_PRESETS.length - FEATURED_SQUAD_PRESETS.length;
+  const activeNonFeatured = activePreset && !activePreset.featured ? activePreset : null;
 
   return (
-    <div className="no-scrollbar -mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pb-0.5 md:mx-0 md:flex-wrap md:overflow-visible md:px-0 md:pb-0">
-      {FEATURED_SQUAD_PRESETS.map((preset) => (
-        <FeaturedPresetChip
-          key={preset.id}
-          preset={preset}
-          active={activePresetId === preset.id}
-          onSelect={() => onSelectPreset(preset.id)}
-        />
-      ))}
-
-      {activeNonFeatured && (
-        <FeaturedPresetChip
-          preset={activeNonFeatured}
-          active
-          onSelect={() => onSelectPreset(activeNonFeatured.id)}
-        />
-      )}
-
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">
       <button
+        ref={triggerRef}
         type="button"
+        aria-haspopup="dialog"
         aria-expanded={browserOpen}
         onClick={onToggleBrowser}
-        className={`inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded border px-2.5 text-xs font-bold whitespace-nowrap transition-colors ${
+        className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded border px-2.5 text-xs font-bold whitespace-nowrap transition-colors ${
           browserOpen
             ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]"
             : "border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--ink)]"
         }`}
       >
         <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
-        <span>更多配队</span>
+        <span>配队库</span>
         <span
-          className={`rounded px-1 py-0.5 font-display-num text-[11px] leading-none tabular-nums ${
+          className={`rounded px-1 py-0.5 font-display-num text-[10.5px] leading-none tabular-nums ${
             browserOpen
               ? "bg-[var(--surface)]/20 text-[var(--surface)]"
               : "bg-[var(--surface-subtle)] text-[var(--ink-secondary)]"
           }`}
         >
-          +{extraCount}
+          {COMBAT_SQUAD_PRESETS.length}
         </span>
         {browserOpen ? (
-          <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+          <ChevronUp className="h-3 w-3 shrink-0 opacity-75" />
         ) : (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+          <ChevronDown className="h-3 w-3 shrink-0 opacity-75" />
         )}
       </button>
+
+      <span
+        aria-hidden="true"
+        className="hidden h-4 w-px shrink-0 bg-[var(--border)] sm:inline-block"
+      />
+
+      <HorizontalScrollStrip
+        className="min-w-0 flex-1"
+        contentClassName="flex flex-nowrap items-center gap-1.5 py-0.5"
+        ariaLabel="快捷配队预设"
+      >
+        {FEATURED_SQUAD_PRESETS.map((preset) => (
+          <FeaturedPresetChip
+            key={preset.id}
+            preset={preset}
+            active={activePresetId === preset.id}
+            onSelect={() => onSelectPreset(preset.id)}
+          />
+        ))}
+
+        {activeNonFeatured && (
+          <FeaturedPresetChip
+            preset={activeNonFeatured}
+            active
+            onSelect={() => onSelectPreset(activeNonFeatured.id)}
+          />
+        )}
+      </HorizontalScrollStrip>
     </div>
   );
 }
@@ -511,6 +519,8 @@ export function SquadPresetCard({
 export function SquadPresetBrowser({
   open,
   mode = "combat",
+  variant = "inline",
+  anchorRef,
   activePresetId,
   roster,
   queuedNames,
@@ -519,6 +529,8 @@ export function SquadPresetBrowser({
 }: {
   open: boolean;
   mode?: "combat" | "planner";
+  variant?: "inline" | "dropdown";
+  anchorRef?: React.RefObject<HTMLElement | null>;
   activePresetId?: string;
   roster?: Record<string, OperatorProfileEntry>;
   queuedNames?: ReadonlySet<string>;
@@ -527,9 +539,11 @@ export function SquadPresetBrowser({
 }) {
   const [filter, setFilter] = useState<PresetFilterKey>("all");
   const [search, setSearch] = useState("");
+  const fallbackAnchorRef = useRef<HTMLDivElement>(null);
+  const isMobileSheet = useIsMobileViewport("(max-width: 767px)");
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || variant === "dropdown" || isMobileSheet) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -538,7 +552,7 @@ export function SquadPresetBrowser({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open, isMobileSheet, variant, onClose]);
 
   const filterTabs = useMemo(() => {
     const counts = {
@@ -596,8 +610,6 @@ export function SquadPresetBrowser({
       return haystack.includes(q);
     });
   }, [filter, search]);
-
-  const isMobileSheet = useIsMobileViewport("(max-width: 767px)");
 
   if (!open) return null;
 
@@ -673,55 +685,92 @@ export function SquadPresetBrowser({
       </div>
     );
 
-  if (isMobileSheet && typeof document !== "undefined") {
-    return createPortal(
-      <div
-        data-ef-sheet-content="true"
-        className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[1.5px] md:hidden"
-        onClick={onClose}
-      >
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={mode === "combat" ? "配队预设库" : "按配队导入养成目标"}
-          onClick={(e) => e.stopPropagation()}
-          className="flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+  const sheetTitle = mode === "combat" ? "配队预设库" : "按配队导入养成目标";
+
+  const mobileSheetHeader = (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-bold text-[var(--ink)]">
+          {sheetTitle}
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="收起配队库"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
         >
-          <div className="flex justify-center bg-[var(--surface-raised)] pt-2 pb-0.5">
-            <span
-              aria-hidden="true"
-              className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
-            />
-          </div>
-          <header className="space-y-2 border-b border-[var(--border-subtle)] bg-[var(--surface-raised)] px-3.5 py-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[var(--ink)]">
-                {mode === "combat" ? "配队预设库" : "按配队导入养成目标"}
-              </span>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="收起配队库"
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <SearchInput
+        value={search}
+        onChange={setSearch}
+        allowClear
+        placeholder="搜干员、武器、机制（如 别礼 / 洛茜 / 碎甲）..."
+        className="w-full"
+      />
+      {filterBar}
+    </div>
+  );
+
+  if (variant === "dropdown") {
+    return (
+      <ResponsivePopover
+        open={open}
+        title={sheetTitle}
+        anchorRef={anchorRef ?? fallbackAnchorRef}
+        mobileQuery="(max-width: 767px)"
+        sideOffset={6}
+        maxDesktopHeight={620}
+        role="dialog"
+        ariaLabel={sheetTitle}
+        onClose={onClose}
+        mobileHeader={mobileSheetHeader}
+        mobileBodyClassName="bg-[var(--surface-subtle)]/40 p-3"
+        mobileMaxHeightClassName="max-h-[86dvh]"
+        panelClassName="w-[min(980px,calc(100vw-2rem))] space-y-2.5 rounded-lg p-3 shadow-2xl ring-1 ring-black/5"
+      >
+        <div className="hidden flex-col gap-2 md:flex md:flex-row md:items-center md:justify-between">
+          {filterBar}
+
+          <div className="flex items-center gap-1.5">
             <SearchInput
               value={search}
               onChange={setSearch}
               allowClear
-              placeholder="搜干员、武器、机制（如 别礼 / 洛茜 / 碎甲）..."
-              className="w-full"
+              placeholder="搜干员、武器、机制（如 别礼 / 洛茜 / J.E.T. / 碎甲）..."
+              className="w-full sm:w-64"
             />
-            {filterBar}
-          </header>
-          <div className="flex-1 overflow-y-auto overscroll-contain bg-[var(--surface-subtle)]/40 p-3 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
-            {presetGrid}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="收起配队库"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">收起</span>
+            </button>
           </div>
         </div>
-      </div>,
-      document.body
+
+        {presetGrid}
+      </ResponsivePopover>
+    );
+  }
+
+  if (isMobileSheet) {
+    return (
+      <BottomSheet
+        open={open}
+        title={sheetTitle}
+        ariaLabel={sheetTitle}
+        header={mobileSheetHeader}
+        onClose={onClose}
+        bodyClassName="bg-[var(--surface-subtle)]/40 p-3"
+        maxHeightClassName="max-h-[86dvh]"
+      >
+        {presetGrid}
+      </BottomSheet>
     );
   }
 

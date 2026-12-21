@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Check, ClipboardPaste, Copy, FileWarning, X } from "lucide-react";
 import {
   buildSampleFlawedRotationText,
@@ -11,7 +10,8 @@ import {
   type ScenarioMode,
   type SlotLoadoutState,
 } from "../lib/combat";
-import { SwitchToggle, useIsMobileViewport } from "./OperatorControls";
+import { ResponsiveModal } from "./FloatingOverlay";
+import { SwitchToggle } from "./OperatorControls";
 import { SquadLineupStrip } from "./SquadPresetBrowser";
 
 export function CombatImportModal({
@@ -51,20 +51,8 @@ export function CombatImportModal({
         window.clearTimeout(copyTimerRef.current);
         copyTimerRef.current = null;
       }
-      return;
     }
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [open, onClose]);
+  }, [open]);
 
   useEffect(
     () => () => {
@@ -107,8 +95,6 @@ export function CombatImportModal({
     ]
   );
 
-  const isMobileSheet = useIsMobileViewport();
-
   if (!open) return null;
 
   const canSyncSquad =
@@ -132,66 +118,66 @@ export function CombatImportModal({
     }
   };
 
-  const panelContent = (
-    <div
-      role="region"
-      aria-label="排轴口令导入与导出"
-      className={
-        isMobileSheet
-          ? "space-y-3"
-          : "rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-3.5 shadow-md"
-      }
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
-        <div className="flex items-center gap-2">
-          <ClipboardPaste className="h-4 w-4 text-[var(--accent)]" />
-          <h3 className="text-sm font-bold text-[var(--ink)]">
-            排轴口令导入与导出
-          </h3>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setText(sampleFlawed.text)}
-            className="inline-flex h-8 items-center gap-1 rounded border border-[var(--warn)]/45 bg-[var(--warn-bg)] px-2.5 text-xs font-semibold text-[var(--warn)] hover:brightness-95 sm:h-7 sm:px-2"
-          >
-            <FileWarning className="h-3.5 w-3.5" />
-            <span>填入错轴示例</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleCopyCurrent}
-            className="inline-flex h-8 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] sm:h-7 sm:px-2"
-          >
-            {copiedCurrent ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-[var(--ok)]" />
-                <span className="text-[var(--ok)]">已复制</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" />
-                <span>复制当前口令</span>
-              </>
-            )}
-          </button>
-          {!isMobileSheet && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="关闭"
-              className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
+  const modalHeader = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center gap-2">
+        <ClipboardPaste className="h-4 w-4 text-[var(--accent)]" />
+        <h3 className="text-sm font-bold text-[var(--ink)]">
+          排轴口令导入与导出
+        </h3>
       </div>
 
-      <div className="mt-2.5 space-y-2.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setText(sampleFlawed.text)}
+          className="inline-flex h-7 items-center gap-1 rounded border border-[var(--warn)]/45 bg-[var(--warn-bg)] px-2 text-xs font-semibold text-[var(--warn)] hover:brightness-95"
+        >
+          <FileWarning className="h-3.5 w-3.5" />
+          <span>错轴示例</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleCopyCurrent}
+          className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+        >
+          {copiedCurrent ? (
+            <>
+              <Check className="h-3.5 w-3.5 text-[var(--ok)]" />
+              <span className="text-[var(--ok)]">已复制</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3.5 w-3.5" />
+              <span>复制当前口令</span>
+            </>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="关闭"
+          className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <ResponsiveModal
+      open={open}
+      title="排轴口令导入与导出"
+      ariaLabel="排轴口令导入与导出"
+      header={modalHeader}
+      maxWidthClassName="max-w-xl"
+      bodyClassName="p-3.5 sm:p-4"
+      onClose={onClose}
+    >
+      <div className="space-y-3">
         <textarea
-          rows={4}
+          rows={5}
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="粘贴排轴口令（如：祀战技 > 汤汤战技 > 别礼连携 > 祀终结 > 诀终结 > 别礼终结），主控普攻重击由引擎自动编织并对齐最早合法拍点..."
@@ -278,50 +264,6 @@ export function CombatImportModal({
           </button>
         </div>
       </div>
-    </div>
+    </ResponsiveModal>
   );
-
-  if (isMobileSheet && typeof document !== "undefined") {
-    return createPortal(
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="排轴口令导入与导出"
-        onClick={onClose}
-        className="fixed inset-0 z-50 flex flex-col justify-end bg-black/50 backdrop-blur-[1.5px]"
-      >
-        <div
-          data-ef-sheet-content="true"
-          onClick={(e) => e.stopPropagation()}
-          className="flex max-h-[86dvh] flex-col rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
-        >
-          <div className="flex justify-center pt-2 pb-0.5">
-            <span
-              aria-hidden="true"
-              className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
-            />
-          </div>
-          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2">
-            <span className="text-xs font-semibold text-[var(--ink-secondary)]">
-              口令导入与导出
-            </span>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="关闭"
-              className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div className="overflow-y-auto px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            {panelContent}
-          </div>
-        </div>
-      </div>,
-      document.body
-    );
-  }
-
-  return panelContent;
 }

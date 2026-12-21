@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   ChevronDown,
+  GitBranch,
   ListOrdered,
   Lock,
   Table2,
 } from "lucide-react";
 import {
+  analyzeSquadSynergy,
   applyCueTrackDrop,
   applyProgressionSourceToSquad,
   applyTierGearChoicesToSquad,
@@ -65,6 +67,7 @@ import {
   type StatsInspectorTab,
 } from "./CombatStatsInspectorModal";
 import { CombatStepInspector } from "./CombatStepInspector";
+import { CombatSynergyPanel } from "./CombatSynergyPanel";
 import { CombatTheorycraftPanel } from "./CombatTheorycraftPanel";
 import { resolveOperatorPortraitUrl } from "../lib/game-data";
 import { OperatorAvatar } from "./OperatorAvatar";
@@ -81,7 +84,7 @@ const MOBILE_ROLE_SHORT: Record<string, string> = {
   pure_support: "辅助",
 };
 
-type ReferenceTab = "theorycraft" | "analytics" | "steps";
+type ReferenceTab = "theorycraft" | "synergy" | "analytics" | "steps";
 
 export function CombatPlannerPage({
   state,
@@ -289,6 +292,14 @@ export function CombatPlannerPage({
 
   const activeSolution =
     isCustom && customReplay?.report ? customReplay.report : recommendedSolution;
+
+  const synergyReport = useMemo(
+    () =>
+      activeSolution
+        ? analyzeSquadSynergy(effectiveSquad, activeSolution)
+        : null,
+    [effectiveSquad, activeSolution]
+  );
 
   const resolvedMainControl =
     activeSolution?.mainControlOperator ??
@@ -1253,11 +1264,22 @@ export function CombatPlannerPage({
         }}
       />
 
-      {/* 3. Parallel Three-Tier Tabs + Player Cue Track + Live Stage Player + Multi-Lane Timeline */}
+      {/* 3. Primary Stage: Hero DPS + 3-Tier Switcher + Player Cue Track + Live Stage Player + Multi-Lane Timeline */}
       <CombatCueTrack
         tiers={tiers}
         activeTier={state.activeTier}
         activeSolution={activeSolution}
+        heroSolution={toolbarSolution}
+        synergyScore={
+          synergyReport
+            ? {
+                score: synergyReport.compatibilityScore,
+                verdictLabel: synergyReport.verdictLabel,
+                tone: synergyReport.verdictTone,
+              }
+            : null
+        }
+        isSolving={isSolving || isOptimizingCustomGear}
         isPendingSolve={!isExactSolveMatch && !isCustom && workerError === null}
         isStale={isSameSquadStale && !isCustom && workerError === null}
         isCustom={isCustom}
@@ -1291,6 +1313,13 @@ export function CombatPlannerPage({
           commitCustomProgram(null, "恢复推荐排轴");
         }}
         onOpenImportModal={() => setShowImportModal(true)}
+        onInspectSynergy={() => {
+          setReferenceTab("synergy");
+          referenceSectionRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "nearest",
+          });
+        }}
         onChangeDerivedPolicy={(key: string, mode: DerivedMovePolicyMode) => {
           onChangeState(
             (prev) => ({
@@ -1440,19 +1469,24 @@ export function CombatPlannerPage({
         </div>
       ) : null}
 
-      {/* 6. Bottom Reference Tabs: Theorycraft Spreadsheets / Analytics / Cue Damage Ledger */}
+      {/* 6. Bottom Reference Tabs: Recessed Underline Tabs for Deep Theorycraft / Analytics / Cue Ledger */}
       {activeSolution ? (
         <div
           ref={referenceSectionRef}
-          className={`space-y-3 transition-opacity ${
+          className={`mt-1 space-y-3 transition-opacity ${
             isSameSquadStale && !isCustom ? "opacity-55" : ""
           }`}
         >
-          <div className="grid grid-cols-3 gap-1.5 border-b border-[var(--border)] pb-2 sm:flex sm:flex-wrap sm:items-center">
+          <div
+            role="tablist"
+            aria-label="深度数据分析视图"
+            className="grid grid-cols-4 border-b border-[var(--border)] sm:flex sm:items-center sm:gap-1"
+          >
             {(
               [
-                ["theorycraft", "充能阈值与配装拉表", "充能与拉表", Table2],
-                ["analytics", "靶场抗性与输出占比", "抗性与占比", BarChart3],
+                ["theorycraft", "充能阈值与配装拉表", "充能拉表", Table2],
+                ["synergy", "配队逻辑与适配度", "配队逻辑", GitBranch],
+                ["analytics", "靶场抗性与输出占比", "抗性占比", BarChart3],
                 ["steps", "逐拍出伤明细表", "出伤明细", ListOrdered],
               ] as const
             ).map(([tabId, desktopTitle, mobileTitle, Icon]) => {
@@ -1461,11 +1495,13 @@ export function CombatPlannerPage({
                 <button
                   key={tabId}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => setReferenceTab(tabId)}
-                  className={`inline-flex h-8.5 items-center justify-center gap-1 rounded border px-2 text-xs transition-colors sm:h-8 sm:gap-1.5 sm:px-3 ${
+                  className={`relative -mb-px inline-flex h-9 items-center justify-center gap-1.5 border-b-2 px-2 text-xs transition-colors sm:px-3.5 ${
                     active
-                      ? "border-[var(--accent)] bg-[var(--accent-bg)] font-bold text-[var(--ink)]"
-                      : "border-[var(--border)] bg-[var(--surface)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                      ? "border-[var(--ink)] font-bold text-[var(--ink)]"
+                      : "border-transparent font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -1490,6 +1526,10 @@ export function CombatPlannerPage({
                 handleChangeSlot(slotIdx, nextSlot, true, lbl)
               }
             />
+          )}
+
+          {referenceTab === "synergy" && synergyReport && (
+            <CombatSynergyPanel synergy={synergyReport} />
           )}
 
           {referenceTab === "analytics" && (

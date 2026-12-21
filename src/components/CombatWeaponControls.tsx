@@ -7,11 +7,8 @@ import {
   weaponRanksForEssencePreset,
   weaponRanksForPotential,
 } from "../lib/combat";
-import {
-  rarityColorVar,
-  ResponsivePopover,
-  usePopoverDismiss,
-} from "./OperatorControls";
+import { ResponsivePopover } from "./FloatingOverlay";
+import { rarityColorVar } from "./OperatorControls";
 
 const WEAPON_POTENTIAL_STEPS = [0, 1, 2, 3, 4, 5] as const;
 
@@ -41,9 +38,7 @@ export function WeaponPotentialControl({
   onChangeRanks: (nextRanks: [number, number, number]) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  usePopoverDismiss(open, () => setOpen(false), [wrapRef]);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const wpn = COMBAT_CATALOG.weapons[weaponId];
   const { potential, essencePreset, ranks } = decomposeWeaponRanks(weaponRanks);
@@ -60,8 +55,9 @@ export function WeaponPotentialControl({
   const skillEntries = wpn?.skills ?? [];
 
   return (
-    <div ref={wrapRef} className="relative inline-flex h-full min-h-7 shrink-0">
+    <div className="inline-flex h-full min-h-7 shrink-0">
       <button
+        ref={triggerRef}
         type="button"
         aria-label={`${operatorName} 武器潜能与基质`}
         aria-expanded={open}
@@ -76,16 +72,21 @@ export function WeaponPotentialControl({
         }`}
       >
         <span>{triggerText}</span>
-        <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
+        <ChevronDown
+          className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
       </button>
 
       <ResponsivePopover
         open={open}
         title={`${operatorName} 武器潜能与基质`}
+        anchorRef={triggerRef}
+        align={align === "right" ? "end" : "start"}
+        role="dialog"
         onClose={() => setOpen(false)}
-        desktopClassName={`absolute ${
-          align === "right" ? "right-0" : "left-0"
-        } top-[calc(100%+4px)] z-50 w-72 max-w-[calc(100vw-1.5rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2.5 shadow-xl`}
+        panelClassName="w-72 p-2.5"
       >
           {/* Header: Weapon Identity + Live Ranks Summary */}
           <div className="mb-2 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5">
@@ -283,17 +284,12 @@ export function WeaponPotentialInlineControl({
   onChange: (nextPotential: number) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  usePopoverDismiss(open, () => setOpen(false), [wrapRef]);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const clamped = Math.max(0, Math.min(5, Math.round(value)));
 
   return (
-    <div
-      ref={wrapRef}
-      className="relative inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface)] tabular-nums sm:h-6"
-    >
+    <div className="inline-flex h-7 items-center rounded border border-[var(--border)] bg-[var(--surface)] tabular-nums sm:h-6">
       <button
         type="button"
         disabled={clamped <= 0}
@@ -305,6 +301,7 @@ export function WeaponPotentialInlineControl({
       </button>
 
       <button
+        ref={triggerRef}
         type="button"
         aria-label={`${weaponName} 选择对比潜能`}
         aria-expanded={open}
@@ -331,10 +328,13 @@ export function WeaponPotentialInlineControl({
       <ResponsivePopover
         open={open}
         title={`${weaponName} 对比潜能`}
+        anchorRef={triggerRef}
+        align="center"
+        role="listbox"
         onClose={() => setOpen(false)}
-        desktopClassName="absolute left-1/2 top-[calc(100%+4px)] z-40 flex -translate-x-1/2 items-center gap-0.5 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-lg"
+        panelClassName="p-1"
       >
-        <div className="grid grid-cols-6 gap-1 sm:contents">
+        <div className="grid grid-cols-6 gap-1 sm:flex sm:items-center sm:gap-0.5">
           {WEAPON_POTENTIAL_STEPS.map((pot) => {
             const active = clamped === pot;
             return (

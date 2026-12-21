@@ -16,11 +16,8 @@ import {
   type CombatEquipPieceDragPayload,
 } from "../lib/dnd";
 import { useDraggable, useDropZone } from "./dnd";
-import {
-  ResponsivePopover,
-  SearchInput,
-  usePopoverDismiss,
-} from "./OperatorControls";
+import { ResponsivePopover } from "./FloatingOverlay";
+import { HorizontalScrollStrip, SearchInput } from "./OperatorControls";
 
 export interface EquipStatChip {
   label: string;
@@ -234,7 +231,11 @@ export function EquipMiniStrip({
   const partMap = [0, 1, 2, 2] as const;
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
+    <span
+      className={`inline-flex items-center gap-1 ${
+        showNames ? "flex-wrap" : "shrink-0 flex-nowrap"
+      }`}
+    >
       {equipIds.slice(0, 4).map((eid, idx) => {
         const eq = EQUIP_BY_ID.get(eid);
         const part = partMap[idx] ?? 2;
@@ -319,9 +320,7 @@ export function SuitLoadoutPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  usePopoverDismiss(open, () => setOpen(false), [wrapRef]);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const activeSuit =
     currentSuitId !== "__custom__"
@@ -338,9 +337,12 @@ export function SuitLoadoutPicker({
   }, [query]);
 
   return (
-    <div ref={wrapRef} className="relative h-full min-w-0 flex-1">
+    <div className="h-full min-w-0 flex-1">
       <button
+        ref={triggerRef}
         type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         aria-label={`${operatorName} 装备套装`}
         className="flex h-full min-h-7 w-full items-center justify-between gap-1 px-1.5 text-left text-xs text-[var(--ink)]"
@@ -360,23 +362,31 @@ export function SuitLoadoutPicker({
             {activeSuit ? `${activeSuit.name} 3件` : "散件混搭"}
           </span>
         </span>
-        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
       </button>
 
       <ResponsivePopover
         open={open}
         title={`${operatorName} 选择 3 件套`}
+        anchorRef={triggerRef}
+        role="listbox"
+        scrollable={false}
+        maxDesktopHeight={340}
         onClose={() => setOpen(false)}
-        desktopClassName="absolute left-0 z-40 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-xl"
+        panelClassName="w-80 p-2"
       >
         <SearchInput
           value={query}
           onChange={setQuery}
           allowClear
           placeholder="搜索 3 件套名称或效果..."
-          className="mb-2 sm:mb-1.5"
+          className="mb-2 shrink-0 sm:mb-1.5"
         />
-        <div className="space-y-1 sm:max-h-64 sm:overflow-y-auto sm:pr-0.5">
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain sm:pr-0.5">
           {isAutoScope && onUnlockSuit && (
             <button
               type="button"
@@ -845,7 +855,11 @@ export function CombatEquipLoadoutGrid({
           </div>
 
           {/* Horizontal Quick Suit & Charge Filter Chips */}
-          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pb-0.5">
+          <HorizontalScrollStrip
+            fadeFrom="subtle"
+            contentClassName="flex items-center gap-1 pb-0.5"
+            ariaLabel="套装与充能筛选"
+          >
             <button
               type="button"
               onClick={() => setFilterKey("ALL")}
@@ -896,7 +910,7 @@ export function CombatEquipLoadoutGrid({
                 </button>
               );
             })}
-          </div>
+          </HorizontalScrollStrip>
 
           {/* Scrollable Visual Equipment Cards */}
           <div className="max-h-52 space-y-1 overflow-y-auto pr-0.5">

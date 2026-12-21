@@ -9,3 +9,4 @@ export * from "./timeline-editor";
 export * from "./playback";
 export * from "./status-icons";
 export * from "./stage-renderer";
+export * from "./synergy";

@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -21,7 +20,8 @@ import { CATALOG_BY_NAME, operatorRoomTag, operatorTagSummary } from "../lib/gam
 import type { Category, CenterResult, RoomLock, RoomResult, SolveOutput } from "../lib/types";
 import { useDraggable, useDropZone } from "./dnd";
 import { OperatorAvatar } from "./OperatorAvatar";
-import { rarityColorVar, SearchInput, usePopoverDismiss } from "./OperatorControls";
+import { ResponsivePopover } from "./FloatingOverlay";
+import { rarityColorVar, SearchInput } from "./OperatorControls";
 
 interface ScheduleBoardProps {
   center: CenterResult;
@@ -74,56 +74,13 @@ function OperatorPickerMenu({
 }: OperatorPickerMenuProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [menuStyle, setMenuStyle] = useState<React.CSSProperties | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-
-  const updateMenuPosition = () => {
-    const el = containerRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const menuWidth = 264;
-    const menuHeight = 316;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < menuHeight && rect.top > spaceBelow;
-    const left = Math.max(12, Math.min(rect.left, window.innerWidth - menuWidth - 12));
-    if (openUp) {
-      setMenuStyle({
-        position: "fixed",
-        left,
-        bottom: window.innerHeight - rect.top + 8,
-        width: menuWidth,
-        zIndex: 60,
-      });
-    } else {
-      setMenuStyle({
-        position: "fixed",
-        left,
-        top: rect.bottom + 8,
-        width: menuWidth,
-        zIndex: 60,
-      });
-    }
-  };
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    updateMenuPosition();
-  }, [open]);
-
-  usePopoverDismiss(open, () => setOpen(false), [containerRef, menuRef]);
 
   useEffect(() => {
     if (!open) return;
-    inputRef.current?.focus();
-    const onReposition = () => updateMenuPosition();
-    window.addEventListener("scroll", onReposition, true);
-    window.addEventListener("resize", onReposition);
-    return () => {
-      window.removeEventListener("scroll", onReposition, true);
-      window.removeEventListener("resize", onReposition);
-    };
+    const id = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
   }, [open]);
 
   const filtered = useMemo(() => {
@@ -142,8 +99,9 @@ function OperatorPickerMenu({
   const roomTag = currentOp ? operatorRoomTag(currentOp, roomKey, roomCategory) : "—";
 
   return (
-    <div ref={containerRef} className="relative min-w-0 flex-1">
+    <div className="min-w-0 flex-1">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => {
           setQuery("");
@@ -174,26 +132,29 @@ function OperatorPickerMenu({
         </div>
       </button>
 
-      {open &&
-        menuStyle &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="listbox"
-            aria-label={`替换干员 ${currentName}`}
-            style={menuStyle}
-            className="rounded-md border border-[var(--border-strong)] bg-[var(--surface)] shadow-xl overflow-hidden"
-          >
-            <div className="border-b border-[var(--border-subtle)] p-2">
-              <SearchInput
-                inputRef={inputRef}
-                value={query}
-                onChange={setQuery}
-                allowClear
-                placeholder="搜索替换干员..."
-              />
-            </div>
-            <div className="max-h-64 overflow-y-auto py-1">
+      <ResponsivePopover
+        open={open}
+        title={`替换干员 ${currentName}`}
+        anchorRef={triggerRef}
+        role="listbox"
+        ariaLabel={`替换干员 ${currentName}`}
+        sideOffset={6}
+        scrollable={false}
+        maxDesktopHeight={340}
+        onClose={() => setOpen(false)}
+        panelClassName="w-[264px]"
+        mobileBodyClassName="p-0"
+      >
+        <div className="shrink-0 border-b border-[var(--border-subtle)] p-2">
+          <SearchInput
+            inputRef={inputRef}
+            value={query}
+            onChange={setQuery}
+            allowClear
+            placeholder="搜索替换干员..."
+          />
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
               {filtered.length === 0 ? (
                 <div className="px-3 py-2 text-xs text-[var(--ink-muted)]">无匹配干员</div>
               ) : (
@@ -249,10 +210,8 @@ function OperatorPickerMenu({
                   );
                 })
               )}
-            </div>
-          </div>,
-          document.body
-        )}
+        </div>
+      </ResponsivePopover>
     </div>
   );
 }

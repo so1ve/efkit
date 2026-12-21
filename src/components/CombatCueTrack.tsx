@@ -5,15 +5,19 @@ import {
   ChevronDown,
   ClipboardPaste,
   Clock,
+  Flag,
+  Flame,
   GanttChartSquare,
   Lock,
   Package,
   Pause,
   Play,
   Plus,
+  Repeat,
   RotateCcw,
   Sliders,
   Sparkles,
+  Zap,
 } from "lucide-react";
 import {
   COMBAT_CATALOG,
@@ -318,6 +322,9 @@ export function CombatCueTrack({
   tiers,
   activeTier,
   activeSolution,
+  heroSolution,
+  synergyScore,
+  isSolving = false,
   isPendingSolve = false,
   isStale = false,
   isCustom,
@@ -338,6 +345,7 @@ export function CombatCueTrack({
   onOptimizeGearForCustomProgram,
   onResetToRecommended,
   onOpenImportModal,
+  onInspectSynergy,
   onChangeDerivedPolicy,
   onInsertMove,
   onInsertHold,
@@ -346,6 +354,13 @@ export function CombatCueTrack({
   tiers: readonly TierSolutionReport[];
   activeTier: TierKey;
   activeSolution: TierSolutionReport | null;
+  heroSolution?: TierSolutionReport | null;
+  synergyScore?: {
+    score: number;
+    verdictLabel: string;
+    tone: "ok" | "accent" | "warn" | "danger";
+  } | null;
+  isSolving?: boolean;
   isPendingSolve?: boolean;
   isStale?: boolean;
   isCustom: boolean;
@@ -366,6 +381,7 @@ export function CombatCueTrack({
   onOptimizeGearForCustomProgram: () => void;
   onResetToRecommended: () => void;
   onOpenImportModal: () => void;
+  onInspectSynergy?: () => void;
   onChangeDerivedPolicy: (key: string, mode: DerivedMovePolicyMode) => void;
   onInsertMove: (
     operatorName: string,
@@ -409,6 +425,7 @@ export function CombatCueTrack({
     const rows: Array<{
       key: string;
       title: string;
+      rowKind: "opener" | "charge" | "burst";
       isBurst: boolean;
       repeatBadge?: string;
       startElapsedMs: number;
@@ -435,6 +452,7 @@ export function CombatCueTrack({
           rows.push({
             key: sec.key,
             title: "充能循环",
+            rowKind: "charge",
             isBurst: false,
             repeatBadge: `x${sec.repeatCount}`,
             startElapsedMs: sec.startElapsedMs,
@@ -483,6 +501,7 @@ export function CombatCueTrack({
               totalChargeRounds <= 1
                 ? "充能铺垫"
                 : `充能第 ${chargeRoundNo} 轮`,
+            rowKind: "charge",
             isBurst: false,
             startElapsedMs: rowStartMs,
             endElapsedMs: rowEndMs,
@@ -511,6 +530,7 @@ export function CombatCueTrack({
             isBurst && totalBursts > 1
               ? `第 ${burstNo} 轮爆发`
               : sec.title,
+          rowKind: isBurst ? "burst" : "opener",
           isBurst,
           startElapsedMs: sec.startElapsedMs,
           endElapsedMs: sec.endElapsedMs,
@@ -525,16 +545,145 @@ export function CombatCueTrack({
     return rows;
   };
 
+  const displayHero = heroSolution !== undefined ? heroSolution : activeSolution;
+  const elapsedSec = displayHero ? displayHero.elapsedMs / 1000 : 0;
+  const combatSec = displayHero ? displayHero.combatMs / 1000 : 0;
+  const showSolvingBar = isSolving || isPendingSolve;
+
   return (
     <section
       ref={trackContainerRef}
       data-tour="combat-horizontal-axis"
-      className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5 md:p-3"
+      className="relative overflow-hidden rounded-lg border border-[var(--border-strong)]/80 bg-[var(--surface)] shadow-xs"
     >
-      {/* Top Bar: Parallel Three-Tier Tabs + Custom Rotation Controls + Action Buttons */}
-      <div className="flex flex-col gap-2 border-b border-[var(--border-subtle)] pb-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
-        <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="grid w-full grid-cols-3 gap-1.5 sm:flex sm:w-auto sm:items-center">
+      {/* Sleek Top-Edge Progress Bar (replaces floating spinner with zero layout shift) */}
+      <div
+        aria-hidden="true"
+        className="h-[2px] w-full overflow-hidden bg-[var(--border-subtle)]"
+      >
+        {showSolvingBar && (
+          <div className="ef-progress-bar h-full w-1/2 bg-[var(--accent-bright)]" />
+        )}
+      </div>
+
+      {/* Primary Centerpiece Header: Hero DPS Telemetry + Unified 3-Tier Switcher + Primary Play CTA */}
+      <div className="flex flex-col gap-3 border-b border-[var(--border)] bg-[var(--surface-raised)]/65 px-3 py-3 sm:px-4 lg:flex-row lg:items-center lg:justify-between">
+        {/* Focal Telemetry Block */}
+        <div className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-1.5">
+          <div
+            title="主排序口径：包含大招播片时停与出刀后摇的真实玩家总耗时秒伤"
+            className="flex flex-col"
+          >
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                现实秒伤
+              </span>
+              <span
+                aria-live="polite"
+                className={`inline-flex h-4 items-center gap-1 rounded px-1.5 text-[10px] font-semibold transition-opacity ${
+                  showSolvingBar
+                    ? "bg-[var(--auto-bg)] text-[var(--auto)] opacity-100"
+                    : "pointer-events-none opacity-0"
+                }`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--auto)] animate-pulse motion-reduce:animate-none" />
+                <span>重算中</span>
+              </span>
+            </div>
+            <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
+              {displayHero ? (
+                <strong className="font-display-num text-[28px] leading-none font-bold tracking-tight text-[var(--ink)] sm:text-[32px]">
+                  {formatWan(displayHero.elapsedDps)}
+                  <span className="ml-0.5 text-base font-semibold text-[var(--ink-secondary)]">
+                    /s
+                  </span>
+                </strong>
+              ) : (
+                <span className="inline-block h-8 w-28 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+              )}
+              {displayHero ? (
+                <span className="text-xs text-[var(--ink-secondary)]">
+                  总伤 {formatWan(displayHero.totalDamage)} ({elapsedSec.toFixed(1)}s)
+                </span>
+              ) : (
+                <span className="inline-block h-4 w-24 rounded bg-[var(--border)]/55 animate-pulse motion-reduce:animate-none" />
+              )}
+            </div>
+          </div>
+
+          <div className="hidden h-8 w-px bg-[var(--border)] sm:block" />
+
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 pb-0.5 text-xs tabular-nums">
+            <div
+              title="副标口径：大招特写播片期间暂停流逝的游戏内战斗计时器秒伤"
+              className="flex flex-col"
+            >
+              <span className="text-[10.5px] text-[var(--ink-muted)]">
+                战斗计时
+              </span>
+              {displayHero ? (
+                <span className="font-display-num text-sm font-bold text-[var(--ok)]">
+                  {formatWan(displayHero.combatDps)}/s{" "}
+                  <span className="font-sans text-[11px] font-normal text-[var(--ink-muted)]">
+                    ({combatSec.toFixed(1)}s)
+                  </span>
+                </span>
+              ) : (
+                <span className="mt-0.5 inline-block h-4 w-20 rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
+              )}
+            </div>
+
+            <div className="flex flex-col">
+              <span className="text-[10.5px] text-[var(--ink-muted)]">
+                Lv.{enemyLevel}削血
+              </span>
+              {displayHero ? (
+                <span className="font-display-num text-sm font-bold text-[var(--ink)]">
+                  {displayHero.hpCutPct.toFixed(1)}%
+                </span>
+              ) : (
+                <span className="mt-0.5 inline-block h-4 w-11 rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
+              )}
+            </div>
+
+            {synergyScore && onInspectSynergy && (
+              <button
+                type="button"
+                onClick={onInspectSynergy}
+                title={`点击查看完整配队互相触发逻辑与适配度拆解（${synergyScore.verdictLabel}）`}
+                className="group flex cursor-pointer flex-col text-left"
+              >
+                <span className="text-[10.5px] text-[var(--ink-muted)] group-hover:text-[var(--ink)]">
+                  配队适配
+                </span>
+                <span
+                  className={`font-display-num text-sm font-bold group-hover:underline ${
+                    synergyScore.tone === "ok"
+                      ? "text-[var(--ok)]"
+                      : synergyScore.tone === "warn"
+                        ? "text-[var(--warn)]"
+                        : synergyScore.tone === "danger"
+                          ? "text-[var(--danger)]"
+                          : "text-[var(--ink)]"
+                  }`}
+                >
+                  {synergyScore.score}%{" "}
+                  <span className="font-sans text-[10.5px] font-medium text-[var(--ink-muted)]">
+                    {synergyScore.verdictLabel}
+                  </span>
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Unified 3-Tier Switcher + Signature Primary Action */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between lg:justify-end">
+          <div
+            role="tablist"
+            aria-label="排轴难度档位"
+            className="grid w-full grid-cols-3 gap-0.5 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 sm:inline-flex sm:w-auto"
+          >
             {(["easy", "standard", "limit"] as const).map((tierKey) => {
               const tierSol = tiers.find((t) => t.tier === tierKey);
               const active = !isCustom && activeTier === tierKey;
@@ -542,32 +691,29 @@ export function CombatCueTrack({
                 <button
                   key={tierKey}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => onSelectTier(tierKey)}
-                  className={`flex flex-col items-center justify-center gap-0.5 rounded border px-1.5 py-1.5 text-xs transition-colors sm:inline-flex sm:h-8 sm:flex-row sm:gap-1.5 sm:px-2.5 sm:py-0 ${
+                  className={`flex flex-col items-center justify-center rounded-[5px] px-2 py-1 text-xs transition-all sm:px-3 sm:py-1.5 ${
                     active
-                      ? "border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] font-bold text-[var(--ink)] ring-1 ring-[var(--auto-border)]"
-                      : "border-[var(--border)] bg-[var(--surface-subtle)] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                      ? "bg-[var(--surface)] font-bold text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border-strong)]/70"
+                      : "font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
                   }`}
                 >
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                    {active && (
-                      <Sparkles className="h-3 w-3 shrink-0 text-[var(--auto)]" />
-                    )}
-                    <span>{TIER_LABELS[tierKey]}</span>
-                  </span>
+                  <span className="whitespace-nowrap">{TIER_LABELS[tierKey]}</span>
                   {isPendingSolve ? (
                     <span
                       aria-hidden="true"
-                      className="inline-block h-3.5 w-14 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none"
+                      className="mt-0.5 inline-block h-3.5 w-14 rounded bg-[var(--border)]/70 animate-pulse motion-reduce:animate-none"
                     />
                   ) : (
                     tierSol && (
                       <span className="inline-flex items-baseline gap-1 whitespace-nowrap tabular-nums">
-                        <span className="font-display-num text-[11px] font-bold text-[var(--ink)]">
+                        <span className="font-display-num text-xs font-bold text-[var(--ink)]">
                           {formatWan(tierSol.elapsedDps)}/s
                         </span>
                         <span className="text-[10px] text-[var(--ink-muted)]">
-                          ({tierSol.buttonPressCount}键)
+                          {tierSol.buttonPressCount}键
                         </span>
                       </span>
                     )
@@ -577,22 +723,45 @@ export function CombatCueTrack({
             })}
           </div>
 
-          {isCustom && (
+          <button
+            type="button"
+            onClick={playback.handleTogglePlay}
+            className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-3.5 text-xs font-extrabold whitespace-nowrap transition-all sm:h-10 ${
+              playback.isPlayerOpen
+                ? "bg-[var(--ink)] text-[var(--surface)]"
+                : "bg-[var(--accent-bright)] text-[var(--accent-ink)] shadow-2xs hover:brightness-95"
+            }`}
+          >
+            {playback.isPlaying ? (
+              <>
+                <Pause className="h-3.5 w-3.5 fill-current" />
+                <span>暂停实机</span>
+              </>
+            ) : (
+              <>
+                <Play className="h-3.5 w-3.5 fill-current" />
+                <span>实机播放</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Quiet Stage Utility & Metadata Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 sm:px-4">
+        {/* Left: Cycle Metadata & Custom / Lock Actions */}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+          {isCustom ? (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex h-8 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-2.5 text-xs font-bold text-[var(--ink)]">
+              <span className="inline-flex h-6.5 items-center gap-1 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-2 text-[11px] font-bold text-[var(--ink)]">
                 <Lock className="h-3 w-3" />
                 <span>手排自定义轴</span>
-                {activeSolution && (
-                  <span className="font-display-num tabular-nums">
-                    {formatWan(activeSolution.elapsedDps)}/s
-                  </span>
-                )}
               </span>
               <button
                 type="button"
                 onClick={onOptimizeGearForCustomProgram}
                 title="锁定当前手排按键顺序，为未锁定的装备槽位重新寻优配装与充能阈值"
-                className="inline-flex h-8 items-center gap-1 rounded border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] px-2 text-xs font-semibold text-[var(--ink)] hover:border-[var(--auto)]"
+                className="inline-flex h-6.5 items-center gap-1 rounded border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] px-2 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--auto)]"
               >
                 <Sparkles className="h-3 w-3 text-[var(--auto)]" />
                 <span>按此手排轴配装</span>
@@ -600,79 +769,83 @@ export function CombatCueTrack({
               <button
                 type="button"
                 onClick={onResetToRecommended}
-                className="inline-flex h-8 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+                className="inline-flex h-6.5 items-center gap-1 rounded px-2 text-[11px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>恢复自动排轴</span>
               </button>
             </div>
-          )}
-
-          {!isCustom && hasUnlockedGearDiff && (
-            <button
-              type="button"
-              onClick={onApplyMatchedGearToCards}
-              title="将当前档位自动寻优的装备全部转为手动锁定，防止后续调轴或切首领时被自动替换"
-              className="hidden h-8 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:bg-[var(--accent-bg)] hover:text-[var(--ink)] sm:inline-flex"
+          ) : activeSolution ? (
+            <div
+              className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[var(--ink-secondary)] transition-opacity ${
+                isStale ? "opacity-55" : ""
+              }`}
             >
-              <Lock className="h-3 w-3" />
-              <span>锁定此套配装</span>
-            </button>
+              <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--ink)]">
+                {activeSolution.cycleBadge}
+              </span>
+              <span>
+                主控{" "}
+                <strong className="font-bold text-[var(--ink)]">
+                  {activeSolution.mainControlOperator}
+                </strong>
+              </span>
+              <span className="text-[var(--border-strong)]">/</span>
+              <span className="tabular-nums">
+                {activeSolution.buttonPressCount} 键
+              </span>
+              {activeSolution.tightestSlackMs > 0 &&
+                activeSolution.tightestSlackMs < 9000 && (
+                  <>
+                    <span className="hidden text-[var(--border-strong)] sm:inline">
+                      /
+                    </span>
+                    <span className="hidden tabular-nums text-[var(--ink-muted)] sm:inline">
+                      余量 {activeSolution.tightestSlackMs}ms
+                    </span>
+                  </>
+                )}
+            </div>
+          ) : (
+            isPendingSolve && (
+              <div aria-hidden="true" className="flex items-center gap-2">
+                <span className="h-4 w-24 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+                <span className="h-3.5 w-28 rounded bg-[var(--border)]/55 animate-pulse motion-reduce:animate-none" />
+              </div>
+            )
           )}
         </div>
 
-        {/* Right Controls: Live Player, Multi-Lane Timeline, Derived Constraints, Edit Palette, Import/Export */}
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible">
+        {/* Right: Quiet Secondary Tools (visually subordinate to Hero & Play CTA) */}
+        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto sm:flex-wrap sm:overflow-visible">
           <button
             type="button"
-            onClick={playback.handleTogglePlay}
-            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded border px-2.5 text-xs font-bold whitespace-nowrap transition-colors sm:h-7 sm:px-2 ${
-              playback.isPlayerOpen
-                ? "border-[var(--accent)] bg-[var(--accent-bright)] text-[var(--accent-ink)]"
-                : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink)] hover:border-[var(--border-strong)]"
+            aria-pressed={showMultiLane}
+            onClick={() => setShowMultiLane((v) => !v)}
+            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded px-2 text-xs font-medium whitespace-nowrap transition-colors ${
+              showMultiLane
+                ? "bg-[var(--ink)] font-semibold text-[var(--surface)]"
+                : "text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]"
             }`}
           >
-            {playback.isPlaying ? (
-              <>
-                <Pause className="h-3 w-3 fill-current" />
-                <span>暂停实机</span>
-              </>
-            ) : (
-              <>
-                <Play className="h-3 w-3 fill-current" />
-                <span>实机播放</span>
-              </>
-            )}
+            <GanttChartSquare className="h-3.5 w-3.5" />
+            <span className="sm:hidden">多轨</span>
+            <span className="hidden sm:inline">多轨时间轴</span>
           </button>
 
           <button
             type="button"
             aria-pressed={showPalette}
             onClick={() => setShowPalette((v) => !v)}
-            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded border px-2 text-xs font-medium whitespace-nowrap transition-colors sm:h-7 ${
+            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded px-2 text-xs font-medium whitespace-nowrap transition-colors ${
               showPalette
-                ? "border-[var(--accent)] bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
-                : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+                ? "bg-[var(--ink)] font-semibold text-[var(--surface)]"
+                : "text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]"
             }`}
           >
             <Plus className="h-3.5 w-3.5" />
             <span className="sm:hidden">手排</span>
             <span className="hidden sm:inline">手排按键</span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={showMultiLane}
-            onClick={() => setShowMultiLane((v) => !v)}
-            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded border px-2 text-xs font-semibold whitespace-nowrap transition-colors sm:h-7 ${
-              showMultiLane
-                ? "border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--ink)]"
-                : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-            }`}
-          >
-            <GanttChartSquare className="h-3.5 w-3.5" />
-            <span className="sm:hidden">多轨</span>
-            <span className="hidden sm:inline">多轨时间轴</span>
           </button>
 
           {derivedPoliciesMeta.length > 0 && (
@@ -681,10 +854,10 @@ export function CombatCueTrack({
               aria-expanded={showPolicyPopover}
               aria-controls="combat-derived-policy-drawer"
               onClick={() => setShowPolicyPopover((v) => !v)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded border px-2 text-xs font-medium whitespace-nowrap transition-colors sm:h-7 ${
+              className={`inline-flex h-7 shrink-0 items-center gap-1 rounded px-2 text-xs font-medium whitespace-nowrap transition-colors ${
                 showPolicyPopover || activePolicyOverrideCount > 0
-                  ? "border-[var(--accent)] bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
-                  : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+                  ? "bg-[var(--accent-bg)] font-semibold text-[var(--ink)]"
+                  : "text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]"
               }`}
             >
               <Sliders className="h-3 w-3" />
@@ -711,7 +884,7 @@ export function CombatCueTrack({
           <button
             type="button"
             onClick={onOpenImportModal}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium whitespace-nowrap text-[var(--ink-secondary)] hover:text-[var(--ink)] sm:h-7"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded px-2 text-xs font-medium whitespace-nowrap text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]"
           >
             <ClipboardPaste className="h-3.5 w-3.5" />
             <span className="sm:hidden">口令</span>
@@ -722,359 +895,338 @@ export function CombatCueTrack({
             <button
               type="button"
               onClick={onApplyMatchedGearToCards}
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium whitespace-nowrap text-[var(--ink-secondary)] sm:hidden"
+              title="将当前档位自动寻优的装备全部转为手动锁定，防止后续调轴或切首领时被自动替换"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-xs font-medium whitespace-nowrap text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-bg)] hover:text-[var(--ink)]"
             >
               <Lock className="h-3 w-3" />
-              <span>锁配装</span>
+              <span className="sm:hidden">锁配装</span>
+              <span className="hidden sm:inline">锁定此套配装</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Concise Sub-bar: Cycle Badge + Timing Summary */}
-      {activeSolution ? (
-        <div
-          className={`mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-[var(--ink-secondary)] transition-opacity ${
-            isStale ? "opacity-55" : ""
-          }`}
-        >
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-semibold text-[var(--ink)]">
-              {activeSolution.cycleBadge}
-            </span>
-            <span>
-              驻场主控：
-              <strong className="font-bold text-[var(--ink)]">
-                {activeSolution.mainControlOperator}
-              </strong>
-              <span className="hidden sm:inline">
-                {" "}
-                (全程驻场重击/走位攒技，按拍点穿插{" "}
-                {activeSolution.buttonPressCount} 次技能)
-              </span>
-            </span>
-          </div>
-          <span className="tabular-nums text-[var(--ink-muted)]">
-            {isStale ? (
-              "正在同步最新配置重算排轴..."
-            ) : (
-              <>
-                {activeSolution.timingNote}
-                {activeSolution.tightestSlackMs > 0 &&
-                  activeSolution.tightestSlackMs < 9000 && (
-                    <> / 最紧余量 {activeSolution.tightestSlackMs}ms</>
-                  )}
-              </>
-            )}
-          </span>
-        </div>
-      ) : (
-        isPendingSolve && (
+      {/* Stage Content Body */}
+      <div className="px-3 pb-3 sm:px-4">
+        {/* Optional Derived Policy Inline Disclosure Drawer */}
+        {showPolicyPopover && derivedPoliciesMeta.length > 0 && (
           <div
-            aria-hidden="true"
-            className="mt-1.5 flex h-5 items-center justify-between gap-2"
+            id="combat-derived-policy-drawer"
+            className="mt-2.5 space-y-2 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)]/65 p-2.5"
           >
-            <div className="flex items-center gap-2">
-              <span className="h-4 w-24 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
-              <span className="h-3.5 w-52 max-w-[55vw] rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[var(--ink)]">
+                当前编队派生动作策略
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowPolicyPopover(false)}
+                className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+              >
+                收起
+              </button>
             </div>
-            <span className="hidden h-3.5 w-40 rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none sm:inline-block" />
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              {derivedPoliciesMeta.map((meta) => {
+                const curMode = derivedPolicyValues[meta.key] ?? "auto";
+                return (
+                  <div
+                    key={meta.key}
+                    className="space-y-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface)] p-2 text-xs"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <OperatorAvatar name={meta.operatorName} size="xs" />
+                      <span className="font-bold text-[var(--ink)]">
+                        {meta.title}
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-snug text-[var(--ink-muted)]">
+                      {meta.detail}
+                    </p>
+                    <SegmentedControl
+                      value={curMode}
+                      options={POLICY_OPTIONS}
+                      fullWidth
+                      ariaLabel={meta.title}
+                      onChange={(nextMode) =>
+                        onChangeDerivedPolicy(meta.key, nextMode)
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        )
-      )}
+        )}
 
-      {/* Optional Derived Policy Inline Disclosure Drawer (Mobile & Desktop Safe) */}
-      {showPolicyPopover && derivedPoliciesMeta.length > 0 && (
-        <div
-          id="combat-derived-policy-drawer"
-          className="mt-2 space-y-2 rounded border border-[var(--border)] bg-[var(--surface-subtle)]/65 p-2.5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[var(--ink)]">
-              当前编队派生动作策略
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowPolicyPopover(false)}
-              className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-            >
-              收起
-            </button>
+        {/* Optional Manual Skill Palette Drawer */}
+        {showPalette && activeSolution && (
+          <div className="mt-2.5 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)]/65 p-2">
+            <SkillPaletteRows
+              squadNames={squadNames}
+              paletteBySlot={paletteBySlot}
+              mainControlOp={activeSolution.mainControlOperator}
+              onInsertMove={onInsertMove}
+              onInsertHold={onInsertHold}
+            />
           </div>
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-            {derivedPoliciesMeta.map((meta) => {
-              const curMode = derivedPolicyValues[meta.key] ?? "auto";
-              return (
-                <div
-                  key={meta.key}
-                  className="space-y-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface)] p-2 text-xs"
-                >
+        )}
+
+        {/* De-boxed Vertical Per-Round Player Cue Track (clean hairline bands, burst accent rail) */}
+        {activeSolution && activeSolution.sections.length > 0 ? (
+          <div
+            aria-busy={isStale}
+            className={`divide-y divide-[var(--border-subtle)] transition-opacity ${
+              isStale ? "pointer-events-none opacity-45 select-none" : ""
+            }`}
+          >
+            {buildTrackRows(activeSolution.sections).map((row) => (
+              <div
+                key={row.key}
+                className={`-mx-3 flex flex-col gap-1.5 border-l-[3px] px-3 py-2.5 sm:-mx-4 sm:flex-row sm:items-center sm:gap-3 sm:px-4 ${
+                  row.rowKind === "burst"
+                    ? "border-l-[var(--accent)] bg-[var(--accent-bg)]/18"
+                    : row.rowKind === "charge"
+                      ? "border-l-[var(--auto)]/55 bg-[var(--auto-bg)]/[0.04]"
+                      : "border-l-[var(--ink)]/50"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 pb-1 sm:w-32 sm:shrink-0 sm:flex-col sm:items-start sm:justify-center sm:gap-1 sm:self-stretch sm:border-r sm:border-[var(--border-subtle)] sm:pr-2.5 sm:pb-0">
                   <div className="flex items-center gap-1.5">
-                    <OperatorAvatar name={meta.operatorName} size="xs" />
-                    <span className="font-bold text-[var(--ink)]">
-                      {meta.title}
+                    <span
+                      aria-hidden="true"
+                      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded ${
+                        row.rowKind === "burst"
+                          ? "bg-[var(--accent-bright)] text-[var(--accent-ink)]"
+                          : row.rowKind === "charge"
+                            ? "bg-[var(--auto-bg)] text-[var(--auto)]"
+                            : "bg-[var(--ink)] text-[var(--surface)]"
+                      }`}
+                    >
+                      {row.rowKind === "burst" ? (
+                        <Flame className="h-3 w-3" />
+                      ) : row.repeatBadge ? (
+                        <Repeat className="h-3 w-3" />
+                      ) : row.rowKind === "charge" ? (
+                        <Zap className="h-3 w-3" />
+                      ) : (
+                        <Flag className="h-3 w-3" />
+                      )}
+                    </span>
+                    <span
+                      className={`text-xs font-bold whitespace-nowrap ${
+                        row.isBurst ? "text-[var(--ink)]" : "text-[var(--ink)]"
+                      }`}
+                    >
+                      {row.title}
+                    </span>
+                    {row.repeatBadge && (
+                      <span className="rounded bg-[var(--ink)] px-1.5 py-0.2 font-display-num text-[10px] font-bold text-[var(--surface)]">
+                        {row.repeatBadge}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 whitespace-nowrap tabular-nums text-[10.5px] text-[var(--ink-muted)] sm:flex-col sm:items-start sm:gap-0.5 sm:pl-6.5">
+                    <span>
+                      {(row.startElapsedMs / 1000).toFixed(1)}s -{" "}
+                      {(row.endElapsedMs / 1000).toFixed(1)}s
+                    </span>
+                    <span className="font-medium text-[var(--ink-secondary)]">
+                      {row.indices.length}步
+                      {row.totalDamage > 0
+                        ? ` / ${formatWan(row.totalDamage)}`
+                        : ""}
                     </span>
                   </div>
-                  <p className="text-[11px] leading-snug text-[var(--ink-muted)]">
-                    {meta.detail}
-                  </p>
-                  <SegmentedControl
-                    value={curMode}
-                    options={POLICY_OPTIONS}
-                    fullWidth
-                    ariaLabel={meta.title}
-                    onChange={(nextMode) =>
-                      onChangeDerivedPolicy(meta.key, nextMode)
-                    }
-                  />
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Optional Manual Skill Palette Drawer */}
-      {showPalette && activeSolution && (
-        <div className="mt-2 rounded border border-[var(--border)] bg-[var(--surface-subtle)]/65 p-2">
-          <SkillPaletteRows
-            squadNames={squadNames}
-            paletteBySlot={paletteBySlot}
-            mainControlOp={activeSolution.mainControlOperator}
-            onInsertMove={onInsertMove}
-            onInsertHold={onInsertHold}
-          />
-        </div>
-      )}
-
-      {/* Vertical Per-Round Player Cue Track (with geometry-matched vertical skeleton while solving a new squad) */}
-      {activeSolution && activeSolution.sections.length > 0 ? (
-        <div
-          aria-busy={isStale}
-          className={`mt-2 flex flex-col gap-2 transition-opacity ${
-            isStale ? "pointer-events-none opacity-45 select-none" : ""
-          }`}
-        >
-          {buildTrackRows(activeSolution.sections).map((row) => (
-            <div
-              key={row.key}
-              className={`flex flex-col gap-1.5 rounded-md border px-2.5 py-2 sm:flex-row sm:items-center sm:gap-3 ${
-                row.isBurst
-                  ? "border-[var(--accent)]/65 bg-[var(--accent-bg)]/20"
-                  : "border-[var(--border)] bg-[var(--surface-subtle)]/45"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1 sm:w-28 sm:shrink-0 sm:flex-col sm:items-start sm:justify-center sm:gap-0.5 sm:self-stretch sm:border-r sm:border-b-0 sm:pr-2.5 sm:pb-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-[var(--ink)]">
-                    {row.title}
-                  </span>
-                  {row.repeatBadge && (
-                    <span className="rounded bg-[var(--ink)] px-1.5 py-0.2 font-display-num text-[10px] font-bold text-[var(--surface)]">
-                      {row.repeatBadge}
-                    </span>
+                  {row.toggleAction && (
+                    <button
+                      type="button"
+                      onClick={row.toggleAction.onClick}
+                      className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:mt-0.5 sm:ml-6.5"
+                    >
+                      {row.toggleAction.label}
+                    </button>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 whitespace-nowrap tabular-nums text-[10.5px] text-[var(--ink-muted)] sm:flex-col sm:items-start sm:gap-0.5">
-                  <span>
-                    {(row.startElapsedMs / 1000).toFixed(1)}s -{" "}
-                    {(row.endElapsedMs / 1000).toFixed(1)}s
-                  </span>
-                  <span className="font-medium text-[var(--ink-secondary)]">
-                    {row.indices.length}步
-                    {row.totalDamage > 0
-                      ? ` / ${formatWan(row.totalDamage)}`
-                      : ""}
-                  </span>
-                </div>
-                {row.toggleAction && (
-                  <button
-                    type="button"
-                    onClick={row.toggleAction.onClick}
-                    className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:mt-0.5"
-                  >
-                    {row.toggleAction.label}
-                  </button>
-                )}
-              </div>
 
-              <div
-                data-round-scroller
-                className="flex min-w-0 flex-1 snap-x items-start gap-1 overflow-x-auto pb-0.5"
-              >
-                {row.indices.map((pIdx, posInRow) => {
-                  const cue = cueByProgramIdx.get(pIdx);
-                  if (!cue) return null;
-                  const prevCue =
-                    posInRow > 0
-                      ? cueByProgramIdx.get(row.indices[posInRow - 1]!)
-                      : undefined;
-                  const gapStartMs = prevCue
-                    ? prevCue.action === "hold"
-                      ? cue.pressElapsedMs
-                      : prevCue.isOffField
-                        ? prevCue.pressElapsedMs
-                        : prevCue.releaseElapsedMs
-                    : !row.isBurst && row.prevCursorMs > 0
-                      ? row.prevCursorMs
-                      : cue.pressElapsedMs;
-                  const gapMs = cue.pressElapsedMs - gapStartMs;
-                  const showOnFieldBridge =
-                    cue.action !== "hold" && gapMs >= 2400;
-                  const heavyCount = showOnFieldBridge
-                    ? activeSolution.multiLane.controllerChains.filter(
-                        (ch) =>
-                          ch.isFinalStrike &&
-                          ch.hitElapsedMs > gapStartMs + 80 &&
-                          ch.hitElapsedMs <= cue.pressElapsedMs + 80
-                      ).length
-                    : 0;
+                <div
+                  data-round-scroller
+                  className="flex min-w-0 flex-1 snap-x items-start gap-1 overflow-x-auto pb-0.5"
+                >
+                  {row.indices.map((pIdx, posInRow) => {
+                    const cue = cueByProgramIdx.get(pIdx);
+                    if (!cue) return null;
+                    const prevCue =
+                      posInRow > 0
+                        ? cueByProgramIdx.get(row.indices[posInRow - 1]!)
+                        : undefined;
+                    const gapStartMs = prevCue
+                      ? prevCue.action === "hold"
+                        ? cue.pressElapsedMs
+                        : prevCue.isOffField
+                          ? prevCue.pressElapsedMs
+                          : prevCue.releaseElapsedMs
+                      : !row.isBurst && row.prevCursorMs > 0
+                        ? row.prevCursorMs
+                        : cue.pressElapsedMs;
+                    const gapMs = cue.pressElapsedMs - gapStartMs;
+                    const showOnFieldBridge =
+                      cue.action !== "hold" && gapMs >= 2400;
+                    const heavyCount = showOnFieldBridge
+                      ? activeSolution.multiLane.controllerChains.filter(
+                          (ch) =>
+                            ch.isFinalStrike &&
+                            ch.hitElapsedMs > gapStartMs + 80 &&
+                            ch.hitElapsedMs <= cue.pressElapsedMs + 80
+                        ).length
+                      : 0;
 
-                  return (
-                    <div
-                      key={`cue-item-${pIdx}`}
-                      className="flex shrink-0 items-start gap-1"
-                    >
-                      {showOnFieldBridge && (
-                        <OnFieldGapBridge
-                          gapMs={gapMs}
-                          heavyCount={heavyCount}
-                          controllerName={activeSolution.mainControlOperator}
-                          buildsSp={cue.spCost > 0}
+                    return (
+                      <div
+                        key={`cue-item-${pIdx}`}
+                        className="flex shrink-0 items-start gap-1"
+                      >
+                        {showOnFieldBridge && (
+                          <OnFieldGapBridge
+                            gapMs={gapMs}
+                            heavyCount={heavyCount}
+                            controllerName={activeSolution.mainControlOperator}
+                            buildsSp={cue.spCost > 0}
+                          />
+                        )}
+                        <CueOrbButton
+                          cue={cue}
+                          isSelected={selectedProgramIndex === pIdx}
+                          isPlayingActive={playback.activePlayStepIndex === pIdx}
+                          onSelect={() => {
+                            const simStep = playback.playbackWindow.steps.find(
+                              (s) => s.index === pIdx
+                            );
+                            if (simStep) {
+                              playback.handleOrbClick(
+                                simStep,
+                                selectedProgramIndex === pIdx
+                              );
+                            } else {
+                              onSelectProgramIndex(
+                                selectedProgramIndex === pIdx ? null : pIdx
+                              );
+                            }
+                          }}
+                          onDropCue={onDropCue}
                         />
-                      )}
-                      <CueOrbButton
-                        cue={cue}
-                        isSelected={selectedProgramIndex === pIdx}
-                        isPlayingActive={playback.activePlayStepIndex === pIdx}
-                        onSelect={() => {
-                          const simStep = playback.playbackWindow.steps.find(
-                            (s) => s.index === pIdx
-                          );
-                          if (simStep) {
-                            playback.handleOrbClick(
-                              simStep,
-                              selectedProgramIndex === pIdx
-                            );
-                          } else {
-                            onSelectProgramIndex(
-                              selectedProgramIndex === pIdx ? null : pIdx
-                            );
-                          }
-                        }}
-                        onDropCue={onDropCue}
-                      />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : isPendingSolve ? (
+          <div
+            data-testid="combat-cue-track-skeleton"
+            aria-busy="true"
+            aria-label="正在求解排轴与配装"
+            className="divide-y divide-[var(--border-subtle)]"
+          >
+            {(
+              [
+                ["skel-r1", 7, false],
+                ["skel-r2", 6, false],
+                ["skel-burst", 7, true],
+              ] as const
+            ).map(([key, count, isBurst]) => (
+              <div
+                key={key}
+                className={`-mx-3 flex flex-col gap-1.5 px-3 py-2.5 sm:-mx-4 sm:flex-row sm:items-center sm:gap-3 sm:px-4 ${
+                  isBurst
+                    ? "border-l-[3px] border-l-[var(--accent)]/60 bg-[var(--accent-bg)]/12"
+                    : ""
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 pb-1 sm:w-28 sm:shrink-0 sm:flex-col sm:items-start sm:justify-center sm:gap-1 sm:self-stretch sm:border-r sm:border-[var(--border-subtle)] sm:pr-2.5 sm:pb-0">
+                  <span className="h-3.5 w-16 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+                  <span className="h-3 w-20 rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
+                </div>
+                <div className="flex min-w-0 flex-1 items-start gap-1 overflow-hidden pb-0.5">
+                  {Array.from({ length: count }, (_, idx) => (
+                    <div
+                      key={`${key}-${idx}`}
+                      className="flex w-[80px] shrink-0 flex-col items-center"
+                    >
+                      <span className="mb-1 h-3 w-7 rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
+                      <span className="h-11 w-11 rounded-full border-2 border-[var(--border)] bg-[var(--surface-subtle)] animate-pulse motion-reduce:animate-none" />
+                      <span className="mt-1 h-3 w-14 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
+                      <span className="mt-1 h-2.5 w-12 rounded bg-[var(--border)]/55 animate-pulse motion-reduce:animate-none" />
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      ) : isPendingSolve ? (
-        <div
-          data-testid="combat-cue-track-skeleton"
-          aria-busy="true"
-          aria-label="正在求解排轴与配装"
-          className="mt-2 flex flex-col gap-2"
-        >
-          {(
-            [
-              ["skel-r1", 7, false],
-              ["skel-r2", 6, false],
-              ["skel-burst", 7, true],
-            ] as const
-          ).map(([key, count, isBurst]) => (
-            <div
-              key={key}
-              className={`flex flex-col gap-1.5 rounded-md border px-2.5 py-2 sm:flex-row sm:items-center sm:gap-3 ${
-                isBurst
-                  ? "border-[var(--accent)]/40 bg-[var(--accent-bg)]/12"
-                  : "border-[var(--border)] bg-[var(--surface-subtle)]/45"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1 sm:w-28 sm:shrink-0 sm:flex-col sm:items-start sm:justify-center sm:gap-1 sm:self-stretch sm:border-r sm:border-b-0 sm:pr-2.5 sm:pb-0">
-                <span className="h-3.5 w-16 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
-                <span className="h-3 w-20 rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
-              </div>
-              <div className="flex min-w-0 flex-1 items-start gap-1 overflow-hidden pb-0.5">
-                {Array.from({ length: count }, (_, idx) => (
-                  <div
-                    key={`${key}-${idx}`}
-                    className="flex w-[80px] shrink-0 flex-col items-center"
-                  >
-                    <span className="mb-1 h-3 w-7 rounded bg-[var(--border)]/60 animate-pulse motion-reduce:animate-none" />
-                    <span className="h-11 w-11 rounded-full border-2 border-[var(--border)] bg-[var(--surface-subtle)] animate-pulse motion-reduce:animate-none" />
-                    <span className="mt-1 h-3 w-14 rounded bg-[var(--border)]/75 animate-pulse motion-reduce:animate-none" />
-                    <span className="mt-1 h-2.5 w-12 rounded bg-[var(--border)]/55 animate-pulse motion-reduce:animate-none" />
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="mt-2 rounded border border-dashed border-[var(--border)] py-6 text-center text-xs text-[var(--ink-muted)]">
-          {activeSolution?.infeasibleReason ?? "暂无可用排轴"}
-        </div>
-      )}
+            ))}
+          </div>
+        ) : (
+          <div className="mt-3 rounded border border-dashed border-[var(--border)] py-6 text-center text-xs text-[var(--ink-muted)]">
+            {activeSolution?.infeasibleReason ?? "暂无可用排轴"}
+          </div>
+        )}
 
-      {/* Synchronized Canvas Concurrent Stage Player */}
-      {playback.isPlayerOpen && activeSolution && (
-        <CombatPlaybackHud
-          squad={squad}
-          mainControlOp={activeSolution.mainControlOperator}
-          enemyId={enemyId}
-          enemyName={enemyName}
-          enemyLevel={enemyLevel}
-          playbackWindow={playback.playbackWindow}
-          frame={playback.playbackFrame}
-          isPlaying={playback.isPlaying}
-          isAtEnd={playback.isAtPlaybackEnd}
-          speed={playback.playSpeed}
-          loop={playback.playLoop}
-          followInspect={playback.followInspect}
-          isInspectingActiveStep={
-            playback.playbackFrame.activeStep != null &&
-            selectedProgramIndex === playback.playbackFrame.activeStep.index
-          }
-          onTogglePlay={playback.handleTogglePlay}
-          onRestart={playback.handleRestart}
-          onStepPrev={() => playback.handleStepJump(-1)}
-          onStepNext={() => playback.handleStepJump(1)}
-          onSeekTime={playback.handleSeekTime}
-          onChangeSpeed={playback.setPlaySpeed}
-          onToggleLoop={() => playback.setPlayLoop((v) => !v)}
-          onToggleFollowInspect={() => playback.setFollowInspect((v) => !v)}
-          onInspectActiveStep={() => {
-            if (playback.playbackFrame.activeStep) {
-              onSelectProgramIndex(playback.playbackFrame.activeStep.index);
+        {/* Synchronized Canvas Concurrent Stage Player */}
+        {playback.isPlayerOpen && activeSolution && (
+          <CombatPlaybackHud
+            squad={squad}
+            mainControlOp={activeSolution.mainControlOperator}
+            enemyId={enemyId}
+            enemyName={enemyName}
+            enemyLevel={enemyLevel}
+            playbackWindow={playback.playbackWindow}
+            frame={playback.playbackFrame}
+            isPlaying={playback.isPlaying}
+            isAtEnd={playback.isAtPlaybackEnd}
+            speed={playback.playSpeed}
+            loop={playback.playLoop}
+            followInspect={playback.followInspect}
+            isInspectingActiveStep={
+              playback.playbackFrame.activeStep != null &&
+              selectedProgramIndex === playback.playbackFrame.activeStep.index
             }
-          }}
-          onClose={() => {
-            playback.setIsPlaying(false);
-            playback.setIsPlayerOpen(false);
-          }}
-        />
-      )}
+            onTogglePlay={playback.handleTogglePlay}
+            onRestart={playback.handleRestart}
+            onStepPrev={() => playback.handleStepJump(-1)}
+            onStepNext={() => playback.handleStepJump(1)}
+            onSeekTime={playback.handleSeekTime}
+            onChangeSpeed={playback.setPlaySpeed}
+            onToggleLoop={() => playback.setPlayLoop((v) => !v)}
+            onToggleFollowInspect={() => playback.setFollowInspect((v) => !v)}
+            onInspectActiveStep={() => {
+              if (playback.playbackFrame.activeStep) {
+                onSelectProgramIndex(playback.playbackFrame.activeStep.index);
+              }
+            }}
+            onClose={() => {
+              playback.setIsPlaying(false);
+              playback.setIsPlayerOpen(false);
+            }}
+          />
+        )}
 
-      {/* Expandable Multi-Lane Real-Time Gantt Timeline */}
-      {showMultiLane && activeSolution && (
-        <CombatMultiLaneTimeline
-          solution={activeSolution}
-          squad={squad}
-          selectedProgramIndex={selectedProgramIndex}
-          playTimeSec={playback.playTimeSec}
-          isPlayerOpen={playback.isPlayerOpen}
-          onSelectProgramIndex={(idx) => onSelectProgramIndex(idx)}
-          onSeekTime={(t) => {
-            if (!playback.isPlayerOpen) {
-              playback.setIsPlayerOpen(true);
-            }
-            playback.handleSeekTime(t);
-          }}
-        />
-      )}
+        {/* Expandable Multi-Lane Real-Time Gantt Timeline */}
+        {showMultiLane && activeSolution && (
+          <CombatMultiLaneTimeline
+            solution={activeSolution}
+            squad={squad}
+            selectedProgramIndex={selectedProgramIndex}
+            playTimeSec={playback.playTimeSec}
+            isPlayerOpen={playback.isPlayerOpen}
+            onSelectProgramIndex={(idx) => onSelectProgramIndex(idx)}
+            onSeekTime={(t) => {
+              if (!playback.isPlayerOpen) {
+                playback.setIsPlayerOpen(true);
+              }
+              playback.handleSeekTime(t);
+            }}
+          />
+        )}
+      </div>
     </section>
   );
 }
