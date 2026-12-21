@@ -1,39 +1,39 @@
 use rustc_hash::FxHashMap;
 
 use crate::combat::api::{
-    AttrKey, ChargeStatusKind, CombatReplayV2Request, CombatReplayV2Response,
+    AttrKey, AuditSeverity, ChargeStatusKind, CombatReplayV2Request, CombatReplayV2Response,
     CombatSolveV2Request, CombatSolveV2Response, CueConditionKind, GearScope,
     InstructionActionKind, ProgramInstruction, ResolvedRole, ScenarioMode, SlotLoadoutInput,
     SlotRoleReport, StanceId, TierKey, TierSolutionReport,
 };
-use crate::combat::build::domain::{SlotGearCandidate, build_slot_gear_domain};
-use crate::combat::build::panel::{collect_team_panel_auras, compute_squad_panels};
+use crate::combat::build::domain::{
+    SlotEquipUniverse, count_charge_pieces, enumerate_weapon_candidates, hill_climb_equips_exact,
+    panel_satisfies_suit_lock,
+};
+use crate::combat::build::panel::{
+    CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel, compute_squad_panels,
+};
 use crate::combat::catalog::CombatCatalogIndex;
-use crate::combat::engine::scheduler::{SimulationResult, execute_program};
+use crate::combat::engine::scheduler::{SimStepper, SimulationResult, execute_program};
 use crate::combat::engine::world::{
     PreCompiledSquadTemplate, SquadSlotStatic, WorldState, compile_squad_static,
 };
 use crate::combat::equipment::suits::SuitProcKind;
-use crate::combat::equipment::weapons::WeaponProcKind;
-use crate::combat::operators::{
-    AllyWorldSummary, BuffKind, EffectEmitter, MoveList, StartView, StatusEffectKind, WorldEffect,
-    WorldView,
+use crate::combat::operators::MoveList;
+use crate::combat::plan::beam_search::{
+    SynthesizedProgram, polish_program_burst_on_squad, sanitize_candidate_via_dry_run,
+    squad_has_zero_sp_cancel_toggle, synthesize_beam_programs,
 };
 use crate::combat::plan::contract::{
     TacticalHypothesis, enumerate_tactical_hypotheses, resolve_squad_roles,
     select_controller_candidates,
 };
 use crate::combat::plan::energy::compute_slot_charge_reports;
-use crate::combat::plan::loop_synth::{
-    generate_candidate_programs, sanitize_candidate_via_dry_run,
-};
 use crate::combat::report::audit::compare_manual_vs_benchmark;
 use crate::combat::report::trace::build_tier_solution_report;
 
-const RELATIVE_TIE_BAND: f64 = 0.003; // < 0.3% relative team DPS tie-break band
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct OptCacheKey {
+struct ProgSigKey {
     hyp_idx: u8,
     ctrl_slot: u8,
     cushion_milli: u16,
@@ -46,31 +46,10 @@ struct OptCacheKey {
     )>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct QuickSimCacheKey {
-    hyp_idx: u8,
-    ctrl_slot: u8,
-    sig: Vec<(
-        u8,
-        InstructionActionKind,
-        Option<String>,
-        CueConditionKind,
-        u8,
-    )>,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct QuickSimSummary {
-    total_damage: f64,
-    elapsed_ms: u64,
-    button_press_count: u32,
-    ult_casts: [u32; 4],
-}
-
 fn tier_charge_cushion(tier: TierKey) -> f64 {
     match tier {
-        TierKey::Easy => 0.06,
-        TierKey::Standard => 0.015,
+        TierKey::Easy => 0.04,
+        TierKey::Standard => 0.005,
         TierKey::Limit => 0.0,
     }
 }
@@ -111,11 +90,8 @@ fn slot_triggered_team_aura_suit(
     }
 }
 
-fn panel_support_scaling_stat(
-    s: &SquadSlotStatic,
-    panel: &crate::combat::build::panel::CompiledSlotPanel,
-) -> i32 {
-    let r = &panel.report;
+fn slot_support_scaling_stat(s: &SquadSlotStatic) -> i32 {
+    let r = &s.panel.report;
     let attrs = s.kit.build_profile().support_scaling_attrs;
     if attrs.is_empty() {
         return r.will_val.max(r.wisd_val);
@@ -132,193 +108,86 @@ fn panel_support_scaling_stat(
     sum
 }
 
-fn slot_support_scaling_stat(s: &SquadSlotStatic) -> i32 {
-    panel_support_scaling_stat(s, &s.panel)
-}
+/// Tiny (`< 0.05` DPS) tie-breaker applied ONLY so strictly zero-DPS-difference ties prefer
+/// active non-duplicate team-aura 3pc sets, valid 3pc sets, and trimming unneeded charge pieces,
+/// without EVER overriding any real `>= 0.1` DPS gain!
+fn squad_micro_tie_bonus(
+    catalog: &CombatCatalogIndex,
+    sq: &[SquadSlotStatic],
+    inputs: &[SlotLoadoutInput],
+    sim: &SimulationResult,
+) -> f64 {
+    let mut bonus = 0.0_f64;
+    for (d_idx, s) in sq.iter().enumerate() {
+        let sk = s.panel.suit_passive.kind;
+        let dup_aura = matches!(
+            sk,
+            SuitProcKind::Changxi | SuitProcKind::Tuohuang | SuitProcKind::Heal01
+        ) && sq
+            .iter()
+            .enumerate()
+            .any(|(od, os)| od != d_idx && os.panel.suit_passive.kind == sk);
 
-fn slot_can_trigger_team_aura(
-    s: &SquadSlotStatic,
-    slot0_elem: crate::combat::api::Elem,
-    sk: SuitProcKind,
-) -> bool {
-    if !matches!(
-        sk,
-        SuitProcKind::Changxi | SuitProcKind::Tuohuang | SuitProcKind::Heal01
-    ) {
-        return false;
-    }
-    let init_st = s.kit.initial_state(StartView {
-        slot: s.slot,
-        hot_start: true,
-    });
-    let view = WorldView {
-        my_slot: s.slot,
-        controller_slot: s.slot,
-        slot0_elem,
-        elapsed_ms: 1000,
-        combat_ms: 1000,
-        sp_milli: 300_000,
-        my_energy_milli: s.panel.ult_cost_milli,
-        my_ult_cost_milli: s.panel.ult_cost_milli,
-        my_combo_cd_remain_ms: 0,
-        my_ult_cd_remain_ms: 0,
-        my_actor_busy_remain_ms: 0,
-        runtime_wisd: s.panel.report.wisd_val,
-        runtime_will: s.panel.report.will_val,
-        runtime_crit_rate: s.panel.report.crit_rate,
-        runtime_arts_intensity: s.panel.arts_intensity_f64,
-        target_inflict_elem: Some(slot0_elem),
-        target_inflict_stacks: 2,
-        target_last_arts_elem: Some(slot0_elem),
-        target_break_stacks: 2,
-        target_staggered: false,
-        target_burning: false,
-        target_conduct_level: 0,
-        target_frozen: false,
-        target_corrupt: false,
-        target_fracture: false,
-        target_immobilized: false,
-        target_slowed: false,
-        target_has_phys_vuln: false,
-        target_entities_mask: 0,
-        active_fields_mask: 0,
-        allies: [AllyWorldSummary::default(); 4],
-        target_has_damage_pool_owned_by_me: false,
-        target_damage_pool_remain_ms: 0,
-        active_combo_prompt: None,
-        _marker: std::marker::PhantomData,
-    };
-    let mut moves = MoveList {
-        items: Vec::with_capacity(8),
-    };
-    s.kit.describe_moves(&init_st, view, &mut moves);
-    let mut fx = Vec::new();
-    for mv in &moves.items {
-        let mut st = init_st.clone();
-        for (_, cue) in mv.cues.iter() {
-            let mut em = EffectEmitter::new(&mut fx);
-            s.kit.resolve_cue(&mut st, cue, view, &mut em);
+        if !dup_aura && slot_triggered_team_aura_suit(&sim.world, d_idx as u8, sk) {
+            bonus += 0.015;
+        }
+        let is_beginner = s.panel.report.active_suit_id.as_deref() == Some("suit_generaltype");
+        if sk != SuitProcKind::None && !is_beginner && !dup_aura {
+            bonus += 0.008;
+        }
+        let cp = inputs
+            .get(s.slot as usize)
+            .map(|inp| count_charge_pieces(catalog, &inp.equip_ids))
+            .unwrap_or(0);
+        bonus -= (cp as f64) * 0.003;
+        if s.role == ResolvedRole::PureSupport {
+            bonus += (slot_support_scaling_stat(s) as f64) * 1e-5;
         }
     }
-    match sk {
-        SuitProcKind::Heal01 => fx
-            .iter()
-            .any(|e| matches!(e, WorldEffect::TriggerHealProc { .. })),
-        SuitProcKind::Tuohuang => fx
-            .iter()
-            .any(|e| matches!(e, WorldEffect::RecoverSkillSp { .. })),
-        SuitProcKind::Changxi => fx.iter().any(|e| match e {
-            WorldEffect::ApplyBuff(req) => {
-                matches!(req.kind, BuffKind::TeamAmp | BuffKind::EnemyVuln)
-            }
-            WorldEffect::ApplyStatusEffect { kind, .. } => {
-                matches!(kind, StatusEffectKind::Shelter | StatusEffectKind::Weaken)
-            }
-            _ => false,
-        }),
-        _ => false,
-    }
+    bonus
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct SupportSemanticTieScore {
-    active_team_aura_suit: u8,
-    has_any_3pc_suit: u8,
-    fewer_charge_pieces: i8,
-    support_scaling_stat: i32,
-}
-
-fn compute_slot_tie_score(
-    sq: &[SquadSlotStatic],
-    sim: &SimulationResult,
-    slot_idx: usize,
-    charge_pieces: u8,
-) -> SupportSemanticTieScore {
-    let Some((d_idx, s)) = sq
-        .iter()
-        .enumerate()
-        .find(|(_, s)| s.slot as usize == slot_idx)
-    else {
-        return SupportSemanticTieScore {
-            active_team_aura_suit: 0,
-            has_any_3pc_suit: 0,
-            fewer_charge_pieces: -(charge_pieces as i8),
-            support_scaling_stat: 0,
-        };
-    };
-    let sk = s.panel.suit_passive.kind;
-    let duplicate_nonstack_aura = matches!(
-        sk,
-        SuitProcKind::Changxi | SuitProcKind::Tuohuang | SuitProcKind::Heal01
-    ) && sq
-        .iter()
-        .enumerate()
-        .any(|(other_d, os)| other_d != d_idx && os.panel.suit_passive.kind == sk);
-    let active_aura = if s.role == ResolvedRole::PureSupport
-        && !duplicate_nonstack_aura
-        && slot_triggered_team_aura_suit(&sim.world, d_idx as u8, sk)
-    {
-        1
-    } else {
-        0
-    };
-    // Do not reward a 0-combo Yinglong 3pc on PureSupport over a real support/stat set
-    let dead_selfish_suit = s.role == ResolvedRole::PureSupport
-        && sk == SuitProcKind::Yinglong
-        && sim.world.slots[d_idx].stats.combo_casts == 0;
-    let is_beginner_3pc =
-        s.panel.report.active_suit_id.as_deref() == Some("suit_generaltype");
-    let has_3pc = u8::from(
-        sk != SuitProcKind::None
-            && !is_beginner_3pc
-            && !dead_selfish_suit
-            && !duplicate_nonstack_aura,
+fn probe_program_with_virtual_charge(
+    squad: &[SquadSlotStatic],
+    target: &crate::combat::api::TargetInput,
+    scenario: ScenarioMode,
+    horizon_ms: Option<u64>,
+    ctrl_slot: u8,
+    program: &[ProgramInstruction],
+    max_effs: [f64; 4],
+) -> SimulationResult {
+    let mut stepper = SimStepper::new(
+        squad,
+        target,
+        scenario,
+        horizon_ms,
+        ctrl_slot,
+        false,
+        program.len(),
     );
-    let scaling = if s.role == ResolvedRole::PureSupport {
-        slot_support_scaling_stat(s)
-    } else {
-        0
+    stepper.world.virtual_max_charge_eff = Some(max_effs);
+    let mut empty_cues = Vec::new();
+    let mut exec_mask = Vec::with_capacity(program.len());
+    let mut scratch = MoveList {
+        items: Vec::with_capacity(8),
     };
-
-    SupportSemanticTieScore {
-        active_team_aura_suit: active_aura,
-        has_any_3pc_suit: has_3pc,
-        fewer_charge_pieces: -(charge_pieces as i8),
-        support_scaling_stat: scaling,
+    for (idx, inst) in program.iter().enumerate() {
+        let ok = stepper.step_instruction(idx, inst, false, &mut empty_cues, &mut scratch);
+        exec_mask.push(ok);
     }
+    stepper.finish(empty_cues, exec_mask)
 }
 
-fn is_candidate_better(
-    cand_uf: (bool, u8, u16),
-    cand_dps: f64,
-    cand_tie: SupportSemanticTieScore,
-    cur_uf: (bool, u8, u16),
-    cur_dps: f64,
-    cur_tie: SupportSemanticTieScore,
-) -> bool {
-    if cand_uf != cur_uf {
-        return cand_uf > cur_uf;
-    }
-    let hi = cand_dps.max(cur_dps).max(1.0);
-    let rel_diff = (cand_dps - cur_dps).abs() / hi;
-    if rel_diff > RELATIVE_TIE_BAND {
-        return cand_dps > cur_dps;
-    }
-    // Within < 0.3% relative team DPS: prefer active team-aura suits, fewer excess charge pieces,
-    // and support scaling stats (Will/Wisd) before breaking exact ties on raw DPS!
-    if cand_tie != cur_tie {
-        cand_tie > cur_tie
-    } else {
-        cand_dps > cur_dps + 0.1
-    }
-}
-
+/// Optimizes equipment (and weapons when `gear_scope == WeaponsAndEquips`, with strict monotonic
+/// `KeepWeapons` lower bound!) for a candidate `raw_program`.
+/// When `deep_polish == true`, runs multi-pass coordinate ascent + exact 1-piece & off-piece-shift
+/// hill climbing to convergence.
 #[allow(clippy::too_many_arguments)]
-fn optimize_gear_for_program(
+fn optimize_loadout_for_program(
     catalog: &CombatCatalogIndex,
     squad_template: &PreCompiledSquadTemplate,
     hyp: &TacticalHypothesis,
-    domains: &[Vec<SlotGearCandidate>],
+    gear_scope: GearScope,
     target: &crate::combat::api::TargetInput,
     scenario: ScenarioMode,
     horizon_ms: Option<u64>,
@@ -326,258 +195,269 @@ fn optimize_gear_for_program(
     raw_program: &[ProgramInstruction],
     charge_cushion: f64,
     preserve_exact_program: bool,
+    deep_polish: bool,
     sims_counter: &mut u32,
 ) -> (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64) {
     let mut best_inputs = hyp.seed_inputs.clone();
+    let n_slots = best_inputs.len().min(4);
 
-    let inc_panels = compute_squad_panels(catalog, &best_inputs);
-    let inc_squad = squad_template.instantiate_with_roles(&inc_panels, &hyp.roles);
-
-    *sims_counter += 1;
-    let probe_sim = execute_program(
-        &inc_squad,
-        target,
-        scenario,
-        horizon_ms,
-        controller_slot,
-        raw_program,
-        false,
-    );
-    let probe_charge =
-        compute_slot_charge_reports(&inc_squad, &probe_sim.world, raw_program, scenario);
-
-    let scheduled_ult_counts: [u8; 4] = std::array::from_fn(|d_idx| {
-        let Some(s) = inc_squad.get(d_idx) else {
-            return 0;
-        };
-        raw_program
-            .iter()
-            .filter(|inst| {
-                inst.action == InstructionActionKind::Ultimate
-                    && (inst.matches_operator(&s.operator_id, &s.operator_name)
-                        || inst.slot == s.slot)
-            })
-            .count() as u8
-    });
-
-    let matches_hyp_stance = |slot_idx: usize, cand: &SlotGearCandidate| -> bool {
-        let req_st = hyp.stances[slot_idx];
-        req_st == StanceId::Default || cand.panel.report.stance_id == req_st
-    };
-
-    // Pre-seed EVERY slot with the highest-proxy stance-consistent candidate meeting `req_eff + cushion`
-    let mut slot_min_req_eff = [1.0_f64; 4];
-    let mut preseeded_aura_suits: Vec<SuitProcKind> = Vec::with_capacity(4);
-    // Pre-seed PureSupport slots in reverse slot order (04 -> 01) so backline aura supports (`诀`, `梨诺`)
-    // claim non-stacking `长息`/`拓荒` first while slot-01 damage-pool supports (`祀`) can claim offensive sets!
-    let mut preseed_order: Vec<(usize, &SquadSlotStatic)> = inc_squad.iter().enumerate().collect();
-    preseed_order.sort_by_key(|(_, s)| {
-        let role_ord = match s.role {
-            ResolvedRole::PureSupport => 0,
-            ResolvedRole::SubCore => 1,
-            ResolvedRole::PrimaryCore => 2,
-        };
-        let non_scaling = u8::from(s.kit.build_profile().support_scaling_attrs.is_empty());
-        (role_ord, non_scaling, std::cmp::Reverse(s.slot))
-    });
-    for (dense_idx, s) in preseed_order {
-        let slot_idx = s.slot as usize;
-        let Some(dom) = domains.get(slot_idx) else {
-            continue;
-        };
-        if dom.len() <= 1 {
-            continue;
-        }
-        let raw_req_eff = probe_charge
-            .get(dense_idx)
-            .map(|cr| cr.required_eff)
-            .unwrap_or(1.0);
-        slot_min_req_eff[slot_idx] = raw_req_eff;
-        let req_eff = if raw_req_eff > 1.0005 {
-            raw_req_eff + charge_cushion
-        } else {
-            1.0
-        };
-        let want_jet = (hyp.require_jet_mask & (1u8 << slot_idx)) != 0;
-        let (can_changxi, can_tuohuang, can_heal01) = if s.role == ResolvedRole::PureSupport {
+    if gear_scope == GearScope::LockedOnly {
+        let panels = compute_squad_panels(catalog, &best_inputs);
+        let sq = squad_template.instantiate_with_roles(&panels, &hyp.roles);
+        *sims_counter += 1;
+        let (prog, sim) = if preserve_exact_program {
             (
-                slot_can_trigger_team_aura(s, squad_template.slot0_elem, SuitProcKind::Changxi),
-                slot_can_trigger_team_aura(s, squad_template.slot0_elem, SuitProcKind::Tuohuang),
-                slot_can_trigger_team_aura(s, squad_template.slot0_elem, SuitProcKind::Heal01),
+                raw_program.to_vec(),
+                execute_program(
+                    &sq,
+                    target,
+                    scenario,
+                    horizon_ms,
+                    controller_slot,
+                    raw_program,
+                    false,
+                ),
             )
         } else {
-            (false, false, false)
-        };
-        let suit_triggers_for_slot = |sk: SuitProcKind| -> bool {
-            match sk {
-                SuitProcKind::Changxi => can_changxi,
-                SuitProcKind::Tuohuang => can_tuohuang,
-                SuitProcKind::Heal01 => can_heal01,
-                _ => false,
-            }
-        };
-        let has_scaling_attr = !s.kit.build_profile().support_scaling_attrs.is_empty();
-        let pick_preseed =
-            |require_jet: bool, used_auras: &[SuitProcKind]| -> Option<&SlotGearCandidate> {
-                dom.iter()
-                    .filter(|c| {
-                        matches_hyp_stance(slot_idx, c)
-                            && c.panel.report.ult_charge_eff + 1e-4 >= req_eff
-                            && (!require_jet || c.panel.weapon_passive.kind == WeaponProcKind::Jet)
-                    })
-                    .max_by(|a, b| {
-                        let a_aura = s.role == ResolvedRole::PureSupport
-                            && a.panel.suit_passive.is_damage_team_aura()
-                            && suit_triggers_for_slot(a.panel.suit_passive.kind)
-                            && !used_auras.contains(&a.panel.suit_passive.kind);
-                        let b_aura = s.role == ResolvedRole::PureSupport
-                            && b.panel.suit_passive.is_damage_team_aura()
-                            && suit_triggers_for_slot(b.panel.suit_passive.kind)
-                            && !used_auras.contains(&b.panel.suit_passive.kind);
-                        let a_scale = if s.role == ResolvedRole::PureSupport && has_scaling_attr {
-                            panel_support_scaling_stat(s, &a.panel)
-                        } else {
-                            0
-                        };
-                        let b_scale = if s.role == ResolvedRole::PureSupport && has_scaling_attr {
-                            panel_support_scaling_stat(s, &b.panel)
-                        } else {
-                            0
-                        };
-                        a_aura
-                            .cmp(&b_aura)
-                            .then_with(|| a_scale.cmp(&b_scale))
-                            .then_with(|| a.damage_proxy.total_cmp(&b.damage_proxy))
-                            .then_with(|| b.charge_pieces.cmp(&a.charge_pieces))
-                    })
-            };
-
-        if let Some(best_c) = pick_preseed(want_jet, &preseeded_aura_suits)
-            .or_else(|| pick_preseed(false, &preseeded_aura_suits))
-        {
-            if best_c.panel.suit_passive.is_team_aura()
-                && suit_triggers_for_slot(best_c.panel.suit_passive.kind)
-            {
-                preseeded_aura_suits.push(best_c.panel.suit_passive.kind);
-            }
-            best_inputs[slot_idx] = best_c.loadout.clone();
-        } else if let Some(max_chg) = dom
-            .iter()
-            .filter(|c| {
-                matches_hyp_stance(slot_idx, c)
-                    && (!want_jet || c.panel.weapon_passive.kind == WeaponProcKind::Jet)
-            })
-            .max_by(|a, b| {
-                a.panel
-                    .report
-                    .ult_charge_eff
-                    .total_cmp(&b.panel.report.ult_charge_eff)
-                    .then_with(|| a.damage_proxy.total_cmp(&b.damage_proxy))
-            })
-        {
-            if max_chg.panel.suit_passive.is_team_aura() {
-                preseeded_aura_suits.push(max_chg.panel.suit_passive.kind);
-            }
-            best_inputs[slot_idx] = max_chg.loadout.clone();
-        }
-    }
-
-    let eval_feasibility_tuple = |sq: &[SquadSlotStatic],
-                                  prog: &[ProgramInstruction],
-                                  sim: &SimulationResult|
-     -> (bool, u8, u16) {
-        let crs = compute_slot_charge_reports(sq, &sim.world, prog, scenario);
-        let slot_meets_cushion = |d_idx: usize| -> bool {
-            let Some(cr) = crs.get(d_idx) else {
-                return true;
-            };
-            if cr.status == ChargeStatusKind::Deficit {
-                return false;
-            }
-            if charge_cushion > 1e-4 && cr.required_eff > 1.0005 {
-                return cr.actual_eff + 1e-4 >= cr.required_eff + charge_cushion;
-            }
-            true
-        };
-        let primary_ok = sq.iter().enumerate().all(|(idx, s)| {
-            if s.role != ResolvedRole::PrimaryCore || scenario != ScenarioMode::Sustained {
-                return true;
-            }
-            if preserve_exact_program && scheduled_ult_counts[idx] == 0 {
-                return true;
-            }
-            let min_need = scheduled_ult_counts[idx].max(1) as u32;
-            sim.world.slots[idx].stats.ult_casts >= min_need && slot_meets_cushion(idx)
-        });
-        let mut ults_met = 0u8;
-        let mut all_scheduled_ok = primary_ok;
-        for (d_idx, &need_u) in scheduled_ult_counts.iter().take(sq.len()).enumerate() {
-            if need_u == 0 {
-                continue;
-            }
-            let got_u = sim.world.slots[d_idx].stats.ult_casts;
-            if got_u >= need_u as u32 && slot_meets_cushion(d_idx) {
-                ults_met += need_u;
-            } else {
-                all_scheduled_ok = false;
-                ults_met += (got_u as u8).min(need_u);
-            }
-        }
-        let exec_steps = sim.executed_mask.iter().filter(|&&ok| ok).count() as u16;
-        if preserve_exact_program {
-            (all_scheduled_ok && !sim.any_blocked, ults_met, exec_steps)
-        } else {
-            (
-                all_scheduled_ok && primary_ok,
-                if primary_ok { ults_met } else { 0 },
-                exec_steps,
-            )
-        }
-    };
-
-    let run_eval = |_inputs: &[SlotLoadoutInput],
-                    panels: &[Option<crate::combat::build::panel::CompiledSlotPanel>],
-                    sims: &mut u32|
-     -> (Vec<ProgramInstruction>, SquadVecSim) {
-        let sq = squad_template.instantiate_with_roles(panels, &hyp.roles);
-        *sims += 1;
-        if preserve_exact_program {
-            let sim = execute_program(
-                &sq,
-                target,
-                scenario,
-                horizon_ms,
-                controller_slot,
-                raw_program,
-                false,
-            );
-            (raw_program.to_vec(), SquadVecSim { sq, sim })
-        } else {
-            let (clean_prog, sim) = sanitize_candidate_via_dry_run(
+            sanitize_candidate_via_dry_run(
                 &sq,
                 target,
                 scenario,
                 horizon_ms,
                 controller_slot,
                 raw_program.to_vec(),
-            );
-            (clean_prog, SquadVecSim { sq, sim })
-        }
-    };
-
-    struct SquadVecSim {
-        sq: Vec<SquadSlotStatic>,
-        sim: SimulationResult,
+            )
+        };
+        let dps =
+            sim.world.total_damage / ((sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0);
+        return (best_inputs, prog, dps);
     }
 
-    let mut cur_panels = compute_squad_panels(catalog, &best_inputs);
-    let (mut best_prog, mut best_eval) = run_eval(&best_inputs, &cur_panels, sims_counter);
-    let mut best_uf = eval_feasibility_tuple(&best_eval.sq, &best_prog, &best_eval.sim);
-    let mut best_dps = best_eval.sim.world.total_damage
-        / ((best_eval.sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0);
+    // 1. Virtual-charge probe on realistic 0-charge 3pc baseline to extract exact per-slot
+    //    `required_eff` and full-trajectory hit sensitivity Jacobian (`SlotDamageSensitivity`)!
+    let base_panels = compute_squad_panels(catalog, &best_inputs);
+    let base_sq = squad_template.instantiate_with_roles(&base_panels, &hyp.roles);
+    *sims_counter += 1;
+    let probe_sim = probe_program_with_virtual_charge(
+        &base_sq,
+        target,
+        scenario,
+        horizon_ms,
+        controller_slot,
+        raw_program,
+        [3.0; 4],
+    );
+    let probe_charge =
+        compute_slot_charge_reports(&base_sq, &probe_sim.world, raw_program, scenario);
 
-    // Coordinate ascent across unlocked slots (backline PureSupport -> frontline PureSupport -> SubCore -> PrimaryCore)
-    let mut slot_order: Vec<usize> = (0..best_inputs.len().min(4)).collect();
+    let mut req_charge_effs = [1.0_f64; 4];
+    let mut slot_sens = [crate::combat::engine::world::SlotDamageSensitivity::default(); 4];
+    let mut slot_anom = [0u32; 4];
+    for (d_idx, s) in base_sq.iter().enumerate() {
+        let sidx = s.slot as usize;
+        if sidx < 4 {
+            let raw_req = probe_charge
+                .get(d_idx)
+                .map(|c| c.required_eff)
+                .unwrap_or(1.0);
+            req_charge_effs[sidx] = if raw_req > 1.0005 {
+                raw_req + charge_cushion
+            } else {
+                1.0
+            };
+            slot_sens[sidx] = probe_sim.world.slots[d_idx].stats.sensitivity;
+            slot_anom[sidx] = probe_sim.world.slots[d_idx].stats.anomaly_procs;
+        }
+    }
+    let mut probe_team_dmg = probe_sim.world.total_damage.max(1.0);
+
+    let force_stances: [Option<StanceId>; 4] = std::array::from_fn(|i| {
+        if hyp.stances[i] == StanceId::Default {
+            None
+        } else {
+            Some(hyp.stances[i])
+        }
+    });
+
+    let warm_wpn_only =
+        gear_scope == GearScope::WeaponsAndEquips && deep_polish && !preserve_exact_program;
+
+    // Pre-seed each unlocked slot with its top sensitivity-ranked charge-feasible 3+1 tuple
+    // (skipped when `warm_wpn_only`, where `hyp.seed_inputs` is already the converged `KeepWeapons` winner!)
+    if !warm_wpn_only {
+        let team_auras = collect_team_panel_auras(catalog, &best_inputs);
+        for slot_idx in 0..n_slots {
+            let Some(univ) = hyp.universes[slot_idx].as_deref() else {
+                continue;
+            };
+            if univ.is_fully_locked {
+                continue;
+            }
+            let shortlist = univ.shortlist_feasible_tuples_by_sensitivity(
+                catalog,
+                &best_inputs[slot_idx],
+                &best_inputs[slot_idx].weapon_id,
+                req_charge_effs[slot_idx],
+                hyp.roles[slot_idx],
+                &slot_sens[slot_idx],
+                slot_anom[slot_idx],
+                probe_team_dmg,
+                &team_auras,
+                force_stances[slot_idx],
+                1,
+            );
+            if let Some(first_eq) = shortlist.first() {
+                best_inputs[slot_idx].equip_ids.clone_from(first_eq);
+            }
+        }
+    }
+
+    // Establish sanitized active program on the charge-adapted squad
+    let init_panels = compute_squad_panels(catalog, &best_inputs);
+    let init_sq = squad_template.instantiate_with_roles(&init_panels, &hyp.roles);
+    *sims_counter += 1;
+    let (mut active_prog, init_sim) = if preserve_exact_program {
+        (
+            raw_program.to_vec(),
+            execute_program(
+                &init_sq,
+                target,
+                scenario,
+                horizon_ms,
+                controller_slot,
+                raw_program,
+                false,
+            ),
+        )
+    } else {
+        sanitize_candidate_via_dry_run(
+            &init_sq,
+            target,
+            scenario,
+            horizon_ms,
+            controller_slot,
+            raw_program.to_vec(),
+        )
+    };
+
+    // Refresh exact charge requirements & sensitivities on `active_prog`
+    let refresh_from_sim = |sq: &[SquadSlotStatic],
+                            prog: &[ProgramInstruction],
+                            sim: &SimulationResult,
+                            reqs: &mut [f64; 4],
+                            sens: &mut [crate::combat::engine::world::SlotDamageSensitivity; 4],
+                            anom: &mut [u32; 4],
+                            tdmg: &mut f64| {
+        let crs = compute_slot_charge_reports(sq, &sim.world, prog, scenario);
+        *tdmg = sim.world.total_damage.max(1.0);
+        for (d_idx, s) in sq.iter().enumerate() {
+            let sidx = s.slot as usize;
+            if sidx < 4 {
+                let r = crs.get(d_idx).map(|c| c.required_eff).unwrap_or(1.0);
+                reqs[sidx] = if r > 1.0005 { r + charge_cushion } else { 1.0 };
+                sens[sidx] = sim.world.slots[d_idx].stats.sensitivity;
+                anom[sidx] = sim.world.slots[d_idx].stats.anomaly_procs;
+            }
+        }
+    };
+    refresh_from_sim(
+        &init_sq,
+        &active_prog,
+        &init_sim,
+        &mut req_charge_effs,
+        &mut slot_sens,
+        &mut slot_anom,
+        &mut probe_team_dmg,
+    );
+
+    let scheduled_ults_for = |sq: &[SquadSlotStatic], prog: &[ProgramInstruction]| -> [u32; 4] {
+        std::array::from_fn(|d_idx| {
+            let Some(s) = sq.get(d_idx) else {
+                return 0;
+            };
+            prog.iter()
+                .filter(|inst| {
+                    inst.action == InstructionActionKind::Ultimate
+                        && (inst.matches_operator(&s.operator_id, &s.operator_name)
+                            || inst.slot == s.slot)
+                })
+                .count() as u32
+        })
+    };
+
+    let score_real_sim = |inputs: &[SlotLoadoutInput],
+                          sq: &[SquadSlotStatic],
+                          prog: &[ProgramInstruction],
+                          sim: &SimulationResult,
+                          sched_ults: &[u32; 4]|
+     -> Option<f64> {
+        if sim.any_blocked && !preserve_exact_program {
+            return None;
+        }
+        let crs = compute_slot_charge_reports(sq, &sim.world, prog, scenario);
+        let has_any_primary = sq.iter().any(|s| s.role == ResolvedRole::PrimaryCore);
+        let any_primary_cast_ult = sq
+            .iter()
+            .enumerate()
+            .any(|(i, s)| s.role == ResolvedRole::PrimaryCore && sim.world.slots[i].stats.ult_casts > 0);
+        for (d_idx, _s) in sq.iter().enumerate() {
+            let need_u = sched_ults[d_idx];
+            if need_u > 0 && sim.world.slots[d_idx].stats.ult_casts < need_u && !preserve_exact_program
+            {
+                return None;
+            }
+            if scenario == ScenarioMode::Sustained
+                && has_any_primary
+                && !any_primary_cast_ult
+                && !preserve_exact_program
+            {
+                return None;
+            }
+            if let Some(cr) = crs.get(d_idx)
+                && !preserve_exact_program
+            {
+                if cr.status == ChargeStatusKind::Deficit {
+                    return None;
+                }
+                if charge_cushion > 1e-4
+                    && cr.required_eff > 1.0005
+                    && cr.actual_eff + 1e-4 < cr.required_eff + charge_cushion
+                {
+                    return None;
+                }
+            }
+        }
+        let el_sec = (sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
+        let base_metric = if scenario == ScenarioMode::Timed {
+            sim.world.total_damage / (horizon_ms.unwrap_or(15_000).max(1000) as f64 / 1000.0)
+        } else {
+            sim.world.total_damage / el_sec
+        };
+        let blocked_pen = if preserve_exact_program && sim.any_blocked {
+            let ok_cnt = sim.executed_mask.iter().filter(|&&b| b).count() as f64;
+            let tot_cnt = prog.len().max(1) as f64;
+            0.25 + 0.55 * (ok_cnt / tot_cnt)
+        } else {
+            1.0
+        };
+        Some(base_metric * blocked_pen + squad_micro_tie_bonus(catalog, sq, inputs, sim))
+    };
+
+    let mut sched_ults = scheduled_ults_for(&init_sq, &active_prog);
+    let mut best_score = score_real_sim(
+        &best_inputs,
+        &init_sq,
+        &active_prog,
+        &init_sim,
+        &sched_ults,
+    )
+    .unwrap_or_else(|| {
+        let el_sec = (init_sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
+        (init_sim.world.total_damage / el_sec) * 0.20
+    });
+
+    // Order slots: PureSupport (back -> front) -> SubCore -> PrimaryCore
+    let mut slot_order: Vec<usize> = (0..n_slots).collect();
     slot_order.sort_by_key(|&idx| {
         let r = match hyp.roles[idx] {
             ResolvedRole::PureSupport => 0,
@@ -587,303 +467,197 @@ fn optimize_gear_for_program(
         (r, std::cmp::Reverse(idx))
     });
 
-    for &slot_idx in &slot_order {
-        let dom = &domains[slot_idx];
-        if dom.len() <= 1 {
-            continue;
-        }
-        let mut cur_chg_pieces = dom
-            .iter()
-            .find(|c| {
-                c.loadout.weapon_id == best_inputs[slot_idx].weapon_id
-                    && c.loadout.equip_ids == best_inputs[slot_idx].equip_ids
-            })
-            .map(|c| c.charge_pieces)
-            .unwrap_or(4);
-        let mut cur_tie =
-            compute_slot_tie_score(&best_eval.sq, &best_eval.sim, slot_idx, cur_chg_pieces);
+    // 2. Multi-Suit Coordinate Ascent (`KeepWeapons` baseline first!)
+    let ascent_passes = if warm_wpn_only {
+        0
+    } else if deep_polish {
+        2
+    } else {
+        1
+    };
+    let per_suit_cap = if deep_polish { 2 } else { 1 };
+    let fixed_auras_ascent = collect_team_panel_auras(catalog, &best_inputs);
+    let init_ascent_panels = compute_squad_panels(catalog, &best_inputs);
+    let mut ascent_sq = squad_template.instantiate_with_roles(&init_ascent_panels, &hyp.roles);
 
-        let raw_min = slot_min_req_eff[slot_idx];
-        let eff_floor = if raw_min < 5.0 {
-            let target_min = if raw_min > 1.0005 {
-                raw_min + charge_cushion
-            } else {
-                raw_min
+    for _pass in 0..ascent_passes {
+        let mut pass_improved = false;
+        for &slot_idx in &slot_order {
+            let Some(univ) = hyp.universes[slot_idx].as_deref() else {
+                continue;
             };
-            (target_min - 0.06).max(0.99)
-        } else {
-            0.99
-        };
-        let stance_cands: Vec<&SlotGearCandidate> = dom
-            .iter()
-            .filter(|c| matches_hyp_stance(slot_idx, c))
-            .collect();
-        let mut band_cands: Vec<&SlotGearCandidate> = stance_cands
-            .iter()
-            .copied()
-            .filter(|c| c.panel.report.ult_charge_eff + 1e-4 >= eff_floor)
-            .collect();
-        if band_cands.is_empty() {
-            band_cands.clone_from(&stance_cands);
-        }
-        band_cands.sort_by(|a, b| b.damage_proxy.total_cmp(&a.damage_proxy));
-
-        let slot_role = hyp.roles[slot_idx];
-        let mut pruned_dom: Vec<&SlotGearCandidate> = Vec::with_capacity(11);
-        let mut seen_suits: Vec<SuitProcKind> = Vec::with_capacity(10);
-
-        if slot_role != ResolvedRole::PrimaryCore {
-            for aura_sk in [
-                SuitProcKind::Changxi,
-                SuitProcKind::Tuohuang,
-                SuitProcKind::Heal01,
-            ] {
-                if let Some(&c) = band_cands
-                    .iter()
-                    .find(|c| c.panel.suit_passive.kind == aura_sk)
-                {
-                    seen_suits.push(aura_sk);
-                    pruned_dom.push(c);
-                }
-            }
-        }
-        let regime_cap = 8usize;
-        for &c in &band_cands {
-            if pruned_dom.len() >= regime_cap {
-                break;
-            }
-            let sk = c.panel.suit_passive.kind;
-            if !seen_suits.contains(&sk) {
-                seen_suits.push(sk);
-                pruned_dom.push(c);
-            }
-        }
-        let mut seen_wpn_suits: Vec<(&str, SuitProcKind)> = pruned_dom
-            .iter()
-            .map(|c| (c.loadout.weapon_id.as_str(), c.panel.suit_passive.kind))
-            .collect();
-        for &c in &band_cands {
-            if pruned_dom.len() >= regime_cap + 1 {
-                break;
-            }
-            let wsk = (c.loadout.weapon_id.as_str(), c.panel.suit_passive.kind);
-            if !seen_wpn_suits.contains(&wsk) {
-                seen_wpn_suits.push(wsk);
-                pruned_dom.push(c);
-            }
-        }
-        if !best_uf.0 {
-            let mut high_chg = stance_cands;
-            high_chg.sort_by(|a, b| {
-                b.panel
-                    .report
-                    .ult_charge_eff
-                    .total_cmp(&a.panel.report.ult_charge_eff)
-                    .then_with(|| b.damage_proxy.total_cmp(&a.damage_proxy))
-            });
-            for &c in high_chg.iter().take(2) {
-                if !pruned_dom.iter().any(|x| {
-                    x.loadout.weapon_id == c.loadout.weapon_id
-                        && x.loadout.equip_ids == c.loadout.equip_ids
-                }) {
-                    pruned_dom.push(c);
-                }
-            }
-        }
-
-        let mut trial_inputs = best_inputs.clone();
-        for cand in pruned_dom {
-            if cand.loadout.weapon_id == best_inputs[slot_idx].weapon_id
-                && cand.loadout.equip_ids == best_inputs[slot_idx].equip_ids
-            {
+            if univ.is_fully_locked {
                 continue;
             }
-            trial_inputs[slot_idx] = cand.loadout.clone();
-            let prev_panel = cur_panels[slot_idx].replace(cand.panel.clone());
-            let sq = squad_template.instantiate_with_roles(&cur_panels, &hyp.roles);
-            *sims_counter += 1;
-            let sim = execute_program(
-                &sq,
-                target,
-                scenario,
-                horizon_ms,
-                controller_slot,
-                &best_prog,
-                false,
+            let cand_tuples = univ.shortlist_feasible_tuples_by_sensitivity(
+                catalog,
+                &best_inputs[slot_idx],
+                &best_inputs[slot_idx].weapon_id,
+                req_charge_effs[slot_idx],
+                hyp.roles[slot_idx],
+                &slot_sens[slot_idx],
+                slot_anom[slot_idx],
+                probe_team_dmg,
+                &fixed_auras_ascent,
+                force_stances[slot_idx],
+                per_suit_cap,
             );
 
-            if !preserve_exact_program && sim.any_blocked {
-                let first_blocked_is_ult = best_prog
-                    .iter()
-                    .zip(sim.executed_mask.iter())
-                    .find(|(_, ok)| !**ok)
-                    .is_some_and(|(inst, _)| inst.action == InstructionActionKind::Ultimate);
-                if best_uf.0 && first_blocked_is_ult {
-                    cur_panels[slot_idx] = prev_panel;
+            let orig_eqs = best_inputs[slot_idx].equip_ids.clone();
+            let mut win_eqs: Option<([String; 4], SimulationResult, CompiledSlotPanel)> = None;
+
+            for eqs in cand_tuples {
+                if eqs == orig_eqs {
                     continue;
                 }
+                best_inputs[slot_idx].equip_ids = eqs.clone();
+                let Some(slot_panel) =
+                    compute_single_slot_panel(catalog, &best_inputs[slot_idx], &fixed_auras_ascent)
+                else {
+                    continue;
+                };
+                if let Some(entry) = ascent_sq.iter_mut().find(|s| s.slot as usize == slot_idx) {
+                    squad_template.update_slot_entry_panel(entry, slot_idx, slot_panel.clone());
+                }
                 *sims_counter += 1;
-                let (c_prog, c_sim) = sanitize_candidate_via_dry_run(
-                    &sq,
+                let sim = execute_program(
+                    &ascent_sq,
                     target,
                     scenario,
                     horizon_ms,
                     controller_slot,
-                    raw_program.to_vec(),
+                    &active_prog,
+                    false,
                 );
-                let uf = eval_feasibility_tuple(&sq, &c_prog, &c_sim);
-                let el_sec = (c_sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
-                let dps = c_sim.world.total_damage / el_sec;
-                let cand_tie = compute_slot_tie_score(&sq, &c_sim, slot_idx, cand.charge_pieces);
-                if is_candidate_better(uf, dps, cand_tie, best_uf, best_dps, cur_tie) {
-                    best_uf = uf;
-                    best_dps = dps;
-                    cur_chg_pieces = cand.charge_pieces;
-                    cur_tie = cand_tie;
-                    best_inputs[slot_idx] = cand.loadout.clone();
-                    best_prog = c_prog;
-                    best_eval = SquadVecSim { sq, sim: c_sim };
-                } else {
-                    cur_panels[slot_idx] = prev_panel;
-                }
-                continue;
-            }
-
-            if !preserve_exact_program && cands_unlock_more_ults(&best_prog, raw_program) {
-                let prev_eff = prev_panel
-                    .as_ref()
-                    .map(|p| p.report.ult_charge_eff)
-                    .unwrap_or(1.0);
-                if cand.panel.report.ult_charge_eff > prev_eff + 1e-4 {
-                    *sims_counter += 1;
-                    let (c_prog, c_sim) = sanitize_candidate_via_dry_run(
-                        &sq,
-                        target,
-                        scenario,
-                        horizon_ms,
-                        controller_slot,
-                        raw_program.to_vec(),
-                    );
-                    let uf = eval_feasibility_tuple(&sq, &c_prog, &c_sim);
-                    let el_sec = (c_sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
-                    let dps = c_sim.world.total_damage / el_sec;
-                    let cand_tie =
-                        compute_slot_tie_score(&sq, &c_sim, slot_idx, cand.charge_pieces);
-                    if is_candidate_better(uf, dps, cand_tie, best_uf, best_dps, cur_tie) {
-                        best_uf = uf;
-                        best_dps = dps;
-                        cur_chg_pieces = cand.charge_pieces;
-                        cur_tie = cand_tie;
-                        best_inputs[slot_idx] = cand.loadout.clone();
-                        best_prog = c_prog;
-                        best_eval = SquadVecSim { sq, sim: c_sim };
-                        continue;
-                    }
+                if let Some(sc) =
+                    score_real_sim(&best_inputs, &ascent_sq, &active_prog, &sim, &sched_ults)
+                    && sc > best_score + 1e-5
+                {
+                    best_score = sc;
+                    win_eqs = Some((eqs, sim, slot_panel));
                 }
             }
 
-            let uf = eval_feasibility_tuple(&sq, &best_prog, &sim);
-            let el_sec = (sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
-            let dps = sim.world.total_damage / el_sec;
-            let cand_tie = compute_slot_tie_score(&sq, &sim, slot_idx, cand.charge_pieces);
-            if is_candidate_better(uf, dps, cand_tie, best_uf, best_dps, cur_tie) {
-                best_uf = uf;
-                best_dps = dps;
-                cur_chg_pieces = cand.charge_pieces;
-                cur_tie = cand_tie;
-                best_inputs[slot_idx] = cand.loadout.clone();
-                best_eval = SquadVecSim { sq, sim };
+            if let Some((w_eq, w_sim, w_panel)) = win_eqs {
+                best_inputs[slot_idx].equip_ids = w_eq;
+                if let Some(entry) = ascent_sq.iter_mut().find(|s| s.slot as usize == slot_idx) {
+                    squad_template.update_slot_entry_panel(entry, slot_idx, w_panel);
+                }
+                refresh_from_sim(
+                    &ascent_sq,
+                    &active_prog,
+                    &w_sim,
+                    &mut req_charge_effs,
+                    &mut slot_sens,
+                    &mut slot_anom,
+                    &mut probe_team_dmg,
+                );
+                pass_improved = true;
             } else {
-                cur_panels[slot_idx] = prev_panel;
+                best_inputs[slot_idx].equip_ids = orig_eqs;
+                if let Some(orig_p) =
+                    compute_single_slot_panel(catalog, &best_inputs[slot_idx], &fixed_auras_ascent)
+                    && let Some(entry) = ascent_sq.iter_mut().find(|s| s.slot as usize == slot_idx)
+                {
+                    squad_template.update_slot_entry_panel(entry, slot_idx, orig_p);
+                }
             }
         }
-        let _ = cur_chg_pieces;
+        if !pass_improved {
+            break;
+        }
     }
 
-    // Post-ascent Charge-Trim & Semantic Support Aura Polish
-    // Polish frontline slots before backline PureSupports (`0, 1, 2, 3`) for duplicate resolution,
-    // EXCEPT let PureSupports without `support_scaling_attrs` yield duplicate auras to scaling PureSupports (`诀`)!
-    let mut cur_charge =
-        compute_slot_charge_reports(&best_eval.sq, &best_eval.sim.world, &best_prog, scenario);
-    cur_charge.sort_by_key(|cr| {
-        let has_scaling = best_eval
-            .sq
-            .iter()
-            .find(|s| s.slot == cr.slot)
-            .is_some_and(|s| !s.kit.build_profile().support_scaling_attrs.is_empty());
-        (u8::from(has_scaling), cr.slot)
-    });
-
-    for cr in &cur_charge {
-        let slot_idx = cr.slot as usize;
-        let Some(dom) = domains.get(slot_idx) else {
-            continue;
-        };
-        if dom.len() <= 1 {
-            continue;
+    // 3. Exact 1-Piece Swap & Suit-Preserving Off-Piece-Shift Hill Climbing (`KeepWeapons` baseline)
+    if deep_polish && !warm_wpn_only {
+        let fixed_hc_auras = collect_team_panel_auras(catalog, &best_inputs);
+        let hc_panels = compute_squad_panels(catalog, &best_inputs);
+        let mut working_sq = squad_template.instantiate_with_roles(&hc_panels, &hyp.roles);
+        {
+            *sims_counter += 1;
+            let sim = execute_program(
+                &working_sq,
+                target,
+                scenario,
+                horizon_ms,
+                controller_slot,
+                &active_prog,
+                false,
+            );
+            refresh_from_sim(
+                &working_sq,
+                &active_prog,
+                &sim,
+                &mut req_charge_effs,
+                &mut slot_sens,
+                &mut slot_anom,
+                &mut probe_team_dmg,
+            );
         }
-        let target_eff = if cr.required_eff > 1.0005 {
-            cr.required_eff + charge_cushion
-        } else {
-            1.0
-        };
-        let cur_cp = dom
-            .iter()
-            .find(|c| {
-                c.loadout.weapon_id == best_inputs[slot_idx].weapon_id
-                    && c.loadout.equip_ids == best_inputs[slot_idx].equip_ids
-            })
-            .map(|c| c.charge_pieces)
-            .unwrap_or(0);
-        let mut cur_tie = compute_slot_tie_score(&best_eval.sq, &best_eval.sim, slot_idx, cur_cp);
-
-        let cur_sk = cur_panels
-            .get(slot_idx)
-            .and_then(|p| p.as_ref())
-            .map(|p| p.suit_passive.kind)
-            .unwrap_or(SuitProcKind::None);
-        let cur_is_dup_aura = matches!(
-            cur_sk,
-            SuitProcKind::Changxi | SuitProcKind::Tuohuang | SuitProcKind::Heal01
-        ) && cur_panels
-            .iter()
-            .enumerate()
-            .any(|(oi, op)| oi != slot_idx && op.as_ref().is_some_and(|p| p.suit_passive.kind == cur_sk));
-
-        let mut polish_cands: Vec<&SlotGearCandidate> = dom
-            .iter()
-            .filter(|c| {
-                matches_hyp_stance(slot_idx, c)
-                    && c.panel.report.ult_charge_eff + 1e-4 >= target_eff
-                    && (c.charge_pieces < cur_cp
-                        || c.panel.report.ult_charge_eff + 0.015 < cr.actual_eff
-                        || (cur_is_dup_aura && c.panel.suit_passive.kind != cur_sk)
-                        || (hyp.roles[slot_idx] == ResolvedRole::PureSupport
-                            && c.panel.suit_passive.is_team_aura()))
-            })
-            .collect();
-
-        polish_cands.sort_by(|a, b| {
-            let a_aura =
-                hyp.roles[slot_idx] == ResolvedRole::PureSupport && a.panel.suit_passive.is_team_aura();
-            let b_aura =
-                hyp.roles[slot_idx] == ResolvedRole::PureSupport && b.panel.suit_passive.is_team_aura();
-            b_aura
-                .cmp(&a_aura)
-                .then_with(|| a.charge_pieces.cmp(&b.charge_pieces))
-                .then_with(|| b.damage_proxy.total_cmp(&a.damage_proxy))
+        let mut cached_eqs: [[String; 4]; 4] = std::array::from_fn(|i| {
+            best_inputs
+                .get(i)
+                .map(|s| s.equip_ids.clone())
+                .unwrap_or_default()
         });
+        let univ_refs: [Option<&SlotEquipUniverse>; 4] =
+            std::array::from_fn(|i| hyp.universes[i].as_deref());
+        hill_climb_equips_exact(
+            catalog,
+            &univ_refs,
+            &hyp.roles,
+            &slot_sens,
+            &slot_anom,
+            probe_team_dmg,
+            &force_stances,
+            &req_charge_effs,
+            0x0F,
+            &mut best_inputs,
+            &mut best_score,
+            |edited_slot, trial_inputs, trial_panel| {
+                let mut panel_opt = Some(trial_panel);
+                for entry in &mut working_sq {
+                    let si = entry.slot as usize;
+                    if cached_eqs[si] != trial_inputs[si].equip_ids {
+                        if si == edited_slot {
+                            if let Some(p) = panel_opt.take() {
+                                squad_template.update_slot_entry_panel(entry, si, p);
+                                cached_eqs[si].clone_from(&trial_inputs[si].equip_ids);
+                            }
+                        } else if let Some(p) =
+                            compute_single_slot_panel(catalog, &trial_inputs[si], &fixed_hc_auras)
+                        {
+                            squad_template.update_slot_entry_panel(entry, si, p);
+                            cached_eqs[si].clone_from(&trial_inputs[si].equip_ids);
+                        }
+                    }
+                }
+                *sims_counter += 1;
+                let sim = execute_program(
+                    &working_sq,
+                    target,
+                    scenario,
+                    horizon_ms,
+                    controller_slot,
+                    &active_prog,
+                    false,
+                );
+                score_real_sim(trial_inputs, &working_sq, &active_prog, &sim, &sched_ults)
+            },
+        );
+    }
 
-        let mut trial_inputs = best_inputs.clone();
-        for cand in polish_cands.into_iter().take(5) {
-            if cand.loadout.weapon_id == best_inputs[slot_idx].weapon_id
-                && cand.loadout.equip_ids == best_inputs[slot_idx].equip_ids
-            {
-                continue;
-            }
-            trial_inputs[slot_idx] = cand.loadout.clone();
-            let prev_panel = cur_panels[slot_idx].replace(cand.panel.clone());
-            let sq = squad_template.instantiate_with_roles(&cur_panels, &hyp.roles);
+    // 4. Monotonic Weapon + Joint Equip Re-Adaptation Search (`WeaponsAndEquips`)
+    //    Starts directly from the exact 1-piece-optimal `KeepWeapons` baseline `(best_inputs, best_score)`
+    //    so `WeaponsAndEquips >= KeepWeapons` is strictly guaranteed, then re-climbs ONLY slots whose weapon changed!
+    if gear_scope == GearScope::WeaponsAndEquips && deep_polish {
+        let w_passes = 1;
+        let mut changed_wpn_mask = 0u8;
+
+        // Refresh sensitivities before weapon search
+        {
+            let panels = compute_squad_panels(catalog, &best_inputs);
+            let sq = squad_template.instantiate_with_roles(&panels, &hyp.roles);
             *sims_counter += 1;
             let sim = execute_program(
                 &sq,
@@ -891,42 +665,238 @@ fn optimize_gear_for_program(
                 scenario,
                 horizon_ms,
                 controller_slot,
-                &best_prog,
+                &active_prog,
                 false,
             );
-            if !preserve_exact_program && sim.any_blocked {
-                cur_panels[slot_idx] = prev_panel;
-                continue;
+            refresh_from_sim(
+                &sq,
+                &active_prog,
+                &sim,
+                &mut req_charge_effs,
+                &mut slot_sens,
+                &mut slot_anom,
+                &mut probe_team_dmg,
+            );
+        }
+
+        for _wp in 0..w_passes {
+            let mut pass_w_improved = false;
+            for &slot_idx in &slot_order {
+                if best_inputs[slot_idx].weapon_locked {
+                    continue;
+                }
+                let Some(univ) = hyp.universes[slot_idx].as_deref() else {
+                    continue;
+                };
+                let Some(cat_op) = catalog.resolve_operator(best_inputs[slot_idx].operator_key())
+                else {
+                    continue;
+                };
+                let w_cands = enumerate_weapon_candidates(
+                    catalog,
+                    cat_op,
+                    &best_inputs[slot_idx],
+                    gear_scope,
+                    hyp.roles[slot_idx] == ResolvedRole::PureSupport,
+                );
+                if w_cands.len() <= 1 {
+                    continue;
+                }
+
+                let auras = collect_team_panel_auras(catalog, &best_inputs);
+                let orig_wid = best_inputs[slot_idx].weapon_id.clone();
+                let orig_eqs = best_inputs[slot_idx].equip_ids.clone();
+                let mut best_wpn_choice: Option<(String, [String; 4])> = None;
+
+                for wid in w_cands {
+                    if wid == orig_wid {
+                        continue;
+                    }
+                    let mut adapted_eqs = univ.shortlist_feasible_tuples_by_sensitivity(
+                        catalog,
+                        &best_inputs[slot_idx],
+                        &wid,
+                        req_charge_effs[slot_idx],
+                        hyp.roles[slot_idx],
+                        &slot_sens[slot_idx],
+                        slot_anom[slot_idx],
+                        probe_team_dmg,
+                        &auras,
+                        force_stances[slot_idx],
+                        1,
+                    );
+                    adapted_eqs.truncate(1);
+                    if adapted_eqs.is_empty() {
+                        adapted_eqs.push(orig_eqs.clone());
+                    }
+
+                    best_inputs[slot_idx].weapon_id.clone_from(&wid);
+                    for eqs in adapted_eqs {
+                        best_inputs[slot_idx].equip_ids = eqs.clone();
+                        if let Some(p) =
+                            compute_single_slot_panel(catalog, &best_inputs[slot_idx], &auras)
+                        {
+                            if !panel_satisfies_suit_lock(&best_inputs[slot_idx], &p) {
+                                continue;
+                            }
+                            if p.report.ult_charge_eff + 1e-4 < req_charge_effs[slot_idx]
+                                && !preserve_exact_program
+                            {
+                                continue;
+                            }
+                        }
+                        let panels = compute_squad_panels(catalog, &best_inputs);
+                        let sq = squad_template.instantiate_with_roles(&panels, &hyp.roles);
+                        *sims_counter += 1;
+                        let sim = execute_program(
+                            &sq,
+                            target,
+                            scenario,
+                            horizon_ms,
+                            controller_slot,
+                            &active_prog,
+                            false,
+                        );
+                        if let Some(sc) =
+                            score_real_sim(&best_inputs, &sq, &active_prog, &sim, &sched_ults)
+                            && sc > best_score + 1e-5
+                        {
+                            best_score = sc;
+                            best_wpn_choice = Some((wid.clone(), eqs));
+                        }
+                    }
+                }
+
+                if let Some((w_id, w_eq)) = best_wpn_choice {
+                    best_inputs[slot_idx].weapon_id = w_id;
+                    best_inputs[slot_idx].equip_ids = w_eq;
+                    changed_wpn_mask |= 1u8 << slot_idx;
+                    pass_w_improved = true;
+                } else {
+                    best_inputs[slot_idx].weapon_id = orig_wid;
+                    best_inputs[slot_idx].equip_ids = orig_eqs;
+                }
             }
-            let uf = eval_feasibility_tuple(&sq, &best_prog, &sim);
-            let el_sec = (sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
-            let dps = sim.world.total_damage / el_sec;
-            let cand_tie = compute_slot_tie_score(&sq, &sim, slot_idx, cand.charge_pieces);
-            if is_candidate_better(uf, dps, cand_tie, best_uf, best_dps, cur_tie) {
-                best_uf = uf;
-                best_dps = dps;
-                cur_tie = cand_tie;
-                best_inputs[slot_idx] = cand.loadout.clone();
-                best_eval = SquadVecSim { sq, sim };
-            } else {
-                cur_panels[slot_idx] = prev_panel;
+            if !pass_w_improved {
+                break;
             }
+        }
+
+        if changed_wpn_mask != 0 {
+            let fixed_wpn_auras = collect_team_panel_auras(catalog, &best_inputs);
+            let w_panels = compute_squad_panels(catalog, &best_inputs);
+            let mut working_sq = squad_template.instantiate_with_roles(&w_panels, &hyp.roles);
+            {
+                *sims_counter += 1;
+                let sim = execute_program(
+                    &working_sq,
+                    target,
+                    scenario,
+                    horizon_ms,
+                    controller_slot,
+                    &active_prog,
+                    false,
+                );
+                refresh_from_sim(
+                    &working_sq,
+                    &active_prog,
+                    &sim,
+                    &mut req_charge_effs,
+                    &mut slot_sens,
+                    &mut slot_anom,
+                    &mut probe_team_dmg,
+                );
+            }
+            let mut cached_eqs: [[String; 4]; 4] = std::array::from_fn(|i| {
+                best_inputs
+                    .get(i)
+                    .map(|s| s.equip_ids.clone())
+                    .unwrap_or_default()
+            });
+            let univ_refs: [Option<&SlotEquipUniverse>; 4] =
+                std::array::from_fn(|i| hyp.universes[i].as_deref());
+            hill_climb_equips_exact(
+                catalog,
+                &univ_refs,
+                &hyp.roles,
+                &slot_sens,
+                &slot_anom,
+                probe_team_dmg,
+                &force_stances,
+                &req_charge_effs,
+                changed_wpn_mask,
+                &mut best_inputs,
+                &mut best_score,
+                |edited_slot, trial_inputs, trial_panel| {
+                    let mut panel_opt = Some(trial_panel);
+                    for entry in &mut working_sq {
+                        let si = entry.slot as usize;
+                        if cached_eqs[si] != trial_inputs[si].equip_ids {
+                            if si == edited_slot {
+                                if let Some(p) = panel_opt.take() {
+                                    squad_template.update_slot_entry_panel(entry, si, p);
+                                    cached_eqs[si].clone_from(&trial_inputs[si].equip_ids);
+                                }
+                            } else if let Some(p) = compute_single_slot_panel(
+                                catalog,
+                                &trial_inputs[si],
+                                &fixed_wpn_auras,
+                            ) {
+                                squad_template.update_slot_entry_panel(entry, si, p);
+                                cached_eqs[si].clone_from(&trial_inputs[si].equip_ids);
+                            }
+                        }
+                    }
+                    *sims_counter += 1;
+                    let sim = execute_program(
+                        &working_sq,
+                        target,
+                        scenario,
+                        horizon_ms,
+                        controller_slot,
+                        &active_prog,
+                        false,
+                    );
+                    score_real_sim(trial_inputs, &working_sq, &active_prog, &sim, &sched_ults)
+                },
+            );
         }
     }
 
-    (best_inputs, best_prog, best_dps)
-}
+    // Final exact DPS check
+    let fin_panels = compute_squad_panels(catalog, &best_inputs);
+    let fin_sq = squad_template.instantiate_with_roles(&fin_panels, &hyp.roles);
+    *sims_counter += 1;
+    let fin_sim = execute_program(
+        &fin_sq,
+        target,
+        scenario,
+        horizon_ms,
+        controller_slot,
+        &active_prog,
+        false,
+    );
+    if !preserve_exact_program && fin_sim.any_blocked {
+        let (clean_p, clean_s) = sanitize_candidate_via_dry_run(
+            &fin_sq,
+            target,
+            scenario,
+            horizon_ms,
+            controller_slot,
+            active_prog,
+        );
+        active_prog = clean_p;
+        let _ = sched_ults;
+        let dps = clean_s.world.total_damage
+            / ((clean_s.world.clock.elapsed_ms.max(500) as f64) / 1000.0);
+        return (best_inputs, active_prog, dps);
+    }
+    sched_ults = scheduled_ults_for(&fin_sq, &active_prog);
+    let _ = sched_ults;
+    let fin_dps =
+        fin_sim.world.total_damage / ((fin_sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0);
 
-fn cands_unlock_more_ults(clean: &[ProgramInstruction], raw: &[ProgramInstruction]) -> bool {
-    let clean_ults = clean
-        .iter()
-        .filter(|x| x.action == InstructionActionKind::Ultimate)
-        .count();
-    let raw_ults = raw
-        .iter()
-        .filter(|x| x.action == InstructionActionKind::Ultimate)
-        .count();
-    raw_ults > clean_ults
+    (best_inputs, active_prog, fin_dps)
 }
 
 fn tier_objective_score(
@@ -935,20 +905,31 @@ fn tier_objective_score(
     primary_slot: Option<u8>,
     report: &TierSolutionReport,
 ) -> f64 {
-    let mut score = report.elapsed_dps;
+    let mut score = if scenario == ScenarioMode::Timed {
+        report.total_damage
+    } else {
+        report.elapsed_dps
+    };
     if scenario == ScenarioMode::Sustained
-        && let Some(pslot) = primary_slot
         && report
-            .by_operator
+            .resolved_roles
             .iter()
-            .any(|o| o.slot == pslot && o.ult_casts == 0)
+            .any(|r| r.resolved == ResolvedRole::PrimaryCore)
+        && !report.resolved_roles.iter().any(|r| {
+            r.resolved == ResolvedRole::PrimaryCore
+                && report
+                    .by_operator
+                    .iter()
+                    .any(|o| o.slot == r.slot && o.ult_casts > 0)
+        })
     {
+        let _ = primary_slot;
         score *= 0.25;
     }
     let req_margin = tier.safety_margin_ms() as u32;
     if report.tightest_slack_ms < req_margin {
         let shortfall = (req_margin - report.tightest_slack_ms) as f64;
-        score *= (1.0 - (shortfall / 2000.0).min(0.25)).max(0.75);
+        score *= (1.0 - (shortfall / 2500.0).min(0.20)).max(0.80);
     }
     let dropped_warns = report
         .cues
@@ -956,7 +937,15 @@ fn tier_objective_score(
         .filter(|c| c.coverage_warning.is_some())
         .count();
     if dropped_warns > 0 {
-        score *= 0.74_f64.powi(dropped_warns as i32);
+        score *= 0.80_f64.powi(dropped_warns as i32);
+    }
+    let audit_warns = report
+        .issues
+        .iter()
+        .filter(|iss| matches!(iss.severity, AuditSeverity::Warn | AuditSeverity::Error))
+        .count();
+    if audit_warns > 0 {
+        score *= 0.45_f64.powi(audit_warns as i32);
     }
     if !report.feasible {
         score *= 0.12;
@@ -966,22 +955,25 @@ fn tier_objective_score(
             let cushion = tier_charge_cushion(TierKey::Easy);
             for cr in &report.charge_by_slot {
                 if cr.required_eff > 1.0005 && cr.actual_eff + 1e-4 < cr.required_eff + cushion {
-                    score *= 0.88;
+                    score *= 0.90;
                 }
             }
             if report.has_tail_variation {
-                score *= 0.80;
+                score *= 0.84;
             }
-            score -= (report.button_press_count as f64) * 185.0;
+            if scenario == ScenarioMode::Sustained && report.charge_repeat_count < 2 {
+                score *= 0.82;
+            }
+            score -= (report.button_press_count as f64) * 140.0;
         }
         TierKey::Standard => {
             let cushion = tier_charge_cushion(TierKey::Standard);
             for cr in &report.charge_by_slot {
                 if cr.required_eff > 1.0005 && cr.actual_eff + 1e-4 < cr.required_eff + cushion {
-                    score *= 0.97;
+                    score *= 0.98;
                 }
             }
-            score -= (report.button_press_count as f64) * 28.0;
+            score -= (report.button_press_count as f64) * 18.0;
         }
         TierKey::Limit => {}
     }
@@ -1025,106 +1017,33 @@ pub fn solve_combat_v2(
         None
     };
 
-    let base_panels = compute_squad_panels(catalog, &req.squad);
-    let (_, base_role_reports, derived_policies) =
-        resolve_squad_roles(catalog, &req.squad, &base_panels);
-    let squad_template = PreCompiledSquadTemplate::build(catalog, &req.squad, &base_panels);
-    let team_auras = collect_team_panel_auras(catalog, &req.squad);
-
-    // Build canonical gear domains per slot (100% invariant to unlocked seed gear when RoleIntent::Auto!)
-    let max_per_slot = match req.gear_scope {
-        GearScope::LockedOnly => 1,
-        GearScope::KeepWeapons => 32,
-        GearScope::WeaponsAndEquips => 34,
-    };
-    let domains: Vec<Vec<SlotGearCandidate>> = req
+    let canon_squad: Vec<SlotLoadoutInput> = req
         .squad
         .iter()
-        .take(4)
-        .enumerate()
-        .map(|(slot_i, slot)| {
-            if slot.is_empty_slot() {
-                return Vec::new();
+        .map(|s| {
+            let mut c = s.clone();
+            if req.gear_scope != GearScope::LockedOnly
+                && !c.is_empty_slot()
+                && !c.equip_locked.iter().any(|&b| b)
+                && c.locked_suit_id.is_none()
+            {
+                c.equip_ids = [
+                    catalog.raw.t4_equips[catalog.equips_by_part[0][0]].id.clone(),
+                    catalog.raw.t4_equips[catalog.equips_by_part[1][0]].id.clone(),
+                    catalog.raw.t4_equips[catalog.equips_by_part[2][0]].id.clone(),
+                    catalog.raw.t4_equips[catalog.equips_by_part[2][0]].id.clone(),
+                ];
             }
-            let domain_role = match slot.role_intent {
-                crate::combat::api::RoleIntent::PrimaryCore => ResolvedRole::PrimaryCore,
-                crate::combat::api::RoleIntent::SubCore => ResolvedRole::SubCore,
-                crate::combat::api::RoleIntent::PureSupport => ResolvedRole::PureSupport,
-                crate::combat::api::RoleIntent::Auto => {
-                    // Derive canonical default role class from operator metadata (never unlocked seed gear!)
-                    if let Some(tmpl) = squad_template.slots[slot_i].as_ref() {
-                        let my_elem = base_panels
-                            .get(slot_i)
-                            .and_then(|p| p.as_ref())
-                            .map(|p| p.report.element)
-                            .unwrap_or(crate::combat::api::Elem::Physical);
-                        let any_support = tmpl.kits_by_stance.iter().any(|&(sid, ref k)| {
-                            let (pw, pl) = match sid {
-                                StanceId::WillDominant => (0, 1000),
-                                _ => (1000, 0),
-                            };
-                            let tv = crate::combat::operators::TeamStaticView {
-                                my_slot: slot_i as u8,
-                                slot_count: active_count as u8,
-                                my_elem,
-                                slot0_elem: squad_template.slot0_elem,
-                                weapon_kind: WeaponProcKind::None,
-                                suit_kind: SuitProcKind::None,
-                                wisd: pw,
-                                will: pl,
-                                potential: tmpl.potential,
-                                elite: tmpl.elite,
-                                _marker: std::marker::PhantomData,
-                            };
-                            k.default_role_class(tv)
-                                == crate::combat::operators::DefaultRoleClass::PureSupport
-                        });
-                        let any_primary = tmpl.kits_by_stance.iter().any(|&(sid, ref k)| {
-                            let (pw, pl) = match sid {
-                                StanceId::WillDominant => (0, 1000),
-                                _ => (1000, 0),
-                            };
-                            let tv = crate::combat::operators::TeamStaticView {
-                                my_slot: slot_i as u8,
-                                slot_count: active_count as u8,
-                                my_elem,
-                                slot0_elem: squad_template.slot0_elem,
-                                weapon_kind: WeaponProcKind::None,
-                                suit_kind: SuitProcKind::None,
-                                wisd: pw,
-                                will: pl,
-                                potential: tmpl.potential,
-                                elite: tmpl.elite,
-                                _marker: std::marker::PhantomData,
-                            };
-                            k.default_role_class(tv)
-                                == crate::combat::operators::DefaultRoleClass::PrimaryCore
-                        });
-                        if any_support && !any_primary {
-                            ResolvedRole::PureSupport
-                        } else if any_primary {
-                            ResolvedRole::PrimaryCore
-                        } else {
-                            ResolvedRole::SubCore
-                        }
-                    } else {
-                        ResolvedRole::SubCore
-                    }
-                }
-            };
-            build_slot_gear_domain(
-                catalog,
-                slot,
-                domain_role,
-                req.gear_scope,
-                &team_auras,
-                max_per_slot,
-            )
+            c
         })
         .collect();
+    let base_panels = compute_squad_panels(catalog, &canon_squad);
+    let (_, base_role_reports, derived_policies) =
+        resolve_squad_roles(catalog, &canon_squad, &base_panels);
+    let squad_template = PreCompiledSquadTemplate::build(catalog, &canon_squad, &base_panels);
 
     let hypotheses =
-        enumerate_tactical_hypotheses(&squad_template, &req.squad, req.gear_scope, &domains);
+        enumerate_tactical_hypotheses(catalog, &squad_template, &canon_squad, req.gear_scope);
     let mut sims_evaluated = 0u32;
 
     // Pinned manual program optimization (`按此手排轴配装`): NEVER sanitizes or deletes user steps!
@@ -1137,17 +1056,18 @@ pub fn solve_combat_v2(
                 .first()
                 .copied()
                 .unwrap_or(0);
-            let (opt_inputs, exact_prog, _) = optimize_gear_for_program(
+            let (opt_inputs, exact_prog, _) = optimize_loadout_for_program(
                 catalog,
                 &squad_template,
                 hyp,
-                &domains,
+                req.gear_scope,
                 &req.target,
                 req.scenario,
                 horizon_ms,
                 ctrl,
                 pinned_prog,
                 0.0,
+                true,
                 true,
                 &mut sims_evaluated,
             );
@@ -1182,12 +1102,10 @@ pub fn solve_combat_v2(
         None
     };
 
-    // Precompute per-hypothesis probe squads & controller candidates once across all 3 tiers
     struct PreparedHypothesis {
         seed_squad: Vec<SquadSlotStatic>,
         ctrl_candidates: Vec<u8>,
-        max_domain_eff: Vec<f64>,
-        hi_probe_sq: Vec<SquadSlotStatic>,
+        has_zsp_cancel: bool,
     }
     let prepared_hyps: Vec<PreparedHypothesis> = hypotheses
         .iter()
@@ -1196,71 +1114,28 @@ pub fn solve_combat_v2(
             let seed_squad = squad_template.instantiate_with_roles(&seed_panels, &hyp.roles);
             let ctrl_candidates =
                 select_controller_candidates(&seed_squad, req.pinned_main_control.as_deref());
-            let max_domain_eff: Vec<f64> = seed_squad
-                .iter()
-                .map(|s| {
-                    let req_st = hyp.stances[s.slot as usize];
-                    domains
-                        .get(s.slot as usize)
-                        .and_then(|d| {
-                            d.iter()
-                                .filter(|c| {
-                                    req_st == StanceId::Default
-                                        || c.panel.report.stance_id == req_st
-                                })
-                                .map(|c| c.panel.report.ult_charge_eff)
-                                .max_by(|a, b| a.total_cmp(b))
-                        })
-                        .unwrap_or(s.panel.report.ult_charge_eff)
-                })
-                .collect();
-
-            // Build single apples-to-apples high-charge stance-matched probe squad per hypothesis
-            let mut hi_probe_panels = seed_panels;
-            for s in &seed_squad {
-                let sidx = s.slot as usize;
-                let req_st = hyp.stances[sidx];
-                let want_jet = (hyp.require_jet_mask & (1u8 << sidx)) != 0;
-                if let Some(dom) = domains.get(sidx)
-                    && let Some(hi_c) = dom
-                        .iter()
-                        .filter(|c| {
-                            (req_st == StanceId::Default || c.panel.report.stance_id == req_st)
-                                && (!want_jet || c.panel.weapon_passive.kind == WeaponProcKind::Jet)
-                        })
-                        .max_by(|a, b| {
-                            a.panel
-                                .report
-                                .ult_charge_eff
-                                .total_cmp(&b.panel.report.ult_charge_eff)
-                                .then_with(|| a.damage_proxy.total_cmp(&b.damage_proxy))
-                        })
-                {
-                    hi_probe_panels[sidx] = Some(hi_c.panel.clone());
-                }
-            }
-            let hi_probe_sq =
-                squad_template.instantiate_with_roles(&hi_probe_panels, &hyp.roles);
+            let has_zsp_cancel = squad_has_zero_sp_cancel_toggle(&seed_squad);
             PreparedHypothesis {
                 seed_squad,
                 ctrl_candidates,
-                max_domain_eff,
-                hi_probe_sq,
+                has_zsp_cancel,
             }
         })
         .collect();
 
-    // Solve all 3 parallel tiers: Easy (`省心循环`), Standard (`进阶标准`), Limit (`极限上限`)
-    let mut opt_cache: FxHashMap<
-        OptCacheKey,
+    let mut beam_cand_cache: FxHashMap<(u8, u8, u8), Vec<SynthesizedProgram>> =
+        FxHashMap::default();
+    let mut fast_screen_cache: FxHashMap<
+        ProgSigKey,
         (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64),
     > = FxHashMap::default();
-    let mut quick_sim_cache: FxHashMap<QuickSimCacheKey, QuickSimSummary> = FxHashMap::default();
-    let mut adv_cand_cache: FxHashMap<
-        (u8, u8),
-        Vec<crate::combat::plan::loop_synth::SynthesizedProgram>,
+    let mut deep_opt_cache: FxHashMap<
+        ProgSigKey,
+        (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64),
     > = FxHashMap::default();
+
     let mut tiers_out = Vec::with_capacity(3);
+    let mut std_winner_pair: Option<(usize, u8)> = None;
     let mut carry_over_solutions: Vec<(
         usize,
         u8,
@@ -1281,204 +1156,412 @@ pub fn solve_combat_v2(
             Vec<ProgramInstruction>,
         )> = None;
 
+        // Phase 1 & Phase 2A: Collect and screen all Pareto candidates across `(hyp, ctrl)`
+        let mut global_screened: Vec<(
+            f64,
+            usize,
+            u8,
+            Vec<SlotLoadoutInput>,
+            Vec<ProgramInstruction>,
+        )> = Vec::new();
+
         for (hyp_idx, hyp) in hypotheses.iter().enumerate() {
             let prep = &prepared_hyps[hyp_idx];
 
-            for (ctrl_ord_idx, &ctrl_slot) in prep.ctrl_candidates.iter().enumerate() {
-                let candidates = if tier == TierKey::Easy {
-                    generate_candidate_programs(
-                        &prep.seed_squad,
-                        &prep.max_domain_eff,
-                        &req.target,
-                        req.scenario,
-                        horizon_ms,
-                        ctrl_slot,
-                        tier,
-                        &req.derived_policies,
-                    )
-                } else if let Some(cached) = adv_cand_cache.get(&(hyp_idx as u8, ctrl_slot)) {
+            for &ctrl_slot in &prep.ctrl_candidates {
+                let is_easy = tier == TierKey::Easy;
+                let synth_tier = if is_easy {
+                    TierKey::Easy
+                } else if !prep.has_zsp_cancel {
+                    TierKey::Limit
+                } else if tier == TierKey::Standard {
+                    TierKey::Standard
+                } else if std_winner_pair.is_none_or(|w| w == (hyp_idx, ctrl_slot)) {
+                    TierKey::Limit
+                } else {
+                    TierKey::Standard
+                };
+                let bkey = (hyp_idx as u8, ctrl_slot, synth_tier as u8);
+                let mut candidates = if let Some(cached) = beam_cand_cache.get(&bkey) {
                     cached.clone()
                 } else {
-                    let cands = generate_candidate_programs(
+                    let cands = synthesize_beam_programs(
                         &prep.seed_squad,
-                        &prep.max_domain_eff,
                         &req.target,
                         req.scenario,
                         horizon_ms,
                         ctrl_slot,
-                        TierKey::Standard,
+                        synth_tier,
+                        &hyp.envelopes,
                         &req.derived_policies,
                     );
-                    adv_cand_cache.insert((hyp_idx as u8, ctrl_slot), cands.clone());
+                    beam_cand_cache.insert(bkey, cands.clone());
                     cands
                 };
-
-                let mut quick_ranked: Vec<(bool, u8, bool, f64, Vec<ProgramInstruction>)> =
-                    Vec::with_capacity(candidates.len());
+                if tier == TierKey::Limit
+                    && prep.has_zsp_cancel
+                    && synth_tier == TierKey::Limit
+                    && let Some(std_cands) =
+                        beam_cand_cache.get(&(hyp_idx as u8, ctrl_slot, TierKey::Standard as u8))
+                {
+                    candidates.extend(std_cands.iter().cloned());
+                }
+                if tier == TierKey::Limit
+                    && req.scenario == ScenarioMode::Sustained
+                    && let Some(easy_cands) =
+                        beam_cand_cache.get(&(hyp_idx as u8, ctrl_slot, TierKey::Easy as u8))
+                {
+                    candidates.extend(easy_cands.iter().cloned());
+                }
 
                 for cand in candidates {
-                    let qkey = QuickSimCacheKey {
-                        hyp_idx: hyp_idx as u8,
-                        ctrl_slot,
-                        sig: build_prog_sig(&cand.program),
-                    };
-                    let qsum = if let Some(&cached) = quick_sim_cache.get(&qkey) {
-                        cached
-                    } else {
-                        sims_evaluated += 1;
-                        let sim = execute_program(
-                            &prep.hi_probe_sq,
-                            &req.target,
-                            req.scenario,
-                            horizon_ms,
-                            ctrl_slot,
-                            &cand.program,
-                            false,
-                        );
-                        let mut ult_casts = [0u32; 4];
-                        for (idx, sw) in sim.world.slots.iter().take(4).enumerate() {
-                            ult_casts[idx] = sw.stats.ult_casts;
-                        }
-                        let summary = QuickSimSummary {
-                            total_damage: sim.world.total_damage,
-                            elapsed_ms: sim.world.clock.elapsed_ms,
-                            button_press_count: sim.button_press_count,
-                            ult_casts,
-                        };
-                        quick_sim_cache.insert(qkey, summary);
-                        summary
-                    };
-
-                    let primary_ult_fired =
-                        prep.seed_squad.iter().take(4).enumerate().all(|(idx, s)| {
-                            s.role != ResolvedRole::PrimaryCore
-                                || req.scenario != ScenarioMode::Sustained
-                                || qsum.ult_casts[idx] > 0
-                        });
-                    let el_sec = (qsum.elapsed_ms.max(500) as f64) / 1000.0;
-                    let quick_dps = qsum.total_damage / el_sec;
-                    let rank_score = match tier {
-                        TierKey::Easy => {
-                            quick_dps * if cand.has_tail_variation { 0.80 } else { 1.0 }
-                                - (qsum.button_press_count as f64) * 185.0
-                        }
-                        TierKey::Standard => quick_dps - (qsum.button_press_count as f64) * 28.0,
-                        TierKey::Limit => quick_dps,
-                    };
-                    quick_ranked.push((
-                        primary_ult_fired,
-                        cand.charge_repeat_count,
-                        cand.has_tail_variation,
-                        rank_score,
-                        cand.program,
-                    ));
-                }
-
-                quick_ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.3.total_cmp(&a.3)));
-
-                let top_cap = if ctrl_ord_idx == 0 {
-                    if tier == TierKey::Easy {
-                        3
-                    } else if hyp_idx == 0 {
-                        4
-                    } else {
-                        3
+                    // For Standard tier, filter out high-ergonomics 0-SP stance cancel toggles
+                    // unless the user explicitly requested them via derived policy!
+                    if tier == TierKey::Standard
+                        && cand.has_zero_sp_cancel
+                        && !cand.has_preferred_policy
+                    {
+                        continue;
                     }
-                } else if tier == TierKey::Easy {
-                    1
-                } else {
-                    2
-                };
-                let mut seen_top: Vec<Vec<ProgramInstruction>> = Vec::with_capacity(top_cap);
-                let mut seen_round_counts = [0u8; 16];
 
-                // Pass 1: Ensure every distinct round count (`k = 1..4`) gets its top representative first
-                // so short max-charge probe candidates never starve longer 100%-charge offensive-suit cycles!
-                for (p_ok, k_rep, _, _, raw_prog) in &quick_ranked {
-                    if seen_top.len() >= top_cap {
-                        break;
-                    }
-                    let rk = (*k_rep as usize).min(15);
-                    if *p_ok && seen_round_counts[rk] == 0 && !seen_top.contains(raw_prog) {
-                        seen_round_counts[rk] = 1;
-                        seen_top.push(raw_prog.clone());
-                    }
-                }
-                for (_, _, _, _, raw_prog) in quick_ranked {
-                    if seen_top.len() >= top_cap {
-                        break;
-                    }
-                    if !seen_top.contains(&raw_prog) {
-                        seen_top.push(raw_prog);
-                    }
-                }
-
-                for raw_prog in seen_top {
-                    let cache_key = OptCacheKey {
+                    let cand_sig = build_prog_sig(&cand.program);
+                    let skey = ProgSigKey {
                         hyp_idx: hyp_idx as u8,
                         ctrl_slot,
                         cushion_milli,
-                        sig: build_prog_sig(&raw_prog),
+                        sig: cand_sig.clone(),
                     };
-                    let (opt_inputs, clean_prog, _) =
-                        if let Some(cached) = opt_cache.get(&cache_key) {
+                    let reusable_zero_chg = if cushion_milli == 0 {
+                        let std_key = ProgSigKey {
+                            hyp_idx: hyp_idx as u8,
+                            ctrl_slot,
+                            cushion_milli: 5,
+                            sig: cand_sig,
+                        };
+                        fast_screen_cache.get(&std_key).and_then(|res| {
+                            let zero_unlocked_chg = res
+                                .0
+                                .iter()
+                                .zip(hyp.universes.iter())
+                                .all(|(inp, uopt)| {
+                                    uopt.as_ref().is_none_or(|u| u.is_fully_locked)
+                                        || count_charge_pieces(catalog, &inp.equip_ids) == 0
+                                });
+                            zero_unlocked_chg.then(|| res.clone())
+                        })
+                    } else {
+                        None
+                    };
+                    let (ad_inputs, ad_prog, ad_dps) =
+                        if let Some(cached) = fast_screen_cache.get(&skey) {
                             cached.clone()
+                        } else if let Some(reused) = reusable_zero_chg {
+                            fast_screen_cache.insert(skey, reused.clone());
+                            reused
                         } else {
-                            let res = optimize_gear_for_program(
+                            let res = optimize_loadout_for_program(
                                 catalog,
                                 &squad_template,
                                 hyp,
-                                &domains,
+                                req.gear_scope,
                                 &req.target,
                                 req.scenario,
                                 horizon_ms,
                                 ctrl_slot,
-                                &raw_prog,
+                                &cand.program,
                                 cushion,
+                                false,
                                 false,
                                 &mut sims_evaluated,
                             );
-                            opt_cache.insert(cache_key, res.clone());
+                            fast_screen_cache.insert(skey, res.clone());
                             res
                         };
 
-                    let opt_panels = compute_squad_panels(catalog, &opt_inputs);
-                    let opt_squad =
-                        squad_template.instantiate_with_roles(&opt_panels, &hyp.roles);
-                    let opt_role_reports = role_reports_for_squad(&opt_squad, &opt_inputs);
-                    let primary_slot = opt_squad
+                    let user_has_prefer = req
+                        .derived_policies
                         .iter()
-                        .find(|s| s.role == ResolvedRole::PrimaryCore)
-                        .map(|s| s.slot);
+                        .any(|dp| dp.mode == crate::combat::api::DerivedMovePolicyMode::Prefer);
+                    let pref_rank_boost = if user_has_prefer && cand.has_preferred_policy {
+                        ad_dps * 0.12
+                    } else {
+                        0.0
+                    };
 
-                    let report = build_tier_solution_report(
-                        catalog,
-                        tier,
-                        &opt_squad,
-                        &req.squad,
-                        &opt_inputs,
-                        &opt_role_reports,
-                        &req.target,
-                        req.scenario,
-                        horizon_ms,
-                        ctrl_slot,
-                        clean_prog.clone(),
-                        false,
-                        true,
-                    );
-                    let obj = tier_objective_score(tier, req.scenario, primary_slot, &report);
-                    if best_native
-                        .as_ref()
-                        .is_none_or(|(prev_sc, _, _, _, _, _)| obj > *prev_sc)
-                    {
-                        best_native =
-                            Some((obj, report, hyp_idx, ctrl_slot, opt_inputs, clean_prog));
-                    }
+                    let rank_val = match tier {
+                        TierKey::Easy => {
+                            (ad_dps + pref_rank_boost)
+                                * if cand.has_tail_variation { 0.85 } else { 1.0 }
+                                - (ad_prog.len() as f64) * 120.0
+                        }
+                        TierKey::Standard => {
+                            let explicit_sub_ults: f64 = req
+                                .squad
+                                .iter()
+                                .enumerate()
+                                .take(4)
+                                .filter(|(_, inp)| inp.role_intent == crate::combat::api::RoleIntent::SubCore)
+                                .map(|(si, _)| {
+                                    let has_u = ad_prog.iter().any(|p| {
+                                        p.slot as usize == si
+                                            && p.action == InstructionActionKind::Ultimate
+                                    });
+                                    if has_u { ad_dps * 0.14 } else { 0.0 }
+                                })
+                                .sum();
+                            ad_dps + pref_rank_boost + explicit_sub_ults - (ad_prog.len() as f64) * 15.0
+                        }
+                        TierKey::Limit => ad_dps + pref_rank_boost,
+                    };
+                    global_screened.push((rank_val, hyp_idx, ctrl_slot, ad_inputs, ad_prog));
                 }
             }
         }
 
-        // Monotonic non-regression guard (`Limit.elapsed_dps >= Standard.elapsed_dps >= Easy.elapsed_dps`)
+        global_screened.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+        // Phase 2B & Phase 3: Deep multi-suit ascent + Exact 1-piece & off-piece-shift
+        //                     hill climbing + Joint Burst Re-Polish on Top Finalists!
+        let top_screen_val = global_screened.first().map(|x| x.0).unwrap_or(0.0);
+        let mut seen_fin_keys = Vec::with_capacity(4);
+        for (scr_val, hyp_idx, ctrl_slot, _, cand_prog) in global_screened {
+            if seen_fin_keys.len() >= 4 {
+                break;
+            }
+            // Keep scanning up to 4 finalists if our best finalist so far still emitted an audit warning
+            let best_is_clean = best_native.as_ref().is_some_and(|(_, rep, _, _, _, _)| {
+                rep.feasible
+                    && !rep
+                        .issues
+                        .iter()
+                        .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error))
+            });
+            let fin_cap = if tier == TierKey::Easy { 1 } else { 2 };
+            if seen_fin_keys.len() >= fin_cap && best_is_clean {
+                break;
+            }
+            if !seen_fin_keys.is_empty() && best_is_clean && scr_val < top_screen_val * 0.96 {
+                break;
+            }
+            let hyp = &hypotheses[hyp_idx];
+            let sig = build_prog_sig(&cand_prog);
+            let dkey = ProgSigKey {
+                hyp_idx: hyp_idx as u8,
+                ctrl_slot,
+                cushion_milli,
+                sig,
+            };
+            if seen_fin_keys.contains(&dkey) {
+                continue;
+            }
+            seen_fin_keys.push(dkey.clone());
+
+            let base_eq_scope = if req.gear_scope == GearScope::LockedOnly {
+                GearScope::LockedOnly
+            } else {
+                GearScope::KeepWeapons
+            };
+            let (mut opt_inputs, mut clean_prog, _) =
+                if let Some(cached) = deep_opt_cache.get(&dkey) {
+                    cached.clone()
+                } else {
+                    let res = optimize_loadout_for_program(
+                        catalog,
+                        &squad_template,
+                        hyp,
+                        base_eq_scope,
+                        &req.target,
+                        req.scenario,
+                        horizon_ms,
+                        ctrl_slot,
+                        &cand_prog,
+                        cushion,
+                        false,
+                        true,
+                        &mut sims_evaluated,
+                    );
+                    deep_opt_cache.insert(dkey, res.clone());
+                    res
+                };
+
+            let opt_panels = compute_squad_panels(catalog, &opt_inputs);
+            let opt_squad = squad_template.instantiate_with_roles(&opt_panels, &hyp.roles);
+            let opt_role_reports = role_reports_for_squad(&opt_squad, &opt_inputs);
+            let primary_slot = opt_squad
+                .iter()
+                .find(|s| s.role == ResolvedRole::PrimaryCore)
+                .map(|s| s.slot);
+
+            let mut report = build_tier_solution_report(
+                catalog,
+                tier,
+                &opt_squad,
+                &req.squad,
+                &opt_inputs,
+                &opt_role_reports,
+                &req.target,
+                req.scenario,
+                horizon_ms,
+                ctrl_slot,
+                clean_prog.clone(),
+                false,
+                true,
+            );
+            let mut obj = tier_objective_score(tier, req.scenario, primary_slot, &report);
+
+            // Phase 3: Re-run Burst Rollout Beam on the converged optimal gear panels
+            // (re-adapting equipment on `warm_hyp` seeded with `opt_inputs` so already-optimized weapons are kept!)
+            if let Some(polished_prog) = polish_program_burst_on_squad(
+                &opt_squad,
+                &req.target,
+                req.scenario,
+                horizon_ms,
+                ctrl_slot,
+                tier,
+                &req.derived_policies,
+                &clean_prog,
+            ) && build_prog_sig(&polished_prog) != build_prog_sig(&clean_prog)
+            {
+                let mut warm_hyp = hyp.clone();
+                warm_hyp.seed_inputs.clone_from(&opt_inputs);
+                let pol_scope = if req.gear_scope == GearScope::LockedOnly {
+                    GearScope::LockedOnly
+                } else {
+                    GearScope::KeepWeapons
+                };
+                let (pol_inputs, pol_clean, _) = optimize_loadout_for_program(
+                    catalog,
+                    &squad_template,
+                    &warm_hyp,
+                    pol_scope,
+                    &req.target,
+                    req.scenario,
+                    horizon_ms,
+                    ctrl_slot,
+                    &polished_prog,
+                    cushion,
+                    false,
+                    true,
+                    &mut sims_evaluated,
+                );
+                let pol_panels = compute_squad_panels(catalog, &pol_inputs);
+                let pol_squad = squad_template.instantiate_with_roles(&pol_panels, &hyp.roles);
+                let pol_roles = role_reports_for_squad(&pol_squad, &pol_inputs);
+                let pol_rep = build_tier_solution_report(
+                    catalog,
+                    tier,
+                    &pol_squad,
+                    &req.squad,
+                    &pol_inputs,
+                    &pol_roles,
+                    &req.target,
+                    req.scenario,
+                    horizon_ms,
+                    ctrl_slot,
+                    pol_clean.clone(),
+                    false,
+                    true,
+                );
+                let pol_obj = tier_objective_score(tier, req.scenario, primary_slot, &pol_rep);
+                if pol_rep.feasible && pol_obj > obj + 1e-3 {
+                    opt_inputs = pol_inputs;
+                    clean_prog = pol_clean;
+                    report = pol_rep;
+                    obj = pol_obj;
+                }
+            }
+
+            if best_native
+                .as_ref()
+                .is_none_or(|(prev_sc, _, _, _, _, _)| obj > *prev_sc)
+            {
+                best_native = Some((obj, report, hyp_idx, ctrl_slot, opt_inputs, clean_prog));
+            }
+        }
+
+        // Phase 4: Monotonic Weapon + Joint Equip Upgrade (`WeaponsAndEquips`)
+        //          Starts strictly from the converged `KeepWeapons` winner `best_native` and only
+        //          accepts an upgrade that monotonically preserves or improves clean DPS & objective!
+        if req.gear_scope == GearScope::WeaponsAndEquips
+            && let Some((
+                ref mut keep_obj,
+                ref mut keep_rep,
+                hyp_idx,
+                ctrl_slot,
+                ref mut keep_inputs,
+                ref mut keep_prog,
+            )) = best_native
+        {
+            let hyp = &hypotheses[hyp_idx];
+            let mut warm_hyp = hyp.clone();
+            warm_hyp.seed_inputs.clone_from(keep_inputs);
+            let (wpn_inputs, wpn_prog, _) = optimize_loadout_for_program(
+                catalog,
+                &squad_template,
+                &warm_hyp,
+                GearScope::WeaponsAndEquips,
+                &req.target,
+                req.scenario,
+                horizon_ms,
+                ctrl_slot,
+                keep_prog,
+                cushion,
+                false,
+                true,
+                &mut sims_evaluated,
+            );
+            let any_wpn_diff = wpn_inputs
+                .iter()
+                .zip(keep_inputs.iter())
+                .any(|(a, b)| a.weapon_id != b.weapon_id || a.equip_ids != b.equip_ids);
+            if any_wpn_diff {
+                let wpn_panels = compute_squad_panels(catalog, &wpn_inputs);
+                let wpn_squad = squad_template.instantiate_with_roles(&wpn_panels, &hyp.roles);
+                let primary_slot = wpn_squad
+                    .iter()
+                    .find(|s| s.role == ResolvedRole::PrimaryCore)
+                    .map(|s| s.slot);
+                let wpn_roles = role_reports_for_squad(&wpn_squad, &wpn_inputs);
+                let wpn_rep = build_tier_solution_report(
+                    catalog,
+                    tier,
+                    &wpn_squad,
+                    &req.squad,
+                    &wpn_inputs,
+                    &wpn_roles,
+                    &req.target,
+                    req.scenario,
+                    horizon_ms,
+                    ctrl_slot,
+                    wpn_prog.clone(),
+                    false,
+                    true,
+                );
+                let wpn_obj = tier_objective_score(tier, req.scenario, primary_slot, &wpn_rep);
+                let keep_clean = keep_rep.feasible
+                    && !keep_rep
+                        .issues
+                        .iter()
+                        .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error));
+                let wpn_clean = wpn_rep.feasible
+                    && !wpn_rep
+                        .issues
+                        .iter()
+                        .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error));
+                if wpn_rep.feasible
+                    && (wpn_clean || !keep_clean)
+                    && wpn_rep.elapsed_dps + 1e-4 >= keep_rep.elapsed_dps
+                    && wpn_obj + 1e-3 >= *keep_obj
+                {
+                    *keep_obj = wpn_obj;
+                    *keep_rep = wpn_rep;
+                    *keep_inputs = wpn_inputs;
+                    *keep_prog = wpn_prog;
+                }
+            }
+        }
+
+        // Strict tier monotonicity guard (`Limit >= Standard >= Easy` on raw elapsed DPS)
         let mut best_report = best_native;
         for (prev_hyp_idx, prev_ctrl, prev_inputs, prev_prog, prev_dps) in &carry_over_solutions {
             let needs_fallback = best_report.as_ref().is_none_or(|(_, rep, _, _, _, _)| {
@@ -1488,46 +1571,102 @@ pub fn solve_combat_v2(
                 continue;
             }
             let hyp = &hypotheses[*prev_hyp_idx];
-            let opt_panels = compute_squad_panels(catalog, prev_inputs);
-            let opt_squad = squad_template.instantiate_with_roles(&opt_panels, &hyp.roles);
-            let opt_role_reports = role_reports_for_squad(&opt_squad, prev_inputs);
-            let primary_slot = opt_squad
-                .iter()
-                .find(|s| s.role == ResolvedRole::PrimaryCore)
-                .map(|s| s.slot);
-            let report = build_tier_solution_report(
+            let mut warm_prev = hyp.clone();
+            warm_prev.seed_inputs.clone_from(prev_inputs);
+            let carry_scope = if req.gear_scope == GearScope::LockedOnly {
+                GearScope::LockedOnly
+            } else {
+                GearScope::KeepWeapons
+            };
+            // Re-optimize gear under the CURRENT tier's looser cushion (`0.04 -> 0.005 -> 0.0`)
+            // so carried-over rotations shed unneeded charge pieces and maintain 1-piece optimality!
+            let (reopt_inputs, reopt_prog, _) = optimize_loadout_for_program(
                 catalog,
-                tier,
-                &opt_squad,
-                &req.squad,
-                prev_inputs,
-                &opt_role_reports,
+                &squad_template,
+                &warm_prev,
+                carry_scope,
                 &req.target,
                 req.scenario,
                 horizon_ms,
                 *prev_ctrl,
-                prev_prog.clone(),
-                false,
+                prev_prog,
+                cushion,
                 true,
+                true,
+                &mut sims_evaluated,
             );
-            let obj = tier_objective_score(tier, req.scenario, primary_slot, &report);
+            let eval_cand = |inps: Vec<SlotLoadoutInput>, prg: Vec<ProgramInstruction>| {
+                let opt_panels = compute_squad_panels(catalog, &inps);
+                let opt_squad = squad_template.instantiate_with_roles(&opt_panels, &hyp.roles);
+                let opt_role_reports = role_reports_for_squad(&opt_squad, &inps);
+                let primary_slot = opt_squad
+                    .iter()
+                    .find(|s| s.role == ResolvedRole::PrimaryCore)
+                    .map(|s| s.slot);
+                let rep = build_tier_solution_report(
+                    catalog,
+                    tier,
+                    &opt_squad,
+                    &req.squad,
+                    &inps,
+                    &opt_role_reports,
+                    &req.target,
+                    req.scenario,
+                    horizon_ms,
+                    *prev_ctrl,
+                    prg.clone(),
+                    false,
+                    true,
+                );
+                let obj = tier_objective_score(tier, req.scenario, primary_slot, &rep);
+                let clean = rep.feasible
+                    && !rep
+                        .issues
+                        .iter()
+                        .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error));
+                (obj, clean, rep, inps, prg)
+            };
+
+            let cand_reopt = eval_cand(reopt_inputs, reopt_prog);
+            let (obj, cand_clean, report, chosen_inps, chosen_prg) =
+                if cand_reopt.1 && cand_reopt.2.elapsed_dps + 0.5 >= *prev_dps {
+                    cand_reopt
+                } else {
+                    let cand_exact = eval_cand(prev_inputs.clone(), prev_prog.clone());
+                    if cand_exact.1 && (!cand_reopt.1 || cand_exact.2.elapsed_dps > cand_reopt.2.elapsed_dps) {
+                        cand_exact
+                    } else {
+                        cand_reopt
+                    }
+                };
+
             if best_report.as_ref().is_none_or(|(_, cur_rep, _, _, _, _)| {
-                (report.feasible && !cur_rep.feasible)
-                    || (report.feasible == cur_rep.feasible
-                        && report.elapsed_dps > cur_rep.elapsed_dps + 0.5)
+                let cur_clean = cur_rep.feasible
+                    && !cur_rep
+                        .issues
+                        .iter()
+                        .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error));
+                (cand_clean && !cur_clean)
+                    || (cand_clean == cur_clean
+                        && ((report.feasible && !cur_rep.feasible)
+                            || (report.feasible == cur_rep.feasible
+                                && report.elapsed_dps > cur_rep.elapsed_dps + 0.5)))
             }) {
                 best_report = Some((
                     obj,
                     report,
                     *prev_hyp_idx,
                     *prev_ctrl,
-                    prev_inputs.clone(),
-                    prev_prog.clone(),
+                    chosen_inps,
+                    chosen_prg,
                 ));
             }
         }
 
         if let Some((_, mut winning, win_hyp_idx, win_ctrl, win_inputs, win_prog)) = best_report {
+            if tier == TierKey::Standard {
+                std_winner_pair = Some((win_hyp_idx, win_ctrl));
+            }
             carry_over_solutions.push((
                 win_hyp_idx,
                 win_ctrl,
@@ -1587,8 +1726,6 @@ pub fn solve_combat_v2(
             ));
         }
     }
-
-    let _ = ChargeStatusKind::Surplus;
 
     CombatSolveV2Response {
         ok: true,

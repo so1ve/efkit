@@ -4,7 +4,7 @@ use crate::combat::api::{
     WeaponTableRowReport,
 };
 use crate::combat::build::domain::{
-    count_charge_pieces, enumerate_equip_tuples_for_suit, score_panel_damage_proxy,
+    count_charge_pieces, enumerate_equip_tuples_for_suit, score_panel_with_sensitivity,
 };
 use crate::combat::build::panel::{collect_team_panel_auras, compute_squad_panels};
 use crate::combat::catalog::CombatCatalogIndex;
@@ -157,6 +157,9 @@ pub fn compute_theorycraft_tables(
     ));
 
     let team_auras = collect_team_panel_auras(catalog, &req.squad);
+    let focus_sens = base_sim.world.slots[focus_static_pos].stats.sensitivity;
+    let focus_anom = base_sim.world.slots[focus_static_pos].stats.anomaly_procs;
+    let base_total_dmg = base_sim.world.total_damage.max(1.0);
     let mut best_by_cp: [Option<([String; 4], f64)>; 5] = [None, None, None, None, None];
     let mut scratch_slot = focus_in.clone();
     for eqs in charge_pool {
@@ -167,13 +170,18 @@ pub fn compute_theorycraft_tables(
             &scratch_slot,
             &team_auras,
         ) {
-            // Prefer keeping active suit when tied on charge piece count
             let same_suit_bonus = if p.report.active_suit_id == cur_suit_id {
-                1.04
+                1.02
             } else {
                 1.0
             };
-            let proxy = score_panel_damage_proxy(&p, focus_role) * same_suit_bonus
+            let proxy = score_panel_with_sensitivity(
+                &p,
+                &focus_sens,
+                focus_anom,
+                focus_role,
+                base_total_dmg,
+            ) * same_suit_bonus
                 + p.report.ult_charge_eff * 25.0;
             let is_cur = eqs == focus_in.equip_ids;
             let replace = match &best_by_cp[cp] {
@@ -348,8 +356,9 @@ pub fn compute_theorycraft_tables(
             &focus_in.equip_ids,
             target_sid,
         );
-        // Pick the highest-proxy tuple that activates target_sid, matches stance & meets `req_charge_eff`
-        let mut best_eq: Option<([String; 4], bool, f64, f64)> = None;
+        // Rank feasible tuples for `target_sid` by exact trajectory sensitivity, then pick
+        // the true team-DPS winner among the top-3 finalists via real `execute_program`!
+        let mut ranked_eqs: Vec<(bool, f64, f64, [String; 4])> = Vec::new();
         for eqs in tuples {
             scratch_slot = focus_in.clone();
             scratch_slot.equip_ids = eqs.clone();
@@ -373,30 +382,46 @@ pub fn compute_theorycraft_tables(
                 continue;
             }
             let meets = p.report.ult_charge_eff + 1e-4 >= req_charge_eff;
-            let proxy = score_panel_damage_proxy(&p, focus_role);
+            let sens_score = score_panel_with_sensitivity(
+                &p,
+                &focus_sens,
+                focus_anom,
+                focus_role,
+                base_total_dmg,
+            );
             let eff = p.report.ult_charge_eff;
-            let better = match &best_eq {
-                None => true,
-                Some((_, b_meets, b_eff, b_proxy)) => {
-                    if meets != *b_meets {
-                        meets
-                    } else if !meets && (eff - *b_eff).abs() > 1e-4 {
-                        eff > *b_eff
-                    } else {
-                        proxy > *b_proxy
-                    }
-                }
-            };
-            if better {
-                best_eq = Some((eqs, meets, eff, proxy));
-            }
+            ranked_eqs.push((meets, eff, sens_score, eqs));
         }
 
-        let Some((chosen_eq, _, _, _)) = best_eq else {
+        if ranked_eqs.is_empty() {
+            continue;
+        }
+        ranked_eqs.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| {
+                    if !a.0 && !b.0 {
+                        b.1.total_cmp(&a.1)
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
+                .then_with(|| b.2.total_cmp(&a.2))
+        });
+
+        let mut best_sim_row: Option<([String; 4], (f64, f64, f64, f64, f64))> = None;
+        for (_, _, _, cand_eq) in ranked_eqs.into_iter().take(3) {
+            mod_squad[focus_idx].equip_ids = cand_eq.clone();
+            let res = eval_variant(&mod_squad);
+            if best_sim_row
+                .as_ref()
+                .is_none_or(|(_, prev)| res.4 > prev.4 + 1e-5)
+            {
+                best_sim_row = Some((cand_eq, res));
+            }
+        }
+        let Some((chosen_eq, (patk, eff, _, pers, tdps))) = best_sim_row else {
             continue;
         };
-        mod_squad[focus_idx].equip_ids = chosen_eq.clone();
-        let (patk, eff, _, pers, tdps) = eval_variant(&mod_squad);
         let (sid_str, sname_str) = match target_sid {
             Some(sid) => {
                 let sname = catalog

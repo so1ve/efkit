@@ -387,11 +387,15 @@ pub fn build_tier_solution_report(
     let any_deficit = charge_by_slot
         .iter()
         .any(|c| c.status == ChargeStatusKind::Deficit);
+    let has_any_primary = squad
+        .iter()
+        .any(|s| s.role == crate::combat::api::ResolvedRole::PrimaryCore);
     let primary_missing_ult = require_primary_ult_closure
         && scenario == ScenarioMode::Sustained
-        && squad.iter().enumerate().any(|(i, s)| {
+        && has_any_primary
+        && !squad.iter().enumerate().any(|(i, s)| {
             s.role == crate::combat::api::ResolvedRole::PrimaryCore
-                && sim.world.slots[i].stats.ult_casts == 0
+                && sim.world.slots[i].stats.ult_casts > 0
         });
     let feasible = !sim.any_blocked && !any_deficit && !primary_missing_ult;
     let infeasible_reason = if sim.any_blocked {
