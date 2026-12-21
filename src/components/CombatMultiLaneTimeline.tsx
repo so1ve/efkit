@@ -20,7 +20,10 @@ const ZOOM_OPTIONS: readonly { value: TimelineZoom; label: string }[] = [
   { value: 3, label: "3x" },
 ];
 
-function actionChipClasses(action: InstructionActionKind, isOffField: boolean): string {
+function actionPinRingClasses(
+  action: InstructionActionKind,
+  isOffField: boolean
+): string {
   if (action === "ultimate" || action === "ultimate_p2") {
     return "border-[#d8b11e] bg-[#211f19] text-[#fae06b]";
   }
@@ -35,17 +38,30 @@ function actionChipClasses(action: InstructionActionKind, isOffField: boolean): 
     : "border-[#3b6998] bg-[#1a2430] text-[#93c5fd]";
 }
 
+function actionStemColor(action: InstructionActionKind): string {
+  if (action === "ultimate" || action === "ultimate_p2") {
+    return "#d8b11e";
+  }
+  if (action === "combo") {
+    return "#26966b";
+  }
+  if (action === "plunge" || action === "pickup") {
+    return "#c2662d";
+  }
+  return "#4b83bd";
+}
+
 function actionDurationFillColor(action: InstructionActionKind): string {
   if (action === "ultimate" || action === "ultimate_p2") {
     return "rgba(229, 184, 0, 0.24)";
   }
   if (action === "combo") {
-    return "rgba(38, 150, 107, 0.22)";
+    return "rgba(38, 150, 107, 0.20)";
   }
   if (action === "plunge" || action === "pickup") {
-    return "rgba(217, 119, 54, 0.22)";
+    return "rgba(217, 119, 54, 0.20)";
   }
-  return "rgba(75, 131, 189, 0.22)";
+  return "rgba(75, 131, 189, 0.20)";
 }
 
 function fallbackShortActionLabel(action: InstructionActionKind): string {
@@ -229,11 +245,6 @@ export function CombatMultiLaneTimeline({
     onSeekTime(ratio * totalSec);
   };
 
-  const finalStrikeCount = useMemo(
-    () => ml.controllerChains.filter((c) => c.isFinalStrike).length,
-    [ml.controllerChains]
-  );
-
   // Group & prioritize buff coverage spans so burst vulnerabilities/pools sit at the top
   const groupedBuffLanes = useMemo(() => {
     const byLabel = new Map<
@@ -324,16 +335,20 @@ export function CombatMultiLaneTimeline({
 
         <div className="flex flex-wrap items-center gap-2.5 text-[10px] text-[var(--ink-muted)]">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-xs border border-[#3b6998] bg-[#1a2430]" />
-            <span>战技</span>
+            <span className="inline-flex h-3 w-3 items-center justify-center rounded-full border border-[#4b83bd] bg-[#182636]">
+              <span className="h-1 w-1 rounded-full bg-[#bfdbfe]" />
+            </span>
+            <span>瞬发脱手拍点</span>
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-xs border border-[#26966b] bg-[#172821]" />
-            <span>连携</span>
+            <span className="inline-flex h-3 items-center rounded-[2px] border border-[var(--accent)] bg-[var(--accent-bg)] px-0.5 text-[8.5px] leading-none font-bold text-[var(--ink)]">
+              重
+            </span>
+            <span>驻场重击攒技</span>
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-xs border border-[#d8b11e] bg-[#211f19]" />
-            <span>终结</span>
+            <span className="h-2.5 w-3.5 rounded-xs border border-[#d8b11e] bg-[#211f19]" />
+            <span>终结/持续动作</span>
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-2.5 w-2.5 rounded-xs border border-[#e6be20]/70 bg-[#e6be20]/22" />
@@ -438,7 +453,7 @@ export function CombatMultiLaneTimeline({
             </div>
           </div>
 
-          {/* Rows 2..5: 4 Concurrent Operator Action Lanes */}
+          {/* Rows 2..5: 4 Concurrent Operator Action Lanes (On-field attack/SP baseline embedded directly in active controller lane) */}
           <div className="divide-y divide-[var(--border-subtle)]">
             {squad.map((slot, slotIdx) => {
               if (!slot.operatorName) return null;
@@ -453,30 +468,110 @@ export function CombatMultiLaneTimeline({
                     h.missedCoverages.length > 0 ||
                     h.damage >= solution.totalDamage * 0.05)
               );
+              const slotChains = ml.controllerChains.filter(
+                (ch) => ch.slot === slotIdx
+              );
+              const slotFinalStrikes = slotChains.filter(
+                (ch) => ch.isFinalStrike
+              ).length;
               const isController = slotIdx === solution.mainControlSlot;
+              const hasOnFieldRail = isController || slotChains.length > 0;
+              const isPureOffField =
+                !hasOnFieldRail &&
+                opSpans.every(
+                  (s) =>
+                    s.isOffField ||
+                    s.action === "ultimate" ||
+                    s.action === "ultimate_p2"
+                );
+
+              // Merge contiguous controller swings into continuous on-field movement/SP-building bands
+              const onFieldBands: Array<{
+                startMs: number;
+                endMs: number;
+                enhanced: boolean;
+              }> = [];
+              for (const ch of slotChains) {
+                const clampedEnd = Math.min(
+                  ch.endElapsedMs,
+                  ch.startElapsedMs + (ch.isFinalStrike ? 1450 : 1050)
+                );
+                const prev = onFieldBands[onFieldBands.length - 1];
+                if (
+                  prev &&
+                  prev.enhanced === ch.isEnhancedForm &&
+                  ch.startElapsedMs <= prev.endMs + 2200
+                ) {
+                  prev.endMs = Math.max(prev.endMs, clampedEnd);
+                } else {
+                  onFieldBands.push({
+                    startMs: ch.startElapsedMs,
+                    endMs: clampedEnd,
+                    enhanced: ch.isEnhancedForm,
+                  });
+                }
+              }
 
               return (
                 <div
                   key={`lane-op-${slotIdx}`}
-                  className="flex items-stretch"
+                  className={`flex items-stretch ${
+                    isController ? "bg-[var(--accent-bg)]/10" : ""
+                  }`}
                 >
-                  {/* Sticky Left-Aligned Operator Header (aligned avatars!) */}
-                  <div className="sticky left-0 z-30 flex h-9 w-22 shrink-0 items-center gap-1 border-r border-[var(--border)] bg-[var(--surface)] px-1.5 sm:w-32 sm:gap-1.5 sm:px-2">
-                    <OperatorAvatar name={slot.operatorName} size="xs" />
-                    <span className="min-w-0 flex-1 truncate text-xs font-bold text-[var(--ink)]">
-                      {slot.operatorName}
-                    </span>
-                    {isController && (
-                      <span className="shrink-0 rounded border border-[var(--accent)]/60 bg-[var(--accent-bg)] px-1 py-0.2 text-[9px] font-bold text-[var(--ink)]">
-                        主
+                  {/* Sticky Left-Aligned Operator Header */}
+                  <div
+                    className={`sticky left-0 z-30 flex w-22 shrink-0 flex-col justify-center border-r border-[var(--border)] bg-[var(--surface)] px-1.5 sm:w-32 sm:px-2 ${
+                      hasOnFieldRail ? "h-12" : "h-8.5"
+                    }`}
+                  >
+                    <div className="flex items-center gap-1 sm:gap-1.5">
+                      <OperatorAvatar name={slot.operatorName} size="xs" />
+                      <span className="min-w-0 flex-1 truncate text-xs font-bold text-[var(--ink)]">
+                        {slot.operatorName}
                       </span>
+                      {isController ? (
+                        <span className="shrink-0 rounded border border-[var(--accent)]/60 bg-[var(--accent-bg)] px-1 py-0.2 text-[9px] font-bold text-[var(--ink)]">
+                          主控
+                        </span>
+                      ) : hasOnFieldRail ? (
+                        <span className="shrink-0 rounded border border-[#d8b11e]/55 bg-[#e6be20]/15 px-1 py-0.2 text-[9px] font-semibold text-[var(--ink-secondary)]">
+                          接管
+                        </span>
+                      ) : isPureOffField ? (
+                        <span className="hidden shrink-0 rounded bg-[var(--surface-subtle)] px-1 py-0.2 text-[9px] font-medium text-[var(--ink-muted)] sm:inline-block">
+                          脱手
+                        </span>
+                      ) : null}
+                    </div>
+                    {hasOnFieldRail && (
+                      <div className="mt-0.5 flex items-center justify-between text-[9.5px] leading-none text-[var(--ink-muted)]">
+                        <span className="truncate">
+                          {isController ? (
+                            <>
+                              驻场<span className="hidden sm:inline">平A/走位</span>
+                            </>
+                          ) : (
+                            <>
+                              强化<span className="hidden sm:inline">驻场平A</span>
+                            </>
+                          )}
+                        </span>
+                        {slotFinalStrikes > 0 && (
+                          <span className="shrink-0 font-display-num font-semibold text-[var(--ink-secondary)]">
+                            重x{slotFinalStrikes}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
 
                   {/* Operator Timeline Track */}
                   <div
                     onClick={(e) => handleRulerClick(e.clientX)}
-                    className="relative h-9 flex-1 cursor-pointer overflow-hidden"
+                    className={`relative flex-1 cursor-pointer overflow-hidden ${
+                      hasOnFieldRail ? "h-12" : "h-8.5"
+                    }`}
                   >
                     {renderGridAndWash()}
 
@@ -500,25 +595,82 @@ export function CombatMultiLaneTimeline({
                       );
                     })}
 
-                    {/* Operator Action Duration Bars + Non-Overlapping Icon Chips */}
+                    {/* Embedded Continuous On-Field Attack / Heavy-Strike / SP-Building Rail */}
+                    {hasOnFieldRail && (
+                      <>
+                        {onFieldBands.map((band, bIdx) => {
+                          const l = pctOfMs(band.startMs);
+                          const w = Math.max(0.6, pctOfMs(band.endMs) - l);
+                          return (
+                            <span
+                              key={`of-band-${slotIdx}-${bIdx}`}
+                              style={{ left: `${l}%`, width: `${w}%` }}
+                              title={`${slot.operatorName} ${
+                                band.enhanced
+                                  ? "大招接管持续攻击"
+                                  : "驻场持续普攻 / 重击攒技 / 走位"
+                              } (${(band.startMs / 1000).toFixed(1)}s - ${(
+                                band.endMs / 1000
+                              ).toFixed(1)}s)`}
+                              className={`pointer-events-none absolute bottom-1 h-3.5 rounded-xs border ${
+                                band.enhanced
+                                  ? "border-[#d8b11e]/55 bg-[#e6be20]/18"
+                                  : "border-[var(--accent)]/35 bg-[var(--accent-bg)]/45"
+                              }`}
+                            />
+                          );
+                        })}
+                        {slotChains.map((ch, cIdx) => {
+                          const l = pctOfMs(ch.startElapsedMs);
+                          const clampedEndMs = Math.min(
+                            ch.endElapsedMs,
+                            ch.startElapsedMs + (ch.isFinalStrike ? 1350 : 950)
+                          );
+                          const w = Math.max(
+                            ch.isFinalStrike ? 1.15 : 0.35,
+                            pctOfMs(clampedEndMs) - l
+                          );
+                          return (
+                            <span
+                              key={`of-ch-${slotIdx}-${cIdx}`}
+                              style={{ left: `${l}%`, width: `${w}%` }}
+                              title={`${ch.operatorName} ${
+                                ch.isFinalStrike
+                                  ? `第${Math.max(1, ch.stageIndex)}段 重击回技`
+                                  : `驻场普攻 A${Math.max(1, ch.stageIndex)}`
+                              } (${(ch.startElapsedMs / 1000).toFixed(2)}s)`}
+                              className={
+                                ch.isFinalStrike
+                                  ? "absolute bottom-1 z-10 flex h-3.5 min-w-[13px] items-center justify-center rounded-[2px] border border-[var(--accent)] bg-[var(--accent-bg)] px-0.5 text-[8.5px] leading-none font-bold text-[var(--ink)] shadow-2xs"
+                                  : "pointer-events-none absolute bottom-1.5 h-2.5 border-r border-[var(--ink)]/18"
+                              }
+                            >
+                              {ch.isFinalStrike ? "重" : null}
+                            </span>
+                          );
+                        })}
+                      </>
+                    )}
+
+                    {/* Operator Skills: Instant Off-Field Impulse Pins vs True Sustained Duration Bars */}
                     {(() => {
                       const rawStarts = opSpans.map((sp) =>
                         pctOfMs(sp.startElapsedMs)
                       );
-                      const chipLefts = rawStarts.slice();
-                      if (chipLefts.length > 0) {
-                        const lastIdx = chipLefts.length - 1;
-                        const lastRaw = chipLefts[lastIdx]!;
-                        if (lastRaw > 94.0) {
-                          const minAfterPrev =
-                            lastIdx > 0
-                              ? chipLefts[lastIdx - 1]! +
-                                (24 / trackMinPx) * 100
-                              : 0;
-                          chipLefts[lastIdx] = Math.min(
-                            lastRaw,
-                            Math.max(minAfterPrev, 94.0)
+                      const pinLefts = rawStarts.slice();
+                      const minPinGapPct = (21 / trackMinPx) * 100;
+                      for (let i = 1; i < pinLefts.length; i++) {
+                        if (pinLefts[i]! < pinLefts[i - 1]! + minPinGapPct) {
+                          pinLefts[i] = Math.min(
+                            97.8,
+                            pinLefts[i - 1]! + minPinGapPct
                           );
+                        }
+                      }
+                      if (pinLefts.length > 0) {
+                        const lastIdx = pinLefts.length - 1;
+                        if (pinLefts[lastIdx]! > 96.5) {
+                          pinLefts[lastIdx] = 96.5;
                         }
                       }
 
@@ -529,7 +681,7 @@ export function CombatMultiLaneTimeline({
                             : undefined;
                         const ownCinMs = cue?.cinematicMs ?? 0;
                         const combatDurMs = Math.max(
-                          260,
+                          240,
                           sp.endCombatMs - sp.startCombatMs
                         );
                         const trueActiveEndMs = Math.min(
@@ -538,21 +690,20 @@ export function CombatMultiLaneTimeline({
                         );
 
                         const startPct = rawStarts[aIdx]!;
-                        const chipLeftPct = chipLefts[aIdx]!;
+                        const pinLeftPct = pinLefts[aIdx]!;
                         const trueEndPct = pctOfMs(trueActiveEndMs);
-                        const stretchedEndPct = pctOfMs(sp.endElapsedMs);
                         const trueDurPct = Math.max(
-                          0.65,
+                          0.5,
                           trueEndPct - startPct
                         );
 
                         const nextBoundPct =
                           aIdx + 1 < opSpans.length
-                            ? chipLefts[aIdx + 1]!
-                            : 99.8;
+                            ? pinLefts[aIdx + 1]!
+                            : 99.6;
                         const availPct = Math.max(
-                          0.8,
-                          nextBoundPct - chipLeftPct
+                          0.6,
+                          nextBoundPct - pinLeftPct
                         );
                         const availPx = (availPct / 100) * trackMinPx;
 
@@ -567,22 +718,113 @@ export function CombatMultiLaneTimeline({
                         const pressTag = sp.pressNumber
                           ? `#${sp.pressNumber}`
                           : "";
-                        const fullLabelNeedPx =
-                          28 +
-                          (pressTag ? (pressTag.length + 1) * 6.5 : 0) +
-                          sp.label.length * 11;
-                        const shortLabelNeedPx =
-                          26 +
-                          (pressTag ? (pressTag.length + 1) * 6.5 : 0) +
-                          shortKind.length * 11;
+                        const isSustainedBar =
+                          sp.action === "ultimate" ||
+                          sp.action === "ultimate_p2" ||
+                          (!sp.isOffField && combatDurMs >= 1450);
 
                         const isSel =
                           sp.programIndex != null &&
                           sp.programIndex === selectedProgramIndex;
 
+                        const tooltip = `${
+                          pressTag ? `${pressTag} ` : ""
+                        }${sp.operatorName} ${sp.label}${
+                          sp.isOffField ? " [后台脱手瞬发]" : ""
+                        } @ ${(sp.startElapsedMs / 1000).toFixed(2)}s${
+                          isSustainedBar
+                            ? ` - ${(trueActiveEndMs / 1000).toFixed(2)}s`
+                            : ""
+                        }${
+                          cue && cue.totalDamage > 0
+                            ? ` / ${formatWan(cue.totalDamage)}`
+                            : ""
+                        }`;
+
+                        if (!isSustainedBar) {
+                          // Instant Trigger Pin: crisp vertical impulse line + 20x20 icon badge + un-boxed concise callout
+                          const showShortKind = availPx >= 54;
+                          const showPressOnly = !showShortKind && availPx >= 32 && Boolean(pressTag);
+
+                          return (
+                            <div key={`act-pin-${slotIdx}-${aIdx}`}>
+                              <span
+                                style={{
+                                  left: `${startPct}%`,
+                                  backgroundColor: actionStemColor(sp.action),
+                                }}
+                                className={`pointer-events-none absolute top-1 w-[1.5px] opacity-80 ${
+                                  hasOnFieldRail ? "bottom-4" : "bottom-1"
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                onMouseEnter={() => {
+                                  if (sp.programIndex != null) {
+                                    setHoveredProgramIdx(sp.programIndex);
+                                  }
+                                }}
+                                onMouseLeave={() => setHoveredProgramIdx(null)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (sp.programIndex != null) {
+                                    onSelectProgramIndex(sp.programIndex);
+                                  }
+                                }}
+                                style={{
+                                  left: `${pinLeftPct}%`,
+                                  maxWidth: `calc(${availPct}% - 1px)`,
+                                }}
+                                title={tooltip}
+                                className="group absolute top-1 z-10 inline-flex h-5 cursor-pointer items-center gap-1 overflow-hidden whitespace-nowrap focus-visible:outline-none"
+                              >
+                                <span
+                                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center border shadow-2xs transition-transform group-hover:scale-105 group-hover:brightness-110 ${
+                                    sp.isOffField ? "rounded-full" : "rounded"
+                                  } ${actionPinRingClasses(
+                                    sp.action,
+                                    sp.isOffField
+                                  )} ${
+                                    isSel
+                                      ? "ring-2 ring-[var(--accent-bright)]"
+                                      : ""
+                                  }`}
+                                >
+                                  {sp.action === "pickup" ? (
+                                    <Package className="h-3 w-3 shrink-0" />
+                                  ) : (
+                                    <img
+                                      src={iconSrc}
+                                      alt=""
+                                      draggable={false}
+                                      className="h-3.5 w-3.5 shrink-0 object-contain"
+                                    />
+                                  )}
+                                </span>
+                                {showShortKind ? (
+                                  <span className="truncate rounded-xs bg-[var(--surface)]/88 px-0.5 text-[10px] leading-none font-bold text-[var(--ink)]">
+                                    {pressTag ? `${pressTag}` : ""}
+                                    {shortKind}
+                                  </span>
+                                ) : showPressOnly ? (
+                                  <span className="truncate rounded-xs bg-[var(--surface)]/85 px-0.5 font-display-num text-[9.5px] leading-none font-bold text-[var(--ink-secondary)]">
+                                    {pressTag}
+                                  </span>
+                                ) : null}
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        // True Sustained Action / Ultimate Bar: width strictly matches true duration (never inflated by full prose!)
+                        const barWidthPct = Math.min(
+                          Math.max(trueDurPct, (22 / trackMinPx) * 100),
+                          Math.max(1.2, availPct - 0.2)
+                        );
+                        const barWidthPx = (barWidthPct / 100) * trackMinPx;
+
                         return (
-                          <div key={`act-wrap-${slotIdx}-${aIdx}`}>
-                            {/* True Active Motion Duration Under-Bar */}
+                          <div key={`act-bar-${slotIdx}-${aIdx}`}>
                             <span
                               style={{
                                 left: `${startPct}%`,
@@ -591,25 +833,10 @@ export function CombatMultiLaneTimeline({
                                   sp.action
                                 ),
                               }}
-                              className="pointer-events-none absolute top-1.5 bottom-1.5 rounded-xs"
+                              className={`pointer-events-none absolute top-1 rounded-xs ${
+                                hasOnFieldRail ? "bottom-5" : "bottom-1.5"
+                              }`}
                             />
-
-                            {/* Dashed Freeze Tail When Paused Across Another Operator's Cutscene */}
-                            {stretchedEndPct > trueEndPct + 0.6 && (
-                              <span
-                                style={{
-                                  left: `${trueEndPct}%`,
-                                  width: `${Math.max(
-                                    0.4,
-                                    Math.min(nextBoundPct, stretchedEndPct) -
-                                      trueEndPct
-                                  )}%`,
-                                }}
-                                className="pointer-events-none absolute bottom-1.5 border-b border-dashed border-[var(--ink-muted)]/55"
-                              />
-                            )}
-
-                            {/* Readable Skill Icon + Press Number + Non-Truncated Adaptive Name Chip */}
                             <button
                               type="button"
                               onMouseEnter={() => {
@@ -625,28 +852,11 @@ export function CombatMultiLaneTimeline({
                                 }
                               }}
                               style={{
-                                left: `${chipLeftPct}%`,
-                                minWidth:
-                                  availPx >= 26
-                                    ? `${Math.min(
-                                        Math.max(trueDurPct, 2.0),
-                                        Math.max(1.0, availPct - 0.25)
-                                      )}%`
-                                    : undefined,
-                                maxWidth: `calc(${availPct}% - 2px)`,
+                                left: `${pinLeftPct}%`,
+                                width: `${barWidthPct}%`,
                               }}
-                              title={`${
-                                pressTag ? `${pressTag} ` : ""
-                              }${sp.operatorName} ${sp.label}${
-                                sp.isOffField ? " [后台脱手]" : ""
-                              } (${(sp.startElapsedMs / 1000).toFixed(2)}s - ${(
-                                trueActiveEndMs / 1000
-                              ).toFixed(2)}s${
-                                cue && cue.totalDamage > 0
-                                  ? ` / ${formatWan(cue.totalDamage)}`
-                                  : ""
-                              })`}
-                              className={`absolute top-1.5 z-10 inline-flex h-6 cursor-pointer items-center gap-1 overflow-hidden rounded border px-1 text-[10px] leading-none font-bold whitespace-nowrap shadow-2xs transition-transform hover:z-20 hover:brightness-110 ${actionChipClasses(
+                              title={tooltip}
+                              className={`absolute top-1 z-10 inline-flex h-5 cursor-pointer items-center gap-1 overflow-hidden rounded border px-1 text-[10px] leading-none font-bold whitespace-nowrap shadow-2xs transition-transform hover:z-20 hover:brightness-110 ${actionPinRingClasses(
                                 sp.action,
                                 sp.isOffField
                               )} ${
@@ -656,7 +866,7 @@ export function CombatMultiLaneTimeline({
                               }`}
                             >
                               {sp.action === "pickup" ? (
-                                <Package className="h-3.5 w-3.5 shrink-0" />
+                                <Package className="h-3 w-3 shrink-0" />
                               ) : (
                                 <img
                                   src={iconSrc}
@@ -665,22 +875,28 @@ export function CombatMultiLaneTimeline({
                                   className="h-3.5 w-3.5 shrink-0 object-contain"
                                 />
                               )}
-                              {availPx >= fullLabelNeedPx ? (
-                                <span className="truncate">
-                                  {pressTag ? `${pressTag} ` : ""}
-                                  {sp.label}
-                                </span>
-                              ) : availPx >= shortLabelNeedPx ? (
+                              {barWidthPx >= 52 ? (
                                 <span className="truncate">
                                   {pressTag ? `${pressTag} ` : ""}
                                   {shortKind}
                                 </span>
-                              ) : availPx >= 34 && pressTag ? (
+                              ) : barWidthPx >= 34 && pressTag ? (
                                 <span className="truncate font-display-num">
                                   {pressTag}
                                 </span>
                               ) : null}
                             </button>
+                            {barWidthPx < 52 && availPx >= barWidthPx + 42 && (
+                              <span
+                                style={{
+                                  left: `calc(${pinLeftPct + barWidthPct}% + 3px)`,
+                                }}
+                                className="pointer-events-none absolute top-1.5 z-10 rounded-xs bg-[var(--surface)]/88 px-0.5 text-[10px] leading-none font-bold whitespace-nowrap text-[var(--ink)]"
+                              >
+                                {pressTag ? `${pressTag}` : ""}
+                                {shortKind}
+                              </span>
+                            )}
                           </div>
                         );
                       });
@@ -705,7 +921,9 @@ export function CombatMultiLaneTimeline({
                               ? ` | 掉拐警告: ${h.missedCoverages.join(", ")}`
                               : ""
                           }`}
-                          className={`absolute bottom-0.5 z-20 h-2 w-2 -translate-x-1/2 rotate-45 border ${
+                          className={`absolute z-20 h-2 w-2 -translate-x-1/2 rotate-45 border ${
+                            hasOnFieldRail ? "top-5" : "bottom-0.5"
+                          } ${
                             hasMissed
                               ? "border-white bg-[#dc2626]"
                               : "border-[#181714] bg-[#f59e0b]"
@@ -727,67 +945,7 @@ export function CombatMultiLaneTimeline({
               );
             })}
 
-            {/* Row 6: Continuous Controller Normal-Attack Chain Bottom Lane */}
-            <div className="flex items-stretch bg-[var(--surface-subtle)]/35">
-              <div className="sticky left-0 z-30 flex h-6 w-22 shrink-0 items-center justify-between border-r border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 text-[10px] sm:w-32 sm:px-2">
-                <span className="truncate font-bold text-[var(--ink-secondary)]">
-                  平A底轨
-                </span>
-                {finalStrikeCount > 0 && (
-                  <span className="font-display-num font-semibold text-[var(--ink-muted)]">
-                    重x{finalStrikeCount}
-                  </span>
-                )}
-              </div>
-              <div
-                onClick={(e) => handleRulerClick(e.clientX)}
-                className="relative h-6 flex-1 cursor-pointer overflow-hidden"
-              >
-                {renderGridAndWash()}
-                {ml.controllerChains.map((ch, idx) => {
-                  const l = pctOfMs(ch.startElapsedMs);
-                  // Clamp cutscene-frozen normal swings so paused A3/A4 animations never stretch into wide gray blocks
-                  const clampedEndMs = Math.min(
-                    ch.endElapsedMs,
-                    ch.startElapsedMs + (ch.isFinalStrike ? 1350 : 950)
-                  );
-                  const w = Math.max(
-                    ch.isFinalStrike ? 1.15 : 0.45,
-                    pctOfMs(clampedEndMs) - l
-                  );
-                  return (
-                    <span
-                      key={`ch-${idx}`}
-                      style={{ left: `${l}%`, width: `${w}%` }}
-                      title={`${ch.operatorName} ${
-                        ch.isFinalStrike
-                          ? `第${Math.max(1, ch.stageIndex)}段 重击`
-                          : `普攻 A${Math.max(1, ch.stageIndex)}`
-                      } (${(ch.startElapsedMs / 1000).toFixed(2)}s - ${(
-                        ch.endElapsedMs / 1000
-                      ).toFixed(2)}s)`}
-                      className={
-                        ch.isFinalStrike
-                          ? "absolute top-0.5 bottom-0.5 z-10 flex min-w-[14px] items-center justify-center rounded-[2px] border border-[var(--accent)] bg-[var(--accent-bg)] px-0.5 text-[9px] font-bold text-[var(--ink)]"
-                          : "absolute top-2 bottom-2 rounded-[1px] border border-[var(--ink)]/20 bg-[var(--ink)]/12"
-                      }
-                    >
-                      {ch.isFinalStrike ? "重" : null}
-                    </span>
-                  );
-                })}
-                {cursorSec != null && (
-                  <span
-                    style={{
-                      left: `${Math.min(100, (cursorSec / totalSec) * 100)}%`,
-                    }}
-                    className="pointer-events-none absolute inset-y-0 z-20 w-[1.5px] bg-[var(--accent)]"
-                  />
-                )}
-              </div>
-            </div>
-
-            {/* Rows 7+: Semantic High-Contrast Buff / Vulnerability / Pool Coverage Lanes */}
+            {/* Rows 6+: Semantic High-Contrast Buff / Vulnerability / Pool Coverage Lanes */}
             {groupedBuffLanes.length > 0 && (
               <div className="divide-y divide-[var(--border-subtle)]/70 border-t border-[var(--border)]">
                 {groupedBuffLanes.map(([label, spans]) => {

@@ -151,7 +151,7 @@ function CueOrbButton({
         />
       )}
 
-      {/* Top Row: Press Index + Off-Field / Tail Adjustment Tag */}
+      {/* Top Row: Press Index + Off-Field / Main-Control Tag */}
       <div className="mb-1 flex h-4 items-center justify-center gap-1 text-[10px] leading-none">
         {cue.pressNumber != null ? (
           <span className="font-display-num font-bold tabular-nums text-[var(--ink-secondary)]">
@@ -161,7 +161,7 @@ function CueOrbButton({
           <span className="font-semibold text-[var(--ink-muted)]">停手</span>
         )}
         {cue.isOffField && (
-          <span className="rounded-xs bg-[var(--surface-subtle)] px-1 py-0.5 text-[9px] font-semibold text-[var(--ink-muted)]">
+          <span className="rounded-xs border border-[#4b83bd]/35 bg-[#4b83bd]/12 px-1 py-0.5 text-[9px] font-semibold text-[var(--ink-secondary)]">
             脱手
           </span>
         )}
@@ -280,6 +280,40 @@ function CueOrbButton({
   );
 }
 
+function OnFieldGapBridge({
+  gapMs,
+  heavyCount,
+  controllerName,
+  buildsSp,
+}: {
+  gapMs: number;
+  heavyCount: number;
+  controllerName: string;
+  buildsSp: boolean;
+}) {
+  const secLabel = `${(gapMs / 1000).toFixed(1)}s`;
+  const topLabel =
+    heavyCount > 0 ? `重击x${heavyCount}` : buildsSp ? "驻场攒技" : "驻场走位";
+  const subLabel = buildsSp ? `+${secLabel}攒技` : `+${secLabel}`;
+  return (
+    <div
+      aria-label={`${controllerName} ${topLabel} ${subLabel}`}
+      title={`${controllerName} 驻场持续普攻 / 重击 / 走位攒技 ${secLabel}${
+        heavyCount > 0 ? ` (打出 ${heavyCount} 次重击回技)` : ""
+      }`}
+      className="flex shrink-0 snap-start flex-col items-center justify-start px-0.5 pt-5 text-center select-none"
+    >
+      <span className="rounded border border-dashed border-[var(--accent)]/55 bg-[var(--accent-bg)]/30 px-1.5 py-0.5 text-[9.5px] leading-none font-bold whitespace-nowrap text-[var(--ink-secondary)]">
+        {topLabel}
+      </span>
+      <span className="my-1 h-px w-8 border-t border-dashed border-[var(--border-strong)]" />
+      <span className="font-display-num text-[9.5px] leading-none tabular-nums text-[var(--ink-muted)]">
+        {subLabel}
+      </span>
+    </div>
+  );
+}
+
 export function CombatCueTrack({
   tiers,
   activeTier,
@@ -370,6 +404,7 @@ export function CombatCueTrack({
 
     let chargeRoundNo = 0;
     let burstNo = 0;
+    let prevRowCursorMs = 0;
 
     const rows: Array<{
       key: string;
@@ -378,6 +413,7 @@ export function CombatCueTrack({
       repeatBadge?: string;
       startElapsedMs: number;
       endElapsedMs: number;
+      prevCursorMs: number;
       totalDamage: number;
       indices: readonly number[];
       toggleAction?: { label: string; onClick: () => void };
@@ -403,6 +439,7 @@ export function CombatCueTrack({
             repeatBadge: `x${sec.repeatCount}`,
             startElapsedMs: sec.startElapsedMs,
             endElapsedMs: sec.endElapsedMs,
+            prevCursorMs: prevRowCursorMs,
             totalDamage: sec.totalDamage,
             indices: sec.templateProgramIndices,
             toggleAction: {
@@ -414,6 +451,7 @@ export function CombatCueTrack({
                 })),
             },
           });
+          prevRowCursorMs = sec.endElapsedMs;
           continue;
         }
 
@@ -431,6 +469,14 @@ export function CombatCueTrack({
             (sum, pIdx) => sum + (cueByProgramIdx.get(pIdx)?.totalDamage ?? 0),
             0
           );
+          const rowStartMs = firstCue?.pressElapsedMs ?? sec.startElapsedMs;
+          const rowEndMs = lastCue?.releaseElapsedMs ?? sec.endElapsedMs;
+          const rowPrevCursorMs = prevRowCursorMs;
+          prevRowCursorMs = lastCue
+            ? lastCue.isOffField
+              ? lastCue.pressElapsedMs
+              : lastCue.releaseElapsedMs
+            : rowEndMs;
           rows.push({
             key: `${sec.key}-r-${rIdx}`,
             title:
@@ -438,8 +484,9 @@ export function CombatCueTrack({
                 ? "充能铺垫"
                 : `充能第 ${chargeRoundNo} 轮`,
             isBurst: false,
-            startElapsedMs: firstCue?.pressElapsedMs ?? sec.startElapsedMs,
-            endElapsedMs: lastCue?.releaseElapsedMs ?? sec.endElapsedMs,
+            startElapsedMs: rowStartMs,
+            endElapsedMs: rowEndMs,
+            prevCursorMs: rowPrevCursorMs,
             totalDamage: roundDamage,
             indices: rIndices,
             toggleAction:
@@ -467,9 +514,11 @@ export function CombatCueTrack({
           isBurst,
           startElapsedMs: sec.startElapsedMs,
           endElapsedMs: sec.endElapsedMs,
+          prevCursorMs: prevRowCursorMs,
           totalDamage: sec.totalDamage,
           indices: sec.templateProgramIndices,
         });
+        prevRowCursorMs = sec.endElapsedMs;
       }
     }
 
@@ -700,8 +749,8 @@ export function CombatCueTrack({
               </strong>
               <span className="hidden sm:inline">
                 {" "}
-                (全程持续普攻重击底轨，仅需按下方{" "}
-                {activeSolution.buttonPressCount} 次技能拍点)
+                (全程驻场重击/走位攒技，按拍点穿插{" "}
+                {activeSolution.buttonPressCount} 次技能)
               </span>
             </span>
           </div>
@@ -853,32 +902,69 @@ export function CombatCueTrack({
                 data-round-scroller
                 className="flex min-w-0 flex-1 snap-x items-start gap-1 overflow-x-auto pb-0.5"
               >
-                {row.indices.map((pIdx) => {
+                {row.indices.map((pIdx, posInRow) => {
                   const cue = cueByProgramIdx.get(pIdx);
                   if (!cue) return null;
+                  const prevCue =
+                    posInRow > 0
+                      ? cueByProgramIdx.get(row.indices[posInRow - 1]!)
+                      : undefined;
+                  const gapStartMs = prevCue
+                    ? prevCue.action === "hold"
+                      ? cue.pressElapsedMs
+                      : prevCue.isOffField
+                        ? prevCue.pressElapsedMs
+                        : prevCue.releaseElapsedMs
+                    : !row.isBurst && row.prevCursorMs > 0
+                      ? row.prevCursorMs
+                      : cue.pressElapsedMs;
+                  const gapMs = cue.pressElapsedMs - gapStartMs;
+                  const showOnFieldBridge =
+                    cue.action !== "hold" && gapMs >= 2400;
+                  const heavyCount = showOnFieldBridge
+                    ? activeSolution.multiLane.controllerChains.filter(
+                        (ch) =>
+                          ch.isFinalStrike &&
+                          ch.hitElapsedMs > gapStartMs + 80 &&
+                          ch.hitElapsedMs <= cue.pressElapsedMs + 80
+                      ).length
+                    : 0;
+
                   return (
-                    <CueOrbButton
-                      key={`cue-${pIdx}`}
-                      cue={cue}
-                      isSelected={selectedProgramIndex === pIdx}
-                      isPlayingActive={playback.activePlayStepIndex === pIdx}
-                      onSelect={() => {
-                        const simStep = playback.playbackWindow.steps.find(
-                          (s) => s.index === pIdx
-                        );
-                        if (simStep) {
-                          playback.handleOrbClick(
-                            simStep,
-                            selectedProgramIndex === pIdx
+                    <div
+                      key={`cue-item-${pIdx}`}
+                      className="flex shrink-0 items-start gap-1"
+                    >
+                      {showOnFieldBridge && (
+                        <OnFieldGapBridge
+                          gapMs={gapMs}
+                          heavyCount={heavyCount}
+                          controllerName={activeSolution.mainControlOperator}
+                          buildsSp={cue.spCost > 0}
+                        />
+                      )}
+                      <CueOrbButton
+                        cue={cue}
+                        isSelected={selectedProgramIndex === pIdx}
+                        isPlayingActive={playback.activePlayStepIndex === pIdx}
+                        onSelect={() => {
+                          const simStep = playback.playbackWindow.steps.find(
+                            (s) => s.index === pIdx
                           );
-                        } else {
-                          onSelectProgramIndex(
-                            selectedProgramIndex === pIdx ? null : pIdx
-                          );
-                        }
-                      }}
-                      onDropCue={onDropCue}
-                    />
+                          if (simStep) {
+                            playback.handleOrbClick(
+                              simStep,
+                              selectedProgramIndex === pIdx
+                            );
+                          } else {
+                            onSelectProgramIndex(
+                              selectedProgramIndex === pIdx ? null : pIdx
+                            );
+                          }
+                        }}
+                        onDropCue={onDropCue}
+                      />
+                    </div>
                   );
                 })}
               </div>
