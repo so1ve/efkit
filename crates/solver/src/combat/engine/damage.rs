@@ -813,7 +813,52 @@ pub fn deal_hit_damage(
         }
     }
 
-    // Bookkeeping totals
+    // Bookkeeping totals & exact first-order partial derivatives for gear adaptation
+    let active_pool_rate: f64 = world
+        .target
+        .damage_pools
+        .iter()
+        .filter(|p| p.expires_combat_ms > now && p.rate > 0.0)
+        .map(|p| p.rate)
+        .sum();
+    let pool_amp = 1.0 + active_pool_rate;
+    let team_total_expected = total_expected * pool_amp;
+    let dmg_base_sum = (hits as f64) * base_expected * pool_amp;
+
+    {
+        let sens = &mut world.slots[slot_idx].stats.sensitivity;
+        if runtime_atk > 1e-6 {
+            let atk_ratio = team_total_expected / runtime_atk;
+            sens.d_flat_atk += (1.0 + ability_scalar) * atk_ratio;
+            sens.d_atk_pct += (r.base_atk_total as f64) * (1.0 + ability_scalar) * atk_ratio;
+            sens.d_ability_scalar +=
+                ((r.base_atk_total as f64) * (1.0 + runtime_atk_pct) + r.flat_atk) * atk_ratio;
+        }
+        sens.d_elem_dmg[hit_elem.idx()] += dmg_base_sum;
+        if is_spell {
+            sens.d_spell_dmg += dmg_base_sum;
+        }
+        if !is_reaction {
+            match hit.kind {
+                HitSkillKind::Attack => sens.d_normal_dmg += dmg_base_sum,
+                HitSkillKind::Battle => sens.d_battle_dmg += dmg_base_sum,
+                HitSkillKind::Combo => sens.d_combo_dmg += dmg_base_sum,
+                HitSkillKind::Ultimate => sens.d_ult_dmg += dmg_base_sum,
+                HitSkillKind::Other => {}
+            }
+        }
+        if crit_mult > 1e-6 {
+            let pre_crit = team_total_expected / crit_mult;
+            if r.crit_rate + extra_crit_rate < 1.0 {
+                sens.d_crit_rate += pre_crit * (r.crit_dmg + extra_crit_dmg);
+            }
+            sens.d_crit_dmg += pre_crit * c_rate;
+        }
+        if is_reaction && arts_mult > 1e-6 {
+            sens.d_arts_intensity += (team_total_expected / arts_mult) * 0.01;
+        }
+    }
+
     world.total_damage += total_expected;
     if world.in_burst_section {
         world.burst_damage += total_expected;

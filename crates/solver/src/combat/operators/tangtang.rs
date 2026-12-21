@@ -29,6 +29,7 @@ pub struct Kit {
     ult_field_label: &'static str,
     ult_wave_label: &'static str,
     ult_plunge_wave_label: &'static str,
+    plunge_tornado_label: &'static str,
     attack_chain: AttackChainSpec,
     water_mult: f64,
     tornado_mult: f64,
@@ -75,6 +76,7 @@ impl OperatorKit for Kit {
             ult_field_label: view.ult_sub("古老图形"),
             ult_wave_label: view.ult_sub("巨浪"),
             ult_plunge_wave_label: view.ult_sub("强化巨浪"),
+            plunge_tornado_label: view.battle_sub("呼风水龙卷"),
             attack_chain: standard_attack_chain(
                 view.op.weapon_type,
                 segs,
@@ -331,8 +333,11 @@ impl OperatorKit for Kit {
                     state.vortices = 0;
                     state.vortex_expires_ms = 0;
 
-                    let tornado_m =
-                        (1.0 + v_cnt as f64) * self.tornado_mult * self.plunge_tornado_scale;
+                    let p3 = if self.potential >= 3 { 1.1 } else { 1.0 };
+                    let tornado_m = (1.0 + v_cnt as f64)
+                        * self.tornado_mult
+                        * p3
+                        * self.plunge_tornado_scale;
                     if v_cnt >= 1 {
                         fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                             "tangtang_spell_vuln",
@@ -349,11 +354,21 @@ impl OperatorKit for Kit {
                     });
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Cryst,
-                        self.plunge_wave_mult + tornado_m,
+                        self.plunge_wave_mult,
                         HitSkillKind::Ultimate,
                         self.ult_plunge_wave_label,
                         self.plunge_poise,
                     )));
+                    // Per official talent 呼风唤浪 & 踏潮卷浪！: water tornadoes deal Battle skill damage.
+                    let mut tornado_hit = HitOrder::new(
+                        Elem::Cryst,
+                        tornado_m,
+                        HitSkillKind::Battle,
+                        self.plunge_tornado_label,
+                        0.0,
+                    );
+                    tornado_hit.hit_segments = 1 + v_cnt;
+                    fx.emit(WorldEffect::DealHit(tornado_hit));
                 }
             }
             CombatFact::FieldExpired {

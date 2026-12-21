@@ -259,6 +259,21 @@ impl PreCompiledSquadTemplate {
         out
     }
 
+    #[inline]
+    pub fn update_slot_entry_panel(
+        &self,
+        entry: &mut SquadSlotStatic,
+        slot_idx: usize,
+        panel: CompiledSlotPanel,
+    ) {
+        if entry.panel.report.stance_id != panel.report.stance_id
+            && let Some(tmpl) = self.slots.get(slot_idx).and_then(|s| s.as_ref())
+        {
+            entry.kit = tmpl.kit_for_stance(panel.report.stance_id).clone();
+        }
+        entry.panel = panel;
+    }
+
     pub fn instantiate(
         &self,
         inputs: &[SlotLoadoutInput],
@@ -396,6 +411,22 @@ pub struct SuitRuntimeState {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+pub struct SlotDamageSensitivity {
+    pub d_flat_atk: f64,
+    pub d_atk_pct: f64,
+    pub d_ability_scalar: f64,
+    pub d_elem_dmg: [f64; 5],
+    pub d_spell_dmg: f64,
+    pub d_normal_dmg: f64,
+    pub d_battle_dmg: f64,
+    pub d_combo_dmg: f64,
+    pub d_ult_dmg: f64,
+    pub d_crit_rate: f64,
+    pub d_crit_dmg: f64,
+    pub d_arts_intensity: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SlotAccumStats {
     pub direct_damage: f64,
     pub reaction_damage: f64,
@@ -404,6 +435,8 @@ pub struct SlotAccumStats {
     pub battle_casts: u32,
     pub combo_casts: u32,
     pub ult_casts: u32,
+    pub anomaly_procs: u32,
+    pub sensitivity: SlotDamageSensitivity,
 }
 
 #[derive(Clone, Debug)]
@@ -554,6 +587,7 @@ pub struct WorldState {
     pub total_damage: f64,
     pub burst_damage: f64,
     pub in_burst_section: bool,
+    pub virtual_max_charge_eff: Option<[f64; 4]>,
     pub trace: TraceRecorder,
 }
 
@@ -672,6 +706,7 @@ impl WorldState {
             total_damage: 0.0,
             burst_damage: 0.0,
             in_burst_section: hot_start,
+            virtual_max_charge_eff: None,
             trace,
         }
     }
@@ -879,6 +914,48 @@ impl WorldState {
         };
     }
 
+    #[inline]
+    pub fn effective_energy_milli(&self, slot_idx: usize) -> i64 {
+        let Some(sw) = self.slots.get(slot_idx) else {
+            return 0;
+        };
+        let Some(max_effs) = self.virtual_max_charge_eff else {
+            return sw.energy_milli;
+        };
+        let cap_eff = max_effs.get(slot_idx).copied().unwrap_or(1.0).max(1.0);
+        let virt = sw.spend_acc.start_milli
+            + sw.spend_acc.flat_milli
+            + ((sw.spend_acc.total_base_milli() as f64) * cap_eff).round() as i64;
+        sw.energy_milli.max(virt).min(sw.ult_cost_milli)
+    }
+
+    #[inline]
+    pub fn slot_peak_required_eff(&self, slot_idx: usize) -> f64 {
+        let Some(sw) = self.slots.get(slot_idx) else {
+            return 1.0;
+        };
+        let mut peak = 1.0_f64;
+        for iv in sw
+            .completed_intervals
+            .iter()
+            .chain(sw.blocked_ult_intervals.iter())
+        {
+            let needed = (iv.ult_cost_milli - iv.acc.start_milli - iv.acc.flat_milli).max(0);
+            let base = iv.acc.total_base_milli();
+            let req = if needed == 0 {
+                1.0
+            } else if base > 0 {
+                ((needed as f64) / (base as f64)).max(1.0)
+            } else {
+                9.99
+            };
+            if req > peak {
+                peak = req;
+            }
+        }
+        peak
+    }
+
     pub fn record_blocked_ult_attempt(&mut self, slot_idx: usize) {
         let Some(sw) = self.slots.get_mut(slot_idx) else {
             return;
@@ -1017,11 +1094,12 @@ impl WorldState {
         let now = self.clock.combat_ms;
         let sw = &self.slots[slot_idx];
         let (wisd, will) = self.runtime_wisd_will(slot_idx, squad);
+        let slot_id = squad[slot_idx].slot;
         let my_pool = self
             .target
             .damage_pools
             .iter()
-            .find(|p| p.owner_slot as usize == slot_idx && p.expires_combat_ms > now);
+            .find(|p| p.owner_slot == slot_id && p.expires_combat_ms > now);
         let mut allies = [AllyWorldSummary::default(); 4];
         for (i, ally_s) in squad.iter().take(4).enumerate() {
             let asw = &self.slots[i];
@@ -1029,7 +1107,7 @@ impl WorldState {
                 active: true,
                 slot: ally_s.slot,
                 elem: ally_s.panel.report.element,
-                energy_milli: asw.energy_milli,
+                energy_milli: self.effective_energy_milli(i),
                 ult_cost_milli: asw.ult_cost_milli,
                 combo_cd_remain_ms: self.combo_cd_remain_ms(i),
                 ult_cd_remain_ms: asw.ult_cd_until_ms.saturating_sub(now),
@@ -1043,7 +1121,7 @@ impl WorldState {
             elapsed_ms: self.clock.elapsed_ms,
             combat_ms: now,
             sp_milli: self.sp_milli,
-            my_energy_milli: sw.energy_milli,
+            my_energy_milli: self.effective_energy_milli(slot_idx),
             my_ult_cost_milli: sw.ult_cost_milli,
             my_combo_cd_remain_ms: self.combo_cd_remain_ms(slot_idx),
             my_ult_cd_remain_ms: sw.ult_cd_until_ms.saturating_sub(now),

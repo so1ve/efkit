@@ -13,6 +13,7 @@ pub struct State {
     pub singing_expires_ms: u64,
     pub high_song_expires_ms: u64,
     pub toggle_cd_ready_ms: u64,
+    pub first_sing_refund_used: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -33,6 +34,7 @@ pub struct Kit {
     battle_mult: f64,
     battle_atk_up: f64,
     battle_poise: f64,
+    first_sing_sp_refund_milli: i64,
     combo_cd_ms: u64,
     combo_mult: f64,
     combo_usp: f64,
@@ -80,6 +82,11 @@ impl OperatorKit for Kit {
             battle_mult: bb_val(&bbb, "display_atk_scale", 2.4),
             battle_atk_up: bb_val(&bbb, "atk_up", 0.10),
             battle_poise: bb_val(&bbb, "display_poise", 3.0),
+            first_sing_sp_refund_milli: if view.potential >= 1 {
+                (bb_val(&bbb, "potential_atb_return", 25.0) * 1000.0).round() as i64
+            } else {
+                0
+            },
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "display_atk_scale", 3.6),
             combo_usp: bb_val(&cbb, "usp", 20.0),
@@ -102,6 +109,7 @@ impl OperatorKit for Kit {
     fn build_profile(&self) -> KitBuildProfile {
         KitBuildProfile {
             support_scaling_attrs: &[AttrKey::Will],
+            opens_persistent_team_stance: true,
             ..Default::default()
         }
     }
@@ -237,6 +245,14 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleStartSinging => {
+                if !state.first_sing_refund_used {
+                    state.first_sing_refund_used = true;
+                    if self.first_sing_sp_refund_milli > 0 {
+                        fx.emit(WorldEffect::RefundCastSp {
+                            sp_milli: self.first_sing_sp_refund_milli,
+                        });
+                    }
+                }
                 state.singing_expires_ms = view.combat_ms + 60_000;
                 state.high_song_expires_ms = 0;
                 state.toggle_cd_ready_ms = view.combat_ms + 2200;

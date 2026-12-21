@@ -1547,6 +1547,58 @@ impl<'a> SimStepper<'a> {
         self.ctx.ensure_controller_attacking(&mut self.world);
     }
 
+    pub fn controller_chain_progress(&self) -> (u8, u8, bool) {
+        let ctrl_slot = self.world.current_controller_slot() as usize;
+        let total = if let Some(ctrl_static) = self.ctx.squad.get(ctrl_slot) {
+            let view = self.world.make_world_view(ctrl_slot, self.ctx.squad);
+            ctrl_static
+                .kit
+                .attack_chain_spec(&self.world.slots[ctrl_slot].local_state, view)
+                .stage_count
+                .clamp(1, 6)
+        } else {
+            4
+        };
+        (
+            self.ctx.controller_stage_idx % total,
+            total,
+            self.ctx.controller_swing_in_flight,
+        )
+    }
+
+    pub fn advance_until_next_decision_event(&mut self, max_wait_combat_ms: u64) -> bool {
+        self.flush_now();
+        if max_wait_combat_ms == 0 {
+            return false;
+        }
+        let start_cb = self.world.clock.combat_ms;
+        let start_fs = self.ctx.final_strikes_completed;
+        let start_prompts = self.world.combo_prompts.len();
+        let start_sp_bucket = self.world.sp_milli / 25_000;
+        let raw_cap = start_cb.saturating_add(max_wait_combat_ms);
+        let cap = self
+            .ctx
+            .horizon_combat_ms
+            .map(|h| h.min(raw_cap))
+            .unwrap_or(raw_cap);
+        if start_cb >= cap {
+            return false;
+        }
+        while self.world.clock.combat_ms < cap {
+            if !self.ctx.step_forward_until_next_tick(&mut self.world, cap) {
+                break;
+            }
+            if self.ctx.final_strikes_completed > start_fs
+                || self.world.combo_prompts.len() > start_prompts
+                || (self.world.sp_milli / 25_000) > start_sp_bucket
+            {
+                break;
+            }
+        }
+        self.flush_now();
+        self.world.clock.combat_ms > start_cb
+    }
+
     pub fn advance_by_combat_ms(&mut self, delta_combat_ms: u64) {
         if delta_combat_ms == 0 {
             self.flush_now();
@@ -1883,17 +1935,24 @@ impl<'a> SimStepper<'a> {
                 let pending_active = self.ctx.has_pending_active_cues();
 
                 if is_explicit_derived_battle && !pending_active {
-                    let waiting_sp_or_cd = matches!(
-                        mv_opt.as_ref().and_then(|m| m.block),
-                        Some(
-                            MoveBlock::InsufficientSp { .. }
-                                | MoveBlock::Cooldown { .. }
-                                | MoveBlock::ActorBusy { .. }
-                        )
-                    );
-                    if !waiting_sp_or_cd {
-                        chosen_move = Err(mk_err("前置条件未满足，该派生动作未解锁"));
-                        break;
+                    let fast_cap_ms = if is_explicit_derived_battle {
+                        420u64
+                    } else {
+                        0
+                    };
+                    if fast_cap_ms == 0 || now_cb >= wait_started_cb + fast_cap_ms {
+                        let waiting_sp_or_cd = matches!(
+                            mv_opt.as_ref().and_then(|m| m.block),
+                            Some(
+                                MoveBlock::InsufficientSp { .. }
+                                    | MoveBlock::Cooldown { .. }
+                                    | MoveBlock::ActorBusy { .. }
+                            )
+                        );
+                        if !waiting_sp_or_cd {
+                            chosen_move = Err(mk_err("前置条件未满足，该派生动作未解锁"));
+                            break;
+                        }
                     }
                 }
 
@@ -1981,7 +2040,7 @@ impl<'a> SimStepper<'a> {
                     .step_forward_until_next_tick(&mut self.world, deadline_cb)
             {
                 if inst.action == InstructionActionKind::Ultimate
-                    && self.world.slots[slot_idx].energy_milli
+                    && self.world.effective_energy_milli(slot_idx)
                         < self.world.slots[slot_idx].ult_cost_milli
                 {
                     self.world.record_blocked_ult_attempt(slot_idx);

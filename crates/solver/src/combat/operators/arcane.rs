@@ -209,6 +209,8 @@ impl OperatorKit for Kit {
             det.cue_hint = "引爆囹圄返技";
             det.derived_policy_key = Some("arcane_prison_detonate");
             det.ergonomics_cost = 12;
+            det.consumes_team_reaction_for_self =
+                !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
             out.push(det);
         } else {
             let mut battle = LocalMoveSpec::battle(
@@ -221,6 +223,8 @@ impl OperatorKit for Kit {
                 view.sp_block(100_000),
             );
             battle.cue_hint = "满1格挂自然";
+            battle.consumes_team_reaction_for_self =
+                !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
             out.push(battle);
 
             let det_block = Some(MoveBlock::Prerequisite {
@@ -243,6 +247,8 @@ impl OperatorKit for Kit {
             det.cue_hint = "引爆囹圄返技";
             det.derived_policy_key = Some("arcane_prison_detonate");
             det.ergonomics_cost = 12;
+            det.consumes_team_reaction_for_self =
+                !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
             out.push(det);
         }
 

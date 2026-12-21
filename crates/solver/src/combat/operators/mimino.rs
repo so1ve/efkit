@@ -59,7 +59,7 @@ impl OperatorKit for Kit {
         Self {
             skills: view.skill_labels(),
             deploy_label: view.battle_sub("区域标记"),
-            cancel_label: crate::combat::catalog::intern_label("区域肃清"),
+            cancel_label: view.battle_sub("区域肃清"),
             attack_chain: standard_attack_chain(
                 view.op.weapon_type,
                 segs,

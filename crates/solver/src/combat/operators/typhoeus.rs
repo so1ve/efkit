@@ -12,12 +12,14 @@ pub struct State {
     pub revelation: u8,
     pub arrows: u8,
     pub ult_rain_charges: u8,
+    pub airborne_gen: u16,
+    pub airborne_shots_left: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     BattleTakeoff,
-    AirborneShot(u8),
+    AirborneShot { air_gen: u16, shot_idx: u8 },
     ComboConvertArrows,
     UltArrowStorm,
 }
@@ -26,7 +28,9 @@ pub enum Cue {
 pub struct Kit {
     skills: CompiledSkillLabels,
     battle_takeoff_label: &'static str,
+    aerial_shot_label: &'static str,
     battle_fifth_label: &'static str,
+    ult_rain_label: &'static str,
     attack_chain: AttackChainSpec,
     enter_revelation: u8,
     takeoff_mult: f64,
@@ -83,7 +87,9 @@ impl OperatorKit for Kit {
         Self {
             skills: view.skill_labels(),
             battle_takeoff_label: view.battle_sub("腾跃"),
+            aerial_shot_label: view.battle_sub("空射"),
             battle_fifth_label: view.battle_sub("终矢"),
+            ult_rain_label: view.ult_sub("箭雨"),
             attack_chain: standard_attack_chain(
                 view.op.weapon_type,
                 segs,
@@ -137,6 +143,8 @@ impl OperatorKit for Kit {
             },
             arrows: if start.hot_start { 2 } else { 0 },
             ult_rain_charges: 0,
+            airborne_gen: 0,
+            airborne_shots_left: 0,
         }
     }
 
@@ -151,19 +159,10 @@ impl OperatorKit for Kit {
             self.skills.battle,
             100_000,
             200,
-            2250,
+            900,
             Cue::BattleTakeoff,
             view.sp_block(100_000),
         );
-        battle.cues = [
-            (200, Cue::BattleTakeoff),
-            (580, Cue::AirborneShot(1)),
-            (960, Cue::AirborneShot(2)),
-            (1340, Cue::AirborneShot(3)),
-            (1720, Cue::AirborneShot(4)),
-            (2120, Cue::AirborneShot(5)),
-        ]
-        .into();
         battle.cue_hint = if state.arrows >= 2 || state.ult_rain_charges > 0 {
             "持矢五连射"
         } else {
@@ -218,6 +217,9 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleTakeoff => {
+                let next_gen = state.airborne_gen.wrapping_add(1).max(1);
+                state.airborne_gen = next_gen;
+                state.airborne_shots_left = 5;
                 if self.float_atk_up > 0.0 {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                         "typhoeus_float_atk",
@@ -235,11 +237,25 @@ impl OperatorKit for Kit {
                     self.battle_takeoff_label,
                     0.0,
                 )));
+                fx.schedule_cue(
+                    380,
+                    Cue::AirborneShot {
+                        air_gen: next_gen,
+                        shot_idx: 1,
+                    },
+                );
             }
-            Cue::AirborneShot(idx) => {
-                // Separate resolution per shot 1..5! Allies may reapply Natural stacks between shots!
-                let is_fifth = idx == 5;
-                let has_arrow = if is_fifth {
+            Cue::AirborneShot { air_gen, shot_idx } => {
+                if air_gen != state.airborne_gen || state.airborne_shots_left == 0 {
+                    return;
+                }
+                state.airborne_shots_left -= 1;
+
+                // Per catalog: only when acting as main controller does the 5th aerial shot
+                // count as a Final Strike + free Enhanced Shot without spending an arrow.
+                let is_fifth = shot_idx == 5;
+                let free_fifth = is_fifth && view.is_controlled();
+                let has_arrow = if free_fifth {
                     true
                 } else if state.arrows > 0 {
                     state.arrows -= 1;
@@ -250,7 +266,6 @@ impl OperatorKit for Kit {
                 let consumed_one_nat = view.target_inflict_elem == Some(Elem::Natural)
                     && view.target_inflict_stacks > 0;
                 if consumed_one_nat {
-                    // Consume 1 Natural stack on this shot
                     state.revelation = (state.revelation + 1).min(8);
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.per_stack_usp * 1000.0).round() as i64,
@@ -263,29 +278,41 @@ impl OperatorKit for Kit {
                         emit_consume_fact: true,
                     });
                 }
-                let base_shot = if is_fifth {
+                let base_shot = if free_fifth {
                     self.shot5_mult
                 } else {
                     self.shot14_mult
                 };
-                let mut mult = base_shot * if has_arrow { self.arrow_enhance } else { 1.0 };
-                if state.ult_rain_charges > 0 {
-                    state.ult_rain_charges -= 1;
-                    mult += self.ult_rain_per_shot_mult * if is_fifth { 1.5 } else { 1.0 };
-                }
-                let mut hit = HitOrder::new(
+                let shot_mult = base_shot * if has_arrow { self.arrow_enhance } else { 1.0 };
+                let mut shot_hit = HitOrder::new(
                     Elem::Natural,
-                    mult,
-                    HitSkillKind::Battle,
-                    if is_fifth {
+                    shot_mult,
+                    HitSkillKind::Attack,
+                    if free_fifth {
                         self.battle_fifth_label
                     } else {
-                        self.skills.battle
+                        self.aerial_shot_label
                     },
-                    if is_fifth { 20.0 } else { 0.0 },
+                    if free_fifth { 17.0 } else { 0.0 },
                 );
-                hit.is_anchor_payoff = state.ult_rain_charges > 0 || has_arrow;
-                fx.emit(WorldEffect::DealHit(hit));
+                shot_hit.is_anchor_payoff = has_arrow;
+                fx.emit(WorldEffect::DealHit(shot_hit));
+
+                if state.ult_rain_charges > 0 {
+                    let is_fifth_rain = state.ult_rain_charges == 1;
+                    state.ult_rain_charges -= 1;
+                    let rain_mult =
+                        self.ult_rain_per_shot_mult * if is_fifth_rain { 1.5 } else { 1.0 };
+                    let mut rain_hit = HitOrder::new(
+                        Elem::Natural,
+                        rain_mult,
+                        HitSkillKind::Ultimate,
+                        self.ult_rain_label,
+                        0.0,
+                    );
+                    rain_hit.is_anchor_payoff = true;
+                    fx.emit(WorldEffect::DealHit(rain_hit));
+                }
 
                 if has_arrow {
                     let rate = (if consumed_one_nat {
@@ -301,7 +328,7 @@ impl OperatorKit for Kit {
                         from_battle: true,
                     });
                 }
-                if is_fifth {
+                if free_fifth {
                     fx.emit(WorldEffect::RecoverSkillSp {
                         sp_milli: (self.shot5_atb * 1000.0).round() as i64,
                     });
@@ -311,11 +338,44 @@ impl OperatorKit for Kit {
                         source: EnergySourceTag::Battle,
                     });
                 }
+                if state.airborne_shots_left > 0 && shot_idx < 5 {
+                    let delay = if shot_idx == 4 { 400 } else { 380 };
+                    fx.schedule_cue(
+                        delay,
+                        Cue::AirborneShot {
+                            air_gen,
+                            shot_idx: shot_idx + 1,
+                        },
+                    );
+                }
             }
             Cue::ComboConvertArrows => {
                 let gain = (state.revelation / 2).max(1);
                 state.arrows = (state.arrows + gain).min(4);
                 state.revelation = 0;
+                // Per catalog: 野棘丛生 resets aerial normal attack count while airborne.
+                if state.airborne_shots_left > 0 {
+                    let next_gen = state.airborne_gen.wrapping_add(1).max(1);
+                    state.airborne_gen = next_gen;
+                    state.airborne_shots_left = 5;
+                    if self.float_atk_up > 0.0 {
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                            "typhoeus_float_atk",
+                            "浮空攻刃",
+                            BuffKind::SelfAtk,
+                            ElemFilter::All,
+                            self.float_atk_up,
+                            4_000,
+                        )));
+                    }
+                    fx.schedule_cue(
+                        380,
+                        Cue::AirborneShot {
+                            air_gen: next_gen,
+                            shot_idx: 1,
+                        },
+                    );
+                }
                 let mut hit = HitOrder::new(
                     Elem::Natural,
                     self.combo_mult,
@@ -334,6 +394,10 @@ impl OperatorKit for Kit {
             Cue::UltArrowStorm => {
                 state.arrows = (state.arrows + self.arrows_given).min(4);
                 state.ult_rain_charges = 5;
+                // Per catalog: 冰山呼告 enters airborne state and resets aerial normal attack count to 5.
+                let next_gen = state.airborne_gen.wrapping_add(1).max(1);
+                state.airborne_gen = next_gen;
+                state.airborne_shots_left = 5;
                 if self.float_atk_up > 0.0 {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                         "typhoeus_float_atk",
@@ -353,6 +417,13 @@ impl OperatorKit for Kit {
                 );
                 hit.is_anchor_payoff = true;
                 fx.emit(WorldEffect::DealHit(hit));
+                fx.schedule_cue(
+                    380,
+                    Cue::AirborneShot {
+                        air_gen: next_gen,
+                        shot_idx: 1,
+                    },
+                );
             }
         }
     }

@@ -179,6 +179,7 @@ pub struct KitBuildProfile {
     pub slot0_combo_cd_reduce_ms: u64,
     pub opens_damage_pool: bool,
     pub opens_plunge_water_field: bool,
+    pub opens_persistent_team_stance: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

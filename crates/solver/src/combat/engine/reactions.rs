@@ -871,6 +871,7 @@ pub fn trigger_forced_arts_anomaly(
 
     match kind {
         ArtsAnomalyKind::Burning => {
+            world.slots[slot_idx].stats.anomaly_procs += 1;
             world.target.burning_until_ms = world.target.burning_until_ms.max(now + dur_ms);
             world.target.burning_vuln = 0.12 * (1.0 + enh);
             if s.panel.suit_passive.kind == SuitProcKind::Donghuoyong {
@@ -933,6 +934,7 @@ pub fn trigger_forced_arts_anomaly(
             deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts)
         }
         ArtsAnomalyKind::Conduct => {
+            world.slots[slot_idx].stats.anomaly_procs += 1;
             let step_lv = (1 + extra_levels).max(1);
             let was_active = world.target.conduct_until_ms > now;
             world.target.conduct_level = if was_active {
@@ -1057,6 +1059,7 @@ pub fn trigger_forced_arts_anomaly(
             deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts)
         }
         ArtsAnomalyKind::Corrupt | ArtsAnomalyKind::NaturalBurst => {
+            world.slots[slot_idx].stats.anomaly_procs += 1;
             if world.target.corrupt_until_ms <= now {
                 world.target.corrupt_shred = 0.0;
             }
@@ -1518,6 +1521,7 @@ pub fn apply_phys_anomaly(
     }
 
     if kind == PhysAnomalyKind::Fracture {
+        world.slots[slot_idx].stats.anomaly_procs += 1;
         world.target.fracture_until_ms = now + 15_000;
         world.target.fracture_vuln = (0.12 + 0.04 * ((consumed - 1) as f64)) * (1.0 + enh);
         pending_facts.push(CombatFact::PhysAnomalyApplied {
