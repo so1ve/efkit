@@ -1,6 +1,10 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
+export const combat_exec_solve_shard_json: (a: number, b: number, c: number) => [number, number];
+export const combat_seed_worker_env_json: (a: number, b: number, c: number) => [number, number];
+export const combat_solve_session_resume_json: (a: number, b: number, c: number) => [number, number];
+export const combat_solve_session_start_json: (a: number, b: number, c: number) => [number, number];
 export const compute_combat_panels_json: (a: number, b: number) => [number, number];
 export const compute_combat_tables_json: (a: number, b: number) => [number, number];
 export const evaluate_manual_json: (a: number, b: number) => [number, number];

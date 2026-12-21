@@ -15,7 +15,10 @@ use self::api::{
 use self::build::panel::{compute_squad_panels, populate_panel_gear_contributions};
 use self::catalog::{global_catalog, init_global_catalog};
 use self::plan::contract::{build_squad_palettes, resolve_squad_roles};
-use self::plan::solve::{replay_combat_v2, solve_combat_v2};
+use self::plan::solve::{
+    CoordinatorStepWire, SolveShardResult, SolveShardTask, exec_worker_shard_v2, replay_combat_v2,
+    seed_worker_env_v2, session_resume_v2, session_start_v2, solve_combat_v2,
+};
 use self::report::tables::compute_theorycraft_tables;
 
 pub fn init_catalog(raw_json: &str) -> Result<(), String> {
@@ -96,4 +99,36 @@ pub fn compute_tables_v2(req: &CombatTablesV2Request) -> CombatTablesV2Response 
         Err(e) => return CombatTablesV2Response::err(e),
     };
     compute_theorycraft_tables(cat, req)
+}
+
+pub fn solve_session_start(session_id: u32, req: &CombatSolveV2Request) -> CoordinatorStepWire {
+    let cat = match global_catalog() {
+        Ok(c) => c,
+        Err(e) => return CoordinatorStepWire::err(e),
+    };
+    session_start_v2(cat, session_id, req)
+}
+
+pub fn solve_session_resume(
+    session_id: u32,
+    results: Vec<SolveShardResult>,
+) -> CoordinatorStepWire {
+    let cat = match global_catalog() {
+        Ok(c) => c,
+        Err(e) => return CoordinatorStepWire::err(e),
+    };
+    session_resume_v2(cat, session_id, results)
+}
+
+pub fn seed_worker_solve_env(session_id: u32, req: &CombatSolveV2Request) -> Result<(), String> {
+    let cat = global_catalog()?;
+    seed_worker_env_v2(cat, session_id, req)
+}
+
+pub fn exec_worker_solve_shard(
+    session_id: u32,
+    task: &SolveShardTask,
+) -> Result<SolveShardResult, String> {
+    let cat = global_catalog()?;
+    exec_worker_shard_v2(cat, session_id, task)
 }

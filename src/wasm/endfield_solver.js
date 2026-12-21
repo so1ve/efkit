@@ -1,6 +1,90 @@
 /* @ts-self-types="./endfield_solver.d.ts" */
 
 /**
+ * @param {number} session_id
+ * @param {string} task_json
+ * @returns {string}
+ */
+export function combat_exec_solve_shard_json(session_id, task_json) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const val2 = +session_id;
+        const ptr0 = passStringToWasm0(task_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.combat_exec_solve_shard_json(val2, ptr0, len0);
+        deferred3_0 = ret[0];
+        deferred3_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
+ * @param {number} session_id
+ * @param {string} input_json
+ * @returns {string}
+ */
+export function combat_seed_worker_env_json(session_id, input_json) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const val2 = +session_id;
+        const ptr0 = passStringToWasm0(input_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.combat_seed_worker_env_json(val2, ptr0, len0);
+        deferred3_0 = ret[0];
+        deferred3_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
+ * @param {number} session_id
+ * @param {string} results_json
+ * @returns {string}
+ */
+export function combat_solve_session_resume_json(session_id, results_json) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const val2 = +session_id;
+        const ptr0 = passStringToWasm0(results_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.combat_solve_session_resume_json(val2, ptr0, len0);
+        deferred3_0 = ret[0];
+        deferred3_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
+ * @param {number} session_id
+ * @param {string} input_json
+ * @returns {string}
+ */
+export function combat_solve_session_start_json(session_id, input_json) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const val2 = +session_id;
+        const ptr0 = passStringToWasm0(input_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.combat_solve_session_start_json(val2, ptr0, len0);
+        deferred3_0 = ret[0];
+        deferred3_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
  * @param {string} input_json
  * @returns {string}
  */

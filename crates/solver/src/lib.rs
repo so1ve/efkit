@@ -44,6 +44,60 @@ pub fn solve_combat_v2_json(input_json: &str) -> String {
 }
 
 #[wasm_bindgen]
+pub fn combat_solve_session_start_json(session_id: u32, input_json: &str) -> String {
+    let out = match serde_json::from_str::<combat::api::CombatSolveV2Request>(input_json) {
+        Ok(req) => combat::solve_session_start(session_id, &req),
+        Err(err) => combat::plan::solve::CoordinatorStepWire::err(format!(
+            "V2分片会话参数解析失败: {err}"
+        )),
+    };
+    serde_json::to_string(&out)
+        .unwrap_or_else(|e| format!("{{\"ok\":false,\"done\":true,\"error\":\"{e}\"}}"))
+}
+
+#[wasm_bindgen]
+pub fn combat_solve_session_resume_json(session_id: u32, results_json: &str) -> String {
+    let out =
+        match serde_json::from_str::<Vec<combat::plan::solve::SolveShardResult>>(results_json) {
+            Ok(results) => combat::solve_session_resume(session_id, results),
+            Err(err) => combat::plan::solve::CoordinatorStepWire::err(format!(
+                "V2分片结果解析失败: {err}"
+            )),
+        };
+    serde_json::to_string(&out)
+        .unwrap_or_else(|e| format!("{{\"ok\":false,\"done\":true,\"error\":\"{e}\"}}"))
+}
+
+#[wasm_bindgen]
+pub fn combat_seed_worker_env_json(session_id: u32, input_json: &str) -> String {
+    let res = serde_json::from_str::<combat::api::CombatSolveV2Request>(input_json)
+        .map_err(|e| format!("Worker请求解析失败: {e}"))
+        .and_then(|req| combat::seed_worker_solve_env(session_id, &req));
+    match res {
+        Ok(()) => "{\"ok\":true}".to_string(),
+        Err(e) => {
+            let escaped = e.replace('\\', "\\\\").replace('"', "\\\"");
+            format!("{{\"ok\":false,\"error\":\"{escaped}\"}}")
+        }
+    }
+}
+
+#[wasm_bindgen]
+pub fn combat_exec_solve_shard_json(session_id: u32, task_json: &str) -> String {
+    let res = serde_json::from_str::<combat::plan::solve::SolveShardTask>(task_json)
+        .map_err(|e| format!("分片任务解析失败: {e}"))
+        .and_then(|task| combat::exec_worker_solve_shard(session_id, &task));
+    match res {
+        Ok(out) => serde_json::to_string(&out)
+            .unwrap_or_else(|e| format!("{{\"error\":\"分片序列化失败: {e}\"}}")),
+        Err(e) => {
+            let escaped = e.replace('\\', "\\\\").replace('"', "\\\"");
+            format!("{{\"error\":\"{escaped}\"}}")
+        }
+    }
+}
+
+#[wasm_bindgen]
 pub fn replay_combat_v2_json(input_json: &str) -> String {
     let out = match serde_json::from_str::<combat::api::CombatReplayV2Request>(input_json) {
         Ok(req) => combat::replay_v2(&req),
@@ -1710,5 +1764,100 @@ mod tests {
         );
         assert_eq!(total_1piece_misses, 0, "Expected 0 single-piece swap misses!");
         assert_eq!(total_wpn_regressions, 0, "Expected 0 WeaponsAndEquips < KeepWeapons regressions!");
+    }
+
+    #[test]
+    fn test_v2_parallel_vs_serial_deterministic_parity() {
+        use combat::api::*;
+
+        let cat = combat::catalog::global_catalog().unwrap();
+        let default_eqs = [
+            cat.raw.t4_equips[cat.equips_by_part[0][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[1][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[2][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[2][1]].id.clone(),
+        ];
+        let mk_op = |name: &str| {
+            let op = cat.operator_by_name(name).unwrap();
+            SlotLoadoutInput {
+                operator_id: op.id.clone(),
+                operator_name: op.name.clone(),
+                level: 90,
+                elite: 4,
+                potential: 0,
+                skill_levels: [12, 12, 12, 12],
+                weapon_id: op
+                    .recommended_weapons
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| op.default_weapon_id.clone()),
+                weapon_level: 90,
+                weapon_ranks: [9, 9, 4],
+                equip_ids: default_eqs.clone(),
+                equip_forge: 3,
+                role_intent: RoleIntent::Auto,
+                weapon_locked: false,
+                equip_locked: [false; 4],
+                locked_suit_id: None,
+                extra_atk_pct: 0.0,
+                extra_elem_dmg: 0.0,
+                extra_crit_rate: 0.0,
+                extra_crit_dmg: 0.0,
+                extra_ult_charge: 0.0,
+                extra_arts_intensity: 0.0,
+            }
+        };
+        let target = TargetInput {
+            enemy_id: cat.raw.enemies[0].id.clone(),
+            level: 90,
+            def: 100.0,
+            poise: 300.0,
+            res: ElemResMap::default(),
+        };
+
+        let cases = [
+            (
+                "祀汤诀梨(KeepWeapons)",
+                vec![mk_op("祀"), mk_op("汤汤"), mk_op("诀"), mk_op("梨诺")],
+                GearScope::KeepWeapons,
+            ),
+            (
+                "庄佩诀梨(WeaponsAndEquips)",
+                vec![mk_op("庄方宜"), mk_op("佩丽卡"), mk_op("诀"), mk_op("梨诺")],
+                GearScope::WeaponsAndEquips,
+            ),
+        ];
+
+        for (label, squad, gear_scope) in cases {
+            let req = CombatSolveV2Request {
+                squad,
+                target: target.clone(),
+                scenario: ScenarioMode::Sustained,
+                timed_seconds: 0.0,
+                gear_scope,
+                pinned_main_control: None,
+                derived_policies: Vec::new(),
+                pinned_program: None,
+            };
+            let t_par = Instant::now();
+            let par_resp = combat::plan::solve::solve_combat_v2(cat, &req);
+            let par_ms = t_par.elapsed().as_secs_f64() * 1000.0;
+
+            let t_ser = Instant::now();
+            let ser_resp = combat::plan::solve::solve_combat_v2_serial(cat, &req);
+            let ser_ms = t_ser.elapsed().as_secs_f64() * 1000.0;
+
+            let par_json = serde_json::to_string(&par_resp).unwrap();
+            let ser_json = serde_json::to_string(&ser_resp).unwrap();
+            println!(
+                "[PARITY {label}] serial={ser_ms:.1}ms | parallel={par_ms:.1}ms ({:.2}x) | sims={}",
+                ser_ms / par_ms.max(0.1),
+                par_resp.sims_evaluated
+            );
+            assert_eq!(
+                par_json, ser_json,
+                "Multi-threaded and serial solver output differed on {label}"
+            );
+        }
     }
 }

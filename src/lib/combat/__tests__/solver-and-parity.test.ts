@@ -37,6 +37,7 @@ import {
   replayCombatV2Sync,
   resolvePlaybackWindow,
   sanitizeCombatState,
+  solveCombatV2ShardedSync,
   solveCombatV2Sync,
   syncLoadoutFromRoster,
   weaponRanksForEssencePreset,
@@ -2174,6 +2175,20 @@ test("architectural invariants: engine role neutrality, seed-gear perturbation i
     assert.ok(
       Array.isArray(p.gearStatContributions) && p.gearStatContributions.length >= 3,
       `expected Rust gearStatContributions on ${p.operatorName}`
+    );
+  }
+});
+
+test("sharded multi-worker WASM session protocol produces 100% identical output to single-shot solveCombatV2Sync", () => {
+  for (const presetId of ["cryst_jsspsi_lastrite", "hybrid_rossi_dual_combo"]) {
+    const req = buildCombatSolveV2Request(stateForPreset(presetId));
+    const single = solveCombatV2Sync(req);
+    const sharded = solveCombatV2ShardedSync(req);
+    assert.equal(single.ok, true);
+    assert.deepEqual(
+      sharded,
+      single,
+      `sharded WASM session output drifted from single-shot solve on ${presetId}`
     );
   }
 });

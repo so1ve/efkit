@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::combat::api::{
     DerivedPolicyMeta, Elem, GearScope, InstructionActionKind, OperatorPaletteReport,
@@ -25,7 +25,7 @@ pub struct TacticalHypothesis {
     pub roles: [ResolvedRole; 4],
     pub stances: [StanceId; 4],
     pub seed_inputs: Vec<SlotLoadoutInput>,
-    pub universes: [Option<Rc<SlotEquipUniverse>>; 4],
+    pub universes: [Option<Arc<SlotEquipUniverse>>; 4],
     pub envelopes: [SlotChargeEnvelope; 4],
 }
 
@@ -43,7 +43,7 @@ pub fn enumerate_tactical_hypotheses(
     struct SlotStanceOption {
         stance_id: StanceId,
         base_role: ResolvedRole,
-        universe: Rc<SlotEquipUniverse>,
+        universe: Arc<SlotEquipUniverse>,
     }
 
     let active_count = squad_template.slots.iter().filter(|s| s.is_some()).count() as u8;
@@ -136,7 +136,7 @@ pub fn enumerate_tactical_hypotheses(
             slot_options[idx].push(SlotStanceOption {
                 stance_id: sid,
                 base_role: candidate_role,
-                universe: Rc::new(univ),
+                universe: Arc::new(univ),
             });
         }
 
@@ -153,7 +153,7 @@ pub fn enumerate_tactical_hypotheses(
             slot_options[idx].push(SlotStanceOption {
                 stance_id: StanceId::Default,
                 base_role: ResolvedRole::SubCore,
-                universe: Rc::new(univ),
+                universe: Arc::new(univ),
             });
         }
     }
@@ -186,7 +186,7 @@ pub fn enumerate_tactical_hypotheses(
         let mut base_roles = [ResolvedRole::PureSupport; 4];
         let mut stances = [StanceId::Default; 4];
         let mut seed_inputs = raw_inputs.to_vec();
-        let mut universes: [Option<Rc<SlotEquipUniverse>>; 4] = [None, None, None, None];
+        let mut universes: [Option<Arc<SlotEquipUniverse>>; 4] = [None, None, None, None];
         let mut envelopes = [SlotChargeEnvelope::default(); 4];
 
         for idx in 0..4 {
@@ -195,7 +195,7 @@ pub fn enumerate_tactical_hypotheses(
                 stances[idx] = opt.stance_id;
                 seed_inputs[idx] = opt.universe.baseline_0charge_loadout.clone();
                 envelopes[idx] = opt.universe.charge_envelope;
-                universes[idx] = Some(Rc::clone(&opt.universe));
+                universes[idx] = Some(Arc::clone(&opt.universe));
             }
         }
 

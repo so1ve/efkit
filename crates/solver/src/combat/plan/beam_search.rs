@@ -1,4 +1,5 @@
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde::{Deserialize, Serialize};
 
 use crate::combat::api::{
     CueConditionKind, DerivedMovePolicyMode, DerivedPolicyEntry, InstructionActionKind,
@@ -10,7 +11,7 @@ use crate::combat::engine::scheduler::{
 use crate::combat::engine::world::{COLD_START_SP_MILLI, NATURAL_SP_PER_COMBAT_MS, SquadSlotStatic};
 use crate::combat::operators::{MoveBlock, MoveList};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SynthesizedProgram {
     pub program: Vec<ProgramInstruction>,
     pub charge_repeat_count: u8,

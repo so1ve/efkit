@@ -1,6 +1,14 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export function combat_exec_solve_shard_json(session_id: number, task_json: string): string;
+
+export function combat_seed_worker_env_json(session_id: number, input_json: string): string;
+
+export function combat_solve_session_resume_json(session_id: number, results_json: string): string;
+
+export function combat_solve_session_start_json(session_id: number, input_json: string): string;
+
 export function compute_combat_panels_json(input_json: string): string;
 
 export function compute_combat_tables_json(input_json: string): string;
@@ -19,6 +27,10 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly combat_exec_solve_shard_json: (a: number, b: number, c: number) => [number, number];
+    readonly combat_seed_worker_env_json: (a: number, b: number, c: number) => [number, number];
+    readonly combat_solve_session_resume_json: (a: number, b: number, c: number) => [number, number];
+    readonly combat_solve_session_start_json: (a: number, b: number, c: number) => [number, number];
     readonly compute_combat_panels_json: (a: number, b: number) => [number, number];
     readonly compute_combat_tables_json: (a: number, b: number) => [number, number];
     readonly evaluate_manual_json: (a: number, b: number) => [number, number];

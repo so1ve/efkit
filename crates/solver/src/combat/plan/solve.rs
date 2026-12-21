@@ -1,8 +1,12 @@
-use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde::{Deserialize, Serialize};
 
 use crate::combat::api::{
     AttrKey, AuditSeverity, ChargeStatusKind, CombatReplayV2Request, CombatReplayV2Response,
-    CombatSolveV2Request, CombatSolveV2Response, CueConditionKind, GearScope,
+    CombatSolveV2Request, CombatSolveV2Response, CueConditionKind, DerivedPolicyMeta, GearScope,
     InstructionActionKind, ProgramInstruction, ResolvedRole, ScenarioMode, SlotLoadoutInput,
     SlotRoleReport, StanceId, TierKey, TierSolutionReport,
 };
@@ -480,6 +484,9 @@ fn optimize_loadout_for_program(
     let init_ascent_panels = compute_squad_panels(catalog, &best_inputs);
     let mut ascent_sq = squad_template.instantiate_with_roles(&init_ascent_panels, &hyp.roles);
 
+    let mut ascent_rejected: [rustc_hash::FxHashSet<[String; 4]>; 4] =
+        std::array::from_fn(|_| rustc_hash::FxHashSet::default());
+
     for _pass in 0..ascent_passes {
         let mut pass_improved = false;
         for &slot_idx in &slot_order {
@@ -504,16 +511,18 @@ fn optimize_loadout_for_program(
             );
 
             let orig_eqs = best_inputs[slot_idx].equip_ids.clone();
+            ascent_rejected[slot_idx].insert(orig_eqs.clone());
             let mut win_eqs: Option<([String; 4], SimulationResult, CompiledSlotPanel)> = None;
 
             for eqs in cand_tuples {
-                if eqs == orig_eqs {
+                if eqs == orig_eqs || ascent_rejected[slot_idx].contains(&eqs) {
                     continue;
                 }
                 best_inputs[slot_idx].equip_ids = eqs.clone();
                 let Some(slot_panel) =
                     compute_single_slot_panel(catalog, &best_inputs[slot_idx], &fixed_auras_ascent)
                 else {
+                    ascent_rejected[slot_idx].insert(eqs);
                     continue;
                 };
                 if let Some(entry) = ascent_sq.iter_mut().find(|s| s.slot as usize == slot_idx) {
@@ -535,11 +544,18 @@ fn optimize_loadout_for_program(
                 {
                     best_score = sc;
                     win_eqs = Some((eqs, sim, slot_panel));
+                } else {
+                    ascent_rejected[slot_idx].insert(eqs);
                 }
             }
 
             if let Some((w_eq, w_sim, w_panel)) = win_eqs {
                 best_inputs[slot_idx].equip_ids = w_eq;
+                for (i, rej) in ascent_rejected.iter_mut().enumerate() {
+                    if i != slot_idx {
+                        rej.clear();
+                    }
+                }
                 if let Some(entry) = ascent_sq.iter_mut().find(|s| s.slot as usize == slot_idx) {
                     squad_template.update_slot_entry_panel(entry, slot_idx, w_panel);
                 }
@@ -997,68 +1013,222 @@ fn role_reports_for_squad(
         .collect()
 }
 
-pub fn solve_combat_v2(
-    catalog: &CombatCatalogIndex,
-    req: &CombatSolveV2Request,
-) -> CombatSolveV2Response {
-    let active_count = req
-        .squad
-        .iter()
-        .take(4)
-        .filter(|s| !s.is_empty_slot())
-        .count();
-    if active_count == 0 {
-        return CombatSolveV2Response::err("请至少编入 1 名干员");
-    }
+type ProgSigTuple = (
+    u8,
+    InstructionActionKind,
+    Option<String>,
+    CueConditionKind,
+    u8,
+);
 
-    let horizon_ms = if req.scenario == ScenarioMode::Timed {
-        Some((req.timed_seconds.max(3.0) * 1000.0).round() as u64)
-    } else {
-        None
-    };
+pub struct PreparedHypothesis {
+    pub seed_squad: Vec<SquadSlotStatic>,
+    pub ctrl_candidates: Vec<u8>,
+    pub has_zsp_cancel: bool,
+}
 
-    let canon_squad: Vec<SlotLoadoutInput> = req
-        .squad
-        .iter()
-        .map(|s| {
-            let mut c = s.clone();
-            if req.gear_scope != GearScope::LockedOnly
-                && !c.is_empty_slot()
-                && !c.equip_locked.iter().any(|&b| b)
-                && c.locked_suit_id.is_none()
-            {
-                c.equip_ids = [
-                    catalog.raw.t4_equips[catalog.equips_by_part[0][0]].id.clone(),
-                    catalog.raw.t4_equips[catalog.equips_by_part[1][0]].id.clone(),
-                    catalog.raw.t4_equips[catalog.equips_by_part[2][0]].id.clone(),
-                    catalog.raw.t4_equips[catalog.equips_by_part[2][0]].id.clone(),
-                ];
-            }
-            c
+pub struct SharedSolveEnv {
+    pub req: CombatSolveV2Request,
+    pub horizon_ms: Option<u64>,
+    pub canon_squad: Vec<SlotLoadoutInput>,
+    pub base_panels: Vec<Option<CompiledSlotPanel>>,
+    pub base_role_reports: Vec<SlotRoleReport>,
+    pub derived_policies: Vec<DerivedPolicyMeta>,
+    pub squad_template: PreCompiledSquadTemplate,
+    pub hypotheses: Vec<TacticalHypothesis>,
+    pub prepared_hyps: Vec<PreparedHypothesis>,
+}
+
+impl SharedSolveEnv {
+    pub fn build(
+        catalog: &CombatCatalogIndex,
+        req: &CombatSolveV2Request,
+    ) -> Result<Self, String> {
+        let active_count = req
+            .squad
+            .iter()
+            .take(4)
+            .filter(|s| !s.is_empty_slot())
+            .count();
+        if active_count == 0 {
+            return Err("请至少编入 1 名干员".to_string());
+        }
+
+        let horizon_ms = if req.scenario == ScenarioMode::Timed {
+            Some((req.timed_seconds.max(3.0) * 1000.0).round() as u64)
+        } else {
+            None
+        };
+
+        let canon_squad: Vec<SlotLoadoutInput> = req
+            .squad
+            .iter()
+            .map(|s| {
+                let mut c = s.clone();
+                if req.gear_scope != GearScope::LockedOnly
+                    && !c.is_empty_slot()
+                    && !c.equip_locked.iter().any(|&b| b)
+                    && c.locked_suit_id.is_none()
+                {
+                    c.equip_ids = [
+                        catalog.raw.t4_equips[catalog.equips_by_part[0][0]].id.clone(),
+                        catalog.raw.t4_equips[catalog.equips_by_part[1][0]].id.clone(),
+                        catalog.raw.t4_equips[catalog.equips_by_part[2][0]].id.clone(),
+                        catalog.raw.t4_equips[catalog.equips_by_part[2][0]].id.clone(),
+                    ];
+                }
+                c
+            })
+            .collect();
+        let base_panels = compute_squad_panels(catalog, &canon_squad);
+        let (_, base_role_reports, derived_policies) =
+            resolve_squad_roles(catalog, &canon_squad, &base_panels);
+        let squad_template = PreCompiledSquadTemplate::build(catalog, &canon_squad, &base_panels);
+
+        let hypotheses =
+            enumerate_tactical_hypotheses(catalog, &squad_template, &canon_squad, req.gear_scope);
+        let prepared_hyps: Vec<PreparedHypothesis> = hypotheses
+            .iter()
+            .map(|hyp| {
+                let seed_panels = compute_squad_panels(catalog, &hyp.seed_inputs);
+                let seed_squad = squad_template.instantiate_with_roles(&seed_panels, &hyp.roles);
+                let ctrl_candidates =
+                    select_controller_candidates(&seed_squad, req.pinned_main_control.as_deref());
+                let has_zsp_cancel = squad_has_zero_sp_cancel_toggle(&seed_squad);
+                PreparedHypothesis {
+                    seed_squad,
+                    ctrl_candidates,
+                    has_zsp_cancel,
+                }
+            })
+            .collect();
+
+        Ok(Self {
+            req: req.clone(),
+            horizon_ms,
+            canon_squad,
+            base_panels,
+            base_role_reports,
+            derived_policies,
+            squad_template,
+            hypotheses,
+            prepared_hyps,
         })
-        .collect();
-    let base_panels = compute_squad_panels(catalog, &canon_squad);
-    let (_, base_role_reports, derived_policies) =
-        resolve_squad_roles(catalog, &canon_squad, &base_panels);
-    let squad_template = PreCompiledSquadTemplate::build(catalog, &canon_squad, &base_panels);
+    }
+}
 
-    let hypotheses =
-        enumerate_tactical_hypotheses(catalog, &squad_template, &canon_squad, req.gear_scope);
-    let mut sims_evaluated = 0u32;
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum SolveShardTask {
+    Pinned {
+        hyp_idx: usize,
+    },
+    Beam {
+        hyp_idx: usize,
+        ctrl_slot: u8,
+        synth_tier: TierKey,
+    },
+    FastScreen {
+        hyp_idx: usize,
+        ctrl_slot: u8,
+        cushion_milli: u16,
+        raw_program: Vec<ProgramInstruction>,
+    },
+    DeepFinalist {
+        tier: TierKey,
+        hyp_idx: usize,
+        ctrl_slot: u8,
+        cushion_milli: u16,
+        cand_prog: Vec<ProgramInstruction>,
+        precomputed_base: Option<(Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)>,
+    },
+    WeaponUpgrade {
+        tier: TierKey,
+        hyp_idx: usize,
+        ctrl_slot: u8,
+        cushion_milli: u16,
+        keep_inputs: Vec<SlotLoadoutInput>,
+        keep_prog: Vec<ProgramInstruction>,
+    },
+    FinalReport {
+        tier_idx: usize,
+        tier: TierKey,
+        win_opt: Option<(usize, u8, Vec<SlotLoadoutInput>, Vec<ProgramInstruction>)>,
+    },
+}
 
-    // Pinned manual program optimization (`按此手排轴配装`): NEVER sanitizes or deletes user steps!
-    let pinned_solution = if let Some(ref pinned_prog) = req.pinned_program {
-        let mut best_pinned: Option<(bool, f64, TierSolutionReport)> = None;
-        for hyp in &hypotheses {
-            let seed_panels = compute_squad_panels(catalog, &hyp.seed_inputs);
-            let seed_sq = squad_template.instantiate_with_roles(&seed_panels, &hyp.roles);
-            let ctrl = select_controller_candidates(&seed_sq, req.pinned_main_control.as_deref())
-                .first()
-                .copied()
-                .unwrap_or(0);
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum SolveShardResult {
+    Pinned {
+        hyp_idx: usize,
+        feasible: bool,
+        dps: f64,
+        report: Box<TierSolutionReport>,
+        sims: u32,
+    },
+    Beam {
+        hyp_idx: usize,
+        ctrl_slot: u8,
+        synth_tier: TierKey,
+        programs: Vec<SynthesizedProgram>,
+    },
+    FastScreen {
+        hyp_idx: usize,
+        ctrl_slot: u8,
+        cushion_milli: u16,
+        sig: Vec<ProgSigTuple>,
+        opt_inputs: Vec<SlotLoadoutInput>,
+        clean_prog: Vec<ProgramInstruction>,
+        dps: f64,
+        sims: u32,
+    },
+    DeepFinalist {
+        tier: TierKey,
+        hyp_idx: usize,
+        ctrl_slot: u8,
+        cushion_milli: u16,
+        sig: Vec<ProgSigTuple>,
+        base_opt: Option<(Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)>,
+        obj: f64,
+        report: Box<TierSolutionReport>,
+        final_inputs: Vec<SlotLoadoutInput>,
+        final_prog: Vec<ProgramInstruction>,
+        sims: u32,
+    },
+    WeaponUpgrade {
+        tier: TierKey,
+        upgraded: Option<(
+            f64,
+            Box<TierSolutionReport>,
+            Vec<SlotLoadoutInput>,
+            Vec<ProgramInstruction>,
+        )>,
+        sims: u32,
+    },
+    FinalReport {
+        tier_idx: usize,
+        report: Box<TierSolutionReport>,
+    },
+}
+
+pub fn execute_solve_shard(
+    catalog: &CombatCatalogIndex,
+    env: &SharedSolveEnv,
+    task: &SolveShardTask,
+) -> SolveShardResult {
+    let req = &env.req;
+    let horizon_ms = env.horizon_ms;
+    let squad_template = &env.squad_template;
+
+    match task {
+        SolveShardTask::Pinned { hyp_idx } => {
+            let hyp = &env.hypotheses[*hyp_idx];
+            let prep = &env.prepared_hyps[*hyp_idx];
+            let ctrl = prep.ctrl_candidates.first().copied().unwrap_or(0);
+            let pinned_prog = req.pinned_program.as_deref().unwrap_or(&[]);
+            let mut sims = 0u32;
             let (opt_inputs, exact_prog, _) = optimize_loadout_for_program(
                 catalog,
-                &squad_template,
+                squad_template,
                 hyp,
                 req.gear_scope,
                 &req.target,
@@ -1069,7 +1239,7 @@ pub fn solve_combat_v2(
                 0.0,
                 true,
                 true,
-                &mut sims_evaluated,
+                &mut sims,
             );
             let opt_panels = compute_squad_panels(catalog, &opt_inputs);
             let opt_squad = squad_template.instantiate_with_roles(&opt_panels, &hyp.roles);
@@ -1089,300 +1259,112 @@ pub fn solve_combat_v2(
                 true,
                 false,
             );
-            let key = (rep.feasible, rep.elapsed_dps);
-            if best_pinned
-                .as_ref()
-                .is_none_or(|(bf, bd, _)| (key.0 && !*bf) || (key.0 == *bf && key.1 > *bd))
-            {
-                best_pinned = Some((key.0, key.1, rep));
+            SolveShardResult::Pinned {
+                hyp_idx: *hyp_idx,
+                feasible: rep.feasible,
+                dps: rep.elapsed_dps,
+                report: Box::new(rep),
+                sims,
             }
         }
-        best_pinned.map(|(_, _, r)| r)
-    } else {
-        None
-    };
-
-    struct PreparedHypothesis {
-        seed_squad: Vec<SquadSlotStatic>,
-        ctrl_candidates: Vec<u8>,
-        has_zsp_cancel: bool,
-    }
-    let prepared_hyps: Vec<PreparedHypothesis> = hypotheses
-        .iter()
-        .map(|hyp| {
-            let seed_panels = compute_squad_panels(catalog, &hyp.seed_inputs);
-            let seed_squad = squad_template.instantiate_with_roles(&seed_panels, &hyp.roles);
-            let ctrl_candidates =
-                select_controller_candidates(&seed_squad, req.pinned_main_control.as_deref());
-            let has_zsp_cancel = squad_has_zero_sp_cancel_toggle(&seed_squad);
-            PreparedHypothesis {
-                seed_squad,
-                ctrl_candidates,
-                has_zsp_cancel,
-            }
-        })
-        .collect();
-
-    let mut beam_cand_cache: FxHashMap<(u8, u8, u8), Vec<SynthesizedProgram>> =
-        FxHashMap::default();
-    let mut fast_screen_cache: FxHashMap<
-        ProgSigKey,
-        (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64),
-    > = FxHashMap::default();
-    let mut deep_opt_cache: FxHashMap<
-        ProgSigKey,
-        (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64),
-    > = FxHashMap::default();
-
-    let mut tiers_out = Vec::with_capacity(3);
-    let mut std_winner_pair: Option<(usize, u8)> = None;
-    let mut carry_over_solutions: Vec<(
-        usize,
-        u8,
-        Vec<SlotLoadoutInput>,
-        Vec<ProgramInstruction>,
-        f64,
-    )> = Vec::new();
-
-    for tier in [TierKey::Easy, TierKey::Standard, TierKey::Limit] {
-        let cushion = tier_charge_cushion(tier);
-        let cushion_milli = (cushion * 1000.0).round() as u16;
-        let mut best_native: Option<(
-            f64,
-            TierSolutionReport,
-            usize,
-            u8,
-            Vec<SlotLoadoutInput>,
-            Vec<ProgramInstruction>,
-        )> = None;
-
-        // Phase 1 & Phase 2A: Collect and screen all Pareto candidates across `(hyp, ctrl)`
-        let mut global_screened: Vec<(
-            f64,
-            usize,
-            u8,
-            Vec<SlotLoadoutInput>,
-            Vec<ProgramInstruction>,
-        )> = Vec::new();
-
-        for (hyp_idx, hyp) in hypotheses.iter().enumerate() {
-            let prep = &prepared_hyps[hyp_idx];
-
-            for &ctrl_slot in &prep.ctrl_candidates {
-                let is_easy = tier == TierKey::Easy;
-                let synth_tier = if is_easy {
-                    TierKey::Easy
-                } else if !prep.has_zsp_cancel {
-                    TierKey::Limit
-                } else if tier == TierKey::Standard {
-                    TierKey::Standard
-                } else if std_winner_pair.is_none_or(|w| w == (hyp_idx, ctrl_slot)) {
-                    TierKey::Limit
-                } else {
-                    TierKey::Standard
-                };
-                let bkey = (hyp_idx as u8, ctrl_slot, synth_tier as u8);
-                let mut candidates = if let Some(cached) = beam_cand_cache.get(&bkey) {
-                    cached.clone()
-                } else {
-                    let cands = synthesize_beam_programs(
-                        &prep.seed_squad,
-                        &req.target,
-                        req.scenario,
-                        horizon_ms,
-                        ctrl_slot,
-                        synth_tier,
-                        &hyp.envelopes,
-                        &req.derived_policies,
-                    );
-                    beam_cand_cache.insert(bkey, cands.clone());
-                    cands
-                };
-                if tier == TierKey::Limit
-                    && prep.has_zsp_cancel
-                    && synth_tier == TierKey::Limit
-                    && let Some(std_cands) =
-                        beam_cand_cache.get(&(hyp_idx as u8, ctrl_slot, TierKey::Standard as u8))
-                {
-                    candidates.extend(std_cands.iter().cloned());
-                }
-                if tier == TierKey::Limit
-                    && req.scenario == ScenarioMode::Sustained
-                    && let Some(easy_cands) =
-                        beam_cand_cache.get(&(hyp_idx as u8, ctrl_slot, TierKey::Easy as u8))
-                {
-                    candidates.extend(easy_cands.iter().cloned());
-                }
-
-                for cand in candidates {
-                    // For Standard tier, filter out high-ergonomics 0-SP stance cancel toggles
-                    // unless the user explicitly requested them via derived policy!
-                    if tier == TierKey::Standard
-                        && cand.has_zero_sp_cancel
-                        && !cand.has_preferred_policy
-                    {
-                        continue;
-                    }
-
-                    let cand_sig = build_prog_sig(&cand.program);
-                    let skey = ProgSigKey {
-                        hyp_idx: hyp_idx as u8,
-                        ctrl_slot,
-                        cushion_milli,
-                        sig: cand_sig.clone(),
-                    };
-                    let reusable_zero_chg = if cushion_milli == 0 {
-                        let std_key = ProgSigKey {
-                            hyp_idx: hyp_idx as u8,
-                            ctrl_slot,
-                            cushion_milli: 5,
-                            sig: cand_sig,
-                        };
-                        fast_screen_cache.get(&std_key).and_then(|res| {
-                            let zero_unlocked_chg = res
-                                .0
-                                .iter()
-                                .zip(hyp.universes.iter())
-                                .all(|(inp, uopt)| {
-                                    uopt.as_ref().is_none_or(|u| u.is_fully_locked)
-                                        || count_charge_pieces(catalog, &inp.equip_ids) == 0
-                                });
-                            zero_unlocked_chg.then(|| res.clone())
-                        })
-                    } else {
-                        None
-                    };
-                    let (ad_inputs, ad_prog, ad_dps) =
-                        if let Some(cached) = fast_screen_cache.get(&skey) {
-                            cached.clone()
-                        } else if let Some(reused) = reusable_zero_chg {
-                            fast_screen_cache.insert(skey, reused.clone());
-                            reused
-                        } else {
-                            let res = optimize_loadout_for_program(
-                                catalog,
-                                &squad_template,
-                                hyp,
-                                req.gear_scope,
-                                &req.target,
-                                req.scenario,
-                                horizon_ms,
-                                ctrl_slot,
-                                &cand.program,
-                                cushion,
-                                false,
-                                false,
-                                &mut sims_evaluated,
-                            );
-                            fast_screen_cache.insert(skey, res.clone());
-                            res
-                        };
-
-                    let user_has_prefer = req
-                        .derived_policies
-                        .iter()
-                        .any(|dp| dp.mode == crate::combat::api::DerivedMovePolicyMode::Prefer);
-                    let pref_rank_boost = if user_has_prefer && cand.has_preferred_policy {
-                        ad_dps * 0.12
-                    } else {
-                        0.0
-                    };
-
-                    let rank_val = match tier {
-                        TierKey::Easy => {
-                            (ad_dps + pref_rank_boost)
-                                * if cand.has_tail_variation { 0.85 } else { 1.0 }
-                                - (ad_prog.len() as f64) * 120.0
-                        }
-                        TierKey::Standard => {
-                            let explicit_sub_ults: f64 = req
-                                .squad
-                                .iter()
-                                .enumerate()
-                                .take(4)
-                                .filter(|(_, inp)| inp.role_intent == crate::combat::api::RoleIntent::SubCore)
-                                .map(|(si, _)| {
-                                    let has_u = ad_prog.iter().any(|p| {
-                                        p.slot as usize == si
-                                            && p.action == InstructionActionKind::Ultimate
-                                    });
-                                    if has_u { ad_dps * 0.14 } else { 0.0 }
-                                })
-                                .sum();
-                            ad_dps + pref_rank_boost + explicit_sub_ults - (ad_prog.len() as f64) * 15.0
-                        }
-                        TierKey::Limit => ad_dps + pref_rank_boost,
-                    };
-                    global_screened.push((rank_val, hyp_idx, ctrl_slot, ad_inputs, ad_prog));
-                }
+        SolveShardTask::Beam {
+            hyp_idx,
+            ctrl_slot,
+            synth_tier,
+        } => {
+            let hyp = &env.hypotheses[*hyp_idx];
+            let prep = &env.prepared_hyps[*hyp_idx];
+            let programs = synthesize_beam_programs(
+                &prep.seed_squad,
+                &req.target,
+                req.scenario,
+                horizon_ms,
+                *ctrl_slot,
+                *synth_tier,
+                &hyp.envelopes,
+                &req.derived_policies,
+            );
+            SolveShardResult::Beam {
+                hyp_idx: *hyp_idx,
+                ctrl_slot: *ctrl_slot,
+                synth_tier: *synth_tier,
+                programs,
             }
         }
-
-        global_screened.sort_by(|a, b| b.0.total_cmp(&a.0));
-
-        // Phase 2B & Phase 3: Deep multi-suit ascent + Exact 1-piece & off-piece-shift
-        //                     hill climbing + Joint Burst Re-Polish on Top Finalists!
-        let top_screen_val = global_screened.first().map(|x| x.0).unwrap_or(0.0);
-        let mut seen_fin_keys = Vec::with_capacity(4);
-        for (scr_val, hyp_idx, ctrl_slot, _, cand_prog) in global_screened {
-            if seen_fin_keys.len() >= 4 {
-                break;
+        SolveShardTask::FastScreen {
+            hyp_idx,
+            ctrl_slot,
+            cushion_milli,
+            raw_program,
+        } => {
+            let hyp = &env.hypotheses[*hyp_idx];
+            let cushion = (*cushion_milli as f64) / 1000.0;
+            let mut sims = 0u32;
+            let (opt_inputs, clean_prog, dps) = optimize_loadout_for_program(
+                catalog,
+                squad_template,
+                hyp,
+                req.gear_scope,
+                &req.target,
+                req.scenario,
+                horizon_ms,
+                *ctrl_slot,
+                raw_program,
+                cushion,
+                false,
+                false,
+                &mut sims,
+            );
+            SolveShardResult::FastScreen {
+                hyp_idx: *hyp_idx,
+                ctrl_slot: *ctrl_slot,
+                cushion_milli: *cushion_milli,
+                sig: build_prog_sig(raw_program),
+                opt_inputs,
+                clean_prog,
+                dps,
+                sims,
             }
-            // Keep scanning up to 4 finalists if our best finalist so far still emitted an audit warning
-            let best_is_clean = best_native.as_ref().is_some_and(|(_, rep, _, _, _, _)| {
-                rep.feasible
-                    && !rep
-                        .issues
-                        .iter()
-                        .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error))
-            });
-            let fin_cap = if tier == TierKey::Easy { 1 } else { 2 };
-            if seen_fin_keys.len() >= fin_cap && best_is_clean {
-                break;
-            }
-            if !seen_fin_keys.is_empty() && best_is_clean && scr_val < top_screen_val * 0.96 {
-                break;
-            }
-            let hyp = &hypotheses[hyp_idx];
-            let sig = build_prog_sig(&cand_prog);
-            let dkey = ProgSigKey {
-                hyp_idx: hyp_idx as u8,
-                ctrl_slot,
-                cushion_milli,
-                sig,
-            };
-            if seen_fin_keys.contains(&dkey) {
-                continue;
-            }
-            seen_fin_keys.push(dkey.clone());
-
+        }
+        SolveShardTask::DeepFinalist {
+            tier,
+            hyp_idx,
+            ctrl_slot,
+            cushion_milli,
+            cand_prog,
+            precomputed_base,
+        } => {
+            let hyp = &env.hypotheses[*hyp_idx];
+            let cushion = (*cushion_milli as f64) / 1000.0;
+            let mut sims = 0u32;
             let base_eq_scope = if req.gear_scope == GearScope::LockedOnly {
                 GearScope::LockedOnly
             } else {
                 GearScope::KeepWeapons
             };
-            let (mut opt_inputs, mut clean_prog, _) =
-                if let Some(cached) = deep_opt_cache.get(&dkey) {
-                    cached.clone()
-                } else {
+            let (base_opt, mut opt_inputs, mut clean_prog) = match precomputed_base {
+                Some((inps, prg, _)) => (None, inps.clone(), prg.clone()),
+                None => {
                     let res = optimize_loadout_for_program(
                         catalog,
-                        &squad_template,
+                        squad_template,
                         hyp,
                         base_eq_scope,
                         &req.target,
                         req.scenario,
                         horizon_ms,
-                        ctrl_slot,
-                        &cand_prog,
+                        *ctrl_slot,
+                        cand_prog,
                         cushion,
                         false,
                         true,
-                        &mut sims_evaluated,
+                        &mut sims,
                     );
-                    deep_opt_cache.insert(dkey, res.clone());
-                    res
-                };
+                    let inps = res.0.clone();
+                    let prg = res.1.clone();
+                    (Some(res), inps, prg)
+                }
+            };
 
             let opt_panels = compute_squad_panels(catalog, &opt_inputs);
             let opt_squad = squad_template.instantiate_with_roles(&opt_panels, &hyp.roles);
@@ -1394,7 +1376,7 @@ pub fn solve_combat_v2(
 
             let mut report = build_tier_solution_report(
                 catalog,
-                tier,
+                *tier,
                 &opt_squad,
                 &req.squad,
                 &opt_inputs,
@@ -1402,22 +1384,20 @@ pub fn solve_combat_v2(
                 &req.target,
                 req.scenario,
                 horizon_ms,
-                ctrl_slot,
+                *ctrl_slot,
                 clean_prog.clone(),
                 false,
                 true,
             );
-            let mut obj = tier_objective_score(tier, req.scenario, primary_slot, &report);
+            let mut obj = tier_objective_score(*tier, req.scenario, primary_slot, &report);
 
-            // Phase 3: Re-run Burst Rollout Beam on the converged optimal gear panels
-            // (re-adapting equipment on `warm_hyp` seeded with `opt_inputs` so already-optimized weapons are kept!)
             if let Some(polished_prog) = polish_program_burst_on_squad(
                 &opt_squad,
                 &req.target,
                 req.scenario,
                 horizon_ms,
-                ctrl_slot,
-                tier,
+                *ctrl_slot,
+                *tier,
                 &req.derived_policies,
                 &clean_prog,
             ) && build_prog_sig(&polished_prog) != build_prog_sig(&clean_prog)
@@ -1431,25 +1411,25 @@ pub fn solve_combat_v2(
                 };
                 let (pol_inputs, pol_clean, _) = optimize_loadout_for_program(
                     catalog,
-                    &squad_template,
+                    squad_template,
                     &warm_hyp,
                     pol_scope,
                     &req.target,
                     req.scenario,
                     horizon_ms,
-                    ctrl_slot,
+                    *ctrl_slot,
                     &polished_prog,
                     cushion,
                     false,
                     true,
-                    &mut sims_evaluated,
+                    &mut sims,
                 );
                 let pol_panels = compute_squad_panels(catalog, &pol_inputs);
                 let pol_squad = squad_template.instantiate_with_roles(&pol_panels, &hyp.roles);
                 let pol_roles = role_reports_for_squad(&pol_squad, &pol_inputs);
                 let pol_rep = build_tier_solution_report(
                     catalog,
-                    tier,
+                    *tier,
                     &pol_squad,
                     &req.squad,
                     &pol_inputs,
@@ -1457,12 +1437,12 @@ pub fn solve_combat_v2(
                     &req.target,
                     req.scenario,
                     horizon_ms,
-                    ctrl_slot,
+                    *ctrl_slot,
                     pol_clean.clone(),
                     false,
                     true,
                 );
-                let pol_obj = tier_objective_score(tier, req.scenario, primary_slot, &pol_rep);
+                let pol_obj = tier_objective_score(*tier, req.scenario, primary_slot, &pol_rep);
                 if pol_rep.feasible && pol_obj > obj + 1e-3 {
                     opt_inputs = pol_inputs;
                     clean_prog = pol_clean;
@@ -1471,50 +1451,53 @@ pub fn solve_combat_v2(
                 }
             }
 
-            if best_native
-                .as_ref()
-                .is_none_or(|(prev_sc, _, _, _, _, _)| obj > *prev_sc)
-            {
-                best_native = Some((obj, report, hyp_idx, ctrl_slot, opt_inputs, clean_prog));
+            SolveShardResult::DeepFinalist {
+                tier: *tier,
+                hyp_idx: *hyp_idx,
+                ctrl_slot: *ctrl_slot,
+                cushion_milli: *cushion_milli,
+                sig: build_prog_sig(cand_prog),
+                base_opt,
+                obj,
+                report: Box::new(report),
+                final_inputs: opt_inputs,
+                final_prog: clean_prog,
+                sims,
             }
         }
-
-        // Phase 4: Monotonic Weapon + Joint Equip Upgrade (`WeaponsAndEquips`)
-        //          Starts strictly from the converged `KeepWeapons` winner `best_native` and only
-        //          accepts an upgrade that monotonically preserves or improves clean DPS & objective!
-        if req.gear_scope == GearScope::WeaponsAndEquips
-            && let Some((
-                ref mut keep_obj,
-                ref mut keep_rep,
-                hyp_idx,
-                ctrl_slot,
-                ref mut keep_inputs,
-                ref mut keep_prog,
-            )) = best_native
-        {
-            let hyp = &hypotheses[hyp_idx];
+        SolveShardTask::WeaponUpgrade {
+            tier,
+            hyp_idx,
+            ctrl_slot,
+            cushion_milli,
+            keep_inputs,
+            keep_prog,
+        } => {
+            let hyp = &env.hypotheses[*hyp_idx];
+            let cushion = (*cushion_milli as f64) / 1000.0;
+            let mut sims = 0u32;
             let mut warm_hyp = hyp.clone();
             warm_hyp.seed_inputs.clone_from(keep_inputs);
             let (wpn_inputs, wpn_prog, _) = optimize_loadout_for_program(
                 catalog,
-                &squad_template,
+                squad_template,
                 &warm_hyp,
                 GearScope::WeaponsAndEquips,
                 &req.target,
                 req.scenario,
                 horizon_ms,
-                ctrl_slot,
+                *ctrl_slot,
                 keep_prog,
                 cushion,
                 false,
                 true,
-                &mut sims_evaluated,
+                &mut sims,
             );
             let any_wpn_diff = wpn_inputs
                 .iter()
                 .zip(keep_inputs.iter())
                 .any(|(a, b)| a.weapon_id != b.weapon_id || a.equip_ids != b.equip_ids);
-            if any_wpn_diff {
+            let upgraded = if any_wpn_diff {
                 let wpn_panels = compute_squad_panels(catalog, &wpn_inputs);
                 let wpn_squad = squad_template.instantiate_with_roles(&wpn_panels, &hyp.roles);
                 let primary_slot = wpn_squad
@@ -1524,7 +1507,7 @@ pub fn solve_combat_v2(
                 let wpn_roles = role_reports_for_squad(&wpn_squad, &wpn_inputs);
                 let wpn_rep = build_tier_solution_report(
                     catalog,
-                    tier,
+                    *tier,
                     &wpn_squad,
                     &req.squad,
                     &wpn_inputs,
@@ -1532,210 +1515,1353 @@ pub fn solve_combat_v2(
                     &req.target,
                     req.scenario,
                     horizon_ms,
-                    ctrl_slot,
+                    *ctrl_slot,
                     wpn_prog.clone(),
                     false,
                     true,
                 );
-                let wpn_obj = tier_objective_score(tier, req.scenario, primary_slot, &wpn_rep);
-                let keep_clean = keep_rep.feasible
-                    && !keep_rep
-                        .issues
-                        .iter()
-                        .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error));
-                let wpn_clean = wpn_rep.feasible
-                    && !wpn_rep
-                        .issues
-                        .iter()
-                        .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error));
-                if wpn_rep.feasible
-                    && (wpn_clean || !keep_clean)
-                    && wpn_rep.elapsed_dps + 1e-4 >= keep_rep.elapsed_dps
-                    && wpn_obj + 1e-3 >= *keep_obj
-                {
-                    *keep_obj = wpn_obj;
-                    *keep_rep = wpn_rep;
-                    *keep_inputs = wpn_inputs;
-                    *keep_prog = wpn_prog;
-                }
+                let wpn_obj = tier_objective_score(*tier, req.scenario, primary_slot, &wpn_rep);
+                Some((wpn_obj, Box::new(wpn_rep), wpn_inputs, wpn_prog))
+            } else {
+                None
+            };
+            SolveShardResult::WeaponUpgrade {
+                tier: *tier,
+                upgraded,
+                sims,
             }
         }
-
-        // Strict tier monotonicity guard (`Limit >= Standard >= Easy` on raw elapsed DPS)
-        let mut best_report = best_native;
-        for (prev_hyp_idx, prev_ctrl, prev_inputs, prev_prog, prev_dps) in &carry_over_solutions {
-            let needs_fallback = best_report.as_ref().is_none_or(|(_, rep, _, _, _, _)| {
-                !rep.feasible || rep.elapsed_dps + 0.5 < *prev_dps
-            });
-            if !needs_fallback {
-                continue;
-            }
-            let hyp = &hypotheses[*prev_hyp_idx];
-            let mut warm_prev = hyp.clone();
-            warm_prev.seed_inputs.clone_from(prev_inputs);
-            let carry_scope = if req.gear_scope == GearScope::LockedOnly {
-                GearScope::LockedOnly
-            } else {
-                GearScope::KeepWeapons
-            };
-            // Re-optimize gear under the CURRENT tier's looser cushion (`0.04 -> 0.005 -> 0.0`)
-            // so carried-over rotations shed unneeded charge pieces and maintain 1-piece optimality!
-            let (reopt_inputs, reopt_prog, _) = optimize_loadout_for_program(
-                catalog,
-                &squad_template,
-                &warm_prev,
-                carry_scope,
-                &req.target,
-                req.scenario,
-                horizon_ms,
-                *prev_ctrl,
-                prev_prog,
-                cushion,
-                true,
-                true,
-                &mut sims_evaluated,
-            );
-            let eval_cand = |inps: Vec<SlotLoadoutInput>, prg: Vec<ProgramInstruction>| {
-                let opt_panels = compute_squad_panels(catalog, &inps);
+        SolveShardTask::FinalReport {
+            tier_idx,
+            tier,
+            win_opt,
+        } => {
+            let report = if let Some((win_hyp_idx, win_ctrl, opt_inputs, win_prog)) = win_opt {
+                let hyp = &env.hypotheses[*win_hyp_idx];
+                let opt_panels = compute_squad_panels(catalog, opt_inputs);
                 let opt_squad = squad_template.instantiate_with_roles(&opt_panels, &hyp.roles);
-                let opt_role_reports = role_reports_for_squad(&opt_squad, &inps);
-                let primary_slot = opt_squad
-                    .iter()
-                    .find(|s| s.role == ResolvedRole::PrimaryCore)
-                    .map(|s| s.slot);
-                let rep = build_tier_solution_report(
+                let opt_role_reports = role_reports_for_squad(&opt_squad, opt_inputs);
+                build_tier_solution_report(
                     catalog,
-                    tier,
+                    *tier,
                     &opt_squad,
                     &req.squad,
-                    &inps,
+                    opt_inputs,
                     &opt_role_reports,
                     &req.target,
                     req.scenario,
                     horizon_ms,
-                    *prev_ctrl,
-                    prg.clone(),
-                    false,
+                    *win_ctrl,
+                    win_prog.clone(),
                     true,
-                );
-                let obj = tier_objective_score(tier, req.scenario, primary_slot, &rep);
-                let clean = rep.feasible
-                    && !rep
-                        .issues
-                        .iter()
-                        .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error));
-                (obj, clean, rep, inps, prg)
+                    true,
+                )
+            } else {
+                let sq = squad_template.instantiate(&req.squad, &env.base_panels);
+                build_tier_solution_report(
+                    catalog,
+                    *tier,
+                    &sq,
+                    &req.squad,
+                    &req.squad,
+                    &env.base_role_reports,
+                    &req.target,
+                    req.scenario,
+                    horizon_ms,
+                    0,
+                    Vec::new(),
+                    true,
+                    true,
+                )
             };
+            SolveShardResult::FinalReport {
+                tier_idx: *tier_idx,
+                report: Box::new(report),
+            }
+        }
+    }
+}
 
-            let cand_reopt = eval_cand(reopt_inputs, reopt_prog);
-            let (obj, cand_clean, report, chosen_inps, chosen_prg) =
-                if cand_reopt.1 && cand_reopt.2.elapsed_dps + 0.5 >= *prev_dps {
-                    cand_reopt
-                } else {
-                    let cand_exact = eval_cand(prev_inputs.clone(), prev_prog.clone());
-                    if cand_exact.1 && (!cand_reopt.1 || cand_exact.2.elapsed_dps > cand_reopt.2.elapsed_dps) {
-                        cand_exact
-                    } else {
-                        cand_reopt
-                    }
+pub enum SolveSessionStep {
+    Pending(Vec<SolveShardTask>),
+    Done(CombatSolveV2Response),
+}
+
+enum TierStage {
+    EnsureBeams,
+    EnsureFastScreen,
+    RankAndStartFinalists,
+    ContinueFinalists,
+    WeaponUpgrade,
+    CarryOverAndRecord,
+}
+
+type WinningNativeTuple = (
+    f64,
+    TierSolutionReport,
+    usize,
+    u8,
+    Vec<SlotLoadoutInput>,
+    Vec<ProgramInstruction>,
+);
+
+type CachedFinalistOutcome = (
+    f64,
+    TierSolutionReport,
+    usize,
+    u8,
+    Vec<SlotLoadoutInput>,
+    Vec<ProgramInstruction>,
+    u32,
+);
+
+pub struct ParallelSolveSession {
+    env: Arc<SharedSolveEnv>,
+    sims_evaluated: u32,
+    pinned_results: Vec<(usize, bool, f64, TierSolutionReport)>,
+    pinned_solution: Option<TierSolutionReport>,
+    beam_cand_cache: FxHashMap<(u8, u8, u8), Vec<SynthesizedProgram>>,
+    fast_screen_cache: FxHashMap<ProgSigKey, (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)>,
+    deep_opt_cache: FxHashMap<ProgSigKey, (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)>,
+    deep_fin_cache: FxHashMap<(u8, ProgSigKey), CachedFinalistOutcome>,
+    in_initial_preload: bool,
+    preload_fast_screen_done: bool,
+    cur_tier_idx: usize,
+    tier_stage: TierStage,
+    cur_screened: Vec<(f64, usize, u8, Vec<SlotLoadoutInput>, Vec<ProgramInstruction>)>,
+    cur_screen_cursor: usize,
+    cur_seen_fin_keys: Vec<ProgSigKey>,
+    cur_best_native: Option<WinningNativeTuple>,
+    std_winner_pair: Option<(usize, u8)>,
+    carry_over_solutions: Vec<(usize, u8, Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)>,
+    tier_final_specs: Vec<(TierKey, Option<(usize, u8, Vec<SlotLoadoutInput>, Vec<ProgramInstruction>)>)>,
+    awaiting_final_reports: bool,
+    final_reports_buf: [Option<TierSolutionReport>; 3],
+}
+
+const ALL_TIERS: [TierKey; 3] = [TierKey::Easy, TierKey::Standard, TierKey::Limit];
+
+impl ParallelSolveSession {
+    pub fn new(env: Arc<SharedSolveEnv>) -> Self {
+        Self {
+            env,
+            sims_evaluated: 0,
+            pinned_results: Vec::new(),
+            pinned_solution: None,
+            beam_cand_cache: FxHashMap::default(),
+            fast_screen_cache: FxHashMap::default(),
+            deep_opt_cache: FxHashMap::default(),
+            deep_fin_cache: FxHashMap::default(),
+            in_initial_preload: true,
+            preload_fast_screen_done: false,
+            cur_tier_idx: 0,
+            tier_stage: TierStage::EnsureBeams,
+            cur_screened: Vec::new(),
+            cur_screen_cursor: 0,
+            cur_seen_fin_keys: Vec::with_capacity(4),
+            cur_best_native: None,
+            std_winner_pair: None,
+            carry_over_solutions: Vec::new(),
+            tier_final_specs: Vec::with_capacity(3),
+            awaiting_final_reports: false,
+            final_reports_buf: [None, None, None],
+        }
+    }
+
+    fn synth_tier_for(&self, tier: TierKey, hyp_idx: usize, ctrl_slot: u8) -> TierKey {
+        let prep = &self.env.prepared_hyps[hyp_idx];
+        if tier == TierKey::Easy {
+            TierKey::Easy
+        } else if !prep.has_zsp_cancel {
+            TierKey::Limit
+        } else if tier == TierKey::Standard {
+            TierKey::Standard
+        } else if self.std_winner_pair.is_none_or(|w| w == (hyp_idx, ctrl_slot)) {
+            TierKey::Limit
+        } else {
+            TierKey::Standard
+        }
+    }
+
+    fn candidates_for(&self, tier: TierKey, hyp_idx: usize, ctrl_slot: u8) -> Vec<SynthesizedProgram> {
+        let prep = &self.env.prepared_hyps[hyp_idx];
+        let synth_tier = self.synth_tier_for(tier, hyp_idx, ctrl_slot);
+        let bkey = (hyp_idx as u8, ctrl_slot, synth_tier as u8);
+        let mut candidates = self.beam_cand_cache.get(&bkey).cloned().unwrap_or_default();
+        if tier == TierKey::Limit
+            && prep.has_zsp_cancel
+            && synth_tier == TierKey::Limit
+            && let Some(std_cands) =
+                self.beam_cand_cache.get(&(hyp_idx as u8, ctrl_slot, TierKey::Standard as u8))
+        {
+            candidates.extend(std_cands.iter().cloned());
+        }
+        if tier == TierKey::Limit
+            && self.env.req.scenario == ScenarioMode::Sustained
+            && let Some(easy_cands) =
+                self.beam_cand_cache.get(&(hyp_idx as u8, ctrl_slot, TierKey::Easy as u8))
+        {
+            candidates.extend(easy_cands.iter().cloned());
+        }
+        candidates
+    }
+
+    fn find_reusable_zero_chg(
+        cache: &FxHashMap<ProgSigKey, (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)>,
+        catalog: &CombatCatalogIndex,
+        hyp: &TacticalHypothesis,
+        hyp_idx: usize,
+        ctrl_slot: u8,
+        cushion_milli: u16,
+        sig: &[ProgSigTuple],
+    ) -> Option<(Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)> {
+        [5u16, 40u16]
+            .into_iter()
+            .filter(|&prev_cm| prev_cm > cushion_milli)
+            .find_map(|prev_cm| {
+                let prev_key = ProgSigKey {
+                    hyp_idx: hyp_idx as u8,
+                    ctrl_slot,
+                    cushion_milli: prev_cm,
+                    sig: sig.to_vec(),
                 };
-
-            if best_report.as_ref().is_none_or(|(_, cur_rep, _, _, _, _)| {
-                let cur_clean = cur_rep.feasible
-                    && !cur_rep
-                        .issues
+                cache.get(&prev_key).and_then(|res| {
+                    let unconstrained_zero_chg = res
+                        .0
                         .iter()
-                        .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error));
-                (cand_clean && !cur_clean)
-                    || (cand_clean == cur_clean
-                        && ((report.feasible && !cur_rep.feasible)
-                            || (report.feasible == cur_rep.feasible
-                                && report.elapsed_dps > cur_rep.elapsed_dps + 0.5)))
-            }) {
-                best_report = Some((
+                        .zip(hyp.universes.iter())
+                        .all(|(inp, uopt)| {
+                            uopt.as_ref().is_none_or(|u| u.is_fully_locked)
+                                || (count_charge_pieces(catalog, &inp.equip_ids) == 0
+                                    && inp
+                                        .equip_ids
+                                        .iter()
+                                        .filter(|id| id.contains("suit_usp02"))
+                                        .count()
+                                        < 3)
+                        });
+                    unconstrained_zero_chg.then(|| res.clone())
+                })
+            })
+    }
+
+    pub fn start(&mut self, catalog: &CombatCatalogIndex) -> SolveSessionStep {
+        let mut tasks = Vec::new();
+        if self.env.req.pinned_program.is_some() {
+            for hyp_idx in 0..self.env.hypotheses.len() {
+                tasks.push(SolveShardTask::Pinned { hyp_idx });
+            }
+        }
+        let mut seen_beams: FxHashSet<(u8, u8, u8)> = FxHashSet::default();
+        for tier in [TierKey::Easy, TierKey::Standard, TierKey::Limit] {
+            for (hyp_idx, prep) in self.env.prepared_hyps.iter().enumerate() {
+                for &ctrl_slot in &prep.ctrl_candidates {
+                    let synth_tier = self.synth_tier_for(tier, hyp_idx, ctrl_slot);
+                    let bkey = (hyp_idx as u8, ctrl_slot, synth_tier as u8);
+                    if seen_beams.insert(bkey) {
+                        tasks.push(SolveShardTask::Beam {
+                            hyp_idx,
+                            ctrl_slot,
+                            synth_tier,
+                        });
+                    }
+                }
+            }
+        }
+        if !tasks.is_empty() {
+            return SolveSessionStep::Pending(tasks);
+        }
+        self.in_initial_preload = false;
+        self.advance(catalog)
+    }
+
+    pub fn resume(
+        &mut self,
+        catalog: &CombatCatalogIndex,
+        results: Vec<SolveShardResult>,
+    ) -> SolveSessionStep {
+        for res in results {
+            match res {
+                SolveShardResult::Pinned {
+                    hyp_idx,
+                    feasible,
+                    dps,
+                    report,
+                    sims,
+                } => {
+                    self.sims_evaluated += sims;
+                    self.pinned_results.push((hyp_idx, feasible, dps, *report));
+                }
+                SolveShardResult::Beam {
+                    hyp_idx,
+                    ctrl_slot,
+                    synth_tier,
+                    programs,
+                } => {
+                    self.beam_cand_cache
+                        .insert((hyp_idx as u8, ctrl_slot, synth_tier as u8), programs);
+                }
+                SolveShardResult::FastScreen {
+                    hyp_idx,
+                    ctrl_slot,
+                    cushion_milli,
+                    sig,
+                    opt_inputs,
+                    clean_prog,
+                    dps,
+                    sims,
+                } => {
+                    self.sims_evaluated += sims;
+                    let skey = ProgSigKey {
+                        hyp_idx: hyp_idx as u8,
+                        ctrl_slot,
+                        cushion_milli,
+                        sig,
+                    };
+                    self.fast_screen_cache
+                        .entry(skey)
+                        .or_insert((opt_inputs, clean_prog, dps));
+                }
+                SolveShardResult::DeepFinalist {
+                    tier,
+                    hyp_idx,
+                    ctrl_slot,
+                    cushion_milli,
+                    sig,
+                    base_opt,
                     obj,
                     report,
-                    *prev_hyp_idx,
-                    *prev_ctrl,
-                    chosen_inps,
-                    chosen_prg,
-                ));
-            }
-        }
-
-        if let Some((_, mut winning, win_hyp_idx, win_ctrl, win_inputs, win_prog)) = best_report {
-            if tier == TierKey::Standard {
-                std_winner_pair = Some((win_hyp_idx, win_ctrl));
-            }
-            carry_over_solutions.push((
-                win_hyp_idx,
-                win_ctrl,
-                win_inputs,
-                win_prog,
-                winning.elapsed_dps,
-            ));
-            let hyp = &hypotheses[win_hyp_idx];
-            let opt_inputs: Vec<SlotLoadoutInput> = req
-                .squad
-                .iter()
-                .enumerate()
-                .map(|(i, base)| {
-                    let mut m = base.clone();
-                    if let Some(ch) = winning.squad_loadout.iter().find(|g| g.slot as usize == i) {
-                        m.weapon_id = ch.weapon_id.clone();
-                        m.equip_ids = ch.equip_ids.clone();
+                    final_inputs,
+                    final_prog,
+                    sims,
+                } => {
+                    let dkey = ProgSigKey {
+                        hyp_idx: hyp_idx as u8,
+                        ctrl_slot,
+                        cushion_milli,
+                        sig,
+                    };
+                    if let Some(bopt) = base_opt {
+                        self.deep_opt_cache.entry(dkey.clone()).or_insert(bopt);
                     }
-                    m
-                })
+                    if self.cur_tier_idx < ALL_TIERS.len()
+                        && tier == ALL_TIERS[self.cur_tier_idx]
+                    {
+                        self.sims_evaluated += sims;
+                        if self
+                            .cur_best_native
+                            .as_ref()
+                            .is_none_or(|(prev_sc, _, _, _, _, _)| obj > *prev_sc)
+                        {
+                            self.cur_best_native = Some((
+                                obj,
+                                *report,
+                                hyp_idx,
+                                ctrl_slot,
+                                final_inputs,
+                                final_prog,
+                            ));
+                        }
+                    } else {
+                        self.deep_fin_cache.insert(
+                            (tier as u8, dkey),
+                            (
+                                obj,
+                                *report,
+                                hyp_idx,
+                                ctrl_slot,
+                                final_inputs,
+                                final_prog,
+                                sims,
+                            ),
+                        );
+                    }
+                }
+                SolveShardResult::WeaponUpgrade {
+                    tier: _,
+                    upgraded,
+                    sims,
+                } => {
+                    self.sims_evaluated += sims;
+                    if let (
+                        Some((wpn_obj, wpn_rep, wpn_inputs, wpn_prog)),
+                        Some((keep_obj, keep_rep, _, _, keep_inputs, keep_prog)),
+                    ) = (upgraded, self.cur_best_native.as_mut())
+                    {
+                        let keep_clean = keep_rep.feasible
+                            && !keep_rep.issues.iter().any(|i| {
+                                matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error)
+                            });
+                        let wpn_clean = wpn_rep.feasible
+                            && !wpn_rep.issues.iter().any(|i| {
+                                matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error)
+                            });
+                        if wpn_rep.feasible
+                            && (wpn_clean || !keep_clean)
+                            && wpn_rep.elapsed_dps + 1e-4 >= keep_rep.elapsed_dps
+                            && wpn_obj + 1e-3 >= *keep_obj
+                        {
+                            *keep_obj = wpn_obj;
+                            *keep_rep = *wpn_rep;
+                            *keep_inputs = wpn_inputs;
+                            *keep_prog = wpn_prog;
+                        }
+                    }
+                }
+                SolveShardResult::FinalReport { tier_idx, report } => {
+                    if tier_idx < 3 {
+                        self.final_reports_buf[tier_idx] = Some(*report);
+                    }
+                }
+            }
+        }
+        self.advance(catalog)
+    }
+
+    fn advance(&mut self, catalog: &CombatCatalogIndex) -> SolveSessionStep {
+        if self.in_initial_preload {
+            self.in_initial_preload = false;
+            if !self.pinned_results.is_empty() {
+                self.pinned_results.sort_by_key(|x| x.0);
+                let mut best_pinned: Option<(bool, f64, TierSolutionReport)> = None;
+                for (_, feas, dps, rep) in self.pinned_results.drain(..) {
+                    if best_pinned
+                        .as_ref()
+                        .is_none_or(|(bf, bd, _)| (feas && !*bf) || (feas == *bf && dps > *bd))
+                    {
+                        best_pinned = Some((feas, dps, rep));
+                    }
+                }
+                self.pinned_solution = best_pinned.map(|(_, _, r)| r);
+            }
+
+            // Preload parallel FastScreen batch across Easy (40), non-overlapping Standard (5),
+            // and (when no hypothesis uses zero-SP cancel) non-overlapping Limit (0)!
+            if !self.preload_fast_screen_done {
+                self.preload_fast_screen_done = true;
+                let mut tasks = Vec::new();
+                let mut seen_sigs: FxHashSet<(u8, u8, Vec<ProgSigTuple>)> = FxHashSet::default();
+                let mut queued_keys: FxHashSet<ProgSigKey> = FxHashSet::default();
+                let any_zsp_cancel = self.env.prepared_hyps.iter().any(|p| p.has_zsp_cancel);
+                let preload_tiers: &[TierKey] = if any_zsp_cancel {
+                    &[TierKey::Easy, TierKey::Standard]
+                } else {
+                    &[TierKey::Easy, TierKey::Standard, TierKey::Limit]
+                };
+
+                for &tier in preload_tiers {
+                    let cushion_milli = (tier_charge_cushion(tier) * 1000.0).round() as u16;
+                    for (hyp_idx, prep) in self.env.prepared_hyps.iter().enumerate() {
+                        for &ctrl_slot in &prep.ctrl_candidates {
+                            let cands = self.candidates_for(tier, hyp_idx, ctrl_slot);
+                            for cand in cands {
+                                if tier == TierKey::Standard
+                                    && cand.has_zero_sp_cancel
+                                    && !cand.has_preferred_policy
+                                {
+                                    continue;
+                                }
+                                let sig = build_prog_sig(&cand.program);
+                                if !seen_sigs.insert((hyp_idx as u8, ctrl_slot, sig.clone())) {
+                                    continue;
+                                }
+                                let skey = ProgSigKey {
+                                    hyp_idx: hyp_idx as u8,
+                                    ctrl_slot,
+                                    cushion_milli,
+                                    sig,
+                                };
+                                if queued_keys.insert(skey) {
+                                    tasks.push(SolveShardTask::FastScreen {
+                                        hyp_idx,
+                                        ctrl_slot,
+                                        cushion_milli,
+                                        raw_program: cand.program,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                if !tasks.is_empty() {
+                    return SolveSessionStep::Pending(tasks);
+                }
+            }
+        }
+
+        if self.awaiting_final_reports {
+            let tiers_out: Vec<TierSolutionReport> = self
+                .final_reports_buf
+                .iter_mut()
+                .filter_map(Option::take)
                 .collect();
-            let opt_panels = compute_squad_panels(catalog, &opt_inputs);
-            let opt_squad = squad_template.instantiate_with_roles(&opt_panels, &hyp.roles);
-            let opt_role_reports = role_reports_for_squad(&opt_squad, &opt_inputs);
-            winning = build_tier_solution_report(
-                catalog,
-                tier,
-                &opt_squad,
-                &req.squad,
-                &opt_inputs,
-                &opt_role_reports,
-                &req.target,
-                req.scenario,
-                horizon_ms,
-                win_ctrl,
-                winning.program,
-                true,
-                true,
-            );
-            tiers_out.push(winning);
-        } else {
-            let sq = squad_template.instantiate(&req.squad, &base_panels);
-            tiers_out.push(build_tier_solution_report(
-                catalog,
-                tier,
-                &sq,
-                &req.squad,
-                &req.squad,
-                &base_role_reports,
-                &req.target,
-                req.scenario,
-                horizon_ms,
-                0,
-                Vec::new(),
-                true,
-                true,
-            ));
+            return SolveSessionStep::Done(CombatSolveV2Response {
+                ok: true,
+                error: None,
+                tiers: tiers_out,
+                pinned_solution: self.pinned_solution.take(),
+                derived_policies: self.env.derived_policies.clone(),
+                sims_evaluated: self.sims_evaluated,
+                search_complete: true,
+            });
+        }
+
+        loop {
+            if self.cur_tier_idx >= ALL_TIERS.len() {
+                self.awaiting_final_reports = true;
+                let tasks: Vec<SolveShardTask> = self
+                    .tier_final_specs
+                    .iter()
+                    .enumerate()
+                    .map(|(tier_idx, (tier, win_opt))| SolveShardTask::FinalReport {
+                        tier_idx,
+                        tier: *tier,
+                        win_opt: win_opt.clone(),
+                    })
+                    .collect();
+                return SolveSessionStep::Pending(tasks);
+            }
+
+            let tier = ALL_TIERS[self.cur_tier_idx];
+            let cushion = tier_charge_cushion(tier);
+            let cushion_milli = (cushion * 1000.0).round() as u16;
+
+            match self.tier_stage {
+                TierStage::EnsureBeams => {
+                    let mut beam_tasks = Vec::new();
+                    let mut seen_b: FxHashSet<(u8, u8, u8)> = FxHashSet::default();
+                    for (hyp_idx, prep) in self.env.prepared_hyps.iter().enumerate() {
+                        for &ctrl_slot in &prep.ctrl_candidates {
+                            let synth_tier = self.synth_tier_for(tier, hyp_idx, ctrl_slot);
+                            let bkey = (hyp_idx as u8, ctrl_slot, synth_tier as u8);
+                            if !self.beam_cand_cache.contains_key(&bkey) && seen_b.insert(bkey) {
+                                beam_tasks.push(SolveShardTask::Beam {
+                                    hyp_idx,
+                                    ctrl_slot,
+                                    synth_tier,
+                                });
+                            }
+                        }
+                    }
+                    self.tier_stage = TierStage::EnsureFastScreen;
+                    if !beam_tasks.is_empty() {
+                        return SolveSessionStep::Pending(beam_tasks);
+                    }
+                }
+                TierStage::EnsureFastScreen => {
+                    let mut fs_tasks = Vec::new();
+                    let mut queued: FxHashSet<ProgSigKey> = FxHashSet::default();
+                    for (hyp_idx, hyp) in self.env.hypotheses.iter().enumerate() {
+                        let prep = &self.env.prepared_hyps[hyp_idx];
+                        for &ctrl_slot in &prep.ctrl_candidates {
+                            let cands = self.candidates_for(tier, hyp_idx, ctrl_slot);
+                            for cand in cands {
+                                if tier == TierKey::Standard
+                                    && cand.has_zero_sp_cancel
+                                    && !cand.has_preferred_policy
+                                {
+                                    continue;
+                                }
+                                let sig = build_prog_sig(&cand.program);
+                                let skey = ProgSigKey {
+                                    hyp_idx: hyp_idx as u8,
+                                    ctrl_slot,
+                                    cushion_milli,
+                                    sig: sig.clone(),
+                                };
+                                if self.fast_screen_cache.contains_key(&skey) {
+                                    continue;
+                                }
+                                if let Some(reused) = Self::find_reusable_zero_chg(
+                                    &self.fast_screen_cache,
+                                    catalog,
+                                    hyp,
+                                    hyp_idx,
+                                    ctrl_slot,
+                                    cushion_milli,
+                                    &sig,
+                                ) {
+                                    self.fast_screen_cache.insert(skey, reused);
+                                    continue;
+                                }
+                                if queued.insert(skey) {
+                                    fs_tasks.push(SolveShardTask::FastScreen {
+                                        hyp_idx,
+                                        ctrl_slot,
+                                        cushion_milli,
+                                        raw_program: cand.program,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    self.tier_stage = TierStage::RankAndStartFinalists;
+                    if !fs_tasks.is_empty() {
+                        return SolveSessionStep::Pending(fs_tasks);
+                    }
+                }
+                TierStage::RankAndStartFinalists => {
+                    self.cur_screened = self.rank_screened_for_tier(tier);
+                    self.cur_screen_cursor = 0;
+                    self.cur_seen_fin_keys.clear();
+                    self.cur_best_native = None;
+                    self.tier_stage = TierStage::ContinueFinalists;
+                }
+                TierStage::ContinueFinalists => {
+                    let top_screen_val = self.cur_screened.first().map(|x| x.0).unwrap_or(0.0);
+                    let fin_cap = if tier == TierKey::Easy { 1 } else { 2 };
+
+                    let mut fin_tasks = Vec::new();
+                    while self.cur_screen_cursor < self.cur_screened.len() {
+                        let best_is_clean =
+                            self.cur_best_native
+                                .as_ref()
+                                .is_some_and(|(_, rep, _, _, _, _)| {
+                                    rep.feasible
+                                        && !rep.issues.iter().any(|i| {
+                                            matches!(
+                                                i.severity,
+                                                AuditSeverity::Warn | AuditSeverity::Error
+                                            )
+                                        })
+                                });
+                        if self.cur_seen_fin_keys.len() >= 4 {
+                            break;
+                        }
+                        if self.cur_seen_fin_keys.len() >= fin_cap && best_is_clean {
+                            break;
+                        }
+                        let (scr_val, hyp_idx, ctrl_slot, _, ref cand_prog) =
+                            self.cur_screened[self.cur_screen_cursor];
+                        if !self.cur_seen_fin_keys.is_empty()
+                            && best_is_clean
+                            && scr_val < top_screen_val * 0.96
+                        {
+                            break;
+                        }
+                        if !fin_tasks.is_empty()
+                            && (self.cur_seen_fin_keys.len() >= fin_cap
+                                || scr_val < top_screen_val * 0.96)
+                        {
+                            break;
+                        }
+
+                        self.cur_screen_cursor += 1;
+                        let sig = build_prog_sig(cand_prog);
+                        let dkey = ProgSigKey {
+                            hyp_idx: hyp_idx as u8,
+                            ctrl_slot,
+                            cushion_milli,
+                            sig: sig.clone(),
+                        };
+                        if self.cur_seen_fin_keys.contains(&dkey) {
+                            continue;
+                        }
+                        self.cur_seen_fin_keys.push(dkey.clone());
+
+                        if let Some((obj, rep, h_idx, c_slot, f_inps, f_prg, sims)) =
+                            self.deep_fin_cache.remove(&(tier as u8, dkey.clone()))
+                        {
+                            self.sims_evaluated += sims;
+                            if self
+                                .cur_best_native
+                                .as_ref()
+                                .is_none_or(|(prev_sc, _, _, _, _, _)| obj > *prev_sc)
+                            {
+                                self.cur_best_native =
+                                    Some((obj, rep, h_idx, c_slot, f_inps, f_prg));
+                            }
+                            continue;
+                        }
+
+                        let cand_prog = cand_prog.clone();
+                        let hyp = &self.env.hypotheses[hyp_idx];
+                        let precomputed_base = if let Some(cached) = self.deep_opt_cache.get(&dkey)
+                        {
+                            Some(cached.clone())
+                        } else if let Some(reused) = Self::find_reusable_zero_chg(
+                            &self.deep_opt_cache,
+                            catalog,
+                            hyp,
+                            hyp_idx,
+                            ctrl_slot,
+                            cushion_milli,
+                            &sig,
+                        ) {
+                            self.deep_opt_cache.insert(dkey, reused.clone());
+                            Some(reused)
+                        } else {
+                            None
+                        };
+
+                        fin_tasks.push(SolveShardTask::DeepFinalist {
+                            tier,
+                            hyp_idx,
+                            ctrl_slot,
+                            cushion_milli,
+                            cand_prog,
+                            precomputed_base,
+                        });
+
+                        if self.cur_seen_fin_keys.len() >= fin_cap {
+                            break;
+                        }
+                    }
+
+                    if !fin_tasks.is_empty() {
+                        self.append_lookahead_parallel_tasks(catalog, &mut fin_tasks);
+                        return SolveSessionStep::Pending(fin_tasks);
+                    }
+                    self.tier_stage = TierStage::WeaponUpgrade;
+                }
+                TierStage::WeaponUpgrade => {
+                    self.tier_stage = TierStage::CarryOverAndRecord;
+                    if self.env.req.gear_scope == GearScope::WeaponsAndEquips
+                        && let Some((_, _, hyp_idx, ctrl_slot, ref keep_inputs, ref keep_prog)) =
+                            self.cur_best_native
+                    {
+                        return SolveSessionStep::Pending(vec![SolveShardTask::WeaponUpgrade {
+                            tier,
+                            hyp_idx,
+                            ctrl_slot,
+                            cushion_milli,
+                            keep_inputs: keep_inputs.clone(),
+                            keep_prog: keep_prog.clone(),
+                        }]);
+                    }
+                }
+                TierStage::CarryOverAndRecord => {
+                    let req = &self.env.req;
+                    let horizon_ms = self.env.horizon_ms;
+                    let squad_template = &self.env.squad_template;
+                    let hypotheses = &self.env.hypotheses;
+
+                    let mut best_report = self.cur_best_native.take();
+                    for (prev_hyp_idx, prev_ctrl, prev_inputs, prev_prog, prev_dps) in
+                        &self.carry_over_solutions
+                    {
+                        let needs_fallback =
+                            best_report.as_ref().is_none_or(|(_, rep, _, _, _, _)| {
+                                !rep.feasible || rep.elapsed_dps + 0.5 < *prev_dps
+                            });
+                        if !needs_fallback {
+                            continue;
+                        }
+                        let hyp = &hypotheses[*prev_hyp_idx];
+                        let mut warm_prev = hyp.clone();
+                        warm_prev.seed_inputs.clone_from(prev_inputs);
+                        let carry_scope = if req.gear_scope == GearScope::LockedOnly {
+                            GearScope::LockedOnly
+                        } else {
+                            GearScope::KeepWeapons
+                        };
+                        let (reopt_inputs, reopt_prog, _) = optimize_loadout_for_program(
+                            catalog,
+                            squad_template,
+                            &warm_prev,
+                            carry_scope,
+                            &req.target,
+                            req.scenario,
+                            horizon_ms,
+                            *prev_ctrl,
+                            prev_prog,
+                            cushion,
+                            true,
+                            true,
+                            &mut self.sims_evaluated,
+                        );
+                        let eval_cand =
+                            |inps: Vec<SlotLoadoutInput>, prg: Vec<ProgramInstruction>| {
+                                let opt_panels = compute_squad_panels(catalog, &inps);
+                                let opt_squad =
+                                    squad_template.instantiate_with_roles(&opt_panels, &hyp.roles);
+                                let opt_role_reports = role_reports_for_squad(&opt_squad, &inps);
+                                let primary_slot = opt_squad
+                                    .iter()
+                                    .find(|s| s.role == ResolvedRole::PrimaryCore)
+                                    .map(|s| s.slot);
+                                let rep = build_tier_solution_report(
+                                    catalog,
+                                    tier,
+                                    &opt_squad,
+                                    &req.squad,
+                                    &inps,
+                                    &opt_role_reports,
+                                    &req.target,
+                                    req.scenario,
+                                    horizon_ms,
+                                    *prev_ctrl,
+                                    prg.clone(),
+                                    false,
+                                    true,
+                                );
+                                let obj =
+                                    tier_objective_score(tier, req.scenario, primary_slot, &rep);
+                                let clean = rep.feasible
+                                    && !rep.issues.iter().any(|i| {
+                                        matches!(
+                                            i.severity,
+                                            AuditSeverity::Warn | AuditSeverity::Error
+                                        )
+                                    });
+                                (obj, clean, rep, inps, prg)
+                            };
+
+                        let cand_reopt = eval_cand(reopt_inputs, reopt_prog);
+                        let (obj, cand_clean, report, chosen_inps, chosen_prg) =
+                            if cand_reopt.1 && cand_reopt.2.elapsed_dps + 0.5 >= *prev_dps {
+                                cand_reopt
+                            } else {
+                                let cand_exact = eval_cand(prev_inputs.clone(), prev_prog.clone());
+                                if cand_exact.1
+                                    && (!cand_reopt.1
+                                        || cand_exact.2.elapsed_dps > cand_reopt.2.elapsed_dps)
+                                {
+                                    cand_exact
+                                } else {
+                                    cand_reopt
+                                }
+                            };
+
+                        if best_report
+                            .as_ref()
+                            .is_none_or(|(_, cur_rep, _, _, _, _)| {
+                                let cur_clean = cur_rep.feasible
+                                    && !cur_rep.issues.iter().any(|i| {
+                                        matches!(
+                                            i.severity,
+                                            AuditSeverity::Warn | AuditSeverity::Error
+                                        )
+                                    });
+                                (cand_clean && !cur_clean)
+                                    || (cand_clean == cur_clean
+                                        && ((report.feasible && !cur_rep.feasible)
+                                            || (report.feasible == cur_rep.feasible
+                                                && report.elapsed_dps
+                                                    > cur_rep.elapsed_dps + 0.5)))
+                            })
+                        {
+                            best_report = Some((
+                                obj,
+                                report,
+                                *prev_hyp_idx,
+                                *prev_ctrl,
+                                chosen_inps,
+                                chosen_prg,
+                            ));
+                        }
+                    }
+
+                    if let Some((_, winning, win_hyp_idx, win_ctrl, win_inputs, win_prog)) =
+                        best_report
+                    {
+                        if tier == TierKey::Standard {
+                            self.std_winner_pair = Some((win_hyp_idx, win_ctrl));
+                        }
+                        self.carry_over_solutions.push((
+                            win_hyp_idx,
+                            win_ctrl,
+                            win_inputs,
+                            win_prog,
+                            winning.elapsed_dps,
+                        ));
+                        let opt_inputs: Vec<SlotLoadoutInput> = req
+                            .squad
+                            .iter()
+                            .enumerate()
+                            .map(|(i, base)| {
+                                let mut m = base.clone();
+                                if let Some(ch) =
+                                    winning.squad_loadout.iter().find(|g| g.slot as usize == i)
+                                {
+                                    m.weapon_id = ch.weapon_id.clone();
+                                    m.equip_ids = ch.equip_ids.clone();
+                                }
+                                m
+                            })
+                            .collect();
+                        self.tier_final_specs.push((
+                            tier,
+                            Some((win_hyp_idx, win_ctrl, opt_inputs, winning.program)),
+                        ));
+                    } else {
+                        self.tier_final_specs.push((tier, None));
+                    }
+
+                    self.cur_tier_idx += 1;
+                    self.tier_stage = TierStage::EnsureBeams;
+                }
+            }
         }
     }
 
-    CombatSolveV2Response {
-        ok: true,
-        error: None,
-        tiers: tiers_out,
-        pinned_solution,
-        derived_policies,
-        sims_evaluated,
-        search_complete: true,
+    fn rank_screened_for_tier(
+        &self,
+        tier: TierKey,
+    ) -> Vec<(
+        f64,
+        usize,
+        u8,
+        Vec<SlotLoadoutInput>,
+        Vec<ProgramInstruction>,
+    )> {
+        let req = &self.env.req;
+        let cushion_milli = (tier_charge_cushion(tier) * 1000.0).round() as u16;
+        let mut global_screened = Vec::new();
+        let user_has_prefer = req
+            .derived_policies
+            .iter()
+            .any(|dp| dp.mode == crate::combat::api::DerivedMovePolicyMode::Prefer);
+
+        for (hyp_idx, _hyp) in self.env.hypotheses.iter().enumerate() {
+            let prep = &self.env.prepared_hyps[hyp_idx];
+            for &ctrl_slot in &prep.ctrl_candidates {
+                let cands = self.candidates_for(tier, hyp_idx, ctrl_slot);
+                for cand in cands {
+                    if tier == TierKey::Standard
+                        && cand.has_zero_sp_cancel
+                        && !cand.has_preferred_policy
+                    {
+                        continue;
+                    }
+                    let skey = ProgSigKey {
+                        hyp_idx: hyp_idx as u8,
+                        ctrl_slot,
+                        cushion_milli,
+                        sig: build_prog_sig(&cand.program),
+                    };
+                    let Some((ad_inputs, ad_prog, ad_dps)) =
+                        self.fast_screen_cache.get(&skey).cloned()
+                    else {
+                        continue;
+                    };
+                    let pref_rank_boost = if user_has_prefer && cand.has_preferred_policy {
+                        ad_dps * 0.12
+                    } else {
+                        0.0
+                    };
+                    let rank_val = match tier {
+                        TierKey::Easy => {
+                            (ad_dps + pref_rank_boost)
+                                * if cand.has_tail_variation { 0.85 } else { 1.0 }
+                                - (ad_prog.len() as f64) * 120.0
+                        }
+                        TierKey::Standard => {
+                            let explicit_sub_ults: f64 = req
+                                .squad
+                                .iter()
+                                .enumerate()
+                                .take(4)
+                                .filter(|(_, inp)| {
+                                    inp.role_intent == crate::combat::api::RoleIntent::SubCore
+                                })
+                                .map(|(si, _)| {
+                                    let has_u = ad_prog.iter().any(|p| {
+                                        p.slot as usize == si
+                                            && p.action == InstructionActionKind::Ultimate
+                                    });
+                                    if has_u { ad_dps * 0.14 } else { 0.0 }
+                                })
+                                .sum();
+                            ad_dps + pref_rank_boost + explicit_sub_ults
+                                - (ad_prog.len() as f64) * 15.0
+                        }
+                        TierKey::Limit => ad_dps + pref_rank_boost,
+                    };
+                    global_screened.push((rank_val, hyp_idx, ctrl_slot, ad_inputs, ad_prog));
+                }
+            }
+        }
+        global_screened.sort_by(|a, b| b.0.total_cmp(&a.0));
+        global_screened
     }
+
+    /// Fills idle worker slots during a small `DeepFinalist` wave with guaranteed, zero-waste
+    /// non-overlapping `FastScreen` and top-`fin_cap` `DeepFinalist` shards from subsequent tiers,
+    /// strictly preserving cross-tier 0-charge cache reuse (`sims_evaluated` and outputs 100% unchanged).
+    fn append_lookahead_parallel_tasks(
+        &mut self,
+        catalog: &CombatCatalogIndex,
+        tasks: &mut Vec<SolveShardTask>,
+    ) {
+        let mut in_flight_base_sigs: FxHashSet<(u8, u8, Vec<ProgSigTuple>)> = FxHashSet::default();
+        for t in tasks.iter() {
+            if let SolveShardTask::DeepFinalist {
+                hyp_idx,
+                ctrl_slot,
+                cand_prog,
+                precomputed_base,
+                ..
+            } = t
+                && precomputed_base.is_none()
+            {
+                in_flight_base_sigs.insert((*hyp_idx as u8, *ctrl_slot, build_prog_sig(cand_prog)));
+            }
+        }
+
+        let any_zsp_cancel = self.env.prepared_hyps.iter().any(|p| p.has_zsp_cancel);
+        let mut in_flight_fs_sigs: FxHashSet<(u8, u8, Vec<ProgSigTuple>)> = FxHashSet::default();
+
+        for fut_idx in (self.cur_tier_idx + 1)..ALL_TIERS.len() {
+            let fut_tier = ALL_TIERS[fut_idx];
+            if fut_tier == TierKey::Limit && any_zsp_cancel && self.std_winner_pair.is_none() {
+                continue;
+            }
+            let fut_cm = (tier_charge_cushion(fut_tier) * 1000.0).round() as u16;
+
+            // 1. Check/populate `fast_screen_cache` for `fut_tier`, queuing any non-overlapping misses
+            let mut all_fs_ready = true;
+            let mut queued_fs: FxHashSet<ProgSigKey> = FxHashSet::default();
+            for (hyp_idx, hyp) in self.env.hypotheses.iter().enumerate() {
+                let prep = &self.env.prepared_hyps[hyp_idx];
+                for &ctrl_slot in &prep.ctrl_candidates {
+                    let synth_tier = self.synth_tier_for(fut_tier, hyp_idx, ctrl_slot);
+                    if !self
+                        .beam_cand_cache
+                        .contains_key(&(hyp_idx as u8, ctrl_slot, synth_tier as u8))
+                    {
+                        all_fs_ready = false;
+                        continue;
+                    }
+                    let cands = self.candidates_for(fut_tier, hyp_idx, ctrl_slot);
+                    for cand in cands {
+                        if fut_tier == TierKey::Standard
+                            && cand.has_zero_sp_cancel
+                            && !cand.has_preferred_policy
+                        {
+                            continue;
+                        }
+                        let sig = build_prog_sig(&cand.program);
+                        let skey = ProgSigKey {
+                            hyp_idx: hyp_idx as u8,
+                            ctrl_slot,
+                            cushion_milli: fut_cm,
+                            sig: sig.clone(),
+                        };
+                        if self.fast_screen_cache.contains_key(&skey) {
+                            continue;
+                        }
+                        if let Some(reused) = Self::find_reusable_zero_chg(
+                            &self.fast_screen_cache,
+                            catalog,
+                            hyp,
+                            hyp_idx,
+                            ctrl_slot,
+                            fut_cm,
+                            &sig,
+                        ) {
+                            self.fast_screen_cache.insert(skey, reused);
+                            continue;
+                        }
+                        all_fs_ready = false;
+                        if in_flight_fs_sigs.contains(&(hyp_idx as u8, ctrl_slot, sig.clone())) {
+                            continue;
+                        }
+                        if queued_fs.insert(skey) {
+                            in_flight_fs_sigs.insert((hyp_idx as u8, ctrl_slot, sig));
+                            tasks.push(SolveShardTask::FastScreen {
+                                hyp_idx,
+                                ctrl_slot,
+                                cushion_milli: fut_cm,
+                                raw_program: cand.program,
+                            });
+                        }
+                    }
+                }
+            }
+
+            if !all_fs_ready {
+                continue;
+            }
+
+            // 2. All FastScreens for `fut_tier` are ready: speculate guaranteed initial finalists (`0..fin_cap` within 96% of top)!
+            let screened = self.rank_screened_for_tier(fut_tier);
+            let top_val = screened.first().map(|x| x.0).unwrap_or(0.0);
+            let fut_cap = if fut_tier == TierKey::Easy { 1 } else { 2 };
+            let mut seen_fut_keys: Vec<ProgSigKey> = Vec::with_capacity(fut_cap);
+
+            for (scr_val, hyp_idx, ctrl_slot, _, cand_prog) in screened {
+                if !seen_fut_keys.is_empty() && scr_val < top_val * 0.96 {
+                    break;
+                }
+                let sig = build_prog_sig(&cand_prog);
+                let dkey = ProgSigKey {
+                    hyp_idx: hyp_idx as u8,
+                    ctrl_slot,
+                    cushion_milli: fut_cm,
+                    sig: sig.clone(),
+                };
+                if seen_fut_keys.contains(&dkey) {
+                    continue;
+                }
+                seen_fut_keys.push(dkey.clone());
+
+                if !self.deep_fin_cache.contains_key(&(fut_tier as u8, dkey.clone()))
+                    && !in_flight_base_sigs.contains(&(hyp_idx as u8, ctrl_slot, sig.clone()))
+                {
+                    let hyp = &self.env.hypotheses[hyp_idx];
+                    let precomputed_base = if let Some(cached) = self.deep_opt_cache.get(&dkey) {
+                        Some(cached.clone())
+                    } else if let Some(reused) = Self::find_reusable_zero_chg(
+                        &self.deep_opt_cache,
+                        catalog,
+                        hyp,
+                        hyp_idx,
+                        ctrl_slot,
+                        fut_cm,
+                        &sig,
+                    ) {
+                        self.deep_opt_cache.insert(dkey, reused.clone());
+                        Some(reused)
+                    } else {
+                        in_flight_base_sigs.insert((hyp_idx as u8, ctrl_slot, sig));
+                        None
+                    };
+
+                    tasks.push(SolveShardTask::DeepFinalist {
+                        tier: fut_tier,
+                        hyp_idx,
+                        ctrl_slot,
+                        cushion_milli: fut_cm,
+                        cand_prog,
+                        precomputed_base,
+                    });
+                }
+
+                if seen_fut_keys.len() >= fut_cap {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn execute_shards_native_parallel(
+    catalog: &CombatCatalogIndex,
+    env: &SharedSolveEnv,
+    tasks: &[SolveShardTask],
+) -> Vec<SolveShardResult> {
+    let n_tasks = tasks.len();
+    if n_tasks <= 1 {
+        return tasks
+            .iter()
+            .map(|t| execute_solve_shard(catalog, env, t))
+            .collect();
+    }
+    let max_threads = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 8))
+        .unwrap_or(4)
+        .min(n_tasks);
+    if max_threads <= 1 {
+        return tasks
+            .iter()
+            .map(|t| execute_solve_shard(catalog, env, t))
+            .collect();
+    }
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    let results: Vec<std::sync::Mutex<Option<SolveShardResult>>> =
+        (0..n_tasks).map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..max_threads {
+            s.spawn(|| {
+                loop {
+                    let i = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= n_tasks {
+                        break;
+                    }
+                    let out = execute_solve_shard(catalog, env, &tasks[i]);
+                    *results[i].lock().unwrap() = Some(out);
+                }
+            });
+        }
+    });
+    results
+        .into_iter()
+        .map(|m| m.into_inner().unwrap().expect("shard result missing"))
+        .collect()
+}
+
+pub fn solve_combat_v2_serial(
+    catalog: &CombatCatalogIndex,
+    req: &CombatSolveV2Request,
+) -> CombatSolveV2Response {
+    let env = match SharedSolveEnv::build(catalog, req) {
+        Ok(e) => Arc::new(e),
+        Err(msg) => return CombatSolveV2Response::err(msg),
+    };
+    let mut session = ParallelSolveSession::new(Arc::clone(&env));
+    let mut step = session.start(catalog);
+    while let SolveSessionStep::Pending(tasks) = step {
+        let results: Vec<SolveShardResult> = tasks
+            .iter()
+            .map(|t| execute_solve_shard(catalog, &env, t))
+            .collect();
+        step = session.resume(catalog, results);
+    }
+    match step {
+        SolveSessionStep::Done(resp) => resp,
+        SolveSessionStep::Pending(_) => unreachable!(),
+    }
+}
+
+pub fn solve_combat_v2(
+    catalog: &CombatCatalogIndex,
+    req: &CombatSolveV2Request,
+) -> CombatSolveV2Response {
+    #[cfg(target_arch = "wasm32")]
+    {
+        solve_combat_v2_serial(catalog, req)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let env = match SharedSolveEnv::build(catalog, req) {
+            Ok(e) => Arc::new(e),
+            Err(msg) => return CombatSolveV2Response::err(msg),
+        };
+        let mut session = ParallelSolveSession::new(Arc::clone(&env));
+        let mut step = session.start(catalog);
+        while let SolveSessionStep::Pending(tasks) = step {
+            let results = execute_shards_native_parallel(catalog, &env, &tasks);
+            step = session.resume(catalog, results);
+        }
+        match step {
+            SolveSessionStep::Done(resp) => resp,
+            SolveSessionStep::Pending(_) => unreachable!(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoordinatorStepWire {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub done: bool,
+    #[serde(default)]
+    pub tasks: Vec<SolveShardTask>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response: Option<CombatSolveV2Response>,
+}
+
+impl CoordinatorStepWire {
+    pub fn err(msg: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            error: Some(msg.into()),
+            done: true,
+            tasks: Vec::new(),
+            response: None,
+        }
+    }
+
+    fn from_step(step: SolveSessionStep) -> Self {
+        match step {
+            SolveSessionStep::Pending(tasks) => Self {
+                ok: true,
+                error: None,
+                done: false,
+                tasks,
+                response: None,
+            },
+            SolveSessionStep::Done(resp) => Self {
+                ok: resp.ok,
+                error: resp.error.clone(),
+                done: true,
+                tasks: Vec::new(),
+                response: Some(resp),
+            },
+        }
+    }
+}
+
+thread_local! {
+    static WORKER_SOLVE_ENV: RefCell<Option<(u32, Arc<SharedSolveEnv>)>> = const { RefCell::new(None) };
+    static COORDINATOR_SESSION: RefCell<Option<(u32, ParallelSolveSession)>> = const { RefCell::new(None) };
+}
+
+pub fn session_start_v2(
+    catalog: &CombatCatalogIndex,
+    session_id: u32,
+    req: &CombatSolveV2Request,
+) -> CoordinatorStepWire {
+    let env = match SharedSolveEnv::build(catalog, req) {
+        Ok(e) => Arc::new(e),
+        Err(msg) => return CoordinatorStepWire::err(msg),
+    };
+    WORKER_SOLVE_ENV.with(|cell| {
+        *cell.borrow_mut() = Some((session_id, Arc::clone(&env)));
+    });
+    let mut session = ParallelSolveSession::new(env);
+    let step = session.start(catalog);
+    let wire = CoordinatorStepWire::from_step(step);
+    COORDINATOR_SESSION.with(|cell| {
+        *cell.borrow_mut() = if wire.done {
+            None
+        } else {
+            Some((session_id, session))
+        };
+    });
+    wire
+}
+
+pub fn session_resume_v2(
+    catalog: &CombatCatalogIndex,
+    session_id: u32,
+    results: Vec<SolveShardResult>,
+) -> CoordinatorStepWire {
+    COORDINATOR_SESSION.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some((active_id, ref mut session)) = *borrow else {
+            return CoordinatorStepWire::err("活跃求解会话不存在或已结束");
+        };
+        if active_id != session_id {
+            return CoordinatorStepWire::err("求解会话 ID 已过期");
+        }
+        let step = session.resume(catalog, results);
+        let wire = CoordinatorStepWire::from_step(step);
+        if wire.done {
+            *borrow = None;
+        }
+        wire
+    })
+}
+
+pub fn seed_worker_env_v2(
+    catalog: &CombatCatalogIndex,
+    session_id: u32,
+    req: &CombatSolveV2Request,
+) -> Result<(), String> {
+    let already_seeded = WORKER_SOLVE_ENV.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|(sid, _)| *sid == session_id)
+    });
+    if already_seeded {
+        return Ok(());
+    }
+    let env = Arc::new(SharedSolveEnv::build(catalog, req)?);
+    WORKER_SOLVE_ENV.with(|cell| {
+        *cell.borrow_mut() = Some((session_id, env));
+    });
+    Ok(())
+}
+
+pub fn exec_worker_shard_v2(
+    catalog: &CombatCatalogIndex,
+    session_id: u32,
+    task: &SolveShardTask,
+) -> Result<SolveShardResult, String> {
+    let env = WORKER_SOLVE_ENV.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .and_then(|(sid, env)| (*sid == session_id).then(|| Arc::clone(env)))
+    });
+    let Some(env) = env else {
+        return Err(format!("Worker 未缓存会话 {session_id} 的求解上下文"));
+    };
+    Ok(execute_solve_shard(catalog, &env, task))
 }
 
 pub fn replay_combat_v2(
