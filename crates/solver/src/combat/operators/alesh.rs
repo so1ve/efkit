@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TacticalContract, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec,
+    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect,
+    WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -117,9 +117,9 @@ impl OperatorKit for Kit {
             280,
             820,
             Cue::BattleHookFreeze,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
-        battle.consumes_team_reaction_for_self = has_cryst;
+        battle.consumes_team_reaction_for_self = false;
         battle.cue_hint = if has_cryst {
             "消冰冻结回技"
         } else {
@@ -127,13 +127,11 @@ impl OperatorKit for Kit {
         };
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("凿孔底钓术尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需消耗附着、异常或源石结晶触发凿孔底钓术")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "凿孔底钓术尚在冷却中",
+            "需消耗附着、异常或源石结晶触发凿孔底钓术",
+            0,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -154,7 +152,7 @@ impl OperatorKit for Kit {
             1250,
             840,
             [(300, Cue::UltTidalCast)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "挂冰回技力";
         out.push(ult);
@@ -288,32 +286,5 @@ impl OperatorKit for Kit {
             }
             _ => {}
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsInflictionConsumed {
-                elem_filter: ElemFilter::AllSpell,
-            },
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Combo,
-            net_sp_gain_milli: (self.combo_guaranteed_atb * 1000.0).round() as i64,
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Ultimate,
-            elem: Elem::Cryst,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Ultimate,
-            net_sp_gain_milli: (self.ult_atb * 1000.0).round() as i64,
-        });
     }
 }

@@ -130,10 +130,24 @@ interface RawSquadPresetDef {
 
 function resolvePreviewWeaponId(
   opId: OperatorId,
-  overrideWeaponId?: string
+  overrideWeaponId?: string,
+  roleIntent: RoleIntent = "auto"
 ): string {
   if (overrideWeaponId && COMBAT_CATALOG.weapons[overrideWeaponId]) {
     return overrideWeaponId;
+  }
+  if (
+    opId === OPERATOR_ID.kay &&
+    (roleIntent === "primary_core" || roleIntent === "sub_core") &&
+    COMBAT_CATALOG.weapons["wpn_lance_0011"]
+  ) {
+    return "wpn_lance_0011";
+  }
+  if (
+    opId === OPERATOR_ID.arcane &&
+    COMBAT_CATALOG.weapons["wpn_funnel_0016"]
+  ) {
+    return "wpn_funnel_0016";
   }
   const catOp = getCombatOperator(opId);
   if (!catOp) return "";
@@ -147,7 +161,11 @@ function buildMemberPreview(
 ): SquadMemberPreview {
   const opId = OPERATOR_ID[spec.slug];
   const meta = OPERATOR_META[opId];
-  const weaponId = resolvePreviewWeaponId(opId, spec.overrideWeaponId);
+  const weaponId = resolvePreviewWeaponId(
+    opId,
+    spec.overrideWeaponId,
+    spec.roleIntent
+  );
   const wpn = COMBAT_CATALOG.weapons[weaponId];
   const isMainControl = pinnedMainName
     ? meta.name === pinnedMainName

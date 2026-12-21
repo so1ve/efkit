@@ -1,11 +1,10 @@
-use crate::combat::api::{Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
+    LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView,
+    TargetEntityKind, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -98,6 +97,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
+        let has_crystal = view.has_target_entity(TargetEntityKind::OriginiumCrystal);
         let mut battle = LocalMoveSpec::battle(
             "battle",
             self.skills.battle,
@@ -105,23 +105,21 @@ impl OperatorKit for Kit {
             300,
             840,
             Cue::BattleCrush,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.consumes_team_reaction_for_self = true;
-        battle.cue_hint = if view.target_has_originium_crystal {
+        battle.cue_hint = if has_crystal {
             "碎结晶猛击"
         } else {
             "猛击消破防"
         };
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("锁闭序列尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需队友施放连携技后触发锁闭序列")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "锁闭序列尚在冷却中",
+            "需队友施放连携技后触发锁闭序列",
+            0,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -142,7 +140,7 @@ impl OperatorKit for Kit {
             1350,
             900,
             [(340, Cue::UltBombard)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "碎结晶核爆";
         out.push(ult);
@@ -158,9 +156,12 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleCrush => {
                 let mut mult = self.battle_mult;
-                if view.target_has_originium_crystal {
+                if view.has_target_entity(TargetEntityKind::OriginiumCrystal) {
                     state.crystal_active = false;
-                    fx.emit(WorldEffect::SetTargetOriginiumCrystal { active: false });
+                    fx.emit(WorldEffect::SetTargetEntity {
+                        kind: TargetEntityKind::OriginiumCrystal,
+                        active: false,
+                    });
                     self.emit_crystal_break_atk(fx);
                     mult += 4.0;
                     if self.potential >= 1 {
@@ -183,7 +184,10 @@ impl OperatorKit for Kit {
             }
             Cue::ComboCrystal => {
                 state.crystal_active = true;
-                fx.emit(WorldEffect::SetTargetOriginiumCrystal { active: true });
+                fx.emit(WorldEffect::SetTargetEntity {
+                    kind: TargetEntityKind::OriginiumCrystal,
+                    active: true,
+                });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
                     self.combo_mult,
@@ -199,9 +203,12 @@ impl OperatorKit for Kit {
             }
             Cue::UltBombard => {
                 let mut mult = self.ult_mult;
-                if view.target_has_originium_crystal {
+                if view.has_target_entity(TargetEntityKind::OriginiumCrystal) {
                     state.crystal_active = false;
-                    fx.emit(WorldEffect::SetTargetOriginiumCrystal { active: false });
+                    fx.emit(WorldEffect::SetTargetEntity {
+                        kind: TargetEntityKind::OriginiumCrystal,
+                        active: false,
+                    });
                     self.emit_crystal_break_atk(fx);
                     mult += self.ult_crystal_bonus_mult;
                     if self.potential >= 3 {
@@ -264,7 +271,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut Vec<HudBadgeSpec>,
     ) {
-        if view.target_has_originium_crystal {
+        if view.has_target_entity(TargetEntityKind::OriginiumCrystal) {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_name: Self::OP.zh_name().to_string(),
@@ -279,73 +286,27 @@ impl OperatorKit for Kit {
             });
         }
     }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnAllyCombo,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Combo,
-            form_id: "combo",
-            elem_filter: ElemFilter::Exact(Elem::Physical),
-            dur_combat_ms: 15_000,
-            is_damage_pool: false,
-            value_weight: 200,
-        });
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::ConsumesPhysBreak {
-                action: InstructionActionKind::Battle,
-                form_id: "battle",
-                min_stacks: 2,
-                kind: PhysAnomalyKind::Crush,
-            });
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Physical,
-                first_hit_combat_ms: 340,
-                last_hit_combat_ms: 340,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: 940,
-            });
-        }
-    }
 }
 
 impl Kit {
     fn emit_crystal_break_atk(&self, fx: &mut ScopedEffectEmitter<'_, Cue>) {
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-            key: "endministrator_crystal_atk",
-            label: "本质瓦解攻刃",
-            kind: BuffKind::SelfAtk,
-            elem_filter: ElemFilter::All,
-            value: self.crystal_break_atk,
-            dur_combat_ms: 15_000,
-            triggers_changxi: false,
-            triggers_spell_vuln_wpn: false,
-            triggers_phys_vuln_wpn_from_battle: None,
-        }));
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+            "endministrator_crystal_atk",
+            "本质瓦解攻刃",
+            BuffKind::SelfAtk,
+            ElemFilter::All,
+            self.crystal_break_atk,
+            15_000,
+        )));
         if self.potential >= 2 {
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                key: "endministrator_p2_others_atk",
-                label: "权能映射队友攻刃",
-                kind: BuffKind::TeamOthersAtk,
-                elem_filter: ElemFilter::All,
-                value: self.crystal_break_atk * 0.5,
-                dur_combat_ms: 15_000,
-                triggers_changxi: false,
-                triggers_spell_vuln_wpn: false,
-                triggers_phys_vuln_wpn_from_battle: None,
-            }));
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                "endministrator_p2_others_atk",
+                "权能映射队友攻刃",
+                BuffKind::TeamOthersAtk,
+                ElemFilter::All,
+                self.crystal_break_atk * 0.5,
+                15_000,
+            )));
         }
     }
 }

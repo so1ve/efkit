@@ -1,12 +1,10 @@
-use crate::combat::api::{
-    DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole,
-};
+use crate::combat::api::{AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule,
-    CompileView, CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag,
-    HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PaletteExtraMove,
-    PhysAnomalyKind, ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect,
+    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
+    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
+    PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect,
     WorldView, standard_attack_chain,
 };
 
@@ -91,6 +89,13 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile {
+            support_scaling_attrs: &[AttrKey::Will],
+            ..Default::default()
+        }
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -114,9 +119,11 @@ impl OperatorKit for Kit {
             740,
             Cue::BattleDeployUnit,
             if unit_live {
-                Some("场上已有守备单元，可触发连携或施放区域肃清")
+                Some(MoveBlock::AlreadyActive {
+                    hint: "场上已有守备单元，可触发连携或施放区域肃清",
+                })
             } else {
-                view.sp_block_reason(100_000)
+                view.sp_block(100_000)
             },
         );
         deploy.cue_hint = "返半格布雷";
@@ -130,9 +137,11 @@ impl OperatorKit for Kit {
             720,
             Cue::BattleCancelUnit,
             if !unit_live {
-                Some("需场上存在存活的守备单元方可施放区域肃清")
+                Some(MoveBlock::Prerequisite {
+                    hint: "需场上存在存活的守备单元方可施放区域肃清",
+                })
             } else {
-                view.sp_block_reason(50_000)
+                view.sp_block(50_000)
             },
         );
         cancel.icon_kind = "battle_sub1";
@@ -145,11 +154,18 @@ impl OperatorKit for Kit {
         let cc_active =
             view.active_combo_prompt.is_some() || view.target_frozen || view.target_immobilized;
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("逐次集中射击尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "逐次集中射击尚在冷却中",
+            })
         } else if !unit_live {
-            Some("需场上有存活的便携式守备单元")
+            Some(MoveBlock::Prerequisite {
+                hint: "需场上有存活的便携式守备单元",
+            })
         } else if !cc_active {
-            Some("需目标受击飞、倒地、冻结或定身控制触发逐次集中射击")
+            Some(MoveBlock::NeedsTargetState {
+                hint: "需目标受击飞、倒地、冻结或定身控制触发逐次集中射击",
+            })
         } else {
             None
         };
@@ -173,7 +189,7 @@ impl OperatorKit for Kit {
             1300,
             880,
             [(300, Cue::UltDirectSnipe)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "破防挂物脆";
         out.push(ult);
@@ -200,17 +216,14 @@ impl OperatorKit for Kit {
             }
             Cue::BattleCancelUnit => {
                 state.unit_expires_ms = 0;
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "mimino_phys_amp",
-                    label: "守备区物理增幅",
-                    kind: BuffKind::TeamAmp,
-                    elem_filter: ElemFilter::Exact(Elem::Physical),
-                    value: self.cancel_amp,
-                    dur_combat_ms: 15_000,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "mimino_phys_amp",
+                    "守备区物理增幅",
+                    BuffKind::TeamAmp,
+                    ElemFilter::Exact(Elem::Physical),
+                    self.cancel_amp,
+                    15_000,
+                )));
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
                     applied_cc: false,
@@ -226,22 +239,18 @@ impl OperatorKit for Kit {
                 )));
             }
             Cue::ComboFocusFire => {
-                fx.emit(WorldEffect::TriggerComboLaunchWeaponProc);
                 let mut mult = self.combo_mult;
                 if state.unit_expires_ms > view.combat_ms {
                     state.unit_expires_ms = 0;
                     mult += self.combo_unit_det_mult;
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "mimino_phys_amp",
-                        label: "强化守备物理增幅",
-                        kind: BuffKind::TeamAmp,
-                        elem_filter: ElemFilter::Exact(Elem::Physical),
-                        value: self.combo_unit_amp,
-                        dur_combat_ms: 15_000,
-                        triggers_changxi: true,
-                        triggers_spell_vuln_wpn: false,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "mimino_phys_amp",
+                        "强化守备物理增幅",
+                        BuffKind::TeamAmp,
+                        ElemFilter::Exact(Elem::Physical),
+                        self.combo_unit_amp,
+                        15_000,
+                    )));
                     fx.emit(WorldEffect::ApplyPhysAnomaly {
                         kind: PhysAnomalyKind::Break,
                         applied_cc: false,
@@ -265,17 +274,14 @@ impl OperatorKit for Kit {
             Cue::UltDirectSnipe => {
                 let vul = (self.vuln_base + (view.runtime_will as f64) * self.vuln_per_will)
                     .min(self.vuln_cap);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "mimino_ult_phys_vuln",
-                    label: "直接瞄准物理脆弱",
-                    kind: BuffKind::EnemyVuln,
-                    elem_filter: ElemFilter::Exact(Elem::Physical),
-                    value: vul,
-                    dur_combat_ms: 12_000,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: Some(false),
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "mimino_ult_phys_vuln",
+                    "直接瞄准物理脆弱",
+                    BuffKind::EnemyVuln,
+                    ElemFilter::Exact(Elem::Physical),
+                    vul,
+                    12_000,
+                )));
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
                     applied_cc: true,
@@ -344,52 +350,6 @@ impl OperatorKit for Kit {
                 total_sec: Some(15.0),
             });
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnTargetControlledAfterBattleArm,
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Battle,
-            net_sp_gain_milli: 50_000,
-        });
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Battle,
-            stacks_added: 1,
-        });
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Combo,
-            stacks_added: 1,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Combo,
-            form_id: "combo",
-            elem_filter: ElemFilter::Exact(Elem::Physical),
-            dur_combat_ms: 15_000,
-            is_damage_pool: false,
-            value_weight: 160,
-        });
-        out.push(TacticalContract::DerivedFollowUp {
-            trigger_action: InstructionActionKind::Battle,
-            follow_action: InstructionActionKind::Battle,
-            follow_form_id: "mimino_cancel",
-            policy_key: "mimino_unit_detonate",
-            ergonomics_cost: 14,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::Exact(Elem::Physical),
-            dur_combat_ms: 12_000,
-            is_damage_pool: false,
-            value_weight: 220,
-        });
     }
 
     fn derived_policies(&self, _view: TeamStaticView<'_>, out: &mut Vec<DerivedPolicyMeta>) {

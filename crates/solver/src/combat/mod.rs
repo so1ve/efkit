@@ -10,8 +10,9 @@ pub mod report;
 use self::api::{
     CombatReplayV2Request, CombatReplayV2Response, CombatSolveV2Request, CombatSolveV2Response,
     CombatTablesV2Request, CombatTablesV2Response, ComputePanelsRequest, ComputePanelsResponse,
+    Elem,
 };
-use self::build::panel::compute_squad_panels;
+use self::build::panel::{compute_squad_panels, populate_panel_gear_contributions};
 use self::catalog::{global_catalog, init_global_catalog};
 use self::plan::contract::{build_squad_palettes, resolve_squad_roles};
 use self::plan::solve::{replay_combat_v2, solve_combat_v2};
@@ -39,9 +40,29 @@ pub fn compute_panels(req: &ComputePanelsRequest) -> ComputePanelsResponse {
     let (raw_roles, resolved_roles, derived_policies) =
         resolve_squad_roles(cat, &req.squad, &compiled);
     let palette_by_slot = build_squad_palettes(cat, &req.squad, &compiled, &raw_roles);
+    let slot0_elem = compiled
+        .first()
+        .and_then(|p| p.as_ref())
+        .map(|p| p.report.element)
+        .unwrap_or(Elem::Physical);
     let panels = compiled
         .into_iter()
-        .map(|opt| opt.map(|p| p.report))
+        .enumerate()
+        .map(|(idx, opt)| {
+            opt.map(|mut p| {
+                if let Some(inp) = req.squad.get(idx) {
+                    populate_panel_gear_contributions(
+                        cat,
+                        inp,
+                        idx as u8,
+                        slot0_elem,
+                        p.op_idx,
+                        &mut p.report,
+                    );
+                }
+                p.report
+            })
+        })
         .collect();
     ComputePanelsResponse {
         ok: true,

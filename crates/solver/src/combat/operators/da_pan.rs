@@ -1,11 +1,10 @@
-use crate::combat::api::{Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
+    LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter,
+    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -109,7 +108,7 @@ impl OperatorKit for Kit {
             300,
             860,
             Cue::BattleWokToss,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "挑飞叠破防";
         out.push(battle);
@@ -120,9 +119,14 @@ impl OperatorKit for Kit {
             self.combo_cd_ms
         };
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("加料！尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "加料！尚在冷却中",
+            })
         } else if view.target_break_stacks < 4 {
-            Some("目标破防未满4层，加料！未解锁")
+            Some(MoveBlock::NeedsTargetState {
+                hint: "目标破防未满4层，加料！未解锁",
+            })
         } else {
             None
         };
@@ -147,7 +151,7 @@ impl OperatorKit for Kit {
             1350,
             1020,
             [(380, Cue::UltStirFry)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "叠2层破防";
         out.push(ult);
@@ -247,17 +251,14 @@ impl OperatorKit for Kit {
             && consumed_break_stacks > 0
             && self.crush_dmg_per_stack > 0.0
         {
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                key: "dapan_crush_phys",
-                label: "勾芡物理增伤",
-                kind: BuffKind::SelfDmg,
-                elem_filter: ElemFilter::Exact(Elem::Physical),
-                value: self.crush_dmg_per_stack * (consumed_break_stacks.min(4) as f64),
-                dur_combat_ms: 10_000,
-                triggers_changxi: false,
-                triggers_spell_vuln_wpn: false,
-                triggers_phys_vuln_wpn_from_battle: None,
-            }));
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                "dapan_crush_phys",
+                "勾芡物理增伤",
+                BuffKind::SelfDmg,
+                ElemFilter::Exact(Elem::Physical),
+                self.crush_dmg_per_stack * (consumed_break_stacks.min(4) as f64),
+                10_000,
+            )));
         }
     }
 
@@ -275,64 +276,11 @@ impl OperatorKit for Kit {
                 element: Elem::Physical,
                 label: "备菜".to_string(),
                 value_text: format!("{}次", state.prep_charges),
-                icon_slot: "ult".to_string(),
+                icon_slot: "ultimate".to_string(),
                 stacks: Some(state.prep_charges),
                 max_stacks: Some(self.prep_max_charges.max(1)),
                 remain_sec: Some(rem),
                 total_sec: Some(20.0),
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnPhysBreakApplied { min_stacks: 4 },
-        });
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Battle,
-            stacks_added: 1,
-        });
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Ultimate,
-            stacks_added: 2,
-        });
-        if role == ResolvedRole::PrimaryCore {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Combo,
-                form_id: "combo",
-                elem: Elem::Physical,
-                first_hit_combat_ms: 300,
-                last_hit_combat_ms: 300,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 4,
-                prefers_damage_pool: false,
-                priority: 920,
-            });
-        }
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Physical,
-                first_hit_combat_ms: 380,
-                last_hit_combat_ms: 380,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: if role == ResolvedRole::PrimaryCore {
-                    910
-                } else {
-                    850
-                },
             });
         }
     }

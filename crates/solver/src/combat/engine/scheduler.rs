@@ -8,15 +8,17 @@ use crate::combat::api::{
 use crate::combat::engine::damage::{deal_hit_damage, settle_fixed_true_damage, upsert_buff};
 use crate::combat::engine::reactions::{
     apply_arts_infliction, apply_phys_anomaly, consume_arts_anomalies, consume_arts_infliction,
-    on_buff_applied_gear_hooks, on_combo_launch_weapon_proc, on_heal_proc_gear_hooks,
-    on_skill_cast_start, on_skill_sp_recovered_gear_hooks, trigger_forced_arts_anomaly,
+    on_buff_applied_gear_hooks, on_heal_proc_gear_hooks, on_skill_cast_start,
+    on_skill_sp_recovered_gear_hooks, on_status_effect_gear_hooks, trigger_forced_arts_anomaly,
 };
 use crate::combat::engine::world::{
-    DamagePoolInstance, MAX_SP_MILLI, OneShotSpRefundCoupon, SquadSlotStatic, WorldState,
+    ActiveFieldInstance, DamagePoolInstance, MAX_SP_MILLI, OneShotSpRefundCoupon, SquadSlotStatic,
+    WorldState,
 };
 use crate::combat::operators::{
-    CombatFact, EffectEmitter, EnergySourceTag, HitOrder, HitSkillKind, InlineCues, LocalCueEnum,
-    MoveDescriptor, MoveList, WorldEffect,
+    BuffKind, BuffRequest, CombatFact, EffectEmitter, ElemFilter, EnergySourceTag, FieldKind,
+    HitOrder, HitSkillKind, InlineCues, LocalCueEnum, MoveBlock, MoveDescriptor, MoveList,
+    TargetEntityKind, WorldEffect,
 };
 
 #[derive(Clone, Debug)]
@@ -45,10 +47,16 @@ enum EventPayload {
         program_index: Option<usize>,
         cast_kind: HitSkillKind,
         pending_sp_convert_milli: i64,
+        drains_tail: bool,
     },
     PlungeHit {
         slot: u8,
         program_index: Option<usize>,
+    },
+    FieldExpiry {
+        owner_slot: u8,
+        kind: FieldKind,
+        opened_combat_ms: u64,
     },
     DamagePoolExpiry {
         owner_slot: u8,
@@ -131,6 +139,7 @@ pub struct SimulationResult {
     pub any_blocked: bool,
 }
 
+#[derive(Clone)]
 struct SchedulerCtx<'a> {
     squad: &'a [SquadSlotStatic],
     horizon_combat_ms: Option<u64>,
@@ -164,7 +173,6 @@ impl<'a> SchedulerCtx<'a> {
         if reset_stage_to_zero {
             self.controller_stage_idx = 0;
         }
-        // Trim un-landed chain span in trace if cancelled mid-windup
         if let Some(span_idx) = self.active_chain_span_idx.take()
             && !self.active_chain_hit_landed
             && span_idx + 1 == world.trace.controller_chains.len()
@@ -193,8 +201,7 @@ impl<'a> SchedulerCtx<'a> {
         }
 
         let spec = {
-            let has_fn = |k: &str| world.has_buff_key(k);
-            let view = world.make_world_view(ctrl_slot, self.squad, &has_fn);
+            let view = world.make_world_view(ctrl_slot, self.squad);
             ctrl_static
                 .kit
                 .attack_chain_spec(&world.slots[ctrl_slot].local_state, view)
@@ -288,14 +295,52 @@ impl<'a> SchedulerCtx<'a> {
         }
     }
 
-    fn has_pending_operator_cues(&self, now_cb: u64) -> bool {
+    fn has_pending_active_cues(&self) -> bool {
         self.queue.iter().any(|ev| {
-            ev.at_combat_ms <= now_cb + 2_200
-                && matches!(
-                    ev.payload,
-                    EventPayload::OperatorCue { .. } | EventPayload::PlungeHit { .. }
-                )
+            matches!(
+                ev.payload,
+                EventPayload::OperatorCue {
+                    drains_tail: true,
+                    ..
+                } | EventPayload::PlungeHit { .. }
+            )
         })
+    }
+
+    fn broadcast_facts(&mut self, world: &mut WorldState, mut pending_facts: Vec<CombatFact>) {
+        let mut hops = 0u8;
+        while !pending_facts.is_empty() && hops < 8 {
+            hops += 1;
+            let batch: Vec<CombatFact> = std::mem::take(&mut pending_facts);
+            for fact in &batch {
+                for listener_idx in 0..self.squad.len() {
+                    let mut listener_fx = Vec::new();
+                    {
+                        let view = world.make_world_view(listener_idx, self.squad);
+                        let mut local_state = world.slots[listener_idx].local_state.clone();
+                        let mut emitter = EffectEmitter::new(&mut listener_fx);
+                        self.squad[listener_idx].kit.on_fact(
+                            &mut local_state,
+                            fact,
+                            view,
+                            &mut emitter,
+                        );
+                        world.slots[listener_idx].local_state = local_state;
+                    }
+                    if !listener_fx.is_empty() {
+                        let mut dummy_sp = 0i64;
+                        self.apply_effect_batch(
+                            world,
+                            listener_idx,
+                            HitSkillKind::Other,
+                            &mut dummy_sp,
+                            listener_fx,
+                            &mut pending_facts,
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn process_effects_and_facts(
@@ -343,40 +388,8 @@ impl<'a> SchedulerCtx<'a> {
             }
         }
 
-        // Breadth-first fact broadcast (capped at 8 hops to guarantee termination)
-        let mut hops = 0u8;
-        while !pending_facts.is_empty() && hops < 8 {
-            hops += 1;
-            let batch: Vec<CombatFact> = std::mem::take(&mut pending_facts);
-            for fact in &batch {
-                for listener_idx in 0..self.squad.len() {
-                    let mut listener_fx = Vec::new();
-                    {
-                        let has_fn = |k: &str| world.has_buff_key(k);
-                        let view = world.make_world_view(listener_idx, self.squad, &has_fn);
-                        let mut local_state = world.slots[listener_idx].local_state.clone();
-                        let mut emitter = EffectEmitter::new(&mut listener_fx);
-                        self.squad[listener_idx].kit.on_fact(
-                            &mut local_state,
-                            fact,
-                            view,
-                            &mut emitter,
-                        );
-                        world.slots[listener_idx].local_state = local_state;
-                    }
-                    if !listener_fx.is_empty() {
-                        let mut dummy_sp = 0i64;
-                        self.apply_effect_batch(
-                            world,
-                            listener_idx,
-                            HitSkillKind::Other,
-                            &mut dummy_sp,
-                            listener_fx,
-                            &mut pending_facts,
-                        );
-                    }
-                }
-            }
+        if !pending_facts.is_empty() {
+            self.broadcast_facts(world, pending_facts);
         }
 
         world.trace.active_program_index = prev_prog;
@@ -578,6 +591,13 @@ impl<'a> SchedulerCtx<'a> {
                     upsert_buff(world, slot_idx as u8, &req);
                     on_buff_applied_gear_hooks(world, slot_idx as u8, self.squad, &req);
                 }
+                WorldEffect::ApplyStatusEffect {
+                    kind,
+                    dur_combat_ms,
+                } => {
+                    let _ = dur_combat_ms;
+                    on_status_effect_gear_hooks(world, slot_idx as u8, self.squad, kind);
+                }
                 WorldEffect::ApplyAllAlliesSelfArts {
                     key,
                     label,
@@ -588,17 +608,14 @@ impl<'a> SchedulerCtx<'a> {
                         upsert_buff(
                             world,
                             tidx as u8,
-                            &crate::combat::operators::BuffRequest {
+                            &BuffRequest::new(
                                 key,
                                 label,
-                                kind: crate::combat::operators::BuffKind::SelfArts,
-                                elem_filter: crate::combat::operators::ElemFilter::All,
+                                BuffKind::SelfArts,
+                                ElemFilter::All,
                                 value,
                                 dur_combat_ms,
-                                triggers_changxi: false,
-                                triggers_spell_vuln_wpn: false,
-                                triggers_phys_vuln_wpn_from_battle: None,
-                            },
+                            ),
                         );
                     }
                 }
@@ -669,7 +686,6 @@ impl<'a> SchedulerCtx<'a> {
                         let pool = world.target.damage_pools.remove(pos);
                         let owner_fslot = self.squad[slot_idx].slot;
                         if world.trace.enabled {
-                            // Truncate open trace buff span to exact settlement instant
                             if let Some(sp) = world.trace.buff_spans.iter_mut().rev().find(|b| {
                                 b.category == "pool"
                                     && b.owner_slot == Some(owner_fslot)
@@ -689,6 +705,75 @@ impl<'a> SchedulerCtx<'a> {
                             label,
                             pending_facts,
                         );
+                    }
+                }
+                WorldEffect::OpenField {
+                    kind,
+                    dur_combat_ms,
+                    label,
+                } => {
+                    let exp = now + dur_combat_ms;
+                    let field_key_prefix = format!("field_{}_", kind as u8);
+                    if world.trace.enabled {
+                        for sp in &mut world.trace.buff_spans {
+                            if sp.key.starts_with(&field_key_prefix) && sp.end_combat_ms > now {
+                                sp.end_combat_ms = now;
+                                sp.end_elapsed_ms = world.clock.elapsed_ms;
+                            }
+                        }
+                    }
+                    world.active_fields.retain(|f| f.kind != kind);
+                    world.active_fields.push(ActiveFieldInstance {
+                        owner_slot: slot_idx as u8,
+                        kind,
+                        label,
+                        opened_combat_ms: now,
+                        expires_combat_ms: exp,
+                    });
+                    if world.trace.enabled {
+                        let owner_fslot = self.squad[slot_idx].slot;
+                        world
+                            .trace
+                            .buff_spans
+                            .push(crate::combat::api::BuffCoverageSpan {
+                                key: format!("{field_key_prefix}{now}"),
+                                label: label.to_string(),
+                                category: "field".to_string(),
+                                owner_slot: Some(owner_fslot),
+                                element: Some(self.squad[slot_idx].panel.report.element),
+                                value_label: "场地激活".to_string(),
+                                start_elapsed_ms: world.clock.elapsed_ms,
+                                end_elapsed_ms: world.clock.elapsed_ms + dur_combat_ms,
+                                start_combat_ms: now,
+                                end_combat_ms: exp,
+                            });
+                    }
+                    self.push_event(
+                        exp,
+                        14,
+                        EventPayload::FieldExpiry {
+                            owner_slot: slot_idx as u8,
+                            kind,
+                            opened_combat_ms: now,
+                        },
+                    );
+                }
+                WorldEffect::CloseField { kind } => {
+                    if world.close_field(kind) && world.trace.enabled {
+                        let field_key_prefix = format!("field_{}_", kind as u8);
+                        for sp in &mut world.trace.buff_spans {
+                            if sp.key.starts_with(&field_key_prefix) && sp.end_combat_ms > now {
+                                sp.end_combat_ms = now;
+                                sp.end_elapsed_ms = world.clock.elapsed_ms;
+                            }
+                        }
+                    }
+                }
+                WorldEffect::SetTargetEntity { kind, active } => {
+                    if active {
+                        world.target.entities_mask |= kind.bit();
+                    } else {
+                        world.target.entities_mask &= !kind.bit();
                     }
                 }
                 WorldEffect::OpenComboOpportunity {
@@ -772,21 +857,6 @@ impl<'a> SchedulerCtx<'a> {
                         source_slot: slot_idx as u8,
                     });
                 }
-                WorldEffect::SetTargetConductOmni { until_combat_ms } => {
-                    world.target.conduct_omni_until_ms =
-                        world.target.conduct_omni_until_ms.max(until_combat_ms);
-                }
-                WorldEffect::SetTargetYinleiCrushScale {
-                    scale,
-                    until_combat_ms,
-                } => {
-                    world.target.yinlei_crush_scale = scale.max(1.0);
-                    world.target.yinlei_until_ms =
-                        world.target.yinlei_until_ms.max(until_combat_ms);
-                }
-                WorldEffect::SetTargetOriginiumCrystal { active } => {
-                    world.target.originium_crystal = active;
-                }
                 WorldEffect::TriggerHealProc {
                     is_combo,
                     target_controller_only,
@@ -799,12 +869,10 @@ impl<'a> SchedulerCtx<'a> {
                         target_controller_only,
                     );
                 }
-                WorldEffect::TriggerComboLaunchWeaponProc => {
-                    on_combo_launch_weapon_proc(world, slot_idx, self.squad);
-                }
                 WorldEffect::ScheduleLocalCue {
                     delay_combat_ms,
                     cue,
+                    drains_tail,
                 } => {
                     self.push_event(
                         now + delay_combat_ms,
@@ -815,6 +883,7 @@ impl<'a> SchedulerCtx<'a> {
                             program_index: world.trace.active_program_index,
                             cast_kind: HitSkillKind::Other,
                             pending_sp_convert_milli: 0,
+                            drains_tail,
                         },
                     );
                 }
@@ -897,37 +966,7 @@ impl<'a> SchedulerCtx<'a> {
                         });
                     }
                     if !facts.is_empty() {
-                        // Broadcast FinalStrikeImpact & TargetStaggered facts
-                        let mut pending = facts;
-                        let mut hops = 0u8;
-                        while !pending.is_empty() && hops < 8 {
-                            hops += 1;
-                            let batch = std::mem::take(&mut pending);
-                            for f in &batch {
-                                for lidx in 0..self.squad.len() {
-                                    let mut lfx = Vec::new();
-                                    {
-                                        let has_fn = |k: &str| world.has_buff_key(k);
-                                        let view = world.make_world_view(lidx, self.squad, &has_fn);
-                                        let mut ls = world.slots[lidx].local_state.clone();
-                                        let mut em = EffectEmitter::new(&mut lfx);
-                                        self.squad[lidx].kit.on_fact(&mut ls, f, view, &mut em);
-                                        world.slots[lidx].local_state = ls;
-                                    }
-                                    if !lfx.is_empty() {
-                                        let mut dummy = 0i64;
-                                        self.apply_effect_batch(
-                                            world,
-                                            lidx,
-                                            HitSkillKind::Other,
-                                            &mut dummy,
-                                            lfx,
-                                            &mut pending,
-                                        );
-                                    }
-                                }
-                            }
-                        }
+                        self.broadcast_facts(world, facts);
                     }
                     world.record_hud_keyframe(self.squad);
                 }
@@ -950,12 +989,12 @@ impl<'a> SchedulerCtx<'a> {
                     program_index,
                     cast_kind,
                     pending_sp_convert_milli,
+                    ..
                 } => {
                     let slot_idx = slot as usize;
                     let mut effects = Vec::new();
                     {
-                        let has_fn = |k: &str| world.has_buff_key(k);
-                        let view = world.make_world_view(slot_idx, self.squad, &has_fn);
+                        let view = world.make_world_view(slot_idx, self.squad);
                         let mut local_state = world.slots[slot_idx].local_state.clone();
                         let mut emitter = EffectEmitter::new(&mut effects);
                         self.squad[slot_idx].kit.resolve_cue(
@@ -983,6 +1022,17 @@ impl<'a> SchedulerCtx<'a> {
                 } => {
                     let slot_idx = slot as usize;
                     let s = &self.squad[slot_idx];
+                    let consumed_water_field = world.close_field(FieldKind::PlungeWaterGraphic);
+                    if consumed_water_field && world.trace.enabled {
+                        let prefix = format!("field_{}_", FieldKind::PlungeWaterGraphic as u8);
+                        for sp in &mut world.trace.buff_spans {
+                            if sp.key.starts_with(&prefix) && sp.end_combat_ms > now {
+                                sp.end_combat_ms = now;
+                                sp.end_elapsed_ms = world.clock.elapsed_ms;
+                            }
+                        }
+                    }
+
                     let hit = HitOrder::new(
                         s.plunge_elem,
                         s.plunge_mult,
@@ -998,42 +1048,34 @@ impl<'a> SchedulerCtx<'a> {
                     }
                     let mut facts = vec![CombatFact::PlungeImpact {
                         controller_slot: slot,
+                        consumed_water_field,
                     }];
                     deal_hit_damage(world, slot_idx, self.squad, &hit, false, &mut facts);
+                    self.broadcast_facts(world, facts);
 
-                    let mut hops = 0u8;
-                    while !facts.is_empty() && hops < 8 {
-                        hops += 1;
-                        let batch = std::mem::take(&mut facts);
-                        for f in &batch {
-                            for lidx in 0..self.squad.len() {
-                                let mut lfx = Vec::new();
-                                {
-                                    let has_fn = |k: &str| world.has_buff_key(k);
-                                    let view = world.make_world_view(lidx, self.squad, &has_fn);
-                                    let mut ls = world.slots[lidx].local_state.clone();
-                                    let mut em = EffectEmitter::new(&mut lfx);
-                                    self.squad[lidx].kit.on_fact(&mut ls, f, view, &mut em);
-                                    world.slots[lidx].local_state = ls;
-                                }
-                                if !lfx.is_empty() {
-                                    let mut dummy = 0i64;
-                                    self.apply_effect_batch(
-                                        world,
-                                        lidx,
-                                        HitSkillKind::Other,
-                                        &mut dummy,
-                                        lfx,
-                                        &mut facts,
-                                    );
-                                }
-                            }
-                        }
-                    }
                     world.trace.active_program_index = prev_prog;
                     world.trace.active_press_slot = prev_slot;
                     world.record_hud_keyframe(self.squad);
                     self.ensure_controller_attacking(world);
+                }
+                EventPayload::FieldExpiry {
+                    owner_slot,
+                    kind,
+                    opened_combat_ms,
+                } => {
+                    if let Some(pos) = world.active_fields.iter().position(|f| {
+                        f.owner_slot == owner_slot
+                            && f.kind == kind
+                            && f.opened_combat_ms == opened_combat_ms
+                    }) {
+                        world.active_fields.remove(pos);
+                        self.broadcast_facts(
+                            world,
+                            vec![CombatFact::FieldExpired { owner_slot, kind }],
+                        );
+                        world.record_hud_keyframe(self.squad);
+                        self.ensure_controller_attacking(world);
+                    }
                 }
                 EventPayload::DamagePoolExpiry {
                     owner_slot,
@@ -1054,6 +1096,9 @@ impl<'a> SchedulerCtx<'a> {
                             "真伤池自然结算",
                             &mut facts,
                         );
+                        if !facts.is_empty() {
+                            self.broadcast_facts(world, facts);
+                        }
                         world.record_hud_keyframe(self.squad);
                     }
                 }
@@ -1081,10 +1126,14 @@ impl<'a> SchedulerCtx<'a> {
         if let Some(top) = self.queue.peek() {
             target_ms = target_ms.min(top.at_combat_ms);
         }
-        // Also wake up at actor_busy_until_ms, input lock, combo CD completion, or SP integer threshold
         if world.clock.elapsed_ms < self.next_input_ready_elapsed_ms {
             let need_elapsed = self.next_input_ready_elapsed_ms - world.clock.elapsed_ms;
             target_ms = target_ms.min(now + need_elapsed);
+        }
+        if let Some((_, until)) = world.forced_controller
+            && until > now
+        {
+            target_ms = target_ms.min(until);
         }
         for (i, sw) in world.slots.iter().enumerate() {
             if sw.actor_busy_until_ms > now {
@@ -1098,7 +1147,6 @@ impl<'a> SchedulerCtx<'a> {
                 target_ms = target_ms.min(now + cd_rem);
             }
         }
-        // Wake up when natural SP reaches the next 25 SP / 50 SP / 100 SP boundary
         for sp_mark in [15_000, 25_000, 50_000, 100_000, 200_000, 300_000] {
             if world.sp_milli < sp_mark {
                 let deficit = sp_mark - world.sp_milli;
@@ -1107,7 +1155,6 @@ impl<'a> SchedulerCtx<'a> {
                 break;
             }
         }
-        // Step at most 50ms if nothing earlier is scheduled
         target_ms = target_ms.min(now + 50);
 
         if target_ms <= now {
@@ -1121,6 +1168,46 @@ impl<'a> SchedulerCtx<'a> {
     }
 }
 
+pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveDescriptor {
+    let is_ctrl = world.current_controller_slot() as usize == slot_idx;
+    let has_water_field = world.has_field(FieldKind::PlungeWaterGraphic);
+    let block = if !is_ctrl {
+        Some(MoveBlock::RequiresOnFieldController)
+    } else if !has_water_field {
+        Some(MoveBlock::NeedsField {
+            kind: FieldKind::PlungeWaterGraphic,
+            hint: "场上无古老图形水阵，无法施放下落攻击",
+        })
+    } else {
+        None
+    };
+
+    MoveDescriptor {
+        action: InstructionActionKind::Plunge,
+        form_id: "plunge",
+        label: "下落攻击",
+        short_label: "下落",
+        icon_kind: "plunge",
+        cue_hint: "水阵内跳劈",
+        sp_cost_milli: 0,
+        spends_ult_energy: false,
+        consumes_combo_prompt: false,
+        starts_combo_cd_ms: None,
+        starts_ult_cd_ms: None,
+        can_off_field: false,
+        preserves_controller_chain: false,
+        cinematic_stop_ms: 0,
+        actor_occupy_combat_ms: 820,
+        input_lock_elapsed_ms: 170,
+        derived_policy_key: None,
+        ergonomics_cost: 6,
+        consumes_team_reaction_for_self: false,
+        waits_for_inflight_damage: false,
+        block,
+        cues: InlineCues::empty(),
+    }
+}
+
 fn find_matching_move(
     world: &WorldState,
     squad: &[SquadSlotStatic],
@@ -1129,50 +1216,14 @@ fn find_matching_move(
     list: &mut MoveList,
 ) -> Option<MoveDescriptor> {
     if inst.action == InstructionActionKind::Plunge {
-        let is_ctrl = world.current_controller_slot() as usize == slot_idx;
-        return Some(MoveDescriptor {
-            action: InstructionActionKind::Plunge,
-            form_id: "plunge",
-            label: "下落攻击",
-            short_label: "下落",
-            icon_kind: "plunge",
-            cue_hint: "水阵内跳劈",
-            sp_cost_milli: 0,
-            spends_ult_energy: false,
-            consumes_combo_prompt: false,
-            starts_combo_cd_ms: None,
-            starts_ult_cd_ms: None,
-            can_off_field: false,
-            preserves_controller_chain: false,
-            cinematic_stop_ms: 0,
-            actor_occupy_combat_ms: 820,
-            input_lock_elapsed_ms: 170,
-            derived_policy_key: None,
-            ergonomics_cost: 6,
-            consumes_team_reaction_for_self: false,
-            block_reason: if !is_ctrl {
-                Some("下落攻击仅可由当前驻场主控干员施放")
-            } else {
-                None
-            },
-            cues: InlineCues::empty(),
-        });
+        return Some(make_plunge_move_descriptor(world, slot_idx));
     }
 
     list.items.clear();
-    let has_fn = |k: &str| world.has_buff_key(k);
-    let view = world.make_world_view(slot_idx, squad, &has_fn);
+    let view = world.make_world_view(slot_idx, squad);
     squad[slot_idx]
         .kit
         .describe_moves(&world.slots[slot_idx].local_state, view, list);
-
-    let is_pure_support = squad[slot_idx].role == crate::combat::api::ResolvedRole::PureSupport;
-    let guard_pure_support = |mut mv: MoveDescriptor| -> MoveDescriptor {
-        if is_pure_support && mv.consumes_team_reaction_for_self && mv.block_reason.is_none() {
-            mv.block_reason = Some("辅助定位下保留主C元素附着与异常状态");
-        }
-        mv
-    };
 
     let raw_form = inst.form_id.as_deref().unwrap_or("").trim();
     let is_explicit_derived =
@@ -1189,49 +1240,94 @@ fn find_matching_move(
             .items
             .iter()
             .copied()
-            .find(|m| m.action == inst.action && matches_form(m.form_id))
-            .map(guard_pure_support);
+            .find(|m| m.action == inst.action && matches_form(m.form_id));
     }
     let norm_form = raw_form;
 
     if let Some(&m) = list.items.iter().find(|m| {
         m.action == inst.action
-            && m.block_reason.is_none()
+            && m.block.is_none()
             && (norm_form.is_empty() || m.form_id == norm_form)
             && m.derived_policy_key.is_none()
     }) {
-        return Some(guard_pure_support(m));
+        return Some(m);
     }
     if let Some(&m) = list.items.iter().find(|m| {
-        m.action == inst.action && m.block_reason.is_none() && m.derived_policy_key.is_none()
+        m.action == inst.action && m.block.is_none() && m.derived_policy_key.is_none()
     }) {
-        return Some(guard_pure_support(m));
+        return Some(m);
     }
     list.items
         .iter()
         .copied()
         .find(|m| m.action == inst.action && (norm_form.is_empty() || m.form_id == norm_form))
         .or_else(|| list.items.iter().copied().find(|m| m.action == inst.action))
-        .map(guard_pure_support)
+}
+
+fn slot_has_unblocked_ult_p2(
+    world: &WorldState,
+    squad: &[SquadSlotStatic],
+    slot_idx: usize,
+    list: &mut MoveList,
+) -> bool {
+    list.items.clear();
+    let view = world.make_world_view(slot_idx, squad);
+    squad[slot_idx]
+        .kit
+        .describe_moves(&world.slots[slot_idx].local_state, view, list);
+    if list
+        .items
+        .iter()
+        .any(|m| m.action == InstructionActionKind::UltimateP2 && m.block.is_none())
+    {
+        return true;
+    }
+    for (idx, s) in squad.iter().enumerate() {
+        if idx == slot_idx {
+            continue;
+        }
+        list.items.clear();
+        let v = world.make_world_view(idx, squad);
+        s.kit
+            .describe_moves(&world.slots[idx].local_state, v, list);
+        if list
+            .items
+            .iter()
+            .any(|m| m.action == InstructionActionKind::UltimateP2 && m.block.is_none())
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn check_cue_condition(
     world: &WorldState,
     ctx: &SchedulerCtx<'_>,
+    squad: &[SquadSlotStatic],
+    slot_idx: usize,
+    mv_opt: Option<&MoveDescriptor>,
     inst: &ProgramInstruction,
     baseline_final_strikes: u32,
+    list: &mut MoveList,
 ) -> Option<&'static str> {
     match inst.cue {
         CueConditionKind::OnReady => {
-            if inst.form_id.as_deref() == Some("si_ink_close")
-                && ctx.has_pending_operator_cues(world.clock.combat_ms)
+            if mv_opt.is_some_and(|m| m.waits_for_inflight_damage) && ctx.has_pending_active_cues()
             {
                 Some("等待在途多段伤害全部命中后再收笔结算")
             } else {
                 None
             }
         }
-        CueConditionKind::Immediate | CueConditionKind::AfterP2Open => None,
+        CueConditionKind::Immediate => None,
+        CueConditionKind::AfterP2Open => {
+            if slot_has_unblocked_ult_p2(world, squad, slot_idx, list) {
+                None
+            } else {
+                Some("等待二段终结技窗口解锁")
+            }
+        }
         CueConditionKind::AfterFinalStrike => {
             let needed = inst.cue_value.max(1) as u32;
             if ctx.final_strikes_completed >= baseline_final_strikes + needed {
@@ -1256,7 +1352,13 @@ fn check_cue_condition(
                 Some("目标破防层数未达设定拍点")
             }
         }
-        CueConditionKind::InsideField => None,
+        CueConditionKind::InsideField => {
+            if world.active_fields_mask() != 0 {
+                None
+            } else {
+                Some("当前场上无激活领域或水阵")
+            }
+        }
     }
 }
 
@@ -1286,11 +1388,16 @@ fn snapshot_enemy_badges(world: &WorldState) -> Vec<String> {
     if world.target.fracture_until_ms > now {
         out.push("碎甲".to_string());
     }
-    if world.target.originium_crystal {
+    if (world.target.entities_mask & TargetEntityKind::OriginiumCrystal.bit()) != 0 {
         out.push("源石结晶".to_string());
     }
     if world.target.stagger_until_ms > now {
         out.push("失衡".to_string());
+    }
+    for f in &world.active_fields {
+        if f.expires_combat_ms > now {
+            out.push(f.label.to_string());
+        }
     }
     for p in &world.target.damage_pools {
         if p.expires_combat_ms > now {
@@ -1312,25 +1419,28 @@ fn snapshot_covered_buffs(
             continue;
         }
         let relevant = match b.kind {
-            crate::combat::operators::BuffKind::SelfAtk
-            | crate::combat::operators::BuffKind::SelfCrit
-            | crate::combat::operators::BuffKind::SelfCritDmg
-            | crate::combat::operators::BuffKind::SelfDmg
-            | crate::combat::operators::BuffKind::SelfBattleDmg
-            | crate::combat::operators::BuffKind::SelfNormalAtk => {
-                b.owner_slot == slot_u8 && b.elem_filter.matches(elem)
-            }
-            crate::combat::operators::BuffKind::TeamOthersAtk
-            | crate::combat::operators::BuffKind::TeamOthersDmg
-            | crate::combat::operators::BuffKind::TeamOthersDmgStack => {
+            BuffKind::SelfAtk
+            | BuffKind::SelfCrit
+            | BuffKind::SelfCritDmg
+            | BuffKind::SelfDmg
+            | BuffKind::SelfBattleDmg
+            | BuffKind::SelfNormalAtk
+            | BuffKind::SelfAmp => b.owner_slot == slot_u8 && b.elem_filter.matches(elem),
+            BuffKind::TeamOthersAtk | BuffKind::TeamOthersDmg | BuffKind::TeamOthersDmgStack => {
                 b.owner_slot != slot_u8 && b.elem_filter.matches(elem)
             }
-            crate::combat::operators::BuffKind::TeamAtk
-            | crate::combat::operators::BuffKind::TeamDmg
-            | crate::combat::operators::BuffKind::TeamAmp
-            | crate::combat::operators::BuffKind::EnemyVuln
-            | crate::combat::operators::BuffKind::EnemyResShred => b.elem_filter.matches(elem),
-            _ => false,
+            BuffKind::TeamAtk
+            | BuffKind::TeamAtkStack
+            | BuffKind::TeamDmg
+            | BuffKind::TeamAmp
+            | BuffKind::EnemyVuln
+            | BuffKind::EnemyResShred => b.elem_filter.matches(elem),
+            BuffKind::TargetConductOmni => world.target.conduct_until_ms > now,
+            BuffKind::SelfArts
+            | BuffKind::SelfAllAttrPct
+            | BuffKind::NextComboBonus
+            | BuffKind::TeamDmgReduction
+            | BuffKind::NextCrushScale => false,
         };
         if relevant && !out.iter().any(|x| x == b.label) {
             out.push(b.label.to_string());
@@ -1356,66 +1466,136 @@ fn snapshot_ult_pct(world: &WorldState, squad: &[SquadSlotStatic]) -> [f64; 4] {
     out
 }
 
-pub fn execute_program(
-    squad: &[SquadSlotStatic],
-    target: &TargetInput,
-    scenario: ScenarioMode,
-    horizon_combat_ms: Option<u64>,
-    base_controller_slot: u8,
-    program: &[ProgramInstruction],
-    enable_trace: bool,
-) -> SimulationResult {
-    let mut world = WorldState::new(
-        squad,
-        target,
-        scenario,
-        base_controller_slot,
-        enable_trace,
-        program.len(),
-    );
-    world.record_hud_keyframe(squad);
+#[derive(Clone)]
+pub struct SimStepper<'a> {
+    pub world: WorldState,
+    ctx: SchedulerCtx<'a>,
+    pub scenario: ScenarioMode,
+    pub total_ergonomics_cost: u32,
+    pub button_press_count: u32,
+    pub any_blocked: bool,
+}
 
-    let mut ctx = SchedulerCtx {
-        squad,
-        horizon_combat_ms,
-        queue: BinaryHeap::new(),
-        next_seq: 1,
-        controller_chain_gen: 1,
-        controller_stage_idx: 0,
-        controller_swing_in_flight: false,
-        active_chain_span_idx: None,
-        active_chain_hit_landed: false,
-        final_strikes_completed: 0,
-        pools_settled_completed: 0,
-        next_input_ready_elapsed_ms: 0,
-    };
+impl<'a> SimStepper<'a> {
+    pub fn new(
+        squad: &'a [SquadSlotStatic],
+        target: &TargetInput,
+        scenario: ScenarioMode,
+        horizon_combat_ms: Option<u64>,
+        base_controller_slot: u8,
+        enable_trace: bool,
+        program_len: usize,
+    ) -> Self {
+        let mut world = WorldState::new(
+            squad,
+            target,
+            scenario,
+            base_controller_slot,
+            enable_trace,
+            program_len,
+        );
+        world.record_hud_keyframe(squad);
 
-    ctx.ensure_controller_attacking(&mut world);
+        let mut ctx = SchedulerCtx {
+            squad,
+            horizon_combat_ms,
+            queue: BinaryHeap::new(),
+            next_seq: 1,
+            controller_chain_gen: 1,
+            controller_stage_idx: 0,
+            controller_swing_in_flight: false,
+            active_chain_span_idx: None,
+            active_chain_hit_landed: false,
+            final_strikes_completed: 0,
+            pools_settled_completed: 0,
+            next_input_ready_elapsed_ms: 0,
+        };
+        ctx.ensure_controller_attacking(&mut world);
 
-    let mut cue_records = if enable_trace {
-        Vec::with_capacity(program.len())
-    } else {
-        Vec::new()
-    };
-    let mut executed_mask = Vec::with_capacity(program.len());
-    let mut move_scratch = MoveList {
-        items: Vec::with_capacity(8),
-    };
-    let mut press_counter = 0u32;
-    let mut total_ergonomics_cost = 0u32;
-    let mut any_blocked = false;
-
-    for (prog_idx, inst) in program.iter().enumerate() {
-        if inst.section == SectionKind::BurstPayoff {
-            world.in_burst_section = true;
+        Self {
+            world,
+            ctx,
+            scenario,
+            total_ergonomics_cost: 0,
+            button_press_count: 0,
+            any_blocked: false,
         }
+    }
+
+    #[inline]
+    pub fn squad(&self) -> &'a [SquadSlotStatic] {
+        self.ctx.squad
+    }
+
+    #[inline]
+    pub fn final_strikes_completed(&self) -> u32 {
+        self.ctx.final_strikes_completed
+    }
+
+    #[inline]
+    pub fn has_pending_active_cues(&self) -> bool {
+        self.ctx.has_pending_active_cues()
+    }
+
+    #[inline]
+    pub fn input_ready(&self) -> bool {
+        self.world.clock.elapsed_ms >= self.ctx.next_input_ready_elapsed_ms
+    }
+
+    pub fn flush_now(&mut self) {
+        self.ctx.fire_due_events_at_now(&mut self.world);
+        self.ctx.ensure_controller_attacking(&mut self.world);
+    }
+
+    pub fn advance_by_combat_ms(&mut self, delta_combat_ms: u64) {
+        if delta_combat_ms == 0 {
+            self.flush_now();
+            return;
+        }
+        let raw_end = self.world.clock.combat_ms.saturating_add(delta_combat_ms);
+        let cap = self
+            .ctx
+            .horizon_combat_ms
+            .map(|h| h.min(raw_end))
+            .unwrap_or(raw_end);
+        while self.world.clock.combat_ms < cap {
+            if !self.ctx.step_forward_until_next_tick(&mut self.world, cap) {
+                break;
+            }
+        }
+        self.flush_now();
+    }
+
+    pub fn describe_slot_moves(&self, slot_idx: usize, include_plunge: bool, list: &mut MoveList) {
+        list.items.clear();
+        let view = self.world.make_world_view(slot_idx, self.ctx.squad);
+        self.ctx.squad[slot_idx]
+            .kit
+            .describe_moves(&self.world.slots[slot_idx].local_state, view, list);
+        if include_plunge {
+            list.items.push(make_plunge_move_descriptor(&self.world, slot_idx));
+        }
+    }
+
+    pub fn step_instruction(
+        &mut self,
+        prog_idx: usize,
+        inst: &ProgramInstruction,
+        enable_trace: bool,
+        cue_records: &mut Vec<ExecutedCueRecord>,
+        move_scratch: &mut MoveList,
+    ) -> bool {
+        let squad = self.ctx.squad;
+        let horizon_combat_ms = self.ctx.horizon_combat_ms;
+
+        self.world.in_burst_section =
+            inst.section == SectionKind::BurstPayoff || self.scenario == ScenarioMode::HotBurst;
 
         // Check horizon cutoff in Timed mode
         if let Some(h) = horizon_combat_ms
-            && world.clock.combat_ms >= h
+            && self.world.clock.combat_ms >= h
         {
-            any_blocked = true;
-            executed_mask.push(false);
+            self.any_blocked = true;
             if enable_trace {
                 let fb_op = squad
                     .iter()
@@ -1438,23 +1618,23 @@ pub fn execute_program(
                     icon_kind: "hold".to_string(),
                     cue_badge: "超出限时".to_string(),
                     is_off_field: false,
-                    press_elapsed_ms: world.clock.elapsed_ms,
-                    release_elapsed_ms: world.clock.elapsed_ms,
-                    press_combat_ms: world.clock.combat_ms,
-                    release_combat_ms: world.clock.combat_ms,
+                    press_elapsed_ms: self.world.clock.elapsed_ms,
+                    release_elapsed_ms: self.world.clock.elapsed_ms,
+                    press_combat_ms: self.world.clock.combat_ms,
+                    release_combat_ms: self.world.clock.combat_ms,
                     cinematic_ms: 0,
-                    sp_before: (world.sp_milli as f64) / 1000.0,
-                    sp_after: (world.sp_milli as f64) / 1000.0,
+                    sp_before: (self.world.sp_milli as f64) / 1000.0,
+                    sp_after: (self.world.sp_milli as f64) / 1000.0,
                     sp_cost: 0.0,
                     sp_delta_note: "0".to_string(),
-                    ult_pct_after: snapshot_ult_pct(&world, squad),
-                    enemy_badges: snapshot_enemy_badges(&world),
+                    ult_pct_after: snapshot_ult_pct(&self.world, squad),
+                    enemy_badges: snapshot_enemy_badges(&self.world),
                     covered_buffs: Vec::new(),
                     blocked_reason: Some("超出设定的限时挑战窗口，动作未能施放".to_string()),
                     ergonomics_cost: 0,
                 });
             }
-            continue;
+            return false;
         }
 
         // Resolve slot index (prefer matching canonical operator_id / alias, fallback to formation slot `inst.slot`)
@@ -1464,8 +1644,7 @@ pub fn execute_program(
             .or_else(|| squad.iter().position(|s| s.slot == inst.slot));
 
         let Some(slot_idx) = slot_idx else {
-            any_blocked = true;
-            executed_mask.push(false);
+            self.any_blocked = true;
             if enable_trace {
                 let missing_label = if !inst.operator_name.is_empty() {
                     inst.operator_name.as_str()
@@ -1485,32 +1664,32 @@ pub fn execute_program(
                     icon_kind: "battle".to_string(),
                     cue_badge: "干员缺失".to_string(),
                     is_off_field: false,
-                    press_elapsed_ms: world.clock.elapsed_ms,
-                    release_elapsed_ms: world.clock.elapsed_ms,
-                    press_combat_ms: world.clock.combat_ms,
-                    release_combat_ms: world.clock.combat_ms,
+                    press_elapsed_ms: self.world.clock.elapsed_ms,
+                    release_elapsed_ms: self.world.clock.elapsed_ms,
+                    press_combat_ms: self.world.clock.combat_ms,
+                    release_combat_ms: self.world.clock.combat_ms,
                     cinematic_ms: 0,
-                    sp_before: (world.sp_milli as f64) / 1000.0,
-                    sp_after: (world.sp_milli as f64) / 1000.0,
+                    sp_before: (self.world.sp_milli as f64) / 1000.0,
+                    sp_after: (self.world.sp_milli as f64) / 1000.0,
                     sp_cost: 0.0,
                     sp_delta_note: "0".to_string(),
-                    ult_pct_after: snapshot_ult_pct(&world, squad),
-                    enemy_badges: snapshot_enemy_badges(&world),
+                    ult_pct_after: snapshot_ult_pct(&self.world, squad),
+                    enemy_badges: snapshot_enemy_badges(&self.world),
                     covered_buffs: Vec::new(),
                     blocked_reason: Some(format!("干员 {missing_label} 不在当前编队中")),
                     ergonomics_cost: 0,
                 });
             }
-            continue;
+            return false;
         };
 
-        // Semantic Hold Node (intentional player pause while controller keeps normal-attacking)
+        // Semantic Hold Node
         if inst.action == InstructionActionKind::Hold {
-            let start_el = world.clock.elapsed_ms;
-            let start_cb = world.clock.combat_ms;
-            let sp_before = (world.sp_milli as f64) / 1000.0;
+            let start_el = self.world.clock.elapsed_ms;
+            let start_cb = self.world.clock.combat_ms;
+            let sp_before = (self.world.sp_milli as f64) / 1000.0;
             let hk = inst.hold_kind.unwrap_or(HoldKind::CustomDuration);
-            let base_pools = ctx.pools_settled_completed;
+            let base_pools = self.ctx.pools_settled_completed;
 
             let (label, max_wait) = match hk {
                 HoldKind::MaxStacks => ("憋满4层状态", 12_000u64),
@@ -1524,35 +1703,75 @@ pub fn execute_program(
                 .map(|h| h.min(start_cb + max_wait))
                 .unwrap_or(start_cb + max_wait);
 
-            while world.clock.combat_ms < cap_ms {
-                let done = match hk {
+            let had_active_pool = self
+                .world
+                .target
+                .damage_pools
+                .iter()
+                .any(|p| p.expires_combat_ms > start_cb);
+
+            let check_hold_done = |world: &WorldState, pools_done: u32| -> bool {
+                match hk {
                     HoldKind::MaxStacks => {
                         world.target.inflict_stacks >= 4 || world.target.break_stacks >= 4
                     }
                     HoldKind::PoolSettle => {
-                        ctx.pools_settled_completed > base_pools
-                            || world
-                                .target
-                                .damage_pools
-                                .iter()
-                                .all(|p| p.expires_combat_ms <= world.clock.combat_ms)
+                        had_active_pool
+                            && (pools_done > base_pools
+                                || world
+                                    .target
+                                    .damage_pools
+                                    .iter()
+                                    .all(|p| p.expires_combat_ms <= world.clock.combat_ms))
                     }
                     HoldKind::CustomDuration => false,
-                };
-                if done {
+                }
+            };
+
+            let mut satisfied = matches!(hk, HoldKind::CustomDuration);
+            let immediate_no_pool = matches!(hk, HoldKind::PoolSettle) && !had_active_pool;
+            while !immediate_no_pool && self.world.clock.combat_ms < cap_ms {
+                if check_hold_done(&self.world, self.ctx.pools_settled_completed) {
+                    satisfied = true;
                     break;
                 }
-                if !ctx.step_forward_until_next_tick(&mut world, cap_ms) {
+                if !self
+                    .ctx
+                    .step_forward_until_next_tick(&mut self.world, cap_ms)
+                {
                     break;
                 }
             }
-            executed_mask.push(true);
+            if !satisfied
+                && !immediate_no_pool
+                && check_hold_done(&self.world, self.ctx.pools_settled_completed)
+            {
+                satisfied = true;
+            }
+            if !satisfied {
+                self.any_blocked = true;
+            }
+
             if enable_trace {
-                let sp_after = (world.sp_milli as f64) / 1000.0;
+                let sp_after = (self.world.sp_milli as f64) / 1000.0;
+                let blocked_reason = if satisfied {
+                    None
+                } else if immediate_no_pool {
+                    Some("当前场上没有开启中的真伤记录池".to_string())
+                } else {
+                    Some(
+                        match hk {
+                            HoldKind::MaxStacks => "等待超时，目标未能叠满4层状态",
+                            HoldKind::PoolSettle => "等待超时，真伤池未能在窗口内结算",
+                            HoldKind::CustomDuration => "等待超时",
+                        }
+                        .to_string(),
+                    )
+                };
                 cue_records.push(ExecutedCueRecord {
                     program_index: prog_idx,
                     press_number: None,
-                    executed: true,
+                    executed: satisfied,
                     resolved_slot: squad[slot_idx].slot,
                     operator_id: squad[slot_idx].operator_id.clone(),
                     operator_name: squad[slot_idx].operator_name.clone(),
@@ -1560,34 +1779,37 @@ pub fn execute_program(
                     short_label: label.to_string(),
                     form_id: "hold".to_string(),
                     icon_kind: "hold".to_string(),
-                    cue_badge: format!(
-                        "{:.1}s",
-                        (world.clock.combat_ms - start_cb) as f64 / 1000.0
-                    ),
+                    cue_badge: if satisfied {
+                        format!(
+                            "{:.1}s",
+                            (self.world.clock.combat_ms - start_cb) as f64 / 1000.0
+                        )
+                    } else {
+                        "等待超时".to_string()
+                    },
                     is_off_field: false,
                     press_elapsed_ms: start_el,
-                    release_elapsed_ms: world.clock.elapsed_ms,
+                    release_elapsed_ms: self.world.clock.elapsed_ms,
                     press_combat_ms: start_cb,
-                    release_combat_ms: world.clock.combat_ms,
+                    release_combat_ms: self.world.clock.combat_ms,
                     cinematic_ms: 0,
                     sp_before,
                     sp_after,
                     sp_cost: 0.0,
                     sp_delta_note: format!("{:+.0}", sp_after - sp_before),
-                    ult_pct_after: snapshot_ult_pct(&world, squad),
-                    enemy_badges: snapshot_enemy_badges(&world),
+                    ult_pct_after: snapshot_ult_pct(&self.world, squad),
+                    enemy_badges: snapshot_enemy_badges(&self.world),
                     covered_buffs: Vec::new(),
-                    blocked_reason: None,
+                    blocked_reason,
                     ergonomics_cost: 0,
                 });
             }
-            continue;
+            return satisfied;
         }
 
         // Real player button press: advance until earliest legal cue alignment (or detect block!)
-        let baseline_fs = ctx.final_strikes_completed;
-        let wait_started_cb = world.clock.combat_ms;
-        // Max wait budget: Battle skills can wait for SP regen (~13s); Ult/Combo without pending triggers fail fast if impossible!
+        let baseline_fs = self.ctx.final_strikes_completed;
+        let wait_started_cb = self.world.clock.combat_ms;
         let max_wait_budget_ms: u64 = match inst.action {
             InstructionActionKind::Battle => 14_500,
             InstructionActionKind::Combo => 12_000,
@@ -1602,29 +1824,40 @@ pub fn execute_program(
 
         let chosen_move: Result<MoveDescriptor, Option<String>>;
         let mut last_seen_label: Option<&'static str> = None;
+        let mut max_fast_cap_ms: u64 = 0;
         let is_explicit_derived_battle = inst.action == InstructionActionKind::Battle
             && inst
                 .form_id
                 .as_deref()
                 .is_some_and(|f| !f.trim().is_empty() && f.trim() != "battle");
+
         loop {
-            ctx.fire_due_events_at_now(&mut world);
-            ctx.ensure_controller_attacking(&mut world);
+            self.ctx.fire_due_events_at_now(&mut self.world);
+            self.ctx.ensure_controller_attacking(&mut self.world);
 
-            let now_cb = world.clock.combat_ms;
-            let now_el = world.clock.elapsed_ms;
-            let input_ready = now_el >= ctx.next_input_ready_elapsed_ms;
-            let actor_ready = now_cb >= world.slots[slot_idx].actor_busy_until_ms;
+            let now_cb = self.world.clock.combat_ms;
+            let now_el = self.world.clock.elapsed_ms;
+            let input_ready = now_el >= self.ctx.next_input_ready_elapsed_ms;
+            let actor_ready = now_cb >= self.world.slots[slot_idx].actor_busy_until_ms;
 
-            let mv_opt = find_matching_move(&world, squad, slot_idx, inst, &mut move_scratch);
+            let mv_opt = find_matching_move(&self.world, squad, slot_idx, inst, move_scratch);
             if let Some(ref mv) = mv_opt {
                 last_seen_label = Some(mv.label);
             }
-            let cue_err = check_cue_condition(&world, &ctx, inst, baseline_fs);
+            let cue_err = check_cue_condition(
+                &self.world,
+                &self.ctx,
+                squad,
+                slot_idx,
+                mv_opt.as_ref(),
+                inst,
+                baseline_fs,
+                move_scratch,
+            );
 
             if input_ready && actor_ready {
                 if let Some(mv) = mv_opt
-                    && mv.block_reason.is_none()
+                    && mv.block.is_none()
                     && cue_err.is_none()
                 {
                     chosen_move = Ok(mv);
@@ -1634,7 +1867,7 @@ pub fn execute_program(
                     if enable_trace {
                         Some(
                             mv_opt
-                                .and_then(|m| m.block_reason.map(String::from))
+                                .and_then(|m| m.block.map(|b| b.display_reason().to_string()))
                                 .or_else(|| cue_err.map(String::from))
                                 .unwrap_or_else(|| fallback.to_string()),
                         )
@@ -1646,62 +1879,88 @@ pub fn execute_program(
                     chosen_move = Err(mk_err("当前状态无法派生该动作"));
                     break;
                 }
-                // Fast impossibility check for missing explicit derived battle state (unless merely waiting on SP or toggle CD!)
-                if is_explicit_derived_battle && !ctx.has_pending_operator_cues(now_cb) {
-                    let waiting_sp_or_cd = mv_opt
-                        .as_ref()
-                        .and_then(|m| m.block_reason)
-                        .is_some_and(|r| r.contains("技力") || r.contains("冷却"));
+
+                let pending_active = self.ctx.has_pending_active_cues();
+
+                if is_explicit_derived_battle && !pending_active {
+                    let waiting_sp_or_cd = matches!(
+                        mv_opt.as_ref().and_then(|m| m.block),
+                        Some(
+                            MoveBlock::InsufficientSp { .. }
+                                | MoveBlock::Cooldown { .. }
+                                | MoveBlock::ActorBusy { .. }
+                        )
+                    );
                     if !waiting_sp_or_cd {
                         chosen_move = Err(mk_err("前置条件未满足，该派生动作未解锁"));
                         break;
                     }
                 }
-                // Fast impossibility check: if waiting for Combo prompt or UltimateP2 or Pickup,
-                // and NO imminent in-flight operator cues remain, fail fast if normal attacks cannot unlock it!
+
                 if matches!(
                     inst.action,
                     InstructionActionKind::Combo
                         | InstructionActionKind::UltimateP2
                         | InstructionActionKind::Pickup
-                ) && !ctx.has_pending_operator_cues(now_cb)
+                        | InstructionActionKind::Plunge
+                ) && !pending_active
                 {
-                    let block_str = mv_opt.as_ref().and_then(|m| m.block_reason);
-                    let waiting_multi_fs =
-                        block_str.is_some_and(|r| r.contains("2次") || r.contains("耗尽晶球"));
-                    let can_unlock_via_fs = cue_err.is_some()
-                        || (inst.action == InstructionActionKind::Combo
-                            && block_str.is_some_and(|r| {
-                                r.contains("重击") || r.contains("终结一击") || r.contains("灼热")
-                            }));
-                    let fast_cap_ms = if waiting_multi_fs {
-                        8_200
-                    } else if can_unlock_via_fs {
-                        4_000
-                    } else if inst.action == InstructionActionKind::UltimateP2 {
-                        800
-                    } else {
-                        250
-                    };
-                    if now_cb >= wait_started_cb + fast_cap_ms {
-                        let can_just_wait_cd = mv_opt.as_ref().is_some_and(|_| {
-                            world.combo_cd_remain_ms(slot_idx) > 0
-                                && world.active_prompt_for_slot(slot_idx as u8).is_some()
-                        });
-                        if !can_just_wait_cd {
+                    let block = mv_opt.as_ref().and_then(|m| m.block);
+                    let can_just_wait_cd = (inst.action == InstructionActionKind::Combo
+                        && matches!(
+                            block,
+                            Some(MoveBlock::Cooldown { .. } | MoveBlock::ActorBusy { .. })
+                        )
+                        && self.world.active_prompt_for_slot(slot_idx as u8).is_some())
+                        || matches!(block, Some(MoveBlock::ActorBusy { .. }));
+
+                    if !can_just_wait_cd {
+                        let cue_waits_for_chain = if matches!(
+                            inst.cue,
+                            CueConditionKind::AfterFinalStrike
+                                | CueConditionKind::AtInflictStacks
+                                | CueConditionKind::AtBreakStacks
+                        ) {
+                            inst.cue_value.max(1)
+                        } else {
+                            0
+                        };
+                        let fs_remaining = match block {
+                            Some(MoveBlock::NeedsFinalStrikes { remaining, .. }) => remaining,
+                            Some(MoveBlock::MissingComboPrompt {
+                                unlock_by_final_strikes,
+                                ..
+                            }) => unlock_by_final_strikes,
+                            _ => 0,
+                        }
+                        .max(cue_waits_for_chain);
+                        let fast_cap_ms = if fs_remaining > 0 {
+                            (fs_remaining.clamp(1, 3) as u64) * 4_500
+                        } else if inst.action == InstructionActionKind::UltimateP2 {
+                            1_200
+                        } else {
+                            250
+                        };
+                        max_fast_cap_ms = max_fast_cap_ms.max(fast_cap_ms);
+                        if now_cb >= wait_started_cb + max_fast_cap_ms {
                             chosen_move = Err(mk_err("前置条件未满足，该派生动作未解锁"));
                             break;
                         }
                     }
                 }
-                // Similarly if Ultimate is waiting for energy, natural time alone generates 0 Ult energy once pending cues finish!
+
+                // Ultimate waiting for energy with no pending active cues: record blocked interval & fail fast!
                 if inst.action == InstructionActionKind::Ultimate
-                    && !ctx.has_pending_operator_cues(now_cb)
-                    && world.slots[slot_idx].energy_milli < world.slots[slot_idx].ult_cost_milli
+                    && !pending_active
+                    && matches!(
+                        mv_opt.as_ref().and_then(|m| m.block),
+                        Some(MoveBlock::InsufficientEnergy { .. })
+                    )
                 {
+                    self.world.record_blocked_ult_attempt(slot_idx);
                     chosen_move = Err(if enable_trace {
-                        let deficit = (world.slots[slot_idx].ult_cost_milli
-                            - world.slots[slot_idx].energy_milli)
+                        let deficit = (self.world.slots[slot_idx].ult_cost_milli
+                            - self.world.slots[slot_idx].energy_milli)
                             as f64
                             / 1000.0;
                         let shown_deficit = ((deficit * 10.0).ceil() / 10.0).max(0.1);
@@ -1716,11 +1975,21 @@ pub fn execute_program(
                 }
             }
 
-            if now_cb >= deadline_cb || !ctx.step_forward_until_next_tick(&mut world, deadline_cb) {
+            if now_cb >= deadline_cb
+                || !self
+                    .ctx
+                    .step_forward_until_next_tick(&mut self.world, deadline_cb)
+            {
+                if inst.action == InstructionActionKind::Ultimate
+                    && self.world.slots[slot_idx].energy_milli
+                        < self.world.slots[slot_idx].ult_cost_milli
+                {
+                    self.world.record_blocked_ult_attempt(slot_idx);
+                }
                 chosen_move = Err(if enable_trace {
                     Some(
                         mv_opt
-                            .and_then(|m| m.block_reason.map(String::from))
+                            .and_then(|m| m.block.map(|b| b.display_reason().to_string()))
                             .or_else(|| cue_err.map(String::from))
                             .unwrap_or_else(|| "动作超时未能满足触发条件".to_string()),
                     )
@@ -1733,9 +2002,8 @@ pub fn execute_program(
 
         match chosen_move {
             Err(reason_opt) => {
-                any_blocked = true;
-                executed_mask.push(false);
-                press_counter += 1;
+                self.any_blocked = true;
+                self.button_press_count += 1;
                 if enable_trace {
                     let fallback_lbl = last_seen_label.unwrap_or(match inst.action {
                         InstructionActionKind::Battle => "战技",
@@ -1757,7 +2025,7 @@ pub fn execute_program(
                     };
                     cue_records.push(ExecutedCueRecord {
                         program_index: prog_idx,
-                        press_number: Some(press_counter),
+                        press_number: Some(self.button_press_count),
                         executed: false,
                         resolved_slot: squad[slot_idx].slot,
                         operator_id: squad[slot_idx].operator_id.clone(),
@@ -1776,90 +2044,88 @@ pub fn execute_program(
                         }
                         .to_string(),
                         cue_badge: "触发受阻".to_string(),
-                        is_off_field: world.current_controller_slot() as usize != slot_idx,
-                        press_elapsed_ms: world.clock.elapsed_ms,
-                        release_elapsed_ms: world.clock.elapsed_ms,
-                        press_combat_ms: world.clock.combat_ms,
-                        release_combat_ms: world.clock.combat_ms,
+                        is_off_field: self.world.current_controller_slot() as usize != slot_idx,
+                        press_elapsed_ms: self.world.clock.elapsed_ms,
+                        release_elapsed_ms: self.world.clock.elapsed_ms,
+                        press_combat_ms: self.world.clock.combat_ms,
+                        release_combat_ms: self.world.clock.combat_ms,
                         cinematic_ms: 0,
-                        sp_before: (world.sp_milli as f64) / 1000.0,
-                        sp_after: (world.sp_milli as f64) / 1000.0,
+                        sp_before: (self.world.sp_milli as f64) / 1000.0,
+                        sp_after: (self.world.sp_milli as f64) / 1000.0,
                         sp_cost: 0.0,
                         sp_delta_note: "受阻".to_string(),
-                        ult_pct_after: snapshot_ult_pct(&world, squad),
-                        enemy_badges: snapshot_enemy_badges(&world),
+                        ult_pct_after: snapshot_ult_pct(&self.world, squad),
+                        enemy_badges: snapshot_enemy_badges(&self.world),
                         covered_buffs: Vec::new(),
                         blocked_reason: reason_opt,
                         ergonomics_cost: 0,
                     });
                 }
+                false
             }
             Ok(mv) => {
-                executed_mask.push(true);
-                press_counter += 1;
-                total_ergonomics_cost += mv.ergonomics_cost as u32;
-                let press_el = world.clock.elapsed_ms;
-                let press_cb = world.clock.combat_ms;
-                let sp_before = (world.sp_milli as f64) / 1000.0;
-                let is_ctrl = world.current_controller_slot() as usize == slot_idx;
+                self.button_press_count += 1;
+                self.total_ergonomics_cost += mv.ergonomics_cost as u32;
+                let press_el = self.world.clock.elapsed_ms;
+                let press_cb = self.world.clock.combat_ms;
+                let sp_before = (self.world.sp_milli as f64) / 1000.0;
+                let is_ctrl = self.world.current_controller_slot() as usize == slot_idx;
                 let is_off_field = !is_ctrl && mv.can_off_field;
 
-                // If cast by controller, manage bottom-lane normal attack chain
                 if is_ctrl {
-                    ctx.cancel_controller_swing(&mut world, !mv.preserves_controller_chain);
+                    self.ctx
+                        .cancel_controller_swing(&mut self.world, !mv.preserves_controller_chain);
                 }
 
                 // Deduct SP & check one-shot ally SP refund coupons
                 let mut gross_minus_coupon = mv.sp_cost_milli.max(0);
                 if gross_minus_coupon > 0 {
-                    world.sp_milli = (world.sp_milli - gross_minus_coupon).max(0);
-                    world.sp_consumed_total_milli += gross_minus_coupon;
+                    self.world.sp_milli = (self.world.sp_milli - gross_minus_coupon).max(0);
+                    self.world.sp_consumed_total_milli += gross_minus_coupon;
 
                     let my_elem = squad[slot_idx].panel.report.element;
-                    if let Some(cpos) = world.sp_coupons.iter().position(|c| {
+                    if let Some(cpos) = self.world.sp_coupons.iter().position(|c| {
                         c.owner_slot != slot_idx as u8
                             && c.expires_combat_ms > press_cb
                             && (c.elem_mask & (1u8 << my_elem.idx())) != 0
                             && gross_minus_coupon >= c.min_cost_milli
                     }) {
-                        let coupon = world.sp_coupons.remove(cpos);
+                        let coupon = self.world.sp_coupons.remove(cpos);
                         let refund = coupon.refund_milli.min(gross_minus_coupon);
                         gross_minus_coupon -= refund;
-                        world.sp_consumed_total_milli -= refund;
-                        world.sp_milli = (world.sp_milli + refund).min(MAX_SP_MILLI);
+                        self.world.sp_consumed_total_milli -= refund;
+                        self.world.sp_milli = (self.world.sp_milli + refund).min(MAX_SP_MILLI);
                     }
                 }
 
-                // Spend Ult energy / start Ult CD / consume Combo prompt / start Combo CD
                 if mv.spends_ult_energy {
-                    world.spend_ult_energy(slot_idx);
+                    self.world.spend_ult_energy(slot_idx);
                 }
                 if let Some(ucd) = mv.starts_ult_cd_ms {
-                    world.slots[slot_idx].ult_cd_until_ms = press_cb + ucd;
+                    self.world.slots[slot_idx].ult_cd_until_ms = press_cb + ucd;
                 }
                 if mv.consumes_combo_prompt {
-                    let _ = world.consume_one_prompt_for_slot(slot_idx as u8);
+                    let _ = self.world.consume_one_prompt_for_slot(slot_idx as u8);
                 }
                 if let Some(base_ccd) = mv.starts_combo_cd_ms {
                     let cdr = squad[slot_idx].panel.report.combo_cd_reduction;
                     let eff_ms = ((base_ccd as f64) * (1.0 - cdr).max(0.1)).round();
-                    world.slots[slot_idx].combo_cd_work_remain_x100 =
+                    self.world.slots[slot_idx].combo_cd_work_remain_x100 =
                         (eff_ms * 100.0).round() as u64;
                 }
 
-                // Cast counts & weapon/suit on-cast start
                 let cast_kind = match mv.action {
                     InstructionActionKind::Battle => {
-                        world.slots[slot_idx].stats.battle_casts += 1;
+                        self.world.slots[slot_idx].stats.battle_casts += 1;
                         HitSkillKind::Battle
                     }
                     InstructionActionKind::Combo => {
-                        world.slots[slot_idx].stats.combo_casts += 1;
+                        self.world.slots[slot_idx].stats.combo_casts += 1;
                         HitSkillKind::Combo
                     }
                     InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2 => {
                         if mv.action == InstructionActionKind::Ultimate {
-                            world.slots[slot_idx].stats.ult_casts += 1;
+                            self.world.slots[slot_idx].stats.ult_casts += 1;
                         }
                         HitSkillKind::Ultimate
                     }
@@ -1872,71 +2138,42 @@ pub fn execute_program(
                     cast_kind,
                     HitSkillKind::Battle | HitSkillKind::Combo | HitSkillKind::Ultimate
                 ) {
-                    let prev_prog = world.trace.active_program_index;
-                    let prev_slot = world.trace.active_press_slot;
-                    world.trace.active_program_index = Some(prog_idx);
-                    world.trace.active_press_slot = Some(slot_idx as u8);
-                    on_skill_cast_start(&mut world, slot_idx, squad, cast_kind);
-                    world.trace.active_program_index = prev_prog;
-                    world.trace.active_press_slot = prev_slot;
+                    let prev_prog = self.world.trace.active_program_index;
+                    let prev_slot = self.world.trace.active_press_slot;
+                    self.world.trace.active_program_index = Some(prog_idx);
+                    self.world.trace.active_press_slot = Some(slot_idx as u8);
+                    on_skill_cast_start(&mut self.world, slot_idx, squad, cast_kind);
+                    self.world.trace.active_program_index = prev_prog;
+                    self.world.trace.active_press_slot = prev_slot;
                 }
 
-                // Broadcast AllyComboExecuted fact on combo cast!
                 if mv.action == InstructionActionKind::Combo {
-                    ctx.process_effects_and_facts(
-                        &mut world,
+                    self.ctx.process_effects_and_facts(
+                        &mut self.world,
                         slot_idx,
                         Some(prog_idx),
                         HitSkillKind::Combo,
                         0,
                         Vec::new(),
                     );
-                    let fact = CombatFact::AllyComboExecuted {
-                        source_slot: slot_idx as u8,
-                    };
-                    let mut pending = vec![fact];
-                    let mut hops = 0u8;
-                    while !pending.is_empty() && hops < 6 {
-                        hops += 1;
-                        let batch = std::mem::take(&mut pending);
-                        for f in &batch {
-                            for lidx in 0..squad.len() {
-                                let mut lfx = Vec::new();
-                                {
-                                    let has_fn = |k: &str| world.has_buff_key(k);
-                                    let view = world.make_world_view(lidx, squad, &has_fn);
-                                    let mut ls = world.slots[lidx].local_state.clone();
-                                    let mut em = EffectEmitter::new(&mut lfx);
-                                    squad[lidx].kit.on_fact(&mut ls, f, view, &mut em);
-                                    world.slots[lidx].local_state = ls;
-                                }
-                                if !lfx.is_empty() {
-                                    let mut dummy = 0i64;
-                                    ctx.apply_effect_batch(
-                                        &mut world,
-                                        lidx,
-                                        HitSkillKind::Other,
-                                        &mut dummy,
-                                        lfx,
-                                        &mut pending,
-                                    );
-                                }
-                            }
-                        }
-                    }
+                    self.ctx.broadcast_facts(
+                        &mut self.world,
+                        vec![CombatFact::AllyComboExecuted {
+                            source_slot: slot_idx as u8,
+                        }],
+                    );
                 }
 
-                // Apply Ultimate cinematic time-stop (advances elapsed_ms while combat_ms is frozen!)
                 if let Some((cin_start_el, cin_end_el)) =
-                    world.clock.apply_cinematic_stop(mv.cinematic_stop_ms)
+                    self.world.clock.apply_cinematic_stop(mv.cinematic_stop_ms)
                 {
-                    ctx.shift_in_flight_chain_for_cinematic(
-                        &mut world,
+                    self.ctx.shift_in_flight_chain_for_cinematic(
+                        &mut self.world,
                         press_cb,
                         mv.cinematic_stop_ms,
                     );
-                    if world.trace.enabled {
-                        world.trace.cinematic_spans.push(CinematicSpan {
+                    if self.world.trace.enabled {
+                        self.world.trace.cinematic_spans.push(CinematicSpan {
                             slot: squad[slot_idx].slot,
                             operator_name: squad[slot_idx].operator_name.clone(),
                             label: format!("{} 动画特写", mv.label),
@@ -1947,19 +2184,18 @@ pub fn execute_program(
                     }
                 }
 
-                // Actor channel occupation & global input spacing
                 let occupy_cb = mv.actor_occupy_combat_ms as u64;
-                world.slots[slot_idx].actor_busy_until_ms = press_cb + occupy_cb;
-                ctx.next_input_ready_elapsed_ms =
-                    world.clock.elapsed_ms + (mv.input_lock_elapsed_ms as u64);
+                self.world.slots[slot_idx].actor_busy_until_ms = press_cb + occupy_cb;
+                self.ctx.next_input_ready_elapsed_ms =
+                    self.world.clock.elapsed_ms + (mv.input_lock_elapsed_ms as u64);
 
-                let post_cin_el = world.clock.elapsed_ms;
-                if world.trace.enabled {
-                    world.trace.actor_spans.push(ActorActionSpan {
+                let post_cin_el = self.world.clock.elapsed_ms;
+                if self.world.trace.enabled {
+                    self.world.trace.actor_spans.push(ActorActionSpan {
                         slot: squad[slot_idx].slot,
                         operator_name: squad[slot_idx].operator_name.clone(),
                         program_index: Some(prog_idx),
-                        press_number: Some(press_counter),
+                        press_number: Some(self.button_press_count),
                         action: mv.action,
                         label: mv.label.to_string(),
                         is_off_field,
@@ -1970,9 +2206,8 @@ pub fn execute_program(
                     });
                 }
 
-                // Schedule action hit cues on combat clock (offsets are post-cutscene combat ms!)
                 if mv.action == InstructionActionKind::Plunge {
-                    ctx.push_event(
+                    self.ctx.push_event(
                         press_cb + 360,
                         10,
                         EventPayload::PlungeHit {
@@ -1982,7 +2217,7 @@ pub fn execute_program(
                     );
                 } else {
                     for (cidx, (off_ms, cue)) in mv.cues.iter().enumerate() {
-                        ctx.push_event(
+                        self.ctx.push_event(
                             press_cb + (off_ms as u64),
                             10,
                             EventPayload::OperatorCue {
@@ -1995,16 +2230,17 @@ pub fn execute_program(
                                 } else {
                                     0
                                 },
+                                drains_tail: true,
                             },
                         );
                     }
                 }
 
-                world.record_hud_keyframe(squad);
-                ctx.ensure_controller_attacking(&mut world);
+                self.world.record_hud_keyframe(squad);
+                self.ctx.ensure_controller_attacking(&mut self.world);
 
                 if enable_trace {
-                    let sp_after = (world.sp_milli as f64) / 1000.0;
+                    let sp_after = (self.world.sp_milli as f64) / 1000.0;
                     let sp_cost_f = (mv.sp_cost_milli as f64) / 1000.0;
                     let sp_delta_note = if sp_cost_f > 0.0 {
                         format!("-{:.0}", sp_cost_f)
@@ -2014,7 +2250,7 @@ pub fn execute_program(
                     let elem = squad[slot_idx].panel.report.element;
                     cue_records.push(ExecutedCueRecord {
                         program_index: prog_idx,
-                        press_number: Some(press_counter),
+                        press_number: Some(self.button_press_count),
                         executed: true,
                         resolved_slot: squad[slot_idx].slot,
                         operator_id: squad[slot_idx].operator_id.clone(),
@@ -2034,109 +2270,141 @@ pub fn execute_program(
                         sp_after,
                         sp_cost: sp_cost_f,
                         sp_delta_note,
-                        ult_pct_after: snapshot_ult_pct(&world, squad),
-                        enemy_badges: snapshot_enemy_badges(&world),
-                        covered_buffs: snapshot_covered_buffs(&world, slot_idx as u8, elem),
+                        ult_pct_after: snapshot_ult_pct(&self.world, squad),
+                        enemy_badges: snapshot_enemy_badges(&self.world),
+                        covered_buffs: snapshot_covered_buffs(&self.world, slot_idx as u8, elem),
                         blocked_reason: None,
                         ergonomics_cost: mv.ergonomics_cost,
                     });
                 }
+                true
             }
         }
     }
 
-    // Drain tail:
-    // - In Timed mode, run controller normal attacks + pending cues all the way to `horizon_combat_ms`!
-    // - In Sustained / HotBurst mode, finish all active actor action spans & immediate scheduled hit cues,
-    //   and settle any active DamageRecordingPool at cycle completion if still open!
-    match horizon_combat_ms {
-        Some(h) => {
-            while world.clock.combat_ms < h {
-                if !ctx.step_forward_until_next_tick(&mut world, h) {
-                    break;
+    pub fn finish(
+        mut self,
+        cue_records: Vec<ExecutedCueRecord>,
+        executed_mask: Vec<bool>,
+    ) -> SimulationResult {
+        match self.ctx.horizon_combat_ms {
+            Some(h) => {
+                while self.world.clock.combat_ms < h {
+                    if !self.ctx.step_forward_until_next_tick(&mut self.world, h) {
+                        break;
+                    }
                 }
+            }
+            None => {
+                // Dynamic tail drain:
+                // Finish all active actor spans, active forced-controller takeover windows,
+                // scheduled active skill/follow-up cues, unplunged water-graphic field waves,
+                // and any open non-zero DamageRecordingPool at its real expiry timestamp
+                // (NEVER cashing out unexpired 20s pools for free!).
+                let safety_cap = self.world.clock.combat_ms.saturating_add(60_000);
+                loop {
+                    self.ctx.fire_due_events_at_now(&mut self.world);
+                    let now = self.world.clock.combat_ms;
+                    if now >= safety_cap {
+                        break;
+                    }
+
+                    let mut needed_until = now;
+                    for sw in &self.world.slots {
+                        needed_until = needed_until.max(sw.actor_busy_until_ms);
+                    }
+                    if let Some((_, until)) = self.world.forced_controller
+                        && until > now
+                    {
+                        needed_until = needed_until.max(until);
+                    }
+                    for ev in &self.ctx.queue {
+                        if matches!(
+                            ev.payload,
+                            EventPayload::OperatorCue {
+                                drains_tail: true,
+                                ..
+                            } | EventPayload::PlungeHit { .. }
+                        ) {
+                            needed_until = needed_until.max(ev.at_combat_ms);
+                        }
+                    }
+                    for f in &self.world.active_fields {
+                        if f.kind == FieldKind::PlungeWaterGraphic && f.expires_combat_ms > now {
+                            needed_until = needed_until.max(f.expires_combat_ms);
+                        }
+                    }
+                    for pool in &self.world.target.damage_pools {
+                        if pool.accumulated > 0.0 && pool.expires_combat_ms > now {
+                            needed_until = needed_until.max(pool.expires_combat_ms);
+                        }
+                    }
+
+                    let cap = needed_until.min(safety_cap);
+                    if cap <= now {
+                        break;
+                    }
+                    if !self.ctx.step_forward_until_next_tick(&mut self.world, cap) {
+                        break;
+                    }
+                }
+                self.ctx.fire_due_events_at_now(&mut self.world);
+                self.ctx.cancel_controller_swing(&mut self.world, false);
             }
         }
-        None => {
-            let mut tail_end = world.clock.combat_ms;
-            for sw in &world.slots {
-                tail_end = tail_end.max(sw.actor_busy_until_ms);
-            }
-            for ev in &ctx.queue {
-                if let EventPayload::OperatorCue { .. } | EventPayload::PlungeHit { .. } =
-                    ev.payload
-                {
-                    // Drain immediate skill hit cues (within ~7.2s, covering 汤汤 wave & 伊冯 冷冻射手 finisher)!
-                    if ev.at_combat_ms <= world.clock.combat_ms + 7_200 {
-                        tail_end = tail_end.max(ev.at_combat_ms);
-                    }
-                }
-            }
-            // If an open DamageRecordingPool (e.g. 祀 20s 笔意) was NOT manually settled early via 收笔,
-            // account for natural settlement wait latency before crediting off-cycle pool detonation.
-            for pool in &world.target.damage_pools {
-                if pool.accumulated > 0.0 && pool.expires_combat_ms > world.clock.combat_ms {
-                    let natural_wait = (pool.expires_combat_ms - world.clock.combat_ms).min(1_800);
-                    tail_end = tail_end.max(world.clock.combat_ms + natural_wait);
-                }
-            }
-            while world.clock.combat_ms < tail_end {
-                if !ctx.step_forward_until_next_tick(&mut world, tail_end) {
-                    break;
-                }
-            }
-            ctx.fire_due_events_at_now(&mut world);
 
-            // Settle any remaining open DamageRecordingPool at end of burst rotation (e.g. 20s 笔意 natural expiry without inflating cycle time if closed, OR advance to expiry? Wait: in game if player does NOT close 笔意 with 收笔, 笔意 settles when its 20s expires — if burst ended before 20s, does the pool still detonate off-cycle or at cycle end? In sustained loop, next round's 河山共影 overwrites & settles it; in single cycle evaluation, settling accumulated pool damage at cycle completion without truncating ongoing attacks accurately credits the recorded true damage!)
-            let remaining_pools: Vec<DamagePoolInstance> =
-                std::mem::take(&mut world.target.damage_pools);
-            for pool in remaining_pools {
-                if world.trace.enabled {
-                    let owner_fslot = squad
-                        .get(pool.owner_slot as usize)
-                        .map(|s| s.slot)
-                        .unwrap_or(pool.owner_slot);
-                    if let Some(sp) = world.trace.buff_spans.iter_mut().rev().find(|b| {
-                        b.category == "pool"
-                            && b.owner_slot == Some(owner_fslot)
-                            && b.start_combat_ms == pool.opened_combat_ms
-                    }) {
-                        sp.end_combat_ms = world.clock.combat_ms;
-                        sp.end_elapsed_ms = world.clock.elapsed_ms;
-                    }
-                }
-                if pool.accumulated > 0.0 {
-                    let mut facts = Vec::new();
-                    let prev_prog = world.trace.active_program_index;
-                    let prev_slot = world.trace.active_press_slot;
-                    if let Some(last_idx) = program.len().checked_sub(1) {
-                        world.trace.active_program_index = Some(last_idx);
-                        world.trace.active_press_slot = Some(pool.owner_slot);
-                    }
-                    settle_fixed_true_damage(
-                        &mut world,
-                        pool.owner_slot as usize,
-                        squad,
-                        pool.accumulated,
-                        5.0,
-                        "真伤池周期结算",
-                        &mut facts,
-                    );
-                    world.trace.active_program_index = prev_prog;
-                    world.trace.active_press_slot = prev_slot;
-                }
-            }
+        self.world.record_hud_keyframe(self.ctx.squad);
+
+        SimulationResult {
+            world: self.world,
+            cue_records,
+            executed_mask,
+            total_ergonomics_cost: self.total_ergonomics_cost,
+            button_press_count: self.button_press_count,
+            any_blocked: self.any_blocked,
         }
     }
+}
 
-    world.record_hud_keyframe(squad);
+pub fn execute_program(
+    squad: &[SquadSlotStatic],
+    target: &TargetInput,
+    scenario: ScenarioMode,
+    horizon_combat_ms: Option<u64>,
+    base_controller_slot: u8,
+    program: &[ProgramInstruction],
+    enable_trace: bool,
+) -> SimulationResult {
+    let mut stepper = SimStepper::new(
+        squad,
+        target,
+        scenario,
+        horizon_combat_ms,
+        base_controller_slot,
+        enable_trace,
+        program.len(),
+    );
 
-    SimulationResult {
-        world,
-        cue_records,
-        executed_mask,
-        total_ergonomics_cost,
-        button_press_count: press_counter,
-        any_blocked,
+    let mut cue_records = if enable_trace {
+        Vec::with_capacity(program.len())
+    } else {
+        Vec::new()
+    };
+    let mut executed_mask = Vec::with_capacity(program.len());
+    let mut move_scratch = MoveList {
+        items: Vec::with_capacity(8),
+    };
+
+    for (prog_idx, inst) in program.iter().enumerate() {
+        let ok = stepper.step_instruction(
+            prog_idx,
+            inst,
+            enable_trace,
+            &mut cue_records,
+            &mut move_scratch,
+        );
+        executed_mask.push(ok);
     }
+
+    stepper.finish(cue_records, executed_mask)
 }

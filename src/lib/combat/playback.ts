@@ -173,6 +173,7 @@ const EMPTY_HUD_SNAPSHOT: StepHudSnapshot = {
   hudBuffChips: [],
   activeUltDurations: {},
   battleSkillOverride: {},
+  battleReadyByOp: {},
 };
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -844,51 +845,62 @@ export function interpolatePlaybackFrame(
   });
 
   const activeUltDurations: StepHudSnapshot["activeUltDurations"] = {};
-  for (const b of activeBuffs) {
-    if (b.ownerSlot == null) continue;
-    if (
-      b.category === "amp" ||
-      b.label.includes("黄昏") ||
-      b.label.includes("破茧") ||
-      b.label.includes("古老图形") ||
-      b.label.includes("破晦") ||
-      b.label.includes("高歌")
-    ) {
-      const nm = squad[b.ownerSlot]?.operatorName;
-      if (nm && !activeUltDurations[nm]) {
-        activeUltDurations[nm] = {
-          label: b.label,
-          remainSec: Math.max(0, (b.endElapsedMs - timeMs) / 1000),
-          totalSec: Math.max(1, (b.endElapsedMs - b.startElapsedMs) / 1000),
+  if (kf?.ultWindows && kf.ultWindows.length > 0) {
+    for (const uw of kf.ultWindows) {
+      if (!activeUltDurations[uw.operatorName]) {
+        activeUltDurations[uw.operatorName] = {
+          label: uw.label,
+          remainSec: Math.max(0, uw.remainSec - dtFromKfSec),
+          totalSec: Math.max(1, uw.totalSec),
         };
+      }
+    }
+  } else {
+    for (const b of activeBuffs) {
+      if (b.ownerSlot == null) continue;
+      if (b.category === "amp" || b.category === "field") {
+        const nm = squad[b.ownerSlot]?.operatorName;
+        if (nm && !activeUltDurations[nm]) {
+          activeUltDurations[nm] = {
+            label: b.label,
+            remainSec: Math.max(0, (b.endElapsedMs - timeMs) / 1000),
+            totalSec: Math.max(1, (b.endElapsedMs - b.startElapsedMs) / 1000),
+          };
+        }
       }
     }
   }
 
+  const battleSkillOverride: StepHudSnapshot["battleSkillOverride"] = {};
+  const battleReadyByOp: Record<string, boolean> = {};
   let jueP2: StepHudSnapshot["jueP2"] | undefined;
-  const jueField = activeBuffs.find((b) => b.label.includes("破晦"));
-  if (
-    jueField &&
-    squad.some(
-      (s) =>
-        (s.operatorId || resolveOperatorId(s.operatorName)) ===
-        OPERATOR_ID.arcane
-    )
-  ) {
-    const jueMed = kf?.medallions.find(
-      (m) => resolveOperatorId(m.operatorName) === OPERATOR_ID.arcane
-    );
-    const hits = Math.min(2, jueMed?.stacks ?? 0);
-    jueP2 = {
-      active: true,
-      clusterHits: hits,
-      p2Ready: hits >= 2,
-      windowRemainSec: Math.max(0, (jueField.endElapsedMs - timeMs) / 1000),
-      windowTotalSec: Math.max(
-        1,
-        (jueField.endElapsedMs - jueField.startElapsedMs) / 1000
-      ),
-    };
+
+  if (kf?.skillStates && kf.skillStates.length > 0) {
+    for (const sk of kf.skillStates) {
+      battleReadyByOp[sk.operatorName] = sk.battleReady;
+      const opMeta = getCombatOperator(sk.operatorName);
+      const baseBattleName = opMeta?.skills.battle.name;
+      if (sk.battleLabel && baseBattleName && sk.battleLabel !== baseBattleName) {
+        battleSkillOverride[sk.operatorName] = {
+          label: sk.battleLabel,
+          icon: resolveStepSkillIcon(
+            sk.operatorName,
+            "battle_skill",
+            sk.battleLabel
+          ),
+          highlight: sk.battleReady,
+        };
+      }
+      if (sk.p2Active) {
+        jueP2 = {
+          active: true,
+          clusterHits: Math.min(2, sk.p2ProgressHits),
+          p2Ready: sk.p2Ready,
+          windowRemainSec: Math.max(0, sk.p2RemainSec - dtFromKfSec),
+          windowTotalSec: Math.max(1, sk.p2TotalSec),
+        };
+      }
+    }
   }
 
   const en = kf?.enemy;
@@ -907,27 +919,35 @@ export function interpolatePlaybackFrame(
         isFrozen: en.frozenRemainSec > 0.01,
         isBurning: en.burningRemainSec > 0.01,
         isConduct: en.conductRemainSec > 0.01,
-        isOmniConduct: false,
+        isOmniConduct: Boolean(en.conductIsOmni),
         conductLevel: en.conductLevel,
         isCorrupt: en.corruptRemainSec > 0.01,
-        corruptResShred: en.corruptRemainSec > 0.01 ? 12 : 0,
-        fractureBonus: en.fractureRemainSec > 0.01 ? 0.24 : 0,
+        corruptResShred:
+          en.corruptRemainSec > 0.01
+            ? Math.round((en.corruptShred ?? 0.12) * 100)
+            : 0,
+        fractureBonus:
+          en.fractureRemainSec > 0.01 ? (en.fractureVuln ?? 0.24) : 0,
         hasJsspsiInkPool: en.damagePoolRemainSec > 0.01,
         jsspsiInkPoolText:
           en.damagePoolRemainSec > 0.01
             ? `笔意记录 ${Math.round(en.damagePoolAmount)}`
             : "",
-        hasTangWaterField: activeBuffs.some((b) =>
-          b.label.includes("古老图形")
-        ),
-        hasJueMatrix: Boolean(jueField),
-        hasJuePrison: activeBuffs.some((b) => b.label.includes("囹圄")),
-        hasEndminCrystal: activeBuffs.some((b) => b.label.includes("源石结晶")),
+        hasTangWaterField: Boolean(en.hasWaterField),
+        hasJueMatrix: Boolean(en.hasArcaneMatrix ?? jueP2?.active),
+        hasJuePrison: activeBuffs.some((b) => b.key.includes("prison") || b.label.includes("囹圄")),
+        hasEndminCrystal: Boolean(en.hasOriginiumCrystal),
         hasBoundaBomb: activeBuffs.some((b) => b.label.includes("炸弹")),
-        hasMiminoUnit: activeBuffs.some((b) => b.label.includes("守备单元")),
+        hasMiminoUnit: Boolean(
+          kf?.medallions.some(
+            (m) => resolveOperatorId(m.operatorName) === OPERATOR_ID.mimino
+          )
+        ),
         mingheYinleiStacks:
-          kf?.medallions.find((m) => resolveOperatorId(m.operatorName) === OPERATOR_ID.argent_flow)?.stacks ?? 0,
-        hasRossiClaw: activeBuffs.some((b) => b.label.includes("爪印")),
+          kf?.medallions.find(
+            (m) => resolveOperatorId(m.operatorName) === OPERATOR_ID.argent_flow
+          )?.stacks ?? 0,
+        hasRossiClaw: activeBuffs.some((b) => b.key.includes("rossi") || b.label.includes("爪印")),
         vulnLabels,
       }
     : EMPTY_ENEMY_VISUAL;
@@ -965,7 +985,8 @@ export function interpolatePlaybackFrame(
       hudBuffChips,
       jueP2,
       activeUltDurations,
-      battleSkillOverride: {},
+      battleSkillOverride,
+      battleReadyByOp,
     },
     liveMainControlOp: solution.mainControlOperator || mainControlOp,
     ultHoldProgress,

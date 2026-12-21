@@ -20,6 +20,7 @@ pub enum SuitProcKind {
     Zhongzhuang,  // suit_phy01
     MiPolice,     // suit_criti01
     Rangliu,      // suit_expend_spell01
+    Heal01,       // suit_heal01
     GeneralTrain, // suit_generaltype
 }
 
@@ -83,6 +84,11 @@ impl CompiledSuitPassive {
                 bb_val(bb, "crit_up2", 0.05),
             ),
             "suit_expend_spell01" => (SuitProcKind::Rangliu, bb_val(bb, "spell_dmg_up", 0.15), 0.0),
+            "suit_heal01" => (
+                SuitProcKind::Heal01,
+                (1.0 - bb_val(bb, "dmg_taken_down", 0.85)).max(0.0),
+                (1.0 - bb_val(bb, "dmg_taken_down2", 0.70)).max(0.0),
+            ),
             "suit_generaltype" => (
                 SuitProcKind::GeneralTrain,
                 bb_val(bb, "dmg_up", 0.2),
@@ -101,6 +107,13 @@ impl CompiledSuitPassive {
     }
 
     pub fn is_team_aura(&self) -> bool {
+        matches!(
+            self.kind,
+            SuitProcKind::Changxi | SuitProcKind::Tuohuang | SuitProcKind::Heal01
+        )
+    }
+
+    pub fn is_damage_team_aura(&self) -> bool {
         matches!(self.kind, SuitProcKind::Changxi | SuitProcKind::Tuohuang)
     }
 }

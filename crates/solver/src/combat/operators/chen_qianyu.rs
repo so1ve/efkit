@@ -1,11 +1,10 @@
-use crate::combat::api::{Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
+    LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter,
+    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -107,16 +106,21 @@ impl OperatorKit for Kit {
             260,
             760,
             Cue::BattleUppercut,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "挑飞叠破防";
         out.push(battle);
 
         let can_combo = view.active_combo_prompt.is_some() || view.target_break_stacks >= 1;
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("见天河尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "见天河尚在冷却中",
+            })
         } else if !can_combo {
-            Some("需目标处于破防状态触发见天河")
+            Some(MoveBlock::NeedsTargetState {
+                hint: "需目标处于破防状态触发见天河",
+            })
         } else {
             None
         };
@@ -140,7 +144,7 @@ impl OperatorKit for Kit {
             1300,
             960,
             [(240, Cue::UltFlurry), (700, Cue::UltFinisher)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "七连斩爆发";
         out.push(ult);
@@ -174,7 +178,6 @@ impl OperatorKit for Kit {
             }
             Cue::ComboRiver => {
                 self.stack_slash(state, view.combat_ms, false, fx);
-                fx.emit(WorldEffect::TriggerComboLaunchWeaponProc);
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
                     applied_cc: true,
@@ -269,44 +272,6 @@ impl OperatorKit for Kit {
             });
         }
     }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnPhysBreakApplied { min_stacks: 1 },
-        });
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Battle,
-            stacks_added: 1,
-        });
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Combo,
-            stacks_added: 1,
-        });
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Physical,
-                first_hit_combat_ms: 240,
-                last_hit_combat_ms: 700,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: if role == ResolvedRole::PrimaryCore {
-                    880
-                } else {
-                    740
-                },
-            });
-        }
-    }
 }
 
 impl Kit {
@@ -328,16 +293,13 @@ impl Kit {
             1
         };
         state.slash_expires_ms = now_ms + 10_000;
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-            key: "chen_zhanfeng_atk",
-            label: "斩锋攻刃",
-            kind: BuffKind::SelfAtk,
-            elem_filter: ElemFilter::All,
-            value: self.slash_atk_per_stack * (state.slash_stacks as f64),
-            dur_combat_ms: 10_000,
-            triggers_changxi: false,
-            triggers_spell_vuln_wpn: false,
-            triggers_phys_vuln_wpn_from_battle: None,
-        }));
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+            "chen_zhanfeng_atk",
+            "斩锋攻刃",
+            BuffKind::SelfAtk,
+            ElemFilter::All,
+            self.slash_atk_per_stack * (state.slash_stacks as f64),
+            10_000,
+        )));
     }
 }

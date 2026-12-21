@@ -1,9 +1,9 @@
-use crate::combat::api::{Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TacticalContract,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
+    LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
     TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
@@ -146,7 +146,7 @@ impl OperatorKit for Kit {
             160,
             occupy,
             Cue::BattleArm,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.preserves_controller_chain = true;
         battle.cue_hint = "重击前灌注";
@@ -158,9 +158,14 @@ impl OperatorKit for Kit {
             0
         };
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("噬冬尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "噬冬尚在冷却中",
+            })
         } else if cryst_stacks < 3 {
-            Some("目标寒冷附着不足3层，噬冬未解锁")
+            Some(MoveBlock::NeedsTargetState {
+                hint: "目标寒冷附着不足3层，噬冬未解锁",
+            })
         } else {
             None
         };
@@ -193,20 +198,10 @@ impl OperatorKit for Kit {
                 (960, Cue::UltSlash2),
                 (1720, Cue::UltSlash3),
             ],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "满拐窗口按";
         out.push(ult);
-
-        if view.is_controlled() {
-            let mut plunge = LocalMoveSpec::battle("plunge", "下落攻击", 0, 360, 820, Cue::BattleArm, None);
-            plunge.action = InstructionActionKind::Plunge;
-            plunge.icon_kind = "plunge";
-            plunge.cue_hint = "水阵内跳劈";
-            plunge.can_off_field = false;
-            plunge.cues.clear();
-            out.push(plunge);
-        }
     }
 
     fn resolve_cue(
@@ -239,17 +234,14 @@ impl OperatorKit for Kit {
                     emit_consume_fact: true,
                 });
                 if self.vuln_per_layer > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "last_rite_cryst_vuln",
-                        label: "噬冬寒冷脆弱",
-                        kind: BuffKind::EnemyVuln,
-                        elem_filter: ElemFilter::Exact(Elem::Cryst),
-                        value: self.vuln_per_layer * (layers as f64),
-                        dur_combat_ms: self.vuln_dur_ms,
-                        triggers_changxi: true,
-                        triggers_spell_vuln_wpn: true,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "last_rite_cryst_vuln",
+                        "噬冬寒冷脆弱",
+                        BuffKind::EnemyVuln,
+                        ElemFilter::Exact(Elem::Cryst),
+                        self.vuln_per_layer * (layers as f64),
+                        self.vuln_dur_ms,
+                    )));
                 }
                 let mult = self.combo_base_mult + self.combo_per_layer_mult * (layers as f64);
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
@@ -329,42 +321,6 @@ impl OperatorKit for Kit {
                 max_stacks: Some(1),
                 remain_sec: Some(rem),
                 total_sec: Some(self.infuse_dur_ms as f64 / 1000.0),
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Battle,
-            elem: Elem::Cryst,
-            needs_final_strike_followup: true,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::ConsumesInflictionForVuln {
-            action: InstructionActionKind::Combo,
-            elem: Elem::Cryst,
-            min_stacks: 3,
-            ideal_stacks: 4,
-            vuln_dur_ms: self.vuln_dur_ms,
-        });
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Cryst,
-                first_hit_combat_ms: 360,
-                last_hit_combat_ms: 1720,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: Some((Elem::Cryst, 4)),
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: true,
-                priority: 1000,
             });
         }
     }

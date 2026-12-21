@@ -291,6 +291,7 @@ export function EquipMiniStrip({
 export function SuitLoadoutPicker({
   operatorName,
   currentSuitId,
+  lockedSuitId,
   equipIds,
   equipLocked,
   isAutoScope = false,
@@ -298,9 +299,11 @@ export function SuitLoadoutPicker({
   mainLabel,
   subLabel,
   onSelectSuit,
+  onUnlockSuit,
 }: {
   operatorName: string;
   currentSuitId: string;
+  lockedSuitId?: string | null;
   equipIds: readonly [string, string, string, string];
   equipLocked?: readonly [boolean, boolean, boolean, boolean];
   isAutoScope?: boolean;
@@ -308,6 +311,7 @@ export function SuitLoadoutPicker({
   mainLabel: string;
   subLabel: string;
   onSelectSuit: (suitId: string) => void;
+  onUnlockSuit?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -365,8 +369,34 @@ export function SuitLoadoutPicker({
             className="mb-1.5"
           />
           <div className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
+            {isAutoScope && onUnlockSuit && (
+              <button
+                type="button"
+                onClick={() => {
+                  onUnlockSuit();
+                  setOpen(false);
+                  setQuery("");
+                }}
+                className={`flex w-full items-center justify-between gap-2 rounded border px-2 py-1.5 text-left text-xs transition-colors ${
+                  !lockedSuitId && !(equipLocked?.some(Boolean))
+                    ? "border-[var(--auto-border)] bg-[var(--auto-bg)] font-bold text-[var(--ink)]"
+                    : "border-transparent text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-[var(--auto)]" />
+                  <span>自动匹配 3 件套与第 4 件散件</span>
+                </span>
+                {!lockedSuitId && !(equipLocked?.some(Boolean)) && (
+                  <span className="rounded bg-[var(--auto)] px-1 py-0.2 text-[9.5px] font-bold text-white">
+                    自动
+                  </span>
+                )}
+              </button>
+            )}
             {filteredSuits.map((suit) => {
               const isCurrent = suit.id === currentSuitId;
+              const isSuitLocked = lockedSuitId === suit.id;
               const iconUrl = resolveSuitIcon(suit.id);
               return (
                 <button
@@ -411,11 +441,16 @@ export function SuitLoadoutPicker({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-xs font-bold">{suit.name} 3件套</span>
-                      {isCurrent && (
+                      {isSuitLocked ? (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-[var(--accent-bright)] px-1 py-0.2 text-[9.5px] font-bold text-[var(--accent-ink)]">
+                          <Lock className="h-2.5 w-2.5" />
+                          <span>已锁套装</span>
+                        </span>
+                      ) : isCurrent ? (
                         <span className="rounded bg-[var(--ink)] px-1 py-0.2 text-[9.5px] font-bold text-[var(--surface)]">
                           当前
                         </span>
-                      )}
+                      ) : null}
                     </div>
                     <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-[var(--ink-muted)]">
                       {suit.desc}

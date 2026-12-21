@@ -1,11 +1,10 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
+    LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView,
+    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -95,18 +94,16 @@ impl OperatorKit for Kit {
             260,
             740,
             Cue::BattleFocusVuln,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "挂电火脆弱";
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("磁暴试验场尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需施加法术附着或物理破防触发磁暴试验场")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "磁暴试验场尚在冷却中",
+            "需施加法术附着或物理破防触发磁暴试验场",
+            0,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -127,7 +124,7 @@ impl OperatorKit for Kit {
             1200,
             650,
             [(200, Cue::UltOverclock)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "挂电火增幅";
         out.push(ult);
@@ -142,28 +139,22 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleFocusVuln => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "antal_pulse_vuln",
-                    label: "焦点电磁脆弱",
-                    kind: BuffKind::EnemyVuln,
-                    elem_filter: ElemFilter::Exact(Elem::Pulse),
-                    value: self.battle_vuln,
-                    dur_combat_ms: self.battle_vuln_dur_ms,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: true,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "antal_fire_vuln",
-                    label: "焦点灼热脆弱",
-                    kind: BuffKind::EnemyVuln,
-                    elem_filter: ElemFilter::Exact(Elem::Fire),
-                    value: self.battle_vuln,
-                    dur_combat_ms: self.battle_vuln_dur_ms,
-                    triggers_changxi: false,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "antal_pulse_vuln",
+                    "焦点电磁脆弱",
+                    BuffKind::EnemyVuln,
+                    ElemFilter::Exact(Elem::Pulse),
+                    self.battle_vuln,
+                    self.battle_vuln_dur_ms,
+                )));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "antal_fire_vuln",
+                    "焦点灼热脆弱",
+                    BuffKind::EnemyVuln,
+                    ElemFilter::Exact(Elem::Fire),
+                    self.battle_vuln,
+                    self.battle_vuln_dur_ms,
+                )));
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Pulse,
                     self.battle_mult,
@@ -204,28 +195,22 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltOverclock => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "antal_ult_pulse_amp",
-                    label: "超频电磁增幅",
-                    kind: BuffKind::TeamAmp,
-                    elem_filter: ElemFilter::Exact(Elem::Pulse),
-                    value: self.ult_amp,
-                    dur_combat_ms: self.ult_amp_dur_ms,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "antal_ult_fire_amp",
-                    label: "超频灼热增幅",
-                    kind: BuffKind::TeamAmp,
-                    elem_filter: ElemFilter::Exact(Elem::Fire),
-                    value: self.ult_amp,
-                    dur_combat_ms: self.ult_amp_dur_ms,
-                    triggers_changxi: false,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "antal_ult_pulse_amp",
+                    "超频电磁增幅",
+                    BuffKind::TeamAmp,
+                    ElemFilter::Exact(Elem::Pulse),
+                    self.ult_amp,
+                    self.ult_amp_dur_ms,
+                )));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "antal_ult_fire_amp",
+                    "超频灼热增幅",
+                    BuffKind::TeamAmp,
+                    ElemFilter::Exact(Elem::Fire),
+                    self.ult_amp,
+                    self.ult_amp_dur_ms,
+                )));
             }
         }
     }
@@ -258,51 +243,5 @@ impl OperatorKit for Kit {
             }
             _ => {}
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsInflictionApplied {
-                elem_filter: ElemFilter::AllSpell,
-                min_stacks: 1,
-            },
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Battle,
-            form_id: "battle",
-            elem_filter: ElemFilter::Exact(Elem::Pulse),
-            dur_combat_ms: self.battle_vuln_dur_ms,
-            is_damage_pool: false,
-            value_weight: 100,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Battle,
-            form_id: "battle",
-            elem_filter: ElemFilter::Exact(Elem::Fire),
-            dur_combat_ms: self.battle_vuln_dur_ms,
-            is_damage_pool: false,
-            value_weight: 100,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::Exact(Elem::Pulse),
-            dur_combat_ms: self.ult_amp_dur_ms,
-            is_damage_pool: false,
-            value_weight: 220,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::Exact(Elem::Fire),
-            dur_combat_ms: self.ult_amp_dur_ms,
-            is_damage_pool: false,
-            value_weight: 220,
-        });
     }
 }

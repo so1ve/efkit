@@ -1,13 +1,10 @@
-use crate::combat::api::{
-    DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole,
-};
+use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
+    LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind,
+    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -158,7 +155,7 @@ impl OperatorKit for Kit {
             300,
             840,
             Cue::BattleSlash,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = if view.target_break_stacks > 0 {
             "破防挂斫痕"
@@ -169,11 +166,18 @@ impl OperatorKit for Kit {
 
         let in_p2 = state.combo2_expires_ms > view.combat_ms;
         let combo_block = if in_p2 {
-            Some("当前处于燎影时刻二段窗口")
+            Some(MoveBlock::AlreadyActive {
+                hint: "当前处于燎影时刻二段窗口",
+            })
         } else if view.my_combo_cd_remain_ms > 0 {
-            Some("燎影时刻尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "燎影时刻尚在冷却中",
+            })
         } else if view.target_break_stacks == 0 || view.target_inflict_stacks == 0 {
-            Some("需目标同时带有破防与法术附着触发燎影时刻")
+            Some(MoveBlock::NeedsTargetState {
+                hint: "需目标同时带有破防与法术附着触发燎影时刻",
+            })
         } else {
             None
         };
@@ -201,7 +205,9 @@ impl OperatorKit for Kit {
             if in_p2 {
                 None
             } else {
-                Some("需先施放一段连携解锁燎影时刻 二段")
+                Some(MoveBlock::Prerequisite {
+                    hint: "需先施放一段连携解锁燎影时刻 二段",
+                })
             },
         );
         c2.starts_combo_cd_ms = None;
@@ -218,7 +224,7 @@ impl OperatorKit for Kit {
             1400,
             1080,
             [(380, Cue::UltCrimson)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "高暴伤火爆发";
         out.push(ult);
@@ -260,28 +266,22 @@ impl OperatorKit for Kit {
                         state.next_claw_id = cid.wrapping_add(1).max(1);
                         state.active_claw_id = cid;
                         state.claw_expires_ms = view.combat_ms + self.claw_dur_ms;
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                            key: "rossi_claw_phys_vuln",
-                            label: "斫痕物理脆弱",
-                            kind: BuffKind::EnemyVuln,
-                            elem_filter: ElemFilter::Exact(Elem::Physical),
-                            value: self.claw_vuln,
-                            dur_combat_ms: self.claw_dur_ms,
-                            triggers_changxi: true,
-                            triggers_spell_vuln_wpn: true,
-                            triggers_phys_vuln_wpn_from_battle: Some(true),
-                        }));
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                            key: "rossi_claw_fire_vuln",
-                            label: "斫痕灼热脆弱",
-                            kind: BuffKind::EnemyVuln,
-                            elem_filter: ElemFilter::Exact(Elem::Fire),
-                            value: self.claw_vuln,
-                            dur_combat_ms: self.claw_dur_ms,
-                            triggers_changxi: false,
-                            triggers_spell_vuln_wpn: false,
-                            triggers_phys_vuln_wpn_from_battle: None,
-                        }));
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                            "rossi_claw_phys_vuln",
+                            "斫痕物理脆弱",
+                            BuffKind::EnemyVuln,
+                            ElemFilter::Exact(Elem::Physical),
+                            self.claw_vuln,
+                            self.claw_dur_ms,
+                        )));
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                            "rossi_claw_fire_vuln",
+                            "斫痕灼热脆弱",
+                            BuffKind::EnemyVuln,
+                            ElemFilter::Exact(Elem::Fire),
+                            self.claw_vuln,
+                            self.claw_dur_ms,
+                        )));
                         if self.claw_dot_mult > 0.0 {
                             fx.schedule_cue(1000, Cue::ClawBleedTick(cid, 1));
                         }
@@ -345,29 +345,22 @@ impl OperatorKit for Kit {
                         emit_consume_fact: true,
                     });
                 }
-                fx.emit(WorldEffect::TriggerComboLaunchWeaponProc);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "rossi_combo2_crit",
-                    label: "红狼暴击提升",
-                    kind: BuffKind::SelfCrit,
-                    elem_filter: ElemFilter::All,
-                    value: self.combo2_crit_rate,
-                    dur_combat_ms: 15_000,
-                    triggers_changxi: false,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "rossi_combo2_crit_dmg",
-                    label: "红狼暴伤提升",
-                    kind: BuffKind::SelfCritDmg,
-                    elem_filter: ElemFilter::All,
-                    value: self.combo2_crit_dmg,
-                    dur_combat_ms: 15_000,
-                    triggers_changxi: false,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "rossi_combo2_crit",
+                    "红狼暴击提升",
+                    BuffKind::SelfCrit,
+                    ElemFilter::All,
+                    self.combo2_crit_rate,
+                    15_000,
+                )));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "rossi_combo2_crit_dmg",
+                    "红狼暴伤提升",
+                    BuffKind::SelfCritDmg,
+                    ElemFilter::All,
+                    self.combo2_crit_dmg,
+                    15_000,
+                )));
                 // Precision link adds +2 Break total (1 normal PhysAnomaly::Break + 1 extra Break)
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
@@ -490,43 +483,6 @@ impl OperatorKit for Kit {
                 max_stacks: Some(1),
                 remain_sec: Some(rem),
                 total_sec: Some(4.5),
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnPhysBreakAndInfliction,
-        });
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Battle,
-            stacks_added: 1,
-        });
-        out.push(TacticalContract::DerivedFollowUp {
-            trigger_action: InstructionActionKind::Combo,
-            follow_action: InstructionActionKind::Combo,
-            follow_form_id: "rossi_combo_p2",
-            policy_key: "rossi_combo_p2",
-            ergonomics_cost: 14,
-        });
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Fire,
-                first_hit_combat_ms: 380,
-                last_hit_combat_ms: 380,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 1,
-                prefers_damage_pool: false,
-                priority: 950,
             });
         }
     }

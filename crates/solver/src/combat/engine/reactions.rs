@@ -4,8 +4,8 @@ use crate::combat::engine::world::{SquadSlotStatic, WorldState};
 use crate::combat::equipment::suits::SuitProcKind;
 use crate::combat::equipment::weapons::WeaponProcKind;
 use crate::combat::operators::{
-    ArtsAnomalyKind, BuffKind, BuffRequest, CombatFact, ElemFilter, HitOrder, HitSkillKind,
-    PhysAnomalyKind,
+    ArtsAnomalyKind, BuffKind, BuffRequest, BuffStackMode, CombatFact, ElemFilter, HitOrder,
+    HitSkillKind, PhysAnomalyKind, StatusEffectKind, TargetEntityKind,
 };
 
 #[inline]
@@ -14,27 +14,6 @@ pub fn arts_anomaly_enhance(em: f64) -> f64 {
         0.0
     } else {
         (2.0 * em) / (em + 300.0)
-    }
-}
-
-fn mk_buff(
-    key: &'static str,
-    label: &'static str,
-    kind: BuffKind,
-    elem_filter: ElemFilter,
-    value: f64,
-    dur_combat_ms: u64,
-) -> BuffRequest {
-    BuffRequest {
-        key,
-        label,
-        kind,
-        elem_filter,
-        value,
-        dur_combat_ms,
-        triggers_changxi: false,
-        triggers_spell_vuln_wpn: false,
-        triggers_phys_vuln_wpn_from_battle: None,
     }
 }
 
@@ -53,6 +32,9 @@ pub fn on_skill_cast_start(
         wrt.active_cast_kind = Some(cast_kind);
         wrt.active_cast_combo_bonus = 0.0;
         wrt.active_cast_hongyuan_bonus = 0.0;
+        wrt.cast_triggered_lianjiedian = false;
+        wrt.cast_triggered_spell_vuln_wpn = false;
+        wrt.cast_triggered_phys_vuln_wpn = false;
         if cast_kind == HitSkillKind::Combo
             && wrt.yuzhong_next_combo > 0.0
             && wrt.yuzhong_until_ms > now
@@ -71,6 +53,7 @@ pub fn on_skill_cast_start(
             wrt.hongyuan_until_ms = 0;
             wrt.hongyuan_armed_at_ms = 0;
         }
+        world.slots[slot_idx].suit_rt.cast_triggered_changxi = false;
     }
 
     // Team-wide suit on-cast trigger: 50式应龙 ("当小队内任意干员施放战技时，装备者的下一次连携技伤害+20%，最多叠加3层")
@@ -80,14 +63,15 @@ pub fn on_skill_cast_start(
                 upsert_buff(
                     world,
                     idx as u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         "suit_yinglong_next_combo",
                         "应龙连携增伤",
                         BuffKind::NextComboBonus,
                         ElemFilter::All,
                         member.panel.suit_passive.val1,
                         20_000,
-                    ),
+                    )
+                    .with_stack_mode(BuffStackMode::OwnerStack { max_stacks: 3 }),
                 );
             }
         }
@@ -104,7 +88,7 @@ pub fn on_skill_cast_start(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::new(
                     "suit_niangu_cross_skill",
                     "碾骨技能增伤",
                     target_kind,
@@ -136,7 +120,7 @@ pub fn on_skill_cast_start(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         if cast_kind == HitSkillKind::Battle {
                             "wpn_jet_b"
                         } else {
@@ -157,7 +141,7 @@ pub fn on_skill_cast_start(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::shared_gear(
                         "wpn_golden_age_team",
                         "黄金时代法伤",
                         BuffKind::TeamDmg,
@@ -175,7 +159,7 @@ pub fn on_skill_cast_start(
                     upsert_buff(
                         world,
                         slot_u8,
-                        &mk_buff(
+                        &BuffRequest::new(
                             "wpn_suzhen_self_spell",
                             "肃阵自身法伤",
                             BuffKind::SelfDmg,
@@ -189,7 +173,7 @@ pub fn on_skill_cast_start(
                     upsert_buff(
                         world,
                         slot_u8,
-                        &mk_buff(
+                        &BuffRequest::shared_gear(
                             "wpn_suzhen_vuln_wisd",
                             "肃阵法术脆弱",
                             BuffKind::EnemyVuln,
@@ -204,7 +188,7 @@ pub fn on_skill_cast_start(
                     upsert_buff(
                         world,
                         slot_u8,
-                        &mk_buff(
+                        &BuffRequest::new(
                             "wpn_suzhen_others_atk",
                             "肃阵队友攻刃",
                             BuffKind::TeamOthersAtk,
@@ -218,7 +202,7 @@ pub fn on_skill_cast_start(
                     upsert_buff(
                         world,
                         slot_u8,
-                        &mk_buff(
+                        &BuffRequest::shared_gear(
                             "wpn_suzhen_vuln_will",
                             "肃阵法术脆弱",
                             BuffKind::EnemyVuln,
@@ -242,7 +226,7 @@ pub fn on_skill_cast_start(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         if cast_kind == HitSkillKind::Ultimate {
                             "wpn_yiwang_u"
                         } else {
@@ -263,7 +247,7 @@ pub fn on_skill_cast_start(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         "wpn_helafenge_cryst",
                         "赫拉芬格寒冷增伤",
                         BuffKind::SelfDmg,
@@ -278,7 +262,7 @@ pub fn on_skill_cast_start(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::new(
                     "wpn_rongzhu_norm",
                     "熔铸火焰普攻增伤",
                     BuffKind::SelfNormalAtk,
@@ -293,7 +277,7 @@ pub fn on_skill_cast_start(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         "wpn_duhong_atk",
                         "渡虹攻刃",
                         BuffKind::SelfAtk,
@@ -307,7 +291,7 @@ pub fn on_skill_cast_start(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::shared_gear(
                         "wpn_duhong_fire",
                         "渡虹全队火伤",
                         BuffKind::TeamDmg,
@@ -323,7 +307,7 @@ pub fn on_skill_cast_start(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::shared_gear(
                     "wpn_obj_shushi_team",
                     "OBJ术识全队增伤",
                     BuffKind::TeamDmg,
@@ -334,6 +318,45 @@ pub fn on_skill_cast_start(
             );
         }
         _ => {}
+    }
+}
+
+fn try_trigger_changxi(world: &mut WorldState, owner_slot: u8, squad: &[SquadSlotStatic]) {
+    let idx = owner_slot as usize;
+    let Some(s) = squad.get(idx) else {
+        return;
+    };
+    if s.panel.suit_passive.kind != SuitProcKind::Changxi {
+        return;
+    }
+    if world.slots[idx].suit_rt.cast_triggered_changxi {
+        return;
+    }
+    world.slots[idx].suit_rt.cast_triggered_changxi = true;
+    upsert_buff(
+        world,
+        owner_slot,
+        &BuffRequest::new(
+            "suit_changxi_others_dmg",
+            "长息队友增伤",
+            BuffKind::TeamOthersDmg,
+            ElemFilter::All,
+            s.panel.suit_passive.val1,
+            s.panel.suit_passive.dur_ms,
+        ),
+    );
+}
+
+pub fn on_status_effect_gear_hooks(
+    world: &mut WorldState,
+    owner_slot: u8,
+    squad: &[SquadSlotStatic],
+    kind: StatusEffectKind,
+) {
+    match kind {
+        StatusEffectKind::Shelter | StatusEffectKind::Weaken => {
+            try_trigger_changxi(world, owner_slot, squad);
+        }
     }
 }
 
@@ -349,44 +372,41 @@ pub fn on_buff_applied_gear_hooks(
     };
     let now = world.clock.combat_ms;
 
-    // 长息 (suit_usp02): strictly teammates only (`TeamOthersDmg`), NEVER buffs wearer!
-    if req.triggers_changxi && s.panel.suit_passive.kind == SuitProcKind::Changxi {
-        upsert_buff(
-            world,
-            owner_slot,
-            &mk_buff(
-                "suit_changxi_others_dmg",
-                "长息队友增伤",
-                BuffKind::TeamOthersDmg,
-                ElemFilter::All,
-                s.panel.suit_passive.val1,
-                s.panel.suit_passive.dur_ms,
-            ),
-        );
+    // 长息 (suit_usp02): deduced semantically from applying TeamAmp or EnemyVuln!
+    if matches!(req.kind, BuffKind::TeamAmp | BuffKind::EnemyVuln) {
+        try_trigger_changxi(world, owner_slot, squad);
     }
 
     let wp = &s.panel.weapon_passive;
     let active_cast = world.slots[idx].weapon_rt.active_cast_kind;
 
-    // 联结点: combo skill applies infliction OR vulnerability
-    if req.triggers_spell_vuln_wpn
+    let is_spell_vuln = req.kind == BuffKind::EnemyVuln && req.elem_filter.matches_any_spell();
+    let is_phys_vuln = req.kind == BuffKind::EnemyVuln && req.elem_filter.matches(Elem::Physical);
+
+    // 联结点 (sk_wpn_funnel_0018): combo skill applies spell infliction OR spell vulnerability (deduped once per cast!)
+    if is_spell_vuln
         && wp.kind == WeaponProcKind::Lianjiedian
         && active_cast == Some(HitSkillKind::Combo)
+        && !world.slots[idx].weapon_rt.cast_triggered_lianjiedian
     {
+        world.slots[idx].weapon_rt.cast_triggered_lianjiedian = true;
         world.slots[idx]
             .weapon_rt
             .stacks
             .add_stack(2, now, now + 20_000);
     }
-    // 苍溟 / 爆破: vulnerability applied
-    if req.triggers_spell_vuln_wpn
+
+    // 苍溟 / 爆破: spell vulnerability applied
+    if is_spell_vuln
         && matches!(wp.kind, WeaponProcKind::Cangming | WeaponProcKind::Baopo)
         && wp.vals[0] > 0.0
+        && !world.slots[idx].weapon_rt.cast_triggered_spell_vuln_wpn
     {
+        world.slots[idx].weapon_rt.cast_triggered_spell_vuln_wpn = true;
         upsert_buff(
             world,
             owner_slot,
-            &mk_buff(
+            &BuffRequest::shared_gear(
                 "wpn_spell_taken_vuln",
                 "武器法术易伤",
                 BuffKind::EnemyVuln,
@@ -396,14 +416,16 @@ pub fn on_buff_applied_gear_hooks(
             ),
         );
     }
-    // 余众: physical vulnerability applied
-    if let Some(from_battle) = req.triggers_phys_vuln_wpn_from_battle {
+
+    // 余众 / 扶山: physical vulnerability applied
+    if is_phys_vuln && !world.slots[idx].weapon_rt.cast_triggered_phys_vuln_wpn {
+        world.slots[idx].weapon_rt.cast_triggered_phys_vuln_wpn = true;
         if wp.kind == WeaponProcKind::Yuzhong {
             if wp.vals[0] > 0.0 {
                 upsert_buff(
                     world,
                     owner_slot,
-                    &mk_buff(
+                    &BuffRequest::shared_gear(
                         "wpn_yuzhong_vuln",
                         "余众易伤",
                         BuffKind::EnemyVuln,
@@ -418,12 +440,15 @@ pub fn on_buff_applied_gear_hooks(
                 world.slots[idx].weapon_rt.yuzhong_until_ms = now + 20_000;
             }
         }
-        if from_battle && wp.kind == WeaponProcKind::Fushan && wp.vals[2] > 0.0 {
+        if active_cast == Some(HitSkillKind::Battle)
+            && wp.kind == WeaponProcKind::Fushan
+            && wp.vals[2] > 0.0
+        {
             let dur = (wp.vals[3].max(5.0) * 1000.0).round() as u64;
             upsert_buff(
                 world,
                 owner_slot,
-                &mk_buff(
+                &BuffRequest::new(
                     "wpn_fushan_vuln_attr",
                     "扶山全属性",
                     BuffKind::SelfAllAttrPct,
@@ -450,7 +475,7 @@ pub fn on_skill_sp_recovered_gear_hooks(
         upsert_buff(
             world,
             slot_u8,
-            &mk_buff(
+            &BuffRequest::shared_gear(
                 "suit_tuohuang_team_dmg",
                 "拓荒全队增伤",
                 BuffKind::TeamDmg,
@@ -466,7 +491,7 @@ pub fn on_skill_sp_recovered_gear_hooks(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::new(
                     "wpn_buzhigui_self",
                     "不知归自身物伤",
                     BuffKind::SelfDmg,
@@ -480,7 +505,7 @@ pub fn on_skill_sp_recovered_gear_hooks(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::new(
                     "wpn_buzhigui_others",
                     "不知归队友物伤",
                     BuffKind::TeamOthersDmgStack,
@@ -495,7 +520,7 @@ pub fn on_skill_sp_recovered_gear_hooks(
         upsert_buff(
             world,
             slot_u8,
-            &mk_buff(
+            &BuffRequest::shared_gear(
                 "wpn_rerong_team_atk",
                 "热熔切割器全队攻刃",
                 BuffKind::TeamAtk,
@@ -503,6 +528,24 @@ pub fn on_skill_sp_recovered_gear_hooks(
                 wp.vals[0],
                 15_000,
             ),
+        );
+    }
+    // 甜心契约 (sk_wpn_lance_0017) Clause 1: Wearer recovers SP via skill -> stackable team ATK%
+    if wp.kind == WeaponProcKind::Sweetdeal && wp.vals[0] > 0.0 {
+        let dur = (wp.vals[2].max(5.0) * 1000.0).round() as u64;
+        let max_st = (wp.vals[3].round() as u8).clamp(1, 5);
+        upsert_buff(
+            world,
+            slot_u8,
+            &BuffRequest::new(
+                "wpn_sweetdeal_atk",
+                "甜心契约全队攻刃",
+                BuffKind::TeamAtkStack,
+                ElemFilter::All,
+                wp.vals[0],
+                dur,
+            )
+            .with_stack_mode(BuffStackMode::SharedStack { max_stacks: max_st }),
         );
     }
 }
@@ -518,6 +561,24 @@ pub fn on_heal_proc_gear_hooks(
         return;
     };
     let now = world.clock.combat_ms;
+
+    if s.panel.suit_passive.kind == SuitProcKind::Heal01 && s.panel.suit_passive.val1 > 0.0 {
+        let cr = world.runtime_crit_rate(healer_slot, squad);
+        let red = (1.0 - cr) * s.panel.suit_passive.val1 + cr * s.panel.suit_passive.val2;
+        upsert_buff(
+            world,
+            healer_slot as u8,
+            &BuffRequest::shared_gear(
+                "suit_heal01_dmg_red",
+                "生物辅助全队减伤",
+                BuffKind::TeamDmgReduction,
+                ElemFilter::All,
+                red,
+                s.panel.suit_passive.dur_ms,
+            ),
+        );
+    }
+
     let wp = &s.panel.weapon_passive;
     match wp.kind {
         WeaponProcKind::Yaoye if wp.vals[0] > 0.0 => {
@@ -539,7 +600,7 @@ pub fn on_heal_proc_gear_hooks(
             upsert_buff(
                 world,
                 healer_slot as u8,
-                &mk_buff(
+                &BuffRequest::shared_gear(
                     "wpn_knight_team_atk",
                     "骑士精神全队攻刃",
                     BuffKind::TeamAtk,
@@ -550,47 +611,6 @@ pub fn on_heal_proc_gear_hooks(
             );
         }
         _ => {}
-    }
-}
-
-pub fn on_combo_launch_weapon_proc(
-    world: &mut WorldState,
-    slot_idx: usize,
-    squad: &[SquadSlotStatic],
-) {
-    let Some(s) = squad.get(slot_idx) else {
-        return;
-    };
-    let wp = &s.panel.weapon_passive;
-    if wp.kind == WeaponProcKind::Sweetdeal {
-        if wp.vals[0] > 0.0 {
-            upsert_buff(
-                world,
-                slot_idx as u8,
-                &mk_buff(
-                    "wpn_sweetdeal_atk",
-                    "甜心契约全队攻刃",
-                    BuffKind::TeamAtk,
-                    ElemFilter::All,
-                    wp.vals[0],
-                    15_000,
-                ),
-            );
-        }
-        if wp.vals[1] > 0.0 {
-            upsert_buff(
-                world,
-                slot_idx as u8,
-                &mk_buff(
-                    "wpn_sweetdeal_spell",
-                    "甜心契约全队法伤",
-                    BuffKind::TeamDmg,
-                    ElemFilter::AllSpell,
-                    wp.vals[1],
-                    15_000,
-                ),
-            );
-        }
     }
 }
 
@@ -621,7 +641,7 @@ fn trigger_arts_burst_gear(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         "wpn_hanye_arts",
                         "寒夜源石技艺",
                         BuffKind::SelfArts,
@@ -635,7 +655,7 @@ fn trigger_arts_burst_gear(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         "wpn_hanye_spell",
                         "寒夜法术增伤",
                         BuffKind::SelfDmg,
@@ -651,7 +671,7 @@ fn trigger_arts_burst_gear(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::shared_gear(
                         "wpn_meteor_spell",
                         "流星法伤",
                         BuffKind::TeamDmg,
@@ -665,7 +685,7 @@ fn trigger_arts_burst_gear(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::shared_gear(
                         "wpn_meteor_nat",
                         "流星自然增伤",
                         BuffKind::TeamDmg,
@@ -682,13 +702,31 @@ fn trigger_arts_burst_gear(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         "wpn_kunan_nat",
                         "苦难自然增伤",
                         BuffKind::SelfDmg,
                         ElemFilter::Exact(Elem::Natural),
                         val,
                         15_000,
+                    ),
+                );
+            }
+        }
+        // 甜心契约 (sk_wpn_lance_0017) Clause 2: Wearer triggers Arts Burst -> team Spell DMG%
+        WeaponProcKind::Sweetdeal => {
+            if wp.vals[1] > 0.0 {
+                let dur = (wp.vals[4].max(5.0) * 1000.0).round() as u64;
+                upsert_buff(
+                    world,
+                    slot_u8,
+                    &BuffRequest::shared_gear(
+                        "wpn_sweetdeal_spell",
+                        "甜心契约全队法伤",
+                        BuffKind::TeamDmg,
+                        ElemFilter::AllSpell,
+                        wp.vals[1],
+                        dur,
                     ),
                 );
             }
@@ -726,7 +764,7 @@ fn trigger_weapon_on_arts_inflict_consumed(
                     upsert_buff(
                         world,
                         slot_u8,
-                        &mk_buff(
+                        &BuffRequest::new(
                             "wpn_luocao_cryst",
                             "落草寒冷增伤",
                             BuffKind::SelfDmg,
@@ -740,7 +778,7 @@ fn trigger_weapon_on_arts_inflict_consumed(
                     upsert_buff(
                         world,
                         slot_u8,
-                        &mk_buff(
+                        &BuffRequest::shared_gear(
                             "wpn_luocao_vuln",
                             "落草法术易伤",
                             BuffKind::EnemyVuln,
@@ -763,7 +801,7 @@ fn trigger_weapon_on_arts_inflict_consumed(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::shared_gear(
                     "wpn_shiming_team",
                     "使命必达全队法伤",
                     BuffKind::TeamDmg,
@@ -781,7 +819,7 @@ fn trigger_weapon_on_arts_inflict_consumed(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::shared_gear(
                         "wpn_tonglei_vuln",
                         "同类相食易伤",
                         BuffKind::EnemyVuln,
@@ -839,7 +877,7 @@ pub fn trigger_forced_arts_anomaly(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         "suit_donghuo_fire",
                         "动火用灼热增伤",
                         BuffKind::SelfDmg,
@@ -855,7 +893,7 @@ pub fn trigger_forced_arts_anomaly(
                     upsert_buff(
                         world,
                         slot_u8,
-                        &mk_buff(
+                        &BuffRequest::new(
                             "wpn_baiye_spell",
                             "白夜新星法伤",
                             BuffKind::SelfDmg,
@@ -869,7 +907,7 @@ pub fn trigger_forced_arts_anomaly(
                     upsert_buff(
                         world,
                         slot_u8,
-                        &mk_buff(
+                        &BuffRequest::new(
                             "wpn_baiye_arts",
                             "白夜新星技艺",
                             BuffKind::SelfArts,
@@ -910,7 +948,7 @@ pub fn trigger_forced_arts_anomaly(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         "suit_maichong_pulse",
                         "脉冲式电磁增伤",
                         BuffKind::SelfDmg,
@@ -924,7 +962,7 @@ pub fn trigger_forced_arts_anomaly(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::shared_gear(
                         "wpn_mishi_phys",
                         "迷失荒野物伤",
                         BuffKind::TeamDmg,
@@ -936,7 +974,7 @@ pub fn trigger_forced_arts_anomaly(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::shared_gear(
                         "wpn_mishi_pulse",
                         "迷失荒野电伤",
                         BuffKind::TeamDmg,
@@ -951,7 +989,7 @@ pub fn trigger_forced_arts_anomaly(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::shared_gear(
                         "wpn_huanyue_atk",
                         "幻月全队攻刃",
                         BuffKind::TeamAtk,
@@ -983,7 +1021,7 @@ pub fn trigger_forced_arts_anomaly(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::shared_gear(
                         "wpn_zhulin_vuln",
                         "竹林寒冷脆弱",
                         BuffKind::EnemyVuln,
@@ -997,7 +1035,7 @@ pub fn trigger_forced_arts_anomaly(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         "suit_maichong_cryst",
                         "脉冲式寒冷增伤",
                         BuffKind::SelfDmg,
@@ -1031,7 +1069,7 @@ pub fn trigger_forced_arts_anomaly(
                 upsert_buff(
                     world,
                     slot_u8,
-                    &mk_buff(
+                    &BuffRequest::new(
                         "suit_donghuo_nat",
                         "动火用自然增伤",
                         BuffKind::SelfDmg,
@@ -1065,10 +1103,14 @@ pub fn apply_arts_infliction(
     let s = &squad[slot_idx];
     world.target.last_arts_elem = Some(elem);
 
-    // Weapon on-arts-infliction hooks
+    // Weapon on-arts-infliction hooks (deduped with on_buff_applied_gear_hooks per cast!)
     let wp = &s.panel.weapon_passive;
     let active_cast = world.slots[slot_idx].weapon_rt.active_cast_kind;
-    if wp.kind == WeaponProcKind::Lianjiedian && active_cast == Some(HitSkillKind::Combo) {
+    if wp.kind == WeaponProcKind::Lianjiedian
+        && active_cast == Some(HitSkillKind::Combo)
+        && !world.slots[slot_idx].weapon_rt.cast_triggered_lianjiedian
+    {
+        world.slots[slot_idx].weapon_rt.cast_triggered_lianjiedian = true;
         world.slots[slot_idx]
             .weapon_rt
             .stacks
@@ -1079,7 +1121,7 @@ pub fn apply_arts_infliction(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::shared_gear(
                     "wpn_yaowang_team_dmg",
                     "遥望全队增伤",
                     BuffKind::TeamDmg,
@@ -1093,7 +1135,7 @@ pub fn apply_arts_infliction(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::new(
                     "wpn_yaowang_arts",
                     "遥望源石技艺",
                     BuffKind::SelfArts,
@@ -1133,7 +1175,7 @@ pub fn apply_arts_infliction(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::new(
                     "suit_chaoyong_spell",
                     "潮涌法术增伤",
                     BuffKind::SelfDmg,
@@ -1251,7 +1293,7 @@ pub fn consume_arts_anomalies(
         let lv = world.target.conduct_level.max(1);
         world.target.conduct_until_ms = 0;
         world.target.conduct_level = 0;
-        world.target.conduct_omni_until_ms = 0;
+        world.buffs.retain(|b| b.kind != BuffKind::TargetConductOmni);
         trigger_weapon_on_arts_inflict_consumed(world, slot_idx, squad);
         let wp = &squad[slot_idx].panel.weapon_passive;
         if wp.kind == WeaponProcKind::Huanyue && wp.vals[1] > 0.0 {
@@ -1259,7 +1301,7 @@ pub fn consume_arts_anomalies(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::new(
                     "wpn_huanyue_pulse",
                     "幻月电磁增伤",
                     BuffKind::SelfDmg,
@@ -1354,9 +1396,10 @@ pub fn apply_phys_anomaly(
     }
 
     // 2. Originium Crystal shatter (handled by operator listener via OriginiumCrystalShattered fact!)
-    let had_crystal = world.target.originium_crystal;
-    if world.target.originium_crystal {
-        world.target.originium_crystal = false;
+    let crystal_bit = TargetEntityKind::OriginiumCrystal.bit();
+    let had_crystal = (world.target.entities_mask & crystal_bit) != 0;
+    if had_crystal {
+        world.target.entities_mask &= !crystal_bit;
         pending_facts.push(CombatFact::OriginiumCrystalShattered {
             breaker_slot: slot_u8,
         });
@@ -1377,7 +1420,7 @@ pub fn apply_phys_anomaly(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::shared_gear(
                     "wpn_mingri_team",
                     "明日全队增伤",
                     BuffKind::TeamDmg,
@@ -1392,7 +1435,7 @@ pub fn apply_phys_anomaly(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::new(
                     "wpn_fushan_break_attr",
                     "扶山全属性",
                     BuffKind::SelfAllAttrPct,
@@ -1426,7 +1469,7 @@ pub fn apply_phys_anomaly(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::new(
                     "wpn_xianhe_self_atk",
                     "显赫自身攻刃",
                     BuffKind::SelfAtk,
@@ -1438,7 +1481,7 @@ pub fn apply_phys_anomaly(
             upsert_buff(
                 world,
                 slot_u8,
-                &mk_buff(
+                &BuffRequest::new(
                     "wpn_xianhe_others_atk",
                     "显赫队友攻刃",
                     BuffKind::TeamOthersAtk,
@@ -1463,7 +1506,7 @@ pub fn apply_phys_anomaly(
         upsert_buff(
             world,
             slot_u8,
-            &mk_buff(
+            &BuffRequest::new(
                 "suit_jiufeng_phys",
                 "旧锋物理增伤",
                 BuffKind::SelfDmg,
@@ -1503,7 +1546,7 @@ pub fn apply_phys_anomaly(
         upsert_buff(
             world,
             slot_u8,
-            &mk_buff(
+            &BuffRequest::new(
                 "wpn_chiying_phys",
                 "赤影物理增伤",
                 BuffKind::SelfDmg,
@@ -1522,15 +1565,20 @@ pub fn apply_phys_anomaly(
         applied_cc,
     });
 
-    let yinlei_scale = if world.target.yinlei_until_ms > now {
-        let sc = world.target.yinlei_crush_scale.max(1.0);
-        world.target.yinlei_until_ms = 0;
-        world.target.yinlei_crush_scale = 1.0;
-        sc
-    } else {
-        1.0
-    };
-    let crush_m = 1.5 * (1.0 + consumed as f64) * crush_mult_scale.max(0.1) * yinlei_scale;
+    let mut extra_crush_scale = 1.0_f64;
+    let mut had_crush_scale = false;
+    for b in &world.buffs {
+        if b.expires_combat_ms > now && b.kind == BuffKind::NextCrushScale {
+            extra_crush_scale = extra_crush_scale.max(b.value);
+            had_crush_scale = true;
+        }
+    }
+    if had_crush_scale {
+        world.buffs.retain(|b| b.kind != BuffKind::NextCrushScale);
+    }
+
+    let crush_m =
+        1.5 * (1.0 + consumed as f64) * crush_mult_scale.max(0.1) * extra_crush_scale.max(1.0);
     let crush_hit = HitOrder::new(
         Elem::Physical,
         crush_m,
@@ -1579,6 +1627,5 @@ fn trigger_extra_phys_anomaly_hits(
         );
         dmg += deal_hit_damage(world, slot_idx, squad, &hit, false, pending_facts);
     }
-
     dmg
 }

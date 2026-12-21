@@ -1,19 +1,17 @@
-use crate::combat::api::{
-    DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole,
-};
+use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PaletteExtraMove,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
+    LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter,
+    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub hunt_expires_ms: u64,
     pub blood_stacks: u8,
+    pub mark_expires_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -129,9 +127,11 @@ impl OperatorKit for Kit {
             800,
             Cue::BattleBatMark,
             if hunt_live {
-                Some("当前处于追猎免费派生窗口，请先施放追猎")
+                Some(MoveBlock::AlreadyActive {
+                    hint: "当前处于追猎免费派生窗口，请先施放追猎",
+                })
             } else {
-                view.sp_block_reason(100_000)
+                view.sp_block(100_000)
             },
         );
         battle.cue_hint = "挂火+脆弱";
@@ -147,7 +147,9 @@ impl OperatorKit for Kit {
             if hunt_live {
                 None
             } else {
-                Some("需先施放猩红坠雨解锁追猎")
+                Some(MoveBlock::Prerequisite {
+                    hint: "需先施放猩红坠雨解锁追猎",
+                })
             },
         );
         hunt.icon_kind = "combo_icon";
@@ -157,13 +159,11 @@ impl OperatorKit for Kit {
         hunt.ergonomics_cost = 12;
         out.push(hunt);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("锥心之棘尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需消耗灼热附着触发锥心之棘")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "锥心之棘尚在冷却中",
+            "需消耗灼热附着触发锥心之棘",
+            0,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -184,7 +184,7 @@ impl OperatorKit for Kit {
             1300,
             840,
             [(300, Cue::UltCrimsonJudgment)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "挂火开追猎";
         out.push(ult);
@@ -199,21 +199,19 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleBatMark => {
+                state.mark_expires_ms = view.combat_ms + 45_000;
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Fire,
                     from_battle: true,
                 });
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "camille_fire_vuln",
-                    label: "绯蝠灼热脆弱",
-                    kind: BuffKind::EnemyVuln,
-                    elem_filter: ElemFilter::Exact(Elem::Fire),
-                    value: self.fire_vuln,
-                    dur_combat_ms: 45_000,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: true,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "camille_fire_vuln",
+                    "绯蝠灼热脆弱",
+                    BuffKind::EnemyVuln,
+                    ElemFilter::Exact(Elem::Fire),
+                    self.fire_vuln,
+                    45_000,
+                )));
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Fire,
                     self.battle_mult,
@@ -243,7 +241,7 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::ComboSiphon => {
-                let has_mark = (view.has_buff_key)("camille_fire_vuln");
+                let has_mark = state.mark_expires_ms > view.combat_ms;
                 let mut mult = self.combo_mult;
                 if has_mark {
                     mult += self.combo_mark_bonus_mult;
@@ -331,46 +329,6 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsInflictionConsumed {
-                elem_filter: ElemFilter::Exact(Elem::Fire),
-            },
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Battle,
-            elem: Elem::Fire,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Combo,
-            net_sp_gain_milli: (self.combo_atb * 1000.0).round() as i64,
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Ultimate,
-            elem: Elem::Fire,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Ultimate,
-            net_sp_gain_milli: ((self.ult_atb + self.hunt_atb) * 1000.0).round() as i64,
-        });
-        out.push(TacticalContract::DerivedFollowUp {
-            trigger_action: InstructionActionKind::Ultimate,
-            follow_action: InstructionActionKind::Battle,
-            follow_form_id: "camille_hunt",
-            policy_key: "camille_hunt",
-            ergonomics_cost: 12,
-        });
-    }
-
     fn derived_policies(&self, _view: TeamStaticView<'_>, out: &mut Vec<DerivedPolicyMeta>) {
         out.push(DerivedPolicyMeta {
             key: "camille_hunt".to_string(),
@@ -395,28 +353,22 @@ impl Kit {
         state.blood_stacks = (state.blood_stacks + 2).min(5);
         if self.blood_self_per_stack > 0.0 {
             let self_v = self.blood_self_per_stack * (state.blood_stacks as f64);
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                key: "camille_self_fire",
-                label: "血涌自身火伤",
-                kind: BuffKind::SelfDmg,
-                elem_filter: ElemFilter::Exact(Elem::Fire),
-                value: self_v,
-                dur_combat_ms: 40_000,
-                triggers_changxi: false,
-                triggers_spell_vuln_wpn: false,
-                triggers_phys_vuln_wpn_from_battle: None,
-            }));
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                key: "camille_team_fire",
-                label: "血涌全队火伤",
-                kind: BuffKind::TeamDmg,
-                elem_filter: ElemFilter::Exact(Elem::Fire),
-                value: self_v * 0.25,
-                dur_combat_ms: 40_000,
-                triggers_changxi: false,
-                triggers_spell_vuln_wpn: false,
-                triggers_phys_vuln_wpn_from_battle: None,
-            }));
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                "camille_self_fire",
+                "血涌自身火伤",
+                BuffKind::SelfDmg,
+                ElemFilter::Exact(Elem::Fire),
+                self_v,
+                40_000,
+            )));
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                "camille_team_fire",
+                "血涌全队火伤",
+                BuffKind::TeamDmg,
+                ElemFilter::Exact(Elem::Fire),
+                self_v * 0.25,
+                40_000,
+            )));
         }
     }
 }

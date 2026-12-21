@@ -1,11 +1,10 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{AttrKey, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule,
-    CompileView, CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag,
-    HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
+    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter,
+    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -102,6 +101,13 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile {
+            support_scaling_attrs: &[AttrKey::Wisd],
+            ..Default::default()
+        }
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -123,8 +129,9 @@ impl OperatorKit for Kit {
             260,
             720,
             Cue::BattleDash,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
+        battle.consumes_team_reaction_for_self = view.target_conduct_level > 0;
         battle.cue_hint = if view.target_conduct_level > 0 {
             "消导电回技"
         } else {
@@ -132,13 +139,11 @@ impl OperatorKit for Kit {
         };
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("鸣雷尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需施加或消耗导电触发鸣雷")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "鸣雷尚在冷却中",
+            "需施加或消耗导电触发鸣雷",
+            0,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -159,7 +164,7 @@ impl OperatorKit for Kit {
             1250,
             820,
             [(220, Cue::UltHit1), (580, Cue::UltHit2)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "消电重挂导电";
         out.push(ult);
@@ -192,17 +197,14 @@ impl OperatorKit for Kit {
                             let pulse_bonus =
                                 (view.runtime_wisd.max(0) as f64) * self.talent_pulse_per_wisd;
                             if pulse_bonus > 0.0 {
-                                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                                    key: "arclight_wild_pulse_dmg",
-                                    label: "荒野游人全队电伤",
-                                    kind: BuffKind::TeamDmg,
-                                    elem_filter: ElemFilter::Exact(Elem::Pulse),
-                                    value: pulse_bonus,
-                                    dur_combat_ms: self.talent_pulse_dur_ms,
-                                    triggers_changxi: false,
-                                    triggers_spell_vuln_wpn: false,
-                                    triggers_phys_vuln_wpn_from_battle: None,
-                                }));
+                                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                                    "arclight_wild_pulse_dmg",
+                                    "荒野游人全队电伤",
+                                    BuffKind::TeamDmg,
+                                    ElemFilter::Exact(Elem::Pulse),
+                                    pulse_bonus,
+                                    self.talent_pulse_dur_ms,
+                                )));
                             }
                         }
                     }
@@ -267,13 +269,15 @@ impl OperatorKit for Kit {
                     extra_levels: 0,
                     from_battle: false,
                 });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let mut hit = HitOrder::new(
                     Elem::Pulse,
                     self.ult_hit2_mult,
                     HitSkillKind::Ultimate,
                     self.ult_hit2_label,
                     10.0,
-                )));
+                );
+                hit.is_anchor_payoff = true;
+                fx.emit(WorldEffect::DealHit(hit));
             }
         }
     }
@@ -300,50 +304,6 @@ impl OperatorKit for Kit {
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Pulse),
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsAnomaly,
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Combo,
-            net_sp_gain_milli: (self.combo_atb * 1000.0).round() as i64,
-        });
-        if view.slot0_elem == Elem::Pulse {
-            out.push(TacticalContract::SpBattery {
-                action: InstructionActionKind::Battle,
-                net_sp_gain_milli: (self.consume_atb * 1000.0).round() as i64 - 100_000,
-            });
-        }
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::AllSpell,
-            dur_combat_ms: 10_000,
-            is_damage_pool: false,
-            value_weight: 210,
-        });
-        if role != ResolvedRole::PureSupport || view.slot0_elem == Elem::Pulse {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Pulse,
-                first_hit_combat_ms: 220,
-                last_hit_combat_ms: 580,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: 700,
             });
         }
     }

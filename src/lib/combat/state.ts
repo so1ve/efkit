@@ -153,7 +153,6 @@ function pickSeedEquipsForSuit(
 
   const scorePiece = (e: CombatT4Equip, wantSuit: boolean): number => {
     let s = wantSuit && e.suitId === suitId ? 1000 : 0;
-    if (!wantSuit && e.suitId === "suit_generaltype") s -= 120;
     for (const m of e.mods) {
       const v3 = m.values[3] ?? m.values[0] ?? 0;
       const resolvedAttr =
@@ -188,13 +187,6 @@ function pickSeedEquipsForSuit(
     return s;
   };
 
-  const nonGeneralOff = (part: 0 | 1 | 2) => {
-    const filtered = EQUIPS_BY_PART[part].filter(
-      (e) => e.suitId !== "suit_generaltype" && e.suitId !== "suit_heal01"
-    );
-    return filtered.length > 0 ? filtered : EQUIPS_BY_PART[part];
-  };
-
   const bestBodySuit = [...EQUIPS_BY_PART[0]].sort(
     (a, b) => scorePiece(b, true) - scorePiece(a, true)
   )[0];
@@ -204,7 +196,7 @@ function pickSeedEquipsForSuit(
   const edcSuitSorted = [...EQUIPS_BY_PART[2]].sort(
     (a, b) => scorePiece(b, true) - scorePiece(a, true)
   );
-  const edcOffSorted = [...nonGeneralOff(2)].sort(
+  const edcOffSorted = [...EQUIPS_BY_PART[2]].sort(
     (a, b) => scorePiece(b, false) - scorePiece(a, false)
   );
 
@@ -213,14 +205,14 @@ function pickSeedEquipsForSuit(
   const body =
     (suitBodyOk
       ? bestBodySuit
-      : [...nonGeneralOff(0)].sort(
+      : [...EQUIPS_BY_PART[0]].sort(
           (a, b) => scorePiece(b, false) - scorePiece(a, false)
         )[0]
     )?.id ?? "";
   const hand =
     (suitHandOk
       ? bestHandSuit
-      : [...nonGeneralOff(1)].sort(
+      : [...EQUIPS_BY_PART[1]].sort(
           (a, b) => scorePiece(b, false) - scorePiece(a, false)
         )[0]
     )?.id ?? "";
@@ -338,7 +330,7 @@ function defaultSeedGear(
         "str",
         false
       ),
-      weaponLocked: true,
+      weaponLocked: Boolean(overrideWeaponId),
     };
   }
 
@@ -469,6 +461,7 @@ export function createOperatorLoadout(
     roleIntent,
     weaponLocked: seed.weaponLocked,
     equipLocked: [false, false, false, false],
+    lockedSuitId: null,
     extraAtkPct: 0,
     extraElemDmg: 0,
     extraCritRate: 0,
@@ -598,6 +591,11 @@ export function summarizeCombatOverrides(
       items.push(`${slot.operatorName}武器已锁`);
     }
     if (state.gearScope !== "locked_only") {
+      if (slot.lockedSuitId) {
+        const suitName =
+          COMBAT_CATALOG.suits[slot.lockedSuitId]?.name ?? slot.lockedSuitId;
+        items.push(`${slot.operatorName}套装锁定: ${suitName}`);
+      }
       const lockedCnt = slot.equipLocked.filter(Boolean).length;
       if (lockedCnt > 0) {
         items.push(`${slot.operatorName}金装锁定${lockedCnt}件`);
@@ -648,6 +646,7 @@ export function resetCombatOverridesToAuto(
         boolean,
         boolean,
       ],
+      lockedSuitId: null,
     };
   }) as CombatPlannerState["squad"];
 
@@ -969,13 +968,21 @@ export function sanitizeCombatState(
             weaponLocked:
               typeof s.weaponLocked === "boolean"
                 ? s.weaponLocked
-                : resolvedOpId === OPERATOR_ID.kay && savedWpn === "wpn_lance_0011",
+                : Number(rec.version || 0) < 9 &&
+                  resolvedOpId === OPERATOR_ID.kay &&
+                  savedWpn === "wpn_lance_0011",
             equipLocked: [
               Boolean(rawEqLock[0]),
               Boolean(rawEqLock[1]),
               Boolean(rawEqLock[2]),
               Boolean(rawEqLock[3]),
             ],
+            lockedSuitId:
+              typeof s.lockedSuitId === "string" &&
+              (Boolean(COMBAT_CATALOG.suits[s.lockedSuitId]) ||
+                s.lockedSuitId === "__scatter__")
+                ? s.lockedSuitId
+                : null,
             extraAtkPct: Number(s.extraAtkPct) || 0,
             extraElemDmg: Number(s.extraElemDmg) || 0,
             extraCritRate: Number(s.extraCritRate) || 0,

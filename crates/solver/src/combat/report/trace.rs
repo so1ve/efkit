@@ -1,13 +1,13 @@
 use crate::combat::api::{
-    ChargeStatusKind, CueInstructionReport, CueSectionReport, ElemResMap, MultiLaneReport,
+    ChargeStatusKind, CueInstructionReport, CueSectionReport, Elem, ElemResMap, MultiLaneReport,
     OperatorContributionReport, ProgramInstruction, ResistanceTierEvalReport, ScenarioMode,
     SectionKind, SlotGearChoice, SlotLoadoutInput, SlotRoleReport, TargetInput, TierKey,
     TierSolutionReport,
 };
+use crate::combat::build::panel::populate_panel_gear_contributions;
 use crate::combat::catalog::CombatCatalogIndex;
 use crate::combat::engine::scheduler::{SimulationResult, execute_program};
 use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::plan::contract::SquadContractGraph;
 use crate::combat::plan::energy::compute_slot_charge_reports;
 use crate::combat::report::audit::audit_coverage_and_slack;
 use crate::combat::report::mastery::compute_squad_mastery_priorities;
@@ -157,6 +157,7 @@ pub fn build_tier_solution_report(
     controller_slot: u8,
     program: Vec<ProgramInstruction>,
     evaluate_res_curve: bool,
+    require_primary_ult_closure: bool,
 ) -> TierSolutionReport {
     let sim: SimulationResult = execute_program(
         squad,
@@ -168,8 +169,7 @@ pub fn build_tier_solution_report(
         true,
     );
 
-    let graph = SquadContractGraph::build(squad, chosen_inputs);
-    let charge_by_slot = compute_slot_charge_reports(squad, &sim.world, &graph, scenario);
+    let charge_by_slot = compute_slot_charge_reports(squad, &sim.world, &program, scenario);
     let mastery_by_slot = if evaluate_res_curve {
         compute_squad_mastery_priorities(
             catalog,
@@ -268,15 +268,16 @@ pub fn build_tier_solution_report(
     let elapsed_dps = total_damage / ((elapsed_ms as f64) / 1000.0);
     let combat_dps = total_damage / ((combat_ms as f64) / 1000.0);
 
-    let burst_elapsed_ms = sections
+    let burst_sum_ms: u64 = sections
         .iter()
-        .find(|s| s.kind == SectionKind::BurstPayoff)
-        .map(|s| {
-            s.end_elapsed_ms
-                .saturating_sub(s.start_elapsed_ms)
-                .max(1000)
-        })
-        .unwrap_or(elapsed_ms);
+        .filter(|s| s.kind == SectionKind::BurstPayoff)
+        .map(|s| s.end_elapsed_ms.saturating_sub(s.start_elapsed_ms))
+        .sum();
+    let burst_elapsed_ms = if burst_sum_ms > 0 {
+        burst_sum_ms.max(1000)
+    } else {
+        elapsed_ms
+    };
     let burst_elapsed_dps = burst_damage / ((burst_elapsed_ms as f64) / 1000.0);
 
     let enemy_hp = catalog.enemy_hp(&target.enemy_id, target.level);
@@ -312,6 +313,11 @@ pub fn build_tier_solution_report(
         });
     }
 
+    let slot0_elem = squad
+        .iter()
+        .find(|s| s.slot == 0)
+        .map(|s| s.panel.report.element)
+        .unwrap_or(Elem::Physical);
     let mut squad_loadout = Vec::with_capacity(squad.len());
     let mut panels = Vec::with_capacity(squad.len());
     for s in squad {
@@ -327,7 +333,18 @@ pub fn build_tier_solution_report(
             changed_weapon: cur.weapon_id != inc.weapon_id,
             changed_equips: cur.equip_ids != inc.equip_ids,
         });
-        panels.push(s.panel.report.clone());
+        let mut rep = s.panel.report.clone();
+        if evaluate_res_curve {
+            populate_panel_gear_contributions(
+                catalog,
+                cur,
+                s.slot,
+                slot0_elem,
+                s.panel.op_idx,
+                &mut rep,
+            );
+        }
+        panels.push(rep);
     }
 
     let resistance_curve = if evaluate_res_curve {
@@ -370,7 +387,13 @@ pub fn build_tier_solution_report(
     let any_deficit = charge_by_slot
         .iter()
         .any(|c| c.status == ChargeStatusKind::Deficit);
-    let feasible = !sim.any_blocked && !any_deficit;
+    let primary_missing_ult = require_primary_ult_closure
+        && scenario == ScenarioMode::Sustained
+        && squad.iter().enumerate().any(|(i, s)| {
+            s.role == crate::combat::api::ResolvedRole::PrimaryCore
+                && sim.world.slots[i].stats.ult_casts == 0
+        });
+    let feasible = !sim.any_blocked && !any_deficit && !primary_missing_ult;
     let infeasible_reason = if sim.any_blocked {
         cues.iter().find_map(|c| c.blocked_reason.clone())
     } else if any_deficit {
@@ -378,6 +401,8 @@ pub fn build_tier_solution_report(
             .iter()
             .find(|c| c.status == ChargeStatusKind::Deficit)
             .map(|c| format!("{} {}", c.operator_name, c.label))
+    } else if primary_missing_ult {
+        Some("核心主C未能攒满并施放终结技完成爆发闭环".to_string())
     } else {
         None
     };

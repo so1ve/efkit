@@ -3,7 +3,8 @@ use crate::combat::engine::world::{BuffEntry, SquadSlotStatic, WorldState};
 use crate::combat::equipment::suits::SuitProcKind;
 use crate::combat::equipment::weapons::WeaponProcKind;
 use crate::combat::operators::{
-    BuffKind, BuffRequest, CombatFact, ElemFilter, HitOrder, HitSkillKind,
+    BuffKind, BuffRequest, BuffStackMode, CombatFact, ElemFilter, HitOrder, HitSkillKind,
+    TargetEntityKind,
 };
 
 const MAX_RESISTANCE: f64 = 90.0;
@@ -13,33 +14,85 @@ pub fn upsert_buff(world: &mut WorldState, owner_slot: u8, req: &BuffRequest) {
     let exp = now + req.dur_combat_ms;
     let elapsed_now = world.clock.elapsed_ms;
     let owner_fslot = world.formation_slot(owner_slot);
-    let is_shared_gear_aura = (req.key.starts_with("suit_") || req.key.starts_with("wpn_"))
-        && matches!(
-            req.kind,
-            BuffKind::TeamAtk
-                | BuffKind::TeamDmg
-                | BuffKind::TeamAmp
-                | BuffKind::EnemyVuln
-                | BuffKind::EnemyResShred
-        );
-    let span_key = if is_shared_gear_aura {
+    let is_shared = matches!(
+        req.stack_mode,
+        BuffStackMode::SharedAura | BuffStackMode::SharedStack { .. }
+    );
+    let span_key = if is_shared {
         req.key.to_string()
     } else {
         format!("{}_{}", req.key, owner_fslot)
     };
 
+    let eff_value: f64;
+    if let Some(existing) = world
+        .buffs
+        .iter_mut()
+        .find(|b| b.key == req.key && (is_shared || b.owner_slot == owner_slot))
+    {
+        let alive = existing.expires_combat_ms > now;
+        match req.stack_mode {
+            BuffStackMode::OwnerRefresh => {
+                existing.stacks = 1;
+                existing.value = req.value;
+                existing.owner_slot = owner_slot;
+            }
+            BuffStackMode::OwnerStack { max_stacks }
+            | BuffStackMode::SharedStack { max_stacks } => {
+                existing.stacks = if alive {
+                    (existing.stacks + 1).min(max_stacks.max(1))
+                } else {
+                    1
+                };
+                existing.value = req.value * (existing.stacks as f64);
+                existing.owner_slot = owner_slot;
+            }
+            BuffStackMode::SharedAura => {
+                if !alive || req.value >= existing.value {
+                    existing.value = req.value;
+                    existing.owner_slot = owner_slot;
+                }
+                existing.stacks = 1;
+            }
+        }
+        existing.label = req.label;
+        existing.elem_filter = req.elem_filter;
+        existing.expires_combat_ms = if alive {
+            existing.expires_combat_ms.max(exp)
+        } else {
+            exp
+        };
+        eff_value = existing.value;
+    } else {
+        eff_value = req.value;
+        world.buffs.push(BuffEntry {
+            key: req.key,
+            label: req.label,
+            owner_slot,
+            kind: req.kind,
+            elem_filter: req.elem_filter,
+            value: req.value,
+            stacks: 1,
+            start_combat_ms: now,
+            expires_combat_ms: exp,
+            start_elapsed_ms: elapsed_now,
+        });
+    }
+
     // Extend live trace buff span on refresh, or open a new span if expired/new
     if world.trace.enabled {
         let cat = match req.kind {
-            BuffKind::EnemyVuln => "vuln",
-            BuffKind::TeamAmp => "amp",
+            BuffKind::EnemyVuln | BuffKind::TargetConductOmni => "vuln",
+            BuffKind::TeamAmp | BuffKind::SelfAmp => "amp",
             BuffKind::EnemyResShred => "shred",
             _ => "buff",
         };
-        let val_lbl = if req.kind == BuffKind::EnemyResShred {
-            format!("-{:.0}%抗", req.value)
-        } else {
-            format!("+{:.0}%", req.value * 100.0)
+        let val_lbl = match req.kind {
+            BuffKind::EnemyResShred => format!("-{:.0}%抗", eff_value),
+            BuffKind::TeamDmgReduction => format!("减伤+{:.0}%", eff_value * 100.0),
+            BuffKind::TargetConductOmni => "全属性导电".to_string(),
+            BuffKind::NextCrushScale => format!("猛击x{:.2}", eff_value),
+            _ => format!("+{:.0}%", eff_value * 100.0),
         };
         if let Some(live_span) = world
             .trace
@@ -49,13 +102,7 @@ pub fn upsert_buff(world: &mut WorldState, owner_slot: u8, req: &BuffRequest) {
             .find(|sp| sp.key == span_key && sp.end_combat_ms >= now)
         {
             if exp > live_span.end_combat_ms {
-                let add_cb = exp - live_span.end_combat_ms;
                 live_span.end_combat_ms = exp;
-                live_span.end_elapsed_ms = live_span
-                    .end_elapsed_ms
-                    .max(elapsed_now + req.dur_combat_ms)
-                    .max(live_span.end_elapsed_ms + add_cb.min(req.dur_combat_ms));
-                // Exact projection when no future cutscenes yet: elapsed_now + (exp - now)
                 live_span.end_elapsed_ms = elapsed_now + (exp - now);
             }
             live_span.value_label = val_lbl;
@@ -80,48 +127,6 @@ pub fn upsert_buff(world: &mut WorldState, owner_slot: u8, req: &BuffRequest) {
                 });
         }
     }
-
-    if let Some(existing) = world
-        .buffs
-        .iter_mut()
-        .find(|b| b.key == req.key && (is_shared_gear_aura || b.owner_slot == owner_slot))
-    {
-        if existing.expires_combat_ms > now && req.kind == BuffKind::NextComboBonus {
-            existing.stacks = (existing.stacks + 1).min(3);
-            existing.value = req.value * (existing.stacks as f64);
-        } else if is_shared_gear_aura && existing.expires_combat_ms > now {
-            if req.value >= existing.value {
-                existing.value = req.value;
-                existing.owner_slot = owner_slot;
-            }
-            existing.stacks = 1;
-        } else {
-            existing.value = req.value;
-            existing.owner_slot = owner_slot;
-            existing.stacks = 1;
-        }
-        existing.label = req.label;
-        existing.elem_filter = req.elem_filter;
-        existing.expires_combat_ms = if existing.expires_combat_ms > now {
-            existing.expires_combat_ms.max(exp)
-        } else {
-            exp
-        };
-        return;
-    }
-
-    world.buffs.push(BuffEntry {
-        key: req.key,
-        label: req.label,
-        owner_slot,
-        kind: req.kind,
-        elem_filter: req.elem_filter,
-        value: req.value,
-        stacks: 1,
-        start_combat_ms: now,
-        expires_combat_ms: exp,
-        start_elapsed_ms: elapsed_now,
-    });
 }
 
 pub fn apply_poise_and_check_stagger(
@@ -318,6 +323,7 @@ pub fn deal_hit_damage(
     let mut team_others_label: Option<&'static str> = None;
     let mut active_coverages: Vec<String> = Vec::new();
     let mut consume_next_combo_key: Option<&'static str> = None;
+    let mut has_conduct_omni = false;
 
     for b in &world.buffs {
         if b.expires_combat_ms <= now {
@@ -330,7 +336,7 @@ pub fn deal_hit_damage(
                     runtime_atk_pct += b.value;
                 }
             }
-            BuffKind::TeamAtk => {
+            BuffKind::TeamAtk | BuffKind::TeamAtkStack => {
                 runtime_atk_pct += b.value;
             }
             BuffKind::TeamOthersAtk => {
@@ -381,6 +387,15 @@ pub fn deal_hit_damage(
                     dmg_bonus += b.value;
                     if world.trace.enabled {
                         dmg_sources.push(format!("{} +{:.1}%", b.label, b.value * 100.0));
+                    }
+                }
+            }
+            BuffKind::SelfAmp => {
+                if b.owner_slot == slot_u8 && elem_ok {
+                    amp += b.value;
+                    if world.trace.enabled {
+                        amp_sources.push(format!("{} +{:.1}%", b.label, b.value * 100.0));
+                        active_coverages.push(b.label.to_string());
                     }
                 }
             }
@@ -446,7 +461,13 @@ pub fn deal_hit_damage(
                     }
                 }
             }
-            BuffKind::SelfArts | BuffKind::SelfAllAttrPct => {}
+            BuffKind::TargetConductOmni => {
+                has_conduct_omni = true;
+            }
+            BuffKind::SelfArts
+            | BuffKind::SelfAllAttrPct
+            | BuffKind::TeamDmgReduction
+            | BuffKind::NextCrushScale => {}
         }
     }
 
@@ -615,7 +636,8 @@ pub fn deal_hit_damage(
     }
 
     let mut status_taken = 0.0;
-    if hit_elem == Elem::Physical && world.target.originium_crystal {
+    let has_crystal = (world.target.entities_mask & TargetEntityKind::OriginiumCrystal.bit()) != 0;
+    if hit_elem == Elem::Physical && has_crystal {
         vuln += 0.20;
         if world.trace.enabled {
             vuln_sources.push("源石结晶易伤 +20.0%".to_string());
@@ -632,8 +654,7 @@ pub fn deal_hit_damage(
             active_coverages.push("碎甲".to_string());
         }
     }
-    if (is_spell || world.target.conduct_omni_until_ms > now) && world.target.conduct_until_ms > now
-    {
+    if (is_spell || has_conduct_omni) && world.target.conduct_until_ms > now {
         status_taken += world.target.conduct_vuln;
         if world.trace.enabled {
             vuln_sources.push(format!(

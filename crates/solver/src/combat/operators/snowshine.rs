@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CompileView, CompiledSkillLabels,
-    ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TacticalContract,
-    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass,
+    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, MoveBlock,
+    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView,
+    WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -87,7 +87,7 @@ impl OperatorKit for Kit {
             300,
             840,
             Cue::BattleFrostShield,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "挂冰开庇护";
         out.push(battle);
@@ -100,7 +100,9 @@ impl OperatorKit for Kit {
             240,
             680,
             Cue::ComboRescue,
-            Some("静止靶无队友低血量触发，极地救援未解锁"),
+            Some(MoveBlock::NeedsTargetState {
+                hint: "静止靶无队友低血量触发，极地救援未解锁",
+            }),
         );
         combo.cue_hint = "低血量治疗";
         out.push(combo);
@@ -112,7 +114,7 @@ impl OperatorKit for Kit {
             1300,
             920,
             [(320, Cue::UltBlizzard)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "暴风雪冻结";
         out.push(ult);
@@ -130,17 +132,10 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::RefundCastSp {
                     sp_milli: (self.battle_sp_return * 1000.0).round() as i64,
                 });
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "snowshine_shelter",
-                    label: "昼雪庇护",
-                    kind: BuffKind::SelfDmg,
-                    elem_filter: ElemFilter::All,
-                    value: 0.0,
+                fx.emit(WorldEffect::ApplyStatusEffect {
+                    kind: StatusEffectKind::Shelter,
                     dur_combat_ms: 5_000,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                });
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Cryst,
                     from_battle: true,
@@ -183,19 +178,5 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::DealHit(hit));
             }
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Battle,
-            elem: Elem::Cryst,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
     }
 }

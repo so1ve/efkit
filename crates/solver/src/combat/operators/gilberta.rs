@@ -1,11 +1,11 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, AuraSourceView, BuffKind, BuffRequest, CombatFact,
-    ComboTriggerRule, CompileView, CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit,
-    PhysAnomalyKind, ScopedEffectEmitter, StartView, TacticalContract, TeamPanelAura,
-    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
+    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind,
+    ScopedEffectEmitter, StartView, TeamPanelAura, TeamStaticView, WorldEffect, WorldView,
+    standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -117,18 +117,16 @@ impl OperatorKit for Kit {
             300,
             840,
             Cue::BattlePull,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "聚怪挂自然";
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("秘杖 矩阵位移尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需触发法术异常解锁秘杖 矩阵位移")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "秘杖 矩阵位移尚在冷却中",
+            "需触发法术异常解锁秘杖 矩阵位移",
+            0,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -149,7 +147,7 @@ impl OperatorKit for Kit {
             1300,
             840,
             [(280, Cue::UltGravityField)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "挂高额法脆";
         out.push(ult);
@@ -177,7 +175,6 @@ impl OperatorKit for Kit {
                 )));
             }
             Cue::ComboAirborne => {
-                fx.emit(WorldEffect::TriggerComboLaunchWeaponProc);
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
                     applied_cc: true,
@@ -209,17 +206,14 @@ impl OperatorKit for Kit {
                     self.vuln_per_break
                 };
                 let vul = self.vuln_base * (1.0 + (eff_stacks as f64) * per_stack);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "gilberta_gravity_vuln",
-                    label: "重力场法术脆弱",
-                    kind: BuffKind::EnemyVuln,
-                    elem_filter: ElemFilter::AllSpell,
-                    value: vul,
-                    dur_combat_ms: self.vuln_dur_ms,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: true,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "gilberta_gravity_vuln",
+                    "重力场法术脆弱",
+                    BuffKind::EnemyVuln,
+                    ElemFilter::AllSpell,
+                    vul,
+                    self.vuln_dur_ms,
+                )));
                 fx.emit(WorldEffect::SetTargetControl {
                     immobilize_ms: 0,
                     slow_ms: self.vuln_dur_ms,
@@ -256,30 +250,5 @@ impl OperatorKit for Kit {
                 elem: Some(Elem::Natural),
             });
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsAnomaly,
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Battle,
-            elem: Elem::Natural,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::AllSpell,
-            dur_combat_ms: self.vuln_dur_ms,
-            is_damage_pool: false,
-            value_weight: 380,
-        });
     }
 }

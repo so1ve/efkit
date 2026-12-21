@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TacticalContract, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter,
+    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -153,7 +153,7 @@ impl OperatorKit for Kit {
             200,
             2250,
             Cue::BattleTakeoff,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cues = [
             (200, Cue::BattleTakeoff),
@@ -172,9 +172,14 @@ impl OperatorKit for Kit {
         out.push(battle);
 
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("野棘丛生尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "野棘丛生尚在冷却中",
+            })
         } else if state.revelation < 8 {
-            Some("启示未满8层，野棘丛生未就绪")
+            Some(MoveBlock::Prerequisite {
+                hint: "启示未满8层，野棘丛生未就绪",
+            })
         } else {
             None
         };
@@ -198,7 +203,7 @@ impl OperatorKit for Kit {
             1350,
             840,
             [(300, Cue::UltArrowStorm)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "装填强化箭";
         out.push(ult);
@@ -214,17 +219,14 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleTakeoff => {
                 if self.float_atk_up > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "typhoeus_float_atk",
-                        label: "浮空攻刃",
-                        kind: BuffKind::SelfAtk,
-                        elem_filter: ElemFilter::All,
-                        value: self.float_atk_up,
-                        dur_combat_ms: 4_000,
-                        triggers_changxi: false,
-                        triggers_spell_vuln_wpn: false,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "typhoeus_float_atk",
+                        "浮空攻刃",
+                        BuffKind::SelfAtk,
+                        ElemFilter::All,
+                        self.float_atk_up,
+                        4_000,
+                    )));
                 }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Natural,
@@ -333,17 +335,14 @@ impl OperatorKit for Kit {
                 state.arrows = (state.arrows + self.arrows_given).min(4);
                 state.ult_rain_charges = 5;
                 if self.float_atk_up > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "typhoeus_float_atk",
-                        label: "浮空攻刃",
-                        kind: BuffKind::SelfAtk,
-                        elem_filter: ElemFilter::All,
-                        value: self.float_atk_up,
-                        dur_combat_ms: 8_000,
-                        triggers_changxi: false,
-                        triggers_spell_vuln_wpn: false,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "typhoeus_float_atk",
+                        "浮空攻刃",
+                        BuffKind::SelfAtk,
+                        ElemFilter::All,
+                        self.float_atk_up,
+                        8_000,
+                    )));
                 }
                 let mut hit = HitOrder::new(
                     Elem::Natural,
@@ -396,28 +395,5 @@ impl OperatorKit for Kit {
             remain_sec: None,
             total_sec: None,
         });
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Natural,
-                first_hit_combat_ms: 300,
-                last_hit_combat_ms: 2600,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: 980,
-            });
-        }
     }
 }

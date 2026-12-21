@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{AttrKey, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TacticalContract, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
+    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
+    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -83,6 +83,13 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile {
+            support_scaling_attrs: &[AttrKey::Wisd],
+            ..Default::default()
+        }
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -104,23 +111,18 @@ impl OperatorKit for Kit {
             220,
             640,
             Cue::BattleArmCrystals,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.preserves_controller_chain = true;
         battle.cue_hint = "挂2重击晶球";
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("压力测试尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            if state.crystal_charges > 0 {
-                Some("需主控重击耗尽晶球触发压力测试")
-            } else {
-                Some("需先施放分布式拒绝服务并耗尽晶球触发压力测试")
-            }
+        let (prompt_hint, unlock_fs) = if state.crystal_charges > 0 {
+            ("需主控重击耗尽晶球触发压力测试", state.crystal_charges)
         } else {
-            None
+            ("需先施放分布式拒绝服务并耗尽晶球触发压力测试", 0)
         };
+        let combo_block = view.combo_prompt_block("压力测试尚在冷却中", prompt_hint, unlock_fs);
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -141,7 +143,7 @@ impl OperatorKit for Kit {
             1200,
             640,
             [(200, Cue::UltAmpField)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "挂寒自增幅";
         out.push(ult);
@@ -162,17 +164,14 @@ impl OperatorKit for Kit {
                 if self.combo_cryst_vuln > 0.0
                     && (view.target_inflict_elem == Some(Elem::Cryst) || view.target_frozen)
                 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "xaihi_cryst_vuln",
-                        label: "启动进程寒冷脆弱",
-                        kind: BuffKind::EnemyVuln,
-                        elem_filter: ElemFilter::Exact(Elem::Cryst),
-                        value: self.combo_cryst_vuln,
-                        dur_combat_ms: 5_000,
-                        triggers_changxi: true,
-                        triggers_spell_vuln_wpn: true,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "xaihi_cryst_vuln",
+                        "启动进程寒冷脆弱",
+                        BuffKind::EnemyVuln,
+                        ElemFilter::Exact(Elem::Cryst),
+                        self.combo_cryst_vuln,
+                        5_000,
+                    )));
                 }
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Cryst,
@@ -195,28 +194,22 @@ impl OperatorKit for Kit {
                 let amp_v = (self.ult_amp_base
                     + (view.runtime_wisd as f64) * self.ult_amp_per_wisd)
                     .min(self.ult_amp_cap);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "xaihi_ult_cryst_amp",
-                    label: "圣域寒冷增幅",
-                    kind: BuffKind::TeamAmp,
-                    elem_filter: ElemFilter::Exact(Elem::Cryst),
-                    value: amp_v,
-                    dur_combat_ms: self.ult_dur_ms,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "xaihi_ult_nat_amp",
-                    label: "圣域自然增幅",
-                    kind: BuffKind::TeamAmp,
-                    elem_filter: ElemFilter::Exact(Elem::Natural),
-                    value: amp_v,
-                    dur_combat_ms: self.ult_dur_ms,
-                    triggers_changxi: false,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "xaihi_ult_cryst_amp",
+                    "圣域寒冷增幅",
+                    BuffKind::TeamAmp,
+                    ElemFilter::Exact(Elem::Cryst),
+                    amp_v,
+                    self.ult_dur_ms,
+                )));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "xaihi_ult_nat_amp",
+                    "圣域自然增幅",
+                    BuffKind::TeamAmp,
+                    ElemFilter::Exact(Elem::Natural),
+                    amp_v,
+                    self.ult_dur_ms,
+                )));
             }
         }
     }
@@ -230,17 +223,14 @@ impl OperatorKit for Kit {
     ) {
         if matches!(fact, CombatFact::FinalStrikeImpact { .. }) && state.crystal_charges > 0 {
             state.crystal_charges -= 1;
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                key: "xaihi_spell_amp",
-                label: "晶球法术增幅",
-                kind: BuffKind::TeamAmp,
-                elem_filter: ElemFilter::AllSpell,
-                value: self.battle_amp,
-                dur_combat_ms: self.battle_amp_dur_ms,
-                triggers_changxi: true,
-                triggers_spell_vuln_wpn: false,
-                triggers_phys_vuln_wpn_from_battle: None,
-            }));
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                "xaihi_spell_amp",
+                "晶球法术增幅",
+                BuffKind::TeamAmp,
+                ElemFilter::AllSpell,
+                self.battle_amp,
+                self.battle_amp_dur_ms,
+            )));
             fx.emit(WorldEffect::TriggerHealProc {
                 is_combo: false,
                 target_controller_only: true,
@@ -276,49 +266,5 @@ impl OperatorKit for Kit {
                 total_sec: None,
             });
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnFinalStrike {
-                final_strikes_needed: 2,
-                requires_battle_arm: true,
-            },
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Combo,
-            elem: Elem::Cryst,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Battle,
-            form_id: "battle",
-            elem_filter: ElemFilter::AllSpell,
-            dur_combat_ms: self.battle_amp_dur_ms,
-            is_damage_pool: false,
-            value_weight: 160,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::Exact(Elem::Cryst),
-            dur_combat_ms: self.ult_dur_ms,
-            is_damage_pool: false,
-            value_weight: 320,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::Exact(Elem::Natural),
-            dur_combat_ms: self.ult_dur_ms,
-            is_damage_pool: false,
-            value_weight: 320,
-        });
     }
 }

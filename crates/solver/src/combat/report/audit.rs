@@ -1,7 +1,7 @@
 use crate::combat::api::{
     AuditIssueReport, AuditSeverity, BuffCoverageSpan, ChargeStatusKind, CueInstructionReport,
-    HitTickReport, OperatorDiffRow, ProgramComparisonReport, SectionKind, SlotChargeReport,
-    TierKey, TierSolutionReport,
+    HitTickReport, InstructionActionKind, OperatorDiffRow, ProgramComparisonReport, SectionKind,
+    SlotChargeReport, TierKey, TierSolutionReport,
 };
 
 /// Computes remaining buff/vulnerability/pool slack (in ms) for each instruction and flags dropped coverages on multi-hit payoffs.
@@ -54,23 +54,44 @@ pub fn audit_coverage_and_slack(
             continue;
         }
 
+        // Charging-phase non-Ultimate steps are energy-building cycles rather than burst payoffs;
+        // do not flag incidental tail overlap with short charging debuffs as burst coverage drops.
+        if matches!(cue.section, SectionKind::ChargeLoop | SectionKind::ChargeTail)
+            && !matches!(
+                cue.action,
+                InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
+            )
+        {
+            cue.slack_ms = 5_000;
+            continue;
+        }
+
         // Inspect all hits belonging to this instruction
         let mut cue_min_slack: Option<u32> = None;
         let mut dropped_notes: Vec<String> = Vec::new();
         let press_cb = cue.press_combat_ms;
 
-        for h in hits
-            .iter_mut()
-            .filter(|h| h.program_index == Some(cue.program_index) && !h.is_fixed_true_dmg)
-        {
-            // Group compatible spans opened at or before `h.combat_ms` by distinct `(category, label)`
+        let hit_indices_for_cue: Vec<usize> = hits
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.program_index == Some(cue.program_index) && !h.is_fixed_true_dmg)
+            .map(|(i, _)| i)
+            .collect();
+
+        for h_idx in hit_indices_for_cue {
+            let h_combat_ms = hits[h_idx].combat_ms;
+            let h_element = hits[h_idx].element;
+            let h_is_anchor = hits[h_idx].is_anchor_hit;
+            let h_label = hits[h_idx].label.clone();
+
+            // Group compatible spans opened at or before `h_combat_ms` by distinct `(category, label)`
             // taking the latest instance so refreshed buffs are evaluated against their latest window.
             let mut latest_by_label: Vec<&BuffCoverageSpan> = Vec::new();
             for sp in &important_spans {
-                if sp.start_combat_ms > h.combat_ms {
+                if sp.start_combat_ms > h_combat_ms {
                     continue;
                 }
-                if sp.element.is_some_and(|e| e != h.element) && sp.category != "pool" {
+                if sp.element.is_some_and(|e| e != h_element) && sp.category != "pool" {
                     continue;
                 }
                 if let Some(existing) = latest_by_label
@@ -86,26 +107,43 @@ pub fn audit_coverage_and_slack(
             }
 
             for sp in latest_by_label {
+                // Ignore short-lived residual charging-round buffs/debuffs (`<= 16s`, non-pool) that started before `BurstPayoff`
+                // and merely overlapped the start of the burst window.
+                if cue.section == SectionKind::BurstPayoff
+                    && sp.category != "pool"
+                    && sp.start_combat_ms < burst_start_combat_ms
+                    && sp.end_combat_ms.saturating_sub(sp.start_combat_ms) <= 16_000
+                {
+                    continue;
+                }
                 let active_at_press = sp.start_combat_ms <= press_cb && sp.end_combat_ms > press_cb;
                 // Flag anchor hits both when a buff expired mid-cast AND when a buff/pool opened inside the
-                // current burst window already expired before this anchor button was pressed!
-                let expired_in_burst_before_press = h.is_anchor_hit
+                // current burst window already expired before this anchor button was pressed (unless `sp`
+                // already covered an earlier anchor hit in the burst window, e.g. 2nd 天理合真 late in 20s 奔霆)!
+                let already_covered_earlier_anchor = h_is_anchor
+                    && hits[..h_idx].iter().any(|eh| {
+                        eh.is_anchor_hit
+                            && eh.combat_ms >= sp.start_combat_ms
+                            && eh.combat_ms < sp.end_combat_ms
+                    });
+                let expired_in_burst_before_press = h_is_anchor
+                    && !already_covered_earlier_anchor
                     && cue.section == SectionKind::BurstPayoff
                     && sp.start_combat_ms >= burst_start_combat_ms
-                    && h.combat_ms >= sp.end_combat_ms;
+                    && h_combat_ms >= sp.end_combat_ms;
 
-                if active_at_press && h.combat_ms < sp.end_combat_ms {
-                    let rem = (sp.end_combat_ms - h.combat_ms).min(u32::MAX as u64) as u32;
+                if active_at_press && h_combat_ms < sp.end_combat_ms {
+                    let rem = (sp.end_combat_ms - h_combat_ms).min(u32::MAX as u64) as u32;
                     cue_min_slack = Some(cue_min_slack.map_or(rem, |prev| prev.min(rem)));
-                } else if h.is_anchor_hit && (active_at_press || expired_in_burst_before_press) {
+                } else if h_is_anchor && (active_at_press || expired_in_burst_before_press) {
                     cue_min_slack = Some(0);
-                    if !h.missed_coverages.iter().any(|x| x == &sp.label) {
-                        h.missed_coverages.push(sp.label.clone());
+                    if !hits[h_idx].missed_coverages.iter().any(|x| x == &sp.label) {
+                        hits[h_idx].missed_coverages.push(sp.label.clone());
                     }
                     let note = if active_at_press {
-                        format!("{} 掉出 {} 覆盖", h.label, sp.label)
+                        format!("{} 掉出 {} 覆盖", h_label, sp.label)
                     } else {
-                        format!("{} 施放前 {} 已过期断档", h.label, sp.label)
+                        format!("{} 施放前 {} 已过期断档", h_label, sp.label)
                     };
                     if !dropped_notes.contains(&note) {
                         dropped_notes.push(note);
@@ -197,20 +235,35 @@ pub fn audit_coverage_and_slack(
     }
 
     let final_slack = tightest_anchor_slack_ms.unwrap_or(2_500);
-    if issues.is_empty() {
-        issues.push(AuditIssueReport {
-            severity: AuditSeverity::Info,
-            category: "排轴健康".to_string(),
-            program_index: None,
-            press_number: None,
-            operator_name: None,
-            title: "全招式拍点合法，核心爆发全段覆盖完整".to_string(),
-            detail: format!(
-                "最紧增益覆盖余量 {}ms，所有连携与充能阈值均严格闭环",
-                final_slack
-            ),
-            suggestion: "可直接按轨道拍点提示实机演练".to_string(),
-        });
+    if issues.is_empty() && !cues.is_empty() {
+        let verified_anchor_coverage =
+            tightest_anchor_slack_ms.is_some() && !important_spans.is_empty();
+        if verified_anchor_coverage {
+            issues.push(AuditIssueReport {
+                severity: AuditSeverity::Info,
+                category: "排轴健康".to_string(),
+                program_index: None,
+                press_number: None,
+                operator_name: None,
+                title: "全招式拍点合法，核心爆发全段覆盖完整".to_string(),
+                detail: format!(
+                    "最紧增益覆盖余量 {}ms，所有连携与充能阈值均严格闭环",
+                    final_slack
+                ),
+                suggestion: "可直接按轨道拍点提示实机演练".to_string(),
+            });
+        } else {
+            issues.push(AuditIssueReport {
+                severity: AuditSeverity::Info,
+                category: "排轴健康".to_string(),
+                program_index: None,
+                press_number: None,
+                operator_name: None,
+                title: "全招式拍点合法，充能与技力闭环".to_string(),
+                detail: "当前排轴未检测到受阻动作、增益断档或充能缺口".to_string(),
+                suggestion: "可直接按轨道拍点提示实机演练".to_string(),
+            });
+        }
     }
 
     (final_slack, issues)

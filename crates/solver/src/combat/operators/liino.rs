@@ -1,12 +1,10 @@
-use crate::combat::api::{
-    DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole,
-};
+use crate::combat::api::{AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule,
-    CompileView, CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag,
-    HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PaletteExtraMove,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
+    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
+    PaletteExtraMove, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView,
     standard_attack_chain,
 };
 
@@ -101,6 +99,13 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile {
+            support_scaling_attrs: &[AttrKey::Will],
+            ..Default::default()
+        }
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -120,11 +125,16 @@ impl OperatorKit for Kit {
         let cd_blocked = view.combat_ms < state.toggle_cd_ready_ms;
 
         let sing_block = if is_singing {
-            Some("已处于演唱或高歌姿态，需先中止姿态方可重开闪耀焦点")
+            Some(MoveBlock::AlreadyActive {
+                hint: "已处于演唱或高歌姿态，需先中止姿态方可重开闪耀焦点",
+            })
         } else if cd_blocked {
-            Some("姿态切换冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: state.toggle_cd_ready_ms - view.combat_ms,
+                hint: "姿态切换冷却中",
+            })
         } else {
-            view.sp_block_reason(25_000)
+            view.sp_block(25_000)
         };
         let mut sing = LocalMoveSpec::battle(
             "battle",
@@ -140,9 +150,14 @@ impl OperatorKit for Kit {
         out.push(sing);
 
         let cancel_block = if !is_singing {
-            Some("需先开启闪耀焦点进入演唱姿态方可中止")
+            Some(MoveBlock::Prerequisite {
+                hint: "需先开启闪耀焦点进入演唱姿态方可中止",
+            })
         } else if cd_blocked {
-            Some("姿态切换冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: state.toggle_cd_ready_ms - view.combat_ms,
+                hint: "姿态切换冷却中",
+            })
         } else {
             None
         };
@@ -164,11 +179,19 @@ impl OperatorKit for Kit {
         out.push(cancel);
 
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("悦心音调尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "悦心音调尚在冷却中",
+            })
         } else if !is_singing {
-            Some("需处于演唱或高歌姿态下方可触发悦心音调")
+            Some(MoveBlock::Prerequisite {
+                hint: "需处于演唱或高歌姿态下方可触发悦心音调",
+            })
         } else if view.active_combo_prompt.is_none() {
-            Some("需施加法术异常或消耗附着触发悦心音调")
+            Some(MoveBlock::MissingComboPrompt {
+                unlock_by_final_strikes: 0,
+                hint: "需施加法术异常或消耗附着触发悦心音调",
+            })
         } else {
             None
         };
@@ -186,9 +209,11 @@ impl OperatorKit for Kit {
         out.push(combo);
 
         let ult_block = if state.high_song_expires_ms > view.combat_ms {
-            Some("高歌终结姿态持续中")
+            Some(MoveBlock::AlreadyActive {
+                hint: "高歌终结姿态持续中",
+            })
         } else {
-            view.ult_block_reason()
+            view.ult_block()
         };
         let mut ult = LocalMoveSpec::ultimate(
             "ult",
@@ -215,17 +240,14 @@ impl OperatorKit for Kit {
                 state.singing_expires_ms = view.combat_ms + 60_000;
                 state.high_song_expires_ms = 0;
                 state.toggle_cd_ready_ms = view.combat_ms + 2200;
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "liino_team_atk",
-                    label: "演唱全队攻刃",
-                    kind: BuffKind::TeamAtk,
-                    elem_filter: ElemFilter::All,
-                    value: self.battle_atk_up,
-                    dur_combat_ms: 60_000,
-                    triggers_changxi: false,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "liino_team_atk",
+                    "演唱全队攻刃",
+                    BuffKind::TeamAtk,
+                    ElemFilter::All,
+                    self.battle_atk_up,
+                    60_000,
+                )));
                 fx.emit(WorldEffect::TriggerHealProc {
                     is_combo: false,
                     target_controller_only: false,
@@ -282,39 +304,30 @@ impl OperatorKit for Kit {
                     until_combat_ms: until,
                 });
                 let amp_v = ((view.runtime_will as f64) * self.amp_per_will).min(self.amp_cap);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "liino_team_atk",
-                    label: "高歌全队攻刃",
-                    kind: BuffKind::TeamAtk,
-                    elem_filter: ElemFilter::All,
-                    value: self.ult_atk_up,
-                    dur_combat_ms: self.ult_dur_ms,
-                    triggers_changxi: false,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "liino_ult_pulse_amp",
-                    label: "高歌电磁增幅",
-                    kind: BuffKind::TeamAmp,
-                    elem_filter: ElemFilter::Exact(Elem::Pulse),
-                    value: amp_v,
-                    dur_combat_ms: self.ult_dur_ms,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "liino_ult_nat_amp",
-                    label: "高歌自然增幅",
-                    kind: BuffKind::TeamAmp,
-                    elem_filter: ElemFilter::Exact(Elem::Natural),
-                    value: amp_v,
-                    dur_combat_ms: self.ult_dur_ms,
-                    triggers_changxi: false,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "liino_team_atk",
+                    "高歌全队攻刃",
+                    BuffKind::TeamAtk,
+                    ElemFilter::All,
+                    self.ult_atk_up,
+                    self.ult_dur_ms,
+                )));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "liino_ult_pulse_amp",
+                    "高歌电磁增幅",
+                    BuffKind::TeamAmp,
+                    ElemFilter::Exact(Elem::Pulse),
+                    amp_v,
+                    self.ult_dur_ms,
+                )));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "liino_ult_nat_amp",
+                    "高歌自然增幅",
+                    BuffKind::TeamAmp,
+                    ElemFilter::Exact(Elem::Natural),
+                    amp_v,
+                    self.ult_dur_ms,
+                )));
                 fx.emit(WorldEffect::TriggerHealProc {
                     is_combo: false,
                     target_controller_only: false,
@@ -333,7 +346,7 @@ impl OperatorKit for Kit {
                     self.skills.ultimate,
                     10.0,
                 )));
-                fx.schedule_cue(self.ult_dur_ms, Cue::UltHighSongFinale(until));
+                fx.schedule_passive_expiry_cue(self.ult_dur_ms, Cue::UltHighSongFinale(until));
             }
             Cue::UltHighSongFinale(expected_until) => {
                 if state.high_song_expires_ms == expected_until {
@@ -398,7 +411,7 @@ impl OperatorKit for Kit {
                 element: Elem::Pulse,
                 label: "高歌".to_string(),
                 value_text: format!("{rem:.1}s"),
-                icon_slot: "ult".to_string(),
+                icon_slot: "ultimate".to_string(),
                 stacks: None,
                 max_stacks: None,
                 remain_sec: Some(rem),
@@ -419,47 +432,6 @@ impl OperatorKit for Kit {
                 total_sec: Some(60.0),
             });
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsAnomaly,
-        });
-        out.push(TacticalContract::StanceOpenerAndToggle {
-            enter_form_id: "battle",
-            cancel_form_id: "liino_cancel",
-            policy_key: "liino_toggle",
-            ergonomics_cost: 24,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Battle,
-            form_id: "battle",
-            elem_filter: ElemFilter::All,
-            dur_combat_ms: 60_000,
-            is_damage_pool: false,
-            value_weight: 100,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::Exact(Elem::Natural),
-            dur_combat_ms: self.ult_dur_ms,
-            is_damage_pool: false,
-            value_weight: 340,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::Exact(Elem::Pulse),
-            dur_combat_ms: self.ult_dur_ms,
-            is_damage_pool: false,
-            value_weight: 340,
-        });
     }
 
     fn derived_policies(&self, _view: TeamStaticView<'_>, out: &mut Vec<DerivedPolicyMeta>) {

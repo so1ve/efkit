@@ -1,11 +1,10 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule,
-    CompileView, CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag,
-    HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PanelAccum,
-    ScopedEffectEmitter, SelfPanelView, StartView, TacticalContract, TeamStaticView, WorldEffect,
-    WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
+    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PanelAccum, ScopedEffectEmitter,
+    SelfPanelView, StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -105,18 +104,16 @@ impl OperatorKit for Kit {
             280,
             800,
             Cue::BattlePulse,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "满1格挂电磁";
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("即时协议 闪链尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需主控重击命中触发即时协议 闪链")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "即时协议 闪链尚在冷却中",
+            "需主控重击命中触发即时协议 闪链",
+            1,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -137,7 +134,7 @@ impl OperatorKit for Kit {
             1250,
             840,
             [(320, Cue::UltStrike)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "电磁爆发落雷";
         out.push(ult);
@@ -177,17 +174,14 @@ impl OperatorKit for Kit {
                     };
                     state.p3_stacks = (prev + 1).min(2);
                     state.p3_expires_ms = view.combat_ms + 5_000;
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "pelica_p3_atk",
-                        label: "监督重任攻刃",
-                        kind: BuffKind::SelfAtk,
-                        elem_filter: ElemFilter::All,
-                        value: 0.20 * (state.p3_stacks as f64),
-                        dur_combat_ms: 5_000,
-                        triggers_changxi: false,
-                        triggers_spell_vuln_wpn: false,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "pelica_p3_atk",
+                        "监督重任攻刃",
+                        BuffKind::SelfAtk,
+                        ElemFilter::All,
+                        0.20 * (state.p3_stacks as f64),
+                        5_000,
+                    )));
                 }
                 fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                     kind: ArtsAnomalyKind::Conduct,
@@ -217,6 +211,7 @@ impl OperatorKit for Kit {
                     self.skills.ultimate,
                     20.0,
                 );
+                hit.is_anchor_payoff = true;
                 hit.extra_crit_rate = self.ult_extra_crit;
                 fx.emit(WorldEffect::DealHit(hit));
             }
@@ -236,49 +231,6 @@ impl OperatorKit for Kit {
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Pulse),
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnFinalStrike {
-                final_strikes_needed: 1,
-                requires_battle_arm: false,
-            },
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Battle,
-            elem: Elem::Pulse,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Combo,
-            form_id: "combo",
-            elem_filter: ElemFilter::AllSpell,
-            dur_combat_ms: self.conduct_dur_ms,
-            is_damage_pool: false,
-            value_weight: 180,
-        });
-        if role != ResolvedRole::PureSupport || view.slot0_elem == Elem::Pulse {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Pulse,
-                first_hit_combat_ms: 320,
-                last_hit_combat_ms: 320,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: 720,
             });
         }
     }

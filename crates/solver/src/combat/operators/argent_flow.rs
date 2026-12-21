@@ -1,11 +1,10 @@
-use crate::combat::api::{Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule,
-    CompileView, CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag,
-    HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
+    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PhysAnomalyKind,
+    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -153,7 +152,7 @@ impl OperatorKit for Kit {
                 320,
                 880,
                 Cue::BattleEnhanced,
-                view.sp_block_reason(100_000),
+                view.sp_block(100_000),
             );
             enh.short_label = "奔霆";
             enh.icon_kind = "battle_sub1";
@@ -167,7 +166,7 @@ impl OperatorKit for Kit {
                 300,
                 840,
                 Cue::BattleNormal,
-                view.sp_block_reason(100_000),
+                view.sp_block(100_000),
             );
             battle.cue_hint = "击飞挂破防";
             out.push(battle);
@@ -175,9 +174,14 @@ impl OperatorKit for Kit {
 
         let can_combo = view.active_combo_prompt.is_some() || view.target_break_stacks >= 1;
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("星移尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "星移尚在冷却中",
+            })
         } else if !can_combo {
-            Some("需目标处于破防状态触发星移")
+            Some(MoveBlock::NeedsTargetState {
+                hint: "需目标处于破防状态触发星移",
+            })
         } else {
             None
         };
@@ -201,7 +205,7 @@ impl OperatorKit for Kit {
             1350,
             960,
             [(240, Cue::UltDash), (680, Cue::UltPulseCrush)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "挂电接猛击";
         out.push(ult);
@@ -251,23 +255,24 @@ impl OperatorKit for Kit {
                         emit_consume_fact: true,
                     });
                     if self.potential >= 3 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                            key: "argent_flow_p3_pulse",
-                            label: "明河潜能电磁增伤",
-                            kind: BuffKind::SelfDmg,
-                            elem_filter: ElemFilter::Exact(Elem::Pulse),
-                            value: (0.06 * (consumed_pulse as f64)).min(0.36),
-                            dur_combat_ms: 25_000,
-                            triggers_changxi: false,
-                            triggers_spell_vuln_wpn: false,
-                            triggers_phys_vuln_wpn_from_battle: None,
-                        }));
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                            "argent_flow_p3_pulse",
+                            "明河潜能电磁增伤",
+                            BuffKind::SelfDmg,
+                            ElemFilter::Exact(Elem::Pulse),
+                            (0.06 * (consumed_pulse as f64)).min(0.36),
+                            25_000,
+                        )));
                     }
                 }
-                let until = view.combat_ms + self.conduct_dur_ms;
-                fx.emit(WorldEffect::SetTargetConductOmni {
-                    until_combat_ms: until,
-                });
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "argent_flow_conduct_omni",
+                    "奔霆全类导电",
+                    BuffKind::TargetConductOmni,
+                    ElemFilter::All,
+                    1.0,
+                    self.conduct_dur_ms,
+                )));
                 fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                     kind: ArtsAnomalyKind::Conduct,
                     dur_ms: self.conduct_dur_ms,
@@ -330,13 +335,15 @@ impl OperatorKit for Kit {
                     from_battle: false,
                     crush_mult_scale: 1.0,
                 });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let mut hit = HitOrder::new(
                     Elem::Pulse,
                     self.ult_crush_mult,
                     HitSkillKind::Ultimate,
                     self.ult_crush_label,
                     10.0,
-                )));
+                );
+                hit.is_anchor_payoff = true;
+                fx.emit(WorldEffect::DealHit(hit));
             }
         }
     }
@@ -373,10 +380,14 @@ impl OperatorKit for Kit {
                 };
                 state.yinlei_stacks = (prev + levels).min(12);
                 state.yinlei_expires_ms = view.combat_ms + 60_000;
-                fx.emit(WorldEffect::SetTargetYinleiCrushScale {
-                    scale: self.yinlei_crush_scale,
-                    until_combat_ms: state.yinlei_expires_ms,
-                });
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "argent_flow_yinlei_crush",
+                    "殷雷猛击倍率",
+                    BuffKind::NextCrushScale,
+                    ElemFilter::Exact(Elem::Physical),
+                    self.yinlei_crush_scale,
+                    60_000,
+                )));
             }
             CombatFact::PhysAnomalyApplied {
                 kind: PhysAnomalyKind::Crush,
@@ -424,52 +435,6 @@ impl OperatorKit for Kit {
                 max_stacks: Some(12),
                 remain_sec: None,
                 total_sec: None,
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnPhysBreakApplied { min_stacks: 1 },
-        });
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Battle,
-            stacks_added: 1,
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Combo,
-            elem: Elem::Pulse,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Ultimate,
-            elem: Elem::Pulse,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Pulse,
-                first_hit_combat_ms: 240,
-                last_hit_combat_ms: 680,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 1,
-                prefers_damage_pool: false,
-                priority: if role == ResolvedRole::PrimaryCore {
-                    955
-                } else {
-                    880
-                },
             });
         }
     }

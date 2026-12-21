@@ -11,26 +11,6 @@ import {
 } from "../lib/combat";
 import { describeArcPath } from "./CombatStageBossHud";
 
-const OVERRIDE_MIN_SP: Record<string, number> = {
-  姿态中止: 0,
-  头槌反击: 0,
-  收笔: 0,
-  起墨: 14.5,
-  追形: 49.5,
-  开天: 49.5,
-  区域肃清: 49.5,
-};
-
-function resolveMinSpRequired(
-  operatorName: string,
-  overrideLabel: string | undefined
-): number {
-  if (overrideLabel !== undefined && overrideLabel in OVERRIDE_MIN_SP) {
-    return OVERRIDE_MIN_SP[overrideLabel];
-  }
-  return resolveOperatorId(operatorName) === OPERATOR_ID.liino && !overrideLabel ? 24.5 : 99.5;
-}
-
 const MINI_ULT_R = 8;
 const MINI_ULT_CIRC = 2 * Math.PI * MINI_ULT_R;
 
@@ -523,7 +503,8 @@ export function CombatStageSkillRings({
 
         const isUltReady = ultPct >= 99.9 || isCastingUlt;
         const canCastBattle =
-          frame.liveSp >= resolveMinSpRequired(nm, battleOverride?.label);
+          frame.liveHud.battleReadyByOp?.[nm] ??
+          frame.liveSp >= Math.max(0, (opMeta?.skills.battle.spCost ?? 100) - 0.5);
 
         const battleIcon =
           battleOverride?.icon ??

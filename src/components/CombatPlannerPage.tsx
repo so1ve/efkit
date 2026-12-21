@@ -186,9 +186,28 @@ export function CombatPlannerPage({
   }, [tiers, state.activeTier]);
 
   const isCustom = state.customProgram !== null;
-  const customProgramSignature = useMemo(
-    () => (state.customProgram ? JSON.stringify(state.customProgram) : null),
-    [state.customProgram]
+  const customGearContextSignature = useMemo(
+    () =>
+      state.customProgram
+        ? JSON.stringify({
+            prog: state.customProgram,
+            sq: workingSquad,
+            target: state.target,
+            scenario: state.scenario,
+            timedSeconds: state.timedSeconds,
+            gearScope: state.gearScope,
+            main: state.pinnedMainControl,
+          })
+        : null,
+    [
+      state.customProgram,
+      workingSquad,
+      state.target,
+      state.scenario,
+      state.timedSeconds,
+      state.gearScope,
+      state.pinnedMainControl,
+    ]
   );
 
   // Effective squad reflecting active tier's matched gear on unlocked slots
@@ -196,9 +215,9 @@ export function CombatPlannerPage({
   const effectiveSquad = useMemo(() => {
     if (
       isCustom &&
-      customProgramSignature &&
+      customGearContextSignature &&
       customOptimizedGear &&
-      customOptimizedGear.signature === customProgramSignature
+      customOptimizedGear.signature === customGearContextSignature
     ) {
       return applyTierGearChoicesToSquad(
         workingSquad,
@@ -212,7 +231,7 @@ export function CombatPlannerPage({
     );
   }, [
     isCustom,
-    customProgramSignature,
+    customGearContextSignature,
     customOptimizedGear,
     workingSquad,
     recommendedSolution,
@@ -259,6 +278,17 @@ export function CombatPlannerPage({
     () => workingSquad.map((s) => s.operatorName),
     [workingSquad]
   );
+
+  const squadSlot0CdReduceSec = useMemo(() => {
+    const srcPanels = activeSolution?.panels ?? syncPanelsRes.panels;
+    let best = 0;
+    for (const p of srcPanels) {
+      if (p?.slot0CdReduceSec && p.slot0CdReduceSec > best) {
+        best = p.slot0CdReduceSec;
+      }
+    }
+    return best;
+  }, [activeSolution, syncPanelsRes.panels]);
 
   const hasUnlockedGearDiff = useMemo(() => {
     if (
@@ -528,6 +558,7 @@ export function CombatPlannerPage({
       (prev) => {
         const nextSquad = [...prev.squad] as CombatPlannerState["squad"];
         const target = nextSquad[slotIdx];
+        const hasConcretePieces = Boolean(payload.equipIds);
         const nextEquips = payload.equipIds
           ? ([...payload.equipIds] as [string, string, string, string])
           : pickRecommendedEquipSetForSuit(target, payload.suitId);
@@ -539,14 +570,23 @@ export function CombatPlannerPage({
           nextSquad[payload.fromSlotIndex] = {
             ...src,
             equipIds: [...target.equipIds],
+            lockedSuitId: null,
             equipLocked: [true, true, true, true],
           };
         }
-        nextSquad[slotIdx] = {
-          ...target,
-          equipIds: nextEquips,
-          equipLocked: [true, true, true, true],
-        };
+        nextSquad[slotIdx] = hasConcretePieces
+          ? {
+              ...target,
+              equipIds: nextEquips,
+              lockedSuitId: null,
+              equipLocked: [true, true, true, true],
+            }
+          : {
+              ...target,
+              equipIds: nextEquips,
+              lockedSuitId:
+                payload.suitId !== "__custom__" ? payload.suitId : null,
+            };
         return { ...prev, squad: nextSquad };
       },
       { label: `套用装备「${payload.suitName}」` }
@@ -585,8 +625,8 @@ export function CombatPlannerPage({
   };
 
   const handleOptimizeGearForCustomProgram = () => {
-    if (!state.customProgram) return;
-    const progSig = JSON.stringify(state.customProgram);
+    if (!state.customProgram || !customGearContextSignature) return;
+    const ctxSig = customGearContextSignature;
     const req = buildCombatSolveV2Request(state, roster, {
       pinCurrentProgram: true,
     });
@@ -605,7 +645,7 @@ export function CombatPlannerPage({
         if (res.pinnedSolution) {
           const pinnedLoadout = res.pinnedSolution.squadLoadout;
           setCustomOptimizedGear({
-            signature: progSig,
+            signature: ctxSig,
             loadout: pinnedLoadout,
           });
           onChangeState(
@@ -760,6 +800,7 @@ export function CombatPlannerPage({
               roleReport={roleRep}
               chargeReport={chargeRep}
               masteryReport={masteryRep}
+              slot0CdReduceSec={squadSlot0CdReduceSec}
               squadNames={squadNames}
               rosterEntry={roster[slot.operatorName]}
               isMainControl={isMain}

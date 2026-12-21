@@ -896,10 +896,11 @@ test("progressionSource migration preserves Lv.80 / [9,9,9,9] saves and <80 rost
   }
 });
 
-test("ACTIVE_T4_SUITS excludes beginner/heal sets and parseRotationText parses all 36 operators official catalog skills and dualForms", () => {
+test("ACTIVE_T4_SUITS exposes heal and general suits for UI/table inspection and parseRotationText parses all 36 operators official catalog skills and dualForms", () => {
   assert.ok(
-    !ACTIVE_T4_SUITS.some((s) => s.id === "suit_generaltype" || s.id === "suit_heal01"),
-    "ACTIVE_T4_SUITS must exclude beginner suit_generaltype and suit_heal01"
+    ACTIVE_T4_SUITS.some((s) => s.id === "suit_heal01") &&
+      ACTIVE_T4_SUITS.some((s) => s.id === "suit_generaltype"),
+    "ACTIVE_T4_SUITS must expose suit_heal01 (生物辅助) and suit_generaltype for UI and table inspection"
   );
 
   for (const [opId, op] of Object.entries(COMBAT_CATALOG.operators)) {
@@ -1803,4 +1804,311 @@ test("default progression maxes operators/weapons to Lv.90, skills to M3, talent
     .find((t) => t.tier === "standard")!
     .masteryBySlot!.find((m) => m.operatorName === "诀")!;
   assert.equal(mainJueMastery.skills[3].priorityTier, 1);
+});
+
+test("architectural invariants: engine role neutrality, seed-gear perturbation invariance, lockedSuitId 3+1 off-piece optimization, tail drain without free pool cash-out, cue guards, and Rust gearStatContributions", () => {
+  // 1. Engine role neutrality: PureSupport 狼卫 manual replay of reaction-consuming Battle executes legally without role ban
+  const fireSquad = stateForPreset("fire_laevat_wolf_gilberta").squad;
+  assert.equal(fireSquad[1].operatorName, "狼卫");
+  assert.equal(fireSquad[1].roleIntent, "pure_support");
+  const manualConsumeProg: ProgramInstruction[] = [
+    {
+      id: "m1",
+      slot: 1,
+      operatorId: OPERATOR_ID.wulfgard,
+      operatorName: "狼卫",
+      action: "ultimate",
+      cue: "on_ready",
+      cueValue: 0,
+      section: "burst_payoff",
+      loopRound: 0,
+    },
+    {
+      id: "m2",
+      slot: 1,
+      operatorId: OPERATOR_ID.wulfgard,
+      operatorName: "狼卫",
+      action: "battle",
+      cue: "on_ready",
+      cueValue: 0,
+      section: "burst_payoff",
+      loopRound: 0,
+    },
+  ];
+  const wolfReplay = replayCombatV2Sync({
+    squad: fireSquad,
+    target: createDefaultCombatState().target,
+    scenario: "hot_burst",
+    timedSeconds: 30,
+    mainControlOperator: "莱万汀",
+    program: manualConsumeProg,
+  });
+  assert.ok(wolfReplay.ok && wolfReplay.report, wolfReplay.error);
+  assert.equal(wolfReplay.report.cues[0]?.blockedReason, undefined);
+  assert.equal(
+    wolfReplay.report.cues[1]?.blockedReason,
+    undefined,
+    "PureSupport 狼卫 consuming Burning in manual replay must not be blocked by role"
+  );
+
+  // 2. Seed-gear perturbation invariance on Auto role slots: perturbing unlocked initial equipIds produces identical solved results
+  const baseTangCarry = stateForPreset("cryst_si_tangtang_carry");
+  const perturbedTangCarry: CombatPlannerState = {
+    ...baseTangCarry,
+    squad: baseTangCarry.squad.map((slot) => ({
+      ...slot,
+      equipIds: [
+        "item_equip_t4_suit_generaltype_body_01",
+        "item_equip_t4_suit_generaltype_hand_01",
+        "item_equip_t4_suit_generaltype_edc_01",
+        "item_equip_t4_suit_generaltype_edc_01",
+      ],
+      equipLocked: [false, false, false, false] as [boolean, boolean, boolean, boolean],
+      lockedSuitId: null,
+    })) as CombatPlannerState["squad"],
+  };
+  const resBase = solveCombatV2Sync(buildCombatSolveV2Request(baseTangCarry));
+  const resPerturbed = solveCombatV2Sync(buildCombatSolveV2Request(perturbedTangCarry));
+  assert.ok(resBase.ok && resPerturbed.ok);
+  const stdBase = resBase.tiers.find((t) => t.tier === "standard")!;
+  const stdPerturbed = resPerturbed.tiers.find((t) => t.tier === "standard")!;
+  assert.ok(
+    Math.abs(stdBase.elapsedDps - stdPerturbed.elapsedDps) < 1e-3,
+    `expected seed-gear invariance on Auto slots: ${stdBase.elapsedDps} vs ${stdPerturbed.elapsedDps}`
+  );
+  assert.deepEqual(
+    stdBase.resolvedRoles.map((r) => r.resolved),
+    stdPerturbed.resolvedRoles.map((r) => r.resolved)
+  );
+  assert.deepEqual(
+    stdBase.squadLoadout.map((g) => g.equipIds),
+    stdPerturbed.squadLoadout.map((g) => g.equipIds)
+  );
+  // Cross-element support Ultimate discovery: 梨诺 Ultimate fires in 祀汤诀梨
+  const liinoOp = stdBase.byOperator.find((o) => o.operatorName === "梨诺")!;
+  assert.ok(liinoOp.ultCasts >= 1, "expected cross-element support 梨诺 U>=1 in 祀汤诀梨");
+
+  // 3. lockedSuitId 3-piece lock + 生物辅助 (suit_heal01) availability + 4th off-piece optimization
+  const healSuitLockedState: CombatPlannerState = {
+    ...baseTangCarry,
+    squad: [
+      baseTangCarry.squad[0],
+      baseTangCarry.squad[1],
+      baseTangCarry.squad[2],
+      {
+        ...baseTangCarry.squad[3], // 梨诺
+        lockedSuitId: "suit_heal01",
+        equipLocked: [false, false, false, false],
+      },
+    ],
+  };
+  const healSuitRes = solveCombatV2Sync(buildCombatSolveV2Request(healSuitLockedState));
+  assert.ok(healSuitRes.ok, healSuitRes.error);
+  const healStd = healSuitRes.tiers.find((t) => t.tier === "standard")!;
+  const liinoLoadout = healStd.squadLoadout[3]!;
+  const healPieceCount = liinoLoadout.equipIds.filter((id) =>
+    id.includes("suit_heal01")
+  ).length;
+  assert.ok(
+    healPieceCount >= 3,
+    `expected lockedSuitId="suit_heal01" to activate >=3 pieces of 生物辅助, got ${JSON.stringify(liinoLoadout.equipIds)}`
+  );
+  assert.equal(
+    healStd.panels[3]?.activeSuitId,
+    "suit_heal01",
+    "expected activeSuitId === suit_heal01 when lockedSuitId is suit_heal01"
+  );
+  // Also verify 生物辅助护板 (item_equip_t4_suit_heal01_edc_01) exists in catalog with Main +26.91% at +3
+  const healPlate = COMBAT_CATALOG.t4Equips.find(
+    (e) => e.id === "item_equip_t4_suit_heal01_edc_01"
+  );
+  assert.ok(healPlate, "missing 生物辅助护板 in T4 catalog");
+
+  // 4. Non-timed tail drain & NO free 20s 笔意 instant cash-out when 收笔 is omitted
+  const iceSquad = stateForPreset("cryst_jsspsi_lastrite").squad;
+  const openPoolAndHitOnly: ProgramInstruction[] = [
+    {
+      id: "p1",
+      slot: 0,
+      operatorId: OPERATOR_ID.si,
+      operatorName: "祀",
+      action: "battle",
+      cue: "on_ready",
+      cueValue: 0,
+      section: "burst_payoff",
+      loopRound: 0,
+    },
+    {
+      id: "p2",
+      slot: 1,
+      operatorId: OPERATOR_ID.last_rite,
+      operatorName: "别礼",
+      action: "ultimate",
+      cue: "on_ready",
+      cueValue: 0,
+      section: "burst_payoff",
+      loopRound: 0,
+    },
+  ];
+  const unclosedPoolReplay = replayCombatV2Sync({
+    squad: iceSquad,
+    target: createDefaultCombatState().target,
+    scenario: "hot_burst",
+    timedSeconds: 30,
+    mainControlOperator: "祀",
+    program: openPoolAndHitOnly,
+  });
+  assert.ok(unclosedPoolReplay.ok && unclosedPoolReplay.report);
+  // Unclosed 20s 笔意 pool must NOT get cashed out for free in <10s; either it settles at 20scombatMs (>=20000ms) or does not settle early
+  const poolHit = unclosedPoolReplay.report.multiLane.hits.find((h) =>
+    h.label.includes("笔意")
+  );
+  if (poolHit) {
+    assert.ok(
+      poolHit.combatMs >= 19_900,
+      `unclosed 笔意 pool settled early at ${poolHit.combatMs}ms without 收笔!`
+    );
+  }
+  // Yvonne takeover Ult drains full冷冻射手 sequence + ShooterFinisher in HotBurst
+  const yvonneSquad = stateForPreset("cryst_yvonne_freeze").squad;
+  const yvonneUltOnly: ProgramInstruction[] = [
+    {
+      id: "y1",
+      slot: 0,
+      operatorId: OPERATOR_ID.yvonne,
+      operatorName: "伊冯",
+      action: "ultimate",
+      cue: "on_ready",
+      cueValue: 0,
+      section: "burst_payoff",
+      loopRound: 0,
+    },
+  ];
+  const yvonneReplay = replayCombatV2Sync({
+    squad: yvonneSquad,
+    target: createDefaultCombatState().target,
+    scenario: "hot_burst",
+    timedSeconds: 30,
+    mainControlOperator: "伊冯",
+    program: yvonneUltOnly,
+  });
+  assert.ok(yvonneReplay.ok && yvonneReplay.report);
+  assert.ok(
+    yvonneReplay.report.combatMs >= 6_500,
+    `expected Yvonne 冷冻射手 takeover +終结一击 to drain fully (>=6.5s combatMs), got ${yvonneReplay.report.combatMs}ms`
+  );
+
+  // 5. InsideField, AfterP2Open, Hold timeout enforcement, Multi-Ult HotBurst deficit, and pinned_program step preservation
+  const illegalCueProg: ProgramInstruction[] = [
+    {
+      id: "il1",
+      slot: 0,
+      operatorId: OPERATOR_ID.si,
+      operatorName: "祀",
+      action: "plunge",
+      cue: "inside_field",
+      cueValue: 0,
+      section: "burst_payoff",
+      loopRound: 0,
+    },
+    {
+      id: "il2",
+      slot: 3,
+      operatorId: OPERATOR_ID.arcane,
+      operatorName: "诀",
+      action: "ultimate_p2",
+      cue: "after_p2_open",
+      cueValue: 0,
+      section: "burst_payoff",
+      loopRound: 0,
+    },
+    {
+      id: "il3",
+      slot: 0,
+      operatorId: OPERATOR_ID.si,
+      operatorName: "祀",
+      action: "hold",
+      holdKind: "pool_settle",
+      cue: "on_ready",
+      cueValue: 0,
+      section: "burst_payoff",
+      loopRound: 0,
+    },
+  ];
+  const illegalReplay = replayCombatV2Sync({
+    squad: iceSquad,
+    target: createDefaultCombatState().target,
+    scenario: "hot_burst",
+    timedSeconds: 30,
+    mainControlOperator: "祀",
+    program: illegalCueProg,
+  });
+  assert.ok(illegalReplay.ok && illegalReplay.report);
+  assert.ok(Boolean(illegalReplay.report.cues[0]?.blockedReason), "Plunge outside water field must be blocked");
+  assert.ok(Boolean(illegalReplay.report.cues[1]?.blockedReason), "UltimateP2 without P2 open must be blocked");
+  assert.ok(Boolean(illegalReplay.report.cues[2]?.blockedReason), "Hold(PoolSettle) with no active pool must time out / block");
+
+  // pinned_program must NEVER silently prune blocked user steps!
+  const pinnedBlockedSolve = solveCombatV2Sync(
+    buildCombatSolveV2Request(
+      { ...stateForPreset("cryst_jsspsi_lastrite"), customProgram: illegalCueProg },
+      undefined,
+      { pinCurrentProgram: true }
+    )
+  );
+  assert.ok(pinnedBlockedSolve.ok && pinnedBlockedSolve.pinnedSolution);
+  assert.equal(
+    pinnedBlockedSolve.pinnedSolution.program.length,
+    illegalCueProg.length,
+    "pinnedSolution must preserve exact user step length without silent pruning"
+  );
+
+  // Multi-Ult HotBurst: scheduling 2 Ultimates in HotBurst without recharging flags Deficit + blocked 2nd Ult
+  const doubleUltHot: ProgramInstruction[] = [
+    {
+      id: "du1",
+      slot: 1,
+      operatorId: OPERATOR_ID.last_rite,
+      operatorName: "别礼",
+      action: "ultimate",
+      cue: "on_ready",
+      cueValue: 0,
+      section: "burst_payoff",
+      loopRound: 0,
+    },
+    {
+      id: "du2",
+      slot: 1,
+      operatorId: OPERATOR_ID.last_rite,
+      operatorName: "别礼",
+      action: "ultimate",
+      cue: "on_ready",
+      cueValue: 0,
+      section: "burst_payoff",
+      loopRound: 0,
+    },
+  ];
+  const doubleUltReplay = replayCombatV2Sync({
+    squad: iceSquad,
+    target: createDefaultCombatState().target,
+    scenario: "hot_burst",
+    timedSeconds: 30,
+    mainControlOperator: "祀",
+    program: doubleUltHot,
+  });
+  assert.ok(doubleUltReplay.ok && doubleUltReplay.report);
+  assert.equal(doubleUltReplay.report.feasible, false);
+  const lrCharge = doubleUltReplay.report.chargeBySlot.find((c) => c.operatorName === "别礼")!;
+  assert.equal(lrCharge.status, "deficit", "2nd uncharged Ult in HotBurst must report Deficit");
+
+  // 6. Rust single-source panel.gearStatContributions populated on computeCombatPanelsSync and solve tiers
+  const panelCheck = computeCombatPanelsSync(iceSquad);
+  assert.ok(panelCheck.ok);
+  for (const p of panelCheck.panels) {
+    assert.ok(p);
+    assert.ok(
+      Array.isArray(p.gearStatContributions) && p.gearStatContributions.length >= 3,
+      `expected Rust gearStatContributions on ${p.operatorName}`
+    );
+  }
 });

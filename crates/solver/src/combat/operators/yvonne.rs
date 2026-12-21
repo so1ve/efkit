@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TacticalContract,
-    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, CompileView,
+    CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter,
+    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -189,7 +189,7 @@ impl OperatorKit for Kit {
             320,
             880,
             Cue::BattleBomb,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = if can_freeze {
             "消冰冻结回能"
@@ -198,13 +198,11 @@ impl OperatorKit for Kit {
         };
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("速冻仔 υ37尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需目标处于冻结状态时打出重击触发速冻仔 υ37")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "速冻仔 υ37尚在冷却中",
+            "需目标处于冻结状态时打出重击触发速冻仔 υ37",
+            1,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -220,9 +218,11 @@ impl OperatorKit for Kit {
 
         let in_ult = state.shooter_expires_ms > view.combat_ms;
         let ult_block = if in_ult {
-            Some("冷冻射手状态持续中")
+            Some(MoveBlock::AlreadyActive {
+                hint: "冷冻射手状态持续中",
+            })
         } else {
-            view.ult_block_reason()
+            view.ult_block()
         };
         let mut ult = LocalMoveSpec::ultimate(
             "ult",
@@ -446,7 +446,7 @@ impl OperatorKit for Kit {
                 element: Elem::Cryst,
                 label: "速射".to_string(),
                 value_text: format!("{rem:.1}s"),
-                icon_slot: "ult".to_string(),
+                icon_slot: "ultimate".to_string(),
                 stacks: Some(state.shooter_stacks),
                 max_stacks: Some(10),
                 remain_sec: Some(rem),
@@ -464,40 +464,6 @@ impl OperatorKit for Kit {
                 max_stacks: Some(1),
                 remain_sec: None,
                 total_sec: None,
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnFinalStrike {
-                final_strikes_needed: 1,
-                requires_battle_arm: false,
-            },
-        });
-        out.push(TacticalContract::ConsumesInflictionForAnomaly {
-            action: InstructionActionKind::Battle,
-            elem: Elem::Cryst,
-            anomaly: ArtsAnomalyKind::Frozen,
-        });
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Cryst,
-                first_hit_combat_ms: 400,
-                last_hit_combat_ms: self.ult_dur_ms as u32,
-                is_takeover_window_ms: Some(self.ult_dur_ms),
-                requires_inflict_consume: Some((Elem::Cryst, 3)),
-                requires_anomaly_on_target: Some(ArtsAnomalyKind::Frozen),
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: 1000,
             });
         }
     }

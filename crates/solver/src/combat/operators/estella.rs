@@ -1,11 +1,10 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule,
-    CompileView, CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag,
-    HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
+    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PhysAnomalyKind,
+    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -101,16 +100,21 @@ impl OperatorKit for Kit {
             280,
             800,
             Cue::BattleIceLance,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "满1格挂寒冷";
         out.push(battle);
 
         let can_combo = view.active_combo_prompt.is_some() || view.target_frozen;
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("失真尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "失真尚在冷却中",
+            })
         } else if !can_combo {
-            Some("需目标处于冻结状态触发失真")
+            Some(MoveBlock::NeedsTargetState {
+                hint: "需目标处于冻结状态触发失真",
+            })
         } else {
             None
         };
@@ -135,7 +139,7 @@ impl OperatorKit for Kit {
             1250,
             840,
             [(300, Cue::UltPierce)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "物理挑飞强刺";
         out.push(ult);
@@ -163,24 +167,22 @@ impl OperatorKit for Kit {
                 )));
             }
             Cue::ComboShatterThrust => {
-                // Distinguishes Freeze at trigger vs Freeze still active at impact!
+                // Official rule: applies Physical Vulnerability & bonus SP only when hitting a Frozen target!
                 let frozen_at_impact = view.target_frozen;
-                fx.emit(WorldEffect::TriggerComboLaunchWeaponProc);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "estella_phys_vuln",
-                    label: "埃特拉物理脆弱",
-                    kind: BuffKind::EnemyVuln,
-                    elem_filter: ElemFilter::Exact(Elem::Physical),
-                    value: self.combo_vuln,
-                    dur_combat_ms: self.combo_vuln_dur_ms,
-                    triggers_changxi: frozen_at_impact,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: Some(false),
-                }));
-                if frozen_at_impact && self.shatter_sp_gain > 0.0 {
-                    fx.emit(WorldEffect::RecoverSkillSp {
-                        sp_milli: (self.shatter_sp_gain * 1000.0).round() as i64,
-                    });
+                if frozen_at_impact {
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "estella_phys_vuln",
+                        "埃特拉物理脆弱",
+                        BuffKind::EnemyVuln,
+                        ElemFilter::Exact(Elem::Physical),
+                        self.combo_vuln,
+                        self.combo_vuln_dur_ms,
+                    )));
+                    if self.shatter_sp_gain > 0.0 {
+                        fx.emit(WorldEffect::RecoverSkillSp {
+                            sp_milli: (self.shatter_sp_gain * 1000.0).round() as i64,
+                        });
+                    }
                 }
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
@@ -208,13 +210,15 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltPierce => {
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let mut hit = HitOrder::new(
                     Elem::Physical,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
                     self.skills.ultimate,
                     20.0,
-                )));
+                );
+                hit.is_anchor_payoff = true;
+                fx.emit(WorldEffect::DealHit(hit));
             }
         }
     }
@@ -238,42 +242,6 @@ impl OperatorKit for Kit {
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Cryst),
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsAnomaly,
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Battle,
-            elem: Elem::Cryst,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Physical,
-                first_hit_combat_ms: 300,
-                last_hit_combat_ms: 300,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: if role == ResolvedRole::PrimaryCore {
-                    910
-                } else {
-                    840
-                },
             });
         }
     }

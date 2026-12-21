@@ -216,6 +216,27 @@ pub struct TargetInput {
     pub res: ElemResMap,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StanceId {
+    #[default]
+    Default,
+    WisdDominant,
+    WillDominant,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GearStatContributionReport {
+    pub key: String,
+    pub order: u16,
+    pub label: String,
+    pub is_percent: bool,
+    pub equip_val: f64,
+    pub suit_val: f64,
+    pub weapon_val: f64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SlotLoadoutInput {
@@ -236,6 +257,8 @@ pub struct SlotLoadoutInput {
     pub role_intent: RoleIntent,
     #[serde(default)]
     pub weapon_locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_suit_id: Option<String>,
     #[serde(default)]
     pub equip_locked: [bool; 4],
     #[serde(default)]
@@ -320,7 +343,13 @@ pub struct OperatorPanelReport {
     pub active_suit_id: Option<String>,
     pub active_suit_name: Option<String>,
     pub active_stance: Option<String>,
+    #[serde(default)]
+    pub stance_id: StanceId,
     pub weapon_skill_id: String,
+    #[serde(default)]
+    pub slot0_cd_reduce_sec: f64,
+    #[serde(default)]
+    pub gear_stat_contributions: Vec<GearStatContributionReport>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -736,6 +765,32 @@ pub struct HudPromptSpec {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HudUltWindowSpec {
+    pub slot: u8,
+    pub operator_id: String,
+    pub operator_name: String,
+    pub label: String,
+    pub remain_sec: f64,
+    pub total_sec: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HudSkillReadySpec {
+    pub slot: u8,
+    pub battle_form_id: String,
+    pub battle_label: String,
+    pub battle_sp_cost: f64,
+    pub battle_ready: bool,
+    pub p2_active: bool,
+    pub p2_ready: bool,
+    pub p2_progress_hits: u8,
+    pub p2_remain_sec: f64,
+    pub p2_total_sec: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HudEnemySnap {
     pub inflict_elem: Option<Elem>,
     pub inflict_stacks: u8,
@@ -745,11 +800,23 @@ pub struct HudEnemySnap {
     pub burning_remain_sec: f64,
     pub conduct_remain_sec: f64,
     pub conduct_level: u8,
+    #[serde(default)]
+    pub conduct_is_omni: bool,
     pub frozen_remain_sec: f64,
     pub corrupt_remain_sec: f64,
+    #[serde(default)]
+    pub corrupt_shred: f64,
     pub fracture_remain_sec: f64,
+    #[serde(default)]
+    pub fracture_vuln: f64,
     pub damage_pool_amount: f64,
     pub damage_pool_remain_sec: f64,
+    #[serde(default)]
+    pub has_originium_crystal: bool,
+    #[serde(default)]
+    pub has_water_field: bool,
+    #[serde(default)]
+    pub has_arcane_matrix: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -764,6 +831,10 @@ pub struct HudKeyframe {
     pub combo_cd_remain_sec: [f64; 4],
     pub prompts: Vec<HudPromptSpec>,
     pub medallions: Vec<HudBadgeSpec>,
+    #[serde(default)]
+    pub ult_windows: Vec<HudUltWindowSpec>,
+    #[serde(default)]
+    pub skill_states: Vec<HudSkillReadySpec>,
     pub enemy: HudEnemySnap,
 }
 

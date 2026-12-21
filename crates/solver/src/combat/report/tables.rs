@@ -11,7 +11,7 @@ use crate::combat::catalog::CombatCatalogIndex;
 use crate::combat::engine::scheduler::execute_program;
 use crate::combat::engine::world::compile_squad_static;
 use crate::combat::operators::find_op_idx_by_char_id;
-use crate::combat::plan::contract::{SquadContractGraph, resolve_squad_roles};
+use crate::combat::plan::contract::resolve_squad_roles;
 use crate::combat::plan::energy::compute_slot_charge_reports;
 
 pub fn compute_theorycraft_tables(
@@ -73,9 +73,8 @@ pub fn compute_theorycraft_tables(
         &req.program,
         false,
     );
-    let graph = SquadContractGraph::build(&base_squad, &req.squad);
     let charge_reports =
-        compute_slot_charge_reports(&base_squad, &base_sim.world, &graph, req.scenario);
+        compute_slot_charge_reports(&base_squad, &base_sim.world, &req.program, req.scenario);
     let req_charge_eff = charge_reports
         .get(focus_static_pos)
         .map(|c| c.required_eff)
@@ -328,26 +327,13 @@ pub fn compute_theorycraft_tables(
         db.total_cmp(&da)
     });
 
-    // 3. Equipment Suit Comparison Table
+    // 3. Equipment Suit Comparison Table (includes all active 3pc suits including 生物辅助 & 集成实训, plus scatter)
     let mut suit_rows = Vec::new();
     mod_squad = req.squad.clone();
-    let has_t4_combat_suits = catalog
-        .active_suit_ids
-        .iter()
-        .any(|s| s != "suit_generaltype" && s != "suit_heal01");
-    let focus_stance = base_squad[focus_static_pos]
-        .panel
-        .report
-        .active_stance
-        .clone();
+    let focus_stance = base_squad[focus_static_pos].panel.report.stance_id;
     let mut suit_targets: Vec<Option<&str>> = catalog
         .active_suit_ids
         .iter()
-        .filter(|s| {
-            !has_t4_combat_suits
-                || (s.as_str() != "suit_generaltype" && s.as_str() != "suit_heal01")
-                || cur_suit_id.as_deref() == Some(s.as_str())
-        })
         .map(|s| Some(s.as_str()))
         .collect();
     suit_targets.push(None);
@@ -362,7 +348,7 @@ pub fn compute_theorycraft_tables(
             &focus_in.equip_ids,
             target_sid,
         );
-        // Pick the highest-proxy tuple that matches stance & meets `req_charge_eff` (or highest charge if none meet it)
+        // Pick the highest-proxy tuple that activates target_sid, matches stance & meets `req_charge_eff`
         let mut best_eq: Option<([String; 4], bool, f64, f64)> = None;
         for eqs in tuples {
             scratch_slot = focus_in.clone();
@@ -374,8 +360,15 @@ pub fn compute_theorycraft_tables(
             ) else {
                 continue;
             };
-            if let Some(ref req_st) = focus_stance
-                && p.report.active_stance.as_ref() != Some(req_st)
+            let activates_target = match target_sid {
+                Some(sid) => p.report.active_suit_id.as_deref() == Some(sid),
+                None => p.report.active_suit_id.is_none(),
+            };
+            if !activates_target {
+                continue;
+            }
+            if focus_stance != crate::combat::api::StanceId::Default
+                && p.report.stance_id != focus_stance
             {
                 continue;
             }

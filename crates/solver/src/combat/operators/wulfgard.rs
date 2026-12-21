@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule,
-    CompileView, CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag,
-    HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
+    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
+    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -115,10 +115,9 @@ impl OperatorKit for Kit {
             280,
             780,
             Cue::BattleShot,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         // Critical rule: when target has Burning/Conduct, casting Wolfgard's battle consumes it!
-        // Setting consumes_team_reaction_for_self = will_consume guarantees PureSupport Wolfgard never steals team anomalies!
         battle.consumes_team_reaction_for_self = will_consume;
         battle.cue_hint = if will_consume {
             "吞异常爆射"
@@ -127,13 +126,11 @@ impl OperatorKit for Kit {
         };
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("爆裂手雷 β型尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需施加法术附着触发爆裂手雷 β型")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "爆裂手雷 β型尚在冷却中",
+            "需施加法术附着触发爆裂手雷 β型",
+            0,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -154,7 +151,7 @@ impl OperatorKit for Kit {
             1250,
             800,
             [(280, Cue::UltWolfRage)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "强制挂燃烧";
         out.push(ult);
@@ -183,17 +180,14 @@ impl OperatorKit for Kit {
                         });
                     }
                     if self.potential >= 3 && self.fang_fire_dmg > 0.0 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                            key: "wulfgard_team_fire",
-                            label: "狩猎时刻队友火伤",
-                            kind: BuffKind::TeamOthersDmgStack,
-                            elem_filter: ElemFilter::Exact(Elem::Fire),
-                            value: self.fang_fire_dmg * 0.5,
-                            dur_combat_ms: 10_000,
-                            triggers_changxi: false,
-                            triggers_spell_vuln_wpn: false,
-                            triggers_phys_vuln_wpn_from_battle: None,
-                        }));
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                            "wulfgard_team_fire",
+                            "狩猎时刻队友火伤",
+                            BuffKind::TeamOthersDmgStack,
+                            ElemFilter::Exact(Elem::Fire),
+                            self.fang_fire_dmg * 0.5,
+                            10_000,
+                        )));
                     }
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Fire,
@@ -235,9 +229,9 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltWolfRage => {
-        if self.potential >= 5 {
-            fx.emit(WorldEffect::ScaleSelfComboCdRemaining { keep_ratio: 0.0 });
-        }
+                if self.potential >= 5 {
+                    fx.emit(WorldEffect::ScaleSelfComboCdRemaining { keep_ratio: 0.0 });
+                }
                 fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                     kind: ArtsAnomalyKind::Burning,
                     dur_ms: 5_000,
@@ -245,13 +239,15 @@ impl OperatorKit for Kit {
                     extra_levels: 0,
                     from_battle: false,
                 });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let mut hit = HitOrder::new(
                     Elem::Fire,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
                     self.skills.ultimate,
                     15.0,
-                )));
+                );
+                hit.is_anchor_payoff = true;
+                fx.emit(WorldEffect::DealHit(hit));
             }
         }
     }
@@ -277,64 +273,16 @@ impl OperatorKit for Kit {
                 kind: ArtsAnomalyKind::Burning,
                 ..
             } if source_slot == view.my_slot && self.fang_fire_dmg > 0.0 => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "wulfgard_self_fire",
-                    label: "灼热獠牙火伤",
-                    kind: BuffKind::SelfDmg,
-                    elem_filter: ElemFilter::Exact(Elem::Fire),
-                    value: self.fang_fire_dmg,
-                    dur_combat_ms: 10_000,
-                    triggers_changxi: false,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "wulfgard_self_fire",
+                    "灼热獠牙火伤",
+                    BuffKind::SelfDmg,
+                    ElemFilter::Exact(Elem::Fire),
+                    self.fang_fire_dmg,
+                    10_000,
+                )));
             }
             _ => {}
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsInflictionApplied {
-                elem_filter: ElemFilter::AllSpell,
-                min_stacks: 1,
-            },
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Battle,
-            elem: Elem::Fire,
-            needs_final_strike_followup: true,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Combo,
-            elem: Elem::Fire,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Fire,
-                first_hit_combat_ms: 280,
-                last_hit_combat_ms: 280,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: if role == ResolvedRole::PrimaryCore {
-                    905
-                } else {
-                    835
-                },
-            });
         }
     }
 }

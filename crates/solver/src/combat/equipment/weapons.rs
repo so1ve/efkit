@@ -283,6 +283,9 @@ impl CompiledWeaponPassive {
             "sk_wpn_lance_0017" => {
                 vals[0] = bb_val(b, "atk_up", 0.0);
                 vals[1] = bb_val(b, "spell_dmg_up", 0.0);
+                vals[2] = bb_val(b, "duration", 30.0);
+                vals[3] = bb_val(b, "max_stack", 3.0);
+                vals[4] = bb_val(b, "duration_spell", 15.0);
                 WeaponProcKind::Sweetdeal
             }
             "sk_wpn_lance_0018" => {

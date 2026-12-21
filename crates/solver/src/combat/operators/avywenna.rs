@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TacticalContract, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
+    LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TeamStaticView,
+    WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -109,7 +109,7 @@ impl OperatorKit for Kit {
             300,
             840,
             Cue::BattleRecall,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = if state.strong_lance || state.lances >= 3 {
             "召回雷枪穿刺"
@@ -118,13 +118,11 @@ impl OperatorKit for Kit {
         };
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("雷枪 掣击尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需电磁附着或导电状态下打出重击触发雷枪 掣击")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "雷枪 掣击尚在冷却中",
+            "需电磁附着或导电状态下打出重击触发雷枪 掣击",
+            1,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -145,7 +143,7 @@ impl OperatorKit for Kit {
             1300,
             880,
             [(320, Cue::UltDropLance)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "降雷枪减抗";
         out.push(ult);
@@ -223,36 +221,32 @@ impl OperatorKit for Kit {
                     });
                 }
                 if self.ult_vuln > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "avywenna_pulse_vuln",
-                        label: "委婉手段电磁脆弱",
-                        kind: BuffKind::EnemyVuln,
-                        elem_filter: ElemFilter::Exact(Elem::Pulse),
-                        value: self.ult_vuln,
-                        dur_combat_ms: 10_000,
-                        triggers_changxi: true,
-                        triggers_spell_vuln_wpn: true,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "avywenna_pulse_vuln",
+                        "委婉手段电磁脆弱",
+                        BuffKind::EnemyVuln,
+                        ElemFilter::Exact(Elem::Pulse),
+                        self.ult_vuln,
+                        10_000,
+                    )));
                 }
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "avywenna_pulse_shred",
-                    label: "天雷电磁减抗",
-                    kind: BuffKind::EnemyResShred,
-                    elem_filter: ElemFilter::Exact(Elem::Pulse),
-                    value: 20.0,
-                    dur_combat_ms: 8_000,
-                    triggers_changxi: false,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "avywenna_pulse_shred",
+                    "天雷电磁减抗",
+                    BuffKind::EnemyResShred,
+                    ElemFilter::Exact(Elem::Pulse),
+                    20.0,
+                    8_000,
+                )));
+                let mut hit = HitOrder::new(
                     Elem::Pulse,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
                     self.skills.ultimate,
                     20.0,
-                )));
+                );
+                hit.is_anchor_payoff = true;
+                fx.emit(WorldEffect::DealHit(hit));
             }
         }
     }
@@ -295,43 +289,6 @@ impl OperatorKit for Kit {
                 max_stacks: Some(7),
                 remain_sec: None,
                 total_sec: None,
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnFinalStrike {
-                final_strikes_needed: 1,
-                requires_battle_arm: false,
-            },
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::Exact(Elem::Pulse),
-            dur_combat_ms: 8_000,
-            is_damage_pool: false,
-            value_weight: 260,
-        });
-        if role == ResolvedRole::PrimaryCore {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Pulse,
-                first_hit_combat_ms: 320,
-                last_hit_combat_ms: 320,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: 880,
             });
         }
     }

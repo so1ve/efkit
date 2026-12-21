@@ -1,12 +1,9 @@
-use crate::combat::api::{
-    DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole,
-};
+use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, ComboTriggerRule, CompileView, CompiledSkillLabels, ContractList,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView,
-    WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder,
+    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
+    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -119,7 +116,7 @@ impl OperatorKit for Kit {
             260,
             740,
             Cue::BattleStickBomb,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "挂减速炸弹";
         out.push(battle);
@@ -127,9 +124,14 @@ impl OperatorKit for Kit {
         let can_combo = matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
             && view.target_inflict_stacks >= 2;
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("免费赠礼尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "免费赠礼尚在冷却中",
+            })
         } else if !can_combo {
-            Some("需目标带有2层以上寒冷或自然附着触发免费赠礼")
+            Some(MoveBlock::NeedsTargetState {
+                hint: "需目标带有2层以上寒冷或自然附着触发免费赠礼",
+            })
         } else {
             None
         };
@@ -154,7 +156,7 @@ impl OperatorKit for Kit {
             1250,
             880,
             [(300, Cue::UltBarrage)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         if bomb_live {
             ult.cue_hint = "提前引爆炸弹";
@@ -289,6 +291,7 @@ impl OperatorKit for Kit {
                     15.0,
                 );
                 hit.hit_segments = 4;
+                hit.is_anchor_payoff = true;
                 hit.extra_dmg_bonus = slow_bonus;
                 fx.emit(WorldEffect::DealHit(hit));
             }
@@ -314,57 +317,6 @@ impl OperatorKit for Kit {
                 max_stacks: Some(1),
                 remain_sec: Some(rem),
                 total_sec: Some(self.bomb_dur_ms as f64 / 1000.0),
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsInflictionApplied {
-                elem_filter: ElemFilter::AllSpell,
-                min_stacks: 2,
-            },
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Battle,
-            elem: Elem::Natural,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Ultimate,
-            elem: Elem::Natural,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::PreUltSetup {
-            setup_action: InstructionActionKind::Battle,
-            setup_form_id: "battle",
-            policy_key: "fluorite_early_bomb",
-            ergonomics_cost: 12,
-        });
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Natural,
-                first_hit_combat_ms: 300,
-                last_hit_combat_ms: 300,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: if role == ResolvedRole::PrimaryCore {
-                    890
-                } else {
-                    600
-                },
             });
         }
     }

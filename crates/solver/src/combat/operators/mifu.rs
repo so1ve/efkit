@@ -1,13 +1,10 @@
-use crate::combat::api::{
-    DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole,
-};
+use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, ComboTriggerRule, CompileView, CompiledSkillLabels,
-    ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CompileView, CompiledSkillLabels, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec,
+    MoveBlock, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter,
+    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -151,9 +148,11 @@ impl OperatorKit for Kit {
             720,
             Cue::BattleStage1,
             if eff_stage != 1 {
-                Some("当前处于多段派生窗口，请先施放追形或开天")
+                Some(MoveBlock::AlreadyActive {
+                    hint: "当前处于多段派生窗口，请先施放追形或开天",
+                })
             } else {
-                view.sp_block_reason(100_000)
+                view.sp_block(100_000)
             },
         );
         s1.cue_hint = "返半格接追形";
@@ -167,13 +166,18 @@ impl OperatorKit for Kit {
             760,
             Cue::BattleStage2,
             if eff_stage != 2 {
-                Some("需先施放断云或绝心进入追形二段")
+                Some(MoveBlock::Prerequisite {
+                    hint: "需先施放断云、拳出无悔或绝心进入追形二段",
+                })
             } else {
-                view.sp_block_reason(50_000)
+                view.sp_block(50_000)
             },
         );
         s2.short_label = "追形";
         s2.icon_kind = "battle_sub1";
+        s2.derived_policy_key = Some("mifu_battle_chain");
+        s2.ergonomics_cost = 6;
+        s2.consumes_team_reaction_for_self = true;
         s2.cue_hint = if view.target_break_stacks >= 3 {
             "消3破开天"
         } else {
@@ -189,20 +193,29 @@ impl OperatorKit for Kit {
             880,
             Cue::BattleStage3,
             if eff_stage != 3 {
-                Some("需在目标3层破防下施放追形解锁三段开天")
+                Some(MoveBlock::Prerequisite {
+                    hint: "需在目标3层破防下施放追形解锁三段开天",
+                })
             } else {
-                view.sp_block_reason(50_000)
+                view.sp_block(50_000)
             },
         );
         s3.short_label = "开天";
         s3.icon_kind = "battle_sub2";
+        s3.derived_policy_key = Some("mifu_battle_chain");
+        s3.ergonomics_cost = 6;
         s3.cue_hint = "半格开天斩";
         out.push(s3);
 
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("拳出无悔尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "拳出无悔尚在冷却中",
+            })
         } else if view.target_break_stacks < 3 {
-            Some("目标破防不足3层，拳出无悔未解锁")
+            Some(MoveBlock::NeedsTargetState {
+                hint: "目标破防不足3层，拳出无悔未解锁",
+            })
         } else {
             None
         };
@@ -226,7 +239,7 @@ impl OperatorKit for Kit {
             1350,
             920,
             [(240, Cue::UltStrike1), (660, Cue::UltStrike2)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "破防进追形";
         out.push(ult);
@@ -294,29 +307,23 @@ impl OperatorKit for Kit {
             Cue::ComboPunch => {
                 state.stage = 2;
                 state.stage_expires_ms = view.combat_ms + 12_000;
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "mifu_phys_vuln",
-                    label: "弭弗物理脆弱",
-                    kind: BuffKind::EnemyVuln,
-                    elem_filter: ElemFilter::Exact(Elem::Physical),
-                    value: self.vuln_rate,
-                    dur_combat_ms: self.vuln_dur_ms,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: Some(false),
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "mifu_phys_vuln",
+                    "弭弗物理脆弱",
+                    BuffKind::EnemyVuln,
+                    ElemFilter::Exact(Elem::Physical),
+                    self.vuln_rate,
+                    self.vuln_dur_ms,
+                )));
                 if self.p3_atk_up > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "mifu_p3_atk",
-                        label: "弭弗潜能攻刃",
-                        kind: BuffKind::SelfAtk,
-                        elem_filter: ElemFilter::All,
-                        value: self.p3_atk_up,
-                        dur_combat_ms: 20_000,
-                        triggers_changxi: false,
-                        triggers_spell_vuln_wpn: false,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "mifu_p3_atk",
+                        "弭弗潜能攻刃",
+                        BuffKind::SelfAtk,
+                        ElemFilter::All,
+                        self.p3_atk_up,
+                        20_000,
+                    )));
                 }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
@@ -381,84 +388,6 @@ impl OperatorKit for Kit {
                 max_stacks: Some(3),
                 remain_sec: Some(rem),
                 total_sec: Some(12.0),
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnPhysBreakApplied { min_stacks: 3 },
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Battle,
-            net_sp_gain_milli: 50_000,
-        });
-        out.push(TacticalContract::ConsumesPhysBreak {
-            action: InstructionActionKind::Battle,
-            form_id: "mifu_s2",
-            min_stacks: 3,
-            kind: PhysAnomalyKind::Crush,
-        });
-        out.push(TacticalContract::DerivedFollowUp {
-            trigger_action: InstructionActionKind::Battle,
-            follow_action: InstructionActionKind::Battle,
-            follow_form_id: "mifu_s2",
-            policy_key: "mifu_battle_chain",
-            ergonomics_cost: 6,
-        });
-        out.push(TacticalContract::DerivedFollowUp {
-            trigger_action: InstructionActionKind::Battle,
-            follow_action: InstructionActionKind::Battle,
-            follow_form_id: "mifu_s3",
-            policy_key: "mifu_battle_chain",
-            ergonomics_cost: 6,
-        });
-        out.push(TacticalContract::DerivedFollowUp {
-            trigger_action: InstructionActionKind::Combo,
-            follow_action: InstructionActionKind::Battle,
-            follow_form_id: "mifu_s2",
-            policy_key: "mifu_combo_chain",
-            ergonomics_cost: 12,
-        });
-        out.push(TacticalContract::DerivedFollowUp {
-            trigger_action: InstructionActionKind::Combo,
-            follow_action: InstructionActionKind::Battle,
-            follow_form_id: "mifu_s3",
-            policy_key: "mifu_combo_chain",
-            ergonomics_cost: 12,
-        });
-        out.push(TacticalContract::DerivedFollowUp {
-            trigger_action: InstructionActionKind::Ultimate,
-            follow_action: InstructionActionKind::Battle,
-            follow_form_id: "mifu_s2",
-            policy_key: "mifu_ult_chain",
-            ergonomics_cost: 12,
-        });
-        out.push(TacticalContract::DerivedFollowUp {
-            trigger_action: InstructionActionKind::Ultimate,
-            follow_action: InstructionActionKind::Battle,
-            follow_form_id: "mifu_s3",
-            policy_key: "mifu_ult_chain",
-            ergonomics_cost: 12,
-        });
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Physical,
-                first_hit_combat_ms: 240,
-                last_hit_combat_ms: 660,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 3,
-                prefers_damage_pool: false,
-                priority: 960,
             });
         }
     }

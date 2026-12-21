@@ -374,6 +374,7 @@ export function CombatSquadCard({
   roleReport,
   chargeReport,
   masteryReport,
+  slot0CdReduceSec = 20,
   squadNames,
   rosterEntry,
   isMainControl,
@@ -406,6 +407,7 @@ export function CombatSquadCard({
   roleReport?: SlotRoleReport;
   chargeReport?: SlotChargeReport;
   masteryReport?: OperatorMasteryPriorityReport;
+  slot0CdReduceSec?: number;
   squadNames: readonly string[];
   rosterEntry?: OperatorProfileEntry;
   isMainControl: boolean;
@@ -466,6 +468,8 @@ export function CombatSquadCard({
   const lockedEquipCount = loadout.equipLocked.filter(Boolean).length;
   const allEquipsLocked = lockedEquipCount === 4;
   const anyEquipLocked = lockedEquipCount > 0;
+  const hasSuitLock = Boolean(loadout.lockedSuitId);
+  const hasAnyEquipOverride = hasSuitLock || anyEquipLocked;
   const isWeaponAutoScope = gearScope === "weapons_and_equips";
   const isEquipAutoScope = gearScope !== "locked_only";
 
@@ -597,8 +601,8 @@ export function CombatSquadCard({
     if (suitId === "__custom__" || !op) return;
     onChangeSlot({
       ...loadout,
+      lockedSuitId: suitId,
       equipIds: pickRecommendedEquipSetForSuit(loadout, suitId),
-      equipLocked: [true, true, true, true],
     });
   };
 
@@ -669,7 +673,11 @@ export function CombatSquadCard({
           </div>
           {hasSlot01Linkage && op && (
             <span
-              title={`祀战技对此位挂${op.element === "Fire" ? "灼热" : "寒冷"}附着，终结技减 20s 连携冷却`}
+              title={`祀战技对此位挂${op.element === "Fire" ? "灼热" : "寒冷"}附着${
+                slot0CdReduceSec > 0
+                  ? `，终结技减 ${slot0CdReduceSec.toFixed(0)}s 连携冷却`
+                  : ""
+              }`}
               className="inline-flex h-5 shrink-0 items-center rounded border border-[var(--cat-op)]/35 bg-[var(--cat-op)]/10 px-1 text-[10px] font-semibold text-[var(--ink)]"
             >
               祀挂{op.element === "Fire" ? "火" : "冰"}
@@ -859,13 +867,13 @@ export function CombatSquadCard({
         />
       </div>
 
-      {/* Row 4: 4-Piece Gold Equipment & Suit (Fixed Input vs Auto-Inferred vs Partial/Full Lock) + Fine-Tune */}
+      {/* Row 4: 4-Piece Gold Equipment & Suit (Fixed Input vs Auto-Inferred vs Suit/Piece Lock) + Fine-Tune */}
       <div className="flex h-7 items-center gap-1">
         <div
           className={`flex h-7 min-w-0 flex-1 items-center rounded border transition-colors ${
             !isEquipAutoScope
               ? "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
-              : anyEquipLocked
+              : hasAnyEquipOverride
                 ? "border-[var(--accent)] bg-[var(--accent-bg)]"
                 : "border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] hover:border-[var(--auto)]"
           }`}
@@ -889,6 +897,7 @@ export function CombatSquadCard({
             <SuitLoadoutPicker
               operatorName={loadout.operatorName}
               currentSuitId={currentSuitId}
+              lockedSuitId={loadout.lockedSuitId}
               equipIds={effectiveEquipIds}
               equipLocked={loadout.equipLocked}
               isAutoScope={isEquipAutoScope}
@@ -896,38 +905,67 @@ export function CombatSquadCard({
               mainLabel={op ? ATTR_LABELS[op.mainAttr] : "主能力"}
               subLabel={op ? ATTR_LABELS[op.subAttr] : "副能力"}
               onSelectSuit={handleSuitQuickPick}
+              onUnlockSuit={() =>
+                onChangeSlot({
+                  ...loadout,
+                  equipIds: [...effectiveEquipIds],
+                  lockedSuitId: null,
+                  equipLocked: [false, false, false, false],
+                })
+              }
             />
           )}
           {isEquipAutoScope ? (
             <button
               type="button"
               onClick={() =>
-                onChangeSlot({
-                  ...loadout,
-                  equipIds: [...effectiveEquipIds],
-                  equipLocked: anyEquipLocked
-                    ? [false, false, false, false]
-                    : [true, true, true, true],
-                })
+                onChangeSlot(
+                  hasAnyEquipOverride
+                    ? {
+                        ...loadout,
+                        equipIds: [...effectiveEquipIds],
+                        lockedSuitId: null,
+                        equipLocked: [false, false, false, false],
+                      }
+                    : currentSuitId !== "__custom__"
+                      ? {
+                          ...loadout,
+                          equipIds: [...effectiveEquipIds],
+                          lockedSuitId: currentSuitId,
+                        }
+                      : {
+                          ...loadout,
+                          equipIds: [...effectiveEquipIds],
+                          equipLocked: [true, true, true, true],
+                        }
+                )
               }
-              aria-pressed={anyEquipLocked}
+              aria-pressed={hasAnyEquipOverride}
               title={
                 allEquipsLocked
                   ? "4 件金装已全部手动锁定（点击恢复自动寻优）"
                   : anyEquipLocked
-                    ? `已手动锁定 ${lockedEquipCount}/4 件散件（点击全部恢复自动寻优，或点细调逐件调整）`
-                    : "4 件金装由求解器自动寻优中（点击全部锁定当前 4 件）"
+                    ? `已手动锁定 ${lockedEquipCount}/4 件散件${hasSuitLock ? "及 3 件套" : ""}（点击全部恢复自动寻优，或点细调逐件调整）`
+                    : hasSuitLock
+                      ? "已锁定 3 件套激活效果，3+1 部位分配与第 4 件散件仍由求解器自动寻优（点击恢复全自动）"
+                      : "套装与 4 件散件由求解器自动寻优中（点击固定当前 3 件套，或点细调锁定散件）"
               }
               className={`inline-flex h-full shrink-0 items-center gap-0.5 rounded-r border-l px-1.5 text-[10px] font-bold tabular-nums transition-colors ${
-                anyEquipLocked
+                hasAnyEquipOverride
                   ? "border-[var(--accent)]/60 text-[var(--ink)]"
                   : "border-[var(--auto-border)] text-[var(--auto)] hover:text-[var(--ink)]"
               }`}
             >
-              {anyEquipLocked ? (
+              {hasAnyEquipOverride ? (
                 <>
                   <Lock className="h-2.5 w-2.5" />
-                  <span>{allEquipsLocked ? "已锁" : `${lockedEquipCount}/4`}</span>
+                  <span>
+                    {allEquipsLocked
+                      ? "锁4件"
+                      : anyEquipLocked
+                        ? `${lockedEquipCount}/4`
+                        : "锁套装"}
+                  </span>
                 </>
               ) : (
                 <>

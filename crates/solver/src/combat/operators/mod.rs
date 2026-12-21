@@ -1,5 +1,5 @@
 use crate::combat::api::{
-    DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole,
+    AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, StanceId,
 };
 use crate::combat::catalog::{
     CatalogOperator, CombatCatalogIndex, SkillSlotKey, intern_label, intern_sub_label,
@@ -21,6 +21,14 @@ impl ElemFilter {
             ElemFilter::Exact(e) => e as u8 == elem as u8,
             ElemFilter::AllSpell => elem.is_spell(),
             ElemFilter::All => true,
+        }
+    }
+
+    #[inline]
+    pub const fn matches_any_spell(self) -> bool {
+        match self {
+            ElemFilter::Exact(e) => e.is_spell(),
+            ElemFilter::AllSpell | ElemFilter::All => true,
         }
     }
 }
@@ -62,21 +70,115 @@ pub enum EnergySourceTag {
 pub enum BuffKind {
     SelfAtk,
     TeamAtk,
+    TeamAtkStack,
     TeamOthersAtk,
     SelfCrit,
     SelfCritDmg,
     SelfDmg,
     SelfBattleDmg,
     SelfNormalAtk,
+    SelfAmp,
     TeamDmg,
     TeamOthersDmg,
     TeamOthersDmgStack,
     TeamAmp,
+    TeamDmgReduction,
     EnemyVuln,
     EnemyResShred,
     SelfArts,
     SelfAllAttrPct,
     NextComboBonus,
+    TargetConductOmni,
+    NextCrushScale,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum BuffStackMode {
+    #[default]
+    OwnerRefresh,
+    OwnerStack {
+        max_stacks: u8,
+    },
+    SharedAura,
+    SharedStack {
+        max_stacks: u8,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum FieldKind {
+    PlungeWaterGraphic = 0,
+    ArcaneMatrix = 1,
+}
+
+impl FieldKind {
+    #[inline]
+    pub const fn bit(self) -> u8 {
+        1u8 << (self as u8)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum TargetEntityKind {
+    OriginiumCrystal = 0,
+}
+
+impl TargetEntityKind {
+    #[inline]
+    pub const fn bit(self) -> u8 {
+        1u8 << (self as u8)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StatusEffectKind {
+    Shelter,
+    Weaken,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StanceCondition {
+    Always,
+    WisdGteWill,
+    WillGtWisd,
+}
+
+impl StanceCondition {
+    #[inline]
+    pub const fn matches(self, wisd: i32, will: i32) -> bool {
+        match self {
+            Self::Always => true,
+            Self::WisdGteWill => wisd >= will,
+            Self::WillGtWisd => will > wisd,
+        }
+    }
+
+    #[inline]
+    pub const fn probe_wisd_will(self) -> (i32, i32) {
+        match self {
+            Self::Always | Self::WisdGteWill => (1000, 0),
+            Self::WillGtWisd => (0, 1000),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct StanceSpec {
+    pub id: StanceId,
+    pub zh_label: &'static str,
+    pub condition: StanceCondition,
+    pub default_role: DefaultRoleClass,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct KitBuildProfile {
+    pub support_scaling_attrs: &'static [AttrKey],
+    pub can_flex_to_core: bool,
+    pub slot0_combo_cd_reduce_ms: u64,
+    pub opens_damage_pool: bool,
+    pub opens_plunge_water_field: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,6 +457,76 @@ pub struct ComboPromptSummary {
     pub remain_combat_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AllyWorldSummary {
+    pub active: bool,
+    pub slot: u8,
+    pub elem: Elem,
+    pub energy_milli: i64,
+    pub ult_cost_milli: i64,
+    pub combo_cd_remain_ms: u64,
+    pub ult_cd_remain_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveBlock {
+    InsufficientSp {
+        required_milli: i64,
+    },
+    InsufficientEnergy {
+        required_milli: i64,
+        deficit_milli: i64,
+    },
+    Cooldown {
+        remain_combat_ms: u64,
+        hint: &'static str,
+    },
+    MissingComboPrompt {
+        unlock_by_final_strikes: u8,
+        hint: &'static str,
+    },
+    NeedsFinalStrikes {
+        remaining: u8,
+        hint: &'static str,
+    },
+    NeedsTargetState {
+        hint: &'static str,
+    },
+    NeedsField {
+        kind: FieldKind,
+        hint: &'static str,
+    },
+    Prerequisite {
+        hint: &'static str,
+    },
+    AlreadyActive {
+        hint: &'static str,
+    },
+    ActorBusy {
+        remain_combat_ms: u64,
+    },
+    RequiresOnFieldController,
+}
+
+impl MoveBlock {
+    #[inline]
+    pub const fn display_reason(&self) -> &'static str {
+        match *self {
+            Self::InsufficientSp { .. } => "队伍技力不足",
+            Self::InsufficientEnergy { .. } => "终结技能量未满",
+            Self::Cooldown { hint, .. } => hint,
+            Self::MissingComboPrompt { hint, .. } => hint,
+            Self::NeedsFinalStrikes { hint, .. } => hint,
+            Self::NeedsTargetState { hint } => hint,
+            Self::NeedsField { hint, .. } => hint,
+            Self::Prerequisite { hint } => hint,
+            Self::AlreadyActive { hint } => hint,
+            Self::ActorBusy { .. } => "干员动作未结束",
+            Self::RequiresOnFieldController => "仅可由当前驻场主控干员施放",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct WorldView<'a> {
     pub my_slot: u8,
@@ -385,42 +557,86 @@ pub struct WorldView<'a> {
     pub target_immobilized: bool,
     pub target_slowed: bool,
     pub target_has_phys_vuln: bool,
-    pub target_has_originium_crystal: bool,
+    pub target_entities_mask: u8,
+    pub active_fields_mask: u8,
+    pub allies: [AllyWorldSummary; 4],
     pub target_has_damage_pool_owned_by_me: bool,
     pub target_damage_pool_remain_ms: u64,
     pub active_combo_prompt: Option<ComboPromptSummary>,
-    pub has_buff_key: &'a dyn Fn(&str) -> bool,
+    pub _marker: std::marker::PhantomData<&'a ()>,
 }
 
 impl<'a> WorldView<'a> {
     #[inline]
-    pub fn is_controlled(&self) -> bool {
+    pub const fn is_controlled(&self) -> bool {
         self.my_slot == self.controller_slot
     }
 
     #[inline]
-    pub fn target_is_clean(&self) -> bool {
+    pub const fn target_is_clean(&self) -> bool {
         self.target_break_stacks == 0 && self.target_inflict_stacks == 0
     }
 
     #[inline]
-    pub fn ult_ready(&self) -> bool {
+    pub const fn has_target_entity(&self, kind: TargetEntityKind) -> bool {
+        (self.target_entities_mask & kind.bit()) != 0
+    }
+
+    #[inline]
+    pub const fn has_field(&self, kind: FieldKind) -> bool {
+        (self.active_fields_mask & kind.bit()) != 0
+    }
+
+    #[inline]
+    pub const fn ult_ready(&self) -> bool {
         self.my_ult_cd_remain_ms == 0 && self.my_energy_milli >= self.my_ult_cost_milli
     }
 
-    pub fn ult_block_reason(&self) -> Option<&'static str> {
+    #[inline]
+    pub const fn ult_block(&self) -> Option<MoveBlock> {
         if self.my_ult_cd_remain_ms > 0 {
-            Some("终结技尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: self.my_ult_cd_remain_ms,
+                hint: "终结技尚在冷却中",
+            })
         } else if self.my_energy_milli < self.my_ult_cost_milli {
-            Some("终结技能量未满")
+            Some(MoveBlock::InsufficientEnergy {
+                required_milli: self.my_ult_cost_milli,
+                deficit_milli: self.my_ult_cost_milli - self.my_energy_milli,
+            })
         } else {
             None
         }
     }
 
-    pub fn sp_block_reason(&self, cost_milli: i64) -> Option<&'static str> {
+    #[inline]
+    pub const fn sp_block(&self, cost_milli: i64) -> Option<MoveBlock> {
         if self.sp_milli < cost_milli {
-            Some("队伍技力不足")
+            Some(MoveBlock::InsufficientSp {
+                required_milli: cost_milli,
+            })
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn combo_prompt_block(
+        &self,
+        cd_hint: &'static str,
+        prompt_hint: &'static str,
+        unlock_by_final_strikes: u8,
+    ) -> Option<MoveBlock> {
+        if self.my_combo_cd_remain_ms > 0 {
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: self.my_combo_cd_remain_ms,
+                hint: cd_hint,
+            })
+        } else if self.active_combo_prompt.is_none() {
+            Some(MoveBlock::MissingComboPrompt {
+                unlock_by_final_strikes,
+                hint: prompt_hint,
+            })
         } else {
             None
         }
@@ -538,7 +754,8 @@ pub struct MoveDescriptor {
     pub derived_policy_key: Option<&'static str>,
     pub ergonomics_cost: u16,
     pub consumes_team_reaction_for_self: bool,
-    pub block_reason: Option<&'static str>,
+    pub waits_for_inflight_damage: bool,
+    pub block: Option<MoveBlock>,
     pub cues: InlineCues<LocalCueEnum>,
 }
 
@@ -592,7 +809,8 @@ impl<'a, C: Copy> LocalMoveBuilder<'a, C> {
             derived_policy_key: desc.derived_policy_key,
             ergonomics_cost: desc.ergonomics_cost,
             consumes_team_reaction_for_self: desc.consumes_team_reaction_for_self,
-            block_reason: desc.block_reason,
+            waits_for_inflight_damage: desc.waits_for_inflight_damage,
+            block: desc.block,
             cues,
         });
     }
@@ -618,7 +836,8 @@ pub struct LocalMoveSpec<C: Copy> {
     pub derived_policy_key: Option<&'static str>,
     pub ergonomics_cost: u16,
     pub consumes_team_reaction_for_self: bool,
-    pub block_reason: Option<&'static str>,
+    pub waits_for_inflight_damage: bool,
+    pub block: Option<MoveBlock>,
     pub cues: InlineCues<C>,
 }
 
@@ -630,7 +849,7 @@ impl<C: Copy> LocalMoveSpec<C> {
         hit_offset_ms: u32,
         occupy_ms: u32,
         cue: C,
-        block_reason: Option<&'static str>,
+        block: Option<MoveBlock>,
     ) -> Self {
         Self {
             action: InstructionActionKind::Battle,
@@ -658,7 +877,8 @@ impl<C: Copy> LocalMoveSpec<C> {
             derived_policy_key: None,
             ergonomics_cost: 0,
             consumes_team_reaction_for_self: false,
-            block_reason,
+            waits_for_inflight_damage: false,
+            block,
             cues: InlineCues::single(hit_offset_ms, cue),
         }
     }
@@ -671,7 +891,7 @@ impl<C: Copy> LocalMoveSpec<C> {
         hit_offset_ms: u32,
         occupy_ms: u32,
         cue: C,
-        block_reason: Option<&'static str>,
+        block: Option<MoveBlock>,
     ) -> Self {
         Self {
             action: InstructionActionKind::Combo,
@@ -693,7 +913,8 @@ impl<C: Copy> LocalMoveSpec<C> {
             derived_policy_key: None,
             ergonomics_cost: 0,
             consumes_team_reaction_for_self: false,
-            block_reason,
+            waits_for_inflight_damage: false,
+            block,
             cues: InlineCues::single(hit_offset_ms, cue),
         }
     }
@@ -705,7 +926,7 @@ impl<C: Copy> LocalMoveSpec<C> {
         cinematic_stop_ms: u32,
         occupy_combat_ms: u32,
         cues: impl Into<InlineCues<C>>,
-        block_reason: Option<&'static str>,
+        block: Option<MoveBlock>,
     ) -> Self {
         Self {
             action: InstructionActionKind::Ultimate,
@@ -727,7 +948,8 @@ impl<C: Copy> LocalMoveSpec<C> {
             derived_policy_key: None,
             ergonomics_cost: 0,
             consumes_team_reaction_for_self: false,
-            block_reason,
+            waits_for_inflight_damage: false,
+            block,
             cues: cues.into(),
         }
     }
@@ -782,9 +1004,55 @@ pub struct BuffRequest {
     pub elem_filter: ElemFilter,
     pub value: f64,
     pub dur_combat_ms: u64,
-    pub triggers_changxi: bool,
-    pub triggers_spell_vuln_wpn: bool,
-    pub triggers_phys_vuln_wpn_from_battle: Option<bool>,
+    pub stack_mode: BuffStackMode,
+}
+
+impl BuffRequest {
+    #[inline]
+    pub const fn new(
+        key: &'static str,
+        label: &'static str,
+        kind: BuffKind,
+        elem_filter: ElemFilter,
+        value: f64,
+        dur_combat_ms: u64,
+    ) -> Self {
+        Self {
+            key,
+            label,
+            kind,
+            elem_filter,
+            value,
+            dur_combat_ms,
+            stack_mode: BuffStackMode::OwnerRefresh,
+        }
+    }
+
+    #[inline]
+    pub const fn shared_gear(
+        key: &'static str,
+        label: &'static str,
+        kind: BuffKind,
+        elem_filter: ElemFilter,
+        value: f64,
+        dur_combat_ms: u64,
+    ) -> Self {
+        Self {
+            key,
+            label,
+            kind,
+            elem_filter,
+            value,
+            dur_combat_ms,
+            stack_mode: BuffStackMode::SharedAura,
+        }
+    }
+
+    #[inline]
+    pub const fn with_stack_mode(mut self, stack_mode: BuffStackMode) -> Self {
+        self.stack_mode = stack_mode;
+        self
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -848,6 +1116,10 @@ pub enum WorldEffect {
         flat: bool,
     },
     ApplyBuff(BuffRequest),
+    ApplyStatusEffect {
+        kind: StatusEffectKind,
+        dur_combat_ms: u64,
+    },
     ApplyAllAlliesSelfArts {
         key: &'static str,
         label: &'static str,
@@ -862,6 +1134,18 @@ pub enum WorldEffect {
     CloseDamageRecordingPool {
         poise: f64,
         label: &'static str,
+    },
+    OpenField {
+        kind: FieldKind,
+        dur_combat_ms: u64,
+        label: &'static str,
+    },
+    CloseField {
+        kind: FieldKind,
+    },
+    SetTargetEntity {
+        kind: TargetEntityKind,
+        active: bool,
     },
     OpenComboOpportunity {
         reason: &'static str,
@@ -896,24 +1180,14 @@ pub enum WorldEffect {
         immobilize_ms: u64,
         slow_ms: u64,
     },
-    SetTargetConductOmni {
-        until_combat_ms: u64,
-    },
-    SetTargetYinleiCrushScale {
-        scale: f64,
-        until_combat_ms: u64,
-    },
-    SetTargetOriginiumCrystal {
-        active: bool,
-    },
     TriggerHealProc {
         is_combo: bool,
         target_controller_only: bool,
     },
-    TriggerComboLaunchWeaponProc,
     ScheduleLocalCue {
         delay_combat_ms: u64,
         cue: LocalCueEnum,
+        drains_tail: bool,
     },
 }
 
@@ -950,6 +1224,16 @@ impl<'a, C: Copy> ScopedEffectEmitter<'a, C> {
         self.out.push(WorldEffect::ScheduleLocalCue {
             delay_combat_ms,
             cue: (self.wrap)(cue),
+            drains_tail: true,
+        });
+    }
+
+    #[inline]
+    pub fn schedule_passive_expiry_cue(&mut self, delay_combat_ms: u64, cue: C) {
+        self.out.push(WorldEffect::ScheduleLocalCue {
+            delay_combat_ms,
+            cue: (self.wrap)(cue),
+            drains_tail: false,
         });
     }
 }
@@ -962,6 +1246,11 @@ pub enum CombatFact {
     },
     PlungeImpact {
         controller_slot: u8,
+        consumed_water_field: bool,
+    },
+    FieldExpired {
+        owner_slot: u8,
+        kind: FieldKind,
     },
     ArtsInflictionApplied {
         source_slot: u8,
@@ -1009,147 +1298,11 @@ pub enum CombatFact {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ComboTriggerRule {
-    OnArtsInflictionApplied {
-        elem_filter: ElemFilter,
-        min_stacks: u8,
-    },
-    OnArtsInflictionConsumed {
-        elem_filter: ElemFilter,
-    },
-    OnArtsAnomaly,
-    OnFinalStrike {
-        final_strikes_needed: u8,
-        requires_battle_arm: bool,
-    },
-    OnPhysBreakApplied {
-        min_stacks: u8,
-    },
-    OnPhysBreakConsumed,
-    OnPhysBreakAndInfliction,
-    OnTargetControlledAfterBattleArm,
-    OnAllyCombo,
-}
-
-/// Tactical contract primitives (strictly operator-agnostic domain concepts).
-#[derive(Clone, Debug)]
-pub enum TacticalContract {
-    PayoffAnchor {
-        action: InstructionActionKind,
-        form_id: &'static str,
-        elem: Elem,
-        first_hit_combat_ms: u32,
-        last_hit_combat_ms: u32,
-        is_takeover_window_ms: Option<u64>,
-        requires_inflict_consume: Option<(Elem, u8)>,
-        requires_anomaly_on_target: Option<ArtsAnomalyKind>,
-        requires_break_stacks: u8,
-        prefers_damage_pool: bool,
-        priority: u16,
-    },
-    ComboTrigger {
-        rule: ComboTriggerRule,
-    },
-    ProducesInfliction {
-        action: InstructionActionKind,
-        elem: Elem,
-        needs_final_strike_followup: bool,
-        copies_existing_arts: bool,
-    },
-    ConsumesInflictionForVuln {
-        action: InstructionActionKind,
-        elem: Elem,
-        min_stacks: u8,
-        ideal_stacks: u8,
-        vuln_dur_ms: u64,
-    },
-    ConsumesInflictionForAnomaly {
-        action: InstructionActionKind,
-        elem: Elem,
-        anomaly: ArtsAnomalyKind,
-    },
-    ProducesPhysBreak {
-        action: InstructionActionKind,
-        stacks_added: u8,
-    },
-    ConsumesPhysBreak {
-        action: InstructionActionKind,
-        form_id: &'static str,
-        min_stacks: u8,
-        kind: PhysAnomalyKind,
-    },
-    ProvidesTimedBuff {
-        action: InstructionActionKind,
-        form_id: &'static str,
-        elem_filter: ElemFilter,
-        dur_combat_ms: u64,
-        is_damage_pool: bool,
-        value_weight: u16,
-    },
-    PlungeInteractiveField {
-        ult_window_combat_ms: u64,
-        produces_elem: Elem,
-        provides_spell_vuln_with_vortex: bool,
-        policy_key: &'static str,
-        ergonomics_cost: u16,
-    },
-    DamagePoolManualClose {
-        open_form_id: &'static str,
-        close_form_id: &'static str,
-        policy_key: &'static str,
-        ergonomics_cost: u16,
-    },
-    StanceOpenerAndToggle {
-        enter_form_id: &'static str,
-        cancel_form_id: &'static str,
-        policy_key: &'static str,
-        ergonomics_cost: u16,
-    },
-    DerivedFollowUp {
-        trigger_action: InstructionActionKind,
-        follow_action: InstructionActionKind,
-        follow_form_id: &'static str,
-        policy_key: &'static str,
-        ergonomics_cost: u16,
-    },
-    PreUltSetup {
-        setup_action: InstructionActionKind,
-        setup_form_id: &'static str,
-        policy_key: &'static str,
-        ergonomics_cost: u16,
-    },
-    TwoStageUltimate {
-        final_strikes_needed: u8,
-        p2_elem: Elem,
-        is_primary_nuke: bool,
-    },
-    ReducesSlot0ComboCd {
-        action: InstructionActionKind,
-        reduction_ms: u64,
-    },
-    SpBattery {
-        action: InstructionActionKind,
-        net_sp_gain_milli: i64,
-    },
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct PaletteExtraMove {
     pub action: InstructionActionKind,
     pub form_id: &'static str,
     pub label: &'static str,
-}
-
-#[derive(Default)]
-pub struct ContractList {
-    pub items: Vec<TacticalContract>,
-}
-
-impl ContractList {
-    pub fn push(&mut self, item: TacticalContract) {
-        self.items.push(item);
-    }
 }
 
 pub trait OperatorKit: Sized {
@@ -1163,8 +1316,8 @@ pub trait OperatorKit: Sized {
 
     fn modify_panel(_view: SelfPanelView<'_>, _accum: &mut PanelAccum) {}
 
-    fn stance_label(_wisd: i32, _will: i32) -> Option<&'static str> {
-        None
+    fn stances() -> &'static [StanceSpec] {
+        &[]
     }
 
     fn compile(view: CompileView<'_>) -> Self;
@@ -1175,6 +1328,10 @@ pub trait OperatorKit: Sized {
 
     fn default_role_class(&self, _view: TeamStaticView<'_>) -> DefaultRoleClass {
         DefaultRoleClass::SubCore
+    }
+
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile::default()
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec;
@@ -1207,13 +1364,6 @@ pub trait OperatorKit: Sized {
 
     fn hud_badges(&self, _state: &Self::State, _view: WorldView<'_>, _out: &mut Vec<HudBadgeSpec>) {
     }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    );
 
     fn derived_policies(&self, _view: TeamStaticView<'_>, _out: &mut Vec<DerivedPolicyMeta>) {}
 

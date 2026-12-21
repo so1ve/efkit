@@ -1,11 +1,25 @@
-use crate::combat::api::{ChargeStatusKind, ScenarioMode, SlotChargeReport};
-use crate::combat::engine::world::{SquadSlotStatic, WorldState};
-use crate::combat::plan::contract::SquadContractGraph;
+use crate::combat::api::{
+    ChargeStatusKind, InstructionActionKind, ProgramInstruction, ResolvedRole, ScenarioMode,
+    SlotChargeReport,
+};
+use crate::combat::engine::world::{CompletedSpendInterval, SquadSlotStatic, WorldState};
+
+fn interval_required_eff(iv: &CompletedSpendInterval) -> f64 {
+    let needed_milli = (iv.ult_cost_milli - iv.acc.start_milli - iv.acc.flat_milli).max(0);
+    let base_milli = iv.acc.total_base_milli();
+    if needed_milli == 0 {
+        1.0
+    } else if base_milli > 0 {
+        ((needed_milli as f64) / (base_milli as f64)).max(1.0)
+    } else {
+        9.99
+    }
+}
 
 pub fn compute_slot_charge_reports(
     squad: &[SquadSlotStatic],
     world: &WorldState,
-    graph: &SquadContractGraph,
+    program: &[ProgramInstruction],
     scenario: ScenarioMode,
 ) -> Vec<SlotChargeReport> {
     let mut reports = Vec::with_capacity(squad.len());
@@ -15,8 +29,22 @@ pub fn compute_slot_charge_reports(
         let actual_eff = s.panel.report.ult_charge_eff;
         let ult_cost = s.panel.report.effective_ult_cost;
         let ult_casts = sw.stats.ult_casts.min(255) as u8;
+        let scheduled_ults = program
+            .iter()
+            .filter(|inst| {
+                inst.action == InstructionActionKind::Ultimate
+                    && (inst.matches_operator(&s.operator_id, &s.operator_name)
+                        || inst.slot == s.slot)
+            })
+            .count();
 
-        if scenario == ScenarioMode::HotBurst && ult_casts <= 1 {
+        let total_intervals = sw.completed_intervals.len() + sw.blocked_ult_intervals.len();
+
+        if scenario == ScenarioMode::HotBurst
+            && scheduled_ults <= 1
+            && total_intervals <= 1
+            && sw.blocked_ult_intervals.is_empty()
+        {
             reports.push(SlotChargeReport {
                 slot: s.slot,
                 operator_id: s.operator_id.clone(),
@@ -38,29 +66,25 @@ pub fn compute_slot_charge_reports(
             continue;
         }
 
-        if !sw.completed_intervals.is_empty() {
+        if total_intervals > 0 {
             let mut max_req_eff = 1.0_f64;
-            let mut limiting = &sw.completed_intervals[0];
+            let mut limiting: Option<&CompletedSpendInterval> = None;
 
-            for iv in &sw.completed_intervals {
-                let needed_milli =
-                    (iv.ult_cost_milli - iv.acc.start_milli - iv.acc.flat_milli).max(0);
-                let base_milli = iv.acc.total_base_milli();
-                let req = if needed_milli == 0 {
-                    1.0
-                } else if base_milli > 0 {
-                    ((needed_milli as f64) / (base_milli as f64)).max(1.0)
-                } else {
-                    9.99
-                };
-                if req >= max_req_eff {
+            for iv in sw
+                .completed_intervals
+                .iter()
+                .chain(sw.blocked_ult_intervals.iter())
+            {
+                let req = interval_required_eff(iv);
+                if limiting.is_none() || req >= max_req_eff {
                     max_req_eff = req;
-                    limiting = iv;
+                    limiting = Some(iv);
                 }
             }
-
+            let limiting = limiting.expect("total_intervals > 0");
+            let had_blocked_ult = !sw.blocked_ult_intervals.is_empty();
             let margin_pp = (actual_eff - max_req_eff) * 100.0;
-            let status = if margin_pp < -0.05 {
+            let status = if had_blocked_ult || margin_pp < -0.05 {
                 ChargeStatusKind::Deficit
             } else if max_req_eff > 1.0005 && margin_pp < 5.0 {
                 ChargeStatusKind::Tight
@@ -78,9 +102,11 @@ pub fn compute_slot_charge_reports(
                     max_req_eff * 100.0,
                     margin_pp.max(0.0)
                 ),
-                ChargeStatusKind::Deficit => {
-                    format!("缺口 {:.1}% (需 {:.1}%)", -margin_pp, max_req_eff * 100.0)
-                }
+                ChargeStatusKind::Deficit => format!(
+                    "缺口 {:.1}% (需 {:.1}%)",
+                    (-margin_pp).max(0.1),
+                    max_req_eff * 100.0
+                ),
                 ChargeStatusKind::NoTarget => "本轮不开大".to_string(),
             };
 
@@ -105,12 +131,9 @@ pub fn compute_slot_charge_reports(
             continue;
         }
 
-        // No completed ultimate cast yet: only mark Deficit if this slot is a PrimaryCore PayoffAnchor
-        // that failed to charge its Ultimate in Sustained mode (optional support ults omitted in 1-cycle are NoTarget).
-        let is_primary_ult_carry = s.role == crate::combat::api::ResolvedRole::PrimaryCore
-            && graph.has_ult_role(idx as u8)
-            && scenario == ScenarioMode::Sustained;
-        if is_primary_ult_carry {
+        let needs_ult = scheduled_ults > 0
+            || (s.role == ResolvedRole::PrimaryCore && scenario == ScenarioMode::Sustained);
+        if needs_ult {
             let acc = &sw.spend_acc;
             let needed_milli = (sw.ult_cost_milli - acc.start_milli - acc.flat_milli).max(0);
             let base_milli = acc.total_base_milli();
@@ -122,7 +145,7 @@ pub fn compute_slot_charge_reports(
                 9.99
             };
             let margin_pp = (actual_eff - req) * 100.0;
-            let status = if margin_pp < -0.05 {
+            let status = if scheduled_ults > 0 || margin_pp < -0.05 {
                 ChargeStatusKind::Deficit
             } else {
                 ChargeStatusKind::NoTarget

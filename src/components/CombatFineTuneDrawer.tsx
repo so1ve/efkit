@@ -351,6 +351,10 @@ export function CombatFineTuneDrawer({
 
   const isEquipAutoScope = gearScope !== "locked_only";
   const lockedEquipCount = loadout.equipLocked.filter(Boolean).length;
+  const lockedSuitName = loadout.lockedSuitId
+    ? (COMBAT_CATALOG.suits[loadout.lockedSuitId]?.name ?? loadout.lockedSuitId)
+    : null;
+  const hasAnyEquipOverride = lockedEquipCount > 0 || Boolean(loadout.lockedSuitId);
 
   const handleEliteChange = (nextElite: number) => {
     const prevMaxSk = maxSkillForElite(loadout.elite);
@@ -399,7 +403,7 @@ export function CombatFineTuneDrawer({
               <span className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.2 text-[10px] font-medium text-[var(--ink-secondary)]">
                 固定输入
               </span>
-            ) : lockedEquipCount === 0 ? (
+            ) : !hasAnyEquipOverride ? (
               <span className="inline-flex items-center gap-0.5 rounded border border-dashed border-[var(--auto-border)] bg-[var(--auto-bg)] px-1.5 py-0.2 text-[10px] font-semibold text-[var(--auto)]">
                 <Sparkles className="h-2.5 w-2.5" />
                 <span>4件自动寻优</span>
@@ -407,7 +411,13 @@ export function CombatFineTuneDrawer({
             ) : (
               <span className="inline-flex items-center gap-0.5 rounded border border-[var(--accent)] bg-[var(--accent-bg)] px-1.5 py-0.2 text-[10px] font-bold text-[var(--ink)]">
                 <Lock className="h-2.5 w-2.5" />
-                <span>已手动锁定 {lockedEquipCount}/4</span>
+                <span>
+                  {lockedSuitName && lockedEquipCount === 0
+                    ? `锁${lockedSuitName}3件 (第4件自动)`
+                    : lockedSuitName
+                      ? `锁${lockedSuitName} + ${lockedEquipCount}/4`
+                      : `已手动锁定 ${lockedEquipCount}/4`}
+                </span>
               </span>
             )}
           </div>
@@ -424,13 +434,14 @@ export function CombatFineTuneDrawer({
               </button>
             )}
             {isEquipAutoScope &&
-              (lockedEquipCount > 0 ? (
+              (hasAnyEquipOverride ? (
                 <button
                   type="button"
                   onClick={() =>
                     onChangeSlot({
                       ...loadout,
                       equipIds: [...effectiveEquipIds],
+                      lockedSuitId: null,
                       equipLocked: [false, false, false, false],
                     })
                   }
@@ -584,6 +595,7 @@ export function CombatFineTuneDrawer({
                 onChangeSlot({
                   ...reset,
                   weaponLocked: false,
+                  lockedSuitId: null,
                   equipLocked: [false, false, false, false],
                 });
               }}

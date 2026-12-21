@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, ResolvedRole};
+use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CompileView, CompiledSkillLabels, ContractList,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect,
-    WorldView, standard_attack_chain,
+    AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder,
+    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
+    ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
+    standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -95,7 +95,7 @@ impl OperatorKit for Kit {
             240,
             720,
             Cue::BattleGuard,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "展开庇护返技";
         out.push(battle);
@@ -109,7 +109,9 @@ impl OperatorKit for Kit {
             260,
             700,
             Cue::ComboGift,
-            Some("静止靶无敌方攻击，点心还是“礼物”未触发"),
+            Some(MoveBlock::NeedsTargetState {
+                hint: "静止靶无敌方攻击，点心还是“礼物”未触发",
+            }),
         );
         combo.cue_hint = "受击防反触发";
         out.push(combo);
@@ -121,7 +123,7 @@ impl OperatorKit for Kit {
             1250,
             860,
             [(300, Cue::UltPunish)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "重力场打击";
         out.push(ult);
@@ -146,17 +148,10 @@ impl OperatorKit for Kit {
                         source: EnergySourceTag::Battle,
                     });
                 }
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "purrchena_shelter_marker",
-                    label: "噗切娜庇护",
-                    kind: BuffKind::SelfDmg,
-                    elem_filter: ElemFilter::All,
-                    value: 0.0,
+                fx.emit(WorldEffect::ApplyStatusEffect {
+                    kind: StatusEffectKind::Shelter,
                     dur_combat_ms: 6_000,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                });
             }
             Cue::ComboGift => {
                 fx.emit(WorldEffect::TriggerHealProc {
@@ -177,17 +172,10 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltPunish => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "purrchena_ult_marker",
-                    label: "噗切娜震慑",
-                    kind: BuffKind::SelfDmg,
-                    elem_filter: ElemFilter::All,
-                    value: 0.0,
+                fx.emit(WorldEffect::ApplyStatusEffect {
+                    kind: StatusEffectKind::Weaken,
                     dur_combat_ms: 5_000,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                });
                 let mut hit = HitOrder::new(
                     Elem::Physical,
                     self.ult_mult,
@@ -199,13 +187,5 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::DealHit(hit));
             }
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        _out: &mut ContractList,
-    ) {
     }
 }

@@ -5,9 +5,64 @@ use crate::combat::api::{
 use crate::combat::catalog::{CatalogOperator, CombatCatalogIndex, SkillSlotKey};
 use crate::combat::engine::scheduler::{SimulationResult, execute_program};
 use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::operators::{CompileView, compile_discovered_kit};
-use crate::combat::plan::contract::SquadContractGraph;
+use crate::combat::operators::{
+    AllyWorldSummary, CompileView, MoveList, StartView, WorldView, compile_discovered_kit,
+};
 use crate::combat::plan::energy::compute_slot_charge_reports;
+
+fn compiled_combo_base_cd_sec(slot: &SquadSlotStatic, slot0_elem: Elem) -> Option<f64> {
+    let st = slot.kit.initial_state(StartView {
+        slot: slot.slot,
+        hot_start: false,
+    });
+    let view = WorldView {
+        my_slot: slot.slot,
+        controller_slot: slot.slot,
+        slot0_elem,
+        elapsed_ms: 0,
+        combat_ms: 0,
+        sp_milli: 200_000,
+        my_energy_milli: slot.panel.ult_cost_milli,
+        my_ult_cost_milli: slot.panel.ult_cost_milli,
+        my_combo_cd_remain_ms: 0,
+        my_ult_cd_remain_ms: 0,
+        my_actor_busy_remain_ms: 0,
+        runtime_wisd: slot.panel.report.wisd_val,
+        runtime_will: slot.panel.report.will_val,
+        runtime_crit_rate: slot.panel.report.crit_rate,
+        runtime_arts_intensity: slot.panel.arts_intensity_f64,
+        target_inflict_elem: None,
+        target_inflict_stacks: 0,
+        target_last_arts_elem: None,
+        target_break_stacks: 0,
+        target_staggered: false,
+        target_burning: false,
+        target_conduct_level: 0,
+        target_frozen: false,
+        target_corrupt: false,
+        target_fracture: false,
+        target_immobilized: false,
+        target_slowed: false,
+        target_has_phys_vuln: false,
+        target_entities_mask: 0,
+        active_fields_mask: 0,
+        allies: [AllyWorldSummary::default(); 4],
+        target_has_damage_pool_owned_by_me: false,
+        target_damage_pool_remain_ms: 0,
+        active_combo_prompt: None,
+        _marker: std::marker::PhantomData,
+    };
+    let mut moves = MoveList {
+        items: Vec::with_capacity(6),
+    };
+    slot.kit.describe_moves(&st, view, &mut moves);
+    moves
+        .items
+        .iter()
+        .find(|m| m.action == InstructionActionKind::Combo)
+        .and_then(|m| m.starts_combo_cd_ms)
+        .map(|ms| (ms as f64) / 1000.0)
+}
 
 const SKILL_META: [(SkillSlotKey, &str, &str, u8); 4] = [
     (SkillSlotKey::Attack, "attack", "普攻", 0),
@@ -271,12 +326,7 @@ pub fn compute_squad_mastery_priorities(
     };
     let ref_sim: &SimulationResult = owned_m3_sim.as_ref().unwrap_or(base_sim);
 
-    let mut m3_inputs = chosen_inputs.to_vec();
-    for inp in &mut m3_inputs {
-        inp.skill_levels = [12, 12, 12, 12];
-    }
-    let ref_graph = SquadContractGraph::build(&m3_squad, &m3_inputs);
-    let ref_charge = compute_slot_charge_reports(&m3_squad, &ref_sim.world, &ref_graph, scenario);
+    let ref_charge = compute_slot_charge_reports(&m3_squad, &ref_sim.world, program, scenario);
     let ref_any_deficit = ref_charge
         .iter()
         .any(|c| c.status == ChargeStatusKind::Deficit);
@@ -313,24 +363,7 @@ pub fn compute_squad_mastery_priorities(
 
         let is_wisd_dominant =
             saved_slot.panel.report.wisd_val >= saved_slot.panel.report.will_val;
-        let combo_delta_info =
-            inspect_catalog_mastery_delta(cat_op, SkillSlotKey::Combo, is_wisd_dominant);
-        let combo_cd_reduced = combo_delta_info.cd_9 - combo_delta_info.cd_12 >= 0.45;
-        let mut pot_cd_delta = 0.0;
-        for p in &cat_op.potentials {
-            if p.level <= inp.potential.min(5)
-                && let Some(d) = p.combo_cd_delta
-            {
-                pot_cd_delta += d;
-            }
-        }
-        let eff_combo_9 = (combo_delta_info.cd_9 + pot_cd_delta).max(1.5);
-        let eff_combo_12 = (combo_delta_info.cd_12 + pot_cd_delta).max(1.5);
-        let orig_cdr = saved_slot.panel.report.combo_cd_reduction;
-        let aligned_cdr = (1.0 - (1.0 - orig_cdr) * (eff_combo_12 / eff_combo_9)).clamp(0.0, 0.85);
-
-        // Evaluate all-Lv.9 on this operator for `full_m3_team_gain_pct`
-        m3_squad[dense_idx] = recompile_slot_with_skills(
+        let all9_slot = recompile_slot_with_skills(
             catalog,
             &saved_slot,
             slot0_elem,
@@ -338,6 +371,25 @@ pub fn compute_squad_mastery_priorities(
             inp.potential,
             [9, 9, 9, 9],
         );
+        let eff_combo_9 = compiled_combo_base_cd_sec(&all9_slot, slot0_elem)
+            .unwrap_or_else(|| {
+                let d = inspect_catalog_mastery_delta(cat_op, SkillSlotKey::Combo, is_wisd_dominant);
+                d.cd_9.max(1.5)
+            })
+            .max(1.5);
+        let eff_combo_12 = compiled_combo_base_cd_sec(&saved_slot, slot0_elem)
+            .unwrap_or_else(|| {
+                let d = inspect_catalog_mastery_delta(cat_op, SkillSlotKey::Combo, is_wisd_dominant);
+                d.cd_12.max(1.5)
+            })
+            .max(1.5);
+        let combo_cd_reduced = eff_combo_9 - eff_combo_12 >= 0.45;
+        let orig_cdr = saved_slot.panel.report.combo_cd_reduction;
+        let aligned_cdr =
+            (1.0 - (1.0 - orig_cdr) * (eff_combo_12 / eff_combo_9) + 1e-4).clamp(0.0, 0.85);
+
+        // Evaluate all-Lv.9 on this operator for `full_m3_team_gain_pct`
+        m3_squad[dense_idx] = all9_slot;
         let mut all9_sim = execute_program(
             &m3_squad,
             target,
@@ -509,7 +561,7 @@ pub fn compute_squad_mastery_priorities(
             };
 
             let drop_charge =
-                compute_slot_charge_reports(&m3_squad, &drop_sim.world, &ref_graph, scenario);
+                compute_slot_charge_reports(&m3_squad, &drop_sim.world, program, scenario);
             let drop_any_deficit = drop_charge
                 .iter()
                 .any(|c| c.status == ChargeStatusKind::Deficit);

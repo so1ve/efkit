@@ -368,21 +368,9 @@ for (const partEquips of Object.values(EQUIPS_BY_PART)) {
   }
 }
 
-const HAS_REAL_T4_COMBAT_SUITS = Object.values(COMBAT_CATALOG.suits).some(
-  (suit) =>
-    suit.id !== "suit_generaltype" &&
-    suit.id !== "suit_heal01" &&
-    (EQUIP_COUNT_BY_SUIT.get(suit.id) ?? 0) >= 3
-);
-
 export const ACTIVE_T4_SUITS: readonly CombatEquipSuit[] = Object.values(
   COMBAT_CATALOG.suits
-).filter(
-  (suit) =>
-    (EQUIP_COUNT_BY_SUIT.get(suit.id) ?? 0) >= 3 &&
-    (!HAS_REAL_T4_COMBAT_SUITS ||
-      (suit.id !== "suit_generaltype" && suit.id !== "suit_heal01"))
-);
+).filter((suit) => (EQUIP_COUNT_BY_SUIT.get(suit.id) ?? 0) >= 3);
 
 export const RESISTANCE_GRADES: readonly {
   grade: string;

@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CompileView, CompiledSkillLabels, ContractList,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TacticalContract,
-    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CompileView, CompiledSkillLabels, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec,
+    MoveBlock, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView,
+    StatusEffectKind, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -89,7 +89,7 @@ impl OperatorKit for Kit {
             320,
             880,
             Cue::BattleCharge,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "破防开庇护";
         out.push(battle);
@@ -102,7 +102,9 @@ impl OperatorKit for Kit {
             260,
             720,
             Cue::ComboAid,
-            Some("静止靶无队友受击事件，前线援护未触发"),
+            Some(MoveBlock::NeedsTargetState {
+                hint: "静止靶无队友受击事件，前线援护未触发",
+            }),
         );
         combo.cue_hint = "队友受击援护";
         out.push(combo);
@@ -114,7 +116,7 @@ impl OperatorKit for Kit {
             1300,
             880,
             [(320, Cue::UltOathShield)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "灼热砸护盾";
         out.push(ult);
@@ -130,18 +132,10 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleCharge => {
                 if self.has_shelter_talent {
-                    // 陷阵之志 applies 庇护 (Shelter), which DOES trigger 长息!
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "ember_shelter",
-                        label: "陷阵之志庇护",
-                        kind: BuffKind::SelfDmg,
-                        elem_filter: ElemFilter::All,
-                        value: 0.0,
+                    fx.emit(WorldEffect::ApplyStatusEffect {
+                        kind: StatusEffectKind::Shelter,
                         dur_combat_ms: 5_000,
-                        triggers_changxi: true,
-                        triggers_spell_vuln_wpn: false,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    });
                 }
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
@@ -159,17 +153,10 @@ impl OperatorKit for Kit {
             }
             Cue::ComboAid => {
                 if self.has_shelter_talent {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "ember_shelter",
-                        label: "陷阵之志庇护",
-                        kind: BuffKind::SelfDmg,
-                        elem_filter: ElemFilter::All,
-                        value: 0.0,
+                    fx.emit(WorldEffect::ApplyStatusEffect {
+                        kind: StatusEffectKind::Shelter,
                         dur_combat_ms: 5_000,
-                        triggers_changxi: true,
-                        triggers_spell_vuln_wpn: false,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    });
                 }
                 fx.emit(WorldEffect::TriggerHealProc {
                     is_combo: true,
@@ -189,19 +176,15 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltOathShield => {
-                // Shield-only Ultimate does NOT trigger 长息!
                 if self.p5_shield_atk > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "ember_p5_shield_atk",
-                        label: "铁誓护盾攻刃",
-                        kind: BuffKind::TeamAtk,
-                        elem_filter: ElemFilter::All,
-                        value: self.p5_shield_atk,
-                        dur_combat_ms: 10_000,
-                        triggers_changxi: false,
-                        triggers_spell_vuln_wpn: false,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "ember_p5_shield_atk",
+                        "铁誓护盾攻刃",
+                        BuffKind::TeamAtk,
+                        ElemFilter::All,
+                        self.p5_shield_atk,
+                        10_000,
+                    )));
                 }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Fire,
@@ -212,17 +195,5 @@ impl OperatorKit for Kit {
                 )));
             }
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Battle,
-            stacks_added: 1,
-        });
     }
 }

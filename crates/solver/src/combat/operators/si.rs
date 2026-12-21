@@ -1,13 +1,10 @@
-use crate::combat::api::{
-    DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole,
-};
+use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PaletteExtraMove,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
+    LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PaletteExtraMove,
+    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -36,7 +33,6 @@ pub struct Kit {
     ult_stroke_label: &'static str,
     ult_final_label: &'static str,
     attack_chain: AttackChainSpec,
-    plunge_mult: f64,
     battle_mult: f64,
     ink_rate: f64,
     ink_dur_ms: u64,
@@ -62,7 +58,7 @@ impl OperatorKit for Kit {
     type Cue = Cue;
 
     fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, plunge_m, _) =
+        let (atk_m, atk_p, atk_atb, segs, _, _) =
             view.op.standard_attack_compile(view.skill_levels[0]);
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
@@ -90,7 +86,6 @@ impl OperatorKit for Kit {
                 atk_atb,
                 Elem::Cryst,
             ),
-            plunge_mult: plunge_m,
             battle_mult: bb_val(&bbb, "display_atk_scale", bb_val(&bbb, "atk_scale", 1.0)),
             ink_rate: bb_val(&bbb, "ink_damage_rate", 0.13),
             ink_dur_ms: (bb_val(&bbb, "duration", 20.0) * 1000.0).round() as u64,
@@ -114,6 +109,14 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView<'_>) -> DefaultRoleClass {
         DefaultRoleClass::PureSupport
+    }
+
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile {
+            slot0_combo_cd_reduce_ms: self.slot0_cd_reduce_ms,
+            opens_damage_pool: true,
+            ..Default::default()
+        }
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -141,7 +144,7 @@ impl OperatorKit for Kit {
             320,
             920,
             Cue::BattleMark,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         mark_move.cue_hint = if view.slot0_elem == Elem::Fire {
             "铺笔意挂火"
@@ -150,13 +153,17 @@ impl OperatorKit for Kit {
         };
         out.push(mark_move);
 
-        // Derived Ink Soul forms (always described with explicit block_reason when prerequisites are missing)
+        // Derived Ink Soul forms (always described with explicit MoveBlock when prerequisites are missing)
         let open_block = if !mark_alive {
-            Some("需目标存在笔意状态方可施放起墨")
+            Some(MoveBlock::Prerequisite {
+                hint: "需目标存在笔意状态方可施放起墨",
+            })
         } else if state.stage >= 2 {
-            Some("已拉出墨魂，请施放收笔结算或重铺河山共影")
+            Some(MoveBlock::AlreadyActive {
+                hint: "已拉出墨魂，请施放收笔结算或重铺河山共影",
+            })
         } else {
-            view.sp_block_reason(15_000)
+            view.sp_block(15_000)
         };
         let mut open_soul = LocalMoveSpec::battle(
             "si_ink_open",
@@ -175,7 +182,9 @@ impl OperatorKit for Kit {
         out.push(open_soul);
 
         let close_block = if !mark_alive || state.stage != 2 {
-            Some("需先在笔意期间施放起墨拉出墨魂方可收笔")
+            Some(MoveBlock::Prerequisite {
+                hint: "需先在笔意期间施放起墨拉出墨魂方可收笔",
+            })
         } else {
             None
         };
@@ -193,16 +202,15 @@ impl OperatorKit for Kit {
         close_soul.cue_hint = "收笔结真伤";
         close_soul.derived_policy_key = Some("si_ink_soul");
         close_soul.ergonomics_cost = 4;
+        close_soul.waits_for_inflight_damage = true;
         out.push(close_soul);
 
         // Combo Skill: 成竹在胸 (strictly requires an unconsumed Cryo/Fire consumption prompt!)
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("成竹在胸尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需先消耗寒冷或灼热附着触发成竹在胸")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "成竹在胸尚在冷却中",
+            "需先消耗寒冷或灼热附着触发成竹在胸",
+            0,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -224,29 +232,10 @@ impl OperatorKit for Kit {
             1350,
             920,
             [(240, Cue::UltStroke), (680, Cue::UltFinisher)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "挂增幅减CD";
         out.push(ult);
-
-        if view.is_controlled() {
-            let mut plunge = LocalMoveSpec::battle(
-                "plunge",
-                "下落攻击",
-                0,
-                360,
-                820,
-                Cue::BattleInkClose, // overridden below
-                None,
-            );
-            plunge.action = InstructionActionKind::Plunge;
-            plunge.icon_kind = "plunge";
-            plunge.cue_hint = "水阵内跳劈";
-            plunge.can_off_field = false;
-            plunge.cues.clear();
-            let _ = self.plunge_mult;
-            out.push(plunge);
-        }
     }
 
     fn resolve_cue(
@@ -312,17 +301,14 @@ impl OperatorKit for Kit {
                 if self.p2_base_atk > 0.0 || self.p2_per_layer_atk > 0.0 {
                     let val = self.p2_base_atk + self.p2_per_layer_atk * (eff_l as f64);
                     if val > 0.0 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                            key: "si_p2_atk",
-                            label: "祀潜能攻刃",
-                            kind: BuffKind::SelfAtk,
-                            elem_filter: ElemFilter::All,
-                            value: val,
-                            dur_combat_ms: self.p2_dur_ms.max(10_000),
-                            triggers_changxi: false,
-                            triggers_spell_vuln_wpn: false,
-                            triggers_phys_vuln_wpn_from_battle: None,
-                        }));
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                            "si_p2_atk",
+                            "祀潜能攻刃",
+                            BuffKind::SelfAtk,
+                            ElemFilter::All,
+                            val,
+                            self.p2_dur_ms.max(10_000),
+                        )));
                     }
                 }
                 let mut hit = HitOrder::new(
@@ -341,28 +327,22 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltStroke => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "si_ult_cryst_amp",
-                    label: "流华寒冷增幅",
-                    kind: BuffKind::TeamAmp,
-                    elem_filter: ElemFilter::Exact(Elem::Cryst),
-                    value: self.ult_amp,
-                    dur_combat_ms: self.ult_amp_dur_ms,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "si_ult_fire_amp",
-                    label: "流华灼热增幅",
-                    kind: BuffKind::TeamAmp,
-                    elem_filter: ElemFilter::Exact(Elem::Fire),
-                    value: self.ult_amp,
-                    dur_combat_ms: self.ult_amp_dur_ms,
-                    triggers_changxi: false,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "si_ult_cryst_amp",
+                    "流华寒冷增幅",
+                    BuffKind::TeamAmp,
+                    ElemFilter::Exact(Elem::Cryst),
+                    self.ult_amp,
+                    self.ult_amp_dur_ms,
+                )));
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "si_ult_fire_amp",
+                    "流华灼热增幅",
+                    BuffKind::TeamAmp,
+                    ElemFilter::Exact(Elem::Fire),
+                    self.ult_amp,
+                    self.ult_amp_dur_ms,
+                )));
                 if self.slot0_cd_reduce_ms > 0 {
                     fx.emit(WorldEffect::ReduceSlotComboCd {
                         target_slot: 0,
@@ -432,58 +412,6 @@ impl OperatorKit for Kit {
                 max_stacks: None,
                 remain_sec: Some(view.target_damage_pool_remain_ms as f64 / 1000.0),
                 total_sec: Some(self.ink_dur_ms as f64 / 1000.0),
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        let apply_elem = if view.slot0_elem == Elem::Fire {
-            Elem::Fire
-        } else {
-            Elem::Cryst
-        };
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsInflictionConsumed {
-                elem_filter: ElemFilter::Exact(apply_elem),
-            },
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Battle,
-            elem: apply_elem,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Battle,
-            form_id: "battle",
-            elem_filter: ElemFilter::All,
-            dur_combat_ms: self.ink_dur_ms,
-            is_damage_pool: true,
-            value_weight: 220,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::Exact(apply_elem),
-            dur_combat_ms: self.ult_amp_dur_ms,
-            is_damage_pool: false,
-            value_weight: 360,
-        });
-        out.push(TacticalContract::DamagePoolManualClose {
-            open_form_id: "si_ink_open",
-            close_form_id: "si_ink_close",
-            policy_key: "si_ink_soul",
-            ergonomics_cost: 16,
-        });
-        if self.slot0_cd_reduce_ms > 0 {
-            out.push(TacticalContract::ReducesSlot0ComboCd {
-                action: InstructionActionKind::Ultimate,
-                reduction_ms: self.slot0_cd_reduce_ms,
             });
         }
     }

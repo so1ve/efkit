@@ -205,6 +205,10 @@ pub struct CatalogOperator {
     pub talents: Vec<Vec<CatalogTalentTier>>,
     #[serde(default)]
     pub potentials: Vec<CatalogPotentialTier>,
+    #[serde(skip)]
+    pub battle_deals_phys: bool,
+    #[serde(skip)]
+    pub ult_deals_phys: bool,
 }
 
 impl CatalogOperator {
@@ -430,8 +434,15 @@ impl CombatCatalogIndex {
         } else {
             std::borrow::Cow::Borrowed(raw_json)
         };
-        let raw: RawCombatCatalog = serde_json::from_str(&normalized)
+        let mut raw: RawCombatCatalog = serde_json::from_str(&normalized)
             .map_err(|e| format!("combat-catalog.json 解析失败: {e}"))?;
+
+        for op in raw.operators.values_mut() {
+            op.battle_deals_phys =
+                op.element == Elem::Physical || op.skills.battle.desc.contains("物理伤害");
+            op.ult_deals_phys =
+                op.element == Elem::Physical || op.skills.ultimate.desc.contains("物理伤害");
+        }
 
         let mut op_id_by_name = FxHashMap::default();
         for (key, op) in &raw.operators {

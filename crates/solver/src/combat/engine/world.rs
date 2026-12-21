@@ -1,15 +1,17 @@
 use crate::combat::api::{
     ActorActionSpan, BuffCoverageSpan, ChainStageSpan, CinematicSpan, DamageBreakdownReport, Elem,
-    HitTickReport, HudBadgeSpec, HudEnemySnap, HudKeyframe, HudPromptSpec, InstructionActionKind,
-    ResolvedRole, ScenarioMode, SlotLoadoutInput, TargetInput,
+    HitTickReport, HudBadgeSpec, HudEnemySnap, HudKeyframe, HudPromptSpec, HudSkillReadySpec,
+    HudUltWindowSpec, InstructionActionKind, ResolvedRole, ScenarioMode, SlotLoadoutInput,
+    StanceId, TargetInput,
 };
 use crate::combat::build::panel::CompiledSlotPanel;
 use crate::combat::catalog::{CombatCatalogIndex, SkillSlotKey};
 use crate::combat::engine::clock::DualClock;
 use crate::combat::equipment::suits::StackTimersMs;
 use crate::combat::operators::{
-    BuffKind, ComboPromptSummary, CompileView, CompiledKitEnum, ElemFilter, EnergySourceTag,
-    HitSkillKind, LocalStateEnum, StartView, WorldView, compile_discovered_kit,
+    AllyWorldSummary, BuffKind, ComboPromptSummary, CompileView, CompiledKitEnum, ElemFilter,
+    EnergySourceTag, FieldKind, HitSkillKind, LocalStateEnum, MoveBlock, MoveList, StartView,
+    TargetEntityKind, WorldView, compile_discovered_kit, query_operator_stances,
 };
 
 pub const MAX_SP_MILLI: i64 = 300_000;
@@ -104,16 +106,25 @@ pub struct PreCompiledSlotTemplate {
     pub potential: u8,
     pub operator_name: String,
     pub operator_id: String,
-    pub kit_will: CompiledKitEnum,
-    pub kit_wisd: CompiledKitEnum,
+    pub kits_by_stance: Vec<(StanceId, CompiledKitEnum)>,
     pub plunge_mult: f64,
     pub plunge_elem: Elem,
     pub accepts_sp_convert: bool,
 }
 
+impl PreCompiledSlotTemplate {
+    #[inline]
+    pub fn kit_for_stance(&self, stance_id: StanceId) -> &CompiledKitEnum {
+        self.kits_by_stance
+            .iter()
+            .find(|(sid, _)| *sid == stance_id)
+            .map(|(_, k)| k)
+            .unwrap_or(&self.kits_by_stance[0].1)
+    }
+}
+
 pub struct PreCompiledSquadTemplate {
     pub slot0_elem: Elem,
-    pub fallback_primary_slot: Option<u8>,
     pub slots: [Option<PreCompiledSlotTemplate>; 4],
 }
 
@@ -142,23 +153,10 @@ impl PreCompiledSquadTemplate {
             let Some(cat_op) = catalog.resolve_operator(input.operator_key()) else {
                 continue;
             };
-            let kit_will = compile_discovered_kit(
-                panel.op_idx,
-                CompileView {
-                    catalog,
-                    op: cat_op,
-                    slot: idx as u8,
-                    level: input.level,
-                    elite: input.elite,
-                    potential: input.potential.min(5),
-                    skill_levels: input.skill_levels,
-                    wisd: 0,
-                    will: 1000,
-                    slot0_elem,
-                },
-            );
-            let kit_wisd = if panel.report.active_stance.is_some() {
-                compile_discovered_kit(
+            let stances = query_operator_stances(panel.op_idx);
+            let mut kits_by_stance = Vec::with_capacity(stances.len().max(1));
+            if stances.is_empty() {
+                let kit = compile_discovered_kit(
                     panel.op_idx,
                     CompileView {
                         catalog,
@@ -168,14 +166,34 @@ impl PreCompiledSquadTemplate {
                         elite: input.elite,
                         potential: input.potential.min(5),
                         skill_levels: input.skill_levels,
-                        wisd: 1000,
+                        wisd: 0,
                         will: 0,
                         slot0_elem,
                     },
-                )
+                );
+                kits_by_stance.push((StanceId::Default, kit));
             } else {
-                kit_will.clone()
-            };
+                for st in stances {
+                    let (probe_wisd, probe_will) = st.condition.probe_wisd_will();
+                    let kit = compile_discovered_kit(
+                        panel.op_idx,
+                        CompileView {
+                            catalog,
+                            op: cat_op,
+                            slot: idx as u8,
+                            level: input.level,
+                            elite: input.elite,
+                            potential: input.potential.min(5),
+                            skill_levels: input.skill_levels,
+                            wisd: probe_wisd,
+                            will: probe_will,
+                            slot0_elem,
+                        },
+                    );
+                    kits_by_stance.push((st.id, kit));
+                }
+            }
+
             let (_, _, _, _, plunge_mult, atk_is_phys) =
                 cat_op.standard_attack_compile(input.skill_levels[0]);
             let plunge_elem = if atk_is_phys {
@@ -183,7 +201,7 @@ impl PreCompiledSquadTemplate {
             } else {
                 cat_op.element
             };
-            let accepts_sp_convert = kit_will.accepts_team_sp_convert();
+            let accepts_sp_convert = kits_by_stance[0].1.accepts_team_sp_convert();
             slots[idx] = Some(PreCompiledSlotTemplate {
                 slot: idx as u8,
                 level: input.level.clamp(1, 90),
@@ -191,30 +209,54 @@ impl PreCompiledSquadTemplate {
                 potential: input.potential.min(5),
                 operator_name: cat_op.name.clone(),
                 operator_id: cat_op.id.clone(),
-                kit_will,
-                kit_wisd,
+                kits_by_stance,
                 plunge_mult,
                 plunge_elem,
                 accepts_sp_convert,
             });
         }
-        let (base_roles, _, _) =
-            crate::combat::plan::contract::resolve_squad_roles(catalog, squad_inputs, base_panels);
-        let fallback_primary_slot =
-            base_roles
-                .iter()
-                .enumerate()
-                .take(4)
-                .find_map(|(idx, (role, _))| {
-                    (slots[idx].is_some() && *role == ResolvedRole::PrimaryCore)
-                        .then_some(idx as u8)
-                });
 
-        Self {
-            slot0_elem,
-            fallback_primary_slot,
-            slots,
+        Self { slot0_elem, slots }
+    }
+
+    pub fn instantiate_with_roles(
+        &self,
+        panels: &[Option<CompiledSlotPanel>],
+        explicit_roles: &[ResolvedRole; 4],
+    ) -> Vec<SquadSlotStatic> {
+        let mut out = Vec::with_capacity(4);
+        for idx in 0..4 {
+            let Some(tmpl) = self.slots[idx].as_ref() else {
+                continue;
+            };
+            let Some(panel) = panels.get(idx).and_then(|p| p.as_ref()) else {
+                continue;
+            };
+            let role = explicit_roles[idx];
+            let mut badge = panel.report.active_stance.clone();
+            if badge.is_none()
+                && panel.weapon_passive.kind
+                    == crate::combat::equipment::weapons::WeaponProcKind::Jet
+                && role != ResolvedRole::PureSupport
+            {
+                badge = Some("J.E.T.副C".to_string());
+            }
+            let kit = tmpl.kit_for_stance(panel.report.stance_id).clone();
+            out.push(SquadSlotStatic {
+                slot: tmpl.slot,
+                level: tmpl.level,
+                operator_name: tmpl.operator_name.clone(),
+                operator_id: tmpl.operator_id.clone(),
+                role,
+                role_badge: badge,
+                panel: panel.clone(),
+                kit,
+                plunge_mult: tmpl.plunge_mult,
+                plunge_elem: tmpl.plunge_elem,
+                accepts_sp_convert: tmpl.accepts_sp_convert,
+            });
         }
+        out
     }
 
     pub fn instantiate(
@@ -237,11 +279,7 @@ impl PreCompiledSquadTemplate {
                 continue;
             };
             let inp = &inputs[idx];
-            let kit = if panel.report.wisd_val >= panel.report.will_val {
-                &tmpl.kit_wisd
-            } else {
-                &tmpl.kit_will
-            };
+            let kit = tmpl.kit_for_stance(panel.report.stance_id);
             let tv = TeamStaticView {
                 my_slot: idx as u8,
                 slot_count: active_count,
@@ -255,11 +293,18 @@ impl PreCompiledSquadTemplate {
                 elite: tmpl.elite,
                 _marker: std::marker::PhantomData,
             };
-            let auto_role = match kit.default_role_class(tv) {
+            let mut auto_role = match kit.default_role_class(tv) {
                 DefaultRoleClass::PrimaryCore => ResolvedRole::PrimaryCore,
                 DefaultRoleClass::SubCore => ResolvedRole::SubCore,
                 DefaultRoleClass::PureSupport => ResolvedRole::PureSupport,
             };
+            if auto_role == ResolvedRole::PureSupport
+                && kit.build_profile().can_flex_to_core
+                && panel.weapon_passive.kind
+                    == crate::combat::equipment::weapons::WeaponProcKind::Jet
+            {
+                auto_role = ResolvedRole::SubCore;
+            }
             raw_roles[idx] = match inp.role_intent {
                 RoleIntent::Auto => auto_role,
                 RoleIntent::PrimaryCore => ResolvedRole::PrimaryCore,
@@ -273,76 +318,28 @@ impl PreCompiledSquadTemplate {
                 && raw_roles[idx] == ResolvedRole::PrimaryCore
         });
         if !has_primary {
-            let pinned_fb = self.fallback_primary_slot.and_then(|fb| {
-                let idx = fb as usize;
-                let active = panels.get(idx).and_then(|p| p.as_ref()).is_some();
-                let allowed = inputs
-                    .get(idx)
-                    .is_some_and(|inp| inp.role_intent != RoleIntent::PureSupport);
-                (active && allowed).then_some(idx)
-            });
-            if let Some(bidx) = pinned_fb {
+            let mut best_slot: Option<(usize, u8, f64)> = None;
+            for idx in 0..4 {
+                let Some(inp) = inputs.get(idx) else {
+                    continue;
+                };
+                if inp.role_intent == RoleIntent::PureSupport {
+                    continue;
+                }
+                if let Some(panel) = panels.get(idx).and_then(|p| p.as_ref()) {
+                    let role_tier = u8::from(raw_roles[idx] == ResolvedRole::SubCore);
+                    let score = score_panel_damage_proxy(panel, ResolvedRole::PrimaryCore);
+                    if best_slot.is_none_or(|(_, bt, bs)| (role_tier, score) > (bt, bs)) {
+                        best_slot = Some((idx, role_tier, score));
+                    }
+                }
+            }
+            if let Some((bidx, _, _)) = best_slot {
                 raw_roles[bidx] = ResolvedRole::PrimaryCore;
-            } else {
-                let mut best_slot: Option<(usize, u8, f64)> = None;
-                for idx in 0..4 {
-                    let Some(inp) = inputs.get(idx) else {
-                        continue;
-                    };
-                    if inp.role_intent == RoleIntent::PureSupport {
-                        continue;
-                    }
-                    if let Some(panel) = panels.get(idx).and_then(|p| p.as_ref()) {
-                        let role_tier = u8::from(raw_roles[idx] == ResolvedRole::SubCore);
-                        let score = score_panel_damage_proxy(panel, ResolvedRole::PrimaryCore);
-                        if best_slot.is_none_or(|(_, bt, bs)| (role_tier, score) > (bt, bs)) {
-                            best_slot = Some((idx, role_tier, score));
-                        }
-                    }
-                }
-                if let Some((bidx, _, _)) = best_slot {
-                    raw_roles[bidx] = ResolvedRole::PrimaryCore;
-                }
             }
         }
 
-        let mut out = Vec::with_capacity(4);
-        for idx in 0..4 {
-            let Some(tmpl) = self.slots[idx].as_ref() else {
-                continue;
-            };
-            let Some(panel) = panels.get(idx).and_then(|p| p.as_ref()) else {
-                continue;
-            };
-            let role = raw_roles[idx];
-            let mut badge = panel.report.active_stance.clone();
-            if badge.is_none()
-                && panel.weapon_passive.kind
-                    == crate::combat::equipment::weapons::WeaponProcKind::Jet
-                && role != ResolvedRole::PureSupport
-            {
-                badge = Some("J.E.T.副C".to_string());
-            }
-            let kit = if panel.report.wisd_val >= panel.report.will_val {
-                tmpl.kit_wisd.clone()
-            } else {
-                tmpl.kit_will.clone()
-            };
-            out.push(SquadSlotStatic {
-                slot: tmpl.slot,
-                level: tmpl.level,
-                operator_name: tmpl.operator_name.clone(),
-                operator_id: tmpl.operator_id.clone(),
-                role,
-                role_badge: badge,
-                panel: panel.clone(),
-                kit,
-                plunge_mult: tmpl.plunge_mult,
-                plunge_elem: tmpl.plunge_elem,
-                accepts_sp_convert: tmpl.accepts_sp_convert,
-            });
-        }
-        out
+        self.instantiate_with_roles(panels, &raw_roles)
     }
 }
 
@@ -386,12 +383,16 @@ pub struct WeaponRuntimeState {
     pub active_cast_kind: Option<HitSkillKind>,
     pub active_cast_combo_bonus: f64,
     pub active_cast_hongyuan_bonus: f64,
+    pub cast_triggered_lianjiedian: bool,
+    pub cast_triggered_spell_vuln_wpn: bool,
+    pub cast_triggered_phys_vuln_wpn: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SuitRuntimeState {
     pub stacks: StackTimersMs,
     pub zhongzhuang_cd_until_ms: u64,
+    pub cast_triggered_changxi: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -418,6 +419,7 @@ pub struct SlotWorldState {
     pub actor_busy_until_ms: u64,
     pub spend_acc: SpendIntervalAcc,
     pub completed_intervals: Vec<CompletedSpendInterval>,
+    pub blocked_ult_intervals: Vec<CompletedSpendInterval>,
     pub weapon_rt: WeaponRuntimeState,
     pub suit_rt: SuitRuntimeState,
     pub stats: SlotAccumStats,
@@ -468,6 +470,15 @@ pub struct OneShotSpRefundCoupon {
     pub expires_combat_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ActiveFieldInstance {
+    pub owner_slot: u8,
+    pub kind: FieldKind,
+    pub label: &'static str,
+    pub opened_combat_ms: u64,
+    pub expires_combat_ms: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct TargetWorldState {
     pub level: u8,
@@ -485,9 +496,6 @@ pub struct TargetWorldState {
     pub conduct_until_ms: u64,
     pub conduct_level: u8,
     pub conduct_vuln: f64,
-    pub conduct_omni_until_ms: u64,
-    pub yinlei_crush_scale: f64,
-    pub yinlei_until_ms: u64,
     pub frozen_until_ms: u64,
     pub corrupt_until_ms: u64,
     pub corrupt_shred: f64,
@@ -495,7 +503,7 @@ pub struct TargetWorldState {
     pub fracture_vuln: f64,
     pub immobilized_until_ms: u64,
     pub slowed_until_ms: u64,
-    pub originium_crystal: bool,
+    pub entities_mask: u8,
     pub damage_pools: Vec<DamagePoolInstance>,
 }
 
@@ -540,6 +548,7 @@ pub struct WorldState {
     pub combo_prompts: Vec<ComboOpportunityInstance>,
     pub next_prompt_id: u32,
     pub buffs: Vec<BuffEntry>,
+    pub active_fields: Vec<ActiveFieldInstance>,
     pub sp_coupons: Vec<OneShotSpRefundCoupon>,
     pub target: TargetWorldState,
     pub total_damage: f64,
@@ -595,6 +604,7 @@ impl WorldState {
                     ..SpendIntervalAcc::default()
                 },
                 completed_intervals: Vec::new(),
+                blocked_ult_intervals: Vec::new(),
                 weapon_rt: WeaponRuntimeState::default(),
                 suit_rt: SuitRuntimeState::default(),
                 stats: SlotAccumStats::default(),
@@ -631,6 +641,7 @@ impl WorldState {
             combo_prompts: Vec::new(),
             next_prompt_id: 1,
             buffs: Vec::new(),
+            active_fields: Vec::new(),
             sp_coupons: Vec::new(),
             target: TargetWorldState {
                 level: target_in.level.max(1),
@@ -648,9 +659,6 @@ impl WorldState {
                 conduct_until_ms: 0,
                 conduct_level: 0,
                 conduct_vuln: 0.0,
-                conduct_omni_until_ms: 0,
-                yinlei_crush_scale: 1.0,
-                yinlei_until_ms: 0,
                 frozen_until_ms: 0,
                 corrupt_until_ms: 0,
                 corrupt_shred: 0.0,
@@ -658,7 +666,7 @@ impl WorldState {
                 fracture_vuln: 0.0,
                 immobilized_until_ms: 0,
                 slowed_until_ms: 0,
-                originium_crystal: false,
+                entities_mask: 0,
                 damage_pools: Vec::new(),
             },
             total_damage: 0.0,
@@ -724,8 +732,9 @@ impl WorldState {
             }
         }
 
-        // Expire old combo prompts & stagger recovery
+        // Expire old combo prompts, fields & stagger recovery
         self.combo_prompts.retain(|p| p.expires_combat_ms > now_ms);
+        self.active_fields.retain(|f| f.expires_combat_ms > now_ms);
         self.sp_coupons.retain(|c| c.expires_combat_ms > now_ms);
         if self.target.stagger_until_ms > 0 && now_ms >= self.target.stagger_until_ms {
             self.target.stagger_until_ms = 0;
@@ -870,6 +879,51 @@ impl WorldState {
         };
     }
 
+    pub fn record_blocked_ult_attempt(&mut self, slot_idx: usize) {
+        let Some(sw) = self.slots.get_mut(slot_idx) else {
+            return;
+        };
+        let cast_num = ((sw.completed_intervals.len() + sw.blocked_ult_intervals.len()) as u8)
+            .saturating_add(1);
+        sw.blocked_ult_intervals.push(CompletedSpendInterval {
+            cast_number: cast_num,
+            acc: sw.spend_acc,
+            ult_cost_milli: sw.ult_cost_milli,
+        });
+    }
+
+    #[inline]
+    pub fn active_fields_mask(&self) -> u8 {
+        let now = self.clock.combat_ms;
+        let mut mask = 0u8;
+        for f in &self.active_fields {
+            if f.expires_combat_ms > now {
+                mask |= f.kind.bit();
+            }
+        }
+        mask
+    }
+
+    #[inline]
+    pub fn has_field(&self, kind: FieldKind) -> bool {
+        (self.active_fields_mask() & kind.bit()) != 0
+    }
+
+    pub fn close_field(&mut self, kind: FieldKind) -> bool {
+        let now = self.clock.combat_ms;
+        let before = self.active_fields.len();
+        self.active_fields
+            .retain(|f| !(f.kind == kind && f.expires_combat_ms > now));
+        self.active_fields.len() < before
+    }
+
+    #[inline]
+    pub fn has_conduct_omni(&self) -> bool {
+        let now = self.clock.combat_ms;
+        self.buffs
+            .iter()
+            .any(|b| b.expires_combat_ms > now && b.kind == BuffKind::TargetConductOmni)
+    }
     pub fn runtime_all_attr_pct(&self, slot_idx: usize) -> f64 {
         let now = self.clock.combat_ms;
         let mut add = 0.0;
@@ -907,13 +961,13 @@ impl WorldState {
                 cr += b.value;
             }
         }
-        // M.I.警用 (suit_criti01) full 5-stack crit bonus
+        // M.I.警用 (suit_criti01) 5th-stack crit bonus (unified with deal_hit_damage)
         if squad[slot_idx].panel.suit_passive.kind
             == crate::combat::equipment::suits::SuitProcKind::MiPolice
         {
             let w = self.slots[slot_idx].suit_rt.stacks.weighted_stacks(now, 5);
-            if w >= 4.5 {
-                cr += squad[slot_idx].panel.suit_passive.val2;
+            if w > 4.0 {
+                cr += squad[slot_idx].panel.suit_passive.val2 * (w - 4.0).clamp(0.0, 1.0);
             }
         }
         cr.clamp(0.0, 1.0)
@@ -942,7 +996,9 @@ impl WorldState {
 
     pub fn has_phys_vuln_active(&self) -> bool {
         let now = self.clock.combat_ms;
-        if self.target.fracture_until_ms > now || self.target.originium_crystal {
+        let has_crystal =
+            (self.target.entities_mask & TargetEntityKind::OriginiumCrystal.bit()) != 0;
+        if self.target.fracture_until_ms > now || has_crystal {
             return true;
         }
         self.buffs.iter().any(|b| {
@@ -953,18 +1009,10 @@ impl WorldState {
         })
     }
 
-    pub fn has_buff_key(&self, key: &str) -> bool {
-        let now = self.clock.combat_ms;
-        self.buffs
-            .iter()
-            .any(|b| b.expires_combat_ms > now && b.key == key)
-    }
-
     pub fn make_world_view<'a>(
         &'a self,
         slot_idx: usize,
         squad: &[SquadSlotStatic],
-        has_buff_fn: &'a dyn Fn(&str) -> bool,
     ) -> WorldView<'a> {
         let now = self.clock.combat_ms;
         let sw = &self.slots[slot_idx];
@@ -974,6 +1022,19 @@ impl WorldState {
             .damage_pools
             .iter()
             .find(|p| p.owner_slot as usize == slot_idx && p.expires_combat_ms > now);
+        let mut allies = [AllyWorldSummary::default(); 4];
+        for (i, ally_s) in squad.iter().take(4).enumerate() {
+            let asw = &self.slots[i];
+            allies[i] = AllyWorldSummary {
+                active: true,
+                slot: ally_s.slot,
+                elem: ally_s.panel.report.element,
+                energy_milli: asw.energy_milli,
+                ult_cost_milli: asw.ult_cost_milli,
+                combo_cd_remain_ms: self.combo_cd_remain_ms(i),
+                ult_cd_remain_ms: asw.ult_cd_until_ms.saturating_sub(now),
+            };
+        }
 
         WorldView {
             my_slot: slot_idx as u8,
@@ -1012,13 +1073,15 @@ impl WorldState {
             target_immobilized: self.target.immobilized_until_ms > now,
             target_slowed: self.target.slowed_until_ms > now,
             target_has_phys_vuln: self.has_phys_vuln_active(),
-            target_has_originium_crystal: self.target.originium_crystal,
+            target_entities_mask: self.target.entities_mask,
+            active_fields_mask: self.active_fields_mask(),
+            allies,
             target_has_damage_pool_owned_by_me: my_pool.is_some(),
             target_damage_pool_remain_ms: my_pool
                 .map(|p| p.expires_combat_ms.saturating_sub(now))
                 .unwrap_or(0),
             active_combo_prompt: self.active_prompt_for_slot(slot_idx as u8),
-            has_buff_key: has_buff_fn,
+            _marker: std::marker::PhantomData,
         }
     }
 
@@ -1040,6 +1103,11 @@ impl WorldState {
         let mut combo_cd_remain_sec = [0.0; 4];
         let mut prompts = Vec::new();
         let mut medallions = Vec::new();
+        let mut ult_windows = Vec::new();
+        let mut skill_states = Vec::with_capacity(squad.len());
+        let mut move_scratch = MoveList {
+            items: Vec::with_capacity(8),
+        };
 
         for (i, s) in squad.iter().enumerate() {
             let sw = &self.slots[i];
@@ -1063,12 +1131,99 @@ impl WorldState {
             }
 
             let before_med = medallions.len();
-            let has_fn = |k: &str| self.has_buff_key(k);
-            let view = self.make_world_view(i, squad, &has_fn);
+            let view = self.make_world_view(i, squad);
             s.kit.hud_badges(&sw.local_state, view, &mut medallions);
+            let mut slot_ult_timer: Option<(f64, f64, String)> = None;
             for med in &mut medallions[before_med..] {
                 med.slot = s.slot;
+                if slot_ult_timer.is_none()
+                    && med.icon_slot == "ultimate"
+                    && let (Some(rem), Some(tot)) = (med.remain_sec, med.total_sec)
+                    && rem > 0.0
+                    && tot > 0.0
+                {
+                    slot_ult_timer = Some((rem, tot, med.label.clone()));
+                }
             }
+            if let Some((rem, tot, ref lbl)) = slot_ult_timer {
+                ult_windows.push(HudUltWindowSpec {
+                    slot: s.slot,
+                    operator_id: s.operator_id.clone(),
+                    operator_name: s.operator_name.clone(),
+                    label: lbl.clone(),
+                    remain_sec: rem,
+                    total_sec: tot,
+                });
+            }
+
+            move_scratch.items.clear();
+            s.kit
+                .describe_moves(&sw.local_state, view, &mut move_scratch);
+            let battle_mv = move_scratch
+                .items
+                .iter()
+                .find(|m| m.action == InstructionActionKind::Battle && m.block.is_none())
+                .or_else(|| {
+                    move_scratch
+                        .items
+                        .iter()
+                        .find(|m| m.action == InstructionActionKind::Battle)
+                });
+            let (battle_form_id, battle_label, battle_sp_cost, battle_ready) = match battle_mv {
+                Some(bm) => (
+                    bm.form_id.to_string(),
+                    bm.label.to_string(),
+                    (bm.sp_cost_milli.max(0) as f64) / 1000.0,
+                    bm.block.is_none(),
+                ),
+                None => (String::new(), String::new(), 100.0, false),
+            };
+
+            let mut p2_active = false;
+            let mut p2_ready = false;
+            let mut p2_progress_hits = 0u8;
+            let mut p2_remain_sec = 0.0;
+            let mut p2_total_sec = 0.0;
+            if let Some(p2_mv) = move_scratch
+                .items
+                .iter()
+                .find(|m| m.action == InstructionActionKind::UltimateP2)
+            {
+                match p2_mv.block {
+                    None => {
+                        p2_active = true;
+                        p2_ready = true;
+                        p2_progress_hits = 2;
+                        if let Some((rem, tot, _)) = slot_ult_timer {
+                            p2_remain_sec = rem;
+                            p2_total_sec = tot;
+                        }
+                    }
+                    Some(MoveBlock::NeedsFinalStrikes { remaining, .. }) => {
+                        p2_active = true;
+                        p2_ready = false;
+                        p2_progress_hits = 2u8.saturating_sub(remaining);
+                        if let Some((rem, tot, _)) = slot_ult_timer {
+                            p2_remain_sec = rem;
+                            p2_total_sec = tot;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            skill_states.push(HudSkillReadySpec {
+                slot: s.slot,
+                battle_form_id,
+                battle_label,
+                battle_sp_cost,
+                battle_ready,
+                p2_active,
+                p2_ready,
+                p2_progress_hits,
+                p2_remain_sec,
+                p2_total_sec,
+            });
         }
 
         let pool = self
@@ -1078,6 +1233,9 @@ impl WorldState {
             .filter(|p| p.expires_combat_ms > now)
             .max_by(|a, b| a.accumulated.total_cmp(&b.accumulated));
 
+        let conduct_active = self.target.conduct_until_ms > now;
+        let corrupt_active = self.target.corrupt_until_ms > now;
+        let fracture_active = self.target.fracture_until_ms > now;
         let enemy = HudEnemySnap {
             inflict_elem: if self.target.inflict_stacks > 0 {
                 self.target.inflict_elem
@@ -1094,22 +1252,37 @@ impl WorldState {
             stagger_remain_sec: (self.target.stagger_until_ms.saturating_sub(now) as f64) / 1000.0,
             burning_remain_sec: (self.target.burning_until_ms.saturating_sub(now) as f64) / 1000.0,
             conduct_remain_sec: (self.target.conduct_until_ms.saturating_sub(now) as f64) / 1000.0,
-            conduct_level: if self.target.conduct_until_ms > now {
+            conduct_level: if conduct_active {
                 self.target.conduct_level
             } else {
                 0
             },
+            conduct_is_omni: conduct_active && self.has_conduct_omni(),
             frozen_remain_sec: (self.target.frozen_until_ms.saturating_sub(now) as f64) / 1000.0,
             corrupt_remain_sec: (self.target.corrupt_until_ms.saturating_sub(now) as f64) / 1000.0,
+            corrupt_shred: if corrupt_active {
+                self.target.corrupt_shred
+            } else {
+                0.0
+            },
             fracture_remain_sec: (self.target.fracture_until_ms.saturating_sub(now) as f64)
                 / 1000.0,
+            fracture_vuln: if fracture_active {
+                self.target.fracture_vuln
+            } else {
+                0.0
+            },
             damage_pool_amount: pool.map(|p| p.accumulated).unwrap_or(0.0),
             damage_pool_remain_sec: pool
                 .map(|p| (p.expires_combat_ms.saturating_sub(now) as f64) / 1000.0)
                 .unwrap_or(0.0),
+            has_originium_crystal: (self.target.entities_mask
+                & TargetEntityKind::OriginiumCrystal.bit())
+                != 0,
+            has_water_field: self.has_field(FieldKind::PlungeWaterGraphic),
+            has_arcane_matrix: self.has_field(FieldKind::ArcaneMatrix),
         };
 
-        let _ = InstructionActionKind::Battle;
         let _ = HudBadgeSpec {
             slot: 0,
             operator_name: String::new(),
@@ -1133,6 +1306,8 @@ impl WorldState {
             combo_cd_remain_sec,
             prompts,
             medallions,
+            ult_windows,
+            skill_states,
             enemy,
         });
     }

@@ -1,13 +1,10 @@
-use crate::combat::api::{
-    DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole,
-};
+use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
-use crate::combat::equipment::weapons::WeaponProcKind;
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule,
-    CompileView, CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag,
-    HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PaletteExtraMove,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
+    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
+    PaletteExtraMove, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView,
     standard_attack_chain,
 };
 
@@ -108,11 +105,14 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, view: TeamStaticView<'_>) -> DefaultRoleClass {
-        if view.weapon_kind == WeaponProcKind::Jet {
-            DefaultRoleClass::SubCore
-        } else {
-            DefaultRoleClass::PureSupport
+    fn default_role_class(&self, _view: TeamStaticView<'_>) -> DefaultRoleClass {
+        DefaultRoleClass::PureSupport
+    }
+
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile {
+            can_flex_to_core: true,
+            ..Default::default()
         }
     }
 
@@ -144,7 +144,7 @@ impl OperatorKit for Kit {
             340,
             920,
             Cue::BattleRecallSmash,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = if recallable >= 3 {
             "收武挂燃烧"
@@ -154,11 +154,19 @@ impl OperatorKit for Kit {
         out.push(battle);
 
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("“很快地砸”尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "“很快地砸”尚在冷却中",
+            })
         } else if state.weapons_held == 0 {
-            Some("手中无可用武器，需战技召回或走位拾取")
+            Some(MoveBlock::Prerequisite {
+                hint: "手中无可用武器，需战技召回或走位拾取",
+            })
         } else if view.active_combo_prompt.is_none() {
-            Some("需自然附着或法术爆发触发“很快地砸”")
+            Some(MoveBlock::MissingComboPrompt {
+                unlock_by_final_strikes: 0,
+                hint: "需自然附着或法术爆发触发“很快地砸”",
+            })
         } else {
             None
         };
@@ -182,15 +190,19 @@ impl OperatorKit for Kit {
             1350,
             960,
             [(340, Cue::UltHammer)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "砸锤回技力";
         out.push(ult);
 
         let pickup_block = if state.weapons_on_field == 0 && state.food_on_field == 0 {
-            Some("场地上暂无可拾取的武器或蜜饼点心")
+            Some(MoveBlock::Prerequisite {
+                hint: "场地上暂无可拾取的武器或蜜饼点心",
+            })
         } else if !view.is_controlled() && view.my_actor_busy_remain_ms > 0 {
-            Some("干员动作未结束")
+            Some(MoveBlock::ActorBusy {
+                remain_combat_ms: view.my_actor_busy_remain_ms,
+            })
         } else {
             None
         };
@@ -295,6 +307,7 @@ impl OperatorKit for Kit {
                     20.0,
                 );
                 hit.hit_segments = 3;
+                hit.is_anchor_payoff = true;
                 fx.emit(WorldEffect::DealHit(hit));
                 fx.emit(WorldEffect::RecoverSkillSp {
                     sp_milli: (self.ult_atb * 1000.0).round() as i64,
@@ -383,92 +396,6 @@ impl OperatorKit for Kit {
         });
     }
 
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsInflictionApplied {
-                elem_filter: ElemFilter::Exact(Elem::Natural),
-                min_stacks: 1,
-            },
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Battle,
-            elem: Elem::Natural,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Combo,
-            net_sp_gain_milli: (self.combo_atb * 1000.0).round() as i64,
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Ultimate,
-            net_sp_gain_milli: (self.ult_atb * 1000.0).round() as i64,
-        });
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnArtsInflictionApplied {
-                elem_filter: ElemFilter::Exact(Elem::Natural),
-                min_stacks: 1,
-            },
-        });
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Ultimate,
-            elem: Elem::Natural,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::DerivedFollowUp {
-            trigger_action: InstructionActionKind::Combo,
-            follow_action: InstructionActionKind::Pickup,
-            follow_form_id: "pickup",
-            policy_key: "kay_pickup",
-            ergonomics_cost: 24,
-        });
-        out.push(TacticalContract::DerivedFollowUp {
-            trigger_action: InstructionActionKind::Ultimate,
-            follow_action: InstructionActionKind::Pickup,
-            follow_form_id: "pickup",
-            policy_key: "kay_pickup",
-            ergonomics_cost: 16,
-        });
-        if role != ResolvedRole::PureSupport || view.weapon_kind == WeaponProcKind::Jet {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Natural,
-                first_hit_combat_ms: 340,
-                last_hit_combat_ms: 340,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: if role == ResolvedRole::PrimaryCore {
-                    900
-                } else {
-                    640
-                },
-            });
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Battle,
-                form_id: "battle",
-                elem: Elem::Natural,
-                first_hit_combat_ms: 340,
-                last_hit_combat_ms: 340,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: 720,
-            });
-        }
-    }
-
     fn derived_policies(&self, _view: TeamStaticView<'_>, out: &mut Vec<DerivedPolicyMeta>) {
         out.push(DerivedPolicyMeta {
             key: "kay_pickup".to_string(),
@@ -491,16 +418,13 @@ impl OperatorKit for Kit {
 impl Kit {
     fn emit_arsenal_buff(&self, stacks: u8, fx: &mut ScopedEffectEmitter<'_, Cue>) {
         let v = self.team_buff_per_stack * (stacks.min(3) as f64);
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-            key: "kay_team_spell_dmg",
-            label: "无底武器库法伤",
-            kind: BuffKind::TeamDmg,
-            elem_filter: ElemFilter::AllSpell,
-            value: v,
-            dur_combat_ms: self.team_buff_dur_ms,
-            triggers_changxi: false,
-            triggers_spell_vuln_wpn: false,
-            triggers_phys_vuln_wpn_from_battle: None,
-        }));
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+            "kay_team_spell_dmg",
+            "无底武器库法伤",
+            BuffKind::TeamDmg,
+            ElemFilter::AllSpell,
+            v,
+            self.team_buff_dur_ms,
+        )));
     }
 }

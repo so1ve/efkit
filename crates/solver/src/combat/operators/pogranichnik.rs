@@ -1,11 +1,10 @@
-use crate::combat::api::{Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
+    LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView,
+    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -148,7 +147,7 @@ impl OperatorKit for Kit {
             300,
             840,
             Cue::BattleFracture,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = if view.target_break_stacks >= 3 {
             "消破挂碎甲"
@@ -157,13 +156,11 @@ impl OperatorKit for Kit {
         };
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("盈月邀击尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需消耗破防层数触发盈月邀击")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "盈月邀击尚在冷却中",
+            "需消耗破防层数触发盈月邀击",
+            0,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -184,7 +181,7 @@ impl OperatorKit for Kit {
             1300,
             820,
             [(280, Cue::UltOathRush)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "开5层铁誓";
         out.push(ult);
@@ -295,17 +292,14 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::RecoverSkillSp { sp_milli });
                 self.credit_sp_bank(state, view.combat_ms, sp_milli, fx);
                 if self.teach_ally_buff_ms > 0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "pogranichnik_oath_team_atk",
-                        label: "战术教导攻刃",
-                        kind: BuffKind::TeamOthersAtk,
-                        elem_filter: ElemFilter::All,
-                        value: 0.08,
-                        dur_combat_ms: self.teach_ally_buff_ms,
-                        triggers_changxi: false,
-                        triggers_spell_vuln_wpn: false,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "pogranichnik_oath_team_atk",
+                        "战术教导攻刃",
+                        BuffKind::TeamOthersAtk,
+                        ElemFilter::All,
+                        0.08,
+                        self.teach_ally_buff_ms,
+                    )));
                 }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
@@ -335,54 +329,13 @@ impl OperatorKit for Kit {
                 element: Elem::Physical,
                 label: "铁誓".to_string(),
                 value_text: format!("{}/5", state.oath_charges),
-                icon_slot: "ult".to_string(),
+                icon_slot: "ultimate".to_string(),
                 stacks: Some(state.oath_charges),
                 max_stacks: Some(5),
                 remain_sec: None,
                 total_sec: None,
             });
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnPhysBreakConsumed,
-        });
-        out.push(TacticalContract::ConsumesPhysBreak {
-            action: InstructionActionKind::Battle,
-            form_id: "battle",
-            min_stacks: 2,
-            kind: PhysAnomalyKind::Fracture,
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Combo,
-            net_sp_gain_milli: 35_000,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Battle,
-            form_id: "battle",
-            elem_filter: ElemFilter::Exact(Elem::Physical),
-            dur_combat_ms: 15_000,
-            is_damage_pool: false,
-            value_weight: 240,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Ultimate,
-            form_id: "ult",
-            elem_filter: ElemFilter::Exact(Elem::Physical),
-            dur_combat_ms: 20_000,
-            is_damage_pool: false,
-            value_weight: 260,
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Ultimate,
-            net_sp_gain_milli: 80_000,
-        });
     }
 }
 
@@ -411,27 +364,21 @@ impl Kit {
         let next = (prev + gained).min(self.banner_max_stacks);
         state.banner_stacks = next;
         state.banner_expires_ms = now_ms + 20_000;
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-            key: "pogranichnik_banner_atk",
-            label: "活着的旗帜攻刃",
-            kind: BuffKind::SelfAtk,
-            elem_filter: ElemFilter::All,
-            value: self.banner_atk_per_stack * (next as f64),
-            dur_combat_ms: 20_000,
-            triggers_changxi: false,
-            triggers_spell_vuln_wpn: false,
-            triggers_phys_vuln_wpn_from_battle: None,
-        }));
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-            key: "pogranichnik_banner_arts",
-            label: "活着的旗帜技艺",
-            kind: BuffKind::SelfArts,
-            elem_filter: ElemFilter::All,
-            value: self.banner_arts_per_stack * (next as f64),
-            dur_combat_ms: 20_000,
-            triggers_changxi: false,
-            triggers_spell_vuln_wpn: false,
-            triggers_phys_vuln_wpn_from_battle: None,
-        }));
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+            "pogranichnik_banner_atk",
+            "活着的旗帜攻刃",
+            BuffKind::SelfAtk,
+            ElemFilter::All,
+            self.banner_atk_per_stack * (next as f64),
+            20_000,
+        )));
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+            "pogranichnik_banner_arts",
+            "活着的旗帜技艺",
+            BuffKind::SelfArts,
+            ElemFilter::All,
+            self.banner_arts_per_stack * (next as f64),
+            20_000,
+        )));
     }
 }

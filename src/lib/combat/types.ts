@@ -5,6 +5,7 @@ export type AttrKey = "str" | "agi" | "wisd" | "will";
 
 export type RoleIntent = "auto" | "primary_core" | "sub_core" | "pure_support";
 export type ResolvedRole = "primary_core" | "sub_core" | "pure_support";
+export type StanceId = "default" | "wisd" | "will";
 
 export type ProgressionSource =
   | "roster"
@@ -105,6 +106,7 @@ export interface SlotLoadoutState {
   roleIntent: RoleIntent;
   weaponLocked: boolean;
   equipLocked: [boolean, boolean, boolean, boolean];
+  lockedSuitId?: string | null;
   extraAtkPct: number;
   extraElemDmg: number;
   extraCritRate: number;
@@ -115,6 +117,16 @@ export interface SlotLoadoutState {
 
 /** Alias used by Stage Canvas & Skill Rings components */
 export type OperatorCombatLoadout = SlotLoadoutState;
+
+export interface GearStatContributionReport {
+  key: string;
+  order: number;
+  label: string;
+  isPercent: boolean;
+  equipVal: number;
+  suitVal: number;
+  weaponVal: number;
+}
 
 export interface OperatorPanelReport {
   operatorId: string;
@@ -165,7 +177,10 @@ export interface OperatorPanelReport {
   activeSuitId: string | null;
   activeSuitName: string | null;
   activeStance: string | null;
+  stanceId?: StanceId;
   weaponSkillId: string;
+  slot0CdReduceSec?: number;
+  gearStatContributions?: GearStatContributionReport[];
 }
 
 export interface SlotRoleReport {
@@ -420,6 +435,27 @@ export interface HudPromptSpec {
   reason: string;
 }
 
+export interface HudUltWindowSpec {
+  slot: number;
+  operatorName: string;
+  label: string;
+  remainSec: number;
+  totalSec: number;
+}
+
+export interface HudSkillReadySpec {
+  slot: number;
+  operatorName: string;
+  battleReady: boolean;
+  battleLabel: string;
+  battleSpCost: number;
+  p2Active: boolean;
+  p2Ready: boolean;
+  p2ProgressHits: number;
+  p2RemainSec: number;
+  p2TotalSec: number;
+}
+
 export interface HudEnemySnap {
   inflictElem: CombatElement | null;
   inflictStacks: number;
@@ -429,11 +465,17 @@ export interface HudEnemySnap {
   burningRemainSec: number;
   conductRemainSec: number;
   conductLevel: number;
+  conductIsOmni?: boolean;
   frozenRemainSec: number;
   corruptRemainSec: number;
+  corruptShred?: number;
   fractureRemainSec: number;
+  fractureVuln?: number;
   damagePoolAmount: number;
   damagePoolRemainSec: number;
+  hasOriginiumCrystal?: boolean;
+  hasWaterField?: boolean;
+  hasArcaneMatrix?: boolean;
 }
 
 export interface HudKeyframe {
@@ -446,6 +488,8 @@ export interface HudKeyframe {
   comboCdRemainSec: [number, number, number, number];
   prompts: HudPromptSpec[];
   medallions: HudBadgeSpec[];
+  ultWindows?: HudUltWindowSpec[];
+  skillStates?: HudSkillReadySpec[];
   enemy: HudEnemySnap;
 }
 
@@ -765,6 +809,7 @@ export interface StepHudSnapshot {
     string,
     { label: string; icon: string; highlight?: boolean }
   >;
+  battleReadyByOp?: Record<string, boolean>;
 }
 
 export interface StepEnemySnapshot {

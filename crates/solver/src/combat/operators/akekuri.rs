@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{AttrKey, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CompileView, CompiledSkillLabels, ContractList,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TacticalContract, TeamStaticView,
-    WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CompileView, CompiledSkillLabels, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
+    LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
+    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -89,6 +89,13 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile {
+            support_scaling_attrs: &[AttrKey::Wisd],
+            ..Default::default()
+        }
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -110,15 +117,20 @@ impl OperatorKit for Kit {
             260,
             740,
             Cue::BattleFire,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "满1格挂火";
         out.push(battle);
 
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("快闪冲击尚在冷却中")
+            Some(MoveBlock::Cooldown {
+                remain_combat_ms: view.my_combo_cd_remain_ms,
+                hint: "快闪冲击尚在冷却中",
+            })
         } else if !view.target_staggered {
-            Some("需目标处于失衡状态触发快闪冲击")
+            Some(MoveBlock::NeedsTargetState {
+                hint: "需目标处于失衡状态触发快闪冲击",
+            })
         } else {
             None
         };
@@ -146,7 +158,7 @@ impl OperatorKit for Kit {
                 (480, Cue::UltPulse(1)),
                 (800, Cue::UltPulse(2)),
             ],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "三段回技力";
         out.push(ult);
@@ -198,17 +210,14 @@ impl OperatorKit for Kit {
             }
             Cue::UltPulse(idx) => {
                 if idx == 0 && self.potential >= 3 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "akekuri_ult_team_atk",
-                        label: "秋栗潜能全队攻刃",
-                        kind: BuffKind::TeamAtk,
-                        elem_filter: ElemFilter::All,
-                        value: 0.10,
-                        dur_combat_ms: 8_000,
-                        triggers_changxi: false,
-                        triggers_spell_vuln_wpn: false,
-                        triggers_phys_vuln_wpn_from_battle: None,
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "akekuri_ult_team_atk",
+                        "秋栗潜能全队攻刃",
+                        BuffKind::TeamAtk,
+                        ElemFilter::All,
+                        0.10,
+                        8_000,
+                    )));
                 }
                 let pulse = self.ult_pulses[idx as usize];
                 fx.emit(WorldEffect::RecoverSkillSp {
@@ -216,23 +225,5 @@ impl OperatorKit for Kit {
                 });
             }
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ProducesInfliction {
-            action: InstructionActionKind::Battle,
-            elem: Elem::Fire,
-            needs_final_strike_followup: false,
-            copies_existing_arts: false,
-        });
-        out.push(TacticalContract::SpBattery {
-            action: InstructionActionKind::Ultimate,
-            net_sp_gain_milli: 80_000,
-        });
     }
 }

@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule,
-    CompileView, CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag,
-    HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TacticalContract, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
+    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
+    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -100,7 +100,7 @@ impl OperatorKit for Kit {
             300,
             840,
             Cue::BattleSurf,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = if view.target_corrupt {
             "消腐蚀挂脆弱"
@@ -109,13 +109,11 @@ impl OperatorKit for Kit {
         };
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("火山蘑菇云尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需目标无破防且无法术附着时打出重击触发火山蘑菇云")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "火山蘑菇云尚在冷却中",
+            "需目标无破防且无法术附着时打出重击触发火山蘑菇云",
+            1,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -137,7 +135,7 @@ impl OperatorKit for Kit {
             1300,
             1100,
             [(380, Cue::UltStampede)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "多段自然冲击";
         out.push(ult);
@@ -160,17 +158,14 @@ impl OperatorKit for Kit {
                         corrupt: true,
                         from_battle: true,
                     });
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "ardelia_all_vuln",
-                        label: "艾尔黛拉全类脆弱",
-                        kind: BuffKind::EnemyVuln,
-                        elem_filter: ElemFilter::All,
-                        value: self.vuln_rate,
-                        dur_combat_ms: self.vuln_dur_ms,
-                        triggers_changxi: true,
-                        triggers_spell_vuln_wpn: true,
-                        triggers_phys_vuln_wpn_from_battle: Some(true),
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "ardelia_all_vuln",
+                        "艾尔黛拉全类脆弱",
+                        BuffKind::EnemyVuln,
+                        ElemFilter::All,
+                        self.vuln_rate,
+                        self.vuln_dur_ms,
+                    )));
                 }
                 if self.has_heal_talent {
                     fx.emit(WorldEffect::TriggerHealProc {
@@ -249,27 +244,5 @@ impl OperatorKit for Kit {
                 elem: Some(Elem::Natural),
             });
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnFinalStrike {
-                final_strikes_needed: 1,
-                requires_battle_arm: false,
-            },
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Battle,
-            form_id: "battle",
-            elem_filter: ElemFilter::All,
-            dur_combat_ms: self.vuln_dur_ms,
-            is_damage_pool: false,
-            value_weight: 280,
-        });
     }
 }

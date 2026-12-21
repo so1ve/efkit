@@ -1,11 +1,11 @@
-use crate::combat::api::{Elem, HudBadgeSpec, InstructionActionKind, ResolvedRole};
+use crate::combat::api::{AttrKey, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, ComboTriggerRule, CompileView,
-    CompiledSkillLabels, ContractList, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PanelAccum, PhysAnomalyKind,
-    ScopedEffectEmitter, SelfPanelView, StartView, TacticalContract, TeamStaticView, WorldEffect,
-    WorldView, standard_attack_chain,
+    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
+    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PanelAccum, PhysAnomalyKind,
+    ScopedEffectEmitter, SelfPanelView, StartView, TeamStaticView, WorldEffect, WorldView,
+    standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -96,6 +96,13 @@ impl OperatorKit for Kit {
         DefaultRoleClass::SubCore
     }
 
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile {
+            support_scaling_attrs: &[AttrKey::Wisd, AttrKey::Will],
+            ..Default::default()
+        }
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -117,7 +124,7 @@ impl OperatorKit for Kit {
             300,
             840,
             Cue::BattleSweep,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = if view.target_break_stacks <= self.vuln_max_break {
             "挂物脆+破防"
@@ -126,13 +133,11 @@ impl OperatorKit for Kit {
         };
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some("忿怒相尚在冷却中")
-        } else if view.active_combo_prompt.is_none() {
-            Some("需目标处于物理脆弱或碎甲时打出重击触发忿怒相")
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(
+            "忿怒相尚在冷却中",
+            "需目标处于物理脆弱或碎甲时打出重击触发忿怒相",
+            1,
+        );
         let mut combo = LocalMoveSpec::combo(
             "combo",
             self.skills.combo,
@@ -153,7 +158,7 @@ impl OperatorKit for Kit {
             1300,
             880,
             [(340, Cue::UltStrike)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "连击叠2破防";
         out.push(ult);
@@ -169,17 +174,14 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleSweep => {
                 if view.target_break_stacks <= self.vuln_max_break {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                        key: "lifeng_phys_vuln",
-                        label: "黎风物理脆弱",
-                        kind: BuffKind::EnemyVuln,
-                        elem_filter: ElemFilter::Exact(Elem::Physical),
-                        value: self.vuln_rate,
-                        dur_combat_ms: 12_000,
-                        triggers_changxi: true,
-                        triggers_spell_vuln_wpn: false,
-                        triggers_phys_vuln_wpn_from_battle: Some(true),
-                    }));
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "lifeng_phys_vuln",
+                        "黎风物理脆弱",
+                        BuffKind::EnemyVuln,
+                        ElemFilter::Exact(Elem::Physical),
+                        self.vuln_rate,
+                        12_000,
+                    )));
                 }
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
@@ -244,6 +246,7 @@ impl OperatorKit for Kit {
                     self.skills.ultimate,
                     15.0,
                 );
+                hit.is_anchor_payoff = true;
                 if had_link {
                     hit.extra_dmg_bonus = 0.20;
                 }
@@ -289,55 +292,6 @@ impl OperatorKit for Kit {
                 max_stacks: Some(1),
                 remain_sec: None,
                 total_sec: None,
-            });
-        }
-    }
-
-    fn declare_contracts(
-        &self,
-        role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ComboTrigger {
-            rule: ComboTriggerRule::OnFinalStrike {
-                final_strikes_needed: 1,
-                requires_battle_arm: false,
-            },
-        });
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Battle,
-            stacks_added: 1,
-        });
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Ultimate,
-            stacks_added: 2,
-        });
-        out.push(TacticalContract::ProvidesTimedBuff {
-            action: InstructionActionKind::Battle,
-            form_id: "battle",
-            elem_filter: ElemFilter::Exact(Elem::Physical),
-            dur_combat_ms: 12_000,
-            is_damage_pool: false,
-            value_weight: 120,
-        });
-        if role != ResolvedRole::PureSupport {
-            out.push(TacticalContract::PayoffAnchor {
-                action: InstructionActionKind::Ultimate,
-                form_id: "ult",
-                elem: Elem::Physical,
-                first_hit_combat_ms: 320,
-                last_hit_combat_ms: 320,
-                is_takeover_window_ms: None,
-                requires_inflict_consume: None,
-                requires_anomaly_on_target: None,
-                requires_break_stacks: 0,
-                prefers_damage_pool: false,
-                priority: if role == ResolvedRole::PrimaryCore {
-                    900
-                } else {
-                    620
-                },
             });
         }
     }

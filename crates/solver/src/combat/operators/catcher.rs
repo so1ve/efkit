@@ -1,10 +1,10 @@
-use crate::combat::api::{Elem, InstructionActionKind, ResolvedRole};
+use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CompileView, CompiledSkillLabels, ContractList,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TacticalContract,
-    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder,
+    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
+    PhysAnomalyKind, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect,
+    WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -104,7 +104,7 @@ impl OperatorKit for Kit {
             300,
             840,
             Cue::BattleShieldBash,
-            view.sp_block_reason(100_000),
+            view.sp_block(100_000),
         );
         battle.cue_hint = "破防开庇护";
         out.push(battle);
@@ -117,7 +117,9 @@ impl OperatorKit for Kit {
             260,
             700,
             Cue::ComboFortify,
-            Some("静止靶无敌方蓄力触发，即时压制未解锁"),
+            Some(MoveBlock::NeedsTargetState {
+                hint: "静止靶无敌方蓄力触发，即时压制未解锁",
+            }),
         );
         combo.cue_hint = "敌方蓄力拦截";
         out.push(combo);
@@ -129,7 +131,7 @@ impl OperatorKit for Kit {
             1250,
             860,
             [(300, Cue::UltSuppress)],
-            view.ult_block_reason(),
+            view.ult_block(),
         );
         ult.cue_hint = "破防挂虚弱";
         out.push(ult);
@@ -147,17 +149,10 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::RefundCastSp {
                     sp_milli: (self.battle_sp_return * 1000.0).round() as i64,
                 });
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "catcher_shelter",
-                    label: "卡契尔庇护",
-                    kind: BuffKind::SelfDmg,
-                    elem_filter: ElemFilter::All,
-                    value: 0.0,
+                fx.emit(WorldEffect::ApplyStatusEffect {
+                    kind: StatusEffectKind::Shelter,
                     dur_combat_ms: 5_000,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                });
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
                     applied_cc: false,
@@ -187,18 +182,10 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltSuppress => {
-                // Weak debuff triggers 长息!
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest {
-                    key: "catcher_weak",
-                    label: "卡契尔虚弱",
-                    kind: BuffKind::SelfDmg,
-                    elem_filter: ElemFilter::All,
-                    value: 0.0,
+                fx.emit(WorldEffect::ApplyStatusEffect {
+                    kind: StatusEffectKind::Weaken,
                     dur_combat_ms: 8_000,
-                    triggers_changxi: true,
-                    triggers_spell_vuln_wpn: false,
-                    triggers_phys_vuln_wpn_from_battle: None,
-                }));
+                });
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
                     applied_cc: true,
@@ -216,17 +203,5 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::DealHit(hit));
             }
         }
-    }
-
-    fn declare_contracts(
-        &self,
-        _role: ResolvedRole,
-        _view: TeamStaticView<'_>,
-        out: &mut ContractList,
-    ) {
-        out.push(TacticalContract::ProducesPhysBreak {
-            action: InstructionActionKind::Battle,
-            stacks_added: 1,
-        });
     }
 }

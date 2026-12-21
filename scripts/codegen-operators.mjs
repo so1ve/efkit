@@ -348,15 +348,29 @@ function generateRust() {
   lines.push("");
 
   lines.push(
-    "pub fn query_stance_label(op: OperatorId, wisd: i32, will: i32) -> Option<&'static str> {"
+    "pub fn query_operator_stances(op: OperatorId) -> &'static [StanceSpec] {"
   );
   lines.push("    match op {");
   for (const op of operators) {
     lines.push(
-      `        OperatorId::${op.pascal} => <${op.slug}::Kit as OperatorKit>::stance_label(wisd, will),`
+      `        OperatorId::${op.pascal} => <${op.slug}::Kit as OperatorKit>::stances(),`
     );
   }
   lines.push("    }");
+  lines.push("}");
+  lines.push("");
+
+  lines.push(
+    "pub fn query_active_stance(op: OperatorId, wisd: i32, will: i32) -> Option<StanceSpec> {"
+  );
+  lines.push("    query_operator_stances(op).iter().copied().find(|s| s.condition.matches(wisd, will))");
+  lines.push("}");
+  lines.push("");
+
+  lines.push(
+    "pub fn query_stance_label(op: OperatorId, wisd: i32, will: i32) -> Option<&'static str> {"
+  );
+  lines.push("    query_active_stance(op, wisd, will).map(|s| s.zh_label)");
   lines.push("}");
   lines.push("");
 
@@ -490,11 +504,11 @@ function generateRust() {
   lines.push("    }");
   lines.push("");
   lines.push(
-    "    pub fn declare_contracts(&self, role: ResolvedRole, view: TeamStaticView<'_>, out: &mut ContractList) {"
+    "    pub fn build_profile(&self) -> KitBuildProfile {"
   );
   lines.push("        match self {");
   for (const op of operators) {
-    lines.push(`            Self::${op.pascal}(k) => k.declare_contracts(role, view, out),`);
+    lines.push(`            Self::${op.pascal}(k) => k.build_profile(),`);
   }
   lines.push("        }");
   lines.push("    }");
