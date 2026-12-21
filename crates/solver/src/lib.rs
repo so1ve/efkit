@@ -1388,4 +1388,327 @@ mod tests {
             bd2.dmg_bonus_mult
         );
     }
+
+    #[test]
+    fn test_v2_general_solver_invariants_user_screenshot_and_yz_benchmarks() {
+        use std::time::Instant;
+        use combat::api::*;
+
+        let cat = combat::catalog::global_catalog().unwrap();
+        let default_eqs = [
+            cat.raw.t4_equips[cat.equips_by_part[0][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[1][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[2][0]].id.clone(),
+            cat.raw.t4_equips[cat.equips_by_part[2][1]].id.clone(),
+        ];
+        let mk_op = |name: &str, role: RoleIntent| {
+            let op = cat.operator_by_name(name).unwrap();
+            SlotLoadoutInput {
+                operator_id: op.id.clone(),
+                operator_name: op.name.clone(),
+                level: 90,
+                elite: 4,
+                potential: 0,
+                skill_levels: [12, 12, 12, 12],
+                weapon_id: op
+                    .recommended_weapons
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| op.default_weapon_id.clone()),
+                weapon_level: 90,
+                weapon_ranks: [9, 9, 4],
+                equip_ids: default_eqs.clone(),
+                equip_forge: 3,
+                role_intent: role,
+                weapon_locked: false,
+                equip_locked: [false; 4],
+                locked_suit_id: None,
+                extra_atk_pct: 0.0,
+                extra_elem_dmg: 0.0,
+                extra_crit_rate: 0.0,
+                extra_crit_dmg: 0.0,
+                extra_ult_charge: 0.0,
+                extra_arts_intensity: 0.0,
+            }
+        };
+        let target = TargetInput {
+            enemy_id: cat.raw.enemies[0].id.clone(),
+            level: 90,
+            def: 100.0,
+            poise: 300.0,
+            res: ElemResMap::default(),
+        };
+
+        // Helper: exhaustively verify 0 single-piece swap misses across ALL 200 T4 gold equips
+        let check_zero_1piece_misses = |label: &str,
+                                        base_inputs: &[SlotLoadoutInput],
+                                        tier: &TierSolutionReport,
+                                        scenario: ScenarioMode|
+         -> usize {
+            let mut misses = 0usize;
+            let mut solved_sq = base_inputs.to_vec();
+            for gc in &tier.squad_loadout {
+                let sidx = gc.slot as usize;
+                if sidx < solved_sq.len() {
+                    solved_sq[sidx].weapon_id = gc.weapon_id.clone();
+                    solved_sq[sidx].equip_ids = gc.equip_ids.clone();
+                }
+            }
+            let main_op = tier.main_control_operator.clone();
+            for slot_idx in 0..solved_sq.len() {
+                for pos in 0..4 {
+                    if solved_sq[slot_idx].equip_locked[pos] {
+                        continue;
+                    }
+                    let part = if pos < 2 { pos } else { 2 };
+                    let orig_id = solved_sq[slot_idx].equip_ids[pos].clone();
+                    let mut best_gain = 0.0_f64;
+                    let mut best_cand = String::new();
+                    for &eq_idx in &cat.equips_by_part[part] {
+                        let cand_id = &cat.raw.t4_equips[eq_idx].id;
+                        if *cand_id == orig_id {
+                            continue;
+                        }
+                        let mut trial_sq = solved_sq.clone();
+                        trial_sq[slot_idx].equip_ids[pos] = cand_id.clone();
+                        let rep = combat::replay_v2(&CombatReplayV2Request {
+                            squad: trial_sq,
+                            target: target.clone(),
+                            scenario,
+                            timed_seconds: 0.0,
+                            main_control_operator_id: String::new(),
+                            main_control_operator: main_op.clone(),
+                            program: tier.program.clone(),
+                            benchmark_program: None,
+                        });
+                        // Match Standard tier's 0.5% charge cushion (`tier_charge_cushion(Standard) == 0.005`)
+                        let meets_std_cushion = |r: &TierSolutionReport| -> bool {
+                            r.charge_by_slot.iter().all(|c| {
+                                let req = if c.required_eff > 1.0005 {
+                                    c.required_eff + 0.005
+                                } else {
+                                    1.0
+                                };
+                                c.actual_eff + 1e-4 >= req
+                            })
+                        };
+                        if let Some(r) = rep.report
+                            && r.feasible
+                            && meets_std_cushion(&r)
+                            && r.elapsed_dps > tier.elapsed_dps + 1.0
+                        {
+                            let g = r.elapsed_dps - tier.elapsed_dps;
+                            if g > best_gain {
+                                best_gain = g;
+                                best_cand = format!(
+                                    "{}({}) -> {}({}) (+{:.1}/s)",
+                                    cat.equip_by_id(&orig_id).map(|e| e.name.as_str()).unwrap_or(&orig_id),
+                                    orig_id,
+                                    cat.raw.t4_equips[eq_idx].name,
+                                    cand_id,
+                                    g
+                                );
+                            }
+                        }
+                    }
+                    if best_gain > 1.0 {
+                        println!(
+                            "  [1-PIECE MISS] {label} slot#{slot_idx} ({}) pos#{pos}: {best_cand}",
+                            solved_sq[slot_idx].operator_name
+                        );
+                        misses += 1;
+                    }
+                }
+            }
+            misses
+        };
+
+        // 1. User's Screenshot Squad: `01 祀 [主控] + 02 汤汤 + 03 诀 + 04 梨诺` (Sustained)
+        let user_squad_locked_jue = vec![
+            mk_op("祀", RoleIntent::Auto),
+            mk_op("汤汤", RoleIntent::Auto),
+            mk_op("诀", RoleIntent::PrimaryCore),
+            mk_op("梨诺", RoleIntent::Auto),
+        ];
+        let t0 = Instant::now();
+        let res_locked = combat::solve_v2(&CombatSolveV2Request {
+            squad: user_squad_locked_jue.clone(),
+            target: target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: Some("祀".into()),
+            derived_policies: Vec::new(),
+            pinned_program: None,
+        });
+        let ms_locked = t0.elapsed().as_secs_f64() * 1000.0;
+        assert!(res_locked.ok && ms_locked < 10_000.0, "solve took {ms_locked:.1}ms");
+        let std_locked = &res_locked.tiers[1];
+        println!(
+            "[USER CASE Locked 主C 诀] {:.0}/s (limit {:.0}/s) in {:.0}ms | 汤汤 suit={:?} eq={:?} | 诀 stance={:?} suit={:?}",
+            std_locked.elapsed_dps,
+            res_locked.tiers[2].elapsed_dps,
+            ms_locked,
+            std_locked.panels[1].active_suit_name,
+            std_locked.squad_loadout[1]
+                .equip_ids
+                .iter()
+                .map(|id| cat.equip_by_id(id).map(|e| e.name.as_str()).unwrap_or(id))
+                .collect::<Vec<_>>(),
+            std_locked.panels[2].stance_id,
+            std_locked.panels[2].active_suit_name,
+        );
+        println!(
+            "  [USER CASE cues ({}s/{}ms)] {:?}",
+            std_locked.elapsed_ms as f64 / 1000.0,
+            std_locked.combat_ms,
+            std_locked
+                .cues
+                .iter()
+                .map(|c| format!("{}:{:?}({})@{:.1}s", c.operator_name, c.action, c.form_id, c.press_combat_ms as f64 / 1000.0))
+                .collect::<Vec<_>>()
+        );
+        println!(
+            "  [USER CASE charge] {:?}",
+            std_locked
+                .charge_by_slot
+                .iter()
+                .map(|c| format!("{}:act={:.3}/req={:.3}(casts={})", c.operator_name, c.actual_eff, c.required_eff, c.ult_casts))
+                .collect::<Vec<_>>()
+        );
+        let user_misses = check_zero_1piece_misses("祀汤诀梨(锁诀)", &user_squad_locked_jue, std_locked, ScenarioMode::Sustained);
+        assert_eq!(user_misses, 0, "User screenshot squad must have 0 single-piece misses!");
+
+        let user_squad_auto = vec![
+            mk_op("祀", RoleIntent::Auto),
+            mk_op("汤汤", RoleIntent::Auto),
+            mk_op("诀", RoleIntent::Auto),
+            mk_op("梨诺", RoleIntent::Auto),
+        ];
+        let t0 = Instant::now();
+        let res_auto = combat::solve_v2(&CombatSolveV2Request {
+            squad: user_squad_auto,
+            target: target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: Some("祀".into()),
+            derived_policies: Vec::new(),
+            pinned_program: None,
+        });
+        let ms_auto = t0.elapsed().as_secs_f64() * 1000.0;
+        assert!(res_auto.ok && ms_auto < 10_000.0, "auto solve took {ms_auto:.1}ms");
+        let std_auto = &res_auto.tiers[1];
+        println!(
+            "[USER CASE Auto Roles] {:.0}/s (limit {:.0}/s) in {:.0}ms | roles={:?} | 汤汤 suit={:?} | 诀 stance={:?}",
+            std_auto.elapsed_dps,
+            res_auto.tiers[2].elapsed_dps,
+            ms_auto,
+            std_auto.resolved_roles.iter().map(|r| (&r.operator_name, r.resolved)).collect::<Vec<_>>(),
+            std_auto.panels[1].active_suit_name,
+            std_auto.panels[2].stance_id,
+        );
+
+        // 2. Representative Multi-Archetype Invariant Suite:
+        //    - Strict `< 10s` per-solve latency budget
+        //    - Exhaustive 0 single-piece swap misses across all 200 T4 gold equips
+        //    - Monotonic `DPS(WeaponsAndEquips) >= DPS(KeepWeapons)`
+        //    - Zero-adhoc gameplay weave discovery (提弗洛斯 aerial resets, 伊冯 mid-Ult freeze, 弭弗 post-Ult 追形/开天)
+        let benchmark_cases: Vec<(&str, [&str; 4], ScenarioMode, f64)> = vec![
+            ("提刻诀梨", ["提弗洛斯", "小刻", "诀", "梨诺"], ScenarioMode::Sustained, 80_000.0),
+            ("伊汤赛诀", ["伊冯", "汤汤", "赛希", "诀"], ScenarioMode::Sustained, 40_000.0),
+            ("莱祀卡诀", ["莱万汀", "祀", "卡缪", "诀"], ScenarioMode::Sustained, 65_000.0),
+            ("祀汤诀梨", ["祀", "汤汤", "诀", "梨诺"], ScenarioMode::Sustained, 58_000.0),
+            ("弭陈黎骏(热)", ["弭弗", "陈千语", "黎风", "骏卫"], ScenarioMode::HotBurst, 100_000.0),
+        ];
+
+        let mut total_1piece_misses = 0usize;
+        let mut total_wpn_regressions = 0usize;
+        let mut max_solve_ms = 0.0_f64;
+
+        for (label, names, scen, min_expected_dps) in &benchmark_cases {
+            let sq = vec![
+                mk_op(names[0], RoleIntent::Auto),
+                mk_op(names[1], RoleIntent::Auto),
+                mk_op(names[2], RoleIntent::Auto),
+                mk_op(names[3], RoleIntent::Auto),
+            ];
+
+            let tk = Instant::now();
+            let rk = combat::solve_v2(&CombatSolveV2Request {
+                squad: sq.clone(),
+                target: target.clone(),
+                scenario: *scen,
+                timed_seconds: 0.0,
+                gear_scope: GearScope::KeepWeapons,
+                pinned_main_control: None,
+                derived_policies: Vec::new(),
+                pinned_program: None,
+            });
+            let ms_k = tk.elapsed().as_secs_f64() * 1000.0;
+
+            let tw = Instant::now();
+            let rw = combat::solve_v2(&CombatSolveV2Request {
+                squad: sq.clone(),
+                target: target.clone(),
+                scenario: *scen,
+                timed_seconds: 0.0,
+                gear_scope: GearScope::WeaponsAndEquips,
+                pinned_main_control: None,
+                derived_policies: Vec::new(),
+                pinned_program: None,
+            });
+            let ms_w = tw.elapsed().as_secs_f64() * 1000.0;
+            max_solve_ms = max_solve_ms.max(ms_k).max(ms_w);
+
+            assert!(rk.ok && rw.ok);
+            let k_std = &rk.tiers[1];
+            let w_std = &rw.tiers[1];
+            let misses = check_zero_1piece_misses(label, &sq, k_std, *scen);
+            total_1piece_misses += misses;
+            if w_std.elapsed_dps + 1.0 < k_std.elapsed_dps {
+                println!(
+                    "  [WPN REGRESSION] {label}: Keep={:.0} > Wpn={:.0}",
+                    k_std.elapsed_dps, w_std.elapsed_dps
+                );
+                total_wpn_regressions += 1;
+            }
+            println!(
+                "[INVARIANT {label:<8}] Keep={:>7.0}/s ({ms_k:>4.0}ms) | Wpn={:>7.0}/s ({ms_w:>4.0}ms) | 1pc_miss={misses} | ctrl={}",
+                k_std.elapsed_dps,
+                w_std.elapsed_dps,
+                k_std.main_control_operator
+            );
+            assert!(
+                k_std.elapsed_dps >= *min_expected_dps,
+                "{label} DPS {:.0} below expected floor {:.0}",
+                k_std.elapsed_dps,
+                min_expected_dps
+            );
+            assert!(
+                ms_k < 10_000.0 && ms_w < 10_000.0,
+                "{label} exceeded 10s budget: keep={ms_k:.0}ms wpn={ms_w:.0}ms"
+            );
+            if *label == "弭陈黎骏(热)" {
+                assert!(
+                    k_std
+                        .cues
+                        .iter()
+                        .any(|c| c.form_id == "mifu_s2" || c.form_id == "mifu_s3"),
+                    "弭弗 HotBurst must automatically weave post-Ult 追形/开天!"
+                );
+            }
+        }
+
+        assert_eq!(
+            std_auto.panels[1].active_suit_id.as_deref(),
+            Some("suit_attri01"),
+            "汤汤 in 祀汤诀梨 must wear 碾骨 3件 (suit_attri01) rather than physical scatter"
+        );
+        println!(
+            "=== SUMMARY: 1-piece misses = {total_1piece_misses}/20 | weapon regressions = {total_wpn_regressions}/5 | max_solve_ms = {max_solve_ms:.0}ms ==="
+        );
+        assert_eq!(total_1piece_misses, 0, "Expected 0 single-piece swap misses!");
+        assert_eq!(total_wpn_regressions, 0, "Expected 0 WeaponsAndEquips < KeepWeapons regressions!");
+    }
 }
