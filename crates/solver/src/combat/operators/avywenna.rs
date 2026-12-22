@@ -1,7 +1,7 @@
-use crate::combat::api::{Elem, HudBadgeSpec};
+use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -19,7 +19,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     base_mult: f64,
     per_lance_mult: f64,
@@ -47,7 +46,6 @@ impl OperatorKit for Kit {
         let ult_vul = view.talent_val(1, "pulse_vul_rate", 0.0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             base_mult: bb_val(&bbb, "atk_scale", 1.5),
             per_lance_mult: bb_val(&bbb, "atk_scale_lance", 1.68),
@@ -66,6 +64,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::SubCore
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::FinalStrikePulseInflictOrConduct
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -82,47 +84,43 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             300,
             840,
             Cue::BattleRecall,
             view.sp_block(100_000),
         );
-        battle.cue_hint = if state.strong_lance || state.lances >= 3 {
-            "召回雷枪穿刺"
+        battle.cue_hint_key = if state.strong_lance || state.lances >= 3 {
+            "recall_spears"
         } else {
-            "投枪雷击"
+            "throw_spear"
         };
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "雷枪 掣击尚在冷却中",
-            "需电磁附着或导电状态下打出重击触发雷枪 掣击",
-            1,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::FinalStrikePulseInflictOrConduct, 1);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             720,
             Cue::ComboDeploy,
             combo_block,
         );
-        combo.cue_hint = "部署3柄雷枪";
+        combo.cue_hint_key = "deploy_spears";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1300,
             880,
             [(320, Cue::UltDropLance)],
             view.ult_block(),
         );
-        ult.cue_hint = "降雷枪减抗";
+        ult.cue_hint_key = "drop_spear_shred";
         ult.visual_tag = "shred";
         ult.elem_hint = Some(Elem::Pulse);
         out.push(ult);
@@ -167,7 +165,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -182,7 +180,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -201,13 +199,13 @@ impl OperatorKit for Kit {
                     });
                 }
                 if self.ult_vuln > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("avywenna_pulse_vuln", "委婉手段电磁脆弱",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("avywenna_pulse_vuln",
                         ElemFilter::Exact(Elem::Pulse),
                         self.ult_vuln,
                         10_000,
                     )));
                 }
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_res_shred("avywenna_pulse_shred", "天雷电磁减抗",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_res_shred("avywenna_pulse_shred",
                     ElemFilter::Exact(Elem::Pulse),
                     20.0,
                     8_000,
@@ -216,7 +214,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     20.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -236,7 +234,7 @@ impl OperatorKit for Kit {
             && (view.target_inflict_elem == Some(Elem::Pulse) || view.target_conduct_level > 0)
         {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "电磁附着或导电目标受重击",
+                trigger: ComboTriggerKind::FinalStrikePulseInflictOrConduct,
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Pulse),
@@ -254,15 +252,16 @@ impl OperatorKit for Kit {
         if total > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Pulse,
-                label: "雷枪".to_string(),
-                value_text: format!("{total}支"),
+                badge_key: "avywenna_spears".to_string(),
                 icon_slot: "combo".to_string(),
                 stacks: Some(total),
                 max_stacks: Some(7),
+                secondary_stacks: None,
                 remain_sec: None,
                 total_sec: None,
+                value: None,
             });
         }
     }

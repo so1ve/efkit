@@ -1,7 +1,7 @@
-use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{TargetStateReq, ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -20,9 +20,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    ult_flurry_label: SkillLabel,
-    ult_final_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     combo_cd_ms: u64,
@@ -48,9 +45,6 @@ impl OperatorKit for Kit {
         let slash_atk = view.talent_val(0, "atk", 0.0);
 
         Self {
-            skills: view.skill_labels(),
-            ult_flurry_label: view.ult_sub("剑舞"),
-            ult_final_label: view.ult_sub("终斩"),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 3.8),
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -66,6 +60,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::SubCore
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::TargetArmorBreak
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -100,34 +98,32 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             260,
             760,
             Cue::BattleUppercut,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "挑飞叠破防";
+        battle.cue_hint_key = "launch_stack_break";
         battle.visual_tag = "airborne";
         battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
         let can_combo = view.active_combo_prompt.is_some() || view.target_break_stacks >= 1;
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "见天河尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if !can_combo {
             Some(MoveBlock::NeedsTargetState {
-                hint: "需目标处于破防状态触发见天河",
+                state: TargetStateReq::ArmorBreak,
+                min_stacks: Some(1),
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             660,
@@ -135,21 +131,21 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
-        combo.cue_hint = "追击叠破防";
+        combo.cue_hint_key = "followup_stack_break";
         combo.visual_tag = "break";
         combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1300,
             960,
             [(240, Cue::UltFlurry), (700, Cue::UltFinisher)],
             view.ult_block(),
         );
-        ult.cue_hint = "七连斩爆发";
+        ult.cue_hint_key = "seven_slash_burst";
         out.push(ult);
     }
 
@@ -173,7 +169,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 );
                 hit.extra_dmg_bonus = self.p1_bonus;
@@ -191,7 +187,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     8.0,
                 );
                 hit.extra_dmg_bonus = self.p1_bonus;
@@ -208,7 +204,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.ult_flurry_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_flurry_label,
+                    "chen_qianyu_ult_flurry",
                     15.0,
                 );
                 hit.hit_segments = 6;
@@ -220,7 +216,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.ult_final_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_final_label,
+                    "chen_qianyu_ult_final",
                     20.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -245,7 +241,7 @@ impl OperatorKit for Kit {
             && new_break_stacks > 0
         {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "敌人进入破防",
+                trigger: ComboTriggerKind::TargetArmorBreak,
                 dur_combat_ms: 4000,
                 consumed_stacks: new_break_stacks,
                 elem: None,
@@ -263,15 +259,16 @@ impl OperatorKit for Kit {
             let rem = (state.slash_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Physical,
-                label: "斩锋".to_string(),
-                value_text: format!("{}/5", state.slash_stacks),
+                badge_key: "chen_qianyu_edge".to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: Some(state.slash_stacks),
                 max_stacks: Some(5),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(10.0),
+                value: None,
             });
         }
     }
@@ -298,7 +295,7 @@ impl Kit {
             add.min(5)
         };
         state.slash_expires_ms = now_ms + 10_000;
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("chen_qianyu_slashing_edge_atk", "斩锋攻刃",
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("chen_qianyu_slashing_edge_atk",
             self.slash_atk_per_stack * (state.slash_stacks as f64),
             10_000,
         )));

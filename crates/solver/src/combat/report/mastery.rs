@@ -1,8 +1,9 @@
 use crate::combat::api::{
-    ChargeStatusKind, Elem, InstructionActionKind, OperatorMasteryPriorityReport,
-    ProgramInstruction, ScenarioMode, SkillMasteryEntryReport, SlotLoadoutInput, TargetInput,
+    ChargeStatusCode, Elem, InstructionActionKind, MasteryHighlight, MasteryTier,
+    OperatorMasteryPriorityReport, ProgramInstruction, ScenarioMode, SkillMasteryEntryReport,
+    SkillSlotKey, SlotLoadoutInput, TargetInput,
 };
-use crate::combat::catalog::{CATALOG, CatalogOperator, SkillSlotKey};
+use crate::combat::catalog::{CATALOG, CatalogOperator};
 use crate::combat::engine::scheduler::{SimulationResult, execute_program};
 use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::operators::{CompileView, MoveList, StartView, compile_discovered_kit};
@@ -23,11 +24,11 @@ fn compiled_combo_base_cd_sec(slot: &SquadSlotStatic, slot0_elem: Elem) -> Optio
         .map(|ms| (ms as f64) / 1000.0)
 }
 
-const SKILL_META: [(SkillSlotKey, &str, &str, u8); 4] = [
-    (SkillSlotKey::Attack, "attack", "普攻", 0),
-    (SkillSlotKey::Battle, "battle", "战技", 2),
-    (SkillSlotKey::Combo, "combo", "连携", 1),
-    (SkillSlotKey::Ultimate, "ultimate", "终结", 3),
+const SKILL_META: [(SkillSlotKey, u8); 4] = [
+    (SkillSlotKey::Attack, 0),
+    (SkillSlotKey::Battle, 2),
+    (SkillSlotKey::Combo, 1),
+    (SkillSlotKey::Ultimate, 3),
 ];
 
 fn recompile_slot_with_skills(
@@ -68,16 +69,7 @@ struct CatalogSkillDeltaInfo {
     cd_12: f64,
     has_sp_gain_delta: bool,
     has_utility_or_growth: bool,
-    note: String,
-}
-
-fn format_pct_clean(val: f64) -> String {
-    let pct = (val * 100.0 * 10.0).round() / 10.0;
-    if (pct - pct.round()).abs() < 1e-4 {
-        format!("{:.0}%", pct)
-    } else {
-        format!("{:.1}%", pct)
-    }
+    highlights: Vec<MasteryHighlight>,
 }
 
 fn inspect_catalog_mastery_delta(
@@ -90,9 +82,12 @@ fn inspect_catalog_mastery_delta(
     let cd_reduced = cd_9 - cd_12 >= 0.45;
 
     let entry = cat_op.skills.get(slot);
-    let mut notes: Vec<String> = Vec::new();
+    let mut highlights: Vec<MasteryHighlight> = Vec::new();
     if cd_reduced {
-        notes.push(format!("冷却 {:.0}s->{:.0}s", cd_9, cd_12));
+        highlights.push(MasteryHighlight::CooldownReduced {
+            from_sec: cd_9,
+            to_sec: cd_12,
+        });
     }
 
     let mut has_sp_gain_delta = false;
@@ -124,11 +119,10 @@ fn inspect_catalog_mastery_delta(
             has_any_bb_delta = true;
             if kl == "ink_damage_rate" && !added_pool {
                 added_pool = true;
-                notes.push(format!(
-                    "笔意记录 {}->{}",
-                    format_pct_clean(v9),
-                    format_pct_clean(v12)
-                ));
+                highlights.push(MasteryHighlight::DamagePoolRate {
+                    from_pct: v9 * 100.0,
+                    to_pct: v12 * 100.0,
+                });
             } else if (kl == "spell_vulnerable_4stack"
                 || kl == "spell_vulnerable_rate"
                 || kl == "rate_spellvulnerable_02"
@@ -141,11 +135,10 @@ fn inspect_catalog_mastery_delta(
                 && !added_vuln
             {
                 added_vuln = true;
-                notes.push(format!(
-                    "脆弱/减抗 {}->{}",
-                    format_pct_clean(v9.abs()),
-                    format_pct_clean(v12.abs())
-                ));
+                highlights.push(MasteryHighlight::VulnOrShred {
+                    from_pct: v9.abs() * 100.0,
+                    to_pct: v12.abs() * 100.0,
+                });
             } else if (kl == "enhance_final"
                 || kl == "wisd_max"
                 || kl == "will_max"
@@ -155,11 +148,10 @@ fn inspect_catalog_mastery_delta(
                 && !added_amp
             {
                 added_amp = true;
-                notes.push(format!(
-                    "增益 {}->{}",
-                    format_pct_clean(v9),
-                    format_pct_clean(v12)
-                ));
+                highlights.push(MasteryHighlight::BuffRate {
+                    from_pct: v9 * 100.0,
+                    to_pct: v12 * 100.0,
+                });
             } else if (kl == "atb_display"
                 || kl == "atb_final"
                 || kl == "atb_4"
@@ -170,12 +162,15 @@ fn inspect_catalog_mastery_delta(
             {
                 added_sp = true;
                 has_sp_gain_delta = true;
-                notes.push(format!("回技 {:.0}->{:.0}", v9, v12));
+                highlights.push(MasteryHighlight::SpGain {
+                    from_val: v9,
+                    to_val: v12,
+                });
             } else if (kl == "crit_increase_rate" || kl == "crit_damage_increase_rate")
                 && !added_crit
             {
                 added_crit = true;
-                notes.push("双暴加成提升".to_string());
+                highlights.push(MasteryHighlight::CritScaling);
             } else if (kl == "crush_multi"
                 || kl == "enchence_burst_damage_rate"
                 || kl == "persistent_naturalburst_increase"
@@ -183,15 +178,15 @@ fn inspect_catalog_mastery_delta(
                 && !added_react
             {
                 added_react = true;
-                notes.push("爆发/反应倍率提升".to_string());
+                highlights.push(MasteryHighlight::ReactionMultiplier);
             }
         }
     }
 
-    if notes.is_empty() {
-        notes.push("倍率提升".to_string());
-    } else if notes.len() > 2 {
-        notes.truncate(2);
+    if highlights.is_empty() {
+        highlights.push(MasteryHighlight::MultiplierScaling);
+    } else if highlights.len() > 2 {
+        highlights.truncate(2);
     }
 
     CatalogSkillDeltaInfo {
@@ -199,7 +194,7 @@ fn inspect_catalog_mastery_delta(
         cd_12,
         has_sp_gain_delta,
         has_utility_or_growth: has_any_bb_delta,
-        note: notes.join(" / "),
+        highlights,
     }
 }
 
@@ -286,7 +281,7 @@ pub fn compute_squad_mastery_priorities(
     let ref_charge = compute_slot_charge_reports(&m3_squad, &ref_sim.world, program, scenario);
     let ref_any_deficit = ref_charge
         .iter()
-        .any(|c| c.status == ChargeStatusKind::Deficit);
+        .any(|c| c.status == ChargeStatusCode::Deficit);
     let ref_team_dps = sim_elapsed_dps(ref_sim);
     let ref_ult_casts_total: u32 = ref_sim
         .world
@@ -408,32 +403,21 @@ pub fn compute_squad_mastery_priorities(
         let mut active_utility = [false; 4];
         let mut entries: Vec<SkillMasteryEntryReport> = Vec::with_capacity(4);
 
-        for (sk_i, &(sk_key, slot_key_str, slot_label_str, _tie_order)) in
-            SKILL_META.iter().enumerate()
-        {
-            let sk_name = cat_op.skills.get(sk_key).name.clone();
+        for (sk_i, &(sk_key, _tie_order)) in SKILL_META.iter().enumerate() {
             let casts = casts_by_sk[sk_i];
             let delta_info = inspect_catalog_mastery_delta(cat_op, sk_key, is_wisd_dominant);
 
             if casts == 0 {
-                let unused_note = match sk_i {
-                    0 => "后台不打普攻",
-                    1 => "本轴不放战技",
-                    2 => "本轴不放连携",
-                    _ => "本轴不开终结",
-                };
                 entries.push(SkillMasteryEntryReport {
-                    skill_index: sk_i as u8,
-                    slot_key: slot_key_str.to_string(),
-                    slot_label: slot_label_str.to_string(),
-                    skill_name: sk_name,
-                    priority_tier: 0,
-                    tier_label: "可缓".to_string(),
+                    skill_slot: sk_key,
+                    tier: MasteryTier::Defer,
+                    rank: 0,
                     casts: 0,
                     team_dps_gain_pct: 0.0,
                     personal_gain_pct: 0.0,
                     is_threshold_critical: false,
-                    highlight_note: unused_note.to_string(),
+                    tight_cd_savings: false,
+                    highlights: vec![MasteryHighlight::Unused { slot: sk_key }],
                 });
                 continue;
             }
@@ -482,7 +466,6 @@ pub fn compute_squad_mastery_priorities(
                 extra_cd_wait_sec =
                     tight_waits * (eff_combo_9 - eff_combo_12).max(0.0) * (1.0 - orig_cdr).max(0.1);
 
-                // Re-run with Lv.9 combo blackboard values & aligned prompt CD so fixed-timestamp prompts do not falsely delete Ultimates
                 let mut aligned_slot = recompile_slot_with_skills(
                     &saved_slot,
                     inp.elite.max(4),
@@ -520,7 +503,7 @@ pub fn compute_squad_mastery_priorities(
                 compute_slot_charge_reports(&m3_squad, &drop_sim.world, program, scenario);
             let drop_any_deficit = drop_charge
                 .iter()
-                .any(|c| c.status == ChargeStatusKind::Deficit);
+                .any(|c| c.status == ChargeStatusCode::Deficit);
             let drop_ults: u32 = drop_sim
                 .world
                 .active_slots()
@@ -550,26 +533,16 @@ pub fn compute_squad_mastery_priorities(
             raw_scores[sk_i] = score;
             active_utility[sk_i] = delta_info.has_utility_or_growth;
 
-            let highlight = if breaks_rotation {
-                format!("刚需防卡轴 ({})", delta_info.note)
-            } else if had_combo_cd_prompt_miss {
-                format!("{} (紧凑轴省时)", delta_info.note)
-            } else {
-                delta_info.note
-            };
-
             entries.push(SkillMasteryEntryReport {
-                skill_index: sk_i as u8,
-                slot_key: slot_key_str.to_string(),
-                slot_label: slot_label_str.to_string(),
-                skill_name: sk_name,
-                priority_tier: 0,
-                tier_label: "可缓".to_string(),
+                skill_slot: sk_key,
+                tier: MasteryTier::Defer,
+                rank: 0,
                 casts,
                 team_dps_gain_pct: team_gain,
                 personal_gain_pct: pers_gain,
                 is_threshold_critical: breaks_rotation,
-                highlight_note: highlight,
+                tight_cd_savings: had_combo_cd_prompt_miss && !breaks_rotation,
+                highlights: delta_info.highlights,
             });
         }
 
@@ -591,13 +564,13 @@ pub fn compute_squad_mastery_priorities(
         active_indices.sort_by(|&a, &b| {
             raw_scores[b]
                 .total_cmp(&raw_scores[a])
-                .then_with(|| SKILL_META[b].3.cmp(&SKILL_META[a].3))
+                .then_with(|| SKILL_META[b].1.cmp(&SKILL_META[a].1))
         });
 
-        let mut tier_groups: Vec<Vec<usize>> = Vec::new();
+        let mut tier_groups_idx: Vec<Vec<usize>> = Vec::new();
         for sk_i in active_indices {
             let s_cur = raw_scores[sk_i];
-            if let Some(last_group) = tier_groups.last_mut() {
+            if let Some(last_group) = tier_groups_idx.last_mut() {
                 let s_lead = raw_scores[last_group[0]];
                 let s_prev = raw_scores[*last_group.last().unwrap()];
                 let rel_to_lead = if s_lead > 1e-6 { s_cur / s_lead } else { 1.0 };
@@ -611,34 +584,27 @@ pub fn compute_squad_mastery_priorities(
                     continue;
                 }
             }
-            tier_groups.push(vec![sk_i]);
+            tier_groups_idx.push(vec![sk_i]);
         }
 
-        let mut expr_parts: Vec<String> = Vec::new();
-        for (g_idx, group) in tier_groups.iter().enumerate() {
-            let tier_num = (g_idx + 1).min(3) as u8;
-            let badge = match tier_num {
-                1 => "首专",
-                2 => "次专",
-                _ => "选专",
+        let mut tier_groups: Vec<Vec<SkillSlotKey>> = Vec::with_capacity(tier_groups_idx.len());
+        for (g_idx, group) in tier_groups_idx.iter().enumerate() {
+            let rank = (g_idx + 1).min(3) as u8;
+            let tier = match rank {
+                1 => MasteryTier::Primary,
+                2 => MasteryTier::Secondary,
+                _ => MasteryTier::Optional,
             };
-            let group_str = group
+            let slots: Vec<SkillSlotKey> = group
                 .iter()
                 .map(|&sk_i| {
-                    entries[sk_i].priority_tier = tier_num;
-                    entries[sk_i].tier_label = badge.to_string();
-                    SKILL_META[sk_i].2
+                    entries[sk_i].rank = rank;
+                    entries[sk_i].tier = tier;
+                    SKILL_META[sk_i].0
                 })
-                .collect::<Vec<_>>()
-                .join(" = ");
-            expr_parts.push(group_str);
+                .collect();
+            tier_groups.push(slots);
         }
-
-        let expression = if expr_parts.is_empty() {
-            "暂无需专精".to_string()
-        } else {
-            expr_parts.join(" > ")
-        };
 
         let [e0, e1, e2, e3]: [SkillMasteryEntryReport; 4] =
             entries.try_into().expect("always 4 skill mastery entries");
@@ -646,8 +612,7 @@ pub fn compute_squad_mastery_priorities(
         reports.push(OperatorMasteryPriorityReport {
             slot: f_slot,
             operator_id: saved_slot.operator_id.to_string(),
-            operator_name: saved_slot.operator_name.to_string(),
-            expression,
+            tier_groups,
             full_m3_team_gain_pct,
             skills: [e0, e1, e2, e3],
         });

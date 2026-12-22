@@ -1,7 +1,7 @@
-use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView,
     DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock,
     MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
     TeamStaticView, WorldEffect, WorldView,
@@ -27,11 +27,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    battle_takeoff_label: SkillLabel,
-    aerial_shot_label: SkillLabel,
-    battle_fifth_label: SkillLabel,
-    ult_rain_label: SkillLabel,
     attack_chain: AttackChainSpec,
     enter_revelation: u8,
     takeoff_mult: f64,
@@ -73,11 +68,6 @@ impl OperatorKit for Kit {
         );
 
         Self {
-            skills: view.skill_labels(),
-            battle_takeoff_label: view.battle_sub("腾跃"),
-            aerial_shot_label: view.battle_sub("空射"),
-            battle_fifth_label: view.battle_sub("终矢"),
-            ult_rain_label: view.ult_sub("箭雨"),
             attack_chain: view.standard_attack_chain(Elem::Natural),
             enter_revelation: enter_rev.min(8),
             takeoff_mult: bb_val(&bbb, "atk_scale", 0.5),
@@ -111,6 +101,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PrimaryCore
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::RevelationEightStacks
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -136,35 +130,32 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             200,
             900,
             Cue::BattleTakeoff,
             view.sp_block(100_000),
         );
-        battle.cue_hint = if state.arrows >= 2 || state.ult_rain_charges > 0 {
-            "持矢五连射"
+        battle.cue_hint_key = if state.arrows >= 2 || state.ult_rain_charges > 0 {
+            "armed_five_shot"
         } else {
-            "五连消自然"
+            "five_shot_consume_natural"
         };
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "野棘丛生尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if state.revelation < 8 {
-            Some(MoveBlock::Prerequisite {
-                hint: "启示未满8层，野棘丛生未就绪",
+            Some(MoveBlock::NeedsPriorState {
+                key: "typhoeus_revelation_8",
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             740,
@@ -172,19 +163,19 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.consumes_combo_prompt = false;
-        combo.cue_hint = "充能转猎矢";
+        combo.cue_hint_key = "convert_to_arrows";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1350,
             840,
             [(300, Cue::UltArrowStorm)],
             view.ult_block(),
         );
-        ult.cue_hint = "装填强化箭";
+        ult.cue_hint_key = "load_enhanced_arrows";
         out.push(ult);
     }
 
@@ -201,7 +192,6 @@ impl OperatorKit for Kit {
                 if self.float_atk_up > 0.0 {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
                         "typhoeus_float_atk",
-                        "浮空攻刃",
                         self.float_atk_up,
                         4_000,
                     )));
@@ -210,7 +200,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.takeoff_mult,
                     HitSkillKind::Battle,
-                    self.battle_takeoff_label,
+                    "typhoeus_battle_takeoff",
                     0.0,
                 )));
                 fx.schedule_named_cue(TIMER_AIRBORNE, 380, Cue::AirborneShot(1));
@@ -259,9 +249,9 @@ impl OperatorKit for Kit {
                     shot_mult,
                     HitSkillKind::Attack,
                     if free_fifth {
-                        self.battle_fifth_label
+                        "typhoeus_battle_fifth"
                     } else {
-                        self.aerial_shot_label
+                        "typhoeus_battle_aerial"
                     },
                     if free_fifth { 17.0 } else { 0.0 },
                 );
@@ -277,7 +267,7 @@ impl OperatorKit for Kit {
                         Elem::Natural,
                         rain_mult,
                         HitSkillKind::Ultimate,
-                        self.ult_rain_label,
+                        "typhoeus_ult_rain",
                         0.0,
                     );
                     rain_hit.is_anchor_payoff = true;
@@ -324,7 +314,6 @@ impl OperatorKit for Kit {
                     if self.float_atk_up > 0.0 {
                         fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
                             "typhoeus_float_atk",
-                            "浮空攻刃",
                             self.float_atk_up,
                             4_000,
                         )));
@@ -335,7 +324,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 );
                 hit.hit_segments = 4;
@@ -354,7 +343,6 @@ impl OperatorKit for Kit {
                 if self.float_atk_up > 0.0 {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
                         "typhoeus_float_atk",
-                        "浮空攻刃",
                         self.float_atk_up,
                         8_000,
                     )));
@@ -363,7 +351,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.ult_main_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     20.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -401,15 +389,16 @@ impl OperatorKit for Kit {
     ) {
         out.push(HudBadgeSpec {
             slot: view.my_slot,
-            operator_name: Self::OP.zh_name().to_string(),
+            operator_id: Self::OP.as_char_id().to_string(),
             element: Elem::Natural,
-            label: "猎矢".to_string(),
-            value_text: format!("{}矢/{}启", state.arrows, state.revelation),
+            badge_key: "typhoeus_arrows".to_string(),
             icon_slot: "battle".to_string(),
             stacks: Some(state.arrows),
             max_stacks: Some(4),
+            secondary_stacks: Some(state.revelation),
             remain_sec: None,
             total_sec: None,
+            value: None,
         });
     }
 }

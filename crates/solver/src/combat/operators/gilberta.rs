@@ -1,7 +1,7 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AuraSourceView, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamPanelAura, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, AuraSourceView, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamPanelAura, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -16,7 +16,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     combo_cd_ms: u64,
@@ -63,7 +62,6 @@ impl OperatorKit for Kit {
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Natural),
             battle_mult: bb_val(&bbb, "display_atk_scale_pull", 2.19)
                 + bb_val(&bbb, "atk_scale_explosion", 1.3),
@@ -83,6 +81,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::ArtsAnomalyApplied
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -99,47 +101,43 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             300,
             840,
             Cue::BattlePull,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "聚怪挂自然";
+        battle.cue_hint_key = "gather_inflict_natural";
         battle.visual_tag = "inflict";
         battle.elem_hint = Some(Elem::Natural);
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "秘杖 矩阵位移尚在冷却中",
-            "需触发法术异常解锁秘杖 矩阵位移",
-            0,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::ArtsAnomalyApplied, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             720,
             Cue::ComboAirborne,
             combo_block,
         );
-        combo.cue_hint = "击飞叠破防";
+        combo.cue_hint_key = "launch_stack_break";
         combo.visual_tag = "airborne";
         combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1300,
             840,
             [(280, Cue::UltGravityField)],
             view.ult_block(),
         );
-        ult.cue_hint = "挂高额法脆";
+        ult.cue_hint_key = "apply_high_spell_vuln";
         ult.visual_tag = "vuln";
         out.push(ult);
     }
@@ -162,7 +160,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -177,7 +175,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     5.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -198,7 +196,7 @@ impl OperatorKit for Kit {
                     self.vuln_per_break
                 };
                 let vul = self.vuln_base * (1.0 + (eff_stacks as f64) * per_stack);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("gilberta_gravity_vuln", "重力场法术脆弱",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("gilberta_gravity_vuln",
                     ElemFilter::AllSpell,
                     vul,
                     self.vuln_dur_ms,
@@ -216,7 +214,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     20.0,
                 )));
             }
@@ -234,7 +232,7 @@ impl OperatorKit for Kit {
             && !matches!(kind, ArtsAnomalyKind::NaturalBurst)
         {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "敌人被施加法术异常",
+                trigger: ComboTriggerKind::ArtsAnomalyApplied,
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Natural),

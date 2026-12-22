@@ -23,10 +23,11 @@ mod tests {
     #[test]
     fn test_broken_dmg_bonus_is_additive_in_dmg_bonus_zone() {
         let cat = &*CATALOG;
-        let op = cat.operator_by_name("庄方宜").unwrap();
+        let op = cat
+            .operator_by_id(crate::combat::operators::OperatorId::ZhuangFangyi.as_char_id())
+            .unwrap();
         let inputs = vec![SlotLoadoutInput {
             operator_id: op.id.clone(),
-            operator_name: op.name.clone(),
             level: 90,
             elite: 4,
             potential: 0,

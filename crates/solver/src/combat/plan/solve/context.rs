@@ -1,6 +1,6 @@
 use crate::combat::api::{
-    CombatSolveRequest, DerivedPolicyMeta, GearScope, ResolvedRole, ScenarioMode, SlotLoadoutInput,
-    SlotRoleReport,
+    CombatError, CombatErrorCode, CombatSolveRequest, DerivedPolicyMeta, GearScope, ResolvedRole,
+    ScenarioMode, SlotLoadoutInput, SlotRoleReport,
 };
 use crate::combat::build::panel::{CompiledSlotPanel, compute_squad_panels};
 use crate::combat::build::roles::resolve_squad_roles;
@@ -30,7 +30,7 @@ pub(super) struct SolveContext<'a> {
 }
 
 impl<'a> SolveContext<'a> {
-    pub(super) fn build(req: &'a CombatSolveRequest) -> Result<Self, String> {
+    pub(super) fn build(req: &'a CombatSolveRequest) -> Result<Self, CombatError> {
         let catalog = &*CATALOG;
         let active_count = req
             .squad
@@ -39,7 +39,7 @@ impl<'a> SolveContext<'a> {
             .filter(|s| !s.is_empty_slot())
             .count();
         if active_count == 0 {
-            return Err("请至少编入 1 名干员".to_string());
+            return Err(CombatError::simple(CombatErrorCode::EmptySquad));
         }
 
         let horizon_ms = if req.scenario == ScenarioMode::Timed {

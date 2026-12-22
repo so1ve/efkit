@@ -8,7 +8,7 @@ pub(crate) use self::effects::*;
 pub(crate) use self::helpers::*;
 pub(crate) use self::types::*;
 
-use crate::combat::api::{DerivedPolicyMeta, HudBadgeSpec};
+use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, HudBadgeSpec};
 
 pub(crate) trait OperatorKit: Sized {
     const OP: OperatorId;
@@ -38,6 +38,8 @@ pub(crate) trait OperatorKit: Sized {
     fn build_profile(&self) -> KitBuildProfile {
         KitBuildProfile::default()
     }
+
+    fn combo_trigger(&self) -> ComboTriggerKind;
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec;
 

@@ -179,7 +179,7 @@ impl<'a> SchedulerCtx<'a> {
             let idx = trace.controller_chains.len();
             trace.controller_chains.push(ChainStageSpan {
                 slot: ctrl_static.slot,
-                operator_name: ctrl_static.operator_name.to_string(),
+                operator_id: ctrl_static.operator_id.to_string(),
                 stage_index: s_idx + 1,
                 total_stages: count,
                 is_final_strike: stage.is_final_strike,
@@ -335,12 +335,13 @@ impl<'a> SchedulerCtx<'a> {
                         mult,
                         HitSkillKind::Attack,
                         if is_final_strike {
-                            "普攻重击"
+                            "attack_final_strike"
                         } else {
-                            "普攻连段"
+                            "attack_chain"
                         },
                         poise,
                     );
+                    hit.is_final_strike = is_final_strike;
                     hit.extra_dmg_bonus = extra_dmg_bonus;
                     hit.hit_segments = hit_segments.max(1);
 
@@ -455,7 +456,7 @@ impl<'a> SchedulerCtx<'a> {
                         s.plunge_elem,
                         s.plunge_mult,
                         HitSkillKind::Attack,
-                        "下落攻击",
+                        "plunge",
                         5.0,
                     );
                     let prev_trace_ctx =
@@ -523,7 +524,7 @@ impl<'a> SchedulerCtx<'a> {
                             FixedTrueDamageOrder {
                                 amount: pool.accumulated,
                                 poise: 5.0,
-                                label: "真伤池自然结算",
+                                hit_key: "pool_natural_settle",
                             },
                             &mut facts,
                             observers,

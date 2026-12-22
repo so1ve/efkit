@@ -1,7 +1,7 @@
-use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
     ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor,
     MoveTacticalRole, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
     TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
@@ -23,11 +23,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    ult_field_label: SkillLabel,
-    ult_wave_label: SkillLabel,
-    ult_plunge_wave_label: SkillLabel,
-    plunge_tornado_label: SkillLabel,
     attack_chain: AttackChainSpec,
     water_mult: f64,
     tornado_mult: f64,
@@ -62,11 +57,6 @@ impl OperatorKit for Kit {
         let talent_wave_up = view.talent_val(1, "dmg_up_water_ult", 0.0);
 
         Self {
-            skills: view.skill_labels(),
-            ult_field_label: view.ult_sub("古老图形"),
-            ult_wave_label: view.ult_sub("巨浪"),
-            ult_plunge_wave_label: view.ult_sub("强化巨浪"),
-            plunge_tornado_label: view.battle_sub("呼风水龙卷"),
             attack_chain: view.standard_attack_chain(Elem::Cryst),
             water_mult: bb_val(&bbb, "display_atk_scale1", 1.8),
             tornado_mult: bb_val(&bbb, "display_atk_scale2", 3.0),
@@ -97,6 +87,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::SubCore
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::CrystInflictOrSpellBurst
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -137,51 +131,47 @@ impl OperatorKit for Kit {
         };
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             340,
             920,
             Cue::BattleTornado,
             view.sp_block(100_000),
         );
-        battle.cue_hint = if live_vortex >= 2 {
-            "2涡流返技"
+        battle.cue_hint_key = if live_vortex >= 2 {
+            "two_vortex_sp"
         } else if live_vortex == 1 {
-            "1涡流返技"
+            "one_vortex_sp"
         } else {
-            "挂寒冷附着"
+            "inflict_cryst"
         };
         battle.visual_tag = "inflict";
         battle.elem_hint = Some(Elem::Cryst);
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "河水，助我！尚在冷却中",
-            "需寒冷附着或法术爆发触发河水，助我！",
-            0,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::CrystInflictOrSpellBurst, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             280,
             780,
             Cue::ComboVortex,
             combo_block,
         );
-        combo.cue_hint = "生成涡流";
+        combo.cue_hint_key = "spawn_vortex";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1250,
             820,
             [(240, Cue::UltOpenField)],
             view.ult_block(),
         );
-        ult.cue_hint = "";
+        ult.cue_hint_key = "";
         ult.tactical_role = MoveTacticalRole::PlungeEnabler;
         out.push(ult);
     }
@@ -216,7 +206,6 @@ impl OperatorKit for Kit {
                     });
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
                         "tangtang_spell_vuln",
-                        "涡流法术脆弱",
                         ElemFilter::AllSpell,
                         if v_cnt >= 2 { self.vuln_2 } else { self.vuln_1 },
                         self.vuln_dur_ms,
@@ -231,7 +220,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 );
                 hit.hit_segments = 1 + v_cnt;
@@ -249,7 +238,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -263,7 +252,6 @@ impl OperatorKit for Kit {
 
                 fx.emit(WorldEffect::OpenField {
                     key: "water_field",
-                    label: self.ult_field_label,
                     visual_tag: "water_field",
                     dur_combat_ms: self.graphic_dur_ms,
                     consume_on_plunge: true,
@@ -276,7 +264,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.ult_field_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_field_label,
+                    "tangtang_ult_field",
                     0.0,
                 );
                 field_hit.hit_segments = 4;
@@ -298,7 +286,7 @@ impl OperatorKit for Kit {
             }
             | CombatFact::SpellBurstTriggered { .. } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "寒冷附着或法术爆发",
+                    trigger: ComboTriggerKind::CrystInflictOrSpellBurst,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(Elem::Cryst),
@@ -328,7 +316,6 @@ impl OperatorKit for Kit {
                     if v_cnt >= 1 {
                         fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
                             "tangtang_spell_vuln",
-                            "爆浪涡流法术脆弱",
                             ElemFilter::AllSpell,
                             if v_cnt >= 2 { self.vuln_2 } else { self.vuln_1 },
                             self.vuln_dur_ms,
@@ -343,7 +330,7 @@ impl OperatorKit for Kit {
                         Elem::Cryst,
                         self.plunge_wave_mult,
                         HitSkillKind::Ultimate,
-                        self.ult_plunge_wave_label,
+                        "tangtang_ult_plunge_wave",
                         self.plunge_poise,
                     )));
                     // Per official talent 呼风唤浪 & 踏潮卷浪！: water tornadoes deal Battle skill damage.
@@ -351,7 +338,7 @@ impl OperatorKit for Kit {
                         Elem::Cryst,
                         tornado_m,
                         HitSkillKind::Battle,
-                        self.plunge_tornado_label,
+                        "tangtang_plunge_tornado",
                         0.0,
                     );
                     tornado_hit.hit_segments = 1 + v_cnt;
@@ -367,7 +354,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.natural_wave_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_wave_label,
+                    "tangtang_ult_wave",
                     15.0,
                 )));
             }
@@ -385,30 +372,32 @@ impl OperatorKit for Kit {
             let rem = (state.vortex_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Cryst,
-                label: "涡流".to_string(),
-                value_text: format!("{}/2", state.vortices),
+                badge_key: "tangtang_vortex".to_string(),
                 icon_slot: "combo".to_string(),
                 stacks: Some(state.vortices),
                 max_stacks: Some(2),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(self.vortex_dur_ms as f64 / 1000.0),
+                value: None,
             });
         }
         if view.has_field("water_field") && state.graphic_expires_ms > view.combat_ms {
             let rem = (state.graphic_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Cryst,
-                label: "水阵".to_string(),
-                value_text: format!("{rem:.1}s"),
+                badge_key: "water_field".to_string(),
                 icon_slot: "ultimate".to_string(),
                 stacks: None,
                 max_stacks: None,
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(self.graphic_dur_ms as f64 / 1000.0),
+                value: None,
             });
         }
     }
@@ -417,9 +406,6 @@ impl OperatorKit for Kit {
         out.push(DerivedPolicyMeta {
             key: "tangtang_plunge".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
-            operator_name: Self::OP.zh_name().to_string(),
-            title: format!("{} 水阵内主控下落引爆巨浪", Self::OP.zh_name()),
-            detail: "古老图形 4s 存活期内由主控穿插下落攻击，将自然巨浪替换为 700% 强化巨浪并免费卷起水龙卷挂寒冷附着与法术脆弱。".to_string(),
         });
     }
 }

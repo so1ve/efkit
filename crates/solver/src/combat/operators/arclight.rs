@@ -1,7 +1,7 @@
-use crate::combat::api::{AttrKey, Elem};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, AttrKey, Elem};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -19,10 +19,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    battle_enh_label: SkillLabel,
-    ult_hit1_label: SkillLabel,
-    ult_hit2_label: SkillLabel,
     attack_chain: AttackChainSpec,
     base_battle_mult: f64,
     consume_battle_mult: f64,
@@ -53,10 +49,6 @@ impl OperatorKit for Kit {
         let talent_trigger_count = view.talent_val(0, "count", 3.0).round().max(1.0) as u8;
 
         Self {
-            skills: view.skill_labels(),
-            battle_enh_label: view.battle_sub("追斩"),
-            ult_hit1_label: view.ult_sub("初击"),
-            ult_hit2_label: view.ult_sub("终击"),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             base_battle_mult: bb_val(&bbb, "atk_scale", 1.01),
             consume_battle_mult: bb_val(&bbb, "atk_scale", 1.01) + bb_val(&bbb, "atk_scale2", 4.05),
@@ -89,6 +81,10 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::ConductAppliedOrConsumed
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -105,7 +101,7 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             260,
             720,
@@ -114,41 +110,37 @@ impl OperatorKit for Kit {
         );
         battle.consumes_team_reaction_for_self = view.target_conduct_level > 0;
         if view.target_conduct_level > 0 {
-            battle.cue_hint = "消导电回技";
+            battle.cue_hint_key = "consume_conduct_sp";
             battle.visual_tag = "conduct";
             battle.elem_hint = Some(Elem::Pulse);
         } else {
-            battle.cue_hint = "快速突刺";
+            battle.cue_hint_key = "quick_thrust";
         }
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "鸣雷尚在冷却中",
-            "需施加或消耗导电触发鸣雷",
-            0,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::ConductAppliedOrConsumed, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             220,
             580,
             Cue::ComboArc,
             combo_block,
         );
-        combo.cue_hint = "电击回技力";
+        combo.cue_hint_key = "pulse_sp_gain";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1250,
             820,
             [(220, Cue::UltHit1), (580, Cue::UltHit2)],
             view.ult_block(),
         );
-        ult.cue_hint = "消电重挂导电";
+        ult.cue_hint_key = "reapply_conduct";
         ult.visual_tag = "conduct";
         ult.elem_hint = Some(Elem::Pulse);
         out.push(ult);
@@ -180,7 +172,7 @@ impl OperatorKit for Kit {
                             let pulse_bonus =
                                 (view.runtime_wisd.max(0) as f64) * self.talent_pulse_per_wisd;
                             if pulse_bonus > 0.0 {
-                                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_dmg("arclight_wild_pulse_dmg", "荒野游人全队电伤",
+                                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_dmg("arclight_wild_pulse_dmg",
                                     ElemFilter::Exact(Elem::Pulse),
                                     pulse_bonus,
                                     self.talent_pulse_dur_ms,
@@ -192,7 +184,7 @@ impl OperatorKit for Kit {
                         Elem::Pulse,
                         self.consume_battle_mult,
                         HitSkillKind::Battle,
-                        self.battle_enh_label,
+                        "arclight_battle_followup",
                         10.0,
                     )));
                 } else {
@@ -200,7 +192,7 @@ impl OperatorKit for Kit {
                         Elem::Physical,
                         self.base_battle_mult,
                         HitSkillKind::Battle,
-                        self.skills.battle,
+                        "battle",
                         5.0,
                     )));
                 }
@@ -210,7 +202,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     5.0,
                 )));
                 fx.emit(WorldEffect::RecoverSkillSp {
@@ -232,7 +224,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.ult_hit1_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_hit1_label,
+                    "arclight_ult_hit1",
                     10.0,
                 )));
             }
@@ -256,7 +248,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.ult_hit2_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_hit2_label,
+                    "arclight_ult_hit2",
                     10.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -283,7 +275,7 @@ impl OperatorKit for Kit {
             }
         ) {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "施加或消耗导电",
+                trigger: ComboTriggerKind::ConductAppliedOrConsumed,
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Pulse),

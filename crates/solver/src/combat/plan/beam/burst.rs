@@ -452,9 +452,12 @@ fn collect_burst_candidates(
                                 &mut cand_steps,
                             );
                         }
-                        Some(MoveBlock::Cooldown {
-                            remain_combat_ms, ..
-                        }) if remain_combat_ms <= 2_500
+                        Some(
+                            MoveBlock::SkillCooldown {
+                                remain_combat_ms, ..
+                            }
+                            | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
+                        ) if remain_combat_ms <= 2_500
                             && cur_st
                                 .world
                                 .active_prompt_for_slot(slot_idx as u8)
@@ -504,9 +507,12 @@ fn collect_burst_candidates(
                     let is_fc_slot = active_takeover.is_some_and(|(fc, _)| slot_idx as u8 == fc);
                     let sp_wait_ok = match mv.block {
                         None | Some(MoveBlock::ActorBusy { .. }) => true,
-                        Some(MoveBlock::Cooldown {
-                            remain_combat_ms, ..
-                        }) => remain_combat_ms <= 2_500,
+                        Some(
+                            MoveBlock::SkillCooldown {
+                                remain_combat_ms, ..
+                            }
+                            | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
+                        ) => remain_combat_ms <= 2_500,
                         Some(MoveBlock::InsufficientSp { required_milli }) => {
                             let max_sp_wait = if is_fc_slot || is_low_cost_pool_prep {
                                 95_000
@@ -840,11 +846,7 @@ pub fn polish_program_burst_on_squad(
         let slot_idx = squad
             .iter()
             .position(|s| {
-                crate::combat::operators::instruction_matches_operator(
-                    inst,
-                    s.operator_id,
-                    s.operator_name,
-                )
+                crate::combat::operators::instruction_matches_operator(inst, s.operator_id)
             })
             .or_else(|| squad.iter().position(|s| s.slot == inst.slot))
             .unwrap_or(0);

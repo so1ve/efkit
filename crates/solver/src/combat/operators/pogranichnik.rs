@@ -1,7 +1,7 @@
-use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -22,8 +22,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    ult_oath_hit_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     battle_sp_return: f64,
@@ -63,8 +61,6 @@ impl OperatorKit for Kit {
         let teach_dur = view.talent_val(1, "duration", 0.0);
 
         Self {
-            skills: view.skill_labels(),
-            ult_oath_hit_label: view.ult_sub("铁誓"),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 1.92) + bb_val(&bbb, "atk_scale2", 2.38),
             battle_sp_return: bb_val(&bbb, "atb_return", 0.0),
@@ -97,6 +93,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::SubCore
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::ArmorBreakConsumed
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -134,49 +134,45 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             300,
             840,
             Cue::BattleFracture,
             view.sp_block(100_000),
         );
-        battle.cue_hint = if view.target_break_stacks >= 3 {
-            "消破挂碎甲"
+        battle.cue_hint_key = if view.target_break_stacks >= 3 {
+            "consume_break_fracture"
         } else {
-            "碎甲或补破防"
+            "fracture_or_break"
         };
         battle.visual_tag = "fracture";
         battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "盈月邀击尚在冷却中",
-            "需消耗破防层数触发盈月邀击",
-            0,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::ArmorBreakConsumed, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             740,
             Cue::ComboBanner,
             combo_block,
         );
-        combo.cue_hint = "追击回技力";
+        combo.cue_hint_key = "followup_sp_gain";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1300,
             820,
             [(280, Cue::UltOathRush)],
             view.ult_block(),
         );
-        ult.cue_hint = "";
+        ult.cue_hint_key = "";
         out.push(ult);
     }
 
@@ -210,7 +206,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     5.0,
                 )));
             }
@@ -232,7 +228,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     9.0,
                 )));
                 fx.emit(WorldEffect::RecoverSkillSp { sp_milli });
@@ -249,7 +245,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.ult_rush_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     15.0,
                 )));
             }
@@ -272,7 +268,7 @@ impl OperatorKit for Kit {
             if consumed_break_stacks > 0 {
                 state.last_consumed_break = consumed_break_stacks;
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "猛击或碎甲消耗破防",
+                    trigger: ComboTriggerKind::ArmorBreakConsumed,
                     dur_combat_ms: 4000,
                     consumed_stacks: consumed_break_stacks,
                     elem: None,
@@ -285,7 +281,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::RecoverSkillSp { sp_milli });
                 self.credit_sp_bank(state, view.combat_ms, sp_milli, fx);
                 if self.teach_ally_buff_ms > 0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::other_allies_atk("pogranichnik_oath_team_atk", "战术教导攻刃",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::other_allies_atk("pogranichnik_oath_team_atk",
                         0.08,
                         self.teach_ally_buff_ms,
                     )));
@@ -298,7 +294,7 @@ impl OperatorKit for Kit {
                         self.oath_hit_mult
                     },
                     HitSkillKind::Ultimate,
-                    self.ult_oath_hit_label,
+                    "pogranichnik_ult_oath",
                     0.0,
                 )));
             }
@@ -314,15 +310,16 @@ impl OperatorKit for Kit {
         if state.oath_charges > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Physical,
-                label: "铁誓".to_string(),
-                value_text: format!("{}/5", state.oath_charges),
+                badge_key: "pogranichnik_oath".to_string(),
                 icon_slot: "ultimate".to_string(),
                 stacks: Some(state.oath_charges),
                 max_stacks: Some(5),
+                secondary_stacks: None,
                 remain_sec: None,
                 total_sec: None,
+                value: None,
             });
         }
     }
@@ -353,13 +350,12 @@ impl Kit {
         let next = (prev + gained).min(self.banner_max_stacks);
         state.banner_stacks = next;
         state.banner_expires_ms = now_ms + 20_000;
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("pogranichnik_banner_atk", "活着的旗帜攻刃",
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("pogranichnik_banner_atk",
             self.banner_atk_per_stack * (next as f64),
             20_000,
         )));
         fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
             "pogranichnik_banner_arts",
-            "活着的旗帜技艺",
             BuffTarget::SelfOnly, BuffStat::ArtsIntensity,
             ElemFilter::All,
             self.banner_arts_per_stack * (next as f64),

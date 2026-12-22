@@ -3,17 +3,8 @@ use std::sync::LazyLock;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
+pub use crate::combat::api::SkillSlotKey;
 use crate::combat::api::{AttrKey, Elem, ElemResMap};
-use crate::combat::operators::OperatorId;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SkillSlotKey {
-    Attack,
-    Battle,
-    Combo,
-    Ultimate,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -582,6 +573,7 @@ pub struct RawCombatCatalog {
 
 pub struct CombatCatalogIndex {
     pub raw: RawCombatCatalog,
+    op_id_by_alias: FxHashMap<String, String>,
     pub equip_idx_by_id: FxHashMap<String, usize>,
     pub equips_by_part: [Vec<usize>; 3],
     pub active_suit_ids: Vec<String>,
@@ -590,11 +582,29 @@ pub struct CombatCatalogIndex {
 impl CombatCatalogIndex {
     pub fn from_raw_json(raw_json: &str) -> Result<Self, String> {
         let mut raw: RawCombatCatalog = serde_json::from_str(raw_json)
-            .map_err(|e| format!("combat-solver.json 解析失败: {e}"))?;
+            .map_err(|e| format!("invalid combat-solver.json: {e}"))?;
 
+        let mut op_id_by_alias = FxHashMap::default();
         for op in raw.operators.values_mut() {
             op.battle_deals_phys = op.element == Elem::Physical || op.skills.battle.deals_phys;
             op.ult_deals_phys = op.element == Elem::Physical || op.skills.ultimate.deals_phys;
+            if !op.slug.is_empty() {
+                let slug_lower = op.slug.to_ascii_lowercase();
+                if slug_lower.contains('_') {
+                    op_id_by_alias.insert(slug_lower.replace('_', " "), op.id.clone());
+                }
+                op_id_by_alias.insert(slug_lower, op.id.clone());
+            }
+        }
+        if raw.operators.contains_key("chr_9000_endmin") {
+            op_id_by_alias.insert(
+                "chr_0002_endminm".to_string(),
+                "chr_9000_endmin".to_string(),
+            );
+            op_id_by_alias.insert(
+                "chr_0003_endminf".to_string(),
+                "chr_9000_endmin".to_string(),
+            );
         }
 
         let mut equip_idx_by_id = FxHashMap::default();
@@ -632,6 +642,7 @@ impl CombatCatalogIndex {
 
         Ok(Self {
             raw,
+            op_id_by_alias,
             equip_idx_by_id,
             equips_by_part,
             active_suit_ids,
@@ -647,13 +658,13 @@ impl CombatCatalogIndex {
         if let Some(op) = self.raw.operators.get(trimmed) {
             return Some(op);
         }
-        OperatorId::from_id_or_alias(trimmed)
-            .and_then(|op_id| self.raw.operators.get(op_id.as_char_id()))
-    }
-
-    #[inline]
-    pub fn operator_by_name(&self, name: &str) -> Option<&CatalogOperator> {
-        self.resolve_operator(name)
+        if let Some(cid) = self.op_id_by_alias.get(trimmed) {
+            return self.raw.operators.get(cid);
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        self.op_id_by_alias
+            .get(&lower)
+            .and_then(|cid| self.raw.operators.get(cid))
     }
 
     #[inline]
@@ -704,51 +715,4 @@ pub fn bb_first_pos(bb: &FxHashMap<String, f64>, keys: &[&str], default: f64) ->
         }
     }
     default
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct SkillLabel {
-    pub base: &'static str,
-    pub suffix: &'static str,
-}
-
-impl SkillLabel {
-    #[inline]
-    pub const fn plain(s: &'static str) -> Self {
-        Self {
-            base: s,
-            suffix: "",
-        }
-    }
-
-    #[inline]
-    pub const fn sub(base: &'static str, suffix: &'static str) -> Self {
-        Self { base, suffix }
-    }
-
-    #[inline]
-    pub fn to_owned_string(self) -> String {
-        if self.suffix.is_empty() {
-            self.base.to_string()
-        } else {
-            format!("{} {}", self.base, self.suffix)
-        }
-    }
-}
-
-impl std::fmt::Display for SkillLabel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.suffix.is_empty() {
-            f.write_str(self.base)
-        } else {
-            write!(f, "{} {}", self.base, self.suffix)
-        }
-    }
-}
-
-impl From<&'static str> for SkillLabel {
-    #[inline]
-    fn from(s: &'static str) -> Self {
-        Self::plain(s)
-    }
 }

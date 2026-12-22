@@ -1,7 +1,7 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{DummyTriggerKind, ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -16,7 +16,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     has_shelter_talent: bool,
@@ -39,7 +38,6 @@ impl OperatorKit for Kit {
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "display_atk_scale", 3.9),
             has_shelter_talent: view.elite >= 1,
@@ -54,6 +52,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PureSupport
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::ReactiveAllyHit
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -72,44 +74,44 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             320,
             880,
             Cue::BattleCharge,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "破防开庇护";
+        battle.cue_hint_key = "break_shelter";
         battle.visual_tag = "break";
         battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             720,
             Cue::ComboAid,
-            Some(MoveBlock::NeedsTargetState {
-                hint: "静止靶无队友受击事件，前线援护未触发",
+            Some(MoveBlock::DummyUnsupportedTrigger {
+                trigger: DummyTriggerKind::AllyHit,
             }),
         );
-        combo.cue_hint = "倒地回血";
+        combo.cue_hint_key = "knockdown_heal";
         combo.visual_tag = "knockdown";
         combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1300,
             880,
             [(320, Cue::UltOathShield)],
             view.ult_block(),
         );
-        ult.cue_hint = "灼热砸护盾";
+        ult.cue_hint_key = "fire_slam_shield";
         out.push(ult);
     }
 
@@ -137,7 +139,7 @@ impl OperatorKit for Kit {
                     Elem::Fire,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     20.0,
                 )));
             }
@@ -155,7 +157,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -166,7 +168,7 @@ impl OperatorKit for Kit {
             }
             Cue::UltOathShield => {
                 if self.p5_shield_atk > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk("ember_p5_shield_atk", "铁誓护盾攻刃",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk("ember_p5_shield_atk",
                         self.p5_shield_atk,
                         10_000,
                     )));
@@ -175,7 +177,7 @@ impl OperatorKit for Kit {
                     Elem::Fire,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     25.0,
                 )));
             }

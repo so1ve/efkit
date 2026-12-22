@@ -1,7 +1,7 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -19,7 +19,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     battle_vuln: f64,
@@ -43,7 +42,6 @@ impl OperatorKit for Kit {
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Pulse),
             battle_mult: bb_val(&bbb, "atk_scale", 2.0),
             battle_vuln: bb_val(&bbb, "rate", 0.10),
@@ -59,6 +57,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PureSupport
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::ArtsInflictOrBreakOnFocus
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -77,46 +79,42 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             260,
             740,
             Cue::BattleFocusVuln,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "挂电火脆弱";
+        battle.cue_hint_key = "apply_pulse_fire_vuln";
         battle.visual_tag = "vuln";
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "磁暴试验场尚在冷却中",
-            "需施加法术附着或物理破防触发磁暴试验场",
-            0,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::ArtsInflictOrBreakOnFocus, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             680,
             Cue::ComboEcho,
             combo_block,
         );
-        combo.cue_hint = "复制挂附着";
+        combo.cue_hint_key = "copy_inflict";
         combo.visual_tag = "inflict";
         combo.elem_hint = view.target_inflict_elem;
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1200,
             650,
             [(200, Cue::UltOverclock)],
             view.ult_block(),
         );
-        ult.cue_hint = "挂电火增幅";
+        ult.cue_hint_key = "apply_pulse_fire_amp";
         ult.visual_tag = "amp";
         out.push(ult);
     }
@@ -130,12 +128,12 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleFocusVuln => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("antal_pulse_vuln", "焦点电磁脆弱",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("antal_pulse_vuln",
                     ElemFilter::Exact(Elem::Pulse),
                     self.battle_vuln,
                     self.battle_vuln_dur_ms,
                 )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("antal_fire_vuln", "焦点灼热脆弱",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("antal_fire_vuln",
                     ElemFilter::Exact(Elem::Fire),
                     self.battle_vuln,
                     self.battle_vuln_dur_ms,
@@ -144,7 +142,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     5.0,
                 )));
             }
@@ -171,7 +169,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -181,12 +179,12 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltOverclock => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("antal_ult_pulse_amp", "超频电磁增幅",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("antal_ult_pulse_amp",
                     ElemFilter::Exact(Elem::Pulse),
                     self.ult_amp,
                     self.ult_amp_dur_ms,
                 )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("antal_ult_fire_amp", "超频灼热增幅",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("antal_ult_fire_amp",
                     ElemFilter::Exact(Elem::Fire),
                     self.ult_amp,
                     self.ult_amp_dur_ms,
@@ -206,7 +204,7 @@ impl OperatorKit for Kit {
             CombatFact::ArtsInflictionApplied { elem, .. } => {
                 state.last_trigger_kind = 1;
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "聚焦目标受法术附着",
+                    trigger: ComboTriggerKind::ArtsInflictOnFocus,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(elem),
@@ -215,7 +213,7 @@ impl OperatorKit for Kit {
             CombatFact::PhysAnomalyApplied { .. } => {
                 state.last_trigger_kind = 2;
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "聚焦目标受物理异常",
+                    trigger: ComboTriggerKind::PhysAnomalyOnFocus,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,

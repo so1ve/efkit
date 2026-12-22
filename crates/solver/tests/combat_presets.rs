@@ -87,7 +87,6 @@ fn mk_slot(
     };
     SlotLoadoutInput {
         operator_id: op.id.clone(),
-        operator_name: op.name.clone(),
         level: 90,
         elite: 4,
         potential: 0,
@@ -113,7 +112,6 @@ fn mk_slot(
 fn empty_slot() -> SlotLoadoutInput {
     SlotLoadoutInput {
         operator_id: String::new(),
-        operator_name: String::new(),
         level: 90,
         elite: 4,
         potential: 0,
@@ -140,8 +138,43 @@ fn op_id_from_slug(slug: &str) -> OperatorId {
     OperatorId::from_id_or_alias(slug).unwrap_or_else(|| panic!("unknown slug {slug}"))
 }
 
-fn op_name(op: OperatorId) -> &'static str {
-    &cat().operator_by_id(op.as_char_id()).unwrap().name
+fn op_slug_from_id(char_id: &str) -> &str {
+    OperatorId::from_id_or_alias(char_id)
+        .map(|op| op.as_slug())
+        .unwrap_or(char_id)
+}
+
+fn format_skill_slot(slot: SkillSlotKey) -> &'static str {
+    match slot {
+        SkillSlotKey::Attack => "attack",
+        SkillSlotKey::Battle => "battle",
+        SkillSlotKey::Combo => "combo",
+        SkillSlotKey::Ultimate => "ultimate",
+    }
+}
+
+fn format_role_badge(badge: RoleBadgeKey) -> &'static str {
+    match badge {
+        RoleBadgeKey::JetSubCore => "jet_sub_core",
+        RoleBadgeKey::ArcaneWisd => "arcane_wisd",
+        RoleBadgeKey::ArcaneWill => "arcane_will",
+    }
+}
+
+fn format_mastery_groups(groups: &[Vec<SkillSlotKey>]) -> String {
+    if groups.is_empty() {
+        return "none".to_string();
+    }
+    groups
+        .iter()
+        .map(|g| {
+            g.iter()
+                .map(|&sk| format_skill_slot(sk))
+                .collect::<Vec<_>>()
+                .join(" = ")
+        })
+        .collect::<Vec<_>>()
+        .join(" > ")
 }
 
 fn preset_by_id(id: &str) -> &'static RawPresetDef {
@@ -166,7 +199,7 @@ fn build_preset_req(preset: &RawPresetDef, gear_scope: GearScope) -> CombatSolve
     let pinned_main_control = preset
         .pinned_main
         .as_deref()
-        .map(|slug| op_name(op_id_from_slug(slug)).to_string());
+        .map(|slug| op_id_from_slug(slug).as_char_id().to_string());
     CombatSolveRequest {
         squad,
         target: default_target(),
@@ -248,20 +281,21 @@ fn assert_preset_solve_clean<'a>(
                 cue.blocked_reason.is_none(),
                 "{label} [{:?}] blocked cue: {}",
                 tier_rep.tier,
-                cue.action_label
+                cue.action_key
             );
             assert!(
                 cue.coverage_warning.is_none(),
                 "{label} [{:?}] coverageWarning: {} ({:?})",
                 tier_rep.tier,
-                cue.action_label,
+                cue.action_key,
                 cue.coverage_warning
             );
             assert!(
-                cue.cue_badge.chars().count() <= 6,
-                "{label} [{:?}] cueBadge {:?} exceeds 6 chars",
+                cue.cue_hint_key.is_ascii(),
+                "{label} [{:?}] cue_hint_key must be ASCII for {}: {:?}",
                 tier_rep.tier,
-                cue.cue_badge
+                cue.action_key,
+                cue.cue_hint_key
             );
         }
         let pans = combat::compute_panels(&ComputePanelsRequest {
@@ -273,7 +307,7 @@ fn assert_preset_solve_clean<'a>(
                 Some("suit_generaltype"),
                 "{label} [{:?}] operator {} fell back to beginner suit",
                 tier_rep.tier,
-                p.operator_name
+                p.operator_id
             );
         }
     }
@@ -290,7 +324,7 @@ fn assert_si_opens_every_round(tiers: &[TierSolutionReport], label: &str) {
             tier.tier
         );
         assert_eq!(c0.action, InstructionActionKind::Battle);
-        assert_eq!(c0.action_label, "河山共影");
+        assert!(c0.form_id.is_empty() || c0.form_id == "battle");
 
         let charge_sec = tier
             .sections
@@ -360,7 +394,7 @@ fn solve_offmeta(
         for cue in &tr.cues {
             assert!(cue.blocked_reason.is_none());
             assert!(cue.coverage_warning.is_none());
-            assert!(cue.cue_badge.chars().count() <= 6);
+            assert!(cue.cue_hint_key.is_ascii());
         }
     }
     (req, resp)
@@ -369,7 +403,8 @@ fn solve_offmeta(
 #[derive(Serialize)]
 struct PresetTierBrief {
     main_control: String,
-    cycle_badge: String,
+    cycle_kind: CycleSummaryKind,
+    charge_repeats: u8,
     elapsed_sec: f64,
     elapsed_dps_k: f64,
     button_presses: u32,
@@ -388,8 +423,9 @@ struct PresetSnapshot {
 
 fn tier_brief(t: &TierSolutionReport) -> PresetTierBrief {
     PresetTierBrief {
-        main_control: t.main_control_operator.clone(),
-        cycle_badge: t.cycle_badge.clone(),
+        main_control: op_slug_from_id(&t.main_control_operator_id).to_string(),
+        cycle_kind: t.cycle_kind,
+        charge_repeats: t.charge_repeat_count,
         elapsed_sec: (t.elapsed_ms as f64 / 100.0).round() / 10.0,
         elapsed_dps_k: (t.elapsed_dps / 100.0).round() / 10.0,
         button_presses: t.button_press_count,
@@ -424,23 +460,33 @@ fn build_preset_snapshot(
                 .and_then(|p| p.active_suit_id.as_deref())
                 .unwrap_or("scatter");
             let stance = pan
-                .and_then(|p| p.active_stance.as_deref())
-                .map(|s| format!(" ({s})"))
+                .and_then(|p| p.stance_badge)
+                .map(|b| format!(" ({})", format_role_badge(b)))
                 .unwrap_or_default();
-            format!("{}: {} / {suit}{stance}", g.operator_name, g.weapon_id)
+            format!(
+                "{}: {} / {suit}{stance}",
+                op_slug_from_id(&g.operator_id),
+                g.weapon_id
+            )
         })
         .collect();
     let std_mastery: Vec<String> = std
         .mastery_by_slot
         .iter()
-        .map(|m| format!("{}: {}", m.operator_name, m.expression))
+        .map(|m| {
+            format!(
+                "{}: {}",
+                op_slug_from_id(&m.operator_id),
+                format_mastery_groups(&m.tier_groups)
+            )
+        })
         .collect();
     let std_steps: Vec<String> = std
         .cues
         .iter()
         .map(|c| match c.press_number {
-            Some(n) => format!("#{n} {} {}", c.operator_name, c.action_label),
-            None => format!("[hold] {}", c.action_label),
+            Some(n) => format!("#{n} {} {}", op_slug_from_id(&c.operator_id), c.action_key),
+            None => format!("[hold] {}", c.action_key),
         })
         .collect();
     PresetSnapshot {
@@ -504,14 +550,13 @@ fn test_presets_featured_keep_weapons() {
         assert_eq!(std.mastery_by_slot.len(), 4);
         for m in &std.mastery_by_slot {
             assert_eq!(m.skills.len(), 4);
-            assert!(!m.expression.is_empty());
             assert!(m.full_m3_team_gain_pct >= 0.0);
-            if m.expression.contains(" = ") {
+            if m.tier_groups.iter().any(|g| g.len() >= 2) {
                 saw_equal_priority_tie = true;
             }
             if m.skills[0].casts == 0 {
-                assert_eq!(m.skills[0].priority_tier, 0);
-                assert_eq!(m.skills[0].tier_label, "可缓");
+                assert_eq!(m.skills[0].rank, 0);
+                assert_eq!(m.skills[0].tier, MasteryTier::Defer);
             }
         }
 
@@ -524,7 +569,7 @@ fn test_presets_featured_keep_weapons() {
                     .find(|s| s.kind == SectionKind::ChargeLoop)
                     .unwrap();
                 assert!(ice_charge.has_tail_variation);
-                assert!(ice_charge.title.contains("充能铺垫"));
+                assert!(ice_charge.repeat_count >= 2);
                 let round_sigs: BTreeSet<Vec<(u8, u8, &str)>> = ice_charge
                     .round_program_indices
                     .iter()
@@ -545,7 +590,7 @@ fn test_presets_featured_keep_weapons() {
                     .iter()
                     .find(|m| m.operator_id == OperatorId::LastRite.as_char_id())
                     .unwrap();
-                assert!(lr_m.expression.contains(" = "));
+                assert!(lr_m.tier_groups.iter().any(|g| g.len() >= 2));
 
                 let mut ink_req = req.clone();
                 ink_req.derived_policies.push(DerivedPolicyEntry {
@@ -560,8 +605,8 @@ fn test_presets_featured_keep_weapons() {
                     .find(|t| t.tier == TierKey::Standard)
                     .unwrap();
                 assert!(ink_std.feasible);
-                assert!(ink_std.cues.iter().any(|c| c.action_label == "起墨"));
-                assert!(ink_std.cues.iter().any(|c| c.action_label == "收笔"));
+                assert!(ink_std.cues.iter().any(|c| c.form_id == "si_ink_open"));
+                assert!(ink_std.cues.iter().any(|c| c.form_id == "si_ink_close"));
             }
             "fire_laevatain_si" => {
                 assert_si_opens_every_round(&resp.tiers, &preset.id);
@@ -570,7 +615,7 @@ fn test_presets_featured_keep_weapons() {
                 for tier in &resp.tiers {
                     let c0 = &tier.cues[0];
                     assert_eq!(c0.operator_id, OperatorId::Liino.as_char_id());
-                    assert_eq!(c0.action_label, "闪耀焦点");
+                    assert_eq!(c0.action, InstructionActionKind::Battle);
                     assert!(c0.press_combat_ms <= 100);
                     assert_eq!(c0.sp_before, 200.0);
                     assert_eq!(c0.sp_cost, 25.0);
@@ -598,7 +643,7 @@ fn test_presets_featured_keep_weapons() {
                     .iter()
                     .find(|s| s.kind == SectionKind::ChargeLoop)
                     .unwrap();
-                assert!(phys_easy_charge.title.contains("充能"));
+                assert_eq!(phys_easy_charge.kind, SectionKind::ChargeLoop);
                 assert!(easy.button_press_count <= std.button_press_count + 2);
             }
             _ => {}
@@ -695,7 +740,8 @@ fn test_offmeta_phys_and_rossi() {
                 >= 1
         );
         assert!(tr.cues.iter().any(|c| {
-            c.operator_id == OperatorId::ArgentFlow.as_char_id() && c.action_label == "奔霆"
+            c.operator_id == OperatorId::ArgentFlow.as_char_id()
+                && c.variant_key.as_deref() == Some("argent_flow_benting")
         }));
         let mifu = tr
             .by_operator
@@ -704,12 +750,12 @@ fn test_offmeta_phys_and_rossi() {
             .unwrap();
         assert!(mifu.ult_casts >= 1);
         assert!(mifu.battle_casts >= 2);
-        for lbl in ["追形", "开天"] {
+        for form in ["mifu_s2", "mifu_s3"] {
             assert!(
                 tr.cues.iter().any(|c| {
-                    c.operator_id == OperatorId::Mifu.as_char_id() && c.action_label.contains(lbl)
+                    c.operator_id == OperatorId::Mifu.as_char_id() && c.form_id == form
                 }),
-                "expected Mifu enhanced stage {lbl:?} in {:?}",
+                "expected Mifu enhanced stage {form:?} in {:?}",
                 tr.tier
             );
         }
@@ -718,7 +764,7 @@ fn test_offmeta_phys_and_rossi() {
         .multi_lane
         .hits
         .iter()
-        .find(|h| h.label == "殷雷 猛击引爆" && h.damage > 0.0)
+        .find(|h| h.hit_key == "argent_flow_yinlei_crush" && h.damage > 0.0)
         .unwrap();
     let crush_cue = std
         .cues
@@ -727,7 +773,7 @@ fn test_offmeta_phys_and_rossi() {
             Some(c.program_index) == yinlei_crush.program_index
                 && c.reaction_breakdown
                     .as_ref()
-                    .is_some_and(|rb| rb.hit_label == "猛击反应")
+                    .is_some_and(|rb| rb.hit_key == "reaction_crush")
         })
         .unwrap();
     let mult = crush_cue
@@ -761,7 +807,8 @@ fn test_offmeta_phys_and_rossi() {
         assert!(rossi.ult_casts >= 1);
         assert!(rossi.combo_casts >= 2);
         assert!(tr.cues.iter().any(|c| {
-            c.operator_id == OperatorId::Rossi.as_char_id() && c.action_label == "燎影时刻"
+            c.operator_id == OperatorId::Rossi.as_char_id()
+                && c.action == InstructionActionKind::Ultimate
         }));
         assert!(tr.cues.iter().any(|c| {
             c.operator_id == OperatorId::Rossi.as_char_id() && c.form_id == "rossi_combo_p2"
@@ -1005,11 +1052,12 @@ fn test_openers_mastery_and_architectural_invariants() {
         let c0 = &tier.cues[0];
         let c1 = &tier.cues[1];
         assert_eq!(c0.operator_id, OperatorId::Liino.as_char_id());
-        assert_eq!(c0.action_label, "闪耀焦点");
+        assert_eq!(c0.action, InstructionActionKind::Battle);
         assert_eq!(c0.sp_before, 200.0);
         assert_eq!(c0.sp_after, 175.0);
         assert_eq!(c1.operator_id, OperatorId::Si.as_char_id());
-        assert_eq!(c1.action_label, "河山共影");
+        assert_eq!(c1.action, InstructionActionKind::Battle);
+        assert!(c1.form_id.is_empty() || c1.form_id == "battle");
         assert!(c1.press_combat_ms <= 400);
     }
 
@@ -1028,8 +1076,8 @@ fn test_openers_mastery_and_architectural_invariants() {
         .iter()
         .find(|m| m.operator_id == OperatorId::LastRite.as_char_id())
         .unwrap();
-    assert!(lr_lv9.skills[2].priority_tier <= 2);
-    assert!(lr_lv9.skills[3].priority_tier <= 2);
+    assert!(lr_lv9.skills[2].rank <= 2);
+    assert!(lr_lv9.skills[3].rank <= 2);
     assert!(lr_lv9.full_m3_team_gain_pct > 5.0 && lr_lv9.full_m3_team_gain_pct < 30.0);
 
     // 3. Wulfgard U->B replay
@@ -1044,12 +1092,10 @@ fn test_openers_mastery_and_architectural_invariants() {
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 30.0,
         main_control_operator_id: OperatorId::Laevatain.as_char_id().to_string(),
-        main_control_operator: op_name(OperatorId::Laevatain).to_string(),
         program: vec![
             ProgramInstruction {
                 slot: 1,
                 operator_id: OperatorId::Wulfgard.as_char_id().to_string(),
-                operator_name: op_name(OperatorId::Wulfgard).to_string(),
                 action: InstructionActionKind::Ultimate,
                 form_id: None,
                 cue: CueConditionKind::OnReady,
@@ -1062,7 +1108,6 @@ fn test_openers_mastery_and_architectural_invariants() {
             ProgramInstruction {
                 slot: 1,
                 operator_id: OperatorId::Wulfgard.as_char_id().to_string(),
-                operator_name: op_name(OperatorId::Wulfgard).to_string(),
                 action: InstructionActionKind::Battle,
                 form_id: None,
                 cue: CueConditionKind::OnReady,
@@ -1169,12 +1214,10 @@ fn test_openers_mastery_and_architectural_invariants() {
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 30.0,
         main_control_operator_id: OperatorId::Si.as_char_id().to_string(),
-        main_control_operator: op_name(OperatorId::Si).to_string(),
         program: vec![
             ProgramInstruction {
                 slot: 0,
                 operator_id: OperatorId::Si.as_char_id().to_string(),
-                operator_name: op_name(OperatorId::Si).to_string(),
                 action: InstructionActionKind::Battle,
                 form_id: None,
                 cue: CueConditionKind::OnReady,
@@ -1187,7 +1230,6 @@ fn test_openers_mastery_and_architectural_invariants() {
             ProgramInstruction {
                 slot: 1,
                 operator_id: OperatorId::LastRite.as_char_id().to_string(),
-                operator_name: op_name(OperatorId::LastRite).to_string(),
                 action: InstructionActionKind::Ultimate,
                 form_id: None,
                 cue: CueConditionKind::OnReady,
@@ -1206,7 +1248,7 @@ fn test_openers_mastery_and_architectural_invariants() {
         .multi_lane
         .hits
         .iter()
-        .find(|h| h.label.contains("笔意"))
+        .find(|h| h.hit_key == "pool_natural_settle")
     {
         assert!(hit.combat_ms >= 19_900);
     }
@@ -1220,11 +1262,9 @@ fn test_openers_mastery_and_architectural_invariants() {
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 30.0,
         main_control_operator_id: OperatorId::Yvonne.as_char_id().to_string(),
-        main_control_operator: op_name(OperatorId::Yvonne).to_string(),
         program: vec![ProgramInstruction {
             slot: 0,
             operator_id: OperatorId::Yvonne.as_char_id().to_string(),
-            operator_name: op_name(OperatorId::Yvonne).to_string(),
             action: InstructionActionKind::Ultimate,
             form_id: None,
             cue: CueConditionKind::OnReady,
@@ -1243,7 +1283,6 @@ fn test_openers_mastery_and_architectural_invariants() {
         ProgramInstruction {
             slot: 0,
             operator_id: OperatorId::Si.as_char_id().to_string(),
-            operator_name: op_name(OperatorId::Si).to_string(),
             action: InstructionActionKind::Plunge,
             form_id: None,
             cue: CueConditionKind::InsideField,
@@ -1256,7 +1295,6 @@ fn test_openers_mastery_and_architectural_invariants() {
         ProgramInstruction {
             slot: 3,
             operator_id: OperatorId::Arcane.as_char_id().to_string(),
-            operator_name: op_name(OperatorId::Arcane).to_string(),
             action: InstructionActionKind::UltimateP2,
             form_id: None,
             cue: CueConditionKind::AfterP2Open,
@@ -1269,7 +1307,6 @@ fn test_openers_mastery_and_architectural_invariants() {
         ProgramInstruction {
             slot: 0,
             operator_id: OperatorId::Si.as_char_id().to_string(),
-            operator_name: op_name(OperatorId::Si).to_string(),
             action: InstructionActionKind::Hold,
             form_id: None,
             cue: CueConditionKind::OnReady,
@@ -1286,7 +1323,6 @@ fn test_openers_mastery_and_architectural_invariants() {
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 30.0,
         main_control_operator_id: OperatorId::Si.as_char_id().to_string(),
-        main_control_operator: op_name(OperatorId::Si).to_string(),
         program: illegal_prog.clone(),
         benchmark_program: None,
     });
@@ -1311,12 +1347,10 @@ fn test_openers_mastery_and_architectural_invariants() {
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 30.0,
         main_control_operator_id: OperatorId::Si.as_char_id().to_string(),
-        main_control_operator: op_name(OperatorId::Si).to_string(),
         program: vec![
             ProgramInstruction {
                 slot: 1,
                 operator_id: OperatorId::LastRite.as_char_id().to_string(),
-                operator_name: op_name(OperatorId::LastRite).to_string(),
                 action: InstructionActionKind::Ultimate,
                 form_id: None,
                 cue: CueConditionKind::OnReady,
@@ -1329,7 +1363,6 @@ fn test_openers_mastery_and_architectural_invariants() {
             ProgramInstruction {
                 slot: 1,
                 operator_id: OperatorId::LastRite.as_char_id().to_string(),
-                operator_name: op_name(OperatorId::LastRite).to_string(),
                 action: InstructionActionKind::Ultimate,
                 form_id: None,
                 cue: CueConditionKind::OnReady,
@@ -1350,7 +1383,7 @@ fn test_openers_mastery_and_architectural_invariants() {
             .find(|c| c.operator_id == OperatorId::LastRite.as_char_id())
             .unwrap()
             .status,
-        ChargeStatusKind::Deficit
+        ChargeStatusCode::Deficit
     );
 }
 
@@ -1369,7 +1402,6 @@ fn replay_for_target(
         scenario,
         timed_seconds: 30.0,
         main_control_operator_id: main_ctrl.as_char_id().to_string(),
-        main_control_operator: op_name(main_ctrl).to_string(),
         program: program.to_vec(),
         benchmark_program: None,
     });
@@ -1377,12 +1409,12 @@ fn replay_for_target(
     res.report.unwrap()
 }
 
-fn max_medallion_stacks(rep: &TierSolutionReport, label: &str) -> u8 {
+fn max_medallion_stacks(rep: &TierSolutionReport, badge_key: &str) -> u8 {
     rep.multi_lane
         .hud_keyframes
         .iter()
         .flat_map(|kf| kf.medallions.iter())
-        .filter(|m| m.label == label)
+        .filter(|m| m.badge_key == badge_key)
         .filter_map(|m| m.stacks)
         .max()
         .unwrap_or(0)
@@ -1402,7 +1434,6 @@ fn test_multi_target_mechanics_and_single_target_parity() {
         ProgramInstruction {
             slot: 3, // Akekuri AoE Fire infliction
             operator_id: String::new(),
-            operator_name: String::new(),
             action: InstructionActionKind::Battle,
             form_id: None,
             cue: CueConditionKind::Immediate,
@@ -1415,7 +1446,6 @@ fn test_multi_target_mechanics_and_single_target_parity() {
         ProgramInstruction {
             slot: 0, // Laevatain Battle
             operator_id: String::new(),
-            operator_name: String::new(),
             action: InstructionActionKind::Battle,
             form_id: None,
             cue: CueConditionKind::AfterFinalStrike,
@@ -1428,7 +1458,6 @@ fn test_multi_target_mechanics_and_single_target_parity() {
         ProgramInstruction {
             slot: 0, // Laevatain Combo
             operator_id: String::new(),
-            operator_name: String::new(),
             action: InstructionActionKind::Combo,
             form_id: None,
             cue: CueConditionKind::OnReady,
@@ -1493,7 +1522,6 @@ fn test_multi_target_mechanics_and_single_target_parity() {
     let dp_battle_prog = vec![ProgramInstruction {
         slot: 0,
         operator_id: String::new(),
-        operator_name: String::new(),
         action: InstructionActionKind::Battle,
         form_id: None,
         cue: CueConditionKind::Immediate,
@@ -1547,7 +1575,6 @@ fn test_multi_target_mechanics_and_single_target_parity() {
     let dp_ult_prog = vec![ProgramInstruction {
         slot: 0,
         operator_id: String::new(),
-        operator_name: String::new(),
         action: InstructionActionKind::Ultimate,
         form_id: None,
         cue: CueConditionKind::Immediate,
@@ -1572,12 +1599,12 @@ fn test_multi_target_mechanics_and_single_target_parity() {
         &dp_ult_prog,
     );
     assert_eq!(
-        max_medallion_stacks(&dp_u1, "备菜"),
+        max_medallion_stacks(&dp_u1, "da_pan_prep"),
         1,
         "Da Pan Ult vs 1 target should grant 1 备菜 stack"
     );
     assert_eq!(
-        max_medallion_stacks(&dp_u2, "备菜"),
+        max_medallion_stacks(&dp_u2, "da_pan_prep"),
         2,
         "Da Pan Ult vs 2 targets should grant 2 备菜 stacks"
     );
@@ -1599,12 +1626,12 @@ fn test_multi_target_mechanics_and_single_target_parity() {
         &dp_battle_prog,
     );
     assert_eq!(
-        max_medallion_stacks(&cq_b1, "斩锋"),
+        max_medallion_stacks(&cq_b1, "chen_qianyu_edge"),
         1,
         "Chen Qianyu Battle vs 1 target should grant 1 斩锋 stack"
     );
     assert_eq!(
-        max_medallion_stacks(&cq_b3, "斩锋"),
+        max_medallion_stacks(&cq_b3, "chen_qianyu_edge"),
         3,
         "Chen Qianyu Battle vs 3 targets should grant 3 斩锋 stacks"
     );

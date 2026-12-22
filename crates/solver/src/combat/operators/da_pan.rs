@@ -1,7 +1,7 @@
-use crate::combat::api::{Elem, HudBadgeSpec};
+use crate::combat::api::{TargetStateReq, ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -20,7 +20,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     combo_cd_ms: u64,
@@ -56,7 +55,6 @@ impl OperatorKit for Kit {
         let prep_dur_ms = if view.potential >= 2 { 30_000 } else { 20_000 };
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "display_atk_scale", 3.0),
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -74,6 +72,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::SubCore
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::TargetMaxArmorBreak
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -109,14 +111,14 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             300,
             860,
             Cue::BattleWokToss,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "挑飞叠破防";
+        battle.cue_hint_key = "launch_stack_break";
         battle.visual_tag = "airborne";
         battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
@@ -126,21 +128,19 @@ impl OperatorKit for Kit {
         } else {
             self.combo_cd_ms
         };
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "加料！尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if view.target_break_stacks < 4 {
             Some(MoveBlock::NeedsTargetState {
-                hint: "目标破防未满4层，加料！未解锁",
+                state: TargetStateReq::ArmorBreak,
+                min_stacks: Some(4),
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             eff_cd,
             300,
             820,
@@ -149,21 +149,21 @@ impl OperatorKit for Kit {
         );
         combo.consumes_combo_prompt = false;
         combo.consumes_team_reaction_for_self = true;
-        combo.cue_hint = "猛击清破防";
+        combo.cue_hint_key = "crush_consume_break";
         combo.visual_tag = "crush";
         combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1350,
             1020,
             [(380, Cue::UltStirFry)],
             view.ult_block(),
         );
-        ult.cue_hint = "叠2层破防";
+        ult.cue_hint_key = "stack_2_break";
         ult.visual_tag = "break";
         ult.elem_hint = Some(Elem::Physical);
         out.push(ult);
@@ -201,7 +201,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -219,7 +219,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     15.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -258,7 +258,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     20.0,
                 );
                 hit.hit_segments = 7;
@@ -283,7 +283,7 @@ impl OperatorKit for Kit {
             && consumed_break_stacks > 0
             && self.crush_dmg_per_stack > 0.0
         {
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg("da_pan_crush_phys", "勾芡物理增伤",
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg("da_pan_crush_phys",
                 ElemFilter::Exact(Elem::Physical),
                 self.crush_dmg_per_stack * (consumed_break_stacks.min(4) as f64),
                 10_000,
@@ -301,15 +301,16 @@ impl OperatorKit for Kit {
             let rem = (state.prep_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Physical,
-                label: "备菜".to_string(),
-                value_text: format!("{}次", state.prep_charges),
+                badge_key: "da_pan_prep".to_string(),
                 icon_slot: "ultimate".to_string(),
                 stacks: Some(state.prep_charges),
                 max_stacks: Some(self.prep_max_charges.max(1)),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(self.prep_dur_ms as f64 / 1000.0),
+                value: None,
             });
         }
     }

@@ -195,9 +195,12 @@ fn search_one_round_templates<'a>(
                             None | Some(MoveBlock::ActorBusy { .. }) => {
                                 cues_to_try.push((CueConditionKind::OnReady, 0));
                             }
-                            Some(MoveBlock::Cooldown {
-                                remain_combat_ms, ..
-                            }) if remain_combat_ms <= 3_500
+                            Some(
+                                MoveBlock::SkillCooldown {
+                                    remain_combat_ms, ..
+                                }
+                                | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
+                            ) if remain_combat_ms <= 3_500
                                 && cur_st
                                     .world
                                     .active_prompt_for_slot(slot_idx as u8)
@@ -230,7 +233,8 @@ fn search_one_round_templates<'a>(
                                     mv.block,
                                     Some(
                                         MoveBlock::InsufficientSp { .. }
-                                            | MoveBlock::Cooldown { .. }
+                                            | MoveBlock::SkillCooldown { .. }
+                                            | MoveBlock::StanceSwitchCooldown { .. }
                                             | MoveBlock::ActorBusy { .. }
                                     )
                                 ) =>

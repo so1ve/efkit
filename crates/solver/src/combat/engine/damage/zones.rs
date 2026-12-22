@@ -1,4 +1,4 @@
-use crate::combat::api::{BuffCoverageSpan, Elem};
+use crate::combat::api::{BuffCategory, BuffCoverageSpan, Elem, ModifierSourceEntry};
 use crate::combat::engine::observers::TraceSink;
 use crate::combat::engine::world::{BuffEntry, SquadSlotStatic, WorldState};
 use crate::combat::equipment::hooks::{
@@ -10,6 +10,16 @@ use crate::combat::operators::{
     HitSkillKind, SkillMask,
 };
 
+#[inline]
+fn mod_src(key: &'static str, value: f64) -> ModifierSourceEntry {
+    ModifierSourceEntry {
+        key: key.to_string(),
+        value,
+        stacks: None,
+        elem: None,
+    }
+}
+
 pub fn upsert_buff(
     world: &mut WorldState,
     owner_slot: u8,
@@ -19,8 +29,6 @@ pub fn upsert_buff(
     let now = world.clock.combat_ms;
     let exp = now + req.dur_combat_ms;
     let elapsed_now = world.clock.elapsed_ms;
-    // `OtherAllies` auras stay per-owner in `world.buffs` so two wearers still buff each other
-    // while `deal_hit_damage` deduplicates `SharedAura` entries via max.
     let collapse_across_owners = matches!(
         req.stack_mode,
         BuffStackMode::SharedAura | BuffStackMode::SharedStack { .. }
@@ -57,7 +65,6 @@ pub fn upsert_buff(
                 existing.stacks = 1;
             }
         }
-        existing.label = req.label;
         existing.elem_filter = req.elem_filter;
         existing.expires_combat_ms = if alive {
             existing.expires_combat_ms.max(exp)
@@ -69,7 +76,6 @@ pub fn upsert_buff(
         eff_value = req.value;
         world.buffs.push(BuffEntry {
             key: req.key,
-            label: req.label,
             owner_slot,
             target: req.target,
             stat: req.stat,
@@ -82,7 +88,6 @@ pub fn upsert_buff(
         });
     }
 
-    // Extend live trace buff span on refresh, or open a new span if expired/new
     if let Some(trace) = trace {
         let owner_fslot = world.formation_slot(owner_slot);
         let span_key = if collapse_across_owners {
@@ -91,18 +96,10 @@ pub fn upsert_buff(
             format!("{}_{}", req.key, owner_fslot)
         };
         let cat = match req.stat {
-            BuffStat::Vuln | BuffStat::ConductOmni => "vuln",
-            BuffStat::Amp => "amp",
-            BuffStat::ResShred => "shred",
-            _ => "buff",
-        };
-        let val_lbl = match req.stat {
-            BuffStat::ResShred => format!("-{:.0}%抗", eff_value),
-            BuffStat::DmgReduction => format!("减伤+{:.0}%", eff_value * 100.0),
-            BuffStat::ConductOmni => "全属性导电".to_string(),
-            BuffStat::CrushScale => format!("猛击x{:.2}", eff_value),
-            BuffStat::ArtsIntensity => format!("+{:.0}技艺", eff_value),
-            _ => format!("+{:.0}%", eff_value * 100.0),
+            BuffStat::Vuln | BuffStat::ConductOmni => BuffCategory::Vuln,
+            BuffStat::Amp => BuffCategory::Amp,
+            BuffStat::ResShred => BuffCategory::Shred,
+            _ => BuffCategory::Buff,
         };
         if let Some(live_span) = trace
             .buff_spans
@@ -114,19 +111,20 @@ pub fn upsert_buff(
                 live_span.end_combat_ms = exp;
                 live_span.end_elapsed_ms = elapsed_now + (exp - now);
             }
-            live_span.value_label = val_lbl;
+            live_span.value = eff_value;
         } else {
             trace.buff_spans.push(BuffCoverageSpan {
                 key: span_key,
-                label: req.label.to_string(),
-                category: cat.to_string(),
+                buff_key: req.key.to_string(),
+                category: cat,
                 scope: req.target.scope(),
+                stat: req.stat.api_kind(),
                 owner_slot: Some(owner_fslot),
                 element: match req.elem_filter {
                     ElemFilter::Exact(e) => Some(e),
                     _ => None,
                 },
-                value_label: val_lbl,
+                value: eff_value,
                 start_elapsed_ms: elapsed_now,
                 end_elapsed_ms: elapsed_now + req.dur_combat_ms,
                 start_combat_ms: now,
@@ -138,10 +136,10 @@ pub fn upsert_buff(
 
 #[derive(Default)]
 pub(super) struct HitZoneTrace {
-    pub(super) dmg_sources: Vec<String>,
-    pub(super) amp_sources: Vec<String>,
-    pub(super) vuln_sources: Vec<String>,
-    pub(super) res_sources: Vec<String>,
+    pub(super) dmg_sources: Vec<ModifierSourceEntry>,
+    pub(super) amp_sources: Vec<ModifierSourceEntry>,
+    pub(super) vuln_sources: Vec<ModifierSourceEntry>,
+    pub(super) res_sources: Vec<ModifierSourceEntry>,
     pub(super) active_coverages: Vec<String>,
 }
 
@@ -219,32 +217,33 @@ pub(super) fn accumulate_hit_zones(
         if trace_enabled {
             trace
                 .dmg_sources
-                .push(format!("对失衡增伤 +{:.1}%", r.broken_dmg_bonus * 100.0));
+                .push(mod_src("panel_broken_dmg", r.broken_dmg_bonus));
         }
     }
 
     if trace_enabled {
         if elem_arr[hit_elem.idx()] > 1e-4 {
-            trace.dmg_sources.push(format!(
-                "面板{}增伤 +{:.1}%",
-                hit_elem.zh_label(),
-                elem_arr[hit_elem.idx()] * 100.0
-            ));
+            trace.dmg_sources.push(ModifierSourceEntry {
+                key: "panel_elem_dmg".to_string(),
+                value: elem_arr[hit_elem.idx()],
+                stacks: None,
+                elem: Some(hit_elem),
+            });
         }
         if is_spell && r.spell_dmg_bonus > 1e-4 {
             trace
                 .dmg_sources
-                .push(format!("面板法术增伤 +{:.1}%", r.spell_dmg_bonus * 100.0));
+                .push(mod_src("panel_spell_dmg", r.spell_dmg_bonus));
         }
         if r.all_dmg_bonus > 1e-4 {
             trace
                 .dmg_sources
-                .push(format!("面板全伤 +{:.1}%", r.all_dmg_bonus * 100.0));
+                .push(mod_src("panel_all_dmg", r.all_dmg_bonus));
         }
         if hit.extra_dmg_bonus > 1e-4 {
             trace
                 .dmg_sources
-                .push(format!("招式独立增伤 +{:.1}%", hit.extra_dmg_bonus * 100.0));
+                .push(mod_src("move_extra_dmg", hit.extra_dmg_bonus));
         }
     }
 
@@ -253,37 +252,30 @@ pub(super) fn accumulate_hit_zones(
             HitSkillKind::Attack => {
                 dmg_bonus += r.normal_attack_dmg_bonus;
                 if trace_enabled && r.normal_attack_dmg_bonus > 1e-4 {
-                    trace.dmg_sources.push(format!(
-                        "普攻增伤 +{:.1}%",
-                        r.normal_attack_dmg_bonus * 100.0
-                    ));
+                    trace
+                        .dmg_sources
+                        .push(mod_src("panel_attack_dmg", r.normal_attack_dmg_bonus));
                 }
             }
             HitSkillKind::Battle => {
                 let add = r.all_skill_dmg_bonus + r.battle_skill_dmg_bonus;
                 dmg_bonus += add;
                 if trace_enabled && add > 1e-4 {
-                    trace
-                        .dmg_sources
-                        .push(format!("战技增伤 +{:.1}%", add * 100.0));
+                    trace.dmg_sources.push(mod_src("panel_battle_dmg", add));
                 }
             }
             HitSkillKind::Combo => {
                 let add = r.all_skill_dmg_bonus + r.combo_skill_dmg_bonus;
                 dmg_bonus += add;
                 if trace_enabled && add > 1e-4 {
-                    trace
-                        .dmg_sources
-                        .push(format!("连携增伤 +{:.1}%", add * 100.0));
+                    trace.dmg_sources.push(mod_src("panel_combo_dmg", add));
                 }
             }
             HitSkillKind::Ultimate => {
                 let add = r.all_skill_dmg_bonus + r.ult_skill_dmg_bonus;
                 dmg_bonus += add;
                 if trace_enabled && add > 1e-4 {
-                    trace
-                        .dmg_sources
-                        .push(format!("终结技增伤 +{:.1}%", add * 100.0));
+                    trace.dmg_sources.push(mod_src("panel_ult_dmg", add));
                 }
             }
             HitSkillKind::Other => {}
@@ -297,11 +289,11 @@ pub(super) fn accumulate_hit_zones(
     if trace_enabled && hit.ignore_res > 1e-4 {
         trace
             .res_sources
-            .push(format!("无视抗性 -{:.0}%", hit.ignore_res));
+            .push(mod_src("ignore_res", -hit.ignore_res));
     }
     let mut gear_team_others_atk = 0.0_f64;
     let mut team_others_dmg = 0.0_f64;
-    let mut team_others_label: Option<&'static str> = None;
+    let mut team_others_key: Option<&'static str> = None;
     let mut consumed_next_combo = false;
     let mut has_conduct_omni = false;
 
@@ -333,7 +325,7 @@ pub(super) fn accumulate_hit_zones(
                     {
                         if b.value > team_others_dmg {
                             team_others_dmg = b.value;
-                            team_others_label = Some(b.label);
+                            team_others_key = Some(b.key);
                         }
                     } else {
                         dmg_bonus += b.value;
@@ -341,11 +333,17 @@ pub(super) fn accumulate_hit_zones(
                             consumed_next_combo = true;
                         }
                         if trace_enabled {
-                            trace
-                                .dmg_sources
-                                .push(format!("{} +{:.1}%", b.label, b.value * 100.0));
+                            trace.dmg_sources.push(ModifierSourceEntry {
+                                key: b.key.to_string(),
+                                value: b.value,
+                                stacks: (b.stacks > 1).then_some(b.stacks),
+                                elem: match b.elem_filter {
+                                    ElemFilter::Exact(e) => Some(e),
+                                    _ => None,
+                                },
+                            });
                             if b.target == BuffTarget::AllAllies {
-                                trace.active_coverages.push(b.label.to_string());
+                                trace.active_coverages.push(b.key.to_string());
                             }
                         }
                     }
@@ -355,10 +353,16 @@ pub(super) fn accumulate_hit_zones(
                 if elem_ok {
                     amp += b.value;
                     if trace_enabled {
-                        trace
-                            .amp_sources
-                            .push(format!("{} +{:.1}%", b.label, b.value * 100.0));
-                        trace.active_coverages.push(b.label.to_string());
+                        trace.amp_sources.push(ModifierSourceEntry {
+                            key: b.key.to_string(),
+                            value: b.value,
+                            stacks: (b.stacks > 1).then_some(b.stacks),
+                            elem: match b.elem_filter {
+                                ElemFilter::Exact(e) => Some(e),
+                                _ => None,
+                            },
+                        });
+                        trace.active_coverages.push(b.key.to_string());
                     }
                 }
             }
@@ -369,10 +373,16 @@ pub(super) fn accumulate_hit_zones(
                         elem_specific_vuln[e.idx()] += b.value;
                     }
                     if trace_enabled {
-                        trace
-                            .vuln_sources
-                            .push(format!("{} +{:.1}%", b.label, b.value * 100.0));
-                        trace.active_coverages.push(b.label.to_string());
+                        trace.vuln_sources.push(ModifierSourceEntry {
+                            key: b.key.to_string(),
+                            value: b.value,
+                            stacks: (b.stacks > 1).then_some(b.stacks),
+                            elem: match b.elem_filter {
+                                ElemFilter::Exact(e) => Some(e),
+                                _ => None,
+                            },
+                        });
+                        trace.active_coverages.push(b.key.to_string());
                     }
                 }
             }
@@ -380,10 +390,16 @@ pub(super) fn accumulate_hit_zones(
                 if elem_ok {
                     shred += b.value;
                     if trace_enabled {
-                        trace
-                            .res_sources
-                            .push(format!("{} -{:.0}%", b.label, b.value));
-                        trace.active_coverages.push(b.label.to_string());
+                        trace.res_sources.push(ModifierSourceEntry {
+                            key: b.key.to_string(),
+                            value: -b.value,
+                            stacks: (b.stacks > 1).then_some(b.stacks),
+                            elem: match b.elem_filter {
+                                ElemFilter::Exact(e) => Some(e),
+                                _ => None,
+                            },
+                        });
+                        trace.active_coverages.push(b.key.to_string());
                     }
                 }
             }
@@ -400,11 +416,9 @@ pub(super) fn accumulate_hit_zones(
     runtime_atk_pct += gear_team_others_atk;
     if team_others_dmg > 0.0 {
         dmg_bonus += team_others_dmg;
-        if trace_enabled && let Some(lbl) = team_others_label {
-            trace
-                .dmg_sources
-                .push(format!("{lbl} +{:.1}%", team_others_dmg * 100.0));
-            trace.active_coverages.push(lbl.to_string());
+        if trace_enabled && let Some(key) = team_others_key {
+            trace.dmg_sources.push(mod_src(key, team_others_dmg));
+            trace.active_coverages.push(key.to_string());
         }
     }
     if consumed_next_combo {
@@ -413,7 +427,6 @@ pub(super) fn accumulate_hit_zones(
             .retain(|b| !(b.owner_slot == slot_u8 && b.consume_on == BuffConsumeOn::NextComboHit));
     }
 
-    // Active Suit & Weapon runtime stack bonuses
     let target_break_stacks = world.target.break_stacks;
     let sw = &mut world.active_slots_mut()[slot_idx];
     let hit_gear = gear_post_buff_hit_dmg_mods(
@@ -431,14 +444,11 @@ pub(super) fn accumulate_hit_zones(
     );
     dmg_bonus += hit_gear.dmg_bonus;
     if trace_enabled {
-        for &(lbl, add) in hit_gear.trace_entries() {
-            trace
-                .dmg_sources
-                .push(format!("{lbl} +{:.1}%", add * 100.0));
+        for &(key, add) in hit_gear.trace_entries() {
+            trace.dmg_sources.push(mod_src(key, add));
         }
     }
 
-    // HitOrder-declared element vulnerability amplification (e.g. 别礼 Ult 1.5x Cryo Vuln)
     if let Some((amp_elem, rate)) = hit.elem_vuln_amp
         && rate > 1.0
     {
@@ -447,11 +457,12 @@ pub(super) fn accumulate_hit_zones(
             let extra_v = e_vuln * (rate - 1.0);
             vuln += extra_v;
             if trace_enabled {
-                trace.vuln_sources.push(format!(
-                    "{}脆弱倍率放大 +{:.1}%",
-                    amp_elem.zh_label(),
-                    extra_v * 100.0
-                ));
+                trace.vuln_sources.push(ModifierSourceEntry {
+                    key: "elem_vuln_amp".to_string(),
+                    value: extra_v,
+                    stacks: None,
+                    elem: Some(amp_elem),
+                });
             }
         }
     }
@@ -460,32 +471,31 @@ pub(super) fn accumulate_hit_zones(
     if hit_elem == Elem::Physical && world.target.fracture_until_ms > now {
         status_taken += world.target.fracture_vuln;
         if trace_enabled {
-            trace.vuln_sources.push(format!(
-                "碎甲易伤 +{:.1}%",
-                world.target.fracture_vuln * 100.0
-            ));
-            trace.active_coverages.push("碎甲".to_string());
+            trace
+                .vuln_sources
+                .push(mod_src("status_fracture", world.target.fracture_vuln));
+            trace.active_coverages.push("status_fracture".to_string());
         }
     }
     if (is_spell || has_conduct_omni) && world.target.primary.is_conduct(now) {
         status_taken += world.target.conduct_vuln;
         if trace_enabled {
-            trace.vuln_sources.push(format!(
-                "导电{}阶易伤 +{:.1}%",
-                world.target.conduct_level,
-                world.target.conduct_vuln * 100.0
-            ));
-            trace.active_coverages.push("导电".to_string());
+            trace.vuln_sources.push(ModifierSourceEntry {
+                key: "status_conduct".to_string(),
+                value: world.target.conduct_vuln,
+                stacks: Some(world.target.conduct_level),
+                elem: None,
+            });
+            trace.active_coverages.push("status_conduct".to_string());
         }
     }
     if hit_elem == Elem::Fire && world.target.primary.is_burning(now) {
         status_taken += world.target.burning_vuln;
         if trace_enabled {
-            trace.vuln_sources.push(format!(
-                "燃烧易伤 +{:.1}%",
-                world.target.burning_vuln * 100.0
-            ));
-            trace.active_coverages.push("燃烧".to_string());
+            trace
+                .vuln_sources
+                .push(mod_src("status_burning", world.target.burning_vuln));
+            trace.active_coverages.push("status_burning".to_string());
         }
     }
     if world.target.primary.is_corrupt(now) && world.target.corrupt_shred > 0.0 {
@@ -493,8 +503,8 @@ pub(super) fn accumulate_hit_zones(
         if trace_enabled {
             trace
                 .res_sources
-                .push(format!("腐蚀减抗 -{:.0}%", world.target.corrupt_shred));
-            trace.active_coverages.push("腐蚀".to_string());
+                .push(mod_src("status_corrupt", -world.target.corrupt_shred));
+            trace.active_coverages.push("status_corrupt".to_string());
         }
     }
 

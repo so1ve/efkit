@@ -1,7 +1,7 @@
-use crate::combat::api::{AttrKey, Elem, HudBadgeSpec};
+use crate::combat::api::{ComboTriggerKind, AttrKey, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PanelAccum, PhysAnomalyKind, ScopedEffectEmitter, SelfPanelView, StartView, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PanelAccum, PhysAnomalyKind, ScopedEffectEmitter, SelfPanelView, StartView, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -18,7 +18,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     vuln_rate: f64,
@@ -58,7 +57,6 @@ impl OperatorKit for Kit {
         let kd_proc = view.talent_val(1, "atk_scale_talent2", 0.0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 0.86) * 2.0 + bb_val(&bbb, "atk_scale2", 2.68),
             vuln_rate: bb_val(&bbb, "phy_resist_down", 0.12),
@@ -85,6 +83,10 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::FinalStrikePhysVulnOrFracture
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -101,49 +103,45 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             300,
             840,
             Cue::BattleSweep,
             view.sp_block(100_000),
         );
-        battle.cue_hint = if view.target_break_stacks <= self.vuln_max_break {
-            "挂物脆+破防"
+        battle.cue_hint_key = if view.target_break_stacks <= self.vuln_max_break {
+            "apply_phys_vuln_break"
         } else {
-            "击倒叠破防"
+            "knockdown_stack_break"
         };
         battle.visual_tag = "break";
         battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "忿怒相尚在冷却中",
-            "需目标处于物理脆弱或碎甲时打出重击触发忿怒相",
-            1,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::FinalStrikePhysVulnOrFracture, 1);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             720,
             Cue::ComboLink,
             combo_block,
         );
-        combo.cue_hint = "追击获连击";
+        combo.cue_hint_key = "followup_gain_link";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1300,
             880,
             [(340, Cue::UltStrike)],
             view.ult_block(),
         );
-        ult.cue_hint = "连击叠2破防";
+        ult.cue_hint_key = "link_stack_2_break";
         ult.visual_tag = "break";
         ult.elem_hint = Some(Elem::Physical);
         out.push(ult);
@@ -159,7 +157,7 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleSweep => {
                 if view.target_break_stacks <= self.vuln_max_break {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("lifeng_phys_vuln", "黎风物理脆弱",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("lifeng_phys_vuln",
                         ElemFilter::Exact(Elem::Physical),
                         self.vuln_rate,
                         12_000,
@@ -175,7 +173,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.battle_mult + self.knockdown_proc_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 );
                 if state.link_buff_active {
@@ -190,7 +188,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -225,7 +223,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     15.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -248,7 +246,7 @@ impl OperatorKit for Kit {
             && (view.target_fracture || view.target_has_phys_vuln)
         {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "物理脆弱或碎甲目标受重击",
+                trigger: ComboTriggerKind::FinalStrikePhysVulnOrFracture,
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: None,
@@ -265,15 +263,16 @@ impl OperatorKit for Kit {
         if state.link_buff_active {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Physical,
-                label: "连击".to_string(),
-                value_text: "强化".to_string(),
+                badge_key: "lifeng_link".to_string(),
                 icon_slot: "combo".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
+                secondary_stacks: None,
                 remain_sec: None,
                 total_sec: None,
+                value: None,
             });
         }
     }

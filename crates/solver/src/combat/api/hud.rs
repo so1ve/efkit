@@ -1,13 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-use super::{BuffScope, Elem, InstructionActionKind};
+use super::{BuffCategory, BuffScope, BuffStatKind, ComboTriggerKind, Elem, InstructionActionKind};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ChainStageSpan {
     pub slot: u8,
-    pub operator_name: String,
+    pub operator_id: String,
     pub stage_index: u8,
     pub total_stages: u8,
     pub is_final_strike: bool,
@@ -28,12 +28,12 @@ pub struct ChainStageSpan {
 #[serde(rename_all = "camelCase")]
 pub struct ActorActionSpan {
     pub slot: u8,
-    pub operator_name: String,
+    pub operator_id: String,
     #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
     pub program_index: Option<usize>,
     pub press_number: Option<u32>,
     pub action: InstructionActionKind,
-    pub label: String,
+    pub action_key: String,
     pub is_off_field: bool,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub start_elapsed_ms: u64,
@@ -50,8 +50,8 @@ pub struct ActorActionSpan {
 #[serde(rename_all = "camelCase")]
 pub struct CinematicSpan {
     pub slot: u8,
-    pub operator_name: String,
-    pub label: String,
+    pub operator_id: String,
+    pub action_key: String,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub start_elapsed_ms: u64,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
@@ -69,13 +69,14 @@ pub struct HitTickReport {
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub combat_ms: u64,
     pub slot: u8,
-    pub operator_name: String,
+    pub operator_id: String,
     #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
     pub program_index: Option<usize>,
-    pub label: String,
+    pub hit_key: String,
     pub element: Elem,
     pub damage: f64,
     pub is_anchor_hit: bool,
+    pub is_final_strike: bool,
     pub is_reaction: bool,
     pub is_fixed_true_dmg: bool,
     pub active_coverages: Vec<String>,
@@ -87,13 +88,15 @@ pub struct HitTickReport {
 #[serde(rename_all = "camelCase")]
 pub struct BuffCoverageSpan {
     pub key: String,
-    pub label: String,
-    pub category: String,
+    pub buff_key: String,
+    pub category: BuffCategory,
     #[serde(default)]
     pub scope: BuffScope,
+    #[serde(default)]
+    pub stat: BuffStatKind,
     pub owner_slot: Option<u8>,
     pub element: Option<Elem>,
-    pub value_label: String,
+    pub value: f64,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub start_elapsed_ms: u64,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
@@ -109,23 +112,28 @@ pub struct BuffCoverageSpan {
 #[serde(rename_all = "camelCase")]
 pub struct HudBadgeSpec {
     pub slot: u8,
-    pub operator_name: String,
+    pub operator_id: String,
     pub element: Elem,
-    pub label: String,
-    pub value_text: String,
+    pub badge_key: String,
     pub icon_slot: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub stacks: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub max_stacks: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub secondary_stacks: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub remain_sec: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub total_sec: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub value: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -133,9 +141,9 @@ pub struct HudBadgeSpec {
 #[serde(rename_all = "camelCase")]
 pub struct HudPromptSpec {
     pub slot: u8,
-    pub operator_name: String,
+    pub operator_id: String,
     pub remain_sec: f64,
-    pub reason: String,
+    pub trigger: ComboTriggerKind,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -144,8 +152,7 @@ pub struct HudPromptSpec {
 pub struct HudUltWindowSpec {
     pub slot: u8,
     pub operator_id: String,
-    pub operator_name: String,
-    pub label: String,
+    pub badge_key: String,
     pub remain_sec: f64,
     pub total_sec: f64,
 }
@@ -156,7 +163,7 @@ pub struct HudUltWindowSpec {
 pub struct HudSkillReadySpec {
     pub slot: u8,
     pub battle_form_id: String,
-    pub battle_label: String,
+    pub battle_action_key: String,
     pub battle_sp_cost: f64,
     pub battle_ready: bool,
     pub p2_active: bool,
@@ -164,8 +171,9 @@ pub struct HudSkillReadySpec {
     pub p2_progress_hits: u8,
     pub p2_remain_sec: f64,
     pub p2_total_sec: f64,
-    #[serde(default)]
-    pub ult_p2_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub ult_p2_key: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -173,7 +181,6 @@ pub struct HudSkillReadySpec {
 #[serde(rename_all = "camelCase")]
 pub struct HudEnemyMarker {
     pub key: String,
-    pub label: String,
     pub visual_tag: String,
     pub owner_slot: u8,
 }
@@ -183,7 +190,6 @@ pub struct HudEnemyMarker {
 #[serde(rename_all = "camelCase")]
 pub struct HudFieldOverlay {
     pub key: String,
-    pub label: String,
     pub visual_tag: String,
     pub owner_slot: u8,
     pub remain_sec: f64,

@@ -1,7 +1,7 @@
-use crate::combat::api::{AttrKey, Elem, HudBadgeSpec};
+use crate::combat::api::{ComboTriggerKind, AttrKey, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -18,7 +18,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_amp: f64,
     battle_amp_dur_ms: u64,
@@ -46,7 +45,6 @@ impl OperatorKit for Kit {
         let cryst_vuln = view.talent_val(0, "cryst_up", 0.0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Cryst),
             battle_amp: bb_val(&bbb, "atk_up", 0.15),
             battle_amp_dur_ms: (bb_val(&bbb, "duration", 20.0) * 1000.0).round() as u64,
@@ -73,6 +71,10 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::FinalStrikeDepleteCrystal
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -89,7 +91,7 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             220,
             640,
@@ -97,39 +99,37 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.preserves_controller_chain = true;
-        battle.cue_hint = "召唤支援晶";
+        battle.cue_hint_key = "summon_crystal";
         out.push(battle);
 
-        let (prompt_hint, unlock_fs) = if state.crystal_charges > 0 {
-            ("需主控重击耗尽晶球触发压力测试", state.crystal_charges)
-        } else {
-            ("需先施放分布式拒绝服务并耗尽晶球触发压力测试", 0)
-        };
-        let combo_block = view.combo_prompt_block("压力测试尚在冷却中", prompt_hint, unlock_fs);
+        let combo_block = view.combo_prompt_block(
+            ComboTriggerKind::FinalStrikeDepleteCrystal,
+            state.crystal_charges,
+        );
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             660,
             Cue::ComboCrystPulse,
             combo_block,
         );
-        combo.cue_hint = "追击挂寒冷";
+        combo.cue_hint_key = "followup_inflict_cryst";
         combo.visual_tag = "inflict";
         combo.elem_hint = Some(Elem::Cryst);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1200,
             640,
             [(200, Cue::UltAmpField)],
             view.ult_block(),
         );
-        ult.cue_hint = "寒自然增幅";
+        ult.cue_hint_key = "cryst_natural_amp";
         ult.visual_tag = "amp";
         out.push(ult);
     }
@@ -149,7 +149,7 @@ impl OperatorKit for Kit {
                 if self.combo_cryst_vuln > 0.0
                     && (view.target_inflict_elem == Some(Elem::Cryst) || view.target_frozen)
                 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("xaihi_cryst_vuln", "启动进程寒冷脆弱",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("xaihi_cryst_vuln",
                         ElemFilter::Exact(Elem::Cryst),
                         self.combo_cryst_vuln,
                         5_000,
@@ -164,7 +164,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -177,12 +177,12 @@ impl OperatorKit for Kit {
                 let amp_v = (self.ult_amp_base
                     + (view.runtime_wisd as f64) * self.ult_amp_per_wisd)
                     .min(self.ult_amp_cap);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_ult_cryst_amp", "圣域寒冷增幅",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_ult_cryst_amp",
                     ElemFilter::Exact(Elem::Cryst),
                     amp_v,
                     self.ult_dur_ms,
                 )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_ult_nat_amp", "圣域自然增幅",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_ult_nat_amp",
                     ElemFilter::Exact(Elem::Natural),
                     amp_v,
                     self.ult_dur_ms,
@@ -200,7 +200,7 @@ impl OperatorKit for Kit {
     ) {
         if matches!(fact, CombatFact::FinalStrikeImpact { .. }) && state.crystal_charges > 0 {
             state.crystal_charges -= 1;
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_spell_amp", "晶球法术增幅",
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_spell_amp",
                 ElemFilter::AllSpell,
                 self.battle_amp,
                 self.battle_amp_dur_ms,
@@ -211,7 +211,7 @@ impl OperatorKit for Kit {
             });
             if state.crystal_charges == 0 {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "支援晶体回血耗尽",
+                    trigger: ComboTriggerKind::FinalStrikeDepleteCrystal,
                     dur_combat_ms: 4000,
                     consumed_stacks: 2,
                     elem: Some(Elem::Cryst),
@@ -229,15 +229,16 @@ impl OperatorKit for Kit {
         if state.crystal_charges > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Cryst,
-                label: "晶球".to_string(),
-                value_text: format!("{}/2", state.crystal_charges),
+                badge_key: "xaihi_crystal".to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: Some(state.crystal_charges),
                 max_stacks: Some(2),
+                secondary_stacks: None,
                 remain_sec: None,
                 total_sec: None,
+                value: None,
             });
         }
     }

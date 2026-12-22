@@ -3,11 +3,43 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
+pub enum RoomKey {
+    ControlCenter,
+    Reception,
+    Manufacture1,
+    Manufacture2,
+    GrowthChamber,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
 pub enum Category {
     Clue,
     OpExp,
     WpExp,
     Grow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum DijiangGoalKey {
+    Clue,
+    OpExp,
+    WpExp,
+    Crystal,
+    Fungus,
+    Mineral,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum GrowGradeKey {
+    Purple1,
+    Purple2,
+    Gold,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -47,6 +79,109 @@ pub enum ClueSnipeMode {
     Strong,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum MoodState {
+    Working,
+    Burnout,
+    Resting,
+    Assist,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum DijiangErrorCode {
+    InvalidInput,
+    EmptyRoster,
+    TooManyOperators,
+    InvalidControlCenterLevel,
+    InvalidFacilityConfig,
+    InvalidLockHour,
+    DuplicateLockedOperator,
+    LockExceedsSlots,
+    NoFeasibleCenterSchedule,
+    NoFeasibleSchedule,
+    MissingCenterAssignment,
+    InvalidCenterHour,
+    UnknownRosterOperator,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub struct DijiangError {
+    pub code: DijiangErrorCode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub room: Option<RoomKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub operator_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub value: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub detail: Option<String>,
+}
+
+impl DijiangError {
+    pub fn simple(code: DijiangErrorCode) -> Self {
+        Self {
+            code,
+            room: None,
+            operator_id: None,
+            value: None,
+            limit: None,
+            detail: None,
+        }
+    }
+
+    pub fn invalid_input(detail: impl Into<String>) -> Self {
+        Self {
+            detail: Some(detail.into()),
+            ..Self::simple(DijiangErrorCode::InvalidInput)
+        }
+    }
+
+    pub fn with_limit(code: DijiangErrorCode, limit: u32) -> Self {
+        Self {
+            limit: Some(limit),
+            ..Self::simple(code)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum DijiangNoteCode {
+    VerifiedClean,
+    DuplicateOperatorInCenter,
+    DuplicateOperatorAcrossShifts,
+    RoomExceedsSlots,
+    RoomNotConverged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub struct DijiangNote {
+    pub code: DijiangNoteCode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub room: Option<RoomKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub operator_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub limit: Option<u32>,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -67,7 +202,6 @@ pub struct OperatorRosterInput {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ResolvedOperator {
     pub id: String,
-    pub name: String,
     /// Control center ship-wide mood recovery rate (e.g. 0.12, 0.16)
     pub center_recovery: f64,
     /// Manufacturing cabin bonuses
@@ -82,7 +216,7 @@ pub(crate) struct ResolvedOperator {
     /// Reception room bonuses
     pub guest_efficiency: f64,
     pub guest_mood_down: f64,
-    /// Clue probability skill: clue_index in 1..=7, tier in 1..=2 (1=α, 2=β), 0 if none
+    /// Clue probability skill: clue_index in 1..=7, tier in 1..=2 (1=alpha, 2=beta), 0 if none
     pub clue_index: u8,
     pub clue_tier: u8,
 }
@@ -159,11 +293,10 @@ impl Default for ObjectiveWeights {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct RoomLock {
-    /// "center" | "guest" | "mfg1" | "mfg2" | "grow"
-    pub room_key: String,
+    pub room_key: RoomKey,
     pub hour: Option<u8>,
     #[serde(default)]
     pub locked_a: Vec<String>,
@@ -210,8 +343,7 @@ impl Default for SolveInput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct ManualRoomAssignment {
-    /// "center" | "guest" | "mfg1" | "mfg2" | "grow"
-    pub room_key: String,
+    pub room_key: RoomKey,
     pub hour: u8,
     pub a: Vec<String>,
     pub b: Vec<String>,
@@ -247,15 +379,14 @@ pub struct TimelineSegment {
 pub struct MoodPoint {
     pub t: f64,
     pub mood: f64,
-    /// "working" | "burnout" | "resting" | "assist"
-    pub state: String,
+    pub state: MoodState,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct OperatorMoodCurve {
-    pub operator_name: String,
-    pub shift: String, // "A" or "B"
+    pub operator_id: String,
+    pub shift: String,
     pub start_mood: f64,
     pub min_mood: f64,
     pub end_mood: f64,
@@ -272,8 +403,8 @@ pub struct OperatorMoodCurve {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct AssistResult {
     pub points: u8,
-    pub shift: String, // "A" or "B"
-    /// Rotating cycle of daily target operator names
+    pub shift: String,
+    /// Rotating cycle of daily target operator IDs
     pub cycle: Vec<Vec<String>>,
 }
 
@@ -292,8 +423,7 @@ pub struct CenterResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct RoomResult {
-    pub room_key: String, // "guest" | "mfg1" | "mfg2" | "grow"
-    pub label: String,
+    pub room_key: RoomKey,
     pub category: Category,
     pub level: u8,
     pub slots: u8,
@@ -307,7 +437,7 @@ pub struct RoomResult {
     pub stable_a: bool,
     pub stable_b: bool,
     pub daily_eq_hours: f64,
-    pub avg_by_kind: Vec<(String, f64)>,
+    pub avg_by_kind: Vec<(DijiangGoalKey, f64)>,
     pub converged: bool,
     pub cycle_len: u32,
     pub sim_days: u32,
@@ -318,7 +448,7 @@ pub struct RoomResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct ClueBoosterInfo {
-    pub operator_name: String,
+    pub operator_id: String,
     pub shift: String,
     pub clue_index: u8,
     pub tier: u8,
@@ -341,8 +471,8 @@ pub struct ClueDistribution {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct GrowOutputItem {
-    pub kind: String,
-    pub name: String,
+    pub kind: DijiangGoalKey,
+    pub grade: GrowGradeKey,
     pub slots: u8,
     pub eq_hours: f64,
     pub daily_units: f64,
@@ -364,13 +494,13 @@ pub struct ProductionSummary {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct SolveOutput {
     pub ok: bool,
-    pub error: Option<String>,
+    pub error: Option<DijiangError>,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub nodes_visited: u64,
     pub centers_evaluated: u32,
     pub search_complete: bool,
     pub verified: bool,
-    pub verification_notes: Vec<String>,
+    pub verification_notes: Vec<DijiangNote>,
     pub center: Option<CenterResult>,
     pub rooms: Vec<RoomResult>,
     pub clue_distribution: Option<ClueDistribution>,
@@ -378,17 +508,15 @@ pub struct SolveOutput {
 }
 
 impl SolveOutput {
-    pub fn err(msg: impl Into<String>) -> Self {
-        let message = msg.into();
-
+    pub fn err(error: DijiangError) -> Self {
         Self {
             ok: false,
-            error: Some(message.clone()),
+            error: Some(error),
             nodes_visited: 0,
             centers_evaluated: 0,
             search_complete: false,
             verified: false,
-            verification_notes: vec![message],
+            verification_notes: Vec::new(),
             center: None,
             rooms: Vec::new(),
             clue_distribution: None,

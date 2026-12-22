@@ -1,8 +1,8 @@
 use crate::combat::api::{
-    ChargeStatusKind, CueInstructionReport, CueSectionReport, ElemResMap, MultiLaneReport,
-    OperatorContributionReport, ProgramInstruction, ResistanceTierEvalReport, ScenarioMode,
-    SectionKind, SlotGearChoice, SlotLoadoutInput, SlotRoleReport, TargetInput, TierKey,
-    TierSolutionReport,
+    ChargeStatusCode, CueInstructionReport, CueSectionReport, CycleSummaryKind, ElemResMap,
+    InfeasibleReason, MultiLaneReport, OperatorContributionReport, ProgramInstruction,
+    ResistanceGrade, ResistanceTierEvalReport, ScenarioMode, SectionKind, SlotGearChoice,
+    SlotLoadoutInput, SlotRoleReport, TargetInput, TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::populate_panel_gear_contributions;
 use crate::combat::catalog::CATALOG;
@@ -31,7 +31,6 @@ pub fn build_cue_sections(
     while idx < program.len() {
         let kind = program[idx].section;
         if matches!(kind, SectionKind::ChargeLoop | SectionKind::ChargeTail) {
-            // Group contiguous ChargeLoop + ChargeTail instructions into one collapsible `充能循环 ×N` section!
             let start_i = idx;
             while idx < program.len()
                 && matches!(
@@ -91,18 +90,9 @@ pub fn build_cue_sections(
             let end_cb = cues[end_i - 1].release_combat_ms;
             let total_damage: f64 = cues[start_i..end_i].iter().map(|c| c.total_damage).sum();
 
-            let title = if repeat_count <= 1 {
-                "充能铺垫".to_string()
-            } else if has_round_variation {
-                format!("充能铺垫 ({repeat_count}轮)")
-            } else {
-                format!("充能循环 x{repeat_count}")
-            };
-
             sections.push(CueSectionReport {
                 key: format!("sec_charge_{}", sections.len()),
                 kind: SectionKind::ChargeLoop,
-                title,
                 repeat_count,
                 has_tail_variation: has_round_variation,
                 start_elapsed_ms: start_el,
@@ -129,7 +119,6 @@ pub fn build_cue_sections(
             sections.push(CueSectionReport {
                 key: format!("sec_{:?}_{}", kind, sections.len()),
                 kind,
-                title: kind.zh_label().to_string(),
                 repeat_count: 1,
                 has_tail_variation: false,
                 start_elapsed_ms: start_el,
@@ -216,13 +205,13 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             press_number: rec.press_number,
             slot: rec.resolved_slot,
             operator_id: rec.operator_id.clone(),
-            operator_name: rec.operator_name.clone(),
             action: inst.action,
             form_id: rec.form_id.clone(),
-            action_label: rec.action_label.clone(),
-            short_label: rec.short_label.clone(),
+            action_key: rec.action_key.clone(),
+            variant_key: rec.variant_key.clone(),
             icon_kind: rec.icon_kind.clone(),
-            cue_badge: rec.cue_badge.clone(),
+            cue_hint_key: rec.cue_hint_key.clone(),
+            cue_hint_sec: rec.cue_hint_sec,
             visual_tag: rec.visual_tag.clone(),
             elem_hint: rec.elem_hint,
             section: inst.section,
@@ -237,12 +226,12 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             sp_before: rec.sp_before,
             sp_after: rec.sp_after,
             sp_cost: rec.sp_cost,
-            sp_delta_note: rec.sp_delta_note.clone(),
+            sp_delta: rec.sp_delta,
             ult_pct_after: rec.ult_pct_after,
             direct_damage: bucket.direct,
             reaction_damage: bucket.reaction,
             follow_up_damage: bucket.follow_up,
-            follow_up_operator: bucket.follow_up_operator,
+            follow_up_operator_id: bucket.follow_up_operator_id,
             total_damage: step_total,
             cumulative_damage: cum_dmg,
             slack_ms: 0,
@@ -312,7 +301,6 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         by_operator.push(OperatorContributionReport {
             slot: s.slot,
             operator_id: s.operator_id.to_string(),
-            operator_name: s.operator_name.to_string(),
             element: s.panel.report.element,
             direct_damage: st.direct_damage,
             reaction_damage: st.reaction_damage,
@@ -335,7 +323,6 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         squad_loadout.push(SlotGearChoice {
             slot: s.slot,
             operator_id: s.operator_id.to_string(),
-            operator_name: s.operator_name.to_string(),
             weapon_id: cur.weapon_id.clone(),
             equip_ids: cur.equip_ids.clone(),
             changed_weapon: cur.weapon_id != inc.weapon_id,
@@ -350,12 +337,12 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
 
     let resistance_curve = if evaluate_res_curve {
         [
-            ("弱点", -20.0),
-            ("D级", 0.0),
-            ("C级", 20.0),
-            ("B级", 35.0),
-            ("A级", 50.0),
-            ("S级", 70.0),
+            (ResistanceGrade::Weakness, -20.0),
+            (ResistanceGrade::D, 0.0),
+            (ResistanceGrade::C, 20.0),
+            (ResistanceGrade::B, 35.0),
+            (ResistanceGrade::A, 50.0),
+            (ResistanceGrade::S, 70.0),
         ]
         .into_iter()
         .map(|(grade, rv)| {
@@ -372,7 +359,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             let r_el = (r_sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
             let r_cb = (r_sim.world.clock.combat_ms.max(500) as f64) / 1000.0;
             ResistanceTierEvalReport {
-                grade: grade.to_string(),
+                grade,
                 res_value: rv,
                 total_damage: r_sim.world.total_damage,
                 elapsed_dps: r_sim.world.total_damage / r_el,
@@ -386,7 +373,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
 
     let any_deficit = charge_by_slot
         .iter()
-        .any(|c| c.status == ChargeStatusKind::Deficit);
+        .any(|c| c.status == ChargeStatusCode::Deficit);
     let has_any_primary = squad
         .iter()
         .any(|s| s.role == crate::combat::api::ResolvedRole::PrimaryCore);
@@ -399,62 +386,53 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         });
     let feasible = !sim.any_blocked && !any_deficit && !primary_missing_ult;
     let infeasible_reason = if sim.any_blocked {
-        cues.iter().find_map(|c| c.blocked_reason.clone())
+        cues.iter().find_map(|c| {
+            c.blocked_reason
+                .as_ref()
+                .map(|r| InfeasibleReason::ActionBlocked {
+                    operator_id: c.operator_id.clone(),
+                    reason: r.clone(),
+                })
+        })
     } else if any_deficit {
         charge_by_slot
             .iter()
-            .find(|c| c.status == ChargeStatusKind::Deficit)
-            .map(|c| format!("{} {}", c.operator_name, c.label))
+            .find(|c| c.status == ChargeStatusCode::Deficit)
+            .map(|c| InfeasibleReason::ChargeDeficit {
+                operator_id: c.operator_id.clone(),
+                required_eff: c.required_eff,
+                actual_eff: c.actual_eff,
+            })
     } else if primary_missing_ult {
-        Some("核心主C未能攒满终结技能量完成爆发".to_string())
+        Some(InfeasibleReason::PrimaryMissingUlt)
     } else {
         None
     };
 
-    let cin_total_sec = ((elapsed_ms.saturating_sub(combat_ms)) as f64) / 1000.0;
-    let cycle_badge = match scenario {
-        ScenarioMode::HotBurst => format!("满能爆发 {:.1}s", elapsed_ms as f64 / 1000.0),
-        ScenarioMode::Timed => format!("限时 {:.0}s 挑战", combat_ms as f64 / 1000.0),
+    let cycle_kind = match scenario {
+        ScenarioMode::HotBurst => CycleSummaryKind::HotBurst,
+        ScenarioMode::Timed => CycleSummaryKind::Timed,
         ScenarioMode::Sustained => {
             if charge_repeat_count > 1 {
-                format!(
-                    "{}轮充能+爆发 ({:.1}s)",
-                    charge_repeat_count,
-                    elapsed_ms as f64 / 1000.0
-                )
+                CycleSummaryKind::MultiChargeBurst
             } else {
-                format!("常态完整循环 ({:.1}s)", elapsed_ms as f64 / 1000.0)
+                CycleSummaryKind::SustainedLoop
             }
         }
     };
-    let timing_note = format!(
-        "实机总长 {:.1}s (停表计时 {:.1}s + 大招动画 {:.1}s)",
-        elapsed_ms as f64 / 1000.0,
-        combat_ms as f64 / 1000.0,
-        cin_total_sec
-    );
 
-    let (ctrl_fslot, ctrl_id, ctrl_name) = squad
+    let (ctrl_fslot, ctrl_id) = squad
         .get(controller_slot as usize)
-        .map(|s| {
-            (
-                s.slot,
-                s.operator_id.to_string(),
-                s.operator_name.to_string(),
-            )
-        })
-        .unwrap_or((0, String::new(), String::new()));
+        .map(|s| (s.slot, s.operator_id.to_string()))
+        .unwrap_or((0, String::new()));
 
     TierSolutionReport {
         tier,
-        tier_label: tier.zh_label().to_string(),
         feasible,
         infeasible_reason,
-        cycle_badge,
-        timing_note,
+        cycle_kind,
         main_control_slot: ctrl_fslot,
         main_control_operator_id: ctrl_id,
-        main_control_operator: ctrl_name,
         resolved_roles: role_reports.to_vec(),
         squad_loadout,
         panels,

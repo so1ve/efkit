@@ -9,8 +9,8 @@ use crate::combat::operators::OperatorId;
 use super::catalog::DIJIANG_CATALOG;
 use super::physics::{AssistPlanInternal, RoomSpec, Timeline, build_room_specs};
 use super::types::{
-    Category, CluePolicy, ClueSnipeMode, FacilityLevels, ResolvedOperator, RoomLock, SolveInput,
-    SolveOutput,
+    Category, CluePolicy, ClueSnipeMode, DijiangError, DijiangErrorCode, FacilityLevels,
+    ResolvedOperator, RoomKey, RoomLock, SolveInput, SolveOutput,
 };
 use candidates::{RoomCandidateQuery, enumerate_centers, generate_room_candidates};
 use finalize::finalize_solution;
@@ -80,15 +80,12 @@ pub(super) struct StepGroup {
 #[derive(Debug, Clone)]
 pub(super) struct BestSolution {
     pub center: CenterCandidate,
-    pub picks: Vec<(usize, RoomCandidate)>, // (spec_idx, cand)
-    pub cat_scores: [f64; 4],               // aligned with canonical priority
+    pub picks: Vec<(usize, RoomCandidate)>,
+    pub cat_scores: [f64; 4],
     pub weighted_score: f64,
     pub clue_score: f64,
 }
 
-/// Normalize external priority input once at the solver boundary into a canonical
-/// deduplicated 4-category ordering so internal search logic never panics on
-/// empty, partial, or duplicate category lists.
 pub(super) fn normalize_priority(input: &[Category]) -> [Category; 4] {
     let mut out = [Category::Clue; 4];
     let mut len = 0usize;
@@ -120,18 +117,29 @@ pub(super) fn effective_clue_speed_tol(policy: &CluePolicy) -> f64 {
     }
 }
 
-fn validate_solve_input(ops: &[ResolvedOperator], input: &SolveInput) -> Result<(), &'static str> {
+fn validate_solve_input(ops: &[ResolvedOperator], input: &SolveInput) -> Result<(), DijiangError> {
     if ops.is_empty() {
-        return Err("干员名单为空，请先选择干员或一键全精四");
+        return Err(DijiangError::simple(DijiangErrorCode::EmptyRoster));
     }
     if ops.len() > 64 {
-        return Err("干员数量超过求解器上限 64");
+        return Err(DijiangError::with_limit(
+            DijiangErrorCode::TooManyOperators,
+            64,
+        ));
     }
     if !(1..=5).contains(&input.levels.center) {
-        return Err("总控中枢等级需在 1–5 之间");
+        return Err(DijiangError::simple(
+            DijiangErrorCode::InvalidControlCenterLevel,
+        ));
     }
-    if input.grow.total() > u16::from(input.levels.grow) * 3 {
-        return Err("培养位总数超过培养舱等级上限");
+    let max_grow_slots = u32::from(input.levels.grow) * 3;
+    if u32::from(input.grow.total()) > max_grow_slots {
+        return Err(DijiangError {
+            room: Some(RoomKey::GrowthChamber),
+            value: Some(u32::from(input.grow.total())),
+            limit: Some(max_grow_slots),
+            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
+        });
     }
     Ok(())
 }
@@ -139,7 +147,6 @@ fn validate_solve_input(ops: &[ResolvedOperator], input: &SolveInput) -> Result<
 pub(super) fn build_op_index_map(ops: &[ResolvedOperator]) -> FxHashMap<&str, usize> {
     let mut map = FxHashMap::default();
     for (i, o) in ops.iter().enumerate() {
-        map.insert(o.name.as_str(), i);
         map.insert(o.id.as_str(), i);
     }
     map
@@ -157,67 +164,76 @@ fn parse_locks(
     ops: &[ResolvedOperator],
     locks: &[RoomLock],
     levels: FacilityLevels,
-) -> Result<(FxHashMap<String, ParsedLock>, u64), String> {
-    let name_to_idx = build_op_index_map(ops);
-    let mut map: FxHashMap<String, ParsedLock> = FxHashMap::default();
+) -> Result<(FxHashMap<RoomKey, ParsedLock>, u64), DijiangError> {
+    let id_to_idx = build_op_index_map(ops);
+    let mut map: FxHashMap<RoomKey, ParsedLock> = FxHashMap::default();
     let mut global_locked = 0u64;
 
-    let max_slots = |key: &str| -> u8 {
+    let max_slots = |key: RoomKey| -> u8 {
         match key {
-            "center" => levels.center.min(3),
-            "guest" => levels.guest,
-            "mfg1" => levels.mfg1,
-            "mfg2" => levels.mfg2,
-            "grow" => levels.grow,
-            _ => 0,
+            RoomKey::ControlCenter => levels.center.min(3),
+            RoomKey::Reception => levels.guest,
+            RoomKey::Manufacture1 => levels.mfg1,
+            RoomKey::Manufacture2 => levels.mfg2,
+            RoomKey::GrowthChamber => levels.grow,
         }
     };
 
     for l in locks {
-        let slots = max_slots(&l.room_key);
+        let slots = max_slots(l.room_key);
         if slots == 0 {
             continue;
         }
         if let Some(h) = l.hour
             && !(1..=23).contains(&h)
         {
-            return Err(format!(
-                "设施 {} 锁定换班时刻 {} 无效（需 1–23）",
-                l.room_key, h
-            ));
+            return Err(DijiangError {
+                room: Some(l.room_key),
+                value: Some(u32::from(h)),
+                ..DijiangError::simple(DijiangErrorCode::InvalidLockHour)
+            });
         }
         let mut lock_a = 0u64;
         let mut lock_b = 0u64;
-        for name in &l.locked_a {
-            let Some(idx) = lookup_op_idx(&name_to_idx, name) else {
+        for raw_id in &l.locked_a {
+            let Some(idx) = lookup_op_idx(&id_to_idx, raw_id) else {
                 continue;
             };
             let bit = 1u64 << idx;
             if (global_locked & bit) != 0 || (lock_a & bit) != 0 {
-                return Err(format!("干员「{}」在锁定配置中重复出现", name));
+                return Err(DijiangError {
+                    room: Some(l.room_key),
+                    operator_id: Some(ops[idx].id.clone()),
+                    ..DijiangError::simple(DijiangErrorCode::DuplicateLockedOperator)
+                });
             }
             lock_a |= bit;
             global_locked |= bit;
         }
-        for name in &l.locked_b {
-            let Some(idx) = lookup_op_idx(&name_to_idx, name) else {
+        for raw_id in &l.locked_b {
+            let Some(idx) = lookup_op_idx(&id_to_idx, raw_id) else {
                 continue;
             };
             let bit = 1u64 << idx;
             if (global_locked & bit) != 0 || (lock_b & bit) != 0 {
-                return Err(format!("干员「{}」在锁定配置中重复出现", name));
+                return Err(DijiangError {
+                    room: Some(l.room_key),
+                    operator_id: Some(ops[idx].id.clone()),
+                    ..DijiangError::simple(DijiangErrorCode::DuplicateLockedOperator)
+                });
             }
             lock_b |= bit;
             global_locked |= bit;
         }
         if lock_a.count_ones() as u8 > slots || lock_b.count_ones() as u8 > slots {
-            return Err(format!(
-                "设施 {} 锁定人数超过工位上限 {}",
-                l.room_key, slots
-            ));
+            return Err(DijiangError {
+                room: Some(l.room_key),
+                limit: Some(u32::from(slots)),
+                ..DijiangError::simple(DijiangErrorCode::LockExceedsSlots)
+            });
         }
         map.insert(
-            l.room_key.clone(),
+            l.room_key,
             ParsedLock {
                 hour: l.hour,
                 lock_a,
@@ -257,13 +273,13 @@ fn build_center_spec_candidates(
     input: &SolveInput,
     specs: &[RoomSpec],
     step_groups: &[StepGroup],
-    locks: &FxHashMap<String, ParsedLock>,
+    locks: &FxHashMap<RoomKey, ParsedLock>,
     global_locked: u64,
     center: &CenterCandidate,
 ) -> Option<Vec<Vec<Vec<RoomCandidate>>>> {
     let mut spec_cands = Vec::with_capacity(specs.len());
     for (si, spec) in specs.iter().enumerate() {
-        let lock = locks.get(spec.key).cloned().unwrap_or_default();
+        let lock = locks.get(&spec.key).cloned().unwrap_or_default();
         let other_locked = global_locked & !(lock.lock_a | lock.lock_b);
         let is_paired = step_groups.iter().any(|g| g.rooms.contains_pair_member(si));
         let query = RoomCandidateQuery {
@@ -288,8 +304,8 @@ fn build_center_spec_candidates(
 
 pub fn solve(input: &SolveInput) -> SolveOutput {
     let ops = DIJIANG_CATALOG.resolve_roster(&input.operators);
-    if let Err(msg) = validate_solve_input(&ops, input) {
-        return SolveOutput::err(msg);
+    if let Err(err) = validate_solve_input(&ops, input) {
+        return SolveOutput::err(err);
     }
 
     let (locks, global_locked) = match parse_locks(&ops, &input.locks, input.levels) {
@@ -303,7 +319,9 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
 
     let centers = enumerate_centers(&ops, input, &locks, global_locked);
     if centers.is_empty() {
-        return SolveOutput::err("找不到满足锁定约束的总控中枢排班方案");
+        return SolveOutput::err(DijiangError::simple(
+            DijiangErrorCode::NoFeasibleCenterSchedule,
+        ));
     }
 
     let eff_clue_tol = effective_clue_speed_tol(&input.clue_policy);
@@ -365,7 +383,7 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
     }
 
     let Some(sol) = progress.best.take() else {
-        return SolveOutput::err("未能找到可行排班方案，请检查干员数量或锁定约束");
+        return SolveOutput::err(DijiangError::simple(DijiangErrorCode::NoFeasibleSchedule));
     };
 
     finalize_solution(&ops, input, &specs, sol, &progress)

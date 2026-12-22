@@ -1,7 +1,7 @@
-use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -21,8 +21,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    hunt_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     fire_vuln: f64,
@@ -57,8 +55,6 @@ impl OperatorKit for Kit {
         let blood_base = view.talent_val(1, "atk_up", 0.0);
 
         Self {
-            skills: view.skill_labels(),
-            hunt_label: SkillLabel::plain("追猎"),
             attack_chain: view.standard_attack_chain(Elem::Fire),
             battle_mult: bb_val(&bbb, "atk_scale", 2.0),
             fire_vuln: bb_val(&bbb, "vulnerable_scale", 0.07),
@@ -85,6 +81,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PureSupport
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::FireInflictConsumed
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -116,27 +116,27 @@ impl OperatorKit for Kit {
         let hunt_live = state.hunt_expires_ms > view.combat_ms;
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             280,
             800,
             Cue::BattleBatMark,
             if hunt_live {
-                Some(MoveBlock::AlreadyActive {
-                    hint: "当前处于追猎免费派生窗口，请先施放追猎",
+                Some(MoveBlock::AlreadyInStance {
+                    key: "camille_hunt",
                 })
             } else {
                 view.sp_block(100_000)
             },
         );
-        battle.cue_hint = "挂火+脆弱";
+        battle.cue_hint_key = "inflict_fire_vuln";
         battle.visual_tag = "inflict";
         battle.elem_hint = Some(Elem::Fire);
         out.push(battle);
 
         let mut hunt = MoveDescriptor::battle(
             "camille_hunt",
-            self.hunt_label,
+            "camille_hunt",
             0,
             260,
             700,
@@ -144,45 +144,41 @@ impl OperatorKit for Kit {
             if hunt_live {
                 None
             } else {
-                Some(MoveBlock::Prerequisite {
-                    hint: "需先施放猩红坠雨解锁追猎",
+                Some(MoveBlock::NeedsPriorState {
+                    key: "camille_ult_hunt",
                 })
             },
         );
         hunt.icon_kind = "combo_icon";
-        hunt.cue_hint = "0耗追猎回技";
-        hunt.short_label = "追猎";
+        hunt.cue_hint_key = "free_hunt_sp";
+        hunt.variant_key = Some("camille_hunt");
         hunt.derived_policy_key = Some("camille_hunt");
         hunt.ergonomics_cost = 12;
         out.push(hunt);
 
-        let combo_block = view.combo_prompt_block(
-            "锥心之棘尚在冷却中",
-            "需消耗灼热附着触发锥心之棘",
-            0,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::FireInflictConsumed, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             700,
             Cue::ComboSiphon,
             combo_block,
         );
-        combo.cue_hint = "追击回技力";
+        combo.cue_hint_key = "followup_sp_gain";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1300,
             840,
             [(300, Cue::UltCrimsonJudgment)],
             view.ult_block(),
         );
-        ult.cue_hint = "挂火开追猎";
+        ult.cue_hint_key = "inflict_fire_open_hunt";
         ult.visual_tag = "inflict";
         ult.elem_hint = Some(Elem::Fire);
         out.push(ult);
@@ -203,7 +199,7 @@ impl OperatorKit for Kit {
                     from_battle: true,
                     scope: TargetScope::Aoe,
                 });
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("camille_fire_vuln", "绯蝠灼热脆弱",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("camille_fire_vuln",
                     ElemFilter::Exact(Elem::Fire),
                     self.fire_vuln,
                     45_000,
@@ -212,7 +208,7 @@ impl OperatorKit for Kit {
                     Elem::Fire,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -224,7 +220,7 @@ impl OperatorKit for Kit {
                     Elem::Fire,
                     self.hunt_mult,
                     HitSkillKind::Combo,
-                    self.hunt_label,
+                    "camille_hunt",
                     self.hunt_poise,
                 )));
                 fx.emit(WorldEffect::RecoverSkillSp {
@@ -247,7 +243,7 @@ impl OperatorKit for Kit {
                     Elem::Fire,
                     mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::RecoverSkillSp {
@@ -270,7 +266,7 @@ impl OperatorKit for Kit {
                     Elem::Fire,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     15.0,
                 )));
                 fx.emit(WorldEffect::RecoverSkillSp {
@@ -295,7 +291,7 @@ impl OperatorKit for Kit {
             }
         ) {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "消耗或吸收灼热附着",
+                trigger: ComboTriggerKind::FireInflictConsumed,
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Fire),
@@ -313,15 +309,16 @@ impl OperatorKit for Kit {
             let rem = (state.hunt_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Fire,
-                label: "追猎".to_string(),
-                value_text: "0耗可放".to_string(),
+                badge_key: "camille_hunt".to_string(),
                 icon_slot: "combo".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(self.hunt_dur_ms as f64 / 1000.0),
+                value: None,
             });
         }
     }
@@ -330,9 +327,6 @@ impl OperatorKit for Kit {
         out.push(DerivedPolicyMeta {
             key: "camille_hunt".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
-            operator_name: Self::OP.zh_name().to_string(),
-            title: format!("{} 大招后衔接0技力追猎", Self::OP.zh_name()),
-            detail: "施放猩红坠雨后在 15s 窗口内施放免费派生追猎，恢复 0.4 格技力并叠血涌层数。".to_string(),
         });
     }
 
@@ -340,7 +334,8 @@ impl OperatorKit for Kit {
         out.push(PaletteExtraMove {
             action: InstructionActionKind::Battle,
             form_id: "camille_hunt",
-            label: "追猎",
+            variant_key: "camille_hunt",
+            cue_hint_key: "free_hunt_sp",
         });
     }
 }
@@ -350,12 +345,12 @@ impl Kit {
         state.blood_stacks = (state.blood_stacks + 2).min(5);
         if self.blood_self_per_stack > 0.0 {
             let self_v = self.blood_self_per_stack * (state.blood_stacks as f64);
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg("camille_self_fire", "血涌自身火伤",
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg("camille_self_fire",
                 ElemFilter::Exact(Elem::Fire),
                 self_v,
                 40_000,
             )));
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_dmg("camille_team_fire", "血涌全队火伤",
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_dmg("camille_team_fire",
                 ElemFilter::Exact(Elem::Fire),
                 self_v * 0.25,
                 40_000,

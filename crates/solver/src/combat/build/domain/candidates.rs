@@ -1222,7 +1222,6 @@ mod tests {
         let gilberta = catalog.resolve_operator("gilberta").unwrap();
         let gilberta_slot = SlotLoadoutInput {
             operator_id: gilberta.id.clone(),
-            operator_name: gilberta.name.clone(),
             level: 90,
             elite: 4,
             potential: 5,
@@ -1259,7 +1258,6 @@ mod tests {
                     let equip_ids = pick_suit_loadout(suit_opt);
                     let loadout = SlotLoadoutInput {
                         operator_id: op.id.clone(),
-                        operator_name: op.name.clone(),
                         level: 90,
                         elite: 4,
                         potential,

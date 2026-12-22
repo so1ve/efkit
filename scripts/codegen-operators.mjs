@@ -229,15 +229,6 @@ function generateRust() {
   lines.push("        }");
   lines.push("    }");
   lines.push("");
-  lines.push("    #[inline]");
-  lines.push("    pub const fn zh_name(self) -> &'static str {");
-  lines.push("        match self {");
-  for (const op of operators) {
-    lines.push(`            Self::${op.pascal} => ${JSON.stringify(op.name)},`);
-  }
-  lines.push("        }");
-  lines.push("    }");
-  lines.push("");
   lines.push("    pub fn from_id_or_alias(raw: &str) -> Option<Self> {");
   lines.push("        let s = raw.trim();");
   lines.push("        match s {");
@@ -245,7 +236,6 @@ function generateRust() {
     const patterns = [
       JSON.stringify(op.id),
       JSON.stringify(op.slug),
-      JSON.stringify(op.name),
       JSON.stringify(op.enName),
       ...op.aliases.map((a) => JSON.stringify(a)),
     ];
@@ -497,6 +487,16 @@ function generateRust() {
   lines.push("        match self {");
   for (const op of operators) {
     lines.push(`            Self::${op.pascal}(k) => k.build_profile(),`);
+  }
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
+  lines.push(
+    "    pub(crate) fn combo_trigger(&self) -> crate::combat::api::ComboTriggerKind {"
+  );
+  lines.push("        match self {");
+  for (const op of operators) {
+    lines.push(`            Self::${op.pascal}(k) => k.combo_trigger(),`);
   }
   lines.push("        }");
   lines.push("    }");

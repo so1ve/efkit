@@ -1,9 +1,9 @@
-use crate::combat::api::{
+use crate::combat::api::{RoleBadgeKey, ComboTriggerKind, 
     AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, StanceId,
 };
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView,
     DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
     LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove,
     ScopedEffectEmitter, StanceCondition, StanceSpec, StartView, TargetScope, TeamStaticView,
@@ -32,12 +32,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    battle_detonate_label: SkillLabel,
-    combo_pull_label: SkillLabel,
-    combo_expire_label: SkillLabel,
-    ult_p2_label: SkillLabel,
-    ult_cluster_label: SkillLabel,
     attack_chain: AttackChainSpec,
     is_wisd_stance: bool,
     wisd_battle_mult: f64,
@@ -74,12 +68,12 @@ impl OperatorKit for Kit {
         &[
             StanceSpec {
                 id: StanceId::WisdDominant,
-                zh_label: "阵诀 智",
+                badge: RoleBadgeKey::ArcaneWisd,
                 condition: StanceCondition::WisdGteWill,
             },
             StanceSpec {
                 id: StanceId::WillDominant,
-                zh_label: "阵诀 意",
+                badge: RoleBadgeKey::ArcaneWill,
                 condition: StanceCondition::WillGtWisd,
             },
         ]
@@ -106,12 +100,6 @@ impl OperatorKit for Kit {
         let corrupt_rate = view.talent_val(1, "corrupt_rate", 0.0);
 
         Self {
-            skills: view.skill_labels(),
-            battle_detonate_label: view.battle_sub("引爆囹圄"),
-            combo_pull_label: view.combo_sub("牵引"),
-            combo_expire_label: view.combo_sub("坍缩"),
-            ult_p2_label: SkillLabel::plain("破晦诀明"),
-            ult_cluster_label: view.ult_sub("集束打击"),
             attack_chain: view.standard_attack_chain(Elem::Natural),
             is_wisd_stance: is_wisd,
             wisd_battle_mult: bb_val(&bbb, "atk_scale_wisd", 5.0),
@@ -164,6 +152,10 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        if self.is_wisd_stance { ComboTriggerKind::NaturalOrTwoArtsInflict } else { ComboTriggerKind::ArtsInflictApplied }
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -195,16 +187,16 @@ impl OperatorKit for Kit {
         if prison_open {
             let mut det = MoveDescriptor::battle(
                 "arcane_detonate",
-                self.battle_detonate_label,
+                "arcane_detonate",
                 100_000,
                 280,
                 880,
                 Cue::BattleDetonatePrison,
                 view.sp_block(100_000),
             );
-            det.short_label = "引爆";
+            det.variant_key = Some("arcane_detonate");
             det.icon_kind = "battle_sub1";
-            det.cue_hint = "引爆囹圄返技";
+            det.cue_hint_key = "detonate_prison_sp";
             det.derived_policy_key = Some("arcane_prison_detonate");
             det.ergonomics_cost = 12;
             det.consumes_team_reaction_for_self =
@@ -213,39 +205,39 @@ impl OperatorKit for Kit {
         } else {
             let mut battle = MoveDescriptor::battle(
                 "battle",
-                self.skills.battle,
+                "battle",
                 100_000,
                 300,
                 880,
                 Cue::BattleStrike,
                 view.sp_block(100_000),
             );
-            battle.cue_hint = "挂自然附着";
+            battle.cue_hint_key = "inflict_natural";
             battle.visual_tag = "inflict";
             battle.elem_hint = Some(Elem::Natural);
             battle.consumes_team_reaction_for_self =
                 !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
             out.push(battle);
 
-            let det_block = Some(MoveBlock::Prerequisite {
-                hint: if !self.is_wisd_stance {
-                    "需切换至阵诀 智姿态方可由战技引爆囹圄"
+            let det_block = Some(MoveBlock::NeedsPriorState {
+                key: if !self.is_wisd_stance {
+                    "arcane_wisd_stance"
                 } else {
-                    "需先施放应龙四式并在存续期内施放摧玉网格引爆"
+                    "arcane_prison"
                 },
             });
             let mut det = MoveDescriptor::battle(
                 "arcane_detonate",
-                self.battle_detonate_label,
+                "arcane_detonate",
                 100_000,
                 280,
                 880,
                 Cue::BattleDetonatePrison,
                 det_block,
             );
-            det.short_label = "引爆";
+            det.variant_key = Some("arcane_detonate");
             det.icon_kind = "battle_sub1";
-            det.cue_hint = "引爆囹圄返技";
+            det.cue_hint_key = "detonate_prison_sp";
             det.derived_policy_key = Some("arcane_prison_detonate");
             det.ergonomics_cost = 12;
             det.consumes_team_reaction_for_self =
@@ -253,53 +245,45 @@ impl OperatorKit for Kit {
             out.push(det);
         }
 
-        let combo_block = view.combo_prompt_block(
-            "应龙四式尚在冷却中",
-            if self.is_wisd_stance {
-                "需自然附着或2层以上法术附着触发应龙四式"
-            } else {
-                "需施加法术附着触发应龙四式"
-            },
-            0,
-        );
+        let combo_block = view.combo_prompt_block(self.combo_trigger(), 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             280,
             780,
             Cue::ComboOpenPrison,
             combo_block,
         );
-        combo.cue_hint = if self.is_wisd_stance {
-            "立囹圄挂脆"
+        combo.cue_hint_key = if self.is_wisd_stance {
+            "open_prison_vuln"
         } else {
-            "复制挂脆弱"
+            "copy_vuln"
         };
         combo.visual_tag = "vuln";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1250,
             780,
             [(240, Cue::UltP1OpenArray)],
             view.ult_block(),
         );
-        ult.cue_hint = "";
+        ult.cue_hint_key = "";
         out.push(ult);
 
         let p2_block = if state.p2_expires_ms <= view.combat_ms {
             if state.array_expires_ms > view.combat_ms {
                 Some(MoveBlock::NeedsFinalStrikes {
                     remaining: 2u8.saturating_sub(state.cluster_hits).max(1),
-                    hint: "需破晦阵内完成2次主控重击方可解锁破晦诀明",
+                    skill: SkillSlotKey::Ultimate,
                 })
             } else {
-                Some(MoveBlock::Prerequisite {
-                    hint: "未开启破晦阵，破晦诀明未解锁",
+                Some(MoveBlock::NeedsPriorState {
+                    key: "arcane_array",
                 })
             }
         } else {
@@ -307,7 +291,7 @@ impl OperatorKit for Kit {
         };
         let mut p2 = MoveDescriptor::ultimate(
             "ult_p2",
-            self.ult_p2_label,
+            "arcane_ult_p2",
             0,
             950,
             680,
@@ -318,7 +302,7 @@ impl OperatorKit for Kit {
         p2.icon_kind = "ult_sub";
         p2.spends_ult_energy = false;
         p2.starts_ult_cd_ms = None;
-        p2.cue_hint = "二段大爆发";
+        p2.cue_hint_key = "ult_p2_burst";
         out.push(p2);
     }
 
@@ -341,7 +325,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -361,7 +345,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     mult,
                     HitSkillKind::Battle,
-                    self.battle_detonate_label,
+                    "arcane_detonate",
                     10.0,
                 )));
             }
@@ -383,7 +367,7 @@ impl OperatorKit for Kit {
                         Elem::Natural,
                         self.touch_mult + self.boom_mult,
                         HitSkillKind::Combo,
-                        self.combo_pull_label,
+                        "arcane_combo_pull",
                         10.0,
                     )));
                 } else {
@@ -391,7 +375,7 @@ impl OperatorKit for Kit {
                         Elem::Natural,
                         self.touch_mult,
                         HitSkillKind::Combo,
-                        self.skills.combo,
+                        "combo",
                         5.0,
                     )));
                     fx.schedule_named_passive_cue(TIMER_PRISON, self.prison_dur_ms, Cue::ComboNaturalExpire);
@@ -409,7 +393,7 @@ impl OperatorKit for Kit {
                         Elem::Natural,
                         self.boom_mult,
                         HitSkillKind::Combo,
-                        self.combo_expire_label,
+                        "arcane_combo_collapse",
                         5.0,
                     )));
                 }
@@ -420,7 +404,6 @@ impl OperatorKit for Kit {
                 state.p2_expires_ms = 0;
                 fx.emit(WorldEffect::OpenField {
                     key: "arcane_matrix",
-                    label: SkillLabel::plain("破晦阵"),
                     visual_tag: "arcane_matrix",
                     dur_combat_ms: self.array_dur_ms,
                     consume_on_plunge: false,
@@ -428,7 +411,6 @@ impl OperatorKit for Kit {
                 if self.is_wisd_stance {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
                         "arcane_wisd_ult_amp",
-                        "破晦法术增幅",
                         ElemFilter::AllSpell,
                         self.wisd_ult_amp,
                         15_000,
@@ -440,7 +422,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.ult_p1_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     10.0,
                 )));
             }
@@ -465,7 +447,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     mult,
                     HitSkillKind::Ultimate,
-                    self.ult_p2_label,
+                    "arcane_ult_p2",
                     self.p2_poise,
                 );
                 hit.is_anchor_payoff = self.is_wisd_stance;
@@ -492,11 +474,7 @@ impl OperatorKit for Kit {
                 };
                 if triggers {
                     fx.emit(WorldEffect::OpenComboOpportunity {
-                        reason: if self.is_wisd_stance {
-                            "自然附着或2层法术附着"
-                        } else {
-                            "施加法术附着"
-                        },
+                        trigger: self.combo_trigger(),
                         dur_combat_ms: 4000,
                         consumed_stacks: new_stacks,
                         elem: Some(elem),
@@ -517,7 +495,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.cluster_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_cluster_label,
+                    "arcane_ult_cluster",
                     0.0,
                 );
                 hit.hit_segments = 4;
@@ -537,29 +515,31 @@ impl OperatorKit for Kit {
             let rem = (state.p2_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Natural,
-                label: "诀明".to_string(),
-                value_text: "可放".to_string(),
+                badge_key: "arcane_ult_p2".to_string(),
                 icon_slot: "ultimate".to_string(),
                 stacks: Some(2),
                 max_stacks: Some(2),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(15.0),
+                value: None,
             });
         } else if state.array_expires_ms > view.combat_ms {
             let rem = (state.array_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Natural,
-                label: "破晦阵".to_string(),
-                value_text: format!("{}/2", state.cluster_hits),
+                badge_key: "arcane_matrix".to_string(),
                 icon_slot: "ultimate".to_string(),
                 stacks: Some(state.cluster_hits),
                 max_stacks: Some(2),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(self.array_dur_ms as f64 / 1000.0),
+                value: None,
             });
         }
     }
@@ -569,9 +549,6 @@ impl OperatorKit for Kit {
             out.push(DerivedPolicyMeta {
                 key: "arcane_prison_detonate".to_string(),
                 operator_id: Self::OP.as_char_id().to_string(),
-                operator_name: Self::OP.zh_name().to_string(),
-                title: format!("{} 阵诀 智战技提前引爆囹圄", Self::OP.zh_name()),
-                detail: "应龙四式 4s 囹圄存续期内施放摧玉网格提前引爆并返还 0.3 格技力。".to_string(),
             });
         }
     }
@@ -580,13 +557,15 @@ impl OperatorKit for Kit {
         out.push(PaletteExtraMove {
             action: InstructionActionKind::UltimateP2,
             form_id: "ult_p2",
-            label: "二段",
+            variant_key: "arcane_ult_p2",
+            cue_hint_key: "ult_p2_burst",
         });
         if self.is_wisd_stance {
             out.push(PaletteExtraMove {
                 action: InstructionActionKind::Battle,
                 form_id: "arcane_detonate",
-                label: "引爆",
+                variant_key: "arcane_detonate",
+                cue_hint_key: "detonate_prison_sp",
             });
         }
     }
@@ -619,11 +598,7 @@ impl Kit {
                 scope: TargetScope::Aoe,
             });
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: if self.is_wisd_stance {
-                    "自然附着或2层法术附着"
-                } else {
-                    "施加法术附着"
-                },
+                trigger: self.combo_trigger(),
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Natural),
@@ -646,14 +621,12 @@ impl Kit {
         };
         fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
             "arcane_prison_cryst_vuln",
-            "囹圄寒冷脆弱",
             ElemFilter::Exact(Elem::Cryst),
             vul,
             8_000,
         )));
         fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
             "arcane_prison_nat_vuln",
-            "囹圄自然脆弱",
             ElemFilter::Exact(Elem::Natural),
             vul,
             8_000,
@@ -665,14 +638,12 @@ impl Kit {
             + if self.potential >= 5 { 0.07 } else { 0.0 };
         fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
             "arcane_ult_cryst_vuln",
-            "破晦寒冷脆弱",
             ElemFilter::Exact(Elem::Cryst),
             vul,
             10_000,
         )));
         fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
             "arcane_ult_nat_vuln",
-            "破晦自然脆弱",
             ElemFilter::Exact(Elem::Natural),
             vul,
             10_000,

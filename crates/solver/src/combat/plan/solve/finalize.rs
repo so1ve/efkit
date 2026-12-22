@@ -1,7 +1,7 @@
 use crate::combat::api::{
-    AuditSeverity, CombatReplayRequest, CombatReplayResponse, CueConditionKind, GearScope,
-    HoldKind, InstructionActionKind, ProgramInstruction, ResolvedRole, ScenarioMode,
-    SlotLoadoutInput, SlotRoleReport, TierKey, TierSolutionReport,
+    AuditSeverity, CombatError, CombatErrorCode, CombatReplayRequest, CombatReplayResponse,
+    CueConditionKind, GearScope, HoldKind, InstructionActionKind, ProgramInstruction, ResolvedRole,
+    ScenarioMode, SlotLoadoutInput, SlotRoleReport, TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::build::roles::resolve_squad_roles;
@@ -177,10 +177,10 @@ pub(super) fn role_reports_for_squad(
         .map(|s| SlotRoleReport {
             slot: s.slot,
             operator_id: s.operator_id.to_string(),
-            operator_name: s.operator_name.to_string(),
             intent: inputs[s.slot as usize].role_intent,
             resolved: s.role,
-            badge: s.role_badge.clone(),
+            badge: s.role_badge,
+            combo_trigger: s.kit.combo_trigger(),
         })
         .collect()
 }
@@ -379,7 +379,7 @@ pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
     let (roles, role_reports, _) = resolve_squad_roles(&req.squad, &panels);
     let squad = compile_squad_static(&req.squad, &panels, &roles);
     if squad.is_empty() {
-        return CombatReplayResponse::err("请至少编入 1 名干员");
+        return CombatReplayResponse::err(CombatError::simple(CombatErrorCode::EmptySquad));
     }
 
     let horizon_ms = if req.scenario == ScenarioMode::Timed {
@@ -388,18 +388,14 @@ pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
         None
     };
 
+    let ctrl_key = req.main_control_operator_id.trim();
     let ctrl_slot = squad
         .iter()
         .position(|s| {
-            let key = if !req.main_control_operator_id.trim().is_empty() {
-                req.main_control_operator_id.trim()
-            } else {
-                req.main_control_operator.trim()
-            };
-            s.operator_id == key
-                || s.operator_name == key
-                || OperatorId::from_id_or_alias(key)
-                    .is_some_and(|op| op.as_char_id() == s.operator_id)
+            !ctrl_key.is_empty()
+                && (s.operator_id == ctrl_key
+                    || OperatorId::from_id_or_alias(ctrl_key)
+                        .is_some_and(|op| op.as_char_id() == s.operator_id))
         })
         .unwrap_or(0) as u8;
 

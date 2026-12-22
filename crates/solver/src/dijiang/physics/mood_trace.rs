@@ -1,9 +1,9 @@
-use super::super::types::{MoodPoint, OperatorMoodCurve, ResolvedOperator};
+use super::super::types::{MoodPoint, MoodState, OperatorMoodCurve, ResolvedOperator};
 use super::facility::{RoomSchedule, SimOutcome, assist_budget, crew_stats_mask};
 use super::{ASSIST_MOOD, COST_BASE, EPS, RoomSpec, Timeline};
 
 struct OperatorCurveParams<'a> {
-    name: &'a str,
+    operator_id: &'a str,
     is_a: bool,
     hour: f64,
     drain: f64,
@@ -38,7 +38,7 @@ pub(crate) fn trace_facility_mood_curves(
         };
         curves.push(trace_single_operator_curve(
             OperatorCurveParams {
-                name: &ops[op_idx].name,
+                operator_id: &ops[op_idx].id,
                 is_a,
                 hour: schedule.hour as f64,
                 drain,
@@ -71,7 +71,7 @@ pub(crate) fn trace_center_mood_curves(
         }
         curves.push(trace_single_operator_curve(
             OperatorCurveParams {
-                name: &ops[idx].name,
+                operator_id: &ops[idx].id,
                 is_a: true,
                 hour: h,
                 drain: COST_BASE,
@@ -92,7 +92,7 @@ pub(crate) fn trace_center_mood_curves(
         }
         curves.push(trace_single_operator_curve(
             OperatorCurveParams {
-                name: &ops[idx].name,
+                operator_id: &ops[idx].id,
                 is_a: false,
                 hour: h,
                 drain: COST_BASE,
@@ -110,7 +110,7 @@ fn trace_single_operator_curve(
     timeline: &Timeline,
 ) -> OperatorMoodCurve {
     let OperatorCurveParams {
-        name,
+        operator_id,
         is_a,
         hour: h,
         drain: d,
@@ -130,7 +130,7 @@ fn trace_single_operator_curve(
     };
 
     // For shift B, `start_mood` is the mood at shift start `t = h`.
-    let eval_at = |t: f64| -> (f64, &'static str) {
+    let eval_at = |t: f64| -> (f64, MoodState) {
         if is_a {
             let leave = leave_hour.unwrap_or(h);
             if t <= leave + EPS {
@@ -141,18 +141,18 @@ fn trace_single_operator_curve(
                     m = (m + ASSIST_MOOD).min(1.0);
                 }
                 let state = if assist_hour.map(|ah| (t - ah).abs() < 1e-3).unwrap_or(false) {
-                    "assist"
+                    MoodState::Assist
                 } else {
-                    "working"
+                    MoodState::Working
                 };
                 (m.clamp(0.0, 1.0), state)
             } else {
                 let m_at_leave = (usable - d * leave).clamp(0.0, 1.0);
                 let rec = timeline.integrate_wrap(leave, t);
                 let state = if burned_out && t < h - EPS {
-                    "burnout"
+                    MoodState::Burnout
                 } else {
-                    "resting"
+                    MoodState::Resting
                 };
                 ((m_at_leave + rec).clamp(0.0, 1.0), state)
             }
@@ -163,7 +163,10 @@ fn trace_single_operator_curve(
                 let m_at_leave = (usable - d * (leave - h)).clamp(0.0, 1.0);
                 let rec_prev = timeline.integrate_wrap(leave, 24.0);
                 let rec_now = timeline.integrate_wrap(24.0, 24.0 + t);
-                ((m_at_leave + rec_prev + rec_now).clamp(0.0, 1.0), "resting")
+                (
+                    (m_at_leave + rec_prev + rec_now).clamp(0.0, 1.0),
+                    MoodState::Resting,
+                )
             } else if t <= leave + EPS {
                 let dt = t - h;
                 let mut m = start_mood - d * dt;
@@ -173,15 +176,15 @@ fn trace_single_operator_curve(
                     m = (m + ASSIST_MOOD).min(1.0);
                 }
                 let state = if assist_hour.map(|ah| (t - ah).abs() < 1e-3).unwrap_or(false) {
-                    "assist"
+                    MoodState::Assist
                 } else {
-                    "working"
+                    MoodState::Working
                 };
                 (m.clamp(0.0, 1.0), state)
             } else {
                 let m_at_leave = (usable - d * (leave - h)).clamp(0.0, 1.0);
                 let rec = timeline.integrate_wrap(leave, t);
-                ((m_at_leave + rec).clamp(0.0, 1.0), "burnout")
+                ((m_at_leave + rec).clamp(0.0, 1.0), MoodState::Burnout)
             }
         }
     };
@@ -232,14 +235,14 @@ fn trace_single_operator_curve(
         keyframes.push(MoodPoint {
             t: (t_clamped * 1000.0).round() / 1000.0,
             mood: (m * 10000.0).round() / 10000.0,
-            state: st.to_string(),
+            state: st,
         });
     }
 
     let (m0, _) = eval_at(0.0);
     let (m24, _) = eval_at(24.0);
     OperatorMoodCurve {
-        operator_name: name.to_string(),
+        operator_id: operator_id.to_string(),
         shift: if is_a {
             "A".to_string()
         } else {

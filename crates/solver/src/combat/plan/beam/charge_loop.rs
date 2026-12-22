@@ -585,9 +585,12 @@ fn collect_charge_candidates(
                             &mut cand_steps,
                         );
                     }
-                    Some(MoveBlock::Cooldown {
-                        remain_combat_ms, ..
-                    }) if remain_combat_ms <= 3_500
+                    Some(
+                        MoveBlock::SkillCooldown {
+                            remain_combat_ms, ..
+                        }
+                        | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
+                    ) if remain_combat_ms <= 3_500
                         && cur_st
                             .world
                             .active_prompt_for_slot(slot_idx as u8)
@@ -696,7 +699,8 @@ fn collect_charge_candidates(
                         None
                         | Some(
                             MoveBlock::InsufficientSp { .. }
-                            | MoveBlock::Cooldown { .. }
+                            | MoveBlock::SkillCooldown { .. }
+                            | MoveBlock::StanceSwitchCooldown { .. }
                             | MoveBlock::ActorBusy { .. },
                         ) => true,
                         _ => cur_st.has_pending_active_cues() && form_opt.is_some(),

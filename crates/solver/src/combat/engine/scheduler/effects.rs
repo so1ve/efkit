@@ -1,4 +1,4 @@
-use crate::combat::api::{BuffCoverageSpan, BuffScope};
+use crate::combat::api::{BuffCategory, BuffCoverageSpan, BuffScope, BuffStatKind};
 use crate::combat::engine::damage::{
     FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage, upsert_buff,
 };
@@ -362,13 +362,13 @@ impl<'a> SchedulerCtx<'a> {
                 WorldEffect::OpenDamageRecordingPool {
                     rate,
                     dur_combat_ms,
-                    label,
+                    key,
                 } => {
                     let exp = now + dur_combat_ms;
                     let owner_fslot = self.squad[slot_idx].slot;
                     if let Some(trace) = observers.trace_mut() {
                         for sp in &mut trace.buff_spans {
-                            if sp.category == "pool"
+                            if sp.category == BuffCategory::Pool
                                 && sp.owner_slot == Some(owner_fslot)
                                 && sp.end_combat_ms > now
                             {
@@ -383,7 +383,7 @@ impl<'a> SchedulerCtx<'a> {
                         .retain(|p| p.owner_slot != slot_idx as u8);
                     world.target.damage_pools.push(DamagePoolInstance {
                         owner_slot: slot_idx as u8,
-                        label,
+                        key,
                         rate,
                         accumulated: 0.0,
                         opened_combat_ms: now,
@@ -392,12 +392,13 @@ impl<'a> SchedulerCtx<'a> {
                     if let Some(trace) = observers.trace_mut() {
                         trace.buff_spans.push(BuffCoverageSpan {
                             key: format!("pool_{owner_fslot}_{now}"),
-                            label: label.to_string(),
-                            category: "pool".to_string(),
+                            buff_key: key.to_string(),
+                            category: BuffCategory::Pool,
                             scope: BuffScope::Enemy,
+                            stat: BuffStatKind::DamagePool,
                             owner_slot: Some(owner_fslot),
                             element: Some(self.squad[slot_idx].panel.report.element),
-                            value_label: format!("记录{:.0}%真伤", rate * 100.0),
+                            value: rate,
                             start_elapsed_ms: world.clock.elapsed_ms,
                             end_elapsed_ms: world.clock.elapsed_ms + dur_combat_ms,
                             start_combat_ms: now,
@@ -413,7 +414,7 @@ impl<'a> SchedulerCtx<'a> {
                         },
                     );
                 }
-                WorldEffect::CloseDamageRecordingPool { poise, label } => {
+                WorldEffect::CloseDamageRecordingPool { poise, hit_key } => {
                     if let Some(pos) = world
                         .target
                         .damage_pools
@@ -424,7 +425,7 @@ impl<'a> SchedulerCtx<'a> {
                         let owner_fslot = self.squad[slot_idx].slot;
                         if let Some(trace) = observers.trace_mut()
                             && let Some(sp) = trace.buff_spans.iter_mut().rev().find(|b| {
-                                b.category == "pool"
+                                b.category == BuffCategory::Pool
                                     && b.owner_slot == Some(owner_fslot)
                                     && b.start_combat_ms == pool.opened_combat_ms
                             })
@@ -440,7 +441,7 @@ impl<'a> SchedulerCtx<'a> {
                             FixedTrueDamageOrder {
                                 amount: pool.accumulated,
                                 poise,
-                                label,
+                                hit_key,
                             },
                             pending_facts,
                             observers,
@@ -449,7 +450,6 @@ impl<'a> SchedulerCtx<'a> {
                 }
                 WorldEffect::OpenField {
                     key,
-                    label,
                     visual_tag,
                     dur_combat_ms,
                     consume_on_plunge,
@@ -468,7 +468,6 @@ impl<'a> SchedulerCtx<'a> {
                     world.active_fields.push(ActiveFieldInstance {
                         owner_slot: slot_idx as u8,
                         key,
-                        label,
                         visual_tag,
                         consume_on_plunge,
                         opened_combat_ms: now,
@@ -478,12 +477,13 @@ impl<'a> SchedulerCtx<'a> {
                         let owner_fslot = self.squad[slot_idx].slot;
                         trace.buff_spans.push(BuffCoverageSpan {
                             key: format!("{field_key_prefix}{now}"),
-                            label: label.to_owned_string(),
-                            category: "field".to_string(),
+                            buff_key: key.to_string(),
+                            category: BuffCategory::Field,
                             scope: BuffScope::Team,
+                            stat: BuffStatKind::Field,
                             owner_slot: Some(owner_fslot),
                             element: Some(self.squad[slot_idx].panel.report.element),
-                            value_label: "场地激活".to_string(),
+                            value: 1.0,
                             start_elapsed_ms: world.clock.elapsed_ms,
                             end_elapsed_ms: world.clock.elapsed_ms + dur_combat_ms,
                             start_combat_ms: now,
@@ -515,7 +515,6 @@ impl<'a> SchedulerCtx<'a> {
                 }
                 WorldEffect::AttachToTarget {
                     key,
-                    label,
                     visual_tag,
                     consume_on,
                     linked_buff,
@@ -524,7 +523,6 @@ impl<'a> SchedulerCtx<'a> {
                     let linked_buff_key = linked_buff.as_ref().map(|b| b.key);
                     world.target.attachments.push(TargetAttachment {
                         key,
-                        label,
                         visual_tag,
                         owner_slot: slot_idx as u8,
                         consume_on,
@@ -538,14 +536,14 @@ impl<'a> SchedulerCtx<'a> {
                     world.remove_target_attachment(key);
                 }
                 WorldEffect::OpenComboOpportunity {
-                    reason,
+                    trigger,
                     dur_combat_ms,
                     consumed_stacks,
                     elem,
                 } => {
                     world.open_prompt_for_slot(
                         slot_idx as u8,
-                        reason,
+                        trigger,
                         dur_combat_ms,
                         consumed_stacks,
                         elem,

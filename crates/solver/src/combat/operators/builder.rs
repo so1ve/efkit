@@ -1,5 +1,4 @@
 use crate::combat::api::{Elem, InstructionActionKind};
-use crate::combat::catalog::SkillLabel;
 
 use super::LocalCueEnum;
 use super::types::{MoveBlock, MoveTacticalRole};
@@ -83,10 +82,10 @@ impl<C: Copy, const N: usize> From<[(u32, C); N]> for InlineCues<C> {
 pub struct MoveDescriptor<C: Copy = LocalCueEnum> {
     pub action: InstructionActionKind,
     pub form_id: &'static str,
-    pub label: SkillLabel,
-    pub short_label: &'static str,
+    pub action_key: &'static str,
+    pub variant_key: Option<&'static str>,
     pub icon_kind: &'static str,
-    pub cue_hint: &'static str,
+    pub cue_hint_key: &'static str,
     pub visual_tag: &'static str,
     pub elem_hint: Option<Elem>,
     pub sp_cost_milli: i64,
@@ -111,7 +110,7 @@ pub struct MoveDescriptor<C: Copy = LocalCueEnum> {
 impl<C: Copy> MoveDescriptor<C> {
     pub fn battle(
         form_id: &'static str,
-        label: impl Into<SkillLabel>,
+        action_key: &'static str,
         sp_cost_milli: i64,
         hit_offset_ms: u32,
         occupy_ms: u32,
@@ -121,15 +120,15 @@ impl<C: Copy> MoveDescriptor<C> {
         Self {
             action: InstructionActionKind::Battle,
             form_id,
-            label: label.into(),
-            short_label: "",
+            action_key,
+            variant_key: None,
             icon_kind: "battle",
-            cue_hint: if sp_cost_milli >= 100_000 {
-                "满1格即按"
+            cue_hint_key: if sp_cost_milli >= 100_000 {
+                "spend_1_sp"
             } else if sp_cost_milli > 0 {
-                "够技力即按"
+                "ready_sp"
             } else {
-                "派生即按"
+                "free_followup"
             },
             visual_tag: "",
             elem_hint: None,
@@ -155,7 +154,7 @@ impl<C: Copy> MoveDescriptor<C> {
 
     pub fn combo(
         form_id: &'static str,
-        label: impl Into<SkillLabel>,
+        action_key: &'static str,
         base_cd_ms: u64,
         hit_offset_ms: u32,
         occupy_ms: u32,
@@ -165,10 +164,10 @@ impl<C: Copy> MoveDescriptor<C> {
         Self {
             action: InstructionActionKind::Combo,
             form_id,
-            label: label.into(),
-            short_label: "",
+            action_key,
+            variant_key: None,
             icon_kind: "combo",
-            cue_hint: "亮起即按",
+            cue_hint_key: "on_prompt",
             visual_tag: "",
             elem_hint: None,
             sp_cost_milli: 0,
@@ -193,7 +192,7 @@ impl<C: Copy> MoveDescriptor<C> {
 
     pub fn ultimate(
         form_id: &'static str,
-        label: impl Into<SkillLabel>,
+        action_key: &'static str,
         ult_cd_ms: u64,
         cinematic_stop_ms: u32,
         occupy_combat_ms: u32,
@@ -203,10 +202,10 @@ impl<C: Copy> MoveDescriptor<C> {
         Self {
             action: InstructionActionKind::Ultimate,
             form_id,
-            label: label.into(),
-            short_label: "",
+            action_key,
+            variant_key: None,
             icon_kind: "ult",
-            cue_hint: "爆发窗口按",
+            cue_hint_key: "burst_window",
             visual_tag: "",
             elem_hint: None,
             sp_cost_milli: 0,
@@ -231,26 +230,13 @@ impl<C: Copy> MoveDescriptor<C> {
 
     #[inline]
     pub fn map_cues<U: Copy>(self, wrap: fn(C) -> U) -> MoveDescriptor<U> {
-        let short_label = if !self.short_label.is_empty() {
-            self.short_label
-        } else {
-            match self.action {
-                InstructionActionKind::Battle => "战技",
-                InstructionActionKind::Combo => "连携",
-                InstructionActionKind::Ultimate => "终结",
-                InstructionActionKind::UltimateP2 => "二段",
-                InstructionActionKind::Plunge => "下落",
-                InstructionActionKind::Pickup => "拾取",
-                InstructionActionKind::Hold => self.label.base,
-            }
-        };
         MoveDescriptor {
             action: self.action,
             form_id: self.form_id,
-            label: self.label,
-            short_label,
+            action_key: self.action_key,
+            variant_key: self.variant_key,
             icon_kind: self.icon_kind,
-            cue_hint: self.cue_hint,
+            cue_hint_key: self.cue_hint_key,
             visual_tag: self.visual_tag,
             elem_hint: self.elem_hint,
             sp_cost_milli: self.sp_cost_milli,

@@ -54,7 +54,13 @@ pub fn apply_phys_anomaly(
         pending_facts.push(CombatFact::ArtsAnomalyConsumed {
             kind: ArtsAnomalyKind::Frozen,
         });
-        let shatter_hit = HitOrder::new(Elem::Physical, 2.4, HitSkillKind::Other, "碎冰反应", 0.0);
+        let shatter_hit = HitOrder::new(
+            Elem::Physical,
+            2.4,
+            HitSkillKind::Other,
+            "reaction_shatter",
+            0.0,
+        );
         total_dmg += deal_hit_damage(
             world,
             slot_idx,
@@ -141,7 +147,7 @@ pub fn apply_phys_anomaly(
             Elem::Physical,
             0.5 * (1.0 + consumed as f64),
             HitSkillKind::Other,
-            "碎甲反应",
+            "reaction_fracture",
             0.0,
         );
         total_dmg += deal_hit_damage(
@@ -189,7 +195,7 @@ pub fn apply_phys_anomaly(
         Elem::Physical,
         crush_m,
         HitSkillKind::Other,
-        "猛击反应",
+        "reaction_crush",
         0.0,
     );
     total_dmg += deal_hit_damage(

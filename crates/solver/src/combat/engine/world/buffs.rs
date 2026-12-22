@@ -1,4 +1,4 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::equipment::hooks::{
     suit_runtime_arts_intensity_bonus, suit_runtime_crit_rate_bonus,
 };
@@ -13,7 +13,7 @@ use super::static_squad::SquadSlotStatic;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ComboOpportunityInstance {
-    pub reason: &'static str,
+    pub trigger: ComboTriggerKind,
     pub expires_combat_ms: u64,
     pub consumed_stacks: u8,
     pub elem: Option<Elem>,
@@ -22,7 +22,7 @@ pub struct ComboOpportunityInstance {
 #[derive(Clone, Debug)]
 pub struct DamagePoolInstance {
     pub owner_slot: u8,
-    pub label: &'static str,
+    pub key: &'static str,
     pub rate: f64,
     pub accumulated: f64,
     pub opened_combat_ms: u64,
@@ -32,7 +32,6 @@ pub struct DamagePoolInstance {
 #[derive(Clone, Debug)]
 pub struct BuffEntry {
     pub key: &'static str,
-    pub label: &'static str,
     pub owner_slot: u8,
     pub target: BuffTarget,
     pub stat: BuffStat,
@@ -83,7 +82,7 @@ impl WorldState {
     pub fn open_prompt_for_slot(
         &mut self,
         slot: u8,
-        reason: &'static str,
+        trigger: ComboTriggerKind,
         dur_combat_ms: u64,
         consumed_stacks: u8,
         elem: Option<Elem>,
@@ -98,7 +97,7 @@ impl WorldState {
         if let Some(existing) = entry
             && existing.expires_combat_ms > now
         {
-            existing.reason = reason;
+            existing.trigger = trigger;
             existing.expires_combat_ms = existing.expires_combat_ms.max(exp);
             existing.consumed_stacks = existing.consumed_stacks.max(consumed_stacks);
             if elem.is_some() {
@@ -107,7 +106,7 @@ impl WorldState {
             return;
         }
         *entry = Some(ComboOpportunityInstance {
-            reason,
+            trigger,
             expires_combat_ms: exp,
             consumed_stacks,
             elem,

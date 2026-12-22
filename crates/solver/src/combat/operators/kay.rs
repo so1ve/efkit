@@ -1,7 +1,7 @@
-use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -23,7 +23,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_base_mult: f64,
     battle_per_weapon_mult: f64,
@@ -61,7 +60,6 @@ impl OperatorKit for Kit {
         let honey_cd_sec = view.talent_val(1, "cd", 20.0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(atk_elem),
             battle_base_mult: bb_val(&bbb, "atk_scale_display", 3.0),
             battle_per_weapon_mult: bb_val(&bbb, "atk_scale_per_weapon", 1.0),
@@ -92,6 +90,10 @@ impl OperatorKit for Kit {
             can_flex_to_core: true,
             ..Default::default()
         }
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::NaturalInflictOrSpellBurstWithWeapon
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -131,7 +133,7 @@ impl OperatorKit for Kit {
         let recallable = (state.hot_nature + state.weapons_on_field).min(3);
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             340,
             920,
@@ -139,60 +141,57 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         if recallable >= 3 {
-            battle.cue_hint = "收武挂燃烧";
+            battle.cue_hint_key = "recall_weapons_burning";
             battle.visual_tag = "burning";
             battle.elem_hint = Some(Elem::Fire);
         } else {
-            battle.cue_hint = "收武挂自然";
+            battle.cue_hint_key = "recall_weapons_natural";
             battle.visual_tag = "inflict";
             battle.elem_hint = Some(Elem::Natural);
         }
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "“很快地砸”尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if state.weapons_held == 0 {
-            Some(MoveBlock::Prerequisite {
-                hint: "手中无可用武器，需战技召回或走位拾取",
+            Some(MoveBlock::NeedsPriorState {
+                key: "kay_held_weapon",
             })
         } else if view.active_combo_prompt.is_none() {
             Some(MoveBlock::MissingComboPrompt {
                 unlock_by_final_strikes: 0,
-                hint: "需自然附着或法术爆发触发“很快地砸”",
+                trigger: ComboTriggerKind::NaturalInflictOrSpellBurstWithWeapon,
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             660,
             Cue::ComboThrow,
             combo_block,
         );
-        combo.cue_hint = "掷武器回技";
+        combo.cue_hint_key = "throw_weapon_sp";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1350,
             960,
             [(340, Cue::UltHammer)],
             view.ult_block(),
         );
-        ult.cue_hint = "砸锤回技力";
+        ult.cue_hint_key = "hammer_sp_gain";
         out.push(ult);
 
         let pickup_block = if state.weapons_on_field == 0 && state.food_on_field == 0 {
-            Some(MoveBlock::Prerequisite {
-                hint: "场地上暂无可拾取的武器或蜜饼点心",
+            Some(MoveBlock::NeedsPriorState {
+                key: "kay_ground_pickup",
             })
         } else if !view.is_controlled() && view.my_actor_busy_remain_ms > 0 {
             Some(MoveBlock::ActorBusy {
@@ -203,7 +202,7 @@ impl OperatorKit for Kit {
         };
         let mut pickup = MoveDescriptor::battle(
             "pickup",
-            "顺路拾武捡点心",
+            "kay_pickup",
             0,
             160,
             320,
@@ -214,7 +213,7 @@ impl OperatorKit for Kit {
         pickup.icon_kind = "attack";
         pickup.can_off_field = true;
         pickup.preserves_controller_chain = false;
-        pickup.cue_hint = "拾取回技力";
+        pickup.cue_hint_key = "pickup_sp_gain";
         pickup.derived_policy_key = Some("kay_pickup");
         pickup.ergonomics_cost = 24;
         out.push(pickup);
@@ -260,7 +259,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -279,7 +278,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     5.0,
                 )));
                 fx.emit(WorldEffect::RecoverSkillSp {
@@ -302,7 +301,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     20.0,
                 );
                 hit.hit_segments = 3;
@@ -358,7 +357,7 @@ impl OperatorKit for Kit {
             } => {
                 if state.weapons_held > 0 {
                     fx.emit(WorldEffect::OpenComboOpportunity {
-                        reason: "持武器时自然附着或法术爆发",
+                        trigger: ComboTriggerKind::NaturalInflictOrSpellBurstWithWeapon,
                         dur_combat_ms: 4000,
                         consumed_stacks: 1,
                         elem: Some(Elem::Natural),
@@ -381,15 +380,16 @@ impl OperatorKit for Kit {
     ) {
         out.push(HudBadgeSpec {
             slot: view.my_slot,
-            operator_name: Self::OP.zh_name().to_string(),
+            operator_id: Self::OP.as_char_id().to_string(),
             element: Elem::Natural,
-            label: "武器".to_string(),
-            value_text: format!("持{}/热{}", state.weapons_held, state.hot_nature),
+            badge_key: "kay_weapons".to_string(),
             icon_slot: "combo".to_string(),
             stacks: Some(state.weapons_held),
             max_stacks: Some(3),
+            secondary_stacks: Some(state.hot_nature),
             remain_sec: None,
             total_sec: None,
+            value: None,
         });
     }
 
@@ -397,9 +397,6 @@ impl OperatorKit for Kit {
         out.push(DerivedPolicyMeta {
             key: "kay_pickup".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
-            operator_name: Self::OP.zh_name().to_string(),
-            title: format!("{} 走位拾取武器与蜜饼点心", Self::OP.zh_name()),
-            detail: "主控顺路拾取场地上投出的武器与失衡/大招点心，叠热切天性全队法伤并恢复技力。".to_string(),
         });
     }
 
@@ -407,7 +404,8 @@ impl OperatorKit for Kit {
         out.push(PaletteExtraMove {
             action: InstructionActionKind::Pickup,
             form_id: "pickup",
-            label: "拾取",
+            variant_key: "kay_pickup",
+            cue_hint_key: "pickup_sp_gain",
         });
     }
 }
@@ -415,7 +413,7 @@ impl OperatorKit for Kit {
 impl Kit {
     fn emit_arsenal_buff(&self, stacks: u8, fx: &mut ScopedEffectEmitter<'_, Cue>) {
         let v = self.team_buff_per_stack * (stacks.min(3) as f64);
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_dmg("kay_team_spell_dmg", "无底武器库法伤",
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_dmg("kay_team_spell_dmg",
             ElemFilter::AllSpell,
             v,
             self.team_buff_dur_ms,

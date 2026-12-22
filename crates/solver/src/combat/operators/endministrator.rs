@@ -1,8 +1,7 @@
-use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttachmentConsumeOn, AttackChainSpec, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    AttachmentConsumeOn, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
     LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind,
     ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView,
 };
@@ -21,8 +20,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    crystal_shatter_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     combo_cd_ms: u64,
@@ -48,8 +45,6 @@ impl OperatorKit for Kit {
         let atk_up = view.talent_val(0, "atk_up", 0.30);
 
         Self {
-            skills: view.skill_labels(),
-            crystal_shatter_label: view.combo_sub("源石结晶"),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 3.5),
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -66,6 +61,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PrimaryCore
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::AllyComboHit
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -85,7 +84,7 @@ impl OperatorKit for Kit {
         let has_crystal = view.has_target_attachment("originium_crystal");
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             300,
             840,
@@ -93,42 +92,38 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.consumes_team_reaction_for_self = true;
-        battle.cue_hint = if has_crystal {
-            "碎结晶猛击"
+        battle.cue_hint_key = if has_crystal {
+            "shatter_crystal_crush"
         } else {
-            "猛击消破防"
+            "crush_break"
         };
         battle.visual_tag = "crush";
         battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "锁闭序列尚在冷却中",
-            "需队友施放连携技后触发锁闭序列",
-            0,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::AllyComboHit, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             700,
             Cue::ComboCrystal,
             combo_block,
         );
-        combo.cue_hint = "封印挂结晶";
+        combo.cue_hint_key = "seal_crystal";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1350,
             900,
             [(340, Cue::UltBombard)],
             view.ult_block(),
         );
-        ult.cue_hint = "碎结晶高伤";
+        ult.cue_hint_key = "shatter_crystal_burst";
         out.push(ult);
     }
 
@@ -163,7 +158,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -171,12 +166,10 @@ impl OperatorKit for Kit {
                 state.crystal_active = true;
                 fx.emit(WorldEffect::AttachToTarget {
                     key: "originium_crystal",
-                    label: "源石结晶",
                     visual_tag: "originium_crystal",
                     consume_on: AttachmentConsumeOn::PhysAnomaly,
                     linked_buff: Some(BuffRequest::enemy_vuln(
                         "originium_crystal_vuln",
-                        "源石结晶易伤",
                         ElemFilter::Exact(Elem::Physical),
                         0.20,
                         600_000,
@@ -186,7 +179,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -216,7 +209,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     25.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -235,7 +228,7 @@ impl OperatorKit for Kit {
         match *fact {
             CombatFact::AllyComboExecuted { source_slot } if source_slot != view.my_slot => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "队友连携技命中",
+                    trigger: ComboTriggerKind::AllyComboHit,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,
@@ -253,7 +246,7 @@ impl OperatorKit for Kit {
                         Elem::Physical,
                         self.combo_ally_break_mult,
                         HitSkillKind::Combo,
-                        self.crystal_shatter_label,
+                        "endministrator_crystal_shatter",
                         0.0,
                     )));
                 }
@@ -271,15 +264,16 @@ impl OperatorKit for Kit {
         if view.has_target_attachment("originium_crystal") {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Physical,
-                label: "结晶".to_string(),
-                value_text: "+20%易伤".to_string(),
+                badge_key: "originium_crystal".to_string(),
                 icon_slot: "combo".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
+                secondary_stacks: None,
                 remain_sec: None,
                 total_sec: None,
+                value: Some(0.20),
             });
         }
     }
@@ -289,14 +283,12 @@ impl Kit {
     fn emit_crystal_break_atk(&self, fx: &mut ScopedEffectEmitter<'_, Cue>) {
         fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
             "endministrator_crystal_atk",
-            "本质瓦解攻刃",
             self.crystal_break_atk,
             15_000,
         )));
         if self.potential >= 2 {
             fx.emit(WorldEffect::ApplyBuff(BuffRequest::other_allies_atk(
                 "endministrator_p2_others_atk",
-                "权能映射队友攻刃",
                 self.crystal_break_atk * 0.5,
                 15_000,
             )));

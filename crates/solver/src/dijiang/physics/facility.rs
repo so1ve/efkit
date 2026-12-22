@@ -191,7 +191,7 @@ pub(crate) fn assist_to_result(ops: &[ResolvedOperator], ap: &AssistPlanInternal
             while m != 0 {
                 let idx = m.trailing_zeros() as usize;
                 m &= m - 1;
-                names.push(ops[idx].name.clone());
+                names.push(ops[idx].id.clone());
             }
             names
         })

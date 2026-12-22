@@ -1,49 +1,65 @@
-use crate::combat::api::{Elem, HoldKind, ProgramInstruction};
+use crate::combat::api::{Elem, EnemyBadgeEntry, HoldKind, MoveBlockReason, ProgramInstruction};
 use crate::combat::engine::observers::{ExecutedCueRecord, SimObservers};
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
 use crate::combat::operators::{BuffConsumeOn, BuffStat};
 
 use super::stepper::SimStepper;
 
-pub(super) fn snapshot_enemy_badges(world: &WorldState) -> Vec<String> {
+pub(super) fn snapshot_enemy_badges(world: &WorldState) -> Vec<EnemyBadgeEntry> {
     let now = world.clock.combat_ms;
     let primary = &world.target.primary;
     let mut out = Vec::new();
-    if let Some(e) = primary.active_inflict_elem() {
-        out.push(format!("{}x{}", e.zh_label(), primary.inflict_stacks));
+    if let Some(elem) = primary.active_inflict_elem() {
+        out.push(EnemyBadgeEntry::Inflict {
+            elem,
+            stacks: primary.inflict_stacks,
+        });
     }
     if world.target.break_stacks > 0 {
-        out.push(format!("破防x{}", world.target.break_stacks));
+        out.push(EnemyBadgeEntry::ArmorBreak {
+            stacks: world.target.break_stacks,
+        });
     }
     if primary.is_burning(now) {
-        out.push("燃烧".to_string());
+        out.push(EnemyBadgeEntry::Burning);
     }
     if primary.is_conduct(now) {
-        out.push(format!("导电{}阶", world.target.conduct_level));
+        out.push(EnemyBadgeEntry::Conduct {
+            level: world.target.conduct_level,
+        });
     }
     if primary.is_frozen(now) {
-        out.push("冻结".to_string());
+        out.push(EnemyBadgeEntry::Frozen);
     }
     if primary.is_corrupt(now) {
-        out.push(format!("腐蚀-{:.0}%", world.target.corrupt_shred));
+        out.push(EnemyBadgeEntry::Corrupt {
+            shred: world.target.corrupt_shred,
+        });
     }
     if world.target.fracture_until_ms > now {
-        out.push("碎甲".to_string());
+        out.push(EnemyBadgeEntry::Fracture);
     }
     for att in &world.target.attachments {
-        out.push(att.label.to_string());
+        out.push(EnemyBadgeEntry::Attachment {
+            key: att.key.to_string(),
+        });
     }
     if world.target.stagger_until_ms > now {
-        out.push("失衡".to_string());
+        out.push(EnemyBadgeEntry::Stagger);
     }
     for f in &world.active_fields {
         if f.expires_combat_ms > now {
-            out.push(f.label.to_owned_string());
+            out.push(EnemyBadgeEntry::Field {
+                key: f.key.to_string(),
+            });
         }
     }
     for p in &world.target.damage_pools {
         if p.expires_combat_ms > now {
-            out.push(format!("{}:{:.0}", p.label, p.accumulated));
+            out.push(EnemyBadgeEntry::DamagePool {
+                key: p.key.to_string(),
+                amount: p.accumulated,
+            });
         }
     }
     out
@@ -76,13 +92,13 @@ pub(super) fn snapshot_covered_buffs(world: &WorldState, slot_u8: u8, elem: Elem
                 | BuffStat::CrushScale => false,
             }
         };
-        if relevant && !out.iter().any(|x| x == b.label) {
-            out.push(b.label.to_string());
+        if relevant && !out.iter().any(|x| x == b.key) {
+            out.push(b.key.to_string());
         }
     }
     for p in &world.target.damage_pools {
-        if p.expires_combat_ms > now && !out.iter().any(|x| x == p.label) {
-            out.push(p.label.to_string());
+        if p.expires_combat_ms > now && !out.iter().any(|x| x == p.key) {
+            out.push(p.key.to_string());
         }
     }
     out
@@ -116,17 +132,16 @@ impl<'a> SimStepper<'a> {
         let hk = inst.hold_kind.unwrap_or(HoldKind::CustomDuration);
         let base_pools = self.ctx.pools_settled_completed;
 
-        let (label, max_wait) = match hk {
-            HoldKind::MaxStacks => ("憋满4层状态", 12_000u64),
-            HoldKind::PoolSettle => ("等待真伤池结算", 21_000u64),
+        let (action_key, max_wait) = match hk {
+            HoldKind::MaxStacks => ("hold_max_stacks", 12_000u64),
+            HoldKind::PoolSettle => ("hold_pool_settle", 21_000u64),
             HoldKind::CustomDuration => {
                 let dur = inst.hold_ms.unwrap_or(1000).clamp(100, 15_000) as u64;
-                ("主控持续平A", dur)
+                ("hold_custom_duration", dur)
             }
             HoldKind::EndTakeover => {
-                // Explicitly exit an active forced-controller takeover window early to cycle sooner.
                 self.world.forced_controller = None;
-                ("提前切出", 0u64)
+                ("hold_end_takeover", 0u64)
             }
         };
         let cap_ms = horizon_combat_ms
@@ -188,37 +203,30 @@ impl<'a> SimStepper<'a> {
             let blocked_reason = if satisfied {
                 None
             } else if immediate_no_pool {
-                Some("当前场上没有开启中的真伤记录池".to_string())
+                Some(MoveBlockReason::NeedsDamagePool)
             } else {
-                Some(
-                    match hk {
-                        HoldKind::MaxStacks => "等待超时，目标未能叠满4层状态",
-                        HoldKind::PoolSettle => "等待超时，真伤池未能在窗口内结算",
-                        HoldKind::CustomDuration => "等待超时",
-                        HoldKind::EndTakeover => "提前切出",
-                    }
-                    .to_string(),
+                Some(MoveBlockReason::HoldTimeout { hold_kind: hk })
+            };
+            let (cue_hint_key, cue_hint_sec) = if matches!(hk, HoldKind::EndTakeover) {
+                ("hold_end_takeover", None)
+            } else if satisfied {
+                (
+                    "hold_duration",
+                    Some((self.world.clock.combat_ms - start_cb) as f64 / 1000.0),
                 )
+            } else {
+                ("hold_timeout", None)
             };
             trace.cue_records.push(ExecutedCueRecord {
                 press_number: None,
                 resolved_slot: squad[slot_idx].slot,
                 operator_id: squad[slot_idx].operator_id.to_string(),
-                operator_name: squad[slot_idx].operator_name.to_string(),
-                action_label: label.to_string(),
-                short_label: label.to_string(),
+                action_key: action_key.to_string(),
+                variant_key: Some(action_key.to_string()),
                 form_id: "hold".to_string(),
                 icon_kind: "hold".to_string(),
-                cue_badge: if matches!(hk, HoldKind::EndTakeover) {
-                    "切出循环".to_string()
-                } else if satisfied {
-                    format!(
-                        "{:.1}s",
-                        (self.world.clock.combat_ms - start_cb) as f64 / 1000.0
-                    )
-                } else {
-                    "等待超时".to_string()
-                },
+                cue_hint_key: cue_hint_key.to_string(),
+                cue_hint_sec,
                 visual_tag: String::new(),
                 elem_hint: None,
                 is_off_field: false,
@@ -230,7 +238,7 @@ impl<'a> SimStepper<'a> {
                 sp_before,
                 sp_after,
                 sp_cost: 0.0,
-                sp_delta_note: format!("{:+.0}", sp_after - sp_before),
+                sp_delta: sp_after - sp_before,
                 ult_pct_after: snapshot_ult_pct(&self.world, squad),
                 enemy_badges: snapshot_enemy_badges(&self.world),
                 covered_buffs: Vec::new(),

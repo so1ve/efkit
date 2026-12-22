@@ -1,5 +1,8 @@
-use crate::combat::api::{AttrKey, BuffScope, Elem, InstructionActionKind, StanceId};
-use crate::combat::catalog::{CatalogOperator, SkillLabel, SkillSlotKey};
+use crate::combat::api::{
+    AttrKey, BuffScope, BuffStatKind, ComboTriggerKind, DummyTriggerKind, Elem,
+    InstructionActionKind, MoveBlockReason, RoleBadgeKey, SkillSlotKey, StanceId, TargetStateReq,
+};
+use crate::combat::catalog::CatalogOperator;
 
 use super::helpers::standard_attack_chain;
 
@@ -139,6 +142,26 @@ pub enum BuffStat {
     CrushScale,
 }
 
+impl BuffStat {
+    #[inline]
+    pub const fn api_kind(self) -> BuffStatKind {
+        match self {
+            Self::AtkPct => BuffStatKind::AtkPct,
+            Self::DmgBonus(_) => BuffStatKind::DmgBonus,
+            Self::Amp => BuffStatKind::Amp,
+            Self::DmgReduction => BuffStatKind::DmgReduction,
+            Self::Vuln => BuffStatKind::Vuln,
+            Self::ResShred => BuffStatKind::ResShred,
+            Self::CritRate => BuffStatKind::CritRate,
+            Self::CritDmg => BuffStatKind::CritDmg,
+            Self::ArtsIntensity => BuffStatKind::ArtsIntensity,
+            Self::AllAttrPct => BuffStatKind::AllAttrPct,
+            Self::ConductOmni => BuffStatKind::ConductOmni,
+            Self::CrushScale => BuffStatKind::CrushScale,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum BuffConsumeOn {
     #[default]
@@ -168,7 +191,6 @@ pub enum AttachmentConsumeOn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TargetAttachment {
     pub key: &'static str,
-    pub label: &'static str,
     pub visual_tag: &'static str,
     pub owner_slot: u8,
     pub consume_on: AttachmentConsumeOn,
@@ -179,7 +201,6 @@ pub struct TargetAttachment {
 pub struct ActiveFieldInstance {
     pub owner_slot: u8,
     pub key: &'static str,
-    pub label: SkillLabel,
     pub visual_tag: &'static str,
     pub consume_on_plunge: bool,
     pub opened_combat_ms: u64,
@@ -219,7 +240,7 @@ impl StanceCondition {
 #[derive(Clone, Copy, Debug)]
 pub struct StanceSpec {
     pub id: StanceId,
-    pub zh_label: &'static str,
+    pub badge: RoleBadgeKey,
     pub condition: StanceCondition,
 }
 
@@ -267,13 +288,6 @@ pub struct PanelAccum {
     pub arts_intensity: f64,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct CompiledSkillLabels {
-    pub battle: SkillLabel,
-    pub combo: SkillLabel,
-    pub ultimate: SkillLabel,
-}
-
 #[derive(Clone, Copy)]
 pub struct CompileView {
     pub op: &'static CatalogOperator,
@@ -285,26 +299,6 @@ pub struct CompileView {
 }
 
 impl CompileView {
-    pub fn skill_labels(&self) -> CompiledSkillLabels {
-        CompiledSkillLabels {
-            battle: SkillLabel::plain(self.op.skills.battle.name.as_str()),
-            combo: SkillLabel::plain(self.op.skills.combo.name.as_str()),
-            ultimate: SkillLabel::plain(self.op.skills.ultimate.name.as_str()),
-        }
-    }
-
-    pub fn battle_sub(&self, suffix: &'static str) -> SkillLabel {
-        SkillLabel::sub(self.op.skills.battle.name.as_str(), suffix)
-    }
-
-    pub fn combo_sub(&self, suffix: &'static str) -> SkillLabel {
-        SkillLabel::sub(self.op.skills.combo.name.as_str(), suffix)
-    }
-
-    pub fn ult_sub(&self, suffix: &'static str) -> SkillLabel {
-        SkillLabel::sub(self.op.skills.ultimate.name.as_str(), suffix)
-    }
-
     pub fn bb(&self, key: SkillSlotKey, sub_idx: usize) -> rustc_hash::FxHashMap<String, f64> {
         let lv = match key {
             SkillSlotKey::Attack => self.skill_levels[0],
@@ -392,30 +386,37 @@ pub enum MoveBlock {
         required_milli: i64,
         deficit_milli: i64,
     },
-    Cooldown {
+    SkillCooldown {
+        skill: SkillSlotKey,
         remain_combat_ms: u64,
-        hint: &'static str,
+    },
+    StanceSwitchCooldown {
+        remain_combat_ms: u64,
     },
     MissingComboPrompt {
         unlock_by_final_strikes: u8,
-        hint: &'static str,
+        trigger: ComboTriggerKind,
     },
     NeedsFinalStrikes {
         remaining: u8,
-        hint: &'static str,
+        skill: SkillSlotKey,
     },
     NeedsTargetState {
-        hint: &'static str,
+        state: TargetStateReq,
+        min_stacks: Option<u8>,
     },
     NeedsField {
         key: &'static str,
-        hint: &'static str,
     },
-    Prerequisite {
-        hint: &'static str,
+    NeedsDamagePool,
+    AlreadyInStance {
+        key: &'static str,
     },
-    AlreadyActive {
-        hint: &'static str,
+    NeedsPriorState {
+        key: &'static str,
+    },
+    DummyUnsupportedTrigger {
+        trigger: DummyTriggerKind,
     },
     ActorBusy {
         remain_combat_ms: u64,
@@ -425,19 +426,60 @@ pub enum MoveBlock {
 
 impl MoveBlock {
     #[inline]
-    pub const fn display_reason(&self) -> &'static str {
-        match *self {
-            Self::InsufficientSp { .. } => "队伍技力不足",
-            Self::InsufficientEnergy { .. } => "终结技能量未满",
-            Self::Cooldown { hint, .. } => hint,
-            Self::MissingComboPrompt { hint, .. } => hint,
-            Self::NeedsFinalStrikes { hint, .. } => hint,
-            Self::NeedsTargetState { hint } => hint,
-            Self::NeedsField { hint, .. } => hint,
-            Self::Prerequisite { hint } => hint,
-            Self::AlreadyActive { hint } => hint,
-            Self::ActorBusy { .. } => "干员动作未结束",
-            Self::RequiresOnFieldController => "仅可由当前驻场主控干员施放",
+    pub const fn is_prerequisite(self) -> bool {
+        matches!(self, Self::NeedsDamagePool | Self::NeedsPriorState { .. })
+    }
+
+    pub fn to_reason(self) -> MoveBlockReason {
+        match self {
+            Self::InsufficientSp { required_milli } => MoveBlockReason::InsufficientSp {
+                required: (required_milli as f64) / 1000.0,
+            },
+            Self::InsufficientEnergy {
+                required_milli,
+                deficit_milli,
+            } => MoveBlockReason::InsufficientEnergy {
+                required: (required_milli as f64) / 1000.0,
+                deficit: ((deficit_milli as f64 / 1000.0 * 10.0).ceil() / 10.0).max(0.1),
+            },
+            Self::SkillCooldown {
+                skill,
+                remain_combat_ms,
+            } => MoveBlockReason::SkillOnCooldown {
+                skill,
+                remain_ms: remain_combat_ms.min(u32::MAX as u64) as u32,
+            },
+            Self::StanceSwitchCooldown { remain_combat_ms } => {
+                MoveBlockReason::StanceSwitchCooldown {
+                    remain_ms: remain_combat_ms.min(u32::MAX as u64) as u32,
+                }
+            }
+            Self::MissingComboPrompt { trigger, .. } => {
+                MoveBlockReason::MissingComboPrompt { trigger }
+            }
+            Self::NeedsFinalStrikes { remaining, skill } => {
+                MoveBlockReason::NeedsFinalStrikes { remaining, skill }
+            }
+            Self::NeedsTargetState { state, min_stacks } => {
+                MoveBlockReason::NeedsTargetState { state, min_stacks }
+            }
+            Self::NeedsField { key } => MoveBlockReason::NeedsField {
+                key: key.to_string(),
+            },
+            Self::NeedsDamagePool => MoveBlockReason::NeedsDamagePool,
+            Self::AlreadyInStance { key } => MoveBlockReason::AlreadyInStance {
+                key: key.to_string(),
+            },
+            Self::NeedsPriorState { key } => MoveBlockReason::NeedsPriorState {
+                key: key.to_string(),
+            },
+            Self::DummyUnsupportedTrigger { trigger } => {
+                MoveBlockReason::DummyUnsupportedTrigger { trigger }
+            }
+            Self::ActorBusy { remain_combat_ms } => MoveBlockReason::ActorBusy {
+                remain_ms: remain_combat_ms.min(u32::MAX as u64) as u32,
+            },
+            Self::RequiresOnFieldController => MoveBlockReason::RequiresOnFieldController,
         }
     }
 }
@@ -546,9 +588,9 @@ impl<'a> WorldView<'a> {
     #[inline]
     pub const fn ult_block(&self) -> Option<MoveBlock> {
         if self.my_ult_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
+            Some(MoveBlock::SkillCooldown {
+                skill: SkillSlotKey::Ultimate,
                 remain_combat_ms: self.my_ult_cd_remain_ms,
-                hint: "终结技尚在冷却中",
             })
         } else if self.my_energy_milli < self.my_ult_cost_milli {
             Some(MoveBlock::InsufficientEnergy {
@@ -572,21 +614,32 @@ impl<'a> WorldView<'a> {
     }
 
     #[inline]
+    pub const fn combo_cd_block(&self) -> Option<MoveBlock> {
+        if self.my_combo_cd_remain_ms > 0 {
+            Some(MoveBlock::SkillCooldown {
+                skill: SkillSlotKey::Combo,
+                remain_combat_ms: self.my_combo_cd_remain_ms,
+            })
+        } else {
+            None
+        }
+    }
+
+    #[inline]
     pub const fn combo_prompt_block(
         &self,
-        cd_hint: &'static str,
-        prompt_hint: &'static str,
+        trigger: ComboTriggerKind,
         unlock_by_final_strikes: u8,
     ) -> Option<MoveBlock> {
         if self.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
+            Some(MoveBlock::SkillCooldown {
+                skill: SkillSlotKey::Combo,
                 remain_combat_ms: self.my_combo_cd_remain_ms,
-                hint: cd_hint,
             })
         } else if self.active_combo_prompt.is_none() {
             Some(MoveBlock::MissingComboPrompt {
                 unlock_by_final_strikes,
-                hint: prompt_hint,
+                trigger,
             })
         } else {
             None
@@ -609,5 +662,6 @@ pub enum MoveTacticalRole {
 pub struct PaletteExtraMove {
     pub action: InstructionActionKind,
     pub form_id: &'static str,
-    pub label: &'static str,
+    pub variant_key: &'static str,
+    pub cue_hint_key: &'static str,
 }

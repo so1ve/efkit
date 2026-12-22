@@ -1,458 +1,483 @@
 ---
 source: crates/solver/tests/combat_presets.rs
+assertion_line: 686
 expression: snaps
 ---
 natural_kay_carry_honey:
   easy:
-    main_control: 小刻
-    cycle_badge: 2轮充能+爆发 (59.7s)
+    main_control: kay
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 59.7
     elapsed_dps_k: 26
     button_presses: 33
   standard:
-    main_control: 小刻
-    cycle_badge: 2轮充能+爆发 (59.7s)
+    main_control: kay
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 59.7
     elapsed_dps_k: 26.7
     button_presses: 33
   limit:
-    main_control: 小刻
-    cycle_badge: 2轮充能+爆发 (59.7s)
+    main_control: kay
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 59.7
     elapsed_dps_k: 26.7
     button_presses: 34
   std_loadout:
-    - "小刻: wpn_lance_0017 / suit_fire_natr01"
-    - "洁尔佩塔: wpn_funnel_0011 / suit_burst01"
-    - "萤石: wpn_pistol_0005 / suit_atb01"
-    - "梨诺: wpn_lance_0014 / suit_usp02"
+    - "kay: wpn_lance_0017 / suit_fire_natr01"
+    - "gilberta: wpn_funnel_0011 / suit_burst01"
+    - "fluorite: wpn_pistol_0005 / suit_atb01"
+    - "liino: wpn_lance_0014 / suit_usp02"
   std_mastery:
-    - "小刻: 连携 > 普攻 > 战技 = 终结"
-    - "洁尔佩塔: 终结 > 战技 > 连携"
-    - "萤石: 终结 > 连携"
-    - "梨诺: 终结 > 战技 > 连携"
+    - "kay: combo > attack > battle = ultimate"
+    - "gilberta: ultimate > battle > combo"
+    - "fluorite: ultimate > combo"
+    - "liino: ultimate > battle > combo"
   std_steps:
-    - "#1 梨诺 闪耀焦点"
-    - "#2 萤石 小惊喜"
-    - "#3 小刻 “很快地砸”"
-    - "#4 小刻 “很重地打”"
-    - "#5 洁尔佩塔 秘杖 引力模式"
-    - "#6 萤石 免费赠礼"
-    - "#7 小刻 “很快地砸”"
-    - "#8 洁尔佩塔 秘杖 引力模式"
-    - "#9 小刻 “很快地砸”"
-    - "#10 萤石 小惊喜"
-    - "#11 小刻 “很快地砸”"
-    - "#12 小刻 “很重地打”"
-    - "#13 梨诺 悦心音调"
-    - "#14 洁尔佩塔 秘杖 矩阵位移"
-    - "#15 小刻 “很重地打”"
-    - "#16 小刻 “很快地砸”"
-    - "#17 洁尔佩塔 秘杖 引力模式"
-    - "#18 小刻 “很快地砸”"
-    - "#19 小刻 “很重地打”"
-    - "#20 小刻 顺路拾武捡点心"
-    - "#21 小刻 “很快地砸”"
-    - "#22 小刻 顺路拾武捡点心"
-    - "#23 萤石 免费赠礼"
-    - "#24 梨诺 晨星的协奏曲"
-    - "#25 梨诺 悦心音调"
-    - "#26 小刻 “很重地打”"
-    - "#27 洁尔佩塔 秘杖 重力场"
-    - "#28 洁尔佩塔 秘杖 矩阵位移"
-    - "#29 萤石 巅峰闹剧"
-    - "#30 小刻 “超甜蜜复合重锤！”"
-    - "#31 小刻 顺路拾武捡点心"
-    - "#32 小刻 “很快地砸”"
-    - "#33 洁尔佩塔 秘杖 引力模式"
+    - "#1 liino battle"
+    - "#2 fluorite battle"
+    - "#3 kay combo"
+    - "#4 kay battle"
+    - "#5 gilberta battle"
+    - "#6 fluorite combo"
+    - "#7 kay combo"
+    - "#8 gilberta battle"
+    - "#9 kay combo"
+    - "#10 fluorite battle"
+    - "#11 kay combo"
+    - "#12 kay battle"
+    - "#13 liino combo"
+    - "#14 gilberta combo"
+    - "#15 kay battle"
+    - "#16 kay combo"
+    - "#17 gilberta battle"
+    - "#18 kay combo"
+    - "#19 kay battle"
+    - "#20 kay kay_pickup"
+    - "#21 kay combo"
+    - "#22 kay kay_pickup"
+    - "#23 fluorite combo"
+    - "#24 liino ultimate"
+    - "#25 liino combo"
+    - "#26 kay battle"
+    - "#27 gilberta ultimate"
+    - "#28 gilberta combo"
+    - "#29 fluorite ultimate"
+    - "#30 kay ultimate"
+    - "#31 kay kay_pickup"
+    - "#32 kay combo"
+    - "#33 gilberta battle"
 natural_typhoeus_ardelia_safe:
   easy:
-    main_control: 提弗洛斯
-    cycle_badge: 3轮充能+爆发 (39.8s)
+    main_control: typhoeus
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 39.8
     elapsed_dps_k: 65.8
     button_presses: 24
   standard:
-    main_control: 提弗洛斯
-    cycle_badge: 3轮充能+爆发 (39.8s)
+    main_control: typhoeus
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 39.8
     elapsed_dps_k: 66.1
     button_presses: 24
   limit:
-    main_control: 提弗洛斯
-    cycle_badge: 3轮充能+爆发 (39.8s)
+    main_control: typhoeus
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 39.8
     elapsed_dps_k: 66.1
     button_presses: 24
   std_loadout:
-    - "提弗洛斯: wpn_funnel_0019 / suit_spellburst"
-    - "小刻: wpn_lance_0017 / suit_atb01"
-    - "洁尔佩塔: wpn_funnel_0011 / suit_usp02"
-    - "艾尔黛拉: wpn_funnel_0013 / scatter"
+    - "typhoeus: wpn_funnel_0019 / suit_spellburst"
+    - "kay: wpn_lance_0017 / suit_atb01"
+    - "gilberta: wpn_funnel_0011 / suit_usp02"
+    - "ardelia: wpn_funnel_0013 / scatter"
   std_mastery:
-    - "提弗洛斯: 战技 > 普攻 > 终结 > 连携"
-    - "小刻: 连携 > 战技"
-    - "洁尔佩塔: 终结 > 连携"
-    - "艾尔黛拉: 终结 > 连携"
+    - "typhoeus: battle > attack > ultimate > combo"
+    - "kay: combo > battle"
+    - "gilberta: ultimate > combo"
+    - "ardelia: ultimate > combo"
   std_steps:
-    - "#1 提弗洛斯 风矢穿林"
-    - "#2 小刻 “很快地砸”"
-    - "#3 艾尔黛拉 火山蘑菇云"
-    - "#4 洁尔佩塔 秘杖 矩阵位移"
-    - "#5 洁尔佩塔 秘杖 引力模式"
-    - "#6 小刻 “很快地砸”"
-    - "#7 小刻 顺路拾武捡点心"
-    - "#8 小刻 “很重地打”"
-    - "#9 提弗洛斯 野棘丛生"
-    - "#10 小刻 “很快地砸”"
-    - "#11 提弗洛斯 风矢穿林"
-    - "#12 小刻 “很快地砸”"
-    - "#13 小刻 “很重地打”"
-    - "#14 提弗洛斯 风矢穿林"
-    - "#15 小刻 “很快地砸”"
-    - "#16 提弗洛斯 风矢穿林"
-    - "#17 提弗洛斯 风矢穿林"
-    - "#18 提弗洛斯 野棘丛生"
-    - "#19 小刻 顺路拾武捡点心"
-    - "#20 洁尔佩塔 秘杖 重力场"
-    - "#21 小刻 “很快地砸”"
-    - "#22 提弗洛斯 冰山呼告"
-    - "#23 小刻 顺路拾武捡点心"
-    - "#24 艾尔黛拉 毛茸茸派对"
+    - "#1 typhoeus battle"
+    - "#2 kay combo"
+    - "#3 ardelia combo"
+    - "#4 gilberta combo"
+    - "#5 gilberta battle"
+    - "#6 kay combo"
+    - "#7 kay kay_pickup"
+    - "#8 kay battle"
+    - "#9 typhoeus combo"
+    - "#10 kay combo"
+    - "#11 typhoeus battle"
+    - "#12 kay combo"
+    - "#13 kay battle"
+    - "#14 typhoeus battle"
+    - "#15 kay combo"
+    - "#16 typhoeus battle"
+    - "#17 typhoeus battle"
+    - "#18 typhoeus combo"
+    - "#19 kay kay_pickup"
+    - "#20 gilberta ultimate"
+    - "#21 kay combo"
+    - "#22 typhoeus ultimate"
+    - "#23 kay kay_pickup"
+    - "#24 ardelia ultimate"
 natural_typhoeus_fluorite_budget:
   easy:
-    main_control: 提弗洛斯
-    cycle_badge: 3轮充能+爆发 (55.4s)
+    main_control: typhoeus
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 55.4
     elapsed_dps_k: 48.4
     button_presses: 21
   standard:
-    main_control: 提弗洛斯
-    cycle_badge: 4轮充能+爆发 (44.6s)
+    main_control: typhoeus
+    cycle_kind: multi_charge_burst
+    charge_repeats: 4
     elapsed_sec: 44.6
     elapsed_dps_k: 52.8
     button_presses: 17
   limit:
-    main_control: 提弗洛斯
-    cycle_badge: 2轮充能+爆发 (44.9s)
+    main_control: typhoeus
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 44.9
     elapsed_dps_k: 59.6
     button_presses: 19
   std_loadout:
-    - "提弗洛斯: wpn_funnel_0019 / suit_attri01"
-    - "萤石: wpn_pistol_0005 / suit_attri01"
-    - "赛希: wpn_funnel_0010 / suit_usp02"
-    - "梨诺: wpn_lance_0014 / suit_heal01"
+    - "typhoeus: wpn_funnel_0019 / suit_attri01"
+    - "fluorite: wpn_pistol_0005 / suit_attri01"
+    - "xaihi: wpn_funnel_0010 / suit_usp02"
+    - "liino: wpn_lance_0014 / suit_heal01"
   std_mastery:
-    - "提弗洛斯: 终结 > 战技 = 普攻 > 连携"
-    - "萤石: 战技"
-    - "赛希: 终结"
-    - "梨诺: 终结 > 连携 = 战技"
+    - "typhoeus: ultimate > battle = attack > combo"
+    - "fluorite: battle"
+    - "xaihi: ultimate"
+    - "liino: ultimate > combo = battle"
   std_steps:
-    - "#1 梨诺 闪耀焦点"
-    - "#2 萤石 小惊喜"
-    - "#3 提弗洛斯 风矢穿林"
-    - "#4 梨诺 悦心音调"
-    - "#5 萤石 小惊喜"
-    - "#6 提弗洛斯 风矢穿林"
-    - "#7 梨诺 悦心音调"
-    - "#8 萤石 小惊喜"
-    - "#9 提弗洛斯 风矢穿林"
-    - "#10 梨诺 悦心音调"
-    - "#11 萤石 小惊喜"
-    - "#12 提弗洛斯 风矢穿林"
-    - "#13 梨诺 悦心音调"
-    - "#14 赛希 栈溢出"
-    - "#15 提弗洛斯 野棘丛生"
-    - "#16 梨诺 晨星的协奏曲"
-    - "#17 提弗洛斯 冰山呼告"
+    - "#1 liino battle"
+    - "#2 fluorite battle"
+    - "#3 typhoeus battle"
+    - "#4 liino combo"
+    - "#5 fluorite battle"
+    - "#6 typhoeus battle"
+    - "#7 liino combo"
+    - "#8 fluorite battle"
+    - "#9 typhoeus battle"
+    - "#10 liino combo"
+    - "#11 fluorite battle"
+    - "#12 typhoeus battle"
+    - "#13 liino combo"
+    - "#14 xaihi ultimate"
+    - "#15 typhoeus combo"
+    - "#16 liino ultimate"
+    - "#17 typhoeus ultimate"
 pulse_argent_flow_avywenna_dual:
   easy:
-    main_control: 明河
-    cycle_badge: 3轮充能+爆发 (35.9s)
+    main_control: argent_flow
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 35.9
     elapsed_dps_k: 82.3
     button_presses: 22
   standard:
-    main_control: 明河
-    cycle_badge: 3轮充能+爆发 (35.9s)
+    main_control: argent_flow
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 35.9
     elapsed_dps_k: 91.8
     button_presses: 22
   limit:
-    main_control: 明河
-    cycle_badge: 3轮充能+爆发 (35.9s)
+    main_control: argent_flow
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 35.9
     elapsed_dps_k: 91.8
     button_presses: 22
   std_loadout:
-    - "明河: wpn_sword_0025 / suit_pulse_cryst01"
-    - "艾维文娜: wpn_lance_0011 / suit_attri01"
-    - "弧光: wpn_sword_0014 / suit_atb01"
-    - "梨诺: wpn_lance_0014 / suit_usp02"
+    - "argent_flow: wpn_sword_0025 / suit_pulse_cryst01"
+    - "avywenna: wpn_lance_0011 / suit_attri01"
+    - "arclight: wpn_sword_0014 / suit_atb01"
+    - "liino: wpn_lance_0014 / suit_usp02"
   std_mastery:
-    - "明河: 连携 = 终结 > 普攻 > 战技"
-    - "艾维文娜: 战技 > 终结 > 连携"
-    - "弧光: 战技 > 连携 > 终结"
-    - "梨诺: 终结 > 连携"
+    - "argent_flow: combo = ultimate > attack > battle"
+    - "avywenna: battle > ultimate > combo"
+    - "arclight: battle > combo > ultimate"
+    - "liino: ultimate > combo"
   std_steps:
-    - "#1 梨诺 闪耀焦点"
-    - "#2 明河 镇影"
-    - "#3 艾维文娜 雷枪 截回"
-    - "#4 明河 星移"
-    - "#5 明河 奔霆"
-    - "#6 艾维文娜 雷枪 掣击"
-    - "#7 梨诺 悦心音调"
-    - "#8 弧光 鸣雷"
-    - "#9 艾维文娜 雷枪 截回"
-    - "#10 弧光 疾风迅雷"
-    - "#11 梨诺 悦心音调"
-    - "#12 明河 星移"
-    - "#13 明河 奔霆"
-    - "#14 弧光 鸣雷"
-    - "#15 艾维文娜 雷枪 掣击"
-    - "#16 梨诺 晨星的协奏曲"
-    - "#17 艾维文娜 雷枪 决颤"
-    - "#18 弧光 鸣雷"
-    - "#19 弧光 轰雷掣电"
-    - "#20 艾维文娜 雷枪 截回"
-    - "#21 梨诺 悦心音调"
-    - "#22 明河 裂天"
+    - "#1 liino battle"
+    - "#2 argent_flow battle"
+    - "#3 avywenna battle"
+    - "#4 argent_flow combo"
+    - "#5 argent_flow argent_flow_benting"
+    - "#6 avywenna combo"
+    - "#7 liino combo"
+    - "#8 arclight combo"
+    - "#9 avywenna battle"
+    - "#10 arclight battle"
+    - "#11 liino combo"
+    - "#12 argent_flow combo"
+    - "#13 argent_flow argent_flow_benting"
+    - "#14 arclight combo"
+    - "#15 avywenna combo"
+    - "#16 liino ultimate"
+    - "#17 avywenna ultimate"
+    - "#18 arclight combo"
+    - "#19 arclight ultimate"
+    - "#20 avywenna battle"
+    - "#21 liino combo"
+    - "#22 argent_flow ultimate"
 pulse_argent_flow_hyper_thunder:
   easy:
-    main_control: 明河
-    cycle_badge: 3轮充能+爆发 (34.3s)
+    main_control: argent_flow
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 34.3
     elapsed_dps_k: 88.3
     button_presses: 20
   standard:
-    main_control: 明河
-    cycle_badge: 3轮充能+爆发 (39.2s)
+    main_control: argent_flow
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 39.2
     elapsed_dps_k: 93.4
     button_presses: 22
   limit:
-    main_control: 明河
-    cycle_badge: 4轮充能+爆发 (39.5s)
+    main_control: argent_flow
+    cycle_kind: multi_charge_burst
+    charge_repeats: 4
     elapsed_sec: 39.5
     elapsed_dps_k: 102.3
     button_presses: 23
   std_loadout:
-    - "明河: wpn_sword_0025 / suit_attri01"
-    - "佩丽卡: wpn_funnel_0009 / suit_pulse_cryst01"
-    - "诀: wpn_funnel_0016 / suit_fire_natr01 (阵诀 智)"
-    - "梨诺: wpn_lance_0014 / scatter"
+    - "argent_flow: wpn_sword_0025 / suit_attri01"
+    - "perlica: wpn_funnel_0009 / suit_pulse_cryst01"
+    - "arcane: wpn_funnel_0016 / suit_fire_natr01 (arcane_wisd)"
+    - "liino: wpn_lance_0014 / scatter"
   std_mastery:
-    - "明河: 连携 > 终结 = 普攻 > 战技"
-    - "佩丽卡: 连携 > 终结"
-    - "诀: 终结 > 连携 > 战技"
-    - "梨诺: 终结 = 连携"
+    - "argent_flow: combo > ultimate = attack > battle"
+    - "perlica: combo > ultimate"
+    - "arcane: ultimate > combo > battle"
+    - "liino: ultimate = combo"
   std_steps:
-    - "#1 梨诺 闪耀焦点"
-    - "#2 诀 摧玉网格"
-    - "#3 诀 应龙四式"
-    - "#4 诀 摧玉网格 引爆囹圄"
-    - "#5 明河 镇影"
-    - "#6 佩丽卡 即时协议 闪链"
-    - "#7 梨诺 悦心音调"
-    - "#8 明河 星移"
-    - "#9 明河 奔霆"
-    - "#10 佩丽卡 协议ω 雷击"
-    - "#11 诀 摧玉网格"
-    - "#12 梨诺 悦心音调"
-    - "#13 佩丽卡 即时协议 闪链"
-    - "#14 明河 星移"
-    - "#15 诀 应龙四式"
-    - "#16 梨诺 晨星的协奏曲"
-    - "#17 明河 裂天"
-    - "#18 诀 破晦"
-    - "#19 诀 破晦诀明"
-    - "#20 明河 奔霆"
-    - "#21 佩丽卡 协议ε 70.41κ"
-    - "#22 梨诺 悦心音调"
+    - "#1 liino battle"
+    - "#2 arcane battle"
+    - "#3 arcane combo"
+    - "#4 arcane arcane_detonate"
+    - "#5 argent_flow battle"
+    - "#6 perlica combo"
+    - "#7 liino combo"
+    - "#8 argent_flow combo"
+    - "#9 argent_flow argent_flow_benting"
+    - "#10 perlica battle"
+    - "#11 arcane battle"
+    - "#12 liino combo"
+    - "#13 perlica combo"
+    - "#14 argent_flow combo"
+    - "#15 arcane combo"
+    - "#16 liino ultimate"
+    - "#17 argent_flow ultimate"
+    - "#18 arcane ultimate"
+    - "#19 arcane arcane_ult_p2"
+    - "#20 argent_flow argent_flow_benting"
+    - "#21 perlica ultimate"
+    - "#22 liino combo"
 pulse_avywenna_spear:
   easy:
-    main_control: 艾维文娜
-    cycle_badge: 4轮充能+爆发 (37.2s)
+    main_control: avywenna
+    cycle_kind: multi_charge_burst
+    charge_repeats: 4
     elapsed_sec: 37.2
     elapsed_dps_k: 32.4
     button_presses: 22
   standard:
-    main_control: 艾维文娜
-    cycle_badge: 4轮充能+爆发 (37.2s)
+    main_control: avywenna
+    cycle_kind: multi_charge_burst
+    charge_repeats: 4
     elapsed_sec: 37.2
     elapsed_dps_k: 32.6
     button_presses: 22
   limit:
-    main_control: 艾维文娜
-    cycle_badge: 4轮充能+爆发 (37.2s)
+    main_control: avywenna
+    cycle_kind: multi_charge_burst
+    charge_repeats: 4
     elapsed_sec: 37.2
     elapsed_dps_k: 32.6
     button_presses: 22
   std_loadout:
-    - "艾维文娜: wpn_lance_0011 / scatter"
-    - "弧光: wpn_sword_0014 / suit_atb01"
-    - "佩丽卡: wpn_funnel_0009 / suit_pulse_cryst01"
-    - "安塔尔: wpn_funnel_0008 / suit_usp02"
+    - "avywenna: wpn_lance_0011 / scatter"
+    - "arclight: wpn_sword_0014 / suit_atb01"
+    - "perlica: wpn_funnel_0009 / suit_pulse_cryst01"
+    - "antal: wpn_funnel_0008 / suit_usp02"
   std_mastery:
-    - "艾维文娜: 终结 > 普攻 = 连携 > 战技"
-    - "弧光: 连携 > 战技 = 终结"
-    - "佩丽卡: 终结 > 战技 > 连携"
-    - "安塔尔: 战技 = 终结 > 连携"
+    - "avywenna: ultimate > attack = combo > battle"
+    - "arclight: combo > battle = ultimate"
+    - "perlica: ultimate > battle > combo"
+    - "antal: battle = ultimate > combo"
   std_steps:
-    - "#1 佩丽卡 协议ω 雷击"
-    - "#2 佩丽卡 即时协议 闪链"
-    - "#3 艾维文娜 雷枪 掣击"
-    - "#4 安塔尔 磁暴试验场"
-    - "#5 弧光 鸣雷"
-    - "#6 弧光 疾风迅雷"
-    - "#7 安塔尔 指定研究对象"
-    - "#8 弧光 鸣雷"
-    - "#9 佩丽卡 协议ω 雷击"
-    - "#10 佩丽卡 协议ω 雷击"
-    - "#11 艾维文娜 雷枪 掣击"
-    - "#12 艾维文娜 雷枪 截回"
-    - "#13 佩丽卡 即时协议 闪链"
-    - "#14 弧光 鸣雷"
-    - "#15 佩丽卡 协议ω 雷击"
-    - "#16 艾维文娜 雷枪 掣击"
-    - "#17 安塔尔 磁暴试验场"
-    - "#18 弧光 轰雷掣电"
-    - "#19 安塔尔 超频时刻"
-    - "#20 艾维文娜 雷枪 决颤"
-    - "#21 佩丽卡 协议ε 70.41κ"
-    - "#22 弧光 鸣雷"
+    - "#1 perlica battle"
+    - "#2 perlica combo"
+    - "#3 avywenna combo"
+    - "#4 antal combo"
+    - "#5 arclight combo"
+    - "#6 arclight battle"
+    - "#7 antal battle"
+    - "#8 arclight combo"
+    - "#9 perlica battle"
+    - "#10 perlica battle"
+    - "#11 avywenna combo"
+    - "#12 avywenna battle"
+    - "#13 perlica combo"
+    - "#14 arclight combo"
+    - "#15 perlica battle"
+    - "#16 avywenna combo"
+    - "#17 antal combo"
+    - "#18 arclight ultimate"
+    - "#19 antal ultimate"
+    - "#20 avywenna ultimate"
+    - "#21 perlica ultimate"
+    - "#22 arclight combo"
 pulse_zhuang_fangyi_arclight:
   easy:
-    main_control: 庄方宜
-    cycle_badge: 3轮充能+爆发 (76.3s)
+    main_control: zhuang_fangyi
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 76.3
     elapsed_dps_k: 75.4
     button_presses: 37
   standard:
-    main_control: 庄方宜
-    cycle_badge: 3轮充能+爆发 (76.3s)
+    main_control: zhuang_fangyi
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 76.3
     elapsed_dps_k: 75.4
     button_presses: 37
   limit:
-    main_control: 庄方宜
-    cycle_badge: 3轮充能+爆发 (76.3s)
+    main_control: zhuang_fangyi
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 76.3
     elapsed_dps_k: 75.4
     button_presses: 37
   std_loadout:
-    - "庄方宜: wpn_funnel_0015 / suit_expend_spell01"
-    - "佩丽卡: wpn_funnel_0009 / suit_pulse_cryst01"
-    - "弧光: wpn_sword_0014 / suit_atb01"
-    - "诀: wpn_funnel_0016 / suit_usp02 (阵诀 意)"
+    - "zhuang_fangyi: wpn_funnel_0015 / suit_expend_spell01"
+    - "perlica: wpn_funnel_0009 / suit_pulse_cryst01"
+    - "arclight: wpn_sword_0014 / suit_atb01"
+    - "arcane: wpn_funnel_0016 / suit_usp02 (arcane_will)"
   std_mastery:
-    - "庄方宜: 战技 > 终结 > 连携 = 普攻"
-    - "佩丽卡: 连携 = 终结"
-    - "弧光: 连携"
-    - "诀: 连携"
+    - "zhuang_fangyi: battle > ultimate > combo = attack"
+    - "perlica: combo = ultimate"
+    - "arclight: combo"
+    - "arcane: combo"
   std_steps:
-    - "#1 佩丽卡 协议ω 雷击"
-    - "#2 佩丽卡 即时协议 闪链"
-    - "#3 诀 应龙四式"
-    - "#4 庄方宜 一息万变"
-    - "#5 庄方宜 惊霆诀"
-    - "#6 弧光 鸣雷"
-    - "#7 庄方宜 惊霆诀"
-    - "#8 弧光 鸣雷"
-    - "#9 庄方宜 惊霆诀"
-    - "#10 佩丽卡 协议ω 雷击"
-    - "#11 诀 应龙四式"
-    - "#12 佩丽卡 即时协议 闪链"
-    - "#13 庄方宜 一息万变"
-    - "#14 弧光 鸣雷"
-    - "#15 庄方宜 惊霆诀"
-    - "#16 弧光 鸣雷"
-    - "#17 庄方宜 惊霆诀"
-    - "#18 佩丽卡 协议ω 雷击"
-    - "#19 佩丽卡 即时协议 闪链"
-    - "#20 诀 应龙四式"
-    - "#21 弧光 鸣雷"
-    - "#22 庄方宜 一息万变"
-    - "#23 诀 破晦"
-    - "#24 佩丽卡 协议ε 70.41κ"
-    - "#25 弧光 轰雷掣电"
-    - "#26 庄方宜 万钧风雷"
-    - "#27 庄方宜 惊霆诀 免费"
-    - "#28 庄方宜 惊霆诀 天理合真"
-    - "#29 庄方宜 一息万变"
-    - "#30 庄方宜 惊霆诀 天理合真"
-    - "#31 诀 破晦诀明"
-    - "#32 庄方宜 一息万变"
-    - "#33 弧光 鸣雷"
-    - "#34 庄方宜 惊霆诀 天理合真"
-    - "#35 庄方宜 一息万变"
-    - "#36 庄方宜 惊霆诀 天理合真"
-    - "#37 庄方宜 一息万变"
+    - "#1 perlica battle"
+    - "#2 perlica combo"
+    - "#3 arcane combo"
+    - "#4 zhuang_fangyi combo"
+    - "#5 zhuang_fangyi battle"
+    - "#6 arclight combo"
+    - "#7 zhuang_fangyi battle"
+    - "#8 arclight combo"
+    - "#9 zhuang_fangyi battle"
+    - "#10 perlica battle"
+    - "#11 arcane combo"
+    - "#12 perlica combo"
+    - "#13 zhuang_fangyi combo"
+    - "#14 arclight combo"
+    - "#15 zhuang_fangyi battle"
+    - "#16 arclight combo"
+    - "#17 zhuang_fangyi battle"
+    - "#18 perlica battle"
+    - "#19 perlica combo"
+    - "#20 arcane combo"
+    - "#21 arclight combo"
+    - "#22 zhuang_fangyi combo"
+    - "#23 arcane ultimate"
+    - "#24 perlica ultimate"
+    - "#25 arclight ultimate"
+    - "#26 zhuang_fangyi ultimate"
+    - "#27 zhuang_fangyi zhuang_fangyi_battle_free"
+    - "#28 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#29 zhuang_fangyi combo"
+    - "#30 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#31 arcane arcane_ult_p2"
+    - "#32 zhuang_fangyi combo"
+    - "#33 arclight combo"
+    - "#34 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#35 zhuang_fangyi combo"
+    - "#36 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#37 zhuang_fangyi combo"
 pulse_zhuang_fangyi_arclight_gilberta:
   easy:
-    main_control: 庄方宜
-    cycle_badge: 3轮充能+爆发 (75.4s)
+    main_control: zhuang_fangyi
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 75.4
     elapsed_dps_k: 68.8
     button_presses: 37
   standard:
-    main_control: 庄方宜
-    cycle_badge: 3轮充能+爆发 (75.4s)
+    main_control: zhuang_fangyi
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 75.4
     elapsed_dps_k: 68.9
     button_presses: 37
   limit:
-    main_control: 庄方宜
-    cycle_badge: 3轮充能+爆发 (75.4s)
+    main_control: zhuang_fangyi
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 75.4
     elapsed_dps_k: 68.9
     button_presses: 37
   std_loadout:
-    - "庄方宜: wpn_funnel_0015 / suit_pulse_cryst01"
-    - "佩丽卡: wpn_funnel_0009 / suit_pulse_cryst01"
-    - "弧光: wpn_sword_0014 / suit_atb01"
-    - "洁尔佩塔: wpn_funnel_0011 / suit_combo_cd01"
+    - "zhuang_fangyi: wpn_funnel_0015 / suit_pulse_cryst01"
+    - "perlica: wpn_funnel_0009 / suit_pulse_cryst01"
+    - "arclight: wpn_sword_0014 / suit_atb01"
+    - "gilberta: wpn_funnel_0011 / suit_combo_cd01"
   std_mastery:
-    - "庄方宜: 战技 > 连携 > 终结 > 普攻"
-    - "佩丽卡: 连携 > 终结"
-    - "弧光: 连携"
-    - "洁尔佩塔: 连携 > 终结"
+    - "zhuang_fangyi: battle > combo > ultimate > attack"
+    - "perlica: combo > ultimate"
+    - "arclight: combo"
+    - "gilberta: combo > ultimate"
   std_steps:
-    - "#1 佩丽卡 协议ω 雷击"
-    - "#2 庄方宜 一息万变"
-    - "#3 洁尔佩塔 秘杖 矩阵位移"
-    - "#4 庄方宜 惊霆诀"
-    - "#5 佩丽卡 即时协议 闪链"
-    - "#6 庄方宜 惊霆诀"
-    - "#7 弧光 鸣雷"
-    - "#8 庄方宜 惊霆诀"
-    - "#9 佩丽卡 协议ω 雷击"
-    - "#10 佩丽卡 即时协议 闪链"
-    - "#11 庄方宜 一息万变"
-    - "#12 弧光 鸣雷"
-    - "#13 庄方宜 惊霆诀"
-    - "#14 弧光 鸣雷"
-    - "#15 洁尔佩塔 秘杖 矩阵位移"
-    - "#16 弧光 鸣雷"
-    - "#17 佩丽卡 协议ω 雷击"
-    - "#18 洁尔佩塔 秘杖 引力模式"
-    - "#19 庄方宜 一息万变"
-    - "#20 弧光 鸣雷"
-    - "#21 佩丽卡 即时协议 闪链"
-    - "#22 洁尔佩塔 秘杖 矩阵位移"
-    - "#23 弧光 鸣雷"
-    - "#24 洁尔佩塔 秘杖 重力场"
-    - "#25 弧光 轰雷掣电"
-    - "#26 佩丽卡 协议ε 70.41κ"
-    - "#27 庄方宜 万钧风雷"
-    - "#28 庄方宜 惊霆诀 免费"
-    - "#29 庄方宜 惊霆诀 天理合真"
-    - "#30 庄方宜 一息万变"
-    - "#31 庄方宜 惊霆诀 天理合真"
-    - "#32 庄方宜 一息万变"
-    - "#33 弧光 鸣雷"
-    - "#34 庄方宜 惊霆诀 天理合真"
-    - "#35 庄方宜 一息万变"
-    - "#36 庄方宜 惊霆诀 天理合真"
-    - "#37 庄方宜 一息万变"
+    - "#1 perlica battle"
+    - "#2 zhuang_fangyi combo"
+    - "#3 gilberta combo"
+    - "#4 zhuang_fangyi battle"
+    - "#5 perlica combo"
+    - "#6 zhuang_fangyi battle"
+    - "#7 arclight combo"
+    - "#8 zhuang_fangyi battle"
+    - "#9 perlica battle"
+    - "#10 perlica combo"
+    - "#11 zhuang_fangyi combo"
+    - "#12 arclight combo"
+    - "#13 zhuang_fangyi battle"
+    - "#14 arclight combo"
+    - "#15 gilberta combo"
+    - "#16 arclight combo"
+    - "#17 perlica battle"
+    - "#18 gilberta battle"
+    - "#19 zhuang_fangyi combo"
+    - "#20 arclight combo"
+    - "#21 perlica combo"
+    - "#22 gilberta combo"
+    - "#23 arclight combo"
+    - "#24 gilberta ultimate"
+    - "#25 arclight ultimate"
+    - "#26 perlica ultimate"
+    - "#27 zhuang_fangyi ultimate"
+    - "#28 zhuang_fangyi zhuang_fangyi_battle_free"
+    - "#29 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#30 zhuang_fangyi combo"
+    - "#31 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#32 zhuang_fangyi combo"
+    - "#33 arclight combo"
+    - "#34 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#35 zhuang_fangyi combo"
+    - "#36 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#37 zhuang_fangyi combo"

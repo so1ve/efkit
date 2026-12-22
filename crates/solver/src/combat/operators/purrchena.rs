@@ -1,7 +1,7 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{DummyTriggerKind, ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -16,7 +16,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     guard_sp_return: f64,
     guard_usp: f64,
@@ -40,7 +39,6 @@ impl OperatorKit for Kit {
         let usp_t1 = view.talent_val(0, "talent_1_usp", 0.0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             guard_sp_return: bb_val(&bbb, "atb_return_1", 20.0) + bb_val(&bbb, "atb_return_2", 20.0),
             guard_usp: usp_t1,
@@ -55,6 +53,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PureSupport
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::ReactiveEnemyAttack
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -73,43 +75,43 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             240,
             720,
             Cue::BattleGuard,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "展开庇护返技";
+        battle.cue_hint_key = "open_shelter_sp";
         out.push(battle);
 
         // Stationary dummy supplies no incoming enemy attack to trigger Purrchena's defensive combo!
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             700,
             Cue::ComboGift,
-            Some(MoveBlock::NeedsTargetState {
-                hint: "静止靶无敌方攻击，点心还是“礼物”未触发",
+            Some(MoveBlock::DummyUnsupportedTrigger {
+                trigger: DummyTriggerKind::EnemyAttack,
             }),
         );
-        combo.cue_hint = "反击叠破防";
+        combo.cue_hint_key = "counter_stack_break";
         combo.visual_tag = "break";
         combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1250,
             860,
             [(300, Cue::UltPunish)],
             view.ult_block(),
         );
-        ult.cue_hint = "重力场打击";
+        ult.cue_hint_key = "gravity_strike";
         out.push(ult);
     }
 
@@ -145,7 +147,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -162,7 +164,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     25.0,
                 );
                 hit.hit_segments = 3;

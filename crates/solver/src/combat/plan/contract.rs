@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::combat::api::{
     Elem, GearScope, InstructionActionKind, OperatorPaletteReport, PaletteMoveSpecReport,
-    ResolvedRole, RoleIntent, SlotLoadoutInput, StanceId,
+    ResolvedRole, RoleBadgeKey, RoleIntent, SlotLoadoutInput, StanceId,
 };
 use crate::combat::build::domain::{SlotChargeEnvelope, SlotEquipUniverse};
 use crate::combat::build::panel::{
@@ -328,7 +328,7 @@ pub fn enumerate_tactical_hypotheses(
 pub fn build_squad_palettes(
     inputs: &[SlotLoadoutInput],
     panels: &[Option<CompiledSlotPanel>],
-    roles: &[(ResolvedRole, Option<String>)],
+    roles: &[(ResolvedRole, Option<RoleBadgeKey>)],
 ) -> Vec<OperatorPaletteReport> {
     let squad = compile_squad_static(inputs, panels, roles);
     if squad.is_empty() {
@@ -368,19 +368,22 @@ pub fn build_squad_palettes(
             PaletteMoveSpecReport {
                 action: InstructionActionKind::Battle,
                 form_id: None,
-                label: "战技".to_string(),
+                variant_key: None,
+                cue_hint_key: "spend_1_sp".to_string(),
                 needs_main_control: false,
             },
             PaletteMoveSpecReport {
                 action: InstructionActionKind::Combo,
                 form_id: None,
-                label: "连携".to_string(),
+                variant_key: None,
+                cue_hint_key: "combo_ready".to_string(),
                 needs_main_control: false,
             },
             PaletteMoveSpecReport {
                 action: InstructionActionKind::Ultimate,
                 form_id: None,
-                label: "终结".to_string(),
+                variant_key: None,
+                cue_hint_key: "ult_ready".to_string(),
                 needs_main_control: false,
             },
         ];
@@ -395,7 +398,12 @@ pub fn build_squad_palettes(
                 } else {
                     Some(ex.form_id.to_string())
                 },
-                label: ex.label.to_string(),
+                variant_key: if ex.variant_key.is_empty() {
+                    None
+                } else {
+                    Some(ex.variant_key.to_string())
+                },
+                cue_hint_key: ex.cue_hint_key.to_string(),
                 needs_main_control: false,
             });
         }
@@ -403,7 +411,8 @@ pub fn build_squad_palettes(
             moves.push(PaletteMoveSpecReport {
                 action: InstructionActionKind::Plunge,
                 form_id: Some("plunge".to_string()),
-                label: "下落".to_string(),
+                variant_key: Some("plunge".to_string()),
+                cue_hint_key: "plunge_in_field".to_string(),
                 needs_main_control: true,
             });
         }
@@ -411,7 +420,6 @@ pub fn build_squad_palettes(
         out.push(OperatorPaletteReport {
             slot: s.slot,
             operator_id: s.operator_id.to_string(),
-            operator_name: s.operator_name.to_string(),
             moves,
             has_damage_pool: slot_has_pool.get(i).copied().unwrap_or(false),
             has_plunge_field: slot_has_plunge.get(i).copied().unwrap_or(false),
@@ -432,7 +440,6 @@ pub fn select_controller_candidates(
         && !pin_raw.trim().is_empty()
         && let Some(pos) = squad.iter().position(|s| {
             s.operator_id == pin_raw.trim()
-                || s.operator_name == pin_raw.trim()
                 || crate::combat::operators::OperatorId::from_id_or_alias(pin_raw.trim())
                     .is_some_and(|op| op.as_char_id() == s.operator_id)
         })

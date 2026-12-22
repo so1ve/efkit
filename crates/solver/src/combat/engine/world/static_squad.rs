@@ -1,4 +1,4 @@
-use crate::combat::api::{Elem, ResolvedRole, SlotLoadoutInput, StanceId};
+use crate::combat::api::{Elem, ResolvedRole, RoleBadgeKey, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::CompiledSlotPanel;
 use crate::combat::build::roles::resolve_slot_role_badge;
 use crate::combat::catalog::CATALOG;
@@ -10,10 +10,9 @@ use crate::combat::operators::{
 pub struct SquadSlotStatic {
     pub slot: u8,
     pub level: u8,
-    pub operator_name: &'static str,
     pub operator_id: &'static str,
     pub role: ResolvedRole,
-    pub role_badge: Option<String>,
+    pub role_badge: Option<RoleBadgeKey>,
     pub panel: CompiledSlotPanel,
     pub kit: CompiledKitEnum,
     pub plunge_mult: f64,
@@ -65,7 +64,7 @@ impl SquadSlotStatic {
 pub fn compile_squad_static(
     squad_inputs: &[SlotLoadoutInput],
     panels: &[Option<CompiledSlotPanel>],
-    roles: &[(ResolvedRole, Option<String>)],
+    roles: &[(ResolvedRole, Option<RoleBadgeKey>)],
 ) -> Vec<SquadSlotStatic> {
     let catalog = &*CATALOG;
     let mut out = Vec::with_capacity(4);
@@ -103,7 +102,6 @@ pub fn compile_squad_static(
         out.push(SquadSlotStatic {
             slot: idx as u8,
             level: input.level.clamp(1, 90),
-            operator_name: cat_op.name.as_str(),
             operator_id: cat_op.id.as_str(),
             role,
             role_badge,
@@ -120,7 +118,6 @@ pub fn compile_squad_static(
 pub struct PreCompiledSlotTemplate {
     pub slot: u8,
     pub level: u8,
-    pub operator_name: &'static str,
     pub operator_id: &'static str,
     pub kits_by_stance: Vec<(StanceId, CompiledKitEnum)>,
     pub plunge_mult: f64,
@@ -213,7 +210,6 @@ impl PreCompiledSquadTemplate {
             slots[idx] = Some(PreCompiledSlotTemplate {
                 slot: idx as u8,
                 level: input.level.clamp(1, 90),
-                operator_name: cat_op.name.as_str(),
                 operator_id: cat_op.id.as_str(),
                 kits_by_stance,
                 plunge_mult,
@@ -244,7 +240,6 @@ impl PreCompiledSquadTemplate {
             out.push(SquadSlotStatic {
                 slot: tmpl.slot,
                 level: tmpl.level,
-                operator_name: tmpl.operator_name,
                 operator_id: tmpl.operator_id,
                 role,
                 role_badge: badge,

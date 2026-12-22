@@ -1,7 +1,7 @@
-use crate::combat::api::{AttrKey, Elem};
+use crate::combat::api::{TargetStateReq, ComboTriggerKind, AttrKey, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -16,7 +16,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     combo_cd_ms: u64,
@@ -44,7 +43,6 @@ impl OperatorKit for Kit {
         let cap = view.talent_val(0, "max_ratio", 0.0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 3.2),
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -74,6 +72,10 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::TargetStaggered
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -90,33 +92,31 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             260,
             740,
             Cue::BattleFire,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "挂灼热附着";
+        battle.cue_hint_key = "inflict_fire";
         battle.visual_tag = "inflict";
         battle.elem_hint = Some(Elem::Fire);
         out.push(battle);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "快闪冲击尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if !view.target_staggered {
             Some(MoveBlock::NeedsTargetState {
-                hint: "需目标处于失衡状态触发快闪冲击",
+                state: TargetStateReq::Staggered,
+                min_stacks: None,
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             640,
@@ -124,12 +124,12 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.consumes_combo_prompt = false;
-        combo.cue_hint = "连击回技力";
+        combo.cue_hint_key = "combo_sp_gain";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1150,
             900,
@@ -140,7 +140,7 @@ impl OperatorKit for Kit {
             ],
             view.ult_block(),
         );
-        ult.cue_hint = "三段回技力";
+        ult.cue_hint_key = "ult_sp_gain";
         out.push(ult);
     }
 
@@ -162,7 +162,7 @@ impl OperatorKit for Kit {
                     Elem::Fire,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -177,7 +177,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     5.0,
                 )));
                 fx.emit(WorldEffect::RecoverSkillSp {
@@ -191,7 +191,7 @@ impl OperatorKit for Kit {
             }
             Cue::UltPulse(idx) => {
                 if idx == 0 && self.potential >= 3 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk("akekuri_ult_team_atk", "秋栗潜能全队攻刃",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk("akekuri_ult_team_atk",
                         0.10,
                         8_000,
                     )));

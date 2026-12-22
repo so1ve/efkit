@@ -57,7 +57,6 @@ pub(crate) struct FacilitySkillSpec {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DijiangOperatorSpec {
     pub id: String,
-    pub name: String,
     pub skills: Vec<FacilitySkillSpec>,
 }
 
@@ -74,7 +73,7 @@ pub(crate) struct DijiangCatalog {
 impl DijiangCatalog {
     fn from_raw_json(raw_json: &str) -> Result<Self, String> {
         let raw: RawDijiangSolverCatalog = serde_json::from_str(raw_json)
-            .map_err(|e| format!("dijiang-solver.json 解析失败: {e}"))?;
+            .map_err(|e| format!("invalid dijiang-solver.json: {e}"))?;
         let mut index_by_id = FxHashMap::default();
         for (idx, op) in raw.operators.iter().enumerate() {
             index_by_id.insert(op.id.clone(), idx);
@@ -116,7 +115,6 @@ impl DijiangCatalog {
             let elite = entry.elite.min(4);
             let mut resolved = ResolvedOperator {
                 id: spec.id.clone(),
-                name: spec.name.clone(),
                 ..Default::default()
             };
 

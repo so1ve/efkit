@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AttrKey, Elem, ElemResMap, InstructionActionKind, MultiLaneReport, ProgramInstruction,
-    ResolvedRole, RoleIntent, SectionKind, StanceId, TierKey,
+    AttrKey, ComboTriggerKind, Elem, ElemResMap, InstructionActionKind, MoveBlockReason,
+    MultiLaneReport, ProgramInstruction, ResolvedRole, RoleBadgeKey, RoleIntent, SectionKind,
+    SkillSlotKey, StanceId, TierKey,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -11,7 +12,6 @@ use super::{
 pub struct GearStatContributionReport {
     pub key: String,
     pub order: u16,
-    pub label: String,
     pub is_percent: bool,
     pub equip_val: f64,
     pub suit_val: f64,
@@ -23,7 +23,6 @@ pub struct GearStatContributionReport {
 #[serde(rename_all = "camelCase")]
 pub struct OperatorPanelReport {
     pub operator_id: String,
-    pub operator_name: String,
     pub element: Elem,
     pub main_attr: AttrKey,
     pub sub_attr: AttrKey,
@@ -68,8 +67,9 @@ pub struct OperatorPanelReport {
     pub spell_dmg_bonus: f64,
     pub elem_dmg_bonus: ElemResMap,
     pub active_suit_id: Option<String>,
-    pub active_suit_name: Option<String>,
-    pub active_stance: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub stance_badge: Option<RoleBadgeKey>,
     #[serde(default)]
     pub stance_id: StanceId,
     pub weapon_skill_id: String,
@@ -85,12 +85,12 @@ pub struct OperatorPanelReport {
 pub struct SlotRoleReport {
     pub slot: u8,
     pub operator_id: String,
-    pub operator_name: String,
     pub intent: RoleIntent,
     pub resolved: ResolvedRole,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub badge: Option<String>,
+    pub badge: Option<RoleBadgeKey>,
+    pub combo_trigger: ComboTriggerKind,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,22 +99,35 @@ pub struct SlotRoleReport {
 pub struct SlotGearChoice {
     pub slot: u8,
     pub operator_id: String,
-    pub operator_name: String,
     pub weapon_id: String,
     pub equip_ids: [String; 4],
     pub changed_weapon: bool,
     pub changed_equips: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
-pub enum ChargeStatusKind {
+pub enum ChargeStatusCode {
+    HotStartFull,
     Surplus,
     Tight,
     Deficit,
     #[default]
     NoTarget,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LimitingCastKind {
+    #[default]
+    None,
+    HotStartFirst,
+    FirstCycle,
+    NthCast {
+        cast_number: u8,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -123,15 +136,13 @@ pub enum ChargeStatusKind {
 pub struct SlotChargeReport {
     pub slot: u8,
     pub operator_id: String,
-    pub operator_name: String,
-    pub status: ChargeStatusKind,
-    pub label: String,
+    pub status: ChargeStatusCode,
     pub actual_eff: f64,
     pub required_eff: f64,
     pub margin_pct_points: f64,
     pub ult_cost: f64,
     pub ult_casts: u8,
-    pub limiting_cast_label: String,
+    pub limiting_cast: LimitingCastKind,
     pub base_from_battle: f64,
     pub base_from_combo: f64,
     pub base_from_sp_convert: f64,
@@ -144,15 +155,13 @@ impl Default for SlotChargeReport {
         Self {
             slot: 0,
             operator_id: String::new(),
-            operator_name: String::new(),
-            status: ChargeStatusKind::NoTarget,
-            label: String::new(),
+            status: ChargeStatusCode::NoTarget,
             actual_eff: 0.0,
             required_eff: 0.0,
             margin_pct_points: 0.0,
             ult_cost: 0.0,
             ult_casts: 0,
-            limiting_cast_label: String::new(),
+            limiting_cast: LimitingCastKind::None,
             base_from_battle: 0.0,
             base_from_combo: 0.0,
             base_from_sp_convert: 0.0,
@@ -165,31 +174,87 @@ impl Default for SlotChargeReport {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub struct ModifierSourceEntry {
+    pub key: String,
+    pub value: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub stacks: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub elem: Option<Elem>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct DamageBreakdownReport {
-    pub hit_label: String,
+    pub hit_key: String,
     pub element: Elem,
     pub is_reaction: bool,
     pub is_fixed_true_dmg: bool,
+    pub base_atk: i32,
+    pub runtime_atk_pct: f64,
+    pub ability_atk_scalar: f64,
     pub panel_atk: f64,
     pub runtime_atk: f64,
-    pub atk_formula_note: String,
     pub skill_multiplier: f64,
     pub level_coeff: f64,
     pub arts_intensity_mult: f64,
     pub crit_mult: f64,
     pub dmg_bonus_mult: f64,
-    pub dmg_bonus_sources: Vec<String>,
+    pub dmg_bonus_sources: Vec<ModifierSourceEntry>,
     pub amp_mult: f64,
-    pub amp_sources: Vec<String>,
+    pub amp_sources: Vec<ModifierSourceEntry>,
     pub vuln_mult: f64,
-    pub vuln_sources: Vec<String>,
+    pub vuln_sources: Vec<ModifierSourceEntry>,
     pub stagger_mult: f64,
     pub def_mult: f64,
     pub res_mult: f64,
     pub base_res: f64,
     pub effective_res: f64,
-    pub res_sources: Vec<String>,
+    pub res_sources: Vec<ModifierSourceEntry>,
     pub expected_damage: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EnemyBadgeEntry {
+    Inflict { elem: Elem, stacks: u8 },
+    ArmorBreak { stacks: u8 },
+    Burning,
+    Conduct { level: u8 },
+    Frozen,
+    Corrupt { shred: f64 },
+    Fracture,
+    Stagger,
+    Attachment { key: String },
+    Field { key: String },
+    DamagePool { key: String, amount: f64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DroppedBuffEntry {
+    pub hit_key: String,
+    pub buff_key: String,
+    pub expired_before_press: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CoverageWarning {
+    DroppedBuffs {
+        entries: Vec<DroppedBuffEntry>,
+    },
+    TightSlack {
+        slack_ms: u32,
+        recommended_ms: u32,
+        tier: TierKey,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -203,13 +268,17 @@ pub struct CueInstructionReport {
     pub press_number: Option<u32>,
     pub slot: u8,
     pub operator_id: String,
-    pub operator_name: String,
     pub action: InstructionActionKind,
     pub form_id: String,
-    pub action_label: String,
-    pub short_label: String,
+    pub action_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub variant_key: Option<String>,
     pub icon_kind: String,
-    pub cue_badge: String,
+    pub cue_hint_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub cue_hint_sec: Option<f64>,
     #[serde(default)]
     pub visual_tag: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -231,29 +300,29 @@ pub struct CueInstructionReport {
     pub sp_before: f64,
     pub sp_after: f64,
     pub sp_cost: f64,
-    pub sp_delta_note: String,
+    pub sp_delta: f64,
     pub ult_pct_after: [f64; 4],
     pub direct_damage: f64,
     pub reaction_damage: f64,
     pub follow_up_damage: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub follow_up_operator: Option<String>,
+    pub follow_up_operator_id: Option<String>,
     pub total_damage: f64,
     pub cumulative_damage: f64,
     pub slack_ms: u32,
-    pub enemy_badges: Vec<String>,
+    pub enemy_badges: Vec<EnemyBadgeEntry>,
     pub covered_buffs: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub blocked_reason: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<MoveBlockReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub coverage_warning: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage_warning: Option<CoverageWarning>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub primary_breakdown: Option<DamageBreakdownReport>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub reaction_breakdown: Option<DamageBreakdownReport>,
 }
@@ -264,7 +333,6 @@ pub struct CueInstructionReport {
 pub struct CueSectionReport {
     pub key: String,
     pub kind: SectionKind,
-    pub title: String,
     pub repeat_count: u8,
     pub has_tail_variation: bool,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
@@ -276,7 +344,7 @@ pub struct CueSectionReport {
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub end_combat_ms: u64,
     pub total_damage: f64,
-    /// Program indices shown when collapsed (e.g. round 1 template for `充能循环 ×N`)
+    /// Program indices shown when collapsed (round 1 template for repeated charge loop)
     #[cfg_attr(feature = "ts-export", ts(type = "Array<number>"))]
     pub template_program_indices: Vec<usize>,
     /// Program indices per individual round `0..repeat_count` when expanded
@@ -290,7 +358,6 @@ pub struct CueSectionReport {
 pub struct OperatorContributionReport {
     pub slot: u8,
     pub operator_id: String,
-    pub operator_name: String,
     pub element: Elem,
     pub direct_damage: f64,
     pub reaction_damage: f64,
@@ -312,48 +379,120 @@ pub enum AuditSeverity {
     Info,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum AuditIssueCode {
+    ActionBlocked,
+    BuffCoverageDropped,
+    TightCoverageSlack,
+    CoverageSlackInfo,
+    ChargeDeficit,
+    SpOverflow,
+    HealthyWithCoverage,
+    HealthyClean,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AuditIssueReport {
+    pub code: AuditIssueCode,
     pub severity: AuditSeverity,
-    pub category: String,
-    #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub slot: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub operator_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "number"))]
     pub program_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub press_number: Option<u32>,
-    pub operator_name: Option<String>,
-    pub title: String,
-    pub detail: String,
-    pub suggestion: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub action_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub block_reason: Option<MoveBlockReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub coverage_warning: Option<CoverageWarning>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub limiting_cast: Option<LimitingCastKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub value_a: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub value_b: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ResistanceGrade {
+    Weakness,
+    D,
+    C,
+    B,
+    A,
+    S,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ResistanceTierEvalReport {
-    pub grade: String,
+    pub grade: ResistanceGrade,
     pub res_value: f64,
     pub total_damage: f64,
     pub elapsed_dps: f64,
     pub combat_dps: f64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum MasteryTier {
+    Primary,
+    Secondary,
+    Optional,
+    #[default]
+    Defer,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MasteryHighlight {
+    Unused { slot: SkillSlotKey },
+    CooldownReduced { from_sec: f64, to_sec: f64 },
+    DamagePoolRate { from_pct: f64, to_pct: f64 },
+    VulnOrShred { from_pct: f64, to_pct: f64 },
+    BuffRate { from_pct: f64, to_pct: f64 },
+    SpGain { from_val: f64, to_val: f64 },
+    CritScaling,
+    ReactionMultiplier,
+    MultiplierScaling,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SkillMasteryEntryReport {
-    pub skill_index: u8,
-    pub slot_key: String,
-    pub slot_label: String,
-    pub skill_name: String,
-    /// 1 = 首专, 2 = 次专, 3 = 选专, 0 = 可缓 (supports ties where multiple skills share the same tier!)
-    pub priority_tier: u8,
-    pub tier_label: String,
+    pub skill_slot: SkillSlotKey,
+    pub tier: MasteryTier,
+    pub rank: u8,
     pub casts: u32,
     pub team_dps_gain_pct: f64,
     pub personal_gain_pct: f64,
     pub is_threshold_critical: bool,
-    pub highlight_note: String,
+    pub tight_cd_savings: bool,
+    pub highlights: Vec<MasteryHighlight>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -362,11 +501,36 @@ pub struct SkillMasteryEntryReport {
 pub struct OperatorMasteryPriorityReport {
     pub slot: u8,
     pub operator_id: String,
-    pub operator_name: String,
-    /// Non-strict priority expression allowing `=` ties, e.g. `战技 = 终结 > 连携` or `终结 > 连携`
-    pub expression: String,
+    /// Non-strict priority ranking groups (each inner Vec contains tied skills, ordered highest priority first).
+    pub tier_groups: Vec<Vec<SkillSlotKey>>,
     pub full_m3_team_gain_pct: f64,
     pub skills: [SkillMasteryEntryReport; 4],
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InfeasibleReason {
+    ActionBlocked {
+        operator_id: String,
+        reason: MoveBlockReason,
+    },
+    ChargeDeficit {
+        operator_id: String,
+        required_eff: f64,
+        actual_eff: f64,
+    },
+    PrimaryMissingUlt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CycleSummaryKind {
+    HotBurst,
+    Timed,
+    MultiChargeBurst,
+    SustainedLoop,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -374,16 +538,13 @@ pub struct OperatorMasteryPriorityReport {
 #[serde(rename_all = "camelCase")]
 pub struct TierSolutionReport {
     pub tier: TierKey,
-    pub tier_label: String,
     pub feasible: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub infeasible_reason: Option<String>,
-    pub cycle_badge: String,
-    pub timing_note: String,
+    pub infeasible_reason: Option<InfeasibleReason>,
+    pub cycle_kind: CycleSummaryKind,
     pub main_control_slot: u8,
     pub main_control_operator_id: String,
-    pub main_control_operator: String,
     pub resolved_roles: Vec<SlotRoleReport>,
     pub squad_loadout: Vec<SlotGearChoice>,
     pub panels: Vec<OperatorPanelReport>,
@@ -422,12 +583,34 @@ pub struct TierSolutionReport {
 #[serde(rename_all = "camelCase")]
 pub struct OperatorDiffRow {
     pub operator_id: String,
-    pub operator_name: String,
     pub manual_damage: f64,
     pub benchmark_damage: f64,
     pub delta_pct: f64,
     pub manual_ults: u32,
     pub benchmark_ults: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ComparisonNote {
+    DpsHigher {
+        delta_pct: f64,
+        manual_presses: u32,
+        benchmark_presses: u32,
+    },
+    DpsLower {
+        delta_pct: f64,
+        manual_sec: f64,
+        benchmark_sec: f64,
+    },
+    DpsEven,
+    BlockedSteps {
+        count: u32,
+    },
+    CoverageRisks {
+        count: u32,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -446,5 +629,5 @@ pub struct ProgramComparisonReport {
     pub manual_presses: u32,
     pub benchmark_presses: u32,
     pub by_operator: Vec<OperatorDiffRow>,
-    pub summary_notes: Vec<String>,
+    pub summary_notes: Vec<ComparisonNote>,
 }

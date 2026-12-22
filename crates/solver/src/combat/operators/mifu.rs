@@ -1,7 +1,7 @@
-use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{TargetStateReq, ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -32,12 +32,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    s1_label: SkillLabel,
-    s2_label: SkillLabel,
-    s3_label: SkillLabel,
-    ult_hit1_label: SkillLabel,
-    ult_hit2_label: SkillLabel,
     attack_chain: AttackChainSpec,
     s1_mult: f64,
     s2_mult: f64,
@@ -69,12 +63,6 @@ impl OperatorKit for Kit {
         let crush_add = view.talent_val(0, "crushmultiadd_talent", 0.0);
 
         Self {
-            skills: view.skill_labels(),
-            s1_label: view.battle_sub("断云"),
-            s2_label: view.battle_sub("追形"),
-            s3_label: view.battle_sub("开天"),
-            ult_hit1_label: view.ult_sub("冲刺"),
-            ult_hit2_label: view.ult_sub("砸地"),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             s1_mult: bb_val(&b1, "atk_scale", 1.5),
             s2_mult: bb_val(&b2, "display_atk_scale", 2.0)
@@ -101,6 +89,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PrimaryCore
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::TargetThreeArmorBreak
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -141,46 +133,46 @@ impl OperatorKit for Kit {
 
         let mut s1 = MoveDescriptor::battle(
             "battle",
-            self.s1_label,
+            "mifu_s1",
             100_000,
             260,
             720,
             Cue::BattleStage1,
             if eff_stage != 1 {
-                Some(MoveBlock::AlreadyActive {
-                    hint: "当前处于多段派生窗口，请先施放追形或开天",
+                Some(MoveBlock::AlreadyInStance {
+                    key: "mifu_chain_window",
                 })
             } else {
                 view.sp_block(100_000)
             },
         );
-        s1.cue_hint = "返半格接追形";
+        s1.cue_hint_key = "refund_half_sp_s2";
         out.push(s1);
 
         let mut s2 = MoveDescriptor::battle(
             "mifu_s2",
-            self.s2_label,
+            "mifu_s2",
             50_000,
             280,
             760,
             Cue::BattleStage2,
             if eff_stage != 2 {
-                Some(MoveBlock::Prerequisite {
-                    hint: "需先施放断云、拳出无悔或绝心进入追形二段",
+                Some(MoveBlock::NeedsPriorState {
+                    key: "mifu_s2_window",
                 })
             } else {
                 view.sp_block(50_000)
             },
         );
-        s2.short_label = "追形";
+        s2.variant_key = Some("mifu_s2");
         s2.icon_kind = "battle_sub1";
         s2.derived_policy_key = Some("mifu_battle_chain");
         s2.ergonomics_cost = 6;
         s2.consumes_team_reaction_for_self = true;
-        s2.cue_hint = if view.target_break_stacks >= 3 {
-            "消3破开天"
+        s2.cue_hint_key = if view.target_break_stacks >= 3 {
+            "consume_3_break_s3"
         } else {
-            "半格猛击"
+            "half_sp_crush"
         };
         s2.visual_tag = "crush";
         s2.elem_hint = Some(Elem::Physical);
@@ -188,41 +180,39 @@ impl OperatorKit for Kit {
 
         let mut s3 = MoveDescriptor::battle(
             "mifu_s3",
-            self.s3_label,
+            "mifu_s3",
             50_000,
             340,
             880,
             Cue::BattleStage3,
             if eff_stage != 3 {
-                Some(MoveBlock::Prerequisite {
-                    hint: "需在目标3层破防下施放追形解锁三段开天",
+                Some(MoveBlock::NeedsPriorState {
+                    key: "mifu_s3_window",
                 })
             } else {
                 view.sp_block(50_000)
             },
         );
-        s3.short_label = "开天";
+        s3.variant_key = Some("mifu_s3");
         s3.icon_kind = "battle_sub2";
         s3.derived_policy_key = Some("mifu_battle_chain");
         s3.ergonomics_cost = 6;
-        s3.cue_hint = "半格开天斩";
+        s3.cue_hint_key = "half_sp_s3_slash";
         out.push(s3);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "拳出无悔尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if view.target_break_stacks < 3 {
             Some(MoveBlock::NeedsTargetState {
-                hint: "目标破防不足3层，拳出无悔未解锁",
+                state: TargetStateReq::ArmorBreak,
+                min_stacks: Some(3),
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             720,
@@ -230,21 +220,21 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.consumes_combo_prompt = false;
-        combo.cue_hint = "挂物脆开窗";
+        combo.cue_hint_key = "apply_phys_vuln_window";
         combo.visual_tag = "vuln";
         combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1350,
             920,
             [(240, Cue::UltStrike1), (660, Cue::UltStrike2)],
             view.ult_block(),
         );
-        ult.cue_hint = "破防进追形";
+        ult.cue_hint_key = "break_open_s2";
         ult.visual_tag = "break";
         ult.elem_hint = Some(Elem::Physical);
         out.push(ult);
@@ -266,7 +256,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.s1_mult,
                     HitSkillKind::Battle,
-                    self.s1_label,
+                    "mifu_s1",
                     10.0,
                 )));
             }
@@ -282,7 +272,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.s2_mult,
                     HitSkillKind::Battle,
-                    self.s2_label,
+                    "mifu_s2",
                     5.0,
                 )));
                 if can_open_sky {
@@ -304,7 +294,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     mult,
                     HitSkillKind::Other,
-                    self.s3_label,
+                    "mifu_s3",
                     10.0,
                 );
                 fx.emit(WorldEffect::DealHit(hit));
@@ -312,13 +302,13 @@ impl OperatorKit for Kit {
             Cue::ComboPunch => {
                 state.stage = 2;
                 state.stage_expires_ms = view.combat_ms + 12_000;
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("mifu_phys_vuln", "弭弗物理脆弱",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("mifu_phys_vuln",
                     ElemFilter::Exact(Elem::Physical),
                     self.vuln_rate,
                     self.vuln_dur_ms,
                 )));
                 if self.p3_atk_up > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("mifu_p3_atk", "弭弗潜能攻刃",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("mifu_p3_atk",
                         self.p3_atk_up,
                         20_000,
                     )));
@@ -327,7 +317,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -341,7 +331,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.ult_hit1_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_hit1_label,
+                    "mifu_ult_dash",
                     0.0,
                 )));
             }
@@ -358,7 +348,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.ult_hit2_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_hit2_label,
+                    "mifu_ult_slam",
                     20.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -377,15 +367,16 @@ impl OperatorKit for Kit {
             let rem = (state.stage_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Physical,
-                label: if state.stage == 3 { "开天" } else { "追形" }.to_string(),
-                value_text: format!("{rem:.1}s"),
+                badge_key: if state.stage == 3 { "mifu_s3" } else { "mifu_s2" }.to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: Some(state.stage),
                 max_stacks: Some(3),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(12.0),
+                value: None,
             });
         }
     }
@@ -394,23 +385,14 @@ impl OperatorKit for Kit {
         out.push(DerivedPolicyMeta {
             key: "mifu_battle_chain".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
-            operator_name: Self::OP.zh_name().to_string(),
-            title: format!("{} 清波三艺完整衔接追形与开天", Self::OP.zh_name()),
-            detail: "施放断云返还 0.5 格技力后自动衔接追形（猛击）与开天（3层破防终结）。".to_string(),
         });
         out.push(DerivedPolicyMeta {
             key: "mifu_combo_chain".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
-            operator_name: Self::OP.zh_name().to_string(),
-            title: format!("{} 拳出无悔后直连追形与开天", Self::OP.zh_name()),
-            detail: "连携技拳出无悔挂物理脆弱并直入二段窗口后，衔接追形猛击与开天终结。".to_string(),
         });
         out.push(DerivedPolicyMeta {
             key: "mifu_ult_chain".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
-            operator_name: Self::OP.zh_name().to_string(),
-            title: format!("{} 绝心大招后衔接追形与开天", Self::OP.zh_name()),
-            detail: "终结技绝心施加破防并开启二段窗口后，在爆发期内衔接追形与开天。".to_string(),
         });
     }
 
@@ -418,12 +400,14 @@ impl OperatorKit for Kit {
         out.push(PaletteExtraMove {
             action: InstructionActionKind::Battle,
             form_id: "mifu_s2",
-            label: "追形",
+            variant_key: "mifu_s2",
+            cue_hint_key: "half_sp_crush",
         });
         out.push(PaletteExtraMove {
             action: InstructionActionKind::Battle,
             form_id: "mifu_s3",
-            label: "开天",
+            variant_key: "mifu_s3",
+            cue_hint_key: "half_sp_s3_slash",
         });
     }
 }

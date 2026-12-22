@@ -1,7 +1,7 @@
-use crate::combat::api::{AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{TargetStateReq, ComboTriggerKind, AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -19,9 +19,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    deploy_label: SkillLabel,
-    cancel_label: SkillLabel,
     attack_chain: AttackChainSpec,
     deploy_mult: f64,
     cancel_mult: f64,
@@ -51,9 +48,6 @@ impl OperatorKit for Kit {
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
         Self {
-            skills: view.skill_labels(),
-            deploy_label: view.battle_sub("区域标记"),
-            cancel_label: view.battle_sub("区域肃清"),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             deploy_mult: bb_val(&b1, "atk_scale", 1.0),
             cancel_mult: bb_val(&b2, "atk_scale", 1.0),
@@ -83,6 +77,10 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::TargetControlledInZone
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -109,65 +107,63 @@ impl OperatorKit for Kit {
         let unit_live = state.unit_expires_ms > view.combat_ms;
         let mut deploy = MoveDescriptor::battle(
             "battle",
-            self.deploy_label,
+            "mimino_deploy",
             100_000,
             260,
             740,
             Cue::BattleDeployUnit,
             if unit_live {
-                Some(MoveBlock::AlreadyActive {
-                    hint: "场上已有守备单元，可触发连携或施放区域肃清",
+                Some(MoveBlock::AlreadyInStance {
+                    key: "mimino_unit_active",
                 })
             } else {
                 view.sp_block(100_000)
             },
         );
-        deploy.cue_hint = "返半格布雷";
+        deploy.cue_hint_key = "refund_half_sp_deploy";
         out.push(deploy);
 
         let mut cancel = MoveDescriptor::battle(
             "mimino_cancel",
-            self.cancel_label,
+            "mimino_cancel",
             50_000,
             260,
             720,
             Cue::BattleCancelUnit,
             if !unit_live {
-                Some(MoveBlock::Prerequisite {
-                    hint: "需场上存在存活的守备单元方可施放区域肃清",
+                Some(MoveBlock::NeedsPriorState {
+                    key: "mimino_unit_active",
                 })
             } else {
                 view.sp_block(50_000)
             },
         );
         cancel.icon_kind = "battle_sub1";
-        cancel.cue_hint = "半格挂物增";
-        cancel.short_label = "肃清";
+        cancel.cue_hint_key = "half_sp_phys_amp";
+        cancel.variant_key = Some("mimino_cancel");
         cancel.derived_policy_key = Some("mimino_unit_detonate");
         cancel.ergonomics_cost = 14;
         out.push(cancel);
 
         let cc_active =
             view.active_combo_prompt.is_some() || view.target_frozen || view.target_immobilized;
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "逐次集中射击尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if !unit_live {
-            Some(MoveBlock::Prerequisite {
-                hint: "需场上有存活的便携式守备单元",
+            Some(MoveBlock::NeedsPriorState {
+                key: "mimino_unit_active",
             })
         } else if !cc_active {
             Some(MoveBlock::NeedsTargetState {
-                hint: "需目标受击飞、倒地、冻结或定身控制触发逐次集中射击",
+                state: TargetStateReq::Controlled,
+                min_stacks: None,
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             720,
@@ -175,21 +171,21 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
-        combo.cue_hint = "引爆挂物脆";
+        combo.cue_hint_key = "detonate_phys_vuln";
         combo.visual_tag = "vuln";
         combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1300,
             880,
             [(300, Cue::UltDirectSnipe)],
             view.ult_block(),
         );
-        ult.cue_hint = "破防挂物脆";
+        ult.cue_hint_key = "break_phys_vuln";
         ult.visual_tag = "break";
         ult.elem_hint = Some(Elem::Physical);
         out.push(ult);
@@ -210,13 +206,13 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.deploy_mult,
                     HitSkillKind::Battle,
-                    self.deploy_label,
+                    "mimino_deploy",
                     10.0,
                 )));
             }
             Cue::BattleCancelUnit => {
                 state.unit_expires_ms = 0;
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("mimino_phys_amp", "守备区物理增幅",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("mimino_phys_amp",
                     ElemFilter::Exact(Elem::Physical),
                     self.cancel_amp,
                     15_000,
@@ -231,7 +227,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.cancel_mult,
                     HitSkillKind::Battle,
-                    self.cancel_label,
+                    "mimino_cancel",
                     self.cancel_poise,
                 )));
             }
@@ -240,7 +236,7 @@ impl OperatorKit for Kit {
                 if state.unit_expires_ms > view.combat_ms {
                     state.unit_expires_ms = 0;
                     mult += self.combo_unit_det_mult;
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("mimino_phys_amp", "强化守备物理增幅",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("mimino_phys_amp",
                         ElemFilter::Exact(Elem::Physical),
                         self.combo_unit_amp,
                         15_000,
@@ -256,7 +252,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     5.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -268,7 +264,7 @@ impl OperatorKit for Kit {
             Cue::UltDirectSnipe => {
                 let vul = (self.vuln_base + (view.runtime_will as f64) * self.vuln_per_will)
                     .min(self.vuln_cap);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("mimino_ult_phys_vuln", "直接瞄准物理脆弱",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("mimino_ult_phys_vuln",
                     ElemFilter::Exact(Elem::Physical),
                     vul,
                     12_000,
@@ -283,7 +279,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     15.0,
                 )));
             }
@@ -310,7 +306,7 @@ impl OperatorKit for Kit {
                 applied_cc: true, ..
             } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "守备单元目标受控",
+                    trigger: ComboTriggerKind::TargetControlledInZone,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,
@@ -330,15 +326,16 @@ impl OperatorKit for Kit {
             let rem = (state.unit_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Physical,
-                label: "守备".to_string(),
-                value_text: format!("{rem:.1}s"),
+                badge_key: "mimino_unit".to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(15.0),
+                value: None,
             });
         }
     }
@@ -347,9 +344,6 @@ impl OperatorKit for Kit {
         out.push(DerivedPolicyMeta {
             key: "mimino_unit_detonate".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
-            operator_name: Self::OP.zh_name().to_string(),
-            title: format!("{} 区域肃清主动回收单元", Self::OP.zh_name()),
-            detail: "无受控触发时可花费 0.5 格技力施放区域肃清立即造成破防并获得 7% 物理增幅。".to_string(),
         });
     }
 
@@ -357,7 +351,8 @@ impl OperatorKit for Kit {
         out.push(PaletteExtraMove {
             action: InstructionActionKind::Battle,
             form_id: "mimino_cancel",
-            label: "肃清",
+            variant_key: "mimino_cancel",
+            cue_hint_key: "half_sp_phys_amp",
         });
     }
 }

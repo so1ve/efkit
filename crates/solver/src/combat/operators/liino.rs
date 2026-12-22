@@ -1,7 +1,7 @@
-use crate::combat::api::{AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView,
     DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
     LocalMoveBuilder, MoveBlock, MoveDescriptor, MoveTacticalRole, OperatorId, OperatorKit,
     PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
@@ -29,9 +29,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    cancel_label: SkillLabel,
-    ult_finale_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     battle_atk_up: f64,
@@ -62,9 +59,6 @@ impl OperatorKit for Kit {
         let ally_refund = view.talent_val(1, "atb_return", 0.0);
 
         Self {
-            skills: view.skill_labels(),
-            cancel_label: SkillLabel::plain("姿态中止"),
-            ult_finale_label: view.ult_sub("终幕"),
             attack_chain: view.standard_attack_chain(Elem::Pulse),
             battle_mult: bb_val(&bbb, "display_atk_scale", 2.4),
             battle_atk_up: bb_val(&bbb, "atk_up", 0.10),
@@ -100,6 +94,10 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::ArtsAnomalyOrConsumeWhileSinging
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -132,20 +130,19 @@ impl OperatorKit for Kit {
         let cd_blocked = view.combat_ms < state.toggle_cd_ready_ms;
 
         let sing_block = if is_singing {
-            Some(MoveBlock::AlreadyActive {
-                hint: "已处于演唱或高歌姿态，需先中止姿态方可重开闪耀焦点",
+            Some(MoveBlock::AlreadyInStance {
+                key: "liino_sing",
             })
         } else if cd_blocked {
-            Some(MoveBlock::Cooldown {
+            Some(MoveBlock::StanceSwitchCooldown {
                 remain_combat_ms: state.toggle_cd_ready_ms - view.combat_ms,
-                hint: "姿态切换冷却中",
             })
         } else {
             view.sp_block(25_000)
         };
         let mut sing = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             25_000,
             180,
             420,
@@ -153,7 +150,7 @@ impl OperatorKit for Kit {
             sing_block,
         );
         sing.preserves_controller_chain = true;
-        sing.cue_hint = "开演唱加攻";
+        sing.cue_hint_key = "open_sing_atk";
         sing.tactical_role = MoveTacticalRole::OpeningSetup {
             priority: 1,
             active: is_singing,
@@ -161,20 +158,19 @@ impl OperatorKit for Kit {
         out.push(sing);
 
         let cancel_block = if !is_singing {
-            Some(MoveBlock::Prerequisite {
-                hint: "需先开启闪耀焦点进入演唱姿态方可中止",
+            Some(MoveBlock::NeedsPriorState {
+                key: "liino_sing",
             })
         } else if cd_blocked {
-            Some(MoveBlock::Cooldown {
+            Some(MoveBlock::StanceSwitchCooldown {
                 remain_combat_ms: state.toggle_cd_ready_ms - view.combat_ms,
-                hint: "姿态切换冷却中",
             })
         } else {
             None
         };
         let mut cancel = MoveDescriptor::battle(
             "liino_cancel",
-            self.cancel_label,
+            "liino_cancel",
             0,
             120,
             260,
@@ -183,58 +179,55 @@ impl OperatorKit for Kit {
         );
         cancel.icon_kind = "battle_sub1";
         cancel.preserves_controller_chain = true;
-        cancel.cue_hint = "";
-        cancel.short_label = "中止";
+        cancel.cue_hint_key = "";
+        cancel.variant_key = Some("liino_cancel");
         cancel.derived_policy_key = Some("liino_toggle");
         cancel.ergonomics_cost = 24;
         out.push(cancel);
 
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "悦心音调尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if !is_singing {
-            Some(MoveBlock::Prerequisite {
-                hint: "需处于演唱或高歌姿态下方可触发悦心音调",
+            Some(MoveBlock::NeedsPriorState {
+                key: "liino_sing",
             })
         } else if view.active_combo_prompt.is_none() {
             Some(MoveBlock::MissingComboPrompt {
                 unlock_by_final_strikes: 0,
-                hint: "需施加法术异常或消耗附着触发悦心音调",
+                trigger: ComboTriggerKind::ArtsAnomalyOrConsumeWhileSinging,
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             620,
             Cue::ComboEncore,
             combo_block,
         );
-        combo.cue_hint = "回血回能量";
+        combo.cue_hint_key = "heal_energy";
         out.push(combo);
 
         let ult_block = if state.high_song_expires_ms > view.combat_ms {
-            Some(MoveBlock::AlreadyActive {
-                hint: "高歌终结姿态持续中",
+            Some(MoveBlock::AlreadyInStance {
+                key: "liino_high_song",
             })
         } else {
             view.ult_block()
         };
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1300,
             740,
             [(240, Cue::UltHighSongStart)],
             ult_block,
         );
-        ult.cue_hint = "提供增幅";
+        ult.cue_hint_key = "grant_amp";
         out.push(ult);
     }
 
@@ -261,7 +254,6 @@ impl OperatorKit for Kit {
                 fx.cancel_named_cue(TIMER_HIGH_SONG);
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk(
                     "liino_team_atk",
-                    "演唱全队攻刃",
                     self.battle_atk_up,
                     60_000,
                 )));
@@ -273,7 +265,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     self.battle_poise,
                 )));
             }
@@ -305,7 +297,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     5.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -324,20 +316,17 @@ impl OperatorKit for Kit {
                 let amp_v = ((view.runtime_will as f64) * self.amp_per_will).min(self.amp_cap);
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk(
                     "liino_team_atk",
-                    "高歌全队攻刃",
                     self.ult_atk_up,
                     self.ult_dur_ms,
                 )));
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
                     "liino_ult_pulse_amp",
-                    "高歌电磁增幅",
                     ElemFilter::Exact(Elem::Pulse),
                     amp_v,
                     self.ult_dur_ms,
                 )));
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
                     "liino_ult_nat_amp",
-                    "高歌自然增幅",
                     ElemFilter::Exact(Elem::Natural),
                     amp_v,
                     self.ult_dur_ms,
@@ -358,7 +347,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.ult_open_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     10.0,
                 )));
                 fx.schedule_named_passive_cue(TIMER_HIGH_SONG, self.ult_dur_ms, Cue::UltHighSongFinale);
@@ -370,7 +359,7 @@ impl OperatorKit for Kit {
                         Elem::Pulse,
                         self.ult_finale_mult,
                         HitSkillKind::Ultimate,
-                        self.ult_finale_label,
+                        "liino_ult_finale",
                         10.0,
                     )));
                 }
@@ -402,7 +391,7 @@ impl OperatorKit for Kit {
             | CombatFact::ArtsInflictionConsumed { .. }
             | CombatFact::ArtsAnomalyConsumed { .. } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "演唱期间施加或消耗法术异常",
+                    trigger: ComboTriggerKind::ArtsAnomalyOrConsumeWhileSinging,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(Elem::Pulse),
@@ -422,29 +411,31 @@ impl OperatorKit for Kit {
             let rem = (state.high_song_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Pulse,
-                label: "高歌".to_string(),
-                value_text: format!("{rem:.1}s"),
+                badge_key: "liino_high_song".to_string(),
                 icon_slot: "ultimate".to_string(),
                 stacks: None,
                 max_stacks: None,
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(self.ult_dur_ms as f64 / 1000.0),
+                value: None,
             });
         } else if state.singing_expires_ms > view.combat_ms {
             let rem = (state.singing_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Pulse,
-                label: "演唱".to_string(),
-                value_text: "驻唱".to_string(),
+                badge_key: "liino_sing".to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(60.0),
+                value: None,
             });
         }
     }
@@ -453,9 +444,6 @@ impl OperatorKit for Kit {
         out.push(DerivedPolicyMeta {
             key: "liino_toggle".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
-            operator_name: Self::OP.zh_name().to_string(),
-            title: format!("{} 姿态中止与重开补能", Self::OP.zh_name()),
-            detail: "穿插 0 技力姿态中止与 0.25 格闪耀焦点，低成本触发全队技力转充能、曜夜的首演或应龙叠层。".to_string(),
         });
     }
 
@@ -463,7 +451,8 @@ impl OperatorKit for Kit {
         out.push(PaletteExtraMove {
             action: InstructionActionKind::Battle,
             form_id: "liino_cancel",
-            label: "开关",
+            variant_key: "liino_cancel",
+            cue_hint_key: "free_followup",
         });
     }
 }

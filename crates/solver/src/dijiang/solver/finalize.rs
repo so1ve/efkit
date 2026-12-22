@@ -9,7 +9,8 @@ use super::super::physics::{
     trace_facility_mood_curves,
 };
 use super::super::types::{
-    Category, CenterResult, ClueDistribution, CluePolicy, EvaluateInput, ResolvedOperator,
+    Category, CenterResult, ClueDistribution, CluePolicy, DijiangError, DijiangErrorCode,
+    DijiangGoalKey, DijiangNote, DijiangNoteCode, EvaluateInput, ResolvedOperator, RoomKey,
     RoomResult, SolveInput, SolveOutput,
 };
 use super::search::SearchProgress;
@@ -17,12 +18,12 @@ use super::{BestSolution, build_op_index_map, lookup_op_idx};
 
 type RoomPickEntry = (u64, u64, u8, Option<AssistPlanInternal>);
 
-fn mask_to_names(ops: &[ResolvedOperator], mut m: u64) -> Vec<String> {
+fn mask_to_ids(ops: &[ResolvedOperator], mut m: u64) -> Vec<String> {
     let mut out = Vec::new();
     while m != 0 {
         let idx = m.trailing_zeros() as usize;
         m &= m - 1;
-        out.push(ops[idx].name.clone());
+        out.push(ops[idx].id.clone());
     }
     out
 }
@@ -44,7 +45,6 @@ pub(super) fn finalize_solution(
     sol: BestSolution,
     progress: &SearchProgress,
 ) -> SolveOutput {
-    // 1. Collect all explicitly assigned operators
     let mut used = sol.center.used;
     let mut pick_map: FxHashMap<usize, RoomPickEntry> = FxHashMap::default();
     for (s_idx, cand) in &sol.picks {
@@ -59,13 +59,8 @@ pub(super) fn finalize_solution(
         .filter(|&i| (used & (1u64 << i)) == 0)
         .collect();
 
-    // 2. Smart fill Reception Room FIRST: prefer Clue 1..6 (distinct!) > whiteboard > Clue 7 (avoid!)
     fill_guest_room_slots(ops, specs, &input.clue_policy, &mut pick_map, &mut unused);
-
-    // 3. Fill remaining Mfg / Grow slots
     fill_standard_room_slots(specs, &mut pick_map, &mut unused);
-
-    // 4. Fill remaining Control Center slots (cosmetic / full staffing)
     let (center_a, center_b) = fill_center_slots(
         sol.center.rec_a,
         sol.center.rec_b,
@@ -73,7 +68,6 @@ pub(super) fn finalize_solution(
         &mut unused,
     );
 
-    // 5. Re-build concrete AssistPlans mapped to the FINAL full crews & independently verify!
     let mut room_results = Vec::with_capacity(specs.len());
     let mut clue_dist: Option<ClueDistribution> = None;
 
@@ -261,8 +255,8 @@ fn build_center_result(
         trace_center_mood_curves(ops, &c_idx_a, &c_idx_b, timeline.h_center, timeline);
     CenterResult {
         hour: timeline.h_center,
-        a: mask_to_names(ops, center_a),
-        b: mask_to_names(ops, center_b),
+        a: mask_to_ids(ops, center_a),
+        b: mask_to_ids(ops, center_b),
         recovery_a: (timeline.u_a * 10000.0).round() / 10000.0,
         recovery_b: (timeline.u_b * 10000.0).round() / 10000.0,
         timeline: timeline.segs.clone(),
@@ -309,22 +303,21 @@ fn build_verified_room_result(
 
     let mood_curves = trace_facility_mood_curves(ops, spec, schedule, timeline, &sim);
 
-    let kind_names: &[&str] = match spec.kind {
-        RoomKind::Guest => &["线索"],
+    let goal_keys: &[DijiangGoalKey] = match spec.kind {
+        RoomKind::Guest => &[DijiangGoalKey::Clue],
         RoomKind::Mfg1 | RoomKind::Mfg2 => match spec.category {
-            Category::OpExp => &["干员经验"],
-            _ => &["武器经验"],
+            Category::OpExp => &[DijiangGoalKey::OpExp],
+            _ => &[DijiangGoalKey::WpExp],
         },
-        RoomKind::Grow => &["晶植", "菌类", "矿物"],
+        RoomKind::Grow => &[
+            DijiangGoalKey::Crystal,
+            DijiangGoalKey::Fungus,
+            DijiangGoalKey::Mineral,
+        ],
     };
-    let avg_by_kind: Vec<(String, f64)> = (0..spec.num_kinds)
+    let avg_by_kind: Vec<(DijiangGoalKey, f64)> = (0..spec.num_kinds)
         .filter(|&j| spec.weights[j] > EPS)
-        .map(|j| {
-            (
-                kind_names[j].to_string(),
-                (sim.avg_by_kind[j] * 1000.0).round() / 1000.0,
-            )
-        })
+        .map(|j| (goal_keys[j], (sim.avg_by_kind[j] * 1000.0).round() / 1000.0))
         .collect();
 
     let clue_dist = if spec.kind == RoomKind::Guest {
@@ -336,14 +329,13 @@ fn build_verified_room_result(
     };
 
     let rr = RoomResult {
-        room_key: spec.key.to_string(),
-        label: spec.label.to_string(),
+        room_key: spec.key,
         category: spec.category,
         level: spec.level,
         slots: spec.slots,
         hour: schedule.hour,
-        a: mask_to_names(ops, schedule.crew_a),
-        b: mask_to_names(ops, schedule.crew_b),
+        a: mask_to_ids(ops, schedule.crew_a),
+        b: mask_to_ids(ops, schedule.crew_b),
         bonus_a: (bonus_a * 10000.0).round() / 10000.0,
         bonus_b: (bonus_b * 10000.0).round() / 10000.0,
         drain_a: (st_a.drain * 100000.0).round() / 100000.0,
@@ -361,35 +353,60 @@ fn build_verified_room_result(
     (rr, clue_dist)
 }
 
-fn verify_concrete_output(center: &CenterResult, rooms: &[RoomResult]) -> (bool, Vec<String>) {
+fn verify_concrete_output(center: &CenterResult, rooms: &[RoomResult]) -> (bool, Vec<DijiangNote>) {
     let mut notes = Vec::new();
     let mut seen: FxHashSet<&str> = FxHashSet::default();
     let mut ok = true;
 
-    for name in center.a.iter().chain(center.b.iter()) {
-        if !seen.insert(name.as_str()) {
+    for op_id in center.a.iter().chain(center.b.iter()) {
+        if !seen.insert(op_id.as_str()) {
             ok = false;
-            notes.push(format!("总控中枢存在重复排班干员：{}", name));
+            notes.push(DijiangNote {
+                code: DijiangNoteCode::DuplicateOperatorInCenter,
+                room: Some(RoomKey::ControlCenter),
+                operator_id: Some(op_id.clone()),
+                limit: None,
+            });
         }
     }
     for r in rooms {
         if r.a.len() as u8 > r.slots || r.b.len() as u8 > r.slots {
             ok = false;
-            notes.push(format!("{} 排班人数超过工位上限 {}", r.label, r.slots));
+            notes.push(DijiangNote {
+                code: DijiangNoteCode::RoomExceedsSlots,
+                room: Some(r.room_key),
+                operator_id: None,
+                limit: Some(u32::from(r.slots)),
+            });
         }
-        for name in r.a.iter().chain(r.b.iter()) {
-            if !seen.insert(name.as_str()) {
+        for op_id in r.a.iter().chain(r.b.iter()) {
+            if !seen.insert(op_id.as_str()) {
                 ok = false;
-                notes.push(format!("干员「{}」在多个班次重复上岗", name));
+                notes.push(DijiangNote {
+                    code: DijiangNoteCode::DuplicateOperatorAcrossShifts,
+                    room: Some(r.room_key),
+                    operator_id: Some(op_id.clone()),
+                    limit: None,
+                });
             }
         }
         if !r.converged {
             ok = false;
-            notes.push(format!("{} 长期模拟未完全收敛", r.label));
+            notes.push(DijiangNote {
+                code: DijiangNoteCode::RoomNotConverged,
+                room: Some(r.room_key),
+                operator_id: None,
+                limit: None,
+            });
         }
     }
     if ok {
-        notes.push("全舱室无重复上岗，逐日心情模拟已精确收敛".to_string());
+        notes.push(DijiangNote {
+            code: DijiangNoteCode::VerifiedClean,
+            room: None,
+            operator_id: None,
+            limit: None,
+        });
     }
     (ok, notes)
 }
@@ -398,34 +415,50 @@ fn verify_concrete_output(center: &CenterResult, rooms: &[RoomResult]) -> (bool,
 pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
     let ops = DIJIANG_CATALOG.resolve_roster(&input.operators);
     if ops.len() > 64 {
-        return SolveOutput::err("干员数量超过求解器上限 64");
+        return SolveOutput::err(DijiangError::with_limit(
+            DijiangErrorCode::TooManyOperators,
+            64,
+        ));
     }
 
-    let name_to_idx = build_op_index_map(&ops);
+    let id_to_idx = build_op_index_map(&ops);
 
-    let Some(center_asgn) = input.assignments.iter().find(|a| a.room_key == "center") else {
-        return SolveOutput::err("缺少总控中枢排班配置");
+    let Some(center_asgn) = input
+        .assignments
+        .iter()
+        .find(|a| a.room_key == RoomKey::ControlCenter)
+    else {
+        return SolveOutput::err(DijiangError::simple(
+            DijiangErrorCode::MissingCenterAssignment,
+        ));
     };
     if !(1..=23).contains(&center_asgn.hour) {
-        return SolveOutput::err("总控中枢换班时刻需在 1–23 之间");
+        return SolveOutput::err(DijiangError {
+            room: Some(RoomKey::ControlCenter),
+            value: Some(u32::from(center_asgn.hour)),
+            ..DijiangError::simple(DijiangErrorCode::InvalidCenterHour)
+        });
     }
 
-    let names_to_mask = |names: &[String]| -> Result<u64, String> {
+    let ids_to_mask = |ids: &[String]| -> Result<u64, DijiangError> {
         let mut mask = 0u64;
-        for name in names {
-            let Some(idx) = lookup_op_idx(&name_to_idx, name) else {
-                return Err(format!("干员「{}」不在当前名册中", name));
+        for raw_id in ids {
+            let Some(idx) = lookup_op_idx(&id_to_idx, raw_id) else {
+                return Err(DijiangError {
+                    operator_id: Some(raw_id.clone()),
+                    ..DijiangError::simple(DijiangErrorCode::UnknownRosterOperator)
+                });
             };
             mask |= 1u64 << idx;
         }
         Ok(mask)
     };
 
-    let c_mask_a = match names_to_mask(&center_asgn.a) {
+    let c_mask_a = match ids_to_mask(&center_asgn.a) {
         Ok(m) => m,
         Err(e) => return SolveOutput::err(e),
     };
-    let c_mask_b = match names_to_mask(&center_asgn.b) {
+    let c_mask_b = match ids_to_mask(&center_asgn.b) {
         Ok(m) => m,
         Err(e) => return SolveOutput::err(e),
     };
@@ -448,11 +481,11 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
     for spec in &specs {
         let asgn = input.assignments.iter().find(|a| a.room_key == spec.key);
         let (crew_a, crew_b, h, ap) = if let Some(a) = asgn {
-            let ma = match names_to_mask(&a.a) {
+            let ma = match ids_to_mask(&a.a) {
                 Ok(m) => m,
                 Err(e) => return SolveOutput::err(e),
             };
-            let mb = match names_to_mask(&a.b) {
+            let mb = match ids_to_mask(&a.b) {
                 Ok(m) => m,
                 Err(e) => return SolveOutput::err(e),
             };

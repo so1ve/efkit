@@ -2,7 +2,7 @@
 
 export type AssistResult = { points: number, shift: string, 
 /**
- * Rotating cycle of daily target operator names
+ * Rotating cycle of daily target operator IDs
  */
 cycle: Array<Array<string>>, };
 
@@ -12,7 +12,7 @@ export type CenterResult = { hour: number, a: Array<string>, b: Array<string>, r
 
 export type ClueBalanceMode = "balanced16" | "balanced17" | "custom";
 
-export type ClueBoosterInfo = { operator_name: string, shift: string, clue_index: number, tier: number, };
+export type ClueBoosterInfo = { operator_id: string, shift: string, clue_index: number, tier: number, };
 
 export type ClueDistribution = { total_daily: number, per_clue: [number, number, number, number, number, number, number], shares: [number, number, number, number, number, number, number], 
 /**
@@ -44,33 +44,39 @@ snipe_mode: ClueSnipeMode, };
 
 export type ClueSnipeMode = "zero_loss" | "light" | "strong";
 
+export type DijiangError = { code: DijiangErrorCode, room?: RoomKey, operator_id?: string, value?: number, limit?: number, detail?: string, };
+
+export type DijiangErrorCode = "invalid_input" | "empty_roster" | "too_many_operators" | "invalid_control_center_level" | "invalid_facility_config" | "invalid_lock_hour" | "duplicate_locked_operator" | "lock_exceeds_slots" | "no_feasible_center_schedule" | "no_feasible_schedule" | "missing_center_assignment" | "invalid_center_hour" | "unknown_roster_operator";
+
+export type DijiangGoalKey = "clue" | "op_exp" | "wp_exp" | "crystal" | "fungus" | "mineral";
+
+export type DijiangNote = { code: DijiangNoteCode, room?: RoomKey, operator_id?: string, limit?: number, };
+
+export type DijiangNoteCode = "verified_clean" | "duplicate_operator_in_center" | "duplicate_operator_across_shifts" | "room_exceeds_slots" | "room_not_converged";
+
 export type EvaluateInput = { operators: Array<OperatorRosterInput>, levels: FacilityLevels, mfg: [MfgKind, MfgKind], grow: GrowAllocation, priority: Array<Category>, assist: boolean, clue_policy: CluePolicy, assignments: Array<ManualRoomAssignment>, };
 
 export type FacilityLevels = { center: number, mfg1: number, mfg2: number, grow: number, guest: number, };
 
 export type GrowAllocation = { crystal: number, fungus: number, mineral: number, };
 
-export type GrowOutputItem = { kind: string, name: string, slots: number, eq_hours: number, daily_units: number, };
+export type GrowGradeKey = "purple1" | "purple2" | "gold";
 
-export type ManualRoomAssignment = { 
-/**
- * "center" | "guest" | "mfg1" | "mfg2" | "grow"
- */
-room_key: string, hour: number, a: Array<string>, b: Array<string>, assist: AssistResult | null, };
+export type GrowOutputItem = { kind: DijiangGoalKey, grade: GrowGradeKey, slots: number, eq_hours: number, daily_units: number, };
+
+export type ManualRoomAssignment = { room_key: RoomKey, hour: number, a: Array<string>, b: Array<string>, assist: AssistResult | null, };
 
 export type MfgKind = "op_exp" | "wp_exp";
 
-export type MoodPoint = { t: number, mood: number, 
-/**
- * "working" | "burnout" | "resting" | "assist"
- */
-state: string, };
+export type MoodPoint = { t: number, mood: number, state: MoodState, };
+
+export type MoodState = "working" | "burnout" | "resting" | "assist";
 
 export type ObjectiveMode = "lexicographic" | "weighted";
 
 export type ObjectiveWeights = { clue: number, op_exp: number, wp_exp: number, grow: number, };
 
-export type OperatorMoodCurve = { operator_name: string, shift: string, start_mood: number, min_mood: number, end_mood: number, leave_hour: number | null, assist_hour: number | null, burned_out: boolean, 
+export type OperatorMoodCurve = { operator_id: string, shift: string, start_mood: number, min_mood: number, end_mood: number, leave_hour: number | null, assist_hour: number | null, burned_out: boolean, 
 /**
  * Hourly samples t = 0, 1, ..., 24 for quick plotting
  */
@@ -88,16 +94,14 @@ active_skill_ids?: Array<string>, };
 
 export type ProductionSummary = { op_exp_daily: number, op_exp_sanity: number, wp_exp_daily: number, wp_exp_sanity: number, total_exp_sanity: number, clue_daily: number, grow_items: Array<GrowOutputItem>, };
 
-export type RoomLock = { 
-/**
- * "center" | "guest" | "mfg1" | "mfg2" | "grow"
- */
-room_key: string, hour: number | null, locked_a: Array<string>, locked_b: Array<string>, };
+export type RoomKey = "control_center" | "reception" | "manufacture1" | "manufacture2" | "growth_chamber";
 
-export type RoomResult = { room_key: string, label: string, category: Category, level: number, slots: number, hour: number, a: Array<string>, b: Array<string>, bonus_a: number, bonus_b: number, drain_a: number, drain_b: number, stable_a: boolean, stable_b: boolean, daily_eq_hours: number, avg_by_kind: Array<[string, number]>, converged: boolean, cycle_len: number, sim_days: number, assist: AssistResult | null, mood_curves: Array<OperatorMoodCurve>, };
+export type RoomLock = { room_key: RoomKey, hour: number | null, locked_a: Array<string>, locked_b: Array<string>, };
+
+export type RoomResult = { room_key: RoomKey, category: Category, level: number, slots: number, hour: number, a: Array<string>, b: Array<string>, bonus_a: number, bonus_b: number, drain_a: number, drain_b: number, stable_a: boolean, stable_b: boolean, daily_eq_hours: number, avg_by_kind: Array<[DijiangGoalKey, number]>, converged: boolean, cycle_len: number, sim_days: number, assist: AssistResult | null, mood_curves: Array<OperatorMoodCurve>, };
 
 export type SolveInput = { operators: Array<OperatorRosterInput>, levels: FacilityLevels, mfg: [MfgKind, MfgKind], grow: GrowAllocation, priority: Array<Category>, objective: ObjectiveMode, weights: ObjectiveWeights, assist: boolean, clue_policy: CluePolicy, locks: Array<RoomLock>, max_nodes: number, };
 
-export type SolveOutput = { ok: boolean, error: string | null, nodes_visited: number, centers_evaluated: number, search_complete: boolean, verified: boolean, verification_notes: Array<string>, center: CenterResult | null, rooms: Array<RoomResult>, clue_distribution: ClueDistribution | null, production: ProductionSummary, };
+export type SolveOutput = { ok: boolean, error: DijiangError | null, nodes_visited: number, centers_evaluated: number, search_complete: boolean, verified: boolean, verification_notes: Array<DijiangNote>, center: CenterResult | null, rooms: Array<RoomResult>, clue_distribution: ClueDistribution | null, production: ProductionSummary, };
 
 export type TimelineSegment = { t0: number, t1: number, recovery_bonus: number, recovery_rate: number, };

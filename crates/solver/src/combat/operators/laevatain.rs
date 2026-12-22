@@ -1,7 +1,7 @@
-use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{TargetStateReq, ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -21,10 +21,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    battle_molten_label: SkillLabel,
-    battle_ult_label: SkillLabel,
-    battle_finisher_label: SkillLabel,
     base_chain: AttackChainSpec,
     twilight_chain: AttackChainSpec,
     base_battle_mult: f64,
@@ -98,10 +94,6 @@ impl OperatorKit for Kit {
             .abs();
 
         Self {
-            skills: view.skill_labels(),
-            battle_molten_label: view.battle_sub("满熔火"),
-            battle_ult_label: view.battle_sub("强化"),
-            battle_finisher_label: view.battle_sub("追加攻击"),
             base_chain: view.standard_attack_chain(Elem::Fire),
             twilight_chain: AttackChainSpec {
                 stages: u_stages,
@@ -145,6 +137,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PrimaryCore
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::TargetBurningOrCorrupt
+    }
+
     fn attack_chain_spec(&self, state: &Self::State, view: WorldView<'_>) -> AttackChainSpec {
         if state.twilight_expires_ms > view.combat_ms {
             self.twilight_chain
@@ -178,14 +174,14 @@ impl OperatorKit for Kit {
         let in_ult = state.twilight_expires_ms > view.combat_ms;
         let label = if state.molten >= 4 {
             if in_ult {
-                self.battle_ult_label
+                "laevatain_battle_ult"
             } else {
-                self.battle_molten_label
+                "laevatain_battle_molten"
             }
         } else if in_ult {
-            self.battle_ult_label
+            "laevatain_battle_ult"
         } else {
-            self.skills.battle
+            "battle"
         };
         let mut battle = MoveDescriptor::battle(
             "battle",
@@ -199,30 +195,28 @@ impl OperatorKit for Kit {
         if in_ult || state.molten >= 4 {
             battle.icon_kind = "battle_sub1";
         }
-        battle.cue_hint = if state.molten >= 4 {
-            "满熔火强斩"
+        battle.cue_hint_key = if state.molten >= 4 {
+            "max_molten_slash"
         } else {
-            "叠熔火层数"
+            "stack_molten"
         };
         out.push(battle);
 
         let can_combo = view.active_combo_prompt.is_some()
             || view.burning_or_corrupt_target_count() > 0;
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "沸腾尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if !can_combo {
             Some(MoveBlock::NeedsTargetState {
-                hint: "需目标处于燃烧或腐蚀状态触发沸腾",
+                state: TargetStateReq::BurningOrCorrupt,
+                min_stacks: None,
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             280,
             720,
@@ -230,19 +224,19 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
-        combo.cue_hint = "追击叠熔火";
+        combo.cue_hint_key = "followup_stack_molten";
         out.push(combo);
 
         let ult_block = if in_ult {
-            Some(MoveBlock::AlreadyActive {
-                hint: "黄昏强化状态持续中",
+            Some(MoveBlock::AlreadyInStance {
+                key: "laevatain_twilight",
             })
         } else {
             view.ult_block()
         };
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1450,
             550,
@@ -250,7 +244,7 @@ impl OperatorKit for Kit {
             ult_block,
         );
         ult.can_off_field = false;
-        ult.cue_hint = "";
+        ult.cue_hint_key = "";
         out.push(ult);
     }
 
@@ -321,9 +315,9 @@ impl OperatorKit for Kit {
                     mult,
                     HitSkillKind::Battle,
                     if had_four {
-                        self.battle_finisher_label
+                        "laevatain_battle_finisher"
                     } else {
-                        self.skills.battle
+                        "battle"
                     },
                     if had_four { 20.0 } else { 10.0 },
                 );
@@ -351,7 +345,7 @@ impl OperatorKit for Kit {
                     Elem::Fire,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 );
                 if state.ignore_fire_expires_ms > view.combat_ms {
@@ -436,7 +430,7 @@ impl OperatorKit for Kit {
                 ..
             } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "敌人进入燃烧或腐蚀",
+                    trigger: ComboTriggerKind::TargetBurningOrCorrupt,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(Elem::Fire),
@@ -455,30 +449,32 @@ impl OperatorKit for Kit {
         if state.molten > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Fire,
-                label: "熔火".to_string(),
-                value_text: format!("{}/4", state.molten),
+                badge_key: "laevatain_molten".to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: Some(state.molten),
                 max_stacks: Some(4),
+                secondary_stacks: None,
                 remain_sec: None,
                 total_sec: None,
+                value: None,
             });
         }
         if state.twilight_expires_ms > view.combat_ms {
             let rem = (state.twilight_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Fire,
-                label: "黄昏".to_string(),
-                value_text: format!("{rem:.1}s"),
+                badge_key: "laevatain_twilight".to_string(),
                 icon_slot: "ultimate".to_string(),
                 stacks: None,
                 max_stacks: None,
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(self.ult_dur_ms as f64 / 1000.0),
+                value: None,
             });
         }
     }

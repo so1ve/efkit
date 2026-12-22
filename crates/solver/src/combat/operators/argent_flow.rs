@@ -1,8 +1,8 @@
-use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{TargetStateReq, ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffConsumeOn, BuffRequest, BuffStat, BuffTarget, CombatFact,
-    CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
+    CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
     HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
     PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
     WorldView, hash_remain_bucket,
@@ -26,10 +26,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    benting_label: SkillLabel,
-    ult_dash_label: SkillLabel,
-    ult_crush_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     enhanced_mult: f64,
@@ -71,10 +67,6 @@ impl OperatorKit for Kit {
             view.talent_val(1, "damage_up", 0.0) * if view.potential >= 5 { 1.2 } else { 1.0 };
 
         Self {
-            skills: view.skill_labels(),
-            benting_label: SkillLabel::plain("奔霆"),
-            ult_dash_label: view.ult_sub("澄锋"),
-            ult_crush_label: view.ult_sub("猛击"),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&b1, "display_atk_scale", 3.5),
             enhanced_mult: bb_val(&b2, "display_atk_scale", 7.0),
@@ -95,6 +87,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::SubCore
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::TargetArmorBreak
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -131,51 +127,49 @@ impl OperatorKit for Kit {
         if state.enhanced_expires_ms > view.combat_ms {
             let mut enh = MoveDescriptor::battle(
                 "argent_flow_benting",
-                self.benting_label,
+                "argent_flow_benting",
                 100_000,
                 320,
                 880,
                 Cue::BattleEnhanced,
                 view.sp_block(100_000),
             );
-            enh.short_label = "奔霆";
+            enh.variant_key = Some("argent_flow_benting");
             enh.icon_kind = "battle_sub1";
-            enh.cue_hint = "消电全导电";
+            enh.cue_hint_key = "consume_pulse_omni_conduct";
             enh.visual_tag = "conduct";
             enh.elem_hint = Some(Elem::Pulse);
             out.push(enh);
         } else {
             let mut battle = MoveDescriptor::battle(
                 "battle",
-                self.skills.battle,
+                "battle",
                 100_000,
                 300,
                 840,
                 Cue::BattleNormal,
                 view.sp_block(100_000),
             );
-            battle.cue_hint = "击飞挂破防";
+            battle.cue_hint_key = "launch_break";
             battle.visual_tag = "airborne";
             battle.elem_hint = Some(Elem::Physical);
             out.push(battle);
         }
 
         let can_combo = view.active_combo_prompt.is_some() || view.target_break_stacks >= 1;
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "星移尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if !can_combo {
             Some(MoveBlock::NeedsTargetState {
-                hint: "需目标处于破防状态触发星移",
+                state: TargetStateReq::ArmorBreak,
+                min_stacks: Some(1),
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             280,
             740,
@@ -183,21 +177,21 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
-        combo.cue_hint = "追击挂电磁";
+        combo.cue_hint_key = "followup_pulse";
         combo.visual_tag = "inflict";
         combo.elem_hint = Some(Elem::Pulse);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1350,
             960,
             [(240, Cue::UltDash), (680, Cue::UltPulseCrush)],
             view.ult_block(),
         );
-        ult.cue_hint = "挂电接猛击";
+        ult.cue_hint_key = "inflict_pulse_crush";
         ult.visual_tag = "crush";
         ult.elem_hint = Some(Elem::Physical);
         out.push(ult);
@@ -222,7 +216,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -231,7 +225,6 @@ impl OperatorKit for Kit {
                 if self.team_arts > 0.0 {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_arts(
                         "argent_flow_team_arts",
-                        "霆曦技艺加成",
                         self.team_arts,
                         20_000,
                     )));
@@ -250,7 +243,6 @@ impl OperatorKit for Kit {
                     if self.potential >= 3 {
                         fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg(
                             "argent_flow_p3_pulse",
-                            "明河潜能电磁增伤",
                             ElemFilter::Exact(Elem::Pulse),
                             (0.06 * (consumed_pulse as f64)).min(0.36),
                             25_000,
@@ -259,7 +251,6 @@ impl OperatorKit for Kit {
                 }
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                     "argent_flow_conduct_omni",
-                    "奔霆全类导电",
                     BuffTarget::Enemy,
                     BuffStat::ConductOmni,
                     ElemFilter::All,
@@ -286,7 +277,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.enhanced_mult,
                     HitSkillKind::Battle,
-                    self.benting_label,
+                    "argent_flow_benting",
                     10.0,
                 )));
             }
@@ -301,7 +292,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -320,7 +311,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.ult_dash_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_dash_label,
+                    "argent_flow_ult_dash",
                     0.0,
                 )));
             }
@@ -335,7 +326,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.ult_crush_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_crush_label,
+                    "argent_flow_ult_crush",
                     10.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -358,7 +349,7 @@ impl OperatorKit for Kit {
                 ..
             } if new_break_stacks > 0 => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "敌人进入破防",
+                    trigger: ComboTriggerKind::TargetArmorBreak,
                     dur_combat_ms: 4000,
                     consumed_stacks: new_break_stacks,
                     elem: None,
@@ -379,7 +370,6 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyBuff(
                     BuffRequest::new(
                         "argent_flow_sunderization_crush",
-                        "殷雷猛击倍率",
                         BuffTarget::Enemy,
                         BuffStat::CrushScale,
                         ElemFilter::Exact(Elem::Physical),
@@ -408,7 +398,7 @@ impl OperatorKit for Kit {
                         Elem::Pulse,
                         mult,
                         HitSkillKind::Other,
-                        "殷雷 猛击引爆",
+                        "argent_flow_yinlei_crush",
                         0.0,
                     )));
                 }
@@ -426,15 +416,16 @@ impl OperatorKit for Kit {
         if state.sunderization_stacks > 0 && state.sunderization_expires_ms > view.combat_ms {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Pulse,
-                label: "殷雷".to_string(),
-                value_text: format!("{}/12", state.sunderization_stacks),
+                badge_key: "argent_flow_yinlei".to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: Some(state.sunderization_stacks),
                 max_stacks: Some(12),
+                secondary_stacks: None,
                 remain_sec: None,
                 total_sec: None,
+                value: None,
             });
         }
     }

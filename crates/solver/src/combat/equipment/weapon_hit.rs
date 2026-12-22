@@ -104,7 +104,7 @@ pub(super) fn post_buff_hit_dmg_mods(
             if let WeaponLocalState::ArtzyTyrannical { stacks, .. } = state {
                 let w = stacks.weighted_stacks(ctx.now_ms, 3);
                 if w > 0.0 {
-                    out.add_traced("艺术暴君", wp.vals[0] * w);
+                    out.add_traced("wpn_artzy_tyrannical", wp.vals[0] * w);
                 }
             }
         }
@@ -112,7 +112,7 @@ pub(super) fn post_buff_hit_dmg_mods(
             if let WeaponLocalState::PhantomPain { stacks } = state {
                 let st = stacks.count(ctx.now_ms) as f64;
                 if st > 0.0 {
-                    out.add_traced("幻想", wp.vals[0] * st);
+                    out.add_traced("wpn_phantom_pain", wp.vals[0] * st);
                 }
             }
         }
@@ -125,12 +125,12 @@ pub(super) fn post_buff_hit_dmg_mods(
             if let WeaponLocalState::LoneBarge { stacks } = state {
                 let st = stacks.count(ctx.now_ms) as f64;
                 if st > 0.0 {
-                    out.add_traced("孤舟", wp.vals[0] * st);
+                    out.add_traced("wpn_lone_barge", wp.vals[0] * st);
                 }
             }
         }
         WeaponProcKind::MountainBearer if ctx.target_break_stacks > 0 && wp.vals[0] > 0.0 => {
-            out.add_traced("扶山破防增伤", wp.vals[0]);
+            out.add_traced("wpn_mountain_bearer_break", wp.vals[0]);
         }
         WeaponProcKind::JadeVessel if !ctx.is_reaction && ctx.hit_kind == HitSkillKind::Combo => {
             if let WeaponLocalState::JadeVessel {

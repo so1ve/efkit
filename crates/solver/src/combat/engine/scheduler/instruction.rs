@@ -1,8 +1,7 @@
 use crate::combat::api::{
-    ActorActionSpan, CinematicSpan, CueConditionKind, InstructionActionKind, ProgramInstruction,
-    ScenarioMode, SectionKind,
+    ActorActionSpan, CinematicSpan, CueConditionKind, InstructionActionKind, MoveBlockReason,
+    ProgramInstruction, ScenarioMode, SectionKind, TargetStateReq,
 };
-use crate::combat::catalog::SkillLabel;
 use crate::combat::engine::observers::{ExecutedCueRecord, SimObservers};
 use crate::combat::engine::reactions::on_skill_cast_start;
 use crate::combat::engine::world::{MAX_SP_MILLI, SquadSlotStatic, WorldState};
@@ -20,10 +19,7 @@ pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveD
     let block = if !is_ctrl {
         Some(MoveBlock::RequiresOnFieldController)
     } else if !has_plunge_field {
-        Some(MoveBlock::NeedsField {
-            key: "plunge_field",
-            hint: "场上无古老图形水阵，无法施放下落攻击",
-        })
+        Some(MoveBlock::NeedsField { key: "water_field" })
     } else {
         None
     };
@@ -31,10 +27,10 @@ pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveD
     MoveDescriptor {
         action: InstructionActionKind::Plunge,
         form_id: "plunge",
-        label: SkillLabel::plain("下落攻击"),
-        short_label: "下落",
+        action_key: "plunge",
+        variant_key: None,
         icon_kind: "plunge",
-        cue_hint: "水阵下落浪",
+        cue_hint_key: "plunge_water_field",
         visual_tag: "",
         elem_hint: None,
         sp_cost_milli: 0,
@@ -160,12 +156,12 @@ fn check_cue_condition(
     inst: &ProgramInstruction,
     baseline_final_strikes: u32,
     list: &mut MoveList,
-) -> Option<&'static str> {
+) -> Option<MoveBlockReason> {
     match inst.cue {
         CueConditionKind::OnReady => {
             if mv_opt.is_some_and(|m| m.waits_for_inflight_damage) && ctx.has_pending_active_cues()
             {
-                Some("等待在途多段伤害全部命中后再收笔结算")
+                Some(MoveBlockReason::CueWaitInflightDamage)
             } else {
                 None
             }
@@ -175,7 +171,7 @@ fn check_cue_condition(
             if slot_has_unblocked_ult_p2(world, ctx.squad, slot_idx, list) {
                 None
             } else {
-                Some("等待二段终结技窗口解锁")
+                Some(MoveBlockReason::CueWaitUltP2Open)
             }
         }
         CueConditionKind::AfterFinalStrike => {
@@ -183,7 +179,7 @@ fn check_cue_condition(
             if ctx.final_strikes_completed >= baseline_final_strikes + needed {
                 None
             } else {
-                Some("等待主控重击命中")
+                Some(MoveBlockReason::CueWaitFinalStrike)
             }
         }
         CueConditionKind::AtInflictStacks => {
@@ -191,7 +187,10 @@ fn check_cue_condition(
             if world.target.primary.inflict_stacks >= needed {
                 None
             } else {
-                Some("目标法术附着层数不足")
+                Some(MoveBlockReason::NeedsTargetState {
+                    state: TargetStateReq::ArtsInflict,
+                    min_stacks: Some(needed),
+                })
             }
         }
         CueConditionKind::AtBreakStacks => {
@@ -199,16 +198,33 @@ fn check_cue_condition(
             if world.target.break_stacks >= needed {
                 None
             } else {
-                Some("目标破防层数不足")
+                Some(MoveBlockReason::NeedsTargetState {
+                    state: TargetStateReq::ArmorBreak,
+                    min_stacks: Some(needed),
+                })
             }
         }
         CueConditionKind::InsideField => {
             if world.has_any_active_field() {
                 None
             } else {
-                Some("当前场上无激活领域或水阵")
+                Some(MoveBlockReason::NeedsField {
+                    key: "any_field".to_string(),
+                })
             }
         }
+    }
+}
+
+const fn default_action_key(action: InstructionActionKind) -> &'static str {
+    match action {
+        InstructionActionKind::Battle => "battle",
+        InstructionActionKind::Combo => "combo",
+        InstructionActionKind::Ultimate => "ultimate",
+        InstructionActionKind::UltimateP2 => "ultimate_p2",
+        InstructionActionKind::Plunge => "plunge",
+        InstructionActionKind::Pickup => "pickup",
+        InstructionActionKind::Hold => "hold",
     }
 }
 
@@ -235,7 +251,6 @@ impl<'a> SimStepper<'a> {
         self.world.in_burst_section =
             inst.section == SectionKind::BurstPayoff || self.scenario == ScenarioMode::HotBurst;
 
-        // Check horizon cutoff in Timed mode
         if let Some(h) = horizon_combat_ms
             && self.world.clock.combat_ms >= h
         {
@@ -244,11 +259,7 @@ impl<'a> SimStepper<'a> {
                 let fb_op = squad
                     .iter()
                     .find(|s| {
-                        crate::combat::operators::instruction_matches_operator(
-                            inst,
-                            s.operator_id,
-                            s.operator_name,
-                        )
+                        crate::combat::operators::instruction_matches_operator(inst, s.operator_id)
                     })
                     .or_else(|| squad.iter().find(|s| s.slot == inst.slot));
                 trace.cue_records.push(ExecutedCueRecord {
@@ -257,14 +268,12 @@ impl<'a> SimStepper<'a> {
                     operator_id: fb_op
                         .map(|s| s.operator_id.to_string())
                         .unwrap_or_else(|| inst.operator_id.clone()),
-                    operator_name: fb_op
-                        .map(|s| s.operator_name.to_string())
-                        .unwrap_or_else(|| inst.operator_name.clone()),
-                    action_label: "超出限时".to_string(),
-                    short_label: "超时".to_string(),
+                    action_key: "blocked_horizon".to_string(),
+                    variant_key: Some("blocked_horizon".to_string()),
                     form_id: inst.form_id.clone().unwrap_or_default(),
                     icon_kind: "hold".to_string(),
-                    cue_badge: "超出限时".to_string(),
+                    cue_hint_key: "blocked_horizon".to_string(),
+                    cue_hint_sec: None,
                     visual_tag: String::new(),
                     elem_hint: None,
                     is_off_field: false,
@@ -276,46 +285,36 @@ impl<'a> SimStepper<'a> {
                     sp_before: (self.world.sp_milli as f64) / 1000.0,
                     sp_after: (self.world.sp_milli as f64) / 1000.0,
                     sp_cost: 0.0,
-                    sp_delta_note: "0".to_string(),
+                    sp_delta: 0.0,
                     ult_pct_after: snapshot_ult_pct(&self.world, squad),
                     enemy_badges: snapshot_enemy_badges(&self.world),
                     covered_buffs: Vec::new(),
-                    blocked_reason: Some("超出设定的限时挑战窗口，动作未能施放".to_string()),
+                    blocked_reason: Some(MoveBlockReason::HorizonExceeded),
                 });
             }
             return false;
         }
 
-        // Resolve slot index (prefer matching canonical operator_id / alias, fallback to formation slot `inst.slot`)
         let slot_idx = squad
             .iter()
             .position(|s| {
-                crate::combat::operators::instruction_matches_operator(
-                    inst,
-                    s.operator_id,
-                    s.operator_name,
-                )
+                crate::combat::operators::instruction_matches_operator(inst, s.operator_id)
             })
             .or_else(|| squad.iter().position(|s| s.slot == inst.slot));
 
         let Some(slot_idx) = slot_idx else {
             self.any_blocked = true;
             if let Some(trace) = observers.trace_mut() {
-                let missing_label = if !inst.operator_name.is_empty() {
-                    inst.operator_name.as_str()
-                } else {
-                    inst.operator_id.as_str()
-                };
                 trace.cue_records.push(ExecutedCueRecord {
                     press_number: None,
                     resolved_slot: inst.slot,
                     operator_id: inst.operator_id.clone(),
-                    operator_name: inst.operator_name.clone(),
-                    action_label: "不在队伍中".to_string(),
-                    short_label: "缺失".to_string(),
+                    action_key: "blocked_missing_operator".to_string(),
+                    variant_key: Some("blocked_missing_operator".to_string()),
                     form_id: String::new(),
                     icon_kind: "battle".to_string(),
-                    cue_badge: "干员缺失".to_string(),
+                    cue_hint_key: "blocked_missing_operator".to_string(),
+                    cue_hint_sec: None,
                     visual_tag: String::new(),
                     elem_hint: None,
                     is_off_field: false,
@@ -327,17 +326,18 @@ impl<'a> SimStepper<'a> {
                     sp_before: (self.world.sp_milli as f64) / 1000.0,
                     sp_after: (self.world.sp_milli as f64) / 1000.0,
                     sp_cost: 0.0,
-                    sp_delta_note: "0".to_string(),
+                    sp_delta: 0.0,
                     ult_pct_after: snapshot_ult_pct(&self.world, squad),
                     enemy_badges: snapshot_enemy_badges(&self.world),
                     covered_buffs: Vec::new(),
-                    blocked_reason: Some(format!("干员 {missing_label} 不在当前编队中")),
+                    blocked_reason: Some(MoveBlockReason::OperatorNotInSquad {
+                        operator_id: inst.operator_id.clone(),
+                    }),
                 });
             }
             return false;
         };
 
-        // Semantic Hold Node
         if inst.action == InstructionActionKind::Hold {
             return self.step_hold_instruction(slot_idx, inst, observers);
         }
@@ -360,7 +360,7 @@ impl<'a> SimStepper<'a> {
         inst: &ProgramInstruction,
         move_scratch: &mut MoveList,
         observers: &mut SimObservers<'_>,
-    ) -> Result<MoveDescriptor, (Option<String>, Option<SkillLabel>)> {
+    ) -> Result<MoveDescriptor, (Option<MoveBlockReason>, Option<&'static str>)> {
         let squad = self.ctx.squad;
         let horizon_combat_ms = self.ctx.horizon_combat_ms;
         let trace_enabled = observers.trace_enabled();
@@ -378,8 +378,8 @@ impl<'a> SimStepper<'a> {
             .map(|h| h.min(wait_started_cb + max_wait_budget_ms))
             .unwrap_or(wait_started_cb + max_wait_budget_ms);
 
-        let chosen_move: Result<MoveDescriptor, Option<String>>;
-        let mut last_seen_label: Option<SkillLabel> = None;
+        let chosen_move: Result<MoveDescriptor, Option<MoveBlockReason>>;
+        let mut last_seen_key: Option<&'static str> = None;
         let mut max_fast_cap_ms: u64 = 0;
         let is_explicit_derived_battle = inst.action == InstructionActionKind::Battle
             && inst
@@ -399,7 +399,7 @@ impl<'a> SimStepper<'a> {
 
             let mv_opt = find_matching_move(&self.world, squad, slot_idx, inst, move_scratch);
             if let Some(ref mv) = mv_opt {
-                last_seen_label = Some(mv.label);
+                last_seen_key = Some(mv.action_key);
             }
             let cue_err = check_cue_condition(
                 &self.world,
@@ -419,20 +419,20 @@ impl<'a> SimStepper<'a> {
                     chosen_move = Ok(mv);
                     break;
                 }
-                let mk_err = |fallback: &'static str| -> Option<String> {
+                let mk_err = |fallback: MoveBlockReason| -> Option<MoveBlockReason> {
                     if trace_enabled {
                         Some(
                             mv_opt
-                                .and_then(|m| m.block.map(|b| b.display_reason().to_string()))
-                                .or_else(|| cue_err.map(String::from))
-                                .unwrap_or_else(|| fallback.to_string()),
+                                .and_then(|m| m.block.map(MoveBlock::to_reason))
+                                .or_else(|| cue_err.clone())
+                                .unwrap_or(fallback),
                         )
                     } else {
                         None
                     }
                 };
                 if inst.cue == CueConditionKind::Immediate {
-                    chosen_move = Err(mk_err("当前状态无法派生该动作"));
+                    chosen_move = Err(mk_err(MoveBlockReason::DerivedUnavailable));
                     break;
                 }
 
@@ -444,12 +444,13 @@ impl<'a> SimStepper<'a> {
                         mv_opt.as_ref().and_then(|m| m.block),
                         Some(
                             MoveBlock::InsufficientSp { .. }
-                                | MoveBlock::Cooldown { .. }
+                                | MoveBlock::SkillCooldown { .. }
+                                | MoveBlock::StanceSwitchCooldown { .. }
                                 | MoveBlock::ActorBusy { .. }
                         )
                     );
                     if !waiting_sp_or_cd {
-                        chosen_move = Err(mk_err("前置条件未满足，该派生动作未解锁"));
+                        chosen_move = Err(mk_err(MoveBlockReason::PrerequisiteNotMet));
                         break;
                     }
                 }
@@ -466,7 +467,11 @@ impl<'a> SimStepper<'a> {
                     let can_just_wait_cd = (inst.action == InstructionActionKind::Combo
                         && matches!(
                             block,
-                            Some(MoveBlock::Cooldown { .. } | MoveBlock::ActorBusy { .. })
+                            Some(
+                                MoveBlock::SkillCooldown { .. }
+                                    | MoveBlock::StanceSwitchCooldown { .. }
+                                    | MoveBlock::ActorBusy { .. }
+                            )
                         )
                         && self.world.active_prompt_for_slot(slot_idx as u8).is_some())
                         || matches!(block, Some(MoveBlock::ActorBusy { .. }));
@@ -500,13 +505,12 @@ impl<'a> SimStepper<'a> {
                         };
                         max_fast_cap_ms = max_fast_cap_ms.max(fast_cap_ms);
                         if now_cb >= wait_started_cb + max_fast_cap_ms {
-                            chosen_move = Err(mk_err("前置条件未满足，该派生动作未解锁"));
+                            chosen_move = Err(mk_err(MoveBlockReason::PrerequisiteNotMet));
                             break;
                         }
                     }
                 }
 
-                // Ultimate waiting for energy with no pending active cues: record blocked interval & fail fast!
                 if inst.action == InstructionActionKind::Ultimate
                     && !pending_active
                     && matches!(
@@ -519,10 +523,10 @@ impl<'a> SimStepper<'a> {
                         let sw = &self.world.active_slots()[slot_idx];
                         let deficit = (sw.ult_cost_milli - sw.energy_milli) as f64 / 1000.0;
                         let shown_deficit = ((deficit * 10.0).ceil() / 10.0).max(0.1);
-                        Some(format!(
-                            "终结技能量差 {:.1} 点（需前置补充战技/连携或提高充能效率）",
-                            shown_deficit
-                        ))
+                        Some(MoveBlockReason::InsufficientEnergy {
+                            required: (sw.ult_cost_milli as f64) / 1000.0,
+                            deficit: shown_deficit,
+                        })
                     } else {
                         None
                     });
@@ -544,9 +548,9 @@ impl<'a> SimStepper<'a> {
                 chosen_move = Err(if trace_enabled {
                     Some(
                         mv_opt
-                            .and_then(|m| m.block.map(|b| b.display_reason().to_string()))
-                            .or_else(|| cue_err.map(String::from))
-                            .unwrap_or_else(|| "动作超时未能满足触发条件".to_string()),
+                            .and_then(|m| m.block.map(MoveBlock::to_reason))
+                            .or(cue_err)
+                            .unwrap_or(MoveBlockReason::WaitTimeout),
                     )
                 } else {
                     None
@@ -554,47 +558,27 @@ impl<'a> SimStepper<'a> {
                 break;
             }
         }
-        chosen_move.map_err(|reason| (reason, last_seen_label))
+        chosen_move.map_err(|reason| (reason, last_seen_key))
     }
 
     fn record_blocked_instruction(
         &mut self,
         slot_idx: usize,
         inst: &ProgramInstruction,
-        (reason_opt, last_seen_label): (Option<String>, Option<SkillLabel>),
+        (reason_opt, last_seen_key): (Option<MoveBlockReason>, Option<&'static str>),
         observers: &mut SimObservers<'_>,
     ) {
         let squad = self.ctx.squad;
         self.any_blocked = true;
         self.button_press_count += 1;
         if let Some(trace) = observers.trace_mut() {
-            let fallback_lbl = last_seen_label.unwrap_or_else(|| {
-                SkillLabel::plain(match inst.action {
-                    InstructionActionKind::Battle => "战技",
-                    InstructionActionKind::Combo => "连携技",
-                    InstructionActionKind::Ultimate => "终结技",
-                    InstructionActionKind::UltimateP2 => "二段终结技",
-                    InstructionActionKind::Plunge => "下落攻击",
-                    InstructionActionKind::Pickup => "场地拾取",
-                    InstructionActionKind::Hold => "战术停手",
-                })
-            });
-            let fallback_short = match inst.action {
-                InstructionActionKind::Battle => "战技",
-                InstructionActionKind::Combo => "连携",
-                InstructionActionKind::Ultimate => "终结",
-                InstructionActionKind::UltimateP2 => "二段",
-                InstructionActionKind::Plunge => "下落",
-                InstructionActionKind::Pickup => "拾取",
-                InstructionActionKind::Hold => "停手",
-            };
+            let fallback_key = last_seen_key.unwrap_or_else(|| default_action_key(inst.action));
             trace.cue_records.push(ExecutedCueRecord {
                 press_number: Some(self.button_press_count),
                 resolved_slot: squad[slot_idx].slot,
                 operator_id: squad[slot_idx].operator_id.to_string(),
-                operator_name: squad[slot_idx].operator_name.to_string(),
-                action_label: fallback_lbl.to_owned_string(),
-                short_label: fallback_short.to_string(),
+                action_key: fallback_key.to_string(),
+                variant_key: None,
                 form_id: inst.form_id.clone().unwrap_or_default(),
                 icon_kind: match inst.action {
                     InstructionActionKind::Battle => "battle",
@@ -606,7 +590,8 @@ impl<'a> SimStepper<'a> {
                     InstructionActionKind::Hold => "hold",
                 }
                 .to_string(),
-                cue_badge: "触发受阻".to_string(),
+                cue_hint_key: "blocked".to_string(),
+                cue_hint_sec: None,
                 visual_tag: String::new(),
                 elem_hint: None,
                 is_off_field: self.world.current_controller_slot() as usize != slot_idx,
@@ -618,7 +603,7 @@ impl<'a> SimStepper<'a> {
                 sp_before: (self.world.sp_milli as f64) / 1000.0,
                 sp_after: (self.world.sp_milli as f64) / 1000.0,
                 sp_cost: 0.0,
-                sp_delta_note: "受阻".to_string(),
+                sp_delta: 0.0,
                 ult_pct_after: snapshot_ult_pct(&self.world, squad),
                 enemy_badges: snapshot_enemy_badges(&self.world),
                 covered_buffs: Vec::new(),
@@ -649,7 +634,6 @@ impl<'a> SimStepper<'a> {
                 .cancel_controller_swing(!mv.preserves_controller_chain, observers.trace_mut());
         }
 
-        // Deduct SP & check one-shot ally SP refund coupons
         let mut gross_minus_coupon = mv.sp_cost_milli.max(0);
         if gross_minus_coupon > 0 {
             self.world.sp_milli = (self.world.sp_milli - gross_minus_coupon).max(0);
@@ -760,8 +744,8 @@ impl<'a> SimStepper<'a> {
                 .shift_in_flight_chain_for_cinematic(press_cb, mv.cinematic_stop_ms, trace);
             trace.cinematic_spans.push(CinematicSpan {
                 slot: squad[slot_idx].slot,
-                operator_name: squad[slot_idx].operator_name.to_string(),
-                label: format!("{} 动画特写", mv.label),
+                operator_id: squad[slot_idx].operator_id.to_string(),
+                action_key: mv.action_key.to_string(),
                 start_elapsed_ms: cin_start_el,
                 end_elapsed_ms: cin_end_el,
                 frozen_combat_ms: press_cb,
@@ -777,11 +761,11 @@ impl<'a> SimStepper<'a> {
         if let Some(trace) = observers.trace_mut() {
             trace.actor_spans.push(ActorActionSpan {
                 slot: squad[slot_idx].slot,
-                operator_name: squad[slot_idx].operator_name.to_string(),
+                operator_id: squad[slot_idx].operator_id.to_string(),
                 program_index: Some(prog_idx),
                 press_number: Some(self.button_press_count),
                 action: mv.action,
-                label: mv.label.to_owned_string(),
+                action_key: mv.action_key.to_string(),
                 is_off_field,
                 start_elapsed_ms: press_el,
                 end_elapsed_ms: post_cin_el + occupy_cb,
@@ -826,22 +810,17 @@ impl<'a> SimStepper<'a> {
         if let Some(trace) = observers.trace_mut() {
             let sp_after = (self.world.sp_milli as f64) / 1000.0;
             let sp_cost_f = (mv.sp_cost_milli as f64) / 1000.0;
-            let sp_delta_note = if sp_cost_f > 0.0 {
-                format!("-{:.0}", sp_cost_f)
-            } else {
-                "0".to_string()
-            };
             let elem = squad[slot_idx].panel.report.element;
             trace.cue_records.push(ExecutedCueRecord {
                 press_number: Some(self.button_press_count),
                 resolved_slot: squad[slot_idx].slot,
                 operator_id: squad[slot_idx].operator_id.to_string(),
-                operator_name: squad[slot_idx].operator_name.to_string(),
-                action_label: mv.label.to_owned_string(),
-                short_label: mv.short_label.to_string(),
+                action_key: mv.action_key.to_string(),
+                variant_key: mv.variant_key.map(str::to_string),
                 form_id: mv.form_id.to_string(),
                 icon_kind: mv.icon_kind.to_string(),
-                cue_badge: mv.cue_hint.to_string(),
+                cue_hint_key: mv.cue_hint_key.to_string(),
+                cue_hint_sec: None,
                 visual_tag: mv.visual_tag.to_string(),
                 elem_hint: mv.elem_hint,
                 is_off_field,
@@ -853,7 +832,7 @@ impl<'a> SimStepper<'a> {
                 sp_before,
                 sp_after,
                 sp_cost: sp_cost_f,
-                sp_delta_note,
+                sp_delta: -sp_cost_f,
                 ult_pct_after: snapshot_ult_pct(&self.world, squad),
                 enemy_badges: snapshot_enemy_badges(&self.world),
                 covered_buffs: snapshot_covered_buffs(&self.world, slot_idx as u8, elem),

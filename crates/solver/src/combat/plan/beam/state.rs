@@ -134,7 +134,6 @@ pub(super) fn make_program_instruction(
     ProgramInstruction {
         slot: s.slot,
         operator_id: s.operator_id.to_string(),
-        operator_name: s.operator_name.to_string(),
         action: raw.action,
         form_id: raw.form_id.map(str::to_string),
         cue: raw.cue,
@@ -498,15 +497,16 @@ pub(super) fn merge_probed_inflight_moves<'a>(
     probe_list: &mut MoveList,
 ) {
     let is_hard_locked = |b: Option<MoveBlock>| {
-        matches!(
-            b,
-            Some(
-                MoveBlock::MissingComboPrompt {
-                    unlock_by_final_strikes: 0,
-                    ..
-                } | MoveBlock::Prerequisite { .. }
-            )
-        )
+        b.is_some_and(|blk| {
+            blk.is_prerequisite()
+                || matches!(
+                    blk,
+                    MoveBlock::MissingComboPrompt {
+                        unlock_by_final_strikes: 0,
+                        ..
+                    }
+                )
+        })
     };
     for pr_opt in probes {
         let Some(pr) = pr_opt.as_mut() else {
@@ -743,7 +743,6 @@ pub(super) fn finalize_synthesized_programs(
             program: vec![ProgramInstruction {
                 slot: s0.slot,
                 operator_id: s0.operator_id.to_string(),
-                operator_name: s0.operator_name.to_string(),
                 action: if scenario == ScenarioMode::HotBurst {
                     InstructionActionKind::Ultimate
                 } else {

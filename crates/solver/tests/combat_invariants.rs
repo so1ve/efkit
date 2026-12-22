@@ -26,12 +26,13 @@ fn default_target() -> TargetInput {
     }
 }
 
-fn mk_op(name: &str, role: RoleIntent) -> SlotLoadoutInput {
+fn mk_op(key: &str, role: RoleIntent) -> SlotLoadoutInput {
     let cat = &*CATALOG;
-    let op = cat.operator_by_name(name).unwrap();
+    let op = cat
+        .resolve_operator(key)
+        .unwrap_or_else(|| panic!("unknown operator key: {key}"));
     SlotLoadoutInput {
         operator_id: op.id.clone(),
-        operator_name: op.name.clone(),
         level: 90,
         elite: 4,
         potential: 0,
@@ -77,7 +78,7 @@ fn count_single_piece_misses(
             solved_sq[sidx].equip_ids = gc.equip_ids.clone();
         }
     }
-    let main_op = tier.main_control_operator.clone();
+    let main_op = tier.main_control_operator_id.clone();
     for slot_idx in 0..solved_sq.len() {
         for pos in 0..4 {
             if solved_sq[slot_idx].equip_locked[pos] {
@@ -99,8 +100,7 @@ fn count_single_piece_misses(
                     target: target.clone(),
                     scenario,
                     timed_seconds: 0.0,
-                    main_control_operator_id: String::new(),
-                    main_control_operator: main_op.clone(),
+                    main_control_operator_id: main_op.clone(),
                     program: tier.program.clone(),
                     benchmark_program: None,
                 });
@@ -138,7 +138,7 @@ fn count_single_piece_misses(
             if best_gain > 1.0 {
                 println!(
                     "  [1-PIECE MISS] {label} slot#{slot_idx} ({}) pos#{pos}: {best_cand}",
-                    solved_sq[slot_idx].operator_name
+                    solved_sq[slot_idx].operator_id
                 );
                 misses += 1;
             }
@@ -219,10 +219,10 @@ fn assert_archetype_gear_optimality_and_monotonicity(
 fn test_pinned_si_locked_arcane_zero_one_piece_misses() {
     let target = default_target();
     let squad = vec![
-        mk_op("祀", RoleIntent::Auto),
-        mk_op("汤汤", RoleIntent::Auto),
-        mk_op("诀", RoleIntent::PrimaryCore),
-        mk_op("梨诺", RoleIntent::Auto),
+        mk_op("si", RoleIntent::Auto),
+        mk_op("tangtang", RoleIntent::Auto),
+        mk_op("arcane", RoleIntent::PrimaryCore),
+        mk_op("liino", RoleIntent::Auto),
     ];
     let t0 = Instant::now();
     let res = combat::solve(&CombatSolveRequest {
@@ -231,7 +231,7 @@ fn test_pinned_si_locked_arcane_zero_one_piece_misses() {
         scenario: ScenarioMode::Sustained,
         timed_seconds: 0.0,
         gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: Some("祀".into()),
+        pinned_main_control: Some("si".into()),
         derived_policies: Vec::new(),
         pinned_program: None,
     });
@@ -255,10 +255,10 @@ fn test_pinned_si_locked_arcane_zero_one_piece_misses() {
 fn test_pinned_si_auto_roles_tangtang_wears_bonecrusher_suit() {
     let target = default_target();
     let squad = vec![
-        mk_op("祀", RoleIntent::Auto),
-        mk_op("汤汤", RoleIntent::Auto),
-        mk_op("诀", RoleIntent::Auto),
-        mk_op("梨诺", RoleIntent::Auto),
+        mk_op("si", RoleIntent::Auto),
+        mk_op("tangtang", RoleIntent::Auto),
+        mk_op("arcane", RoleIntent::Auto),
+        mk_op("liino", RoleIntent::Auto),
     ];
     let t0 = Instant::now();
     let res = combat::solve(&CombatSolveRequest {
@@ -267,7 +267,7 @@ fn test_pinned_si_auto_roles_tangtang_wears_bonecrusher_suit() {
         scenario: ScenarioMode::Sustained,
         timed_seconds: 0.0,
         gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: Some("祀".into()),
+        pinned_main_control: Some("si".into()),
         derived_policies: Vec::new(),
         pinned_program: None,
     });
@@ -284,7 +284,7 @@ fn test_pinned_si_auto_roles_tangtang_wears_bonecrusher_suit() {
 fn test_natural_typhoeus_gear_optimality_and_weapon_monotonicity() {
     assert_archetype_gear_optimality_and_monotonicity(
         "提刻诀梨",
-        ["提弗洛斯", "小刻", "诀", "梨诺"],
+        ["typhoeus", "kay", "arcane", "liino"],
         ScenarioMode::Sustained,
         80_000.0,
     );
@@ -294,7 +294,7 @@ fn test_natural_typhoeus_gear_optimality_and_weapon_monotonicity() {
 fn test_cryo_yvonne_gear_optimality_and_weapon_monotonicity() {
     assert_archetype_gear_optimality_and_monotonicity(
         "伊汤赛诀",
-        ["伊冯", "汤汤", "赛希", "诀"],
+        ["yvonne", "tangtang", "xaihi", "arcane"],
         ScenarioMode::Sustained,
         40_000.0,
     );
@@ -304,7 +304,7 @@ fn test_cryo_yvonne_gear_optimality_and_weapon_monotonicity() {
 fn test_heat_laevatain_gear_optimality_and_weapon_monotonicity() {
     assert_archetype_gear_optimality_and_monotonicity(
         "莱祀卡诀",
-        ["莱万汀", "祀", "卡缪", "诀"],
+        ["laevatain", "si", "camille", "arcane"],
         ScenarioMode::Sustained,
         65_000.0,
     );
@@ -314,7 +314,7 @@ fn test_heat_laevatain_gear_optimality_and_weapon_monotonicity() {
 fn test_cryo_si_tangtang_gear_optimality_and_weapon_monotonicity() {
     assert_archetype_gear_optimality_and_monotonicity(
         "祀汤诀梨",
-        ["祀", "汤汤", "诀", "梨诺"],
+        ["si", "tangtang", "arcane", "liino"],
         ScenarioMode::Sustained,
         58_000.0,
     );
@@ -324,7 +324,7 @@ fn test_cryo_si_tangtang_gear_optimality_and_weapon_monotonicity() {
 fn test_phys_mifu_hotburst_gear_optimality_and_enhanced_weave() {
     let std_tier = assert_archetype_gear_optimality_and_monotonicity(
         "弭陈黎骏(热)",
-        ["弭弗", "陈千语", "黎风", "骏卫"],
+        ["mifu", "chen_qianyu", "lifeng", "pogranichnik"],
         ScenarioMode::HotBurst,
         100_000.0,
     );

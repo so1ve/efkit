@@ -1,7 +1,7 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{TargetStateReq, ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -16,7 +16,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     combo_cd_ms: u64,
@@ -43,7 +42,6 @@ impl OperatorKit for Kit {
         let sp_on_shatter = view.talent_val(0, "atb", 0.0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 3.5),
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -62,6 +60,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::SubCore
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::TargetFrozen
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -78,34 +80,32 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             280,
             800,
             Cue::BattleIceLance,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "挂寒冷附着";
+        battle.cue_hint_key = "inflict_cryst";
         battle.visual_tag = "inflict";
         battle.elem_hint = Some(Elem::Cryst);
         out.push(battle);
 
         let can_combo = view.active_combo_prompt.is_some() || view.target_frozen;
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "失真尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if !can_combo {
             Some(MoveBlock::NeedsTargetState {
-                hint: "需目标处于冻结状态触发失真",
+                state: TargetStateReq::Frozen,
+                min_stacks: None,
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             720,
@@ -114,21 +114,21 @@ impl OperatorKit for Kit {
         );
         combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
         combo.consumes_team_reaction_for_self = true;
-        combo.cue_hint = "碎冰挂物脆";
+        combo.cue_hint_key = "shatter_phys_vuln";
         combo.visual_tag = "shatter";
         combo.elem_hint = Some(Elem::Cryst);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1250,
             840,
             [(300, Cue::UltPierce)],
             view.ult_block(),
         );
-        ult.cue_hint = "物理挑飞强刺";
+        ult.cue_hint_key = "phys_launch_pierce";
         out.push(ult);
     }
 
@@ -150,7 +150,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -158,7 +158,7 @@ impl OperatorKit for Kit {
                 // Official rule: applies Physical Vulnerability & bonus SP only when hitting a Frozen target!
                 let frozen_at_impact = view.target_frozen;
                 if frozen_at_impact {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("estella_phys_vuln", "埃特拉物理脆弱",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("estella_phys_vuln",
                         ElemFilter::Exact(Elem::Physical),
                         self.combo_vuln,
                         self.combo_vuln_dur_ms,
@@ -185,7 +185,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -199,7 +199,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     20.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -223,7 +223,7 @@ impl OperatorKit for Kit {
             }
         ) {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "敌人进入冻结",
+                trigger: ComboTriggerKind::TargetFrozen,
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Cryst),

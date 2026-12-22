@@ -41,7 +41,6 @@ pub(super) fn on_arts_infliction_applied(
                 owner_slot,
                 BuffRequest::shared_gear(
                     "wpn_farsight_team_dmg",
-                    "遥望全队增伤",
                     BuffTarget::AllAllies,
                     BuffStat::DmgBonus(SkillMask::ALL),
                     ElemFilter::All,
@@ -55,7 +54,6 @@ pub(super) fn on_arts_infliction_applied(
                 owner_slot,
                 BuffRequest::new(
                     "wpn_farsight_arts",
-                    "遥望源石技艺",
                     BuffTarget::SelfOnly,
                     BuffStat::ArtsIntensity,
                     ElemFilter::All,
@@ -77,7 +75,6 @@ pub(super) fn on_arts_burst(ctx: &GearArtsBurstCtx<'_>, out: &mut GearBuffBuf) {
                     slot_u8,
                     BuffRequest::new(
                         "wpn_umbra_of_frigid_eventide_arts",
-                        "寒夜源石技艺",
                         BuffTarget::SelfOnly,
                         BuffStat::ArtsIntensity,
                         ElemFilter::All,
@@ -91,7 +88,6 @@ pub(super) fn on_arts_burst(ctx: &GearArtsBurstCtx<'_>, out: &mut GearBuffBuf) {
                     slot_u8,
                     BuffRequest::self_dmg(
                         "wpn_umbra_of_frigid_eventide_spell",
-                        "寒夜法术增伤",
                         ElemFilter::AllSpell,
                         wp.vals[1],
                         15_000,
@@ -105,7 +101,6 @@ pub(super) fn on_arts_burst(ctx: &GearArtsBurstCtx<'_>, out: &mut GearBuffBuf) {
                     slot_u8,
                     BuffRequest::shared_gear(
                         "wpn_raid_comet_spell",
-                        "流星法伤",
                         BuffTarget::AllAllies,
                         BuffStat::DmgBonus(SkillMask::ALL),
                         ElemFilter::AllSpell,
@@ -119,7 +114,6 @@ pub(super) fn on_arts_burst(ctx: &GearArtsBurstCtx<'_>, out: &mut GearBuffBuf) {
                     slot_u8,
                     BuffRequest::shared_gear(
                         "wpn_raid_comet_nat",
-                        "流星自然增伤",
                         BuffTarget::AllAllies,
                         BuffStat::DmgBonus(SkillMask::ALL),
                         ElemFilter::Exact(Elem::Natural),
@@ -136,7 +130,6 @@ pub(super) fn on_arts_burst(ctx: &GearArtsBurstCtx<'_>, out: &mut GearBuffBuf) {
                     slot_u8,
                     BuffRequest::self_dmg(
                         "wpn_sufferings_end_nat",
-                        "苦难自然增伤",
                         ElemFilter::Exact(Elem::Natural),
                         val,
                         15_000,
@@ -150,7 +143,6 @@ pub(super) fn on_arts_burst(ctx: &GearArtsBurstCtx<'_>, out: &mut GearBuffBuf) {
                 slot_u8,
                 BuffRequest::shared_gear(
                     "wpn_sweet_deal_spell",
-                    "甜心契约全队法伤",
                     BuffTarget::AllAllies,
                     BuffStat::DmgBonus(SkillMask::ALL),
                     ElemFilter::AllSpell,
@@ -178,7 +170,6 @@ pub(super) fn on_arts_anomaly_applied(
                     slot_u8,
                     BuffRequest::self_dmg(
                         "wpn_white_night_nova_spell",
-                        "白夜新星法伤",
                         ElemFilter::AllSpell,
                         wp.vals[0],
                         bdur,
@@ -190,7 +181,6 @@ pub(super) fn on_arts_anomaly_applied(
                     slot_u8,
                     BuffRequest::new(
                         "wpn_white_night_nova_arts",
-                        "白夜新星技艺",
                         BuffTarget::SelfOnly,
                         BuffStat::ArtsIntensity,
                         ElemFilter::All,
@@ -205,7 +195,6 @@ pub(super) fn on_arts_anomaly_applied(
                 slot_u8,
                 BuffRequest::shared_gear(
                     "wpn_wild_wanderer_phys",
-                    "迷失荒野物伤",
                     BuffTarget::AllAllies,
                     BuffStat::DmgBonus(SkillMask::ALL),
                     ElemFilter::Exact(Elem::Physical),
@@ -217,7 +206,6 @@ pub(super) fn on_arts_anomaly_applied(
                 slot_u8,
                 BuffRequest::shared_gear(
                     "wpn_wild_wanderer_pulse",
-                    "迷失荒野电伤",
                     BuffTarget::AllAllies,
                     BuffStat::DmgBonus(SkillMask::ALL),
                     ElemFilter::Exact(Elem::Pulse),
@@ -232,7 +220,6 @@ pub(super) fn on_arts_anomaly_applied(
                 slot_u8,
                 BuffRequest::shared_gear(
                     "wpn_lunar_calling_atk",
-                    "幻月全队攻刃",
                     BuffTarget::AllAllies,
                     BuffStat::AtkPct,
                     ElemFilter::All,
@@ -270,7 +257,6 @@ pub(super) fn on_arts_anomaly_applied(
                 slot_u8,
                 BuffRequest::shared_gear(
                     "wpn_finchaser_30_vuln",
-                    "竹林寒冷脆弱",
                     BuffTarget::Enemy,
                     BuffStat::Vuln,
                     ElemFilter::Exact(Elem::Cryst),
@@ -302,7 +288,6 @@ pub(super) fn on_arts_consumed(
                     slot_u8,
                     BuffRequest::self_dmg(
                         "wpn_brigands_calling_cryst",
-                        "落草寒冷增伤",
                         ElemFilter::Exact(Elem::Cryst),
                         wp.vals[0],
                         15_000,
@@ -314,7 +299,6 @@ pub(super) fn on_arts_consumed(
                     slot_u8,
                     BuffRequest::shared_gear(
                         "wpn_brigands_calling_vuln",
-                        "落草法术易伤",
                         BuffTarget::Enemy,
                         BuffStat::Vuln,
                         ElemFilter::AllSpell,
@@ -339,7 +323,6 @@ pub(super) fn on_arts_consumed(
             slot_u8,
             BuffRequest::shared_gear(
                 "wpn_delivery_guaranteed_team",
-                "使命必达全队法伤",
                 BuffTarget::AllAllies,
                 BuffStat::DmgBonus(SkillMask::ALL),
                 ElemFilter::AllSpell,
@@ -362,7 +345,6 @@ pub(super) fn on_arts_consumed(
                         slot_u8,
                         BuffRequest::shared_gear(
                             "wpn_clannibal_vuln",
-                            "同类相食易伤",
                             BuffTarget::Enemy,
                             BuffStat::Vuln,
                             ElemFilter::AllSpell,
@@ -382,7 +364,6 @@ pub(super) fn on_arts_consumed(
                 slot_u8,
                 BuffRequest::self_dmg(
                     "wpn_lunar_calling_pulse",
-                    "幻月电磁增伤",
                     ElemFilter::Exact(Elem::Pulse),
                     wp.vals[1],
                     bdur,
@@ -446,7 +427,6 @@ pub(super) fn on_phys_break_applied(
             owner_slot,
             BuffRequest::shared_gear(
                 "wpn_star_of_tomorrow_team",
-                "明日全队增伤",
                 BuffTarget::AllAllies,
                 BuffStat::DmgBonus(SkillMask::ALL),
                 ElemFilter::All,
@@ -461,7 +441,6 @@ pub(super) fn on_phys_break_applied(
             owner_slot,
             BuffRequest::new(
                 "wpn_mountain_bearer_break_attr",
-                "扶山全属性",
                 BuffTarget::SelfOnly,
                 BuffStat::AllAttrPct,
                 ElemFilter::All,
@@ -484,13 +463,12 @@ pub(super) fn on_phys_break_consumed(
         if self_val > 0.0 {
             out.push(
                 owner_slot,
-                BuffRequest::self_atk("wpn_eminent_repute_self_atk", "显赫自身攻刃", self_val, dur),
+                BuffRequest::self_atk("wpn_eminent_repute_self_atk", self_val, dur),
             );
             out.push(
                 owner_slot,
                 BuffRequest::shared_gear(
                     "wpn_eminent_repute_others_atk",
-                    "显赫队友攻刃",
                     BuffTarget::OtherAllies,
                     BuffStat::AtkPct,
                     ElemFilter::All,
@@ -515,7 +493,6 @@ pub(super) fn on_phys_crush(
             owner_slot,
             BuffRequest::self_dmg(
                 "wpn_amaranthine_tassel_phys",
-                "赤影物理增伤",
                 ElemFilter::Exact(Elem::Physical),
                 bonus,
                 dur,
@@ -530,7 +507,7 @@ pub(super) fn on_phys_anomaly_extra_hits(wp: &CompiledWeaponPassive, out: &mut G
             Elem::Physical,
             wp.vals[0],
             HitSkillKind::Other,
-            "骁勇追击",
+            "wpn_valiant_followup",
             0.0,
         ));
     }

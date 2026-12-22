@@ -1,7 +1,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::combat::api::{
-    AttrKey, ChargeStatusKind, GearScope, InstructionActionKind, ProgramInstruction, ResolvedRole,
+    AttrKey, ChargeStatusCode, GearScope, InstructionActionKind, ProgramInstruction, ResolvedRole,
     ScenarioMode, SlotLoadoutInput, StanceId, TargetInput,
 };
 use crate::combat::build::domain::{
@@ -150,8 +150,7 @@ fn scheduled_ults_for(sq: &[SquadSlotStatic], prog: &[ProgramInstruction]) -> [u
         prog.iter()
             .filter(|inst| {
                 inst.action == InstructionActionKind::Ultimate
-                    && (instruction_matches_operator(inst, s.operator_id, s.operator_name)
-                        || inst.slot == s.slot)
+                    && (instruction_matches_operator(inst, s.operator_id) || inst.slot == s.slot)
             })
             .count() as u32
     })
@@ -191,7 +190,7 @@ fn score_real_sim(
         if let Some(cr) = crs.get(d_idx)
             && !req.preserve_exact_program
         {
-            if cr.status == ChargeStatusKind::Deficit {
+            if cr.status == ChargeStatusCode::Deficit {
                 return None;
             }
             if req.charge_cushion > 1e-4

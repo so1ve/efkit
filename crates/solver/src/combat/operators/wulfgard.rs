@@ -1,7 +1,7 @@
-use crate::combat::api::Elem;
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, Elem};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -16,8 +16,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    battle_consume_label: SkillLabel,
     attack_chain: AttackChainSpec,
     base_battle_mult: f64,
     consume_battle_mult: f64,
@@ -46,8 +44,6 @@ impl OperatorKit for Kit {
             + bb_val(&bbb, "potential_skillpower", 0.0);
 
         Self {
-            skills: view.skill_labels(),
-            battle_consume_label: view.battle_sub("追加射击"),
             attack_chain: view.standard_attack_chain(Elem::Fire),
             base_battle_mult: bb_val(&bbb, "display_atk_scale", 2.3),
             consume_battle_mult: bb_val(&bbb, "display_atk_scale", 2.3)
@@ -65,6 +61,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PureSupport
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::ArtsInflictApplied
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -88,7 +88,7 @@ impl OperatorKit for Kit {
             } else {
                 "battle"
             },
-            self.skills.battle,
+            "battle",
             100_000,
             280,
             780,
@@ -98,43 +98,39 @@ impl OperatorKit for Kit {
         // Critical rule: when target has Burning/Conduct, casting Wolfgard's battle consumes it!
         battle.consumes_team_reaction_for_self = will_consume;
         if will_consume {
-            battle.cue_hint = "吞异常爆射";
+            battle.cue_hint_key = "consume_anomaly_burst";
         } else {
-            battle.cue_hint = "挂灼热附着";
+            battle.cue_hint_key = "inflict_fire";
             battle.visual_tag = "inflict";
             battle.elem_hint = Some(Elem::Fire);
         }
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "爆裂手雷 β型尚在冷却中",
-            "需施加法术附着触发爆裂手雷 β型",
-            0,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::ArtsInflictApplied, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             660,
             Cue::ComboGrenade,
             combo_block,
         );
-        combo.cue_hint = "追击挂灼热";
+        combo.cue_hint_key = "followup_inflict_fire";
         combo.visual_tag = "inflict";
         combo.elem_hint = Some(Elem::Fire);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1250,
             800,
             [(280, Cue::UltWolfRage)],
             view.ult_block(),
         );
-        ult.cue_hint = "强制挂燃烧";
+        ult.cue_hint_key = "force_burning";
         ult.visual_tag = "burning";
         ult.elem_hint = Some(Elem::Fire);
         out.push(ult);
@@ -162,7 +158,7 @@ impl OperatorKit for Kit {
                         });
                     }
                     if self.potential >= 3 && self.fang_fire_dmg > 0.0 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::other_allies_dmg("wulfgard_team_fire", "狩猎时刻队友火伤",
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::other_allies_dmg("wulfgard_team_fire",
                             ElemFilter::Exact(Elem::Fire),
                             self.fang_fire_dmg * 0.5,
                             10_000,
@@ -172,7 +168,7 @@ impl OperatorKit for Kit {
                         Elem::Fire,
                         self.consume_battle_mult,
                         HitSkillKind::Battle,
-                        self.battle_consume_label,
+                        "wulfgard_battle_consume",
                         10.0,
                     )));
                 } else {
@@ -185,7 +181,7 @@ impl OperatorKit for Kit {
                         Elem::Fire,
                         self.base_battle_mult,
                         HitSkillKind::Battle,
-                        self.skills.battle,
+                        "battle",
                         5.0,
                     )));
                 }
@@ -200,7 +196,7 @@ impl OperatorKit for Kit {
                     Elem::Fire,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -225,7 +221,7 @@ impl OperatorKit for Kit {
                     Elem::Fire,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     15.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -244,7 +240,7 @@ impl OperatorKit for Kit {
         match *fact {
             CombatFact::ArtsInflictionApplied { elem, .. } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "敌人被施加法术附着",
+                    trigger: ComboTriggerKind::ArtsInflictApplied,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(elem),
@@ -255,7 +251,7 @@ impl OperatorKit for Kit {
                 kind: ArtsAnomalyKind::Burning,
                 ..
             } if source_slot == view.my_slot && self.fang_fire_dmg > 0.0 => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg("wulfgard_self_fire", "灼热獠牙火伤",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg("wulfgard_self_fire",
                     ElemFilter::Exact(Elem::Fire),
                     self.fang_fire_dmg,
                     10_000,

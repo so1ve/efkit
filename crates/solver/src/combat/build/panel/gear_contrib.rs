@@ -12,16 +12,6 @@ use super::stats::{
 };
 
 #[inline]
-const fn attr_slug_and_zh(attr: AttrKey) -> (&'static str, &'static str) {
-    match attr {
-        AttrKey::Str => ("str", "力量"),
-        AttrKey::Agi => ("agi", "敏捷"),
-        AttrKey::Wisd => ("wisd", "智识"),
-        AttrKey::Will => ("will", "意志"),
-    }
-}
-
-#[inline]
 const fn attr_flat_key(attr: AttrKey) -> &'static str {
     match attr {
         AttrKey::Str => "attr_str",
@@ -52,64 +42,43 @@ const fn elem_dmg_key(elem: Elem) -> &'static str {
     }
 }
 
-fn stat_order_meta(key: &str, main_attr: AttrKey, sub_attr: AttrKey) -> (u16, String, bool) {
-    let (m_slug, _) = attr_slug_and_zh(main_attr);
-    let (s_slug, _) = attr_slug_and_zh(sub_attr);
-    let attr_label = |slug: &str, zh: &str| -> String {
-        if slug == m_slug {
-            format!("{zh} (主能力)")
-        } else if slug == s_slug {
-            format!("{zh} (副能力)")
-        } else {
-            zh.to_string()
-        }
-    };
-    let pct_label = |slug: &str, zh: &str| -> String {
-        if slug == m_slug {
-            format!("{zh}加成 (主能力%)")
-        } else if slug == s_slug {
-            format!("{zh}加成 (副能力%)")
-        } else {
-            format!("{zh}百分比加成")
-        }
-    };
-
-    match key {
-        "wpn_base_atk" => (1, "武器基础攻击力".to_string(), false),
-        "equip_base_def" => (2, "装备基础防御力".to_string(), false),
-        "attr_str" => (10, attr_label("str", "力量"), false),
-        "attr_agi" => (11, attr_label("agi", "敏捷"), false),
-        "attr_wisd" => (12, attr_label("wisd", "智识"), false),
-        "attr_will" => (13, attr_label("will", "意志"), false),
-        "pct_str" => (14, pct_label("str", "力量"), true),
-        "pct_agi" => (15, pct_label("agi", "敏捷"), true),
-        "pct_wisd" => (16, pct_label("wisd", "智识"), true),
-        "pct_will" => (17, pct_label("will", "意志"), true),
-        "atk_pct" => (20, "常驻攻击力加成".to_string(), true),
-        "atk_flat" => (21, "固定攻击力".to_string(), false),
-        "hp_flat" => (22, "最大生命值".to_string(), false),
-        "hp_pct" => (23, "最大生命值加成".to_string(), true),
-        "crit_rate" => (30, "暴击率".to_string(), true),
-        "ult_charge" => (31, "终结技充能效率".to_string(), true),
-        "arts_intensity" => (32, "源石技艺强度".to_string(), false),
-        "combo_cd" => (33, "连携技冷却缩减".to_string(), true),
-        "poise_up" => (34, "失衡效率加成".to_string(), true),
-        "heal_out" => (35, "治疗效率加成".to_string(), true),
-        "dmg_red" => (36, "全类型伤害减免".to_string(), true),
-        "phys_dmg" => (40, "物理伤害加成".to_string(), true),
-        "fire_dmg" => (41, "灼热伤害加成".to_string(), true),
-        "pulse_dmg" => (42, "电磁伤害加成".to_string(), true),
-        "cryst_dmg" => (43, "寒冷伤害加成".to_string(), true),
-        "nat_dmg" => (44, "自然伤害加成".to_string(), true),
-        "spell_dmg" => (45, "法术伤害加成".to_string(), true),
-        "all_dmg" => (46, "全类型伤害加成".to_string(), true),
-        "normal_atk_dmg" => (50, "普通攻击伤害加成".to_string(), true),
-        "battle_skill_dmg" => (51, "战技伤害加成".to_string(), true),
-        "combo_skill_dmg" => (52, "连携技伤害加成".to_string(), true),
-        "ult_skill_dmg" => (53, "终结技伤害加成".to_string(), true),
-        "all_skill_dmg" => (54, "全技能伤害加成".to_string(), true),
-        "broken_dmg" => (55, "对失衡目标伤害加成".to_string(), true),
-        _ => (99, key.to_string(), false),
+const fn stat_order_meta(key: &str) -> (u16, bool) {
+    match key.as_bytes() {
+        b"wpn_base_atk" => (1, false),
+        b"equip_base_def" => (2, false),
+        b"attr_str" => (10, false),
+        b"attr_agi" => (11, false),
+        b"attr_wisd" => (12, false),
+        b"attr_will" => (13, false),
+        b"pct_str" => (14, true),
+        b"pct_agi" => (15, true),
+        b"pct_wisd" => (16, true),
+        b"pct_will" => (17, true),
+        b"atk_pct" => (20, true),
+        b"atk_flat" => (21, false),
+        b"hp_flat" => (22, false),
+        b"hp_pct" => (23, true),
+        b"crit_rate" => (30, true),
+        b"ult_charge" => (31, true),
+        b"arts_intensity" => (32, false),
+        b"combo_cd" => (33, true),
+        b"poise_up" => (34, true),
+        b"heal_out" => (35, true),
+        b"dmg_red" => (36, true),
+        b"phys_dmg" => (40, true),
+        b"fire_dmg" => (41, true),
+        b"pulse_dmg" => (42, true),
+        b"cryst_dmg" => (43, true),
+        b"nat_dmg" => (44, true),
+        b"spell_dmg" => (45, true),
+        b"all_dmg" => (46, true),
+        b"normal_atk_dmg" => (50, true),
+        b"battle_skill_dmg" => (51, true),
+        b"combo_skill_dmg" => (52, true),
+        b"ult_skill_dmg" => (53, true),
+        b"all_skill_dmg" => (54, true),
+        b"broken_dmg" => (55, true),
+        _ => (99, false),
     }
 }
 
@@ -123,8 +92,6 @@ enum ContributionSrc {
 struct ContributionStatSink<'a> {
     rows: &'a mut FxHashMap<&'static str, GearStatContributionReport>,
     src: ContributionSrc,
-    main_attr: AttrKey,
-    sub_attr: AttrKey,
 }
 
 impl<'a> ContributionStatSink<'a> {
@@ -134,11 +101,10 @@ impl<'a> ContributionStatSink<'a> {
             return;
         }
         let entry = self.rows.entry(key).or_insert_with(|| {
-            let (order, label, is_percent) = stat_order_meta(key, self.main_attr, self.sub_attr);
+            let (order, is_percent) = stat_order_meta(key);
             GearStatContributionReport {
                 key: key.to_string(),
                 order,
-                label,
                 is_percent,
                 equip_val: 0.0,
                 suit_val: 0.0,
@@ -269,14 +235,11 @@ pub fn populate_panel_gear_contributions(
 
     let mut rows: FxHashMap<&'static str, GearStatContributionReport> = FxHashMap::default();
 
-    // 1. 4 Equipped T4 Gold Pieces (via shared compiled_mods + apply_equip_mod)
     let forge_idx = loadout.equip_forge.min(3) as usize;
     {
         let mut sink = ContributionStatSink {
             rows: &mut rows,
             src: ContributionSrc::Equip,
-            main_attr: op.main_attr,
-            sub_attr: op.sub_attr,
         };
         for eid in &loadout.equip_ids {
             let Some(eq) = catalog.equip_by_id(eid) else {
@@ -291,25 +254,19 @@ pub fn populate_panel_gear_contributions(
         }
     }
 
-    // 2. Active 3-Piece Set Bonus (via shared resolve_active_suit + SuitStaticBonus)
     if let Some(suit) = resolve_active_suit(&loadout.equip_ids) {
         let mut sink = ContributionStatSink {
             rows: &mut rows,
             src: ContributionSrc::Suit,
-            main_attr: op.main_attr,
-            sub_attr: op.sub_attr,
         };
         apply_suit_static_bonus(&suit.static_bonus, &mut sink);
     }
 
-    // 3. Weapon Base ATK & Permanent Skills (via shared apply_weapon_permanent_stats)
     let w_lv_idx = (loadout.weapon_level.clamp(1, 90) - 1) as usize;
     if let Some(wpn) = catalog.raw.weapons.get(&loadout.weapon_id) {
         let mut sink = ContributionStatSink {
             rows: &mut rows,
             src: ContributionSrc::Weapon,
-            main_attr: op.main_attr,
-            sub_attr: op.sub_attr,
         };
         let base_atk = wpn.base_atk.get(w_lv_idx).copied().unwrap_or(400.0);
         if base_atk > 0.0 {

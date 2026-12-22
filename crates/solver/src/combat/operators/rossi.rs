@@ -1,8 +1,7 @@
-use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{TargetStateReq, ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
     LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove,
     PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
     WorldView, hash_remain_bucket,
@@ -27,9 +26,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    battle_wolf_label: SkillLabel,
-    combo_p2_label: SkillLabel,
     attack_chain: AttackChainSpec,
     base_mult: f64,
     break_bonus_mult: f64,
@@ -69,9 +65,6 @@ impl OperatorKit for Kit {
         let u_p5_scale = bb_val(&ubb, "potential_5_damage_scale", 1.0);
 
         Self {
-            skills: view.skill_labels(),
-            battle_wolf_label: view.battle_sub("狼之珀"),
-            combo_p2_label: view.combo_sub("二段"),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             base_mult: bb_val(&bbb, "atk_scale_1", 1.92),
             break_bonus_mult: bb_val(&bbb, "atk_scale_3", 2.88),
@@ -102,6 +95,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PrimaryCore
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::TargetBreakAndArtsInflict
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -128,17 +125,17 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             300,
             840,
             Cue::BattleSlash,
             view.sp_block(100_000),
         );
-        battle.cue_hint = if view.target_break_stacks > 0 {
-            "破防挂斫痕"
+        battle.cue_hint_key = if view.target_break_stacks > 0 {
+            "break_apply_scar"
         } else {
-            "施加破防"
+            "apply_break"
         };
         battle.visual_tag = "break";
         battle.elem_hint = Some(Elem::Physical);
@@ -146,24 +143,22 @@ impl OperatorKit for Kit {
 
         let in_p2 = state.combo2_expires_ms > view.combat_ms;
         let combo_block = if in_p2 {
-            Some(MoveBlock::AlreadyActive {
-                hint: "当前处于燎影时刻二段窗口",
+            Some(MoveBlock::AlreadyInStance {
+                key: "rossi_combo_p2",
             })
-        } else if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "燎影时刻尚在冷却中",
-            })
+        } else if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if view.target_break_stacks == 0 || view.target_inflict_stacks == 0 {
             Some(MoveBlock::NeedsTargetState {
-                hint: "需目标同时带有破防与法术附着触发燎影时刻",
+                state: TargetStateReq::BreakAndArtsInflict,
+                min_stacks: None,
             })
         } else {
             None
         };
         let mut c1 = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             220,
             620,
@@ -171,12 +166,12 @@ impl OperatorKit for Kit {
             combo_block,
         );
         c1.consumes_combo_prompt = view.active_combo_prompt.is_some();
-        c1.cue_hint = "追击挂爪印";
+        c1.cue_hint_key = "followup_claw_mark";
         out.push(c1);
 
         let mut c2 = MoveDescriptor::combo(
             "rossi_combo_p2",
-            self.combo_p2_label,
+            "rossi_combo_p2",
             0,
             260,
             740,
@@ -184,31 +179,31 @@ impl OperatorKit for Kit {
             if in_p2 {
                 None
             } else {
-                Some(MoveBlock::Prerequisite {
-                    hint: "需先施放一段连携解锁燎影时刻 二段",
+                Some(MoveBlock::NeedsPriorState {
+                    key: "rossi_combo_p1",
                 })
             },
         );
         c2.consumes_combo_prompt = false;
         c2.starts_combo_cd_ms = None;
-        c2.short_label = "二段连";
+        c2.variant_key = Some("rossi_combo_p2");
         c2.derived_policy_key = Some("rossi_combo_p2");
         c2.ergonomics_cost = 14;
-        c2.cue_hint = "二段叠2破防";
+        c2.cue_hint_key = "combo_p2_2_break";
         c2.visual_tag = "break";
         c2.elem_hint = Some(Elem::Physical);
         out.push(c2);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1400,
             1080,
             [(380, Cue::UltCrimson)],
             view.ult_block(),
         );
-        ult.cue_hint = "高暴伤火爆发";
+        ult.cue_hint_key = "high_crit_fire_burst";
         out.push(ult);
     }
 
@@ -233,7 +228,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.base_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     5.0,
                 )));
                 if had_break {
@@ -247,14 +242,12 @@ impl OperatorKit for Kit {
                         state.claw_expires_ms = view.combat_ms + self.claw_dur_ms;
                         fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
                             "rossi_claw_phys_vuln",
-                            "斫痕物理脆弱",
                             ElemFilter::Exact(Elem::Physical),
                             self.claw_vuln,
                             self.claw_dur_ms,
                         )));
                         fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
                             "rossi_claw_fire_vuln",
-                            "斫痕灼热脆弱",
                             ElemFilter::Exact(Elem::Fire),
                             self.claw_vuln,
                             self.claw_dur_ms,
@@ -273,7 +266,7 @@ impl OperatorKit for Kit {
                         Elem::Fire,
                         wolf_m,
                         HitSkillKind::Battle,
-                        self.battle_wolf_label,
+                        "rossi_battle_wolf",
                         15.0,
                     )));
                 }
@@ -289,7 +282,7 @@ impl OperatorKit for Kit {
                         Elem::Physical,
                         self.claw_dot_mult,
                         HitSkillKind::Battle,
-                        "斫痕 流血",
+                        "rossi_bleed",
                         0.0,
                     )));
                     if tick_idx < 8 && view.combat_ms + 1000 <= state.claw_expires_ms {
@@ -304,7 +297,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo1_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     0.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -325,7 +318,6 @@ impl OperatorKit for Kit {
                 }
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                     "rossi_combo2_crit",
-                    "红狼暴击提升",
                     BuffTarget::SelfOnly,
                     BuffStat::CritRate,
                     ElemFilter::All,
@@ -334,7 +326,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                     "rossi_combo2_crit_dmg",
-                    "红狼暴伤提升",
                     BuffTarget::SelfOnly,
                     BuffStat::CritDmg,
                     ElemFilter::All,
@@ -356,7 +347,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     mult,
                     HitSkillKind::Combo,
-                    self.combo_p2_label,
+                    "rossi_combo_p2",
                     10.0,
                 )));
                 if state.claw_expires_ms > view.combat_ms && self.boil_mult > 0.0 {
@@ -368,7 +359,7 @@ impl OperatorKit for Kit {
                         Elem::Fire,
                         bm,
                         HitSkillKind::Combo,
-                        "沸血追击",
+                        "rossi_ult_followup",
                         0.0,
                     )));
                 }
@@ -388,7 +379,7 @@ impl OperatorKit for Kit {
                     Elem::Fire,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     25.0,
                 );
                 hit.hit_segments = 4;
@@ -403,7 +394,7 @@ impl OperatorKit for Kit {
                         Elem::Fire,
                         bm,
                         HitSkillKind::Ultimate,
-                        "沸血终爆",
+                        "rossi_ult_finale",
                         0.0,
                     )));
                 }
@@ -423,7 +414,7 @@ impl OperatorKit for Kit {
                 elem, new_stacks, ..
             } if new_stacks > 0 && view.target_break_stacks > 0 => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "目标同时有破防与法术附着",
+                    trigger: ComboTriggerKind::TargetBreakAndArtsInflict,
                     dur_combat_ms: 4000,
                     consumed_stacks: new_stacks,
                     elem: Some(elem),
@@ -435,7 +426,7 @@ impl OperatorKit for Kit {
                 ..
             } if new_break_stacks > 0 && view.target_inflict_stacks > 0 => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "目标同时有破防与法术附着",
+                    trigger: ComboTriggerKind::TargetBreakAndArtsInflict,
                     dur_combat_ms: 4000,
                     consumed_stacks: view.target_inflict_stacks,
                     elem: view.target_inflict_elem,
@@ -455,15 +446,16 @@ impl OperatorKit for Kit {
             let rem = (state.combo2_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Fire,
-                label: "二段窗".to_string(),
-                value_text: format!("{rem:.1}s"),
+                badge_key: "rossi_combo_p2".to_string(),
                 icon_slot: "combo".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(4.5),
+                value: None,
             });
         }
     }
@@ -472,10 +464,6 @@ impl OperatorKit for Kit {
         out.push(DerivedPolicyMeta {
             key: "rossi_combo_p2".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
-            operator_name: Self::OP.zh_name().to_string(),
-            title: format!("{} 燎影时刻衔接二段连携", Self::OP.zh_name()),
-            detail: "施放一段连携后在 4.5s 窗口内衔接二段，消耗法术附着额外叠加 2 层破防并提升暴击暴伤。"
-                .to_string(),
         });
     }
 
@@ -483,7 +471,8 @@ impl OperatorKit for Kit {
         out.push(PaletteExtraMove {
             action: InstructionActionKind::Combo,
             form_id: "rossi_combo_p2",
-            label: "二段连携",
+            variant_key: "rossi_combo_p2",
+            cue_hint_key: "combo_p2_2_break",
         });
     }
 }

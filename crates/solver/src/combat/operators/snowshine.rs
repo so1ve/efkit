@@ -1,7 +1,7 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{DummyTriggerKind, ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, StatusEffectKind, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, StatusEffectKind, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -16,7 +16,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     battle_sp_return: f64,
@@ -39,7 +38,6 @@ impl OperatorKit for Kit {
         let ticks = (bb_val(&ubb, "duration", 5.0) / bb_val(&ubb, "interval", 0.5).max(0.1)).round();
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 4.5),
             battle_sp_return: bb_val(&bbb, "atb_return_base", 30.0),
@@ -52,6 +50,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PureSupport
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::ReactiveAllyLowHp
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -70,42 +72,42 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             300,
             840,
             Cue::BattleFrostShield,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "挂冰开庇护";
+        battle.cue_hint_key = "inflict_cryst_shelter";
         battle.visual_tag = "inflict";
         battle.elem_hint = Some(Elem::Cryst);
         out.push(battle);
 
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             680,
             Cue::ComboRescue,
-            Some(MoveBlock::NeedsTargetState {
-                hint: "静止靶无队友低血量触发，极地救援未解锁",
+            Some(MoveBlock::DummyUnsupportedTrigger {
+                trigger: DummyTriggerKind::AllyLowHp,
             }),
         );
-        combo.cue_hint = "紧急治疗";
+        combo.cue_hint_key = "emergency_heal";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1300,
             920,
             [(320, Cue::UltBlizzard)],
             view.ult_block(),
         );
-        ult.cue_hint = "暴风雪冻结";
+        ult.cue_hint_key = "blizzard_freeze";
         ult.visual_tag = "frozen";
         ult.elem_hint = Some(Elem::Cryst);
         out.push(ult);
@@ -135,7 +137,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     20.0,
                 )));
             }
@@ -163,7 +165,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     20.0,
                 );
                 hit.hit_segments = 5;

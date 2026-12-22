@@ -1,7 +1,7 @@
-use crate::combat::api::Elem;
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, Elem};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -17,8 +17,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    combo_corrupt_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     vuln_rate: f64,
@@ -46,8 +44,6 @@ impl OperatorKit for Kit {
         let ticks = (bb_val(&ubb, "duration", 3.0) / bb_val(&ubb, "interval", 0.3).max(0.1)).round();
 
         Self {
-            skills: view.skill_labels(),
-            combo_corrupt_label: view.combo_sub("腐蚀"),
             attack_chain: view.standard_attack_chain(Elem::Natural),
             battle_mult: bb_val(&bbb, "atk_scale", 3.2),
             vuln_rate: bb_val(&bbb, "rate_vul_base", 0.20),
@@ -67,6 +63,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::FinalStrikeCleanTarget
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -83,7 +83,7 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             300,
             840,
@@ -91,21 +91,17 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         if view.target_corrupt {
-            battle.cue_hint = "消腐蚀挂脆弱";
+            battle.cue_hint_key = "consume_corrupt_vuln";
             battle.visual_tag = "vuln";
         } else {
-            battle.cue_hint = "自然冲击";
+            battle.cue_hint_key = "natural_strike";
         }
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "火山蘑菇云尚在冷却中",
-            "需目标无破防且无法术附着时打出重击触发火山蘑菇云",
-            1,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::FinalStrikeCleanTarget, 1);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             820,
@@ -113,21 +109,21 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.cues = [(240, Cue::ComboSheepHit), (680, Cue::ComboSheepCorrupt)].into();
-        combo.cue_hint = "挂腐蚀减抗";
+        combo.cue_hint_key = "apply_corrupt_shred";
         combo.visual_tag = "corrupt";
         combo.elem_hint = Some(Elem::Natural);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1300,
             1100,
             [(380, Cue::UltStampede)],
             view.ult_block(),
         );
-        ult.cue_hint = "多段自然冲击";
+        ult.cue_hint_key = "multi_natural_strike";
         out.push(ult);
     }
 
@@ -147,7 +143,7 @@ impl OperatorKit for Kit {
                         frozen: false,
                         corrupt: true,
                     });
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("ardelia_all_vuln", "艾尔黛拉全类脆弱",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("ardelia_all_vuln",
                         ElemFilter::All,
                         self.vuln_rate,
                         self.vuln_dur_ms,
@@ -163,7 +159,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -172,7 +168,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.combo_hit_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     5.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -194,7 +190,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.combo_boom_mult,
                     HitSkillKind::Combo,
-                    self.combo_corrupt_label,
+                    "ardelia_combo_corrupt",
                     5.0,
                 )));
             }
@@ -203,7 +199,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     15.0,
                 );
                 hit.hit_segments = 6;
@@ -225,7 +221,7 @@ impl OperatorKit for Kit {
         } = *fact
         {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "无破防无附着目标受重击",
+                trigger: ComboTriggerKind::FinalStrikeCleanTarget,
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Natural),

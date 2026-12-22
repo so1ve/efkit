@@ -1,5 +1,6 @@
 use crate::combat::api::{
-    DerivedPolicyMeta, Elem, ResolvedRole, RoleIntent, SlotLoadoutInput, SlotRoleReport,
+    ComboTriggerKind, DerivedPolicyMeta, Elem, ResolvedRole, RoleBadgeKey, RoleIntent,
+    SlotLoadoutInput, SlotRoleReport,
 };
 use crate::combat::build::panel::{CompiledSlotPanel, score_panel_damage_proxy};
 use crate::combat::catalog::CATALOG;
@@ -9,7 +10,7 @@ use crate::combat::operators::{
 };
 
 pub type ResolvedSquadRoles = (
-    Vec<(ResolvedRole, Option<String>)>,
+    Vec<(ResolvedRole, Option<RoleBadgeKey>)>,
     Vec<SlotRoleReport>,
     Vec<DerivedPolicyMeta>,
 );
@@ -41,13 +42,16 @@ pub fn resolve_slot_role(
 }
 
 #[inline]
-pub fn resolve_slot_role_badge(panel: &CompiledSlotPanel, role: ResolvedRole) -> Option<String> {
-    let mut badge = panel.report.active_stance.clone();
+pub fn resolve_slot_role_badge(
+    panel: &CompiledSlotPanel,
+    role: ResolvedRole,
+) -> Option<RoleBadgeKey> {
+    let mut badge = panel.report.stance_badge;
     if badge.is_none()
         && panel.weapon_passive.promotes_flex_support_to_sub_core()
         && role != ResolvedRole::PureSupport
     {
-        badge = panel.weapon_passive.flex_role_badge().map(str::to_string);
+        badge = panel.weapon_passive.flex_role_badge();
     }
     badge
 }
@@ -63,16 +67,19 @@ pub fn resolve_squad_roles(
         .map(|p| p.report.element)
         .unwrap_or(Elem::Physical);
 
-    let mut raw_roles: Vec<(ResolvedRole, Option<String>)> = Vec::with_capacity(inputs.len());
+    let mut raw_roles: Vec<(ResolvedRole, Option<RoleBadgeKey>)> = Vec::with_capacity(inputs.len());
+    let mut slot_triggers: Vec<Option<ComboTriggerKind>> = Vec::with_capacity(inputs.len());
     let mut derived_policies: Vec<DerivedPolicyMeta> = Vec::new();
 
     for (inp, opt_panel) in inputs.iter().zip(panels.iter()).take(4) {
         let Some(panel) = opt_panel.as_ref() else {
             raw_roles.push((ResolvedRole::PureSupport, None));
+            slot_triggers.push(None);
             continue;
         };
         let Some(cat_op) = catalog.resolve_operator(inp.operator_key()) else {
             raw_roles.push((ResolvedRole::PureSupport, None));
+            slot_triggers.push(None);
             continue;
         };
         let kit = compile_discovered_kit(
@@ -92,6 +99,7 @@ pub fn resolve_squad_roles(
         let resolved = resolve_slot_role(&kit, tv, &panel.weapon_passive, inp.role_intent);
         let badge = resolve_slot_role_badge(panel, resolved);
         raw_roles.push((resolved, badge));
+        slot_triggers.push(Some(kit.combo_trigger()));
     }
 
     let explicit_primary = inputs
@@ -123,7 +131,7 @@ pub fn resolve_squad_roles(
                     let multi_stance = u8::from(
                         panels[i]
                             .as_ref()
-                            .is_some_and(|p| p.report.active_stance.is_some()),
+                            .is_some_and(|p| p.report.stance_badge.is_some()),
                     );
                     (multi_stance, i)
                 })
@@ -173,13 +181,14 @@ pub fn resolve_squad_roles(
             continue;
         };
         let panel_rep = &panel.report;
+        let combo_trigger = slot_triggers[idx].expect("panel slot must have combo trigger");
         role_reports.push(SlotRoleReport {
             slot: idx as u8,
             operator_id: panel_rep.operator_id.clone(),
-            operator_name: panel_rep.operator_name.clone(),
             intent: inp.role_intent,
             resolved: *res,
-            badge: badge.clone(),
+            badge: *badge,
+            combo_trigger,
         });
     }
 

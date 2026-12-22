@@ -1,7 +1,7 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{DummyTriggerKind, ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -16,7 +16,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     battle_sp_return: f64,
@@ -46,7 +45,6 @@ impl OperatorKit for Kit {
         };
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 4.0),
             battle_sp_return: bb_val(&bbb, "atb_return_base", 30.0),
@@ -65,6 +63,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::ReactiveEnemyCharge
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -81,42 +83,42 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             300,
             840,
             Cue::BattleShieldBash,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "破防开庇护";
+        battle.cue_hint_key = "break_shelter";
         battle.visual_tag = "break";
         battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             700,
             Cue::ComboFortify,
-            Some(MoveBlock::NeedsTargetState {
-                hint: "静止靶无敌方蓄力触发，即时压制未解锁",
+            Some(MoveBlock::DummyUnsupportedTrigger {
+                trigger: DummyTriggerKind::EnemyCharge,
             }),
         );
-        combo.cue_hint = "拦截给护盾";
+        combo.cue_hint_key = "intercept_shield";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1250,
             860,
             [(300, Cue::UltSuppress)],
             view.ult_block(),
         );
-        ult.cue_hint = "破防挂虚弱";
+        ult.cue_hint_key = "break_weaken";
         ult.visual_tag = "break";
         ult.elem_hint = Some(Elem::Physical);
         out.push(ult);
@@ -147,7 +149,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     20.0,
                 )));
             }
@@ -156,7 +158,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -179,7 +181,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     20.0,
                 );
                 hit.hit_segments = 3;

@@ -4,31 +4,15 @@ use super::OperatorId;
 use super::types::{AttackChainSpec, AttackStageSpec};
 
 #[inline]
-pub(crate) fn instruction_matches_operator(
-    inst: &ProgramInstruction,
-    op_id: &str,
-    op_name: &str,
-) -> bool {
+pub(crate) fn instruction_matches_operator(inst: &ProgramInstruction, op_id: &str) -> bool {
     let id = inst.operator_id.trim();
-    if !id.is_empty() {
-        if id == op_id {
-            return true;
-        }
-        if let Some(resolved) = OperatorId::from_id_or_alias(id) {
-            return resolved.as_char_id() == op_id;
-        }
+    if id.is_empty() {
         return false;
     }
-    let nm = inst.operator_name.trim();
-    if !nm.is_empty() {
-        if nm == op_name || nm == op_id {
-            return true;
-        }
-        if let Some(resolved) = OperatorId::from_id_or_alias(nm) {
-            return resolved.as_char_id() == op_id;
-        }
+    if id == op_id {
+        return true;
     }
-    false
+    OperatorId::from_id_or_alias(id).is_some_and(|resolved| resolved.as_char_id() == op_id)
 }
 
 pub fn standard_attack_chain(

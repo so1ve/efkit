@@ -98,7 +98,7 @@ pub fn trigger_forced_arts_anomaly(
             Elem::Natural,
             1.6 * enh_rate,
             HitSkillKind::Other,
-            "法术爆发",
+            "reaction_spell_burst",
             0.0,
         );
         return deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers);
@@ -129,7 +129,7 @@ pub fn trigger_forced_arts_anomaly(
                 Elem::Fire,
                 2.2 * enh_rate,
                 HitSkillKind::Other,
-                "燃烧反应",
+                "reaction_burning",
                 0.0,
             );
             deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers)
@@ -162,7 +162,13 @@ pub fn trigger_forced_arts_anomaly(
                 kind: ArtsAnomalyKind::Conduct,
                 levels: world.target.conduct_level,
             });
-            let hit = HitOrder::new(Elem::Pulse, 1.4, HitSkillKind::Other, "导电反应", 0.0);
+            let hit = HitOrder::new(
+                Elem::Pulse,
+                1.4,
+                HitSkillKind::Other,
+                "reaction_conduct",
+                0.0,
+            );
             deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers)
         }
         ArtsAnomalyKind::Frozen => {
@@ -184,7 +190,13 @@ pub fn trigger_forced_arts_anomaly(
                 kind: ArtsAnomalyKind::Frozen,
                 levels: 1,
             });
-            let hit = HitOrder::new(Elem::Cryst, 1.5, HitSkillKind::Other, "冻结反应", 0.0);
+            let hit = HitOrder::new(
+                Elem::Cryst,
+                1.5,
+                HitSkillKind::Other,
+                "reaction_frozen",
+                0.0,
+            );
             deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers)
         }
         ArtsAnomalyKind::Corrupt | ArtsAnomalyKind::NaturalBurst => {
@@ -220,7 +232,13 @@ pub fn trigger_forced_arts_anomaly(
                 kind: ArtsAnomalyKind::Corrupt,
                 levels: world.target.corrupt_level,
             });
-            let hit = HitOrder::new(Elem::Natural, 1.4, HitSkillKind::Other, "腐蚀反应", 0.0);
+            let hit = HitOrder::new(
+                Elem::Natural,
+                1.4,
+                HitSkillKind::Other,
+                "reaction_corrupt",
+                0.0,
+            );
             deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers)
         }
     }
@@ -273,7 +291,7 @@ pub fn apply_arts_infliction(
                 new_stacks,
                 observers.trace_mut(),
             );
-            let hit = HitOrder::new(elem, 1.6, HitSkillKind::Other, "法术爆发", 0.0);
+            let hit = HitOrder::new(elem, 1.6, HitSkillKind::Other, "reaction_spell_burst", 0.0);
             deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers)
         }
         InflictOutcome::CrossElement {
@@ -445,10 +463,11 @@ mod tests {
     #[test]
     fn test_xiranflow_stacks_only_on_conduct_or_corrupt_consume() {
         let cat = &*CATALOG;
-        let op = cat.operator_by_name("庄方宜").unwrap();
+        let op = cat
+            .operator_by_id(crate::combat::operators::OperatorId::ZhuangFangyi.as_char_id())
+            .unwrap();
         let inputs = vec![SlotLoadoutInput {
             operator_id: op.id.clone(),
-            operator_name: op.name.clone(),
             level: 90,
             elite: 4,
             potential: 0,

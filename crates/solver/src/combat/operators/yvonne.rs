@@ -1,7 +1,7 @@
-use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -23,12 +23,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    battle_freeze_label: SkillLabel,
-    combo_tick_label: SkillLabel,
-    combo_boom_label: SkillLabel,
-    ult_volley_label: SkillLabel,
-    ult_finisher_label: SkillLabel,
     base_chain: AttackChainSpec,
     instant_heavy_chain: AttackChainSpec,
     shooter_volley_chain: AttackChainSpec,
@@ -95,12 +89,6 @@ impl OperatorKit for Kit {
         let shooter_stages = [volley_stage; 6];
 
         Self {
-            skills: view.skill_labels(),
-            battle_freeze_label: view.battle_sub("爆破"),
-            combo_tick_label: view.combo_sub("脉冲"),
-            combo_boom_label: view.combo_sub("自爆"),
-            ult_volley_label: view.ult_sub("连射"),
-            ult_finisher_label: view.ult_sub("重击"),
             base_chain: view.standard_attack_chain(Elem::Cryst),
             instant_heavy_chain: AttackChainSpec {
                 stages: instant_stages,
@@ -135,6 +123,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PrimaryCore
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::FinalStrikeFrozenTarget
     }
 
     fn attack_chain_spec(&self, state: &Self::State, view: WorldView<'_>) -> AttackChainSpec {
@@ -177,7 +169,7 @@ impl OperatorKit for Kit {
             && view.target_inflict_stacks > 0;
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             320,
             880,
@@ -185,46 +177,42 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         if can_freeze {
-            battle.cue_hint = "消冰冻结回能";
+            battle.cue_hint_key = "consume_cryst_freeze_energy";
             battle.visual_tag = "frozen";
             battle.elem_hint = Some(Elem::Cryst);
         } else {
-            battle.cue_hint = "挂寒冷附着";
+            battle.cue_hint_key = "inflict_cryst";
             battle.visual_tag = "inflict";
             battle.elem_hint = Some(Elem::Cryst);
         }
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "速冻仔 υ37尚在冷却中",
-            "需目标处于冻结状态时打出重击触发速冻仔 υ37",
-            1,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::FinalStrikeFrozenTarget, 1);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             740,
             Cue::ComboDeviceTick(1),
             combo_block,
         );
-        combo.cue_hint = "聚怪冻结回能";
+        combo.cue_hint_key = "gather_freeze_energy";
         combo.visual_tag = "frozen";
         combo.elem_hint = Some(Elem::Cryst);
         out.push(combo);
 
         let in_ult = state.shooter_expires_ms > view.combat_ms;
         let ult_block = if in_ult {
-            Some(MoveBlock::AlreadyActive {
-                hint: "冷冻射手状态持续中",
+            Some(MoveBlock::AlreadyInStance {
+                key: "yvonne_ult",
             })
         } else {
             view.ult_block()
         };
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1400,
             500,
@@ -232,7 +220,7 @@ impl OperatorKit for Kit {
             ult_block,
         );
         ult.can_off_field = false;
-        ult.cue_hint = "强化普攻爆发";
+        ult.cue_hint_key = "enhanced_normal_burst";
         out.push(ult);
     }
 
@@ -278,7 +266,7 @@ impl OperatorKit for Kit {
                         Elem::Cryst,
                         mult,
                         HitSkillKind::Battle,
-                        self.battle_freeze_label,
+                        "yvonne_battle_freeze",
                         10.0,
                     );
                     hit.extra_crit_dmg = cold_crit.max(self.cryst_crit_dmg * 2.0);
@@ -299,7 +287,7 @@ impl OperatorKit for Kit {
                         Elem::Cryst,
                         self.battle_no_consume_mult,
                         HitSkillKind::Battle,
-                        self.skills.battle,
+                        "battle",
                         10.0,
                     );
                     hit.extra_crit_dmg = cold_crit;
@@ -326,7 +314,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.combo_tick_mult,
                     HitSkillKind::Combo,
-                    self.combo_tick_label,
+                    "yvonne_combo_tick",
                     2.0,
                 );
                 tick_hit.extra_crit_dmg = self.cryst_crit_dmg * 2.0;
@@ -342,7 +330,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.combo_boom_mult,
                     HitSkillKind::Combo,
-                    self.combo_boom_label,
+                    "yvonne_combo_boom",
                     10.0,
                 );
                 boom.extra_crit_dmg = cold_crit;
@@ -380,7 +368,7 @@ impl OperatorKit for Kit {
                         Elem::Cryst,
                         self.ult_shot_mult * 4.0,
                         HitSkillKind::Attack,
-                        self.ult_volley_label,
+                        "yvonne_ult_volley",
                         0.0,
                     );
                     pre_volley.hit_segments = 4;
@@ -399,7 +387,7 @@ impl OperatorKit for Kit {
                         Elem::Cryst,
                         fin_mult,
                         HitSkillKind::Ultimate,
-                        self.ult_finisher_label,
+                        "yvonne_ult_finisher",
                         20.0,
                     );
                     fin.is_anchor_payoff = true;
@@ -424,7 +412,7 @@ impl OperatorKit for Kit {
             }
             if view.target_frozen {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "冻结目标受重击",
+                    trigger: ComboTriggerKind::FinalStrikeFrozenTarget,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(Elem::Cryst),
@@ -443,28 +431,30 @@ impl OperatorKit for Kit {
             let rem = (state.shooter_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Cryst,
-                label: "速射".to_string(),
-                value_text: format!("{rem:.1}s"),
+                badge_key: "yvonne_rapid".to_string(),
                 icon_slot: "ultimate".to_string(),
                 stacks: Some(state.shooter_stacks),
                 max_stacks: Some(10),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(self.ult_dur_ms as f64 / 1000.0),
+                value: None,
             });
         } else if state.instant_heavy_armed {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Cryst,
-                label: "瞬重击".to_string(),
-                value_text: "就绪".to_string(),
+                badge_key: "yvonne_instant_heavy".to_string(),
                 icon_slot: "attack".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
+                secondary_stacks: None,
                 remain_sec: None,
                 total_sec: None,
+                value: None,
             });
         }
     }

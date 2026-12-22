@@ -65,7 +65,7 @@ pub(super) fn on_skill_cast_start(
             if val > 0.0 {
                 out.push(
                     slot_u8,
-                    BuffRequest::self_dmg(key, "J.E.T.法术增伤", ElemFilter::AllSpell, val, 15_000),
+                    BuffRequest::self_dmg(key, ElemFilter::AllSpell, val, 15_000),
                 );
             }
         }
@@ -77,7 +77,6 @@ pub(super) fn on_skill_cast_start(
                 slot_u8,
                 BuffRequest::shared_gear(
                     "wpn_golden_age_team",
-                    "黄金时代法伤",
                     BuffTarget::AllAllies,
                     BuffStat::DmgBonus(SkillMask::ALL),
                     ElemFilter::AllSpell,
@@ -94,7 +93,6 @@ pub(super) fn on_skill_cast_start(
                         slot_u8,
                         BuffRequest::self_dmg(
                             "wpn_type42_solemn_phalanx_self_spell",
-                            "肃阵自身法伤",
                             ElemFilter::AllSpell,
                             wp.vals[0],
                             20_000,
@@ -106,7 +104,6 @@ pub(super) fn on_skill_cast_start(
                         slot_u8,
                         BuffRequest::shared_gear(
                             "wpn_type42_solemn_phalanx_vuln_wisd",
-                            "肃阵法术脆弱",
                             BuffTarget::Enemy,
                             BuffStat::Vuln,
                             ElemFilter::AllSpell,
@@ -121,7 +118,6 @@ pub(super) fn on_skill_cast_start(
                         slot_u8,
                         BuffRequest::shared_gear(
                             "wpn_type42_solemn_phalanx_others_atk",
-                            "肃阵队友攻刃",
                             BuffTarget::OtherAllies,
                             BuffStat::AtkPct,
                             ElemFilter::All,
@@ -135,7 +131,6 @@ pub(super) fn on_skill_cast_start(
                         slot_u8,
                         BuffRequest::shared_gear(
                             "wpn_type42_solemn_phalanx_vuln_will",
-                            "肃阵法术脆弱",
                             BuffTarget::Enemy,
                             BuffStat::Vuln,
                             ElemFilter::AllSpell,
@@ -157,7 +152,7 @@ pub(super) fn on_skill_cast_start(
             if val > 0.0 {
                 out.push(
                     slot_u8,
-                    BuffRequest::self_dmg(key, "遗忘法术增伤", ElemFilter::AllSpell, val, 20_000),
+                    BuffRequest::self_dmg(key, ElemFilter::AllSpell, val, 20_000),
                 );
             }
         }
@@ -168,7 +163,6 @@ pub(super) fn on_skill_cast_start(
                     slot_u8,
                     BuffRequest::self_dmg(
                         "wpn_khravengger_cryst",
-                        "赫拉芬格寒冷增伤",
                         ElemFilter::Exact(Elem::Cryst),
                         val,
                         15_000,
@@ -183,7 +177,6 @@ pub(super) fn on_skill_cast_start(
                 slot_u8,
                 BuffRequest::new(
                     "wpn_forgeborn_scathe_norm",
-                    "熔铸火焰普攻增伤",
                     BuffTarget::SelfOnly,
                     BuffStat::DmgBonus(SkillMask::ATTACK),
                     ElemFilter::All,
@@ -198,7 +191,6 @@ pub(super) fn on_skill_cast_start(
                     slot_u8,
                     BuffRequest::self_atk(
                         "wpn_blessing_of_lustrous_carmine_atk",
-                        "渡虹攻刃",
                         wp.vals[0],
                         20_000,
                     ),
@@ -209,7 +201,6 @@ pub(super) fn on_skill_cast_start(
                     slot_u8,
                     BuffRequest::shared_gear(
                         "wpn_blessing_of_lustrous_carmine_fire",
-                        "渡虹全队火伤",
                         BuffTarget::AllAllies,
                         BuffStat::DmgBonus(SkillMask::ALL),
                         ElemFilter::Exact(Elem::Fire),
@@ -227,7 +218,6 @@ pub(super) fn on_skill_cast_start(
                 slot_u8,
                 BuffRequest::shared_gear(
                     "wpn_obj_arts_identifier_team",
-                    "OBJ术识全队增伤",
                     BuffTarget::AllAllies,
                     BuffStat::DmgBonus(SkillMask::ALL),
                     ElemFilter::All,
@@ -291,7 +281,6 @@ pub(super) fn on_buff_applied(
                 ctx.owner_slot,
                 BuffRequest::shared_gear(
                     "wpn_spell_taken_vuln",
-                    "武器法术易伤",
                     BuffTarget::Enemy,
                     BuffStat::Vuln,
                     ElemFilter::AllSpell,
@@ -327,7 +316,6 @@ pub(super) fn on_buff_applied(
                             ctx.owner_slot,
                             BuffRequest::shared_gear(
                                 "wpn_jade_vessel_vuln",
-                                "余众易伤",
                                 BuffTarget::Enemy,
                                 BuffStat::Vuln,
                                 ElemFilter::All,
@@ -356,7 +344,6 @@ pub(super) fn on_buff_applied(
                             ctx.owner_slot,
                             BuffRequest::new(
                                 "wpn_mountain_bearer_vuln_attr",
-                                "扶山全属性",
                                 BuffTarget::SelfOnly,
                                 BuffStat::AllAttrPct,
                                 ElemFilter::All,
@@ -384,7 +371,6 @@ pub(super) fn on_skill_sp_recovered(
                     owner_slot,
                     BuffRequest::self_dmg(
                         "wpn_never_rest_self",
-                        "不知归自身物伤",
                         ElemFilter::Exact(Elem::Physical),
                         wp.vals[0],
                         20_000,
@@ -396,7 +382,6 @@ pub(super) fn on_skill_sp_recovered(
                     owner_slot,
                     BuffRequest::other_allies_dmg(
                         "wpn_never_rest_others",
-                        "不知归队友物伤",
                         ElemFilter::Exact(Elem::Physical),
                         wp.vals[1],
                         20_000,
@@ -408,7 +393,6 @@ pub(super) fn on_skill_sp_recovered(
             owner_slot,
             BuffRequest::shared_gear(
                 "wpn_thermite_cutter_team_atk",
-                "热熔切割器全队攻刃",
                 BuffTarget::AllAllies,
                 BuffStat::AtkPct,
                 ElemFilter::All,
@@ -421,7 +405,7 @@ pub(super) fn on_skill_sp_recovered(
             let max_st = (wp.vals[3].round() as u8).clamp(1, 5);
             out.push(
                 owner_slot,
-                BuffRequest::team_atk("wpn_sweet_deal_atk", "甜心契约全队攻刃", wp.vals[0], dur)
+                BuffRequest::team_atk("wpn_sweet_deal_atk", wp.vals[0], dur)
                     .with_stack_mode(BuffStackMode::SharedStack { max_stacks: max_st }),
             );
         }
@@ -464,7 +448,6 @@ pub(super) fn on_heal_proc(
                 ctx.healer_slot,
                 BuffRequest::shared_gear(
                     "wpn_chivalric_virtues_team_atk",
-                    "骑士精神全队攻刃",
                     BuffTarget::AllAllies,
                     BuffStat::AtkPct,
                     ElemFilter::All,

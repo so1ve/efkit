@@ -1,7 +1,7 @@
-use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{TargetStateReq, ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder,
+    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder,
     HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
     ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
     hash_remain_bucket,
@@ -24,10 +24,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    battle_replace_label: SkillLabel,
-    battle_attach_label: SkillLabel,
-    battle_explode_label: SkillLabel,
     attack_chain: AttackChainSpec,
     bomb_mult: f64,
     bomb_dur_ms: u64,
@@ -53,10 +49,6 @@ impl OperatorKit for Kit {
         let slow_bonus = view.talent_val(0, "dmg_up", 0.0);
 
         Self {
-            skills: view.skill_labels(),
-            battle_replace_label: view.battle_sub("替换引爆"),
-            battle_attach_label: view.battle_sub("挂载"),
-            battle_explode_label: view.battle_sub("起爆"),
             attack_chain: view.standard_attack_chain(Elem::Natural),
             bomb_mult: bb_val(&bbb, "atk_scale", 4.2),
             bomb_dur_ms: ((bb_val(&bbb, "duration", 3.0) + 1.0) * 1000.0).round() as u64,
@@ -76,6 +68,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::SubCore
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::TargetCrystOrNaturalTwoStacks
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -103,33 +99,31 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             260,
             740,
             Cue::BattleStickBomb,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "挂减速炸弹";
+        battle.cue_hint_key = "attach_slow_bomb";
         out.push(battle);
 
         let can_combo = matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
             && view.target_inflict_stacks >= 2;
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "免费赠礼尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if !can_combo {
             Some(MoveBlock::NeedsTargetState {
-                hint: "需目标带有2层以上寒冷或自然附着触发免费赠礼",
+                state: TargetStateReq::CrystOrNaturalInflict,
+                min_stacks: Some(2),
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             660,
@@ -137,7 +131,7 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.consumes_combo_prompt = false;
-        combo.cue_hint = "补1层附着";
+        combo.cue_hint_key = "add_inflict_stack";
         combo.visual_tag = "inflict";
         combo.elem_hint = view.target_inflict_elem;
         out.push(combo);
@@ -145,7 +139,7 @@ impl OperatorKit for Kit {
         let bomb_live = state.bomb_expires_ms > view.combat_ms;
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1250,
             880,
@@ -153,10 +147,10 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         if bomb_live {
-            ult.cue_hint = "提前引爆炸弹";
+            ult.cue_hint_key = "early_detonate_bomb";
             ult.derived_policy_key = Some("fluorite_early_bomb");
         } else {
-            ult.cue_hint = "四连补附着";
+            ult.cue_hint_key = "quad_inflict";
         }
         out.push(ult);
     }
@@ -187,7 +181,7 @@ impl OperatorKit for Kit {
                         Elem::Natural,
                         self.bomb_mult,
                         HitSkillKind::Battle,
-                        self.battle_replace_label,
+                        "fluorite_battle_replace",
                         10.0,
                     );
                     hit.extra_dmg_bonus = slow_bonus;
@@ -202,7 +196,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     0.4,
                     HitSkillKind::Battle,
-                    self.battle_attach_label,
+                    "fluorite_battle_attach",
                     0.0,
                 );
                 attach.extra_dmg_bonus = self.slow_dmg_bonus;
@@ -221,7 +215,7 @@ impl OperatorKit for Kit {
                         Elem::Natural,
                         self.bomb_mult,
                         HitSkillKind::Battle,
-                        self.battle_explode_label,
+                        "fluorite_battle_explode",
                         10.0,
                     );
                     hit.extra_dmg_bonus = slow_bonus;
@@ -243,7 +237,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 );
                 hit.extra_dmg_bonus = slow_bonus;
@@ -282,7 +276,7 @@ impl OperatorKit for Kit {
                     Elem::Natural,
                     mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     15.0,
                 );
                 hit.hit_segments = 4;
@@ -303,15 +297,16 @@ impl OperatorKit for Kit {
             let rem = (state.bomb_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Natural,
-                label: "黏弹".to_string(),
-                value_text: format!("{rem:.1}s"),
+                badge_key: "fluorite_bomb".to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(self.bomb_dur_ms as f64 / 1000.0),
+                value: None,
             });
         }
     }
@@ -320,9 +315,6 @@ impl OperatorKit for Kit {
         out.push(DerivedPolicyMeta {
             key: "fluorite_early_bomb".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
-            operator_name: Self::OP.zh_name().to_string(),
-            title: format!("{} 大招提前引爆黏附炸弹", Self::OP.zh_name()),
-            detail: "小惊喜倒计时结束前施放巅峰闹剧提前引爆，获得 +30% 爆炸伤害并立即施加自然附着。".to_string(),
         });
     }
 }

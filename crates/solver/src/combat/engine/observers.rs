@@ -1,6 +1,6 @@
 use crate::combat::api::{
     ActorActionSpan, BuffCoverageSpan, ChainStageSpan, CinematicSpan, DamageBreakdownReport, Elem,
-    HitTickReport, HudKeyframe,
+    EnemyBadgeEntry, HitTickReport, HudKeyframe, MoveBlockReason,
 };
 use crate::combat::equipment::SlotDamageSensitivity;
 
@@ -9,12 +9,12 @@ pub struct ExecutedCueRecord {
     pub press_number: Option<u32>,
     pub resolved_slot: u8,
     pub operator_id: String,
-    pub operator_name: String,
-    pub action_label: String,
-    pub short_label: String,
+    pub action_key: String,
+    pub variant_key: Option<String>,
     pub form_id: String,
     pub icon_kind: String,
-    pub cue_badge: String,
+    pub cue_hint_key: String,
+    pub cue_hint_sec: Option<f64>,
     pub visual_tag: String,
     pub elem_hint: Option<Elem>,
     pub is_off_field: bool,
@@ -26,11 +26,11 @@ pub struct ExecutedCueRecord {
     pub sp_before: f64,
     pub sp_after: f64,
     pub sp_cost: f64,
-    pub sp_delta_note: String,
+    pub sp_delta: f64,
     pub ult_pct_after: [f64; 4],
-    pub enemy_badges: Vec<String>,
+    pub enemy_badges: Vec<EnemyBadgeEntry>,
     pub covered_buffs: Vec<String>,
-    pub blocked_reason: Option<String>,
+    pub blocked_reason: Option<MoveBlockReason>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -38,7 +38,7 @@ pub struct StepDamageBucket {
     pub direct: f64,
     pub reaction: f64,
     pub follow_up: f64,
-    pub follow_up_operator: Option<String>,
+    pub follow_up_operator_id: Option<String>,
     pub primary_breakdown: Option<DamageBreakdownReport>,
     pub primary_max_hit: f64,
     pub reaction_breakdown: Option<DamageBreakdownReport>,

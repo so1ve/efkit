@@ -39,7 +39,6 @@ fn try_trigger_eternal_xiranite(
         owner_slot,
         BuffRequest::shared_gear(
             SUIT_BUFF_ETERNAL_XIRANITE_OTHERS_DMG,
-            "长息队友增伤",
             BuffTarget::OtherAllies,
             BuffStat::DmgBonus(SkillMask::ALL),
             ElemFilter::All,
@@ -66,7 +65,6 @@ pub(super) fn on_skill_cast_start(
                     member_slot,
                     BuffRequest::new(
                         "suit_type50_yinglung_next_combo",
-                        "应龙连携增伤",
                         BuffTarget::SelfOnly,
                         BuffStat::DmgBonus(SkillMask::COMBO),
                         ElemFilter::All,
@@ -97,7 +95,6 @@ pub(super) fn on_skill_cast_start(
                 ctx.caster_slot,
                 BuffRequest::new(
                     "suit_bonekrusha_cross_skill",
-                    "碾骨技能增伤",
                     BuffTarget::SelfOnly,
                     stat,
                     ElemFilter::All,
@@ -159,7 +156,6 @@ pub(super) fn on_skill_sp_recovered(
             owner_slot,
             BuffRequest::shared_gear(
                 SUIT_BUFF_FRONTIERS_TEAM_DMG,
-                "拓荒全队增伤",
                 BuffTarget::AllAllies,
                 BuffStat::DmgBonus(SkillMask::ALL),
                 ElemFilter::All,
@@ -179,7 +175,6 @@ pub(super) fn on_heal_proc(ctx: &GearHealCtx<'_>, out: &mut GearBuffBuf) {
             ctx.healer_slot,
             BuffRequest::shared_gear(
                 SUIT_BUFF_LYNX_DMG_RED,
-                "生物辅助全队减伤",
                 BuffTarget::AllAllies,
                 BuffStat::DmgReduction,
                 ElemFilter::All,
@@ -201,7 +196,6 @@ pub(super) fn on_arts_burst(
             ctx.owner_slot,
             BuffRequest::self_dmg(
                 "suit_tide_surge_spell",
-                "潮涌法术增伤",
                 ElemFilter::AllSpell,
                 sp.val2,
                 15_000,
@@ -234,7 +228,6 @@ pub(super) fn on_arts_anomaly_applied(ctx: &GearArtsAnomalyCtx<'_>, out: &mut Ge
             ctx.owner_slot,
             BuffRequest::self_dmg(
                 "suit_hot_work_fire",
-                "动火用灼热增伤",
                 ElemFilter::Exact(Elem::Fire),
                 sp.val1,
                 10_000,
@@ -244,7 +237,6 @@ pub(super) fn on_arts_anomaly_applied(ctx: &GearArtsAnomalyCtx<'_>, out: &mut Ge
             ctx.owner_slot,
             BuffRequest::self_dmg(
                 "suit_hot_work_nat",
-                "动火用自然增伤",
                 ElemFilter::Exact(Elem::Natural),
                 sp.val2,
                 10_000,
@@ -254,7 +246,6 @@ pub(super) fn on_arts_anomaly_applied(ctx: &GearArtsAnomalyCtx<'_>, out: &mut Ge
             ctx.owner_slot,
             BuffRequest::self_dmg(
                 "suit_pulser_labs_pulse",
-                "脉冲式电磁增伤",
                 ElemFilter::Exact(Elem::Pulse),
                 sp.val1,
                 10_000,
@@ -264,7 +255,6 @@ pub(super) fn on_arts_anomaly_applied(ctx: &GearArtsAnomalyCtx<'_>, out: &mut Ge
             ctx.owner_slot,
             BuffRequest::self_dmg(
                 "suit_pulser_labs_cryst",
-                "脉冲式寒冷增伤",
                 ElemFilter::Exact(Elem::Cryst),
                 sp.val2,
                 10_000,
@@ -332,7 +322,6 @@ pub(super) fn on_phys_break_consumed(
             owner_slot,
             BuffRequest::self_dmg(
                 "suit_grizzled_edge_phys",
-                "旧锋物理增伤",
                 ElemFilter::Exact(Elem::Physical),
                 sp.val1 * (consumed as f64) * mult,
                 20_000,
@@ -361,7 +350,7 @@ pub(super) fn on_phys_anomaly_extra_hits(
             Elem::Physical,
             sp.val1,
             HitSkillKind::Other,
-            "重装震击",
+            "suit_heavy_shockwave",
             sp.val2,
         ));
     }
@@ -457,7 +446,7 @@ pub(super) fn post_buff_hit_dmg_mods(
             if let SuitLocalState::Qingbo { stacks } = state {
                 let st = stacks.count(ctx.now_ms) as f64;
                 if st > 0.0 {
-                    out.add_traced("轻波叠层", sp.val1 * st);
+                    out.add_traced("suit_qingbo_stacks", sp.val1 * st);
                 }
             }
         }
@@ -473,7 +462,7 @@ pub(super) fn post_buff_hit_dmg_mods(
                     add += sp.val2;
                 }
                 if add > 0.0 {
-                    out.add_traced("轻超域", add);
+                    out.add_traced("suit_aethertech", add);
                 }
             }
         }
@@ -481,7 +470,7 @@ pub(super) fn post_buff_hit_dmg_mods(
             if let SuitLocalState::Xiranflow { stacks } = state {
                 let st = stacks.count(ctx.now_ms) as f64;
                 if st > 0.0 {
-                    out.add_traced("壤流叠层", sp.val1 * st);
+                    out.add_traced("suit_xiranflow_stacks", sp.val1 * st);
                 }
             }
         }

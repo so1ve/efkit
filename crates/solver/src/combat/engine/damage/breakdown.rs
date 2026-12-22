@@ -42,12 +42,13 @@ pub(super) fn record_hit_trace(
         elapsed_ms: ctx.elapsed_now,
         combat_ms: ctx.now,
         slot: ctx.slot_static.slot,
-        operator_name: ctx.slot_static.operator_name.to_string(),
+        operator_id: ctx.slot_static.operator_id.to_string(),
         program_index: prog_idx,
-        label: ctx.hit.label.to_owned_string(),
+        hit_key: ctx.hit.hit_key.to_string(),
         element: ctx.hit.elem,
         damage: ctx.total_expected,
         is_anchor_hit: ctx.hit.is_anchor_payoff,
+        is_final_strike: ctx.hit.is_final_strike,
         is_reaction: ctx.is_reaction,
         is_fixed_true_dmg: false,
         active_coverages: zone_trace.active_coverages,
@@ -63,8 +64,8 @@ pub(super) fn record_hit_trace(
             bucket.direct += ctx.total_expected;
         } else {
             bucket.follow_up += ctx.total_expected;
-            if bucket.follow_up_operator.is_none() {
-                bucket.follow_up_operator = Some(ctx.slot_static.operator_name.to_string());
+            if bucket.follow_up_operator_id.is_none() {
+                bucket.follow_up_operator_id = Some(ctx.slot_static.operator_id.to_string());
             }
         }
 
@@ -75,18 +76,15 @@ pub(super) fn record_hit_trace(
         };
         if want_bd {
             let bd = DamageBreakdownReport {
-                hit_label: ctx.hit.label.to_owned_string(),
+                hit_key: ctx.hit.hit_key.to_string(),
                 element: ctx.hit.elem,
                 is_reaction: ctx.is_reaction,
                 is_fixed_true_dmg: false,
+                base_atk: r.base_atk_total,
+                runtime_atk_pct: ctx.runtime_atk_pct,
+                ability_atk_scalar: ctx.ability_scalar,
                 panel_atk: r.panel_atk,
                 runtime_atk: ctx.runtime_atk,
-                atk_formula_note: format!(
-                    "基础{} x (1 + {:.1}%) x (1 + {:.1}%能力值)",
-                    r.base_atk_total,
-                    ctx.runtime_atk_pct * 100.0,
-                    ctx.ability_scalar * 100.0
-                ),
                 skill_multiplier: ctx.hit.mult,
                 level_coeff: ctx.level_coeff,
                 arts_intensity_mult: ctx.arts_mult,
@@ -122,7 +120,7 @@ pub(super) fn record_fixed_true_damage_trace(
     slot_idx: usize,
     slot_static: &SquadSlotStatic,
     amount: f64,
-    label: &'static str,
+    hit_key: &'static str,
 ) {
     let now = world.clock.combat_ms;
     let elapsed_now = world.clock.elapsed_ms;
@@ -133,12 +131,13 @@ pub(super) fn record_fixed_true_damage_trace(
         elapsed_ms: elapsed_now,
         combat_ms: now,
         slot: slot_static.slot,
-        operator_name: slot_static.operator_name.to_string(),
+        operator_id: slot_static.operator_id.to_string(),
         program_index: prog_idx,
-        label: label.to_string(),
+        hit_key: hit_key.to_string(),
         element: slot_static.panel.report.element,
         damage: amount,
         is_anchor_hit: false,
+        is_final_strike: false,
         is_reaction: false,
         is_fixed_true_dmg: true,
         active_coverages: Vec::new(),
@@ -152,8 +151,8 @@ pub(super) fn record_fixed_true_damage_trace(
             bucket.direct += amount;
         } else {
             bucket.follow_up += amount;
-            if bucket.follow_up_operator.is_none() {
-                bucket.follow_up_operator = Some(slot_static.operator_name.to_string());
+            if bucket.follow_up_operator_id.is_none() {
+                bucket.follow_up_operator_id = Some(slot_static.operator_id.to_string());
             }
         }
     }

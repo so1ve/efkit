@@ -39,16 +39,6 @@ impl Elem {
     pub const fn is_spell(self) -> bool {
         !matches!(self, Elem::Physical)
     }
-
-    pub const fn zh_label(self) -> &'static str {
-        match self {
-            Elem::Physical => "物理",
-            Elem::Fire => "灼热",
-            Elem::Pulse => "电磁",
-            Elem::Cryst => "寒冷",
-            Elem::Natural => "自然",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -67,6 +57,16 @@ impl AttrKey {
     pub const fn idx(self) -> usize {
         self as usize
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum SkillSlotKey {
+    Attack,
+    Battle,
+    Combo,
+    Ultimate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -90,14 +90,13 @@ pub enum ResolvedRole {
     PureSupport,
 }
 
-impl ResolvedRole {
-    pub const fn zh_label(self) -> &'static str {
-        match self {
-            ResolvedRole::PrimaryCore => "主C",
-            ResolvedRole::SubCore => "副C",
-            ResolvedRole::PureSupport => "辅助",
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RoleBadgeKey {
+    JetSubCore,
+    ArcaneWisd,
+    ArcaneWill,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -142,14 +141,6 @@ pub enum TierKey {
 }
 
 impl TierKey {
-    pub const fn zh_label(self) -> &'static str {
-        match self {
-            TierKey::Easy => "省心循环",
-            TierKey::Standard => "进阶标准",
-            TierKey::Limit => "极限上限",
-        }
-    }
-
     pub const fn safety_margin_ms(self) -> u64 {
         match self {
             TierKey::Easy => 1000,
@@ -176,9 +167,6 @@ pub enum DerivedMovePolicyMode {
 pub struct DerivedPolicyMeta {
     pub key: String,
     pub operator_id: String,
-    pub operator_name: String,
-    pub title: String,
-    pub detail: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -247,4 +235,221 @@ pub enum BuffScope {
     Team,
     #[serde(rename = "enemy")]
     Enemy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum BuffCategory {
+    #[default]
+    Buff,
+    Vuln,
+    Amp,
+    Shred,
+    Pool,
+    Field,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum BuffStatKind {
+    #[default]
+    AtkPct,
+    DmgBonus,
+    Amp,
+    DmgReduction,
+    Vuln,
+    ResShred,
+    CritRate,
+    CritDmg,
+    ArtsIntensity,
+    AllAttrPct,
+    ConductOmni,
+    CrushScale,
+    DamagePool,
+    Field,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CombatErrorCode {
+    InvalidInput,
+    EmptySquad,
+    UnknownOperator,
+    EmptyFocusSlot,
+    NoFeasibleSolution,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CombatError {
+    pub code: CombatErrorCode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub operator_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub detail: Option<String>,
+}
+
+impl CombatError {
+    pub fn simple(code: CombatErrorCode) -> Self {
+        Self {
+            code,
+            operator_id: None,
+            detail: None,
+        }
+    }
+
+    pub fn invalid_input(detail: impl Into<String>) -> Self {
+        Self {
+            code: CombatErrorCode::InvalidInput,
+            operator_id: None,
+            detail: Some(detail.into()),
+        }
+    }
+
+    pub fn unknown_operator(operator_id: impl Into<String>) -> Self {
+        Self {
+            code: CombatErrorCode::UnknownOperator,
+            operator_id: Some(operator_id.into()),
+            detail: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ComboTriggerKind {
+    FinalStrike,
+    FinalStrikeCleanTarget,
+    FinalStrikeFrozenTarget,
+    FinalStrikePulseInflict,
+    FinalStrikePulseInflictOrConduct,
+    FinalStrikePhysVulnOrFracture,
+    FinalStrikeDepleteCrystal,
+    FinalStrikeThunderBody,
+    AllyComboHit,
+    TargetStaggered,
+    TargetArmorBreak,
+    TargetMaxArmorBreak,
+    TargetThreeArmorBreak,
+    ArmorBreakConsumed,
+    TargetBreakAndArtsInflict,
+    TargetFrozen,
+    TargetBurningOrCorrupt,
+    TargetControlledInZone,
+    TargetCrystOrNaturalTwoStacks,
+    TargetCrystThreeStacks,
+    ArtsInflictApplied,
+    NaturalOrTwoArtsInflict,
+    ArtsInflictOrBreakOnFocus,
+    ArtsInflictOnFocus,
+    PhysAnomalyOnFocus,
+    ArtsAnomalyApplied,
+    ArtsInflictOrAnomalyOrCrystalConsumed,
+    ConductAppliedOrConsumed,
+    FireInflictConsumed,
+    CrystOrFireInflictConsumed,
+    CrystInflictOrSpellBurst,
+    NaturalInflictOrSpellBurstWithWeapon,
+    ArtsAnomalyOrConsumeWhileSinging,
+    RevelationEightStacks,
+    ReactiveEnemyCharge,
+    ReactiveAllyHit,
+    ReactiveEnemyAttack,
+    ReactiveAllyLowHp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum DummyTriggerKind {
+    EnemyCharge,
+    AllyHit,
+    EnemyAttack,
+    AllyLowHp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum TargetStateReq {
+    ArtsInflict,
+    ArmorBreak,
+    CrystInflict,
+    CrystOrNaturalInflict,
+    MaxStacks,
+    Staggered,
+    Frozen,
+    BurningOrCorrupt,
+    BreakAndArtsInflict,
+    Controlled,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MoveBlockReason {
+    InsufficientSp {
+        required: f64,
+    },
+    InsufficientEnergy {
+        required: f64,
+        deficit: f64,
+    },
+    ActorBusy {
+        remain_ms: u32,
+    },
+    RequiresOnFieldController,
+    SkillOnCooldown {
+        skill: SkillSlotKey,
+        remain_ms: u32,
+    },
+    StanceSwitchCooldown {
+        remain_ms: u32,
+    },
+    MissingComboPrompt {
+        trigger: ComboTriggerKind,
+    },
+    NeedsFinalStrikes {
+        remaining: u8,
+        skill: SkillSlotKey,
+    },
+    NeedsTargetState {
+        state: TargetStateReq,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        min_stacks: Option<u8>,
+    },
+    NeedsField {
+        key: String,
+    },
+    NeedsDamagePool,
+    AlreadyInStance {
+        key: String,
+    },
+    NeedsPriorState {
+        key: String,
+    },
+    DummyUnsupportedTrigger {
+        trigger: DummyTriggerKind,
+    },
+    CueWaitInflightDamage,
+    CueWaitUltP2Open,
+    CueWaitFinalStrike,
+    HorizonExceeded,
+    OperatorNotInSquad {
+        operator_id: String,
+    },
+    DerivedUnavailable,
+    PrerequisiteNotMet,
+    WaitTimeout,
+    HoldTimeout {
+        hold_kind: HoldKind,
+    },
 }

@@ -1,5 +1,4 @@
-use crate::combat::api::Elem;
-use crate::combat::catalog::SkillLabel;
+use crate::combat::api::{ComboTriggerKind, Elem};
 
 use super::LocalCueEnum;
 use super::types::{
@@ -13,10 +12,11 @@ pub struct HitOrder {
     pub elem: Elem,
     pub mult: f64,
     pub kind: HitSkillKind,
-    pub label: SkillLabel,
+    pub hit_key: &'static str,
     pub poise: f64,
     pub hit_segments: u8,
     pub is_anchor_payoff: bool,
+    pub is_final_strike: bool,
     pub extra_crit_rate: f64,
     pub extra_crit_dmg: f64,
     pub extra_dmg_bonus: f64,
@@ -29,17 +29,18 @@ impl HitOrder {
         elem: Elem,
         mult: f64,
         kind: HitSkillKind,
-        label: impl Into<SkillLabel>,
+        hit_key: &'static str,
         poise: f64,
     ) -> Self {
         Self {
             elem,
             mult,
             kind,
-            label: label.into(),
+            hit_key,
             poise,
             hit_segments: 1,
             is_anchor_payoff: false,
+            is_final_strike: false,
             extra_crit_rate: 0.0,
             extra_crit_dmg: 0.0,
             extra_dmg_bonus: 0.0,
@@ -52,7 +53,6 @@ impl HitOrder {
 #[derive(Clone, Copy, Debug)]
 pub struct BuffRequest {
     pub key: &'static str,
-    pub label: &'static str,
     pub target: BuffTarget,
     pub stat: BuffStat,
     pub elem_filter: ElemFilter,
@@ -66,7 +66,6 @@ impl BuffRequest {
     #[inline]
     pub const fn new(
         key: &'static str,
-        label: &'static str,
         target: BuffTarget,
         stat: BuffStat,
         elem_filter: ElemFilter,
@@ -75,7 +74,6 @@ impl BuffRequest {
     ) -> Self {
         Self {
             key,
-            label,
             target,
             stat,
             elem_filter,
@@ -89,27 +87,20 @@ impl BuffRequest {
     #[inline]
     pub const fn shared_gear(
         key: &'static str,
-        label: &'static str,
         target: BuffTarget,
         stat: BuffStat,
         elem_filter: ElemFilter,
         value: f64,
         dur_combat_ms: u64,
     ) -> Self {
-        Self::new(key, label, target, stat, elem_filter, value, dur_combat_ms)
+        Self::new(key, target, stat, elem_filter, value, dur_combat_ms)
             .with_stack_mode(BuffStackMode::SharedAura)
     }
 
     #[inline]
-    pub const fn self_atk(
-        key: &'static str,
-        label: &'static str,
-        value: f64,
-        dur_combat_ms: u64,
-    ) -> Self {
+    pub const fn self_atk(key: &'static str, value: f64, dur_combat_ms: u64) -> Self {
         Self::new(
             key,
-            label,
             BuffTarget::SelfOnly,
             BuffStat::AtkPct,
             ElemFilter::All,
@@ -121,14 +112,12 @@ impl BuffRequest {
     #[inline]
     pub const fn self_dmg(
         key: &'static str,
-        label: &'static str,
         elem_filter: ElemFilter,
         value: f64,
         dur_combat_ms: u64,
     ) -> Self {
         Self::new(
             key,
-            label,
             BuffTarget::SelfOnly,
             BuffStat::DmgBonus(SkillMask::ALL),
             elem_filter,
@@ -138,15 +127,9 @@ impl BuffRequest {
     }
 
     #[inline]
-    pub const fn team_atk(
-        key: &'static str,
-        label: &'static str,
-        value: f64,
-        dur_combat_ms: u64,
-    ) -> Self {
+    pub const fn team_atk(key: &'static str, value: f64, dur_combat_ms: u64) -> Self {
         Self::new(
             key,
-            label,
             BuffTarget::AllAllies,
             BuffStat::AtkPct,
             ElemFilter::All,
@@ -158,14 +141,12 @@ impl BuffRequest {
     #[inline]
     pub const fn team_dmg(
         key: &'static str,
-        label: &'static str,
         elem_filter: ElemFilter,
         value: f64,
         dur_combat_ms: u64,
     ) -> Self {
         Self::new(
             key,
-            label,
             BuffTarget::AllAllies,
             BuffStat::DmgBonus(SkillMask::ALL),
             elem_filter,
@@ -177,14 +158,12 @@ impl BuffRequest {
     #[inline]
     pub const fn team_amp(
         key: &'static str,
-        label: &'static str,
         elem_filter: ElemFilter,
         value: f64,
         dur_combat_ms: u64,
     ) -> Self {
         Self::new(
             key,
-            label,
             BuffTarget::AllAllies,
             BuffStat::Amp,
             elem_filter,
@@ -194,15 +173,9 @@ impl BuffRequest {
     }
 
     #[inline]
-    pub const fn team_arts(
-        key: &'static str,
-        label: &'static str,
-        value: f64,
-        dur_combat_ms: u64,
-    ) -> Self {
+    pub const fn team_arts(key: &'static str, value: f64, dur_combat_ms: u64) -> Self {
         Self::new(
             key,
-            label,
             BuffTarget::AllAllies,
             BuffStat::ArtsIntensity,
             ElemFilter::All,
@@ -212,15 +185,9 @@ impl BuffRequest {
     }
 
     #[inline]
-    pub const fn other_allies_atk(
-        key: &'static str,
-        label: &'static str,
-        value: f64,
-        dur_combat_ms: u64,
-    ) -> Self {
+    pub const fn other_allies_atk(key: &'static str, value: f64, dur_combat_ms: u64) -> Self {
         Self::new(
             key,
-            label,
             BuffTarget::OtherAllies,
             BuffStat::AtkPct,
             ElemFilter::All,
@@ -232,14 +199,12 @@ impl BuffRequest {
     #[inline]
     pub const fn other_allies_dmg(
         key: &'static str,
-        label: &'static str,
         elem_filter: ElemFilter,
         value: f64,
         dur_combat_ms: u64,
     ) -> Self {
         Self::new(
             key,
-            label,
             BuffTarget::OtherAllies,
             BuffStat::DmgBonus(SkillMask::ALL),
             elem_filter,
@@ -251,14 +216,12 @@ impl BuffRequest {
     #[inline]
     pub const fn enemy_vuln(
         key: &'static str,
-        label: &'static str,
         elem_filter: ElemFilter,
         value: f64,
         dur_combat_ms: u64,
     ) -> Self {
         Self::new(
             key,
-            label,
             BuffTarget::Enemy,
             BuffStat::Vuln,
             elem_filter,
@@ -270,14 +233,12 @@ impl BuffRequest {
     #[inline]
     pub const fn enemy_res_shred(
         key: &'static str,
-        label: &'static str,
         elem_filter: ElemFilter,
         value: f64,
         dur_combat_ms: u64,
     ) -> Self {
         Self::new(
             key,
-            label,
             BuffTarget::Enemy,
             BuffStat::ResShred,
             elem_filter,
@@ -358,15 +319,14 @@ pub enum WorldEffect {
     OpenDamageRecordingPool {
         rate: f64,
         dur_combat_ms: u64,
-        label: &'static str,
+        key: &'static str,
     },
     CloseDamageRecordingPool {
         poise: f64,
-        label: &'static str,
+        hit_key: &'static str,
     },
     OpenField {
         key: &'static str,
-        label: SkillLabel,
         visual_tag: &'static str,
         dur_combat_ms: u64,
         consume_on_plunge: bool,
@@ -376,7 +336,6 @@ pub enum WorldEffect {
     },
     AttachToTarget {
         key: &'static str,
-        label: &'static str,
         visual_tag: &'static str,
         consume_on: AttachmentConsumeOn,
         linked_buff: Option<BuffRequest>,
@@ -385,7 +344,7 @@ pub enum WorldEffect {
         key: &'static str,
     },
     OpenComboOpportunity {
-        reason: &'static str,
+        trigger: ComboTriggerKind,
         dur_combat_ms: u64,
         consumed_stacks: u8,
         elem: Option<Elem>,

@@ -1,462 +1,490 @@
 ---
 source: crates/solver/tests/combat_presets.rs
+assertion_line: 709
 expression: snaps
 ---
 hybrid_laevatain_rossi_dream:
   easy:
-    main_control: 莱万汀
-    cycle_badge: 2轮充能+爆发 (11.8s)
+    main_control: laevatain
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 11.8
     elapsed_dps_k: 53
     button_presses: 9
   standard:
-    main_control: 莱万汀
-    cycle_badge: 2轮充能+爆发 (11.8s)
+    main_control: laevatain
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 11.8
     elapsed_dps_k: 53.1
     button_presses: 9
   limit:
-    main_control: 莱万汀
-    cycle_badge: 2轮充能+爆发 (11.8s)
+    main_control: laevatain
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 11.8
     elapsed_dps_k: 53.1
     button_presses: 9
   std_loadout:
-    - "莱万汀: wpn_sword_0006 / suit_atk02"
-    - "洛茜: wpn_sword_0022 / suit_atk02"
-    - "狼卫: wpn_pistol_0009 / suit_fire_natr01"
-    - "洁尔佩塔: wpn_funnel_0011 / suit_atk02"
+    - "laevatain: wpn_sword_0006 / suit_atk02"
+    - "rossi: wpn_sword_0022 / suit_atk02"
+    - "wulfgard: wpn_pistol_0009 / suit_fire_natr01"
+    - "gilberta: wpn_funnel_0011 / suit_atk02"
   std_mastery:
-    - "莱万汀: 连携 > 普攻"
-    - "洛茜: 终结 > 连携 > 战技"
-    - "狼卫: 连携"
-    - "洁尔佩塔: 连携 > 战技"
+    - "laevatain: combo > attack"
+    - "rossi: ultimate > combo > battle"
+    - "wulfgard: combo"
+    - "gilberta: combo > battle"
   std_steps:
-    - "#1 洛茜 血红之影"
-    - "#2 洛茜 血红之影"
-    - "#3 洁尔佩塔 秘杖 引力模式"
-    - "#4 狼卫 爆裂手雷 β型"
-    - "#5 洛茜 燎影时刻"
-    - "#6 洛茜 燎影时刻 二段"
-    - "#7 莱万汀 沸腾"
-    - "#8 洛茜 “利爪”奇袭"
-    - "#9 洁尔佩塔 秘杖 矩阵位移"
+    - "#1 rossi battle"
+    - "#2 rossi battle"
+    - "#3 gilberta battle"
+    - "#4 wulfgard combo"
+    - "#5 rossi combo"
+    - "#6 rossi rossi_combo_p2"
+    - "#7 laevatain combo"
+    - "#8 rossi ultimate"
+    - "#9 gilberta combo"
 hybrid_rossi_ember_wheelchair:
   easy:
-    main_control: 洛茜
-    cycle_badge: 2轮充能+爆发 (52.9s)
+    main_control: rossi
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 52.9
     elapsed_dps_k: 29.6
     button_presses: 18
   standard:
-    main_control: 洛茜
-    cycle_badge: 3轮充能+爆发 (58.7s)
+    main_control: rossi
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 58.7
     elapsed_dps_k: 30.5
     button_presses: 19
   limit:
-    main_control: 洛茜
-    cycle_badge: 3轮充能+爆发 (60.0s)
+    main_control: rossi
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 60
     elapsed_dps_k: 30.5
     button_presses: 20
   std_loadout:
-    - "洛茜: wpn_sword_0022 / suit_criti01"
-    - "余烬: wpn_claym_0007 / suit_pulse_cryst01"
-    - "狼卫: wpn_pistol_0009 / suit_fire_natr01"
-    - "骏卫: wpn_sword_0016 / suit_atb01"
+    - "rossi: wpn_sword_0022 / suit_criti01"
+    - "ember: wpn_claym_0007 / suit_pulse_cryst01"
+    - "wulfgard: wpn_pistol_0009 / suit_fire_natr01"
+    - "pogranichnik: wpn_sword_0016 / suit_atb01"
   std_mastery:
-    - "洛茜: 普攻 > 连携 > 终结 > 战技"
-    - "余烬: 暂无需专精"
-    - "狼卫: 战技 > 连携"
-    - "骏卫: 战技 > 连携 = 终结"
+    - "rossi: attack > combo > ultimate > battle"
+    - "ember: none"
+    - "wulfgard: battle > combo"
+    - "pogranichnik: battle > combo = ultimate"
   std_steps:
-    - "#1 骏卫 粉碎阵线"
-    - "#2 洛茜 血红之影"
-    - "#3 洛茜 血红之影"
-    - "#4 骏卫 粉碎阵线"
-    - "#5 骏卫 盈月邀击"
-    - "#6 骏卫 粉碎阵线"
-    - "#7 洛茜 血红之影"
-    - "#8 骏卫 粉碎阵线"
-    - "#9 骏卫 粉碎阵线"
-    - "#10 狼卫 灼热弹痕"
-    - "#11 狼卫 爆裂手雷 β型"
-    - "#12 洛茜 燎影时刻"
-    - "#13 洛茜 燎影时刻 二段"
-    - "#14 骏卫 粉碎阵线"
-    - "#15 骏卫 盈月邀击"
-    - "#16 骏卫 盾卫旗队，上前"
-    - "#17 狼卫 狼之怒"
-    - "#18 狼卫 灼热弹痕"
-    - "#19 洛茜 “利爪”奇袭"
+    - "#1 pogranichnik battle"
+    - "#2 rossi battle"
+    - "#3 rossi battle"
+    - "#4 pogranichnik battle"
+    - "#5 pogranichnik combo"
+    - "#6 pogranichnik battle"
+    - "#7 rossi battle"
+    - "#8 pogranichnik battle"
+    - "#9 pogranichnik battle"
+    - "#10 wulfgard battle"
+    - "#11 wulfgard combo"
+    - "#12 rossi combo"
+    - "#13 rossi rossi_combo_p2"
+    - "#14 pogranichnik battle"
+    - "#15 pogranichnik combo"
+    - "#16 pogranichnik ultimate"
+    - "#17 wulfgard ultimate"
+    - "#18 wulfgard battle"
+    - "#19 rossi ultimate"
 hybrid_z7_action_team:
   easy:
-    main_control: 埃特拉
-    cycle_badge: 2轮充能+爆发 (36.6s)
+    main_control: estella
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 36.6
     elapsed_dps_k: 19.5
     button_presses: 14
   standard:
-    main_control: 埃特拉
-    cycle_badge: 2轮充能+爆发 (36.6s)
+    main_control: estella
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 36.6
     elapsed_dps_k: 19.5
     button_presses: 14
   limit:
-    main_control: 埃特拉
-    cycle_badge: 2轮充能+爆发 (36.6s)
+    main_control: estella
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 36.6
     elapsed_dps_k: 19.5
     button_presses: 14
   std_loadout:
-    - "埃特拉: wpn_lance_0011 / suit_phy01"
-    - "秋栗: wpn_sword_0012 / suit_attri01"
-    - "安塔尔: wpn_funnel_0008 / suit_atk02"
-    - "萤石: wpn_pistol_0005 / suit_atb01"
+    - "estella: wpn_lance_0011 / suit_phy01"
+    - "akekuri: wpn_sword_0012 / suit_attri01"
+    - "antal: wpn_funnel_0008 / suit_atk02"
+    - "fluorite: wpn_pistol_0005 / suit_atb01"
   std_mastery:
-    - "埃特拉: 连携 = 普攻 > 终结 = 战技"
-    - "秋栗: 战技 > 连携"
-    - "安塔尔: 连携"
-    - "萤石: 战技 = 连携"
+    - "estella: combo = attack > ultimate = battle"
+    - "akekuri: battle > combo"
+    - "antal: combo"
+    - "fluorite: battle = combo"
   std_steps:
-    - "#1 萤石 小惊喜"
-    - "#2 安塔尔 磁暴试验场"
-    - "#3 埃特拉 凝声"
-    - "#4 萤石 免费赠礼"
-    - "#5 埃特拉 凝声"
-    - "#6 埃特拉 失真"
-    - "#7 秋栗 热情迸发"
-    - "#8 秋栗 热情迸发"
-    - "#9 埃特拉 凝声"
-    - "#10 安塔尔 磁暴试验场"
-    - "#11 埃特拉 失真"
-    - "#12 埃特拉 凝声"
-    - "#13 秋栗 快闪冲击"
-    - "#14 埃特拉 震音"
+    - "#1 fluorite battle"
+    - "#2 antal combo"
+    - "#3 estella battle"
+    - "#4 fluorite combo"
+    - "#5 estella battle"
+    - "#6 estella combo"
+    - "#7 akekuri battle"
+    - "#8 akekuri battle"
+    - "#9 estella battle"
+    - "#10 antal combo"
+    - "#11 estella combo"
+    - "#12 estella battle"
+    - "#13 akekuri combo"
+    - "#14 estella ultimate"
 phys_budget_mimino_purrchena:
   easy:
-    main_control: 管理员
-    cycle_badge: 2轮充能+爆发 (43.8s)
+    main_control: endministrator
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 43.8
     elapsed_dps_k: 32.7
     button_presses: 19
   standard:
-    main_control: 管理员
-    cycle_badge: 2轮充能+爆发 (41.9s)
+    main_control: endministrator
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 41.9
     elapsed_dps_k: 33.9
     button_presses: 19
   limit:
-    main_control: 管理员
-    cycle_badge: 2轮充能+爆发 (41.9s)
+    main_control: endministrator
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 41.9
     elapsed_dps_k: 33.9
     button_presses: 19
   std_loadout:
-    - "管理员: wpn_sword_0021 / suit_crush_fracture"
-    - "陈千语: wpn_sword_0011 / suit_atk02"
-    - "米米诺: wpn_pistol_0013 / suit_usp02"
-    - "噗切娜: wpn_sword_0023 / suit_pulse_cryst01"
+    - "endministrator: wpn_sword_0021 / suit_crush_fracture"
+    - "chen_qianyu: wpn_sword_0011 / suit_atk02"
+    - "mimino: wpn_pistol_0013 / suit_usp02"
+    - "purrchena: wpn_sword_0023 / suit_pulse_cryst01"
   std_mastery:
-    - "管理员: 连携 > 普攻 > 终结 = 战技"
-    - "陈千语: 终结 > 连携 > 战技"
-    - "米米诺: 战技 = 终结 > 连携"
-    - "噗切娜: 暂无需专精"
+    - "endministrator: combo > attack > ultimate = battle"
+    - "chen_qianyu: ultimate > combo > battle"
+    - "mimino: battle = ultimate > combo"
+    - "purrchena: none"
   std_steps:
-    - "#1 米米诺 抗敌突击战术 区域标记"
-    - "#2 陈千语 归穹宇"
-    - "#3 米米诺 逐次集中射击"
-    - "#4 管理员 锁闭序列"
-    - "#5 陈千语 见天河"
-    - "#6 管理员 构成序列"
-    - "#7 米米诺 抗敌突击战术 区域标记"
-    - "#8 陈千语 归穹宇"
-    - "#9 管理员 构成序列"
-    - "#10 陈千语 见天河"
-    - "#11 管理员 锁闭序列"
-    - "#12 米米诺 逐次集中射击"
-    - "#13 陈千语 归穹宇"
-    - "#14 管理员 构成序列"
-    - "#15 米米诺 直接瞄准射击"
-    - "#16 管理员 轰击序列"
-    - "#17 陈千语 见天河"
-    - "#18 管理员 锁闭序列"
-    - "#19 陈千语 冽风霜"
+    - "#1 mimino mimino_deploy"
+    - "#2 chen_qianyu battle"
+    - "#3 mimino combo"
+    - "#4 endministrator combo"
+    - "#5 chen_qianyu combo"
+    - "#6 endministrator battle"
+    - "#7 mimino mimino_deploy"
+    - "#8 chen_qianyu battle"
+    - "#9 endministrator battle"
+    - "#10 chen_qianyu combo"
+    - "#11 endministrator combo"
+    - "#12 mimino combo"
+    - "#13 chen_qianyu battle"
+    - "#14 endministrator battle"
+    - "#15 mimino ultimate"
+    - "#16 endministrator ultimate"
+    - "#17 chen_qianyu combo"
+    - "#18 endministrator combo"
+    - "#19 chen_qianyu ultimate"
 phys_da_pan_mimino_slam:
   easy:
-    main_control: 大潘
-    cycle_badge: 3轮充能+爆发 (53.6s)
+    main_control: da_pan
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 53.6
     elapsed_dps_k: 37
     button_presses: 26
   standard:
-    main_control: 大潘
-    cycle_badge: 3轮充能+爆发 (53.6s)
+    main_control: da_pan
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 53.6
     elapsed_dps_k: 37
     button_presses: 26
   limit:
-    main_control: 大潘
-    cycle_badge: 3轮充能+爆发 (53.6s)
+    main_control: da_pan
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 53.6
     elapsed_dps_k: 37.7
     button_presses: 26
   std_loadout:
-    - "大潘: wpn_claym_0004 / suit_phy01"
-    - "陈千语: wpn_sword_0011 / suit_phy01"
-    - "米米诺: wpn_pistol_0013 / suit_atb01"
-    - "骏卫: wpn_sword_0016 / suit_atb01"
+    - "da_pan: wpn_claym_0004 / suit_phy01"
+    - "chen_qianyu: wpn_sword_0011 / suit_phy01"
+    - "mimino: wpn_pistol_0013 / suit_atb01"
+    - "pogranichnik: wpn_sword_0016 / suit_atb01"
   std_mastery:
-    - "大潘: 普攻 > 连携 = 终结"
-    - "陈千语: 终结 > 战技 = 连携"
-    - "米米诺: 终结 = 战技 > 连携"
-    - "骏卫: 战技 > 连携 > 终结"
+    - "da_pan: attack > combo = ultimate"
+    - "chen_qianyu: ultimate > battle = combo"
+    - "mimino: ultimate = battle > combo"
+    - "pogranichnik: battle > combo > ultimate"
   std_steps:
-    - "#1 米米诺 抗敌突击战术 区域标记"
-    - "#2 陈千语 归穹宇"
-    - "#3 米米诺 逐次集中射击"
-    - "#4 陈千语 见天河"
-    - "#5 骏卫 粉碎阵线"
-    - "#6 骏卫 盈月邀击"
-    - "#7 骏卫 粉碎阵线"
-    - "#8 米米诺 抗敌突击战术 区域标记"
-    - "#9 陈千语 归穹宇"
-    - "#10 米米诺 逐次集中射击"
-    - "#11 陈千语 见天河"
-    - "#12 骏卫 粉碎阵线"
-    - "#13 骏卫 盈月邀击"
-    - "#14 骏卫 粉碎阵线"
-    - "#15 米米诺 抗敌突击战术 区域标记"
-    - "#16 陈千语 归穹宇"
-    - "#17 米米诺 逐次集中射击"
-    - "#18 陈千语 见天河"
-    - "#19 骏卫 粉碎阵线"
-    - "#20 骏卫 盈月邀击"
-    - "#21 骏卫 粉碎阵线"
-    - "#22 米米诺 直接瞄准射击"
-    - "#23 大潘 切丝入锅！"
-    - "#24 骏卫 盾卫旗队，上前"
-    - "#25 陈千语 冽风霜"
-    - "#26 大潘 加料！"
+    - "#1 mimino mimino_deploy"
+    - "#2 chen_qianyu battle"
+    - "#3 mimino combo"
+    - "#4 chen_qianyu combo"
+    - "#5 pogranichnik battle"
+    - "#6 pogranichnik combo"
+    - "#7 pogranichnik battle"
+    - "#8 mimino mimino_deploy"
+    - "#9 chen_qianyu battle"
+    - "#10 mimino combo"
+    - "#11 chen_qianyu combo"
+    - "#12 pogranichnik battle"
+    - "#13 pogranichnik combo"
+    - "#14 pogranichnik battle"
+    - "#15 mimino mimino_deploy"
+    - "#16 chen_qianyu battle"
+    - "#17 mimino combo"
+    - "#18 chen_qianyu combo"
+    - "#19 pogranichnik battle"
+    - "#20 pogranichnik combo"
+    - "#21 pogranichnik battle"
+    - "#22 mimino ultimate"
+    - "#23 da_pan ultimate"
+    - "#24 pogranichnik ultimate"
+    - "#25 chen_qianyu ultimate"
+    - "#26 da_pan combo"
 phys_endministrator_mimino_pogranichnik:
   easy:
-    main_control: 管理员
-    cycle_badge: 2轮充能+爆发 (40.9s)
+    main_control: endministrator
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 40.9
     elapsed_dps_k: 45.1
     button_presses: 22
   standard:
-    main_control: 管理员
-    cycle_badge: 2轮充能+爆发 (34.2s)
+    main_control: endministrator
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 34.2
     elapsed_dps_k: 45.8
     button_presses: 20
   limit:
-    main_control: 管理员
-    cycle_badge: 2轮充能+爆发 (34.2s)
+    main_control: endministrator
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
     elapsed_sec: 34.2
     elapsed_dps_k: 45.8
     button_presses: 20
   std_loadout:
-    - "管理员: wpn_sword_0021 / suit_phy01"
-    - "陈千语: wpn_sword_0011 / suit_atk02"
-    - "米米诺: wpn_pistol_0013 / suit_combo_cd01"
-    - "骏卫: wpn_sword_0016 / suit_atb01"
+    - "endministrator: wpn_sword_0021 / suit_phy01"
+    - "chen_qianyu: wpn_sword_0011 / suit_atk02"
+    - "mimino: wpn_pistol_0013 / suit_combo_cd01"
+    - "pogranichnik: wpn_sword_0016 / suit_atb01"
   std_mastery:
-    - "管理员: 普攻 > 终结 = 连携"
-    - "陈千语: 终结 > 连携 = 战技"
-    - "米米诺: 战技 = 终结 > 连携"
-    - "骏卫: 战技 > 连携 > 终结"
+    - "endministrator: attack > ultimate = combo"
+    - "chen_qianyu: ultimate > combo = battle"
+    - "mimino: battle = ultimate > combo"
+    - "pogranichnik: battle > combo > ultimate"
   std_steps:
-    - "#1 米米诺 抗敌突击战术 区域标记"
-    - "#2 陈千语 归穹宇"
-    - "#3 米米诺 逐次集中射击"
-    - "#4 陈千语 见天河"
-    - "#5 管理员 锁闭序列"
-    - "#6 骏卫 粉碎阵线"
-    - "#7 骏卫 盈月邀击"
-    - "#8 骏卫 粉碎阵线"
-    - "#9 米米诺 抗敌突击战术 区域标记"
-    - "#10 陈千语 归穹宇"
-    - "#11 米米诺 逐次集中射击"
-    - "#12 陈千语 见天河"
-    - "#13 管理员 锁闭序列"
-    - "#14 骏卫 粉碎阵线"
-    - "#15 骏卫 盈月邀击"
-    - "#16 骏卫 粉碎阵线"
-    - "#17 骏卫 盾卫旗队，上前"
-    - "#18 米米诺 直接瞄准射击"
-    - "#19 陈千语 冽风霜"
-    - "#20 管理员 轰击序列"
+    - "#1 mimino mimino_deploy"
+    - "#2 chen_qianyu battle"
+    - "#3 mimino combo"
+    - "#4 chen_qianyu combo"
+    - "#5 endministrator combo"
+    - "#6 pogranichnik battle"
+    - "#7 pogranichnik combo"
+    - "#8 pogranichnik battle"
+    - "#9 mimino mimino_deploy"
+    - "#10 chen_qianyu battle"
+    - "#11 mimino combo"
+    - "#12 chen_qianyu combo"
+    - "#13 endministrator combo"
+    - "#14 pogranichnik battle"
+    - "#15 pogranichnik combo"
+    - "#16 pogranichnik battle"
+    - "#17 pogranichnik ultimate"
+    - "#18 mimino ultimate"
+    - "#19 chen_qianyu ultimate"
+    - "#20 endministrator ultimate"
 phys_mifu_ember_fortress:
   easy:
-    main_control: 弭弗
-    cycle_badge: 3轮充能+爆发 (47.3s)
+    main_control: mifu
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 47.3
     elapsed_dps_k: 42.7
     button_presses: 20
   standard:
-    main_control: 弭弗
-    cycle_badge: 3轮充能+爆发 (44.2s)
+    main_control: mifu
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 44.2
     elapsed_dps_k: 43.4
     button_presses: 19
   limit:
-    main_control: 弭弗
-    cycle_badge: 3轮充能+爆发 (44.2s)
+    main_control: mifu
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 44.2
     elapsed_dps_k: 43.4
     button_presses: 19
   std_loadout:
-    - "弭弗: wpn_claym_0017 / suit_crush_fracture"
-    - "骏卫: wpn_sword_0016 / suit_atb01"
-    - "黎风: wpn_lance_0012 / suit_poise01"
-    - "余烬: wpn_claym_0007 / suit_usp02"
+    - "mifu: wpn_claym_0017 / suit_crush_fracture"
+    - "pogranichnik: wpn_sword_0016 / suit_atb01"
+    - "lifeng: wpn_lance_0012 / suit_poise01"
+    - "ember: wpn_claym_0007 / suit_usp02"
   std_mastery:
-    - "弭弗: 普攻 > 终结 > 战技 = 连携"
-    - "骏卫: 终结 = 连携 = 战技"
-    - "黎风: 战技 > 连携 > 终结"
-    - "余烬: 战技"
+    - "mifu: attack > ultimate > battle = combo"
+    - "pogranichnik: ultimate = combo = battle"
+    - "lifeng: battle > combo > ultimate"
+    - "ember: battle"
   std_steps:
-    - "#1 黎风 荡浊身"
-    - "#2 黎风 荡浊身"
-    - "#3 黎风 荡浊身"
-    - "#4 黎风 忿怒相"
-    - "#5 弭弗 拳出无悔"
-    - "#6 弭弗 清波三艺 追形"
-    - "#7 骏卫 盈月邀击"
-    - "#8 黎风 荡浊身"
-    - "#9 余烬 进军"
-    - "#10 黎风 忿怒相"
-    - "#11 黎风 荡浊身"
-    - "#12 骏卫 粉碎阵线"
-    - "#13 骏卫 盈月邀击"
-    - "#14 黎风 荡浊身"
-    - "#15 黎风 忿怒相"
-    - "#16 骏卫 盾卫旗队，上前"
-    - "#17 黎风 不动心"
-    - "#18 弭弗 绝心"
-    - "#19 弭弗 清波三艺 追形"
+    - "#1 lifeng battle"
+    - "#2 lifeng battle"
+    - "#3 lifeng battle"
+    - "#4 lifeng combo"
+    - "#5 mifu combo"
+    - "#6 mifu mifu_s2"
+    - "#7 pogranichnik combo"
+    - "#8 lifeng battle"
+    - "#9 ember battle"
+    - "#10 lifeng combo"
+    - "#11 lifeng battle"
+    - "#12 pogranichnik battle"
+    - "#13 pogranichnik combo"
+    - "#14 lifeng battle"
+    - "#15 lifeng combo"
+    - "#16 pogranichnik ultimate"
+    - "#17 lifeng ultimate"
+    - "#18 mifu ultimate"
+    - "#19 mifu mifu_s2"
 phys_mifu_lifeng_standard:
   easy:
-    main_control: 弭弗
-    cycle_badge: 4轮充能+爆发 (62.7s)
+    main_control: mifu
+    cycle_kind: multi_charge_burst
+    charge_repeats: 4
     elapsed_sec: 62.7
     elapsed_dps_k: 61.4
     button_presses: 34
   standard:
-    main_control: 弭弗
-    cycle_badge: 4轮充能+爆发 (62.7s)
+    main_control: mifu
+    cycle_kind: multi_charge_burst
+    charge_repeats: 4
     elapsed_sec: 62.7
     elapsed_dps_k: 61.4
     button_presses: 34
   limit:
-    main_control: 弭弗
-    cycle_badge: 4轮充能+爆发 (62.7s)
+    main_control: mifu
+    cycle_kind: multi_charge_burst
+    charge_repeats: 4
     elapsed_sec: 62.7
     elapsed_dps_k: 61.4
     button_presses: 34
   std_loadout:
-    - "弭弗: wpn_claym_0017 / suit_crush_fracture"
-    - "黎风: wpn_lance_0012 / suit_phy01"
-    - "陈千语: wpn_sword_0011 / suit_phy01"
-    - "骏卫: wpn_sword_0016 / suit_atb01"
+    - "mifu: wpn_claym_0017 / suit_crush_fracture"
+    - "lifeng: wpn_lance_0012 / suit_phy01"
+    - "chen_qianyu: wpn_sword_0011 / suit_phy01"
+    - "pogranichnik: wpn_sword_0016 / suit_atb01"
   std_mastery:
-    - "弭弗: 普攻 > 战技 > 终结 = 连携"
-    - "黎风: 战技 = 连携 > 终结"
-    - "陈千语: 终结 > 连携"
-    - "骏卫: 终结 > 战技 = 连携"
+    - "mifu: attack > battle > ultimate = combo"
+    - "lifeng: battle = combo > ultimate"
+    - "chen_qianyu: ultimate > combo"
+    - "pogranichnik: ultimate > battle = combo"
   std_steps:
-    - "#1 黎风 荡浊身"
-    - "#2 黎风 荡浊身"
-    - "#3 陈千语 见天河"
-    - "#4 黎风 忿怒相"
-    - "#5 弭弗 拳出无悔"
-    - "#6 黎风 荡浊身"
-    - "#7 弭弗 清波三艺 追形"
-    - "#8 骏卫 盈月邀击"
-    - "#9 黎风 荡浊身"
-    - "#10 黎风 荡浊身"
-    - "#11 陈千语 见天河"
-    - "#12 黎风 忿怒相"
-    - "#13 黎风 荡浊身"
-    - "#14 弭弗 拳出无悔"
-    - "#15 弭弗 清波三艺 追形"
-    - "#16 骏卫 盈月邀击"
-    - "#17 黎风 荡浊身"
-    - "#18 弭弗 清波三艺 开天"
-    - "#19 黎风 忿怒相"
-    - "#20 陈千语 见天河"
-    - "#21 黎风 荡浊身"
-    - "#22 骏卫 粉碎阵线"
-    - "#23 骏卫 盈月邀击"
-    - "#24 黎风 忿怒相"
-    - "#25 骏卫 盾卫旗队，上前"
-    - "#26 黎风 荡浊身"
-    - "#27 黎风 不动心"
-    - "#28 陈千语 冽风霜"
-    - "#29 陈千语 见天河"
-    - "#30 弭弗 拳出无悔"
-    - "#31 弭弗 清波三艺 追形"
-    - "#32 弭弗 清波三艺 开天"
-    - "#33 弭弗 绝心"
-    - "#34 弭弗 清波三艺 追形"
+    - "#1 lifeng battle"
+    - "#2 lifeng battle"
+    - "#3 chen_qianyu combo"
+    - "#4 lifeng combo"
+    - "#5 mifu combo"
+    - "#6 lifeng battle"
+    - "#7 mifu mifu_s2"
+    - "#8 pogranichnik combo"
+    - "#9 lifeng battle"
+    - "#10 lifeng battle"
+    - "#11 chen_qianyu combo"
+    - "#12 lifeng combo"
+    - "#13 lifeng battle"
+    - "#14 mifu combo"
+    - "#15 mifu mifu_s2"
+    - "#16 pogranichnik combo"
+    - "#17 lifeng battle"
+    - "#18 mifu mifu_s3"
+    - "#19 lifeng combo"
+    - "#20 chen_qianyu combo"
+    - "#21 lifeng battle"
+    - "#22 pogranichnik battle"
+    - "#23 pogranichnik combo"
+    - "#24 lifeng combo"
+    - "#25 pogranichnik ultimate"
+    - "#26 lifeng battle"
+    - "#27 lifeng ultimate"
+    - "#28 chen_qianyu ultimate"
+    - "#29 chen_qianyu combo"
+    - "#30 mifu combo"
+    - "#31 mifu mifu_s2"
+    - "#32 mifu mifu_s3"
+    - "#33 mifu ultimate"
+    - "#34 mifu mifu_s2"
 phys_starter_catcher_guard:
   easy:
-    main_control: 管理员
-    cycle_badge: 3轮充能+爆发 (60.0s)
+    main_control: endministrator
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 60
     elapsed_dps_k: 34.8
     button_presses: 28
   standard:
-    main_control: 管理员
-    cycle_badge: 3轮充能+爆发 (60.0s)
+    main_control: endministrator
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 60
     elapsed_dps_k: 35
     button_presses: 28
   limit:
-    main_control: 管理员
-    cycle_badge: 3轮充能+爆发 (60.0s)
+    main_control: endministrator
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
     elapsed_sec: 60
     elapsed_dps_k: 35.2
     button_presses: 28
   std_loadout:
-    - "管理员: wpn_sword_0021 / suit_crush_fracture"
-    - "陈千语: wpn_sword_0011 / suit_atk02"
-    - "卡契尔: wpn_claym_0006 / suit_phy01"
-    - "秋栗: wpn_sword_0012 / suit_atb01"
+    - "endministrator: wpn_sword_0021 / suit_crush_fracture"
+    - "chen_qianyu: wpn_sword_0011 / suit_atk02"
+    - "catcher: wpn_claym_0006 / suit_phy01"
+    - "akekuri: wpn_sword_0012 / suit_atb01"
   std_mastery:
-    - "管理员: 普攻 > 连携 > 战技 > 终结"
-    - "陈千语: 终结 > 连携"
-    - "卡契尔: 战技 > 终结"
-    - "秋栗: 终结 = 连携"
+    - "endministrator: attack > combo > battle > ultimate"
+    - "chen_qianyu: ultimate > combo"
+    - "catcher: battle > ultimate"
+    - "akekuri: ultimate = combo"
   std_steps:
-    - "#1 卡契尔 刚性阻击"
-    - "#2 卡契尔 刚性阻击"
-    - "#3 陈千语 见天河"
-    - "#4 卡契尔 刚性阻击"
-    - "#5 管理员 锁闭序列"
-    - "#6 管理员 构成序列"
-    - "#7 卡契尔 刚性阻击"
-    - "#8 卡契尔 刚性阻击"
-    - "#9 陈千语 见天河"
-    - "#10 管理员 锁闭序列"
-    - "#11 卡契尔 刚性阻击"
-    - "#12 秋栗 快闪冲击"
-    - "#13 管理员 构成序列"
-    - "#14 卡契尔 刚性阻击"
-    - "#15 卡契尔 刚性阻击"
-    - "#16 陈千语 见天河"
-    - "#17 管理员 锁闭序列"
-    - "#18 卡契尔 刚性阻击"
-    - "#19 卡契尔 刚性阻击"
-    - "#20 管理员 构成序列"
-    - "#21 管理员 轰击序列"
-    - "#22 秋栗 快闪冲击"
-    - "#23 秋栗 小队，集结！"
-    - "#24 卡契尔 教科书式猛攻"
-    - "#25 管理员 锁闭序列"
-    - "#26 陈千语 冽风霜"
-    - "#27 陈千语 见天河"
-    - "#28 管理员 构成序列"
+    - "#1 catcher battle"
+    - "#2 catcher battle"
+    - "#3 chen_qianyu combo"
+    - "#4 catcher battle"
+    - "#5 endministrator combo"
+    - "#6 endministrator battle"
+    - "#7 catcher battle"
+    - "#8 catcher battle"
+    - "#9 chen_qianyu combo"
+    - "#10 endministrator combo"
+    - "#11 catcher battle"
+    - "#12 akekuri combo"
+    - "#13 endministrator battle"
+    - "#14 catcher battle"
+    - "#15 catcher battle"
+    - "#16 chen_qianyu combo"
+    - "#17 endministrator combo"
+    - "#18 catcher battle"
+    - "#19 catcher battle"
+    - "#20 endministrator battle"
+    - "#21 endministrator ultimate"
+    - "#22 akekuri combo"
+    - "#23 akekuri ultimate"
+    - "#24 catcher ultimate"
+    - "#25 endministrator combo"
+    - "#26 chen_qianyu ultimate"
+    - "#27 chen_qianyu combo"
+    - "#28 endministrator battle"

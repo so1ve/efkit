@@ -121,7 +121,7 @@ fn collect_active_boosters(
             let op = &ops[idx];
             if (1..=7).contains(&op.clue_index) && op.clue_tier > 0 {
                 active_boosters.push(ClueBoosterInfo {
-                    operator_name: op.name.clone(),
+                    operator_id: op.id.clone(),
                     shift: shift_label.to_string(),
                     clue_index: op.clue_index,
                     tier: op.clue_tier,

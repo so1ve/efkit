@@ -3,8 +3,8 @@ mod facility;
 mod mood_trace;
 
 use super::types::{
-    Category, FacilityLevels, GrowAllocation, GrowOutputItem, MfgKind, ProductionSummary,
-    RoomResult, TimelineSegment,
+    Category, DijiangGoalKey, FacilityLevels, GrowAllocation, GrowGradeKey, GrowOutputItem,
+    MfgKind, ProductionSummary, RoomKey, RoomResult, TimelineSegment,
 };
 
 pub(crate) use clues::{
@@ -39,8 +39,7 @@ pub(crate) enum RoomKind {
 #[derive(Debug, Clone)]
 pub(crate) struct RoomSpec {
     pub kind: RoomKind,
-    pub key: &'static str,
-    pub label: &'static str,
+    pub key: RoomKey,
     pub category: Category,
     pub level: u8,
     pub slots: u8,
@@ -168,8 +167,7 @@ pub(crate) fn build_room_specs(
     if levels.guest > 0 {
         specs.push(RoomSpec {
             kind: RoomKind::Guest,
-            key: "guest",
-            label: "会客室",
+            key: RoomKey::Reception,
             category: Category::Clue,
             level: levels.guest,
             slots: levels.guest,
@@ -183,8 +181,7 @@ pub(crate) fn build_room_specs(
     };
     specs.push(RoomSpec {
         kind: RoomKind::Mfg1,
-        key: "mfg1",
-        label: "制造舱 Ⅰ",
+        key: RoomKey::Manufacture1,
         category: mfg_cat(mfg[0]),
         level: levels.mfg1,
         slots: levels.mfg1,
@@ -193,8 +190,7 @@ pub(crate) fn build_room_specs(
     });
     specs.push(RoomSpec {
         kind: RoomKind::Mfg2,
-        key: "mfg2",
-        label: "制造舱 Ⅱ",
+        key: RoomKey::Manufacture2,
         category: mfg_cat(mfg[1]),
         level: levels.mfg2,
         slots: levels.mfg2,
@@ -204,8 +200,7 @@ pub(crate) fn build_room_specs(
     if levels.grow > 0 && grow.total() > 0 {
         specs.push(RoomSpec {
             kind: RoomKind::Grow,
-            key: "grow",
-            label: "培养舱",
+            key: RoomKey::GrowthChamber,
             category: Category::Grow,
             level: levels.grow,
             slots: levels.grow,
@@ -221,7 +216,6 @@ pub(crate) fn build_production_summary(
     levels: FacilityLevels,
     grow: GrowAllocation,
 ) -> ProductionSummary {
-    // Manufacturing recipe table (verified against ENDFIELD_PRODUCTION_REFERENCE.md)
     let exp_per_eq_hour = |level: u8| -> f64 {
         let (total_progress, exp_per_item) = match level {
             1 => (92_000.0, 200.0),
@@ -249,14 +243,14 @@ pub(crate) fn build_production_summary(
             }
             Category::Grow => {
                 let (total_progress, grade) = match levels.grow {
-                    1 => (6_250_000.0, "紫1"),
-                    2 => (10_000_000.0, "紫2"),
-                    _ => (45_000_000.0, "金色"),
+                    1 => (6_250_000.0, GrowGradeKey::Purple1),
+                    2 => (10_000_000.0, GrowGradeKey::Purple2),
+                    _ => (45_000_000.0, GrowGradeKey::Gold),
                 };
                 let grow_specs = [
-                    ("晶植", grow.crystal, 3.0),
-                    ("菌类", grow.fungus, 1.0),
-                    ("矿物", grow.mineral, 1.0),
+                    (DijiangGoalKey::Crystal, grow.crystal, 3.0),
+                    (DijiangGoalKey::Fungus, grow.fungus, 1.0),
+                    (DijiangGoalKey::Mineral, grow.mineral, 1.0),
                 ];
                 for (kind, slots, out_cnt) in grow_specs {
                     if slots == 0 {
@@ -265,13 +259,13 @@ pub(crate) fn build_production_summary(
                     let eq_h = r
                         .avg_by_kind
                         .iter()
-                        .find(|(k, _)| k == kind)
+                        .find(|(k, _)| *k == kind)
                         .map(|(_, v)| *v)
                         .unwrap_or(0.0);
                     let units = eq_h * PROGRESS_PER_HOUR / total_progress * out_cnt;
                     grow_items.push(GrowOutputItem {
-                        kind: kind.to_string(),
-                        name: format!("{grade}{kind}"),
+                        kind,
+                        grade,
                         slots,
                         eq_hours: (eq_h * 100.0).round() / 100.0,
                         daily_units: (units * 1000.0).round() / 1000.0,

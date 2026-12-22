@@ -1,7 +1,7 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -16,7 +16,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     layer_atbs: [f64; 4],
@@ -46,7 +45,6 @@ impl OperatorKit for Kit {
         let self_u = view.talent_val(0, "usp_self", 0.0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 4.5),
             layer_atbs: [
@@ -72,6 +70,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::ArtsInflictOrAnomalyOrCrystalConsumed
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -90,7 +92,7 @@ impl OperatorKit for Kit {
             view.target_inflict_elem == Some(Elem::Cryst) && view.target_inflict_stacks > 0;
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             280,
             820,
@@ -99,41 +101,37 @@ impl OperatorKit for Kit {
         );
         battle.consumes_team_reaction_for_self = false;
         if has_cryst {
-            battle.cue_hint = "消冰冻结回技";
+            battle.cue_hint_key = "consume_cryst_freeze_sp";
             battle.visual_tag = "frozen";
             battle.elem_hint = Some(Elem::Cryst);
         } else {
-            battle.cue_hint = "物理挥钩";
+            battle.cue_hint_key = "phys_hook";
         }
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "凿孔底钓术尚在冷却中",
-            "需消耗附着、异常或源石结晶触发凿孔底钓术",
-            0,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::ArtsInflictOrAnomalyOrCrystalConsumed, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             660,
             Cue::ComboReel,
             combo_block,
         );
-        combo.cue_hint = "追击回技力";
+        combo.cue_hint_key = "followup_sp_gain";
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1250,
             840,
             [(300, Cue::UltTidalCast)],
             view.ult_block(),
         );
-        ult.cue_hint = "挂冰回技力";
+        ult.cue_hint_key = "inflict_cryst_sp";
         ult.visual_tag = "inflict";
         ult.elem_hint = Some(Elem::Cryst);
         out.push(ult);
@@ -178,7 +176,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -187,7 +185,7 @@ impl OperatorKit for Kit {
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::RecoverSkillSp {
@@ -209,7 +207,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     20.0,
                 )));
                 fx.emit(WorldEffect::RecoverSkillSp {
@@ -231,7 +229,7 @@ impl OperatorKit for Kit {
             | CombatFact::ArtsAnomalyConsumed { .. }
             | CombatFact::AttachmentConsumed { key: "originium_crystal", .. } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "消耗异常或源石结晶",
+                    trigger: ComboTriggerKind::ArtsInflictOrAnomalyOrCrystalConsumed,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,
@@ -252,7 +250,7 @@ impl OperatorKit for Kit {
                 ..
             } if !matches!(kind, ArtsAnomalyKind::NaturalBurst) => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "敌人进入法术异常",
+                    trigger: ComboTriggerKind::ArtsAnomalyApplied,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,

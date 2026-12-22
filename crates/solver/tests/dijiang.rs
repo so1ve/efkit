@@ -73,8 +73,8 @@ fn test_full_roster_maxed_and_clue7_avoided() {
     println!("Clues: {:?}", out.clue_distribution);
     for r in &out.rooms {
         println!(
-            "  {} h={} A={:?} B={:?} eq={:.2} stable=({},{}) curves={}",
-            r.label,
+            "  {:?} h={} A={:?} B={:?} eq={:.2} stable=({},{}) curves={}",
+            r.room_key,
             r.hour,
             r.a,
             r.b,
@@ -144,8 +144,8 @@ fn test_full_roster_with_friend_assist() {
     for r in &out.rooms {
         if let Some(ref ap) = r.assist {
             println!(
-                "  Assist on {}: {} pts shift {} cycle={:?}",
-                r.label, ap.points, ap.shift, ap.cycle
+                "  Assist on {:?}: {} pts shift {} cycle={:?}",
+                r.room_key, ap.points, ap.shift, ap.cycle
             );
         }
     }
@@ -168,7 +168,11 @@ fn test_clue_snipe_zero_loss_frees_center_ops_and_strong_snipe_boosts_target() {
     };
     let zl = solve(&zero_loss_in);
     assert!(zl.ok && zl.verified);
-    let zl_guest = zl.rooms.iter().find(|r| r.room_key == "guest").unwrap();
+    let zl_guest = zl
+        .rooms
+        .iter()
+        .find(|r| r.room_key == RoomKey::Reception)
+        .unwrap();
     let zl_center = zl.center.as_ref().unwrap();
     println!(
         "ZeroLoss snipe [1,2]: center=({}+{}) A={:?} B={:?} | guest A={:?} B={:?} eq={:.2} | sanity={:.2}",
@@ -209,7 +213,11 @@ fn test_clue_snipe_zero_loss_frees_center_ops_and_strong_snipe_boosts_target() {
     };
     let st = solve(&strong_in);
     assert!(st.ok && st.verified);
-    let st_guest = st.rooms.iter().find(|r| r.room_key == "guest").unwrap();
+    let st_guest = st
+        .rooms
+        .iter()
+        .find(|r| r.room_key == RoomKey::Reception)
+        .unwrap();
     let st_c4 = st.clue_distribution.as_ref().unwrap().per_clue[3];
     let zl_c4 = zl.clue_distribution.as_ref().unwrap().per_clue[3];
     println!(

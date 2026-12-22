@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use rustc_hash::FxHashMap;
 
 use super::super::physics::{EPS, RoomKind, RoomSpec};
-use super::super::types::{Category, ObjectiveMode, ObjectiveWeights};
+use super::super::types::{Category, ObjectiveMode, ObjectiveWeights, RoomKey};
 use super::{BestSolution, CenterCandidate, ParsedLock, RoomCandidate, StepGroup, StepRooms};
 
 pub(super) struct SearchProgress {
@@ -75,7 +75,7 @@ struct PairedChoice {
 pub(super) fn compute_step_symmetry(
     step_groups: &[StepGroup],
     specs: &[RoomSpec],
-    locks: &FxHashMap<String, ParsedLock>,
+    locks: &FxHashMap<RoomKey, ParsedLock>,
     spec_cands: &[Vec<Vec<RoomCandidate>>],
 ) -> Vec<bool> {
     step_groups
@@ -84,8 +84,8 @@ pub(super) fn compute_step_symmetry(
             let StepRooms::Pair(s1, s2) = group.rooms else {
                 return false;
             };
-            let lock1 = locks.get(specs[s1].key).cloned().unwrap_or_default();
-            let lock2 = locks.get(specs[s2].key).cloned().unwrap_or_default();
+            let lock1 = locks.get(&specs[s1].key).cloned().unwrap_or_default();
+            let lock2 = locks.get(&specs[s2].key).cloned().unwrap_or_default();
             paired_specs_are_symmetric(&specs[s1], &specs[s2], &lock1, &lock2)
                 && room_candidate_buckets_equal(&spec_cands[s1], &spec_cands[s2])
         })

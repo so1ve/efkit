@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    DerivedPolicyEntry, DerivedPolicyMeta, ElemResMap, GearScope, OperatorPanelReport,
+    CombatError, DerivedPolicyEntry, DerivedPolicyMeta, ElemResMap, GearScope, OperatorPanelReport,
     ProgramComparisonReport, RoleIntent, ScenarioMode, SlotRoleReport, TierSolutionReport,
 };
 
@@ -36,8 +36,6 @@ impl Default for TargetInput {
 pub struct SlotLoadoutInput {
     #[serde(default)]
     pub operator_id: String,
-    #[serde(default)]
-    pub operator_name: String,
     pub level: u8,
     pub elite: u8,
     pub potential: u8,
@@ -73,12 +71,7 @@ pub struct SlotLoadoutInput {
 impl SlotLoadoutInput {
     #[inline]
     pub fn operator_key(&self) -> &str {
-        let id = self.operator_id.trim();
-        if !id.is_empty() {
-            id
-        } else {
-            self.operator_name.trim()
-        }
+        self.operator_id.trim()
     }
 
     #[inline]
@@ -102,7 +95,10 @@ pub struct PaletteMoveSpecReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub form_id: Option<String>,
-    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub variant_key: Option<String>,
+    pub cue_hint_key: String,
     #[serde(default)]
     pub needs_main_control: bool,
 }
@@ -113,7 +109,6 @@ pub struct PaletteMoveSpecReport {
 pub struct OperatorPaletteReport {
     pub slot: u8,
     pub operator_id: String,
-    pub operator_name: String,
     pub moves: Vec<PaletteMoveSpecReport>,
     pub has_damage_pool: bool,
     pub has_plunge_field: bool,
@@ -126,7 +121,7 @@ pub struct ComputePanelsResponse {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub error: Option<String>,
+    pub error: Option<CombatError>,
     pub panels: Vec<Option<OperatorPanelReport>>,
     pub derived_policies: Vec<DerivedPolicyMeta>,
     pub resolved_roles: Vec<SlotRoleReport>,
@@ -184,17 +179,6 @@ pub enum SectionKind {
     BurstPayoff,
 }
 
-impl SectionKind {
-    pub const fn zh_label(self) -> &'static str {
-        match self {
-            SectionKind::Opener => "起手铺垫",
-            SectionKind::ChargeLoop => "充能循环",
-            SectionKind::ChargeTail => "末轮微调",
-            SectionKind::BurstPayoff => "爆发收尾",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -202,8 +186,6 @@ pub struct ProgramInstruction {
     pub slot: u8,
     #[serde(default)]
     pub operator_id: String,
-    #[serde(default)]
-    pub operator_name: String,
     pub action: InstructionActionKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -238,7 +220,7 @@ pub struct CombatSolveRequest {
     pub pinned_main_control: Option<String>,
     #[serde(default)]
     pub derived_policies: Vec<DerivedPolicyEntry>,
-    /// If present, optimizes unlocked gear specifically for this pinned manual program!
+    /// If present, optimizes unlocked gear specifically for this pinned manual program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub pinned_program: Option<Vec<ProgramInstruction>>,
@@ -251,7 +233,7 @@ pub struct CombatSolveResponse {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub error: Option<String>,
+    pub error: Option<CombatError>,
     pub tiers: Vec<TierSolutionReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -262,10 +244,10 @@ pub struct CombatSolveResponse {
 }
 
 impl CombatSolveResponse {
-    pub fn err(msg: impl Into<String>) -> Self {
+    pub fn err(error: CombatError) -> Self {
         Self {
             ok: false,
-            error: Some(msg.into()),
+            error: Some(error),
             tiers: Vec::new(),
             pinned_solution: None,
             derived_policies: Vec::new(),
@@ -286,8 +268,6 @@ pub struct CombatReplayRequest {
     pub timed_seconds: f64,
     #[serde(default)]
     pub main_control_operator_id: String,
-    #[serde(default)]
-    pub main_control_operator: String,
     pub program: Vec<ProgramInstruction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -301,7 +281,7 @@ pub struct CombatReplayResponse {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub error: Option<String>,
+    pub error: Option<CombatError>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub report: Option<TierSolutionReport>,
@@ -311,10 +291,10 @@ pub struct CombatReplayResponse {
 }
 
 impl CombatReplayResponse {
-    pub fn err(msg: impl Into<String>) -> Self {
+    pub fn err(error: CombatError) -> Self {
         Self {
             ok: false,
-            error: Some(msg.into()),
+            error: Some(error),
             report: None,
             comparison: None,
         }

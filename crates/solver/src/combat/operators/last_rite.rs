@@ -1,7 +1,7 @@
-use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{TargetStateReq, ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -20,11 +20,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    battle_mirage_label: SkillLabel,
-    ult_slash1_label: SkillLabel,
-    ult_slash2_label: SkillLabel,
-    ult_slash3_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mirage_mult: f64,
     battle_sp_refund: f64,
@@ -61,11 +56,6 @@ impl OperatorKit for Kit {
         let ult_vuln_rate = view.talent_val(1, "rate", 1.0);
 
         Self {
-            skills: view.skill_labels(),
-            battle_mirage_label: view.battle_sub("幻影追击"),
-            ult_slash1_label: view.ult_sub("第1斩"),
-            ult_slash2_label: view.ult_sub("第2斩"),
-            ult_slash3_label: view.ult_sub("第3斩"),
             attack_chain: view.standard_attack_chain(Elem::Cryst),
             battle_mirage_mult: bb_val(&bbb, "atk_scale", 3.2)
                 + if view.potential >= 1 { 0.2 } else { 0.0 },
@@ -97,6 +87,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PrimaryCore
     }
 
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::TargetCrystThreeStacks
+    }
+
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
@@ -123,7 +117,7 @@ impl OperatorKit for Kit {
         let occupy = if view.is_controlled() { 380 } else { 620 };
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             160,
             occupy,
@@ -131,7 +125,7 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.preserves_controller_chain = true;
-        battle.cue_hint = "强化挂寒冷";
+        battle.cue_hint_key = "infused_inflict_cryst";
         battle.visual_tag = "inflict";
         battle.elem_hint = Some(Elem::Cryst);
         out.push(battle);
@@ -141,21 +135,19 @@ impl OperatorKit for Kit {
         } else {
             0
         };
-        let combo_block = if view.my_combo_cd_remain_ms > 0 {
-            Some(MoveBlock::Cooldown {
-                remain_combat_ms: view.my_combo_cd_remain_ms,
-                hint: "噬冬尚在冷却中",
-            })
+        let combo_block = if let Some(cd) = view.combo_cd_block() {
+            Some(cd)
         } else if cryst_stacks < 3 {
             Some(MoveBlock::NeedsTargetState {
-                hint: "目标寒冷附着不足3层，噬冬未解锁",
+                state: TargetStateReq::CrystInflict,
+                min_stacks: Some(3),
             })
         } else {
             None
         };
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             320,
             840,
@@ -163,13 +155,13 @@ impl OperatorKit for Kit {
             combo_block,
         );
         combo.consumes_combo_prompt = false;
-        combo.cue_hint = "吞冰高伤回能";
+        combo.cue_hint_key = "consume_cryst_energy";
         out.push(combo);
 
         // 3 distinct slash impacts across post-cutscene greatsword combo!
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1500,
             2020,
@@ -180,7 +172,7 @@ impl OperatorKit for Kit {
             ],
             view.ult_block(),
         );
-        ult.cue_hint = "高倍寒冷斩";
+        ult.cue_hint_key = "high_cryst_slash";
         out.push(ult);
     }
 
@@ -215,7 +207,7 @@ impl OperatorKit for Kit {
                     scope: TargetScope::Single,
                 });
                 if self.vuln_per_layer > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("last_rite_cryst_vuln", "噬冬寒冷脆弱",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("last_rite_cryst_vuln",
                         ElemFilter::Exact(Elem::Cryst),
                         self.vuln_per_layer * (layers as f64),
                         self.vuln_dur_ms,
@@ -226,7 +218,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     15.0,
                 )));
                 let usp = self.combo_usp_base
@@ -239,9 +231,9 @@ impl OperatorKit for Kit {
             }
             Cue::UltSlash1 | Cue::UltSlash2 | Cue::UltSlash3 => {
                 let (mult, poise, label) = match cue {
-                    Cue::UltSlash1 => (self.ult_slash12_mult, self.ult_poise12, self.ult_slash1_label),
-                    Cue::UltSlash2 => (self.ult_slash12_mult, self.ult_poise12, self.ult_slash2_label),
-                    Cue::UltSlash3 => (self.ult_slash3_mult, self.ult_poise3, self.ult_slash3_label),
+                    Cue::UltSlash1 => (self.ult_slash12_mult, self.ult_poise12, "last_rite_ult_slash_1"),
+                    Cue::UltSlash2 => (self.ult_slash12_mult, self.ult_poise12, "last_rite_ult_slash_2"),
+                    Cue::UltSlash3 => (self.ult_slash3_mult, self.ult_poise3, "last_rite_ult_slash_3"),
                     _ => unreachable!(),
                 };
                 let mut hit = HitOrder::new(Elem::Cryst, mult, HitSkillKind::Ultimate, label, poise);
@@ -275,7 +267,7 @@ impl OperatorKit for Kit {
                 Elem::Cryst,
                 self.battle_mirage_mult,
                 HitSkillKind::Battle,
-                self.battle_mirage_label,
+                "last_rite_battle_mirage",
                 poise,
             )));
         }
@@ -291,15 +283,16 @@ impl OperatorKit for Kit {
             let rem = (state.infusion_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Cryst,
-                label: "灌注".to_string(),
-                value_text: "待发".to_string(),
+                badge_key: "last_rite_infusion".to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(self.infuse_dur_ms as f64 / 1000.0),
+                value: None,
             });
         }
     }

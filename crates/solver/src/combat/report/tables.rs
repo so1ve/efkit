@@ -1,6 +1,7 @@
 use crate::combat::api::{
-    ChargeGearTierRowReport, CombatTablesRequest, CombatTablesResponse, PotentialLadderRowReport,
-    ScenarioMode, SuitTableRowReport, WeaponPotentialTierReport, WeaponTableRowReport,
+    ChargeGearTierRowReport, CombatError, CombatErrorCode, CombatTablesRequest,
+    CombatTablesResponse, PotentialLadderRowReport, ScenarioMode, SuitTableRowReport,
+    WeaponPotentialTierReport, WeaponTableRowReport,
 };
 use crate::combat::build::domain::{
     EquipTupleQuery, count_charge_pieces, enumerate_equip_tuples_for_suit,
@@ -19,12 +20,12 @@ use crate::combat::report::energy::compute_slot_charge_reports;
 pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResponse {
     let catalog = &*CATALOG;
     if req.squad.is_empty() {
-        return CombatTablesResponse::err("队伍不能为空");
+        return CombatTablesResponse::err(CombatError::simple(CombatErrorCode::EmptySquad));
     }
     let focus_idx = (req.focus_slot as usize).min(req.squad.len() - 1);
     let focus_in = &req.squad[focus_idx];
     let Some(cat_op) = catalog.resolve_operator(focus_in.operator_key()) else {
-        return CombatTablesResponse::err(format!("未找到干员 {}", focus_in.operator_key()));
+        return CombatTablesResponse::err(CombatError::unknown_operator(focus_in.operator_key()));
     };
     let op_idx = find_op_idx_by_char_id(&cat_op.id).unwrap();
 
@@ -39,26 +40,22 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
     let (base_roles, _, _) = resolve_squad_roles(&req.squad, &base_panels);
     let base_squad = compile_squad_static(&req.squad, &base_panels, &base_roles);
     if base_squad.is_empty() {
-        return CombatTablesResponse::err("队伍中没有有效干员");
+        return CombatTablesResponse::err(CombatError::simple(CombatErrorCode::EmptySquad));
     }
+    let ctrl_key = req.main_control_operator_id.trim();
     let ctrl_slot = base_squad
         .iter()
         .position(|s| {
-            let key = if !req.main_control_operator_id.trim().is_empty() {
-                req.main_control_operator_id.trim()
-            } else {
-                req.main_control_operator.trim()
-            };
-            s.operator_id == key
-                || s.operator_name == key
-                || crate::combat::operators::OperatorId::from_id_or_alias(key)
-                    .is_some_and(|op| op.as_char_id() == s.operator_id)
+            !ctrl_key.is_empty()
+                && (s.operator_id == ctrl_key
+                    || crate::combat::operators::OperatorId::from_id_or_alias(ctrl_key)
+                        .is_some_and(|op| op.as_char_id() == s.operator_id))
         })
         .unwrap_or(0) as u8;
 
     let Some(focus_static_pos) = base_squad.iter().position(|s| s.slot as usize == focus_idx)
     else {
-        return CombatTablesResponse::err("聚焦槽位为空");
+        return CombatTablesResponse::err(CombatError::simple(CombatErrorCode::EmptyFocusSlot));
     };
     let focus_role = base_squad[focus_static_pos].role;
 
@@ -134,7 +131,7 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
     charge_pool.extend(enumerate_equip_tuples_for_suit(&mk_query(
         cur_suit_id.as_deref(),
     )));
-    // Also include `suit_usp02` (长息) and scatter (`None`) so high charge piece tiers are always populated
+    // Also include `suit_usp02` and scatter (`None`) so high charge piece tiers are always populated
     if cur_suit_id.as_deref() != Some("suit_usp02") {
         charge_pool.extend(enumerate_equip_tuples_for_suit(&mk_query(Some(
             "suit_usp02",
@@ -191,34 +188,13 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
         mod_squad[focus_idx].equip_ids = eqs.clone();
         let (patk, eff, _, pers, tdps) = eval_variant(&mod_squad);
         let panels_tmp = compute_squad_panels(&mod_squad);
-        let suit_name = panels_tmp[focus_idx]
+        let suit_id = panels_tmp[focus_idx]
             .as_ref()
-            .and_then(|p| p.report.active_suit_name.clone())
-            .unwrap_or_else(|| "散搭无套装".to_string());
-        let eq_names = [
-            catalog
-                .equip_by_id(&eqs[0])
-                .map(|e| e.name.clone())
-                .unwrap_or_default(),
-            catalog
-                .equip_by_id(&eqs[1])
-                .map(|e| e.name.clone())
-                .unwrap_or_default(),
-            catalog
-                .equip_by_id(&eqs[2])
-                .map(|e| e.name.clone())
-                .unwrap_or_default(),
-            catalog
-                .equip_by_id(&eqs[3])
-                .map(|e| e.name.clone())
-                .unwrap_or_default(),
-        ];
+            .and_then(|p| p.report.active_suit_id.clone());
         charge_rows.push(ChargeGearTierRowReport {
-            tier_label: format!("{cp}件充能装备"),
-            suit_name,
+            suit_id,
             is_current: eqs == focus_in.equip_ids,
             equip_ids: eqs,
-            equip_names: eq_names,
             charge_pieces: cp as u8,
             ult_charge_eff: eff,
             panel_atk: patk,
@@ -230,7 +206,7 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
         });
     }
 
-    // 2. Weapon Comparison Table (1 row per compatible 5★/6★ weapon, pre-evaluating 0潜..5潜 tiers)
+    // 2. Weapon Comparison Table (1 row per compatible 5-star/6-star weapon, pre-evaluating P0..P5 tiers)
     let mut compat_weapons: Vec<&crate::combat::catalog::CatalogWeapon> = catalog
         .raw
         .weapons
@@ -258,20 +234,6 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
     let mut weapon_rows = Vec::new();
     mod_squad = req.squad.clone();
     for wpn in compat_weapons {
-        let skill_summary = wpn
-            .skills
-            .iter()
-            .map(|s| {
-                s.name
-                    .replace("提升 大", "")
-                    .replace("提升 中", "")
-                    .replace("提升 小", "")
-                    .replace("终结技充能效率", "充能")
-                    .replace("源石技艺强度", "技艺")
-            })
-            .collect::<Vec<_>>()
-            .join(" / ");
-
         let mut tiers = Vec::with_capacity(6);
         for pot in 0..=5u8 {
             let ranks = [r0, r1, (1 + ess3 + pot).clamp(1, 9)];
@@ -296,9 +258,7 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
         let is_rec = cat_op.recommended_weapons.iter().any(|id| id == &wpn.id);
         weapon_rows.push(WeaponTableRowReport {
             weapon_id: wpn.id.clone(),
-            weapon_name: wpn.name.clone(),
             rarity: wpn.rarity,
-            skill_summary,
             default_potential: cur_wpn_pot,
             is_signature: is_sig,
             is_recommended: is_rec,
@@ -320,7 +280,7 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
         db.total_cmp(&da)
     });
 
-    // 3. Equipment Suit Comparison Table (includes all active 3pc suits including 生物辅助 & 集成实训, plus scatter)
+    // 3. Equipment Suit Comparison Table (includes all active 3pc suits plus scatter)
     let mut suit_rows = Vec::new();
     mod_squad = req.squad.clone();
     let focus_stance = base_squad[focus_static_pos].panel.report.stance_id;
@@ -340,8 +300,6 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
             incumbent_equips: &focus_in.equip_ids,
             target_suit_id: target_sid,
         });
-        // Rank feasible tuples for `target_sid` by exact trajectory sensitivity, then pick
-        // the true team-DPS winner among the top-3 finalists via real `execute_program`!
         let mut ranked_eqs: Vec<(bool, f64, f64, [String; 4])> = Vec::new();
         for eqs in tuples {
             scratch_slot = focus_in.clone();
@@ -405,31 +363,13 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
         let Some((chosen_eq, (patk, eff, _, pers, tdps))) = best_sim_row else {
             continue;
         };
-        let (sid_str, sname_str) = match target_sid {
-            Some(sid) => {
-                let sname = catalog
-                    .raw
-                    .suits
-                    .get(sid)
-                    .map(|s| s.name.clone())
-                    .unwrap_or_else(|| sid.to_string());
-                (sid.to_string(), sname)
-            }
-            None => ("scatter".to_string(), "散搭极品 (无套装)".to_string()),
-        };
         let cp = count_charge_pieces(&chosen_eq);
-        let summary = if cp > 0 {
-            format!("含 {cp} 件充能部位")
-        } else {
-            "全直伤输出部位".to_string()
-        };
         let is_cur = cur_suit_id.as_deref() == target_sid;
 
         suit_rows.push(SuitTableRowReport {
-            suit_id: sid_str,
-            suit_name: sname_str,
+            suit_id: target_sid.map(str::to_string),
             equip_ids: chosen_eq,
-            equip_summary: summary,
+            charge_pieces: cp,
             panel_atk: patk,
             ult_charge_eff: eff,
             personal_damage: pers,
@@ -442,16 +382,8 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
     }
     suit_rows.sort_by(|a, b| b.team_elapsed_dps.total_cmp(&a.team_elapsed_dps));
 
-    // 4. Operator & Weapon Potential Ladder (`0潜+0潜` -> `5潜+0潜` -> `5潜+满潜`)
-    let ladder: &[(u8, u8, &str)] = &[
-        (0, 1, "干员0潜 + 武器0潜 (基准)"),
-        (1, 1, "干员1潜 + 武器0潜"),
-        (2, 1, "干员2潜 + 武器0潜"),
-        (3, 1, "干员3潜 + 武器0潜"),
-        (4, 1, "干员4潜 + 武器0潜"),
-        (5, 1, "干员满潜 + 武器0潜"),
-        (5, 6, "干员满潜 + 武器满潜"),
-    ];
+    // 4. Operator & Weapon Potential Ladder (`P0R1` -> `P5R1` -> `P5R6`)
+    let ladder: &[(u8, u8)] = &[(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (5, 6)];
     let mut potential_rows = Vec::new();
     mod_squad = req.squad.clone();
     let cur_ref = focus_in.weapon_ranks[2].saturating_sub(3).clamp(1, 6);
@@ -459,7 +391,7 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
     let mut p0r1_team = 0.0;
     let mut prev_team = 0.0;
 
-    for (step_i, &(pot, refine, default_note)) in ladder.iter().enumerate() {
+    for (step_i, &(pot, refine)) in ladder.iter().enumerate() {
         mod_squad[focus_idx].potential = pot;
         mod_squad[focus_idx].weapon_ranks = [9, 9, 3 + refine];
         let (patk, _, ucost, pers, tdps) = eval_variant(&mod_squad);
@@ -475,22 +407,9 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
         };
         prev_team = tdps.max(1.0);
 
-        let pot_name = if pot > 0 && refine == 1 {
-            cat_op
-                .potentials
-                .iter()
-                .find(|p| p.level == pot)
-                .map(|p| p.name.as_str())
-                .unwrap_or(default_note)
-        } else {
-            default_note
-        };
-
         potential_rows.push(PotentialLadderRowReport {
-            label: format!("{pot}+{refine}"),
             potential: pot,
             refine,
-            note: pot_name.to_string(),
             effective_ult_cost: ucost,
             panel_atk: patk,
             personal_damage: pers,
@@ -506,7 +425,6 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
         ok: true,
         error: None,
         focus_operator_id: cat_op.id.clone(),
-        focus_operator: cat_op.name.clone(),
         required_charge_eff: req_charge_eff,
         charge_rows,
         weapon_rows,

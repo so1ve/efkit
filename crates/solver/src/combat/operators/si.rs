@@ -1,7 +1,7 @@
-use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
     ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
     MoveBlock, MoveDescriptor, MoveTacticalRole, OperatorId, OperatorKit, PaletteExtraMove,
     ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
@@ -28,11 +28,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    ink_open_label: SkillLabel,
-    ink_close_label: SkillLabel,
-    ult_stroke_label: SkillLabel,
-    ult_final_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     ink_rate: f64,
@@ -65,11 +60,6 @@ impl OperatorKit for Kit {
         let cd_reduce_sec = view.talent_val(0, "coolDown", 0.0).abs();
 
         Self {
-            skills: view.skill_labels(),
-            ink_open_label: SkillLabel::plain("起墨"),
-            ink_close_label: SkillLabel::plain("收笔"),
-            ult_stroke_label: view.ult_sub("挥毫"),
-            ult_final_label: view.ult_sub("终击"),
             attack_chain: view.standard_attack_chain(Elem::Cryst),
             battle_mult: bb_val(&bbb, "display_atk_scale", bb_val(&bbb, "atk_scale", 1.0)),
             ink_rate: bb_val(&bbb, "ink_damage_rate", 0.13),
@@ -101,6 +91,10 @@ impl OperatorKit for Kit {
             slot0_combo_cd_reduce_ms: self.slot0_cd_reduce_ms,
             ..Default::default()
         }
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::CrystOrFireInflictConsumed
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -140,7 +134,7 @@ impl OperatorKit for Kit {
         // Primary Battle Skill: 河山共影 (always available to apply/refresh 20s 笔意)
         let mut mark_move = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             320,
             920,
@@ -152,10 +146,10 @@ impl OperatorKit for Kit {
         } else {
             Elem::Cryst
         };
-        mark_move.cue_hint = if mark_elem == Elem::Fire {
-            "铺笔意挂火"
+        mark_move.cue_hint_key = if mark_elem == Elem::Fire {
+            "open_ink_pool_fire"
         } else {
-            "铺笔意挂冰"
+            "open_ink_pool_cryst"
         };
         mark_move.visual_tag = "inflict";
         mark_move.elem_hint = Some(mark_elem);
@@ -167,85 +161,79 @@ impl OperatorKit for Kit {
 
         // Derived Ink Soul forms (always described with explicit MoveBlock when prerequisites are missing)
         let open_block = if !mark_alive {
-            Some(MoveBlock::Prerequisite {
-                hint: "需目标存在笔意状态方可施放起墨",
-            })
+            Some(MoveBlock::NeedsDamagePool)
         } else if state.stage >= 2 {
-            Some(MoveBlock::AlreadyActive {
-                hint: "已拉出墨魂，请施放收笔结算或重铺河山共影",
+            Some(MoveBlock::AlreadyInStance {
+                key: "si_ink_soul",
             })
         } else {
             view.sp_block(15_000)
         };
         let mut open_soul = MoveDescriptor::battle(
             "si_ink_open",
-            self.ink_open_label,
+            "si_ink_open",
             15_000,
             200,
             460,
             Cue::BattleInkOpen,
             open_block,
         );
-        open_soul.short_label = "起墨";
+        open_soul.variant_key = Some("si_ink_open");
         open_soul.icon_kind = "battle_sub1";
-        open_soul.cue_hint = "起墨拉墨魂";
+        open_soul.cue_hint_key = "open_ink_soul";
         open_soul.derived_policy_key = Some("si_ink_soul");
         open_soul.ergonomics_cost = 14;
         out.push(open_soul);
 
         let close_block = if !mark_alive || state.stage != 2 {
-            Some(MoveBlock::Prerequisite {
-                hint: "需先在笔意期间施放起墨拉出墨魂方可收笔",
+            Some(MoveBlock::NeedsPriorState {
+                key: "si_ink_soul",
             })
         } else {
             None
         };
         let mut close_soul = MoveDescriptor::battle(
             "si_ink_close",
-            self.ink_close_label,
+            "si_ink_close",
             0,
             180,
             450,
             Cue::BattleInkClose,
             close_block,
         );
-        close_soul.short_label = "收笔";
+        close_soul.variant_key = Some("si_ink_close");
         close_soul.icon_kind = "battle_sub1";
-        close_soul.cue_hint = "提前结真伤";
+        close_soul.cue_hint_key = "early_settle_pool";
         close_soul.derived_policy_key = Some("si_ink_soul");
         close_soul.ergonomics_cost = 4;
         close_soul.waits_for_inflight_damage = true;
         out.push(close_soul);
 
         // Combo Skill: 成竹在胸 (strictly requires an unconsumed Cryo/Fire consumption prompt!)
-        let combo_block = view.combo_prompt_block(
-            "成竹在胸尚在冷却中",
-            "需先消耗寒冷或灼热附着触发成竹在胸",
-            0,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::CrystOrFireInflictConsumed, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             340,
             880,
             Cue::ComboHit,
             combo_block,
         );
-        combo.cue_hint = "高倍追击";
+        combo.cue_hint_key = "high_mult_followup";
         out.push(combo);
 
         // Ultimate: 谁都不许扫兴
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1350,
             920,
             [(240, Cue::UltStroke), (680, Cue::UltFinisher)],
             view.ult_block(),
         );
-        ult.cue_hint = "增幅减冷却";
+        ult.cue_hint_key = "amp_reduce_cd";
         out.push(ult);
     }
 
@@ -261,7 +249,7 @@ impl OperatorKit for Kit {
                 if view.target_has_damage_pool_owned_by_me {
                     fx.emit(WorldEffect::CloseDamageRecordingPool {
                         poise: 5.0,
-                        label: "笔意覆写结算",
+                        hit_key: "si_ink_overwrite_settle",
                     });
                 }
                 state.stage = 1;
@@ -269,7 +257,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::OpenDamageRecordingPool {
                     rate: self.ink_rate,
                     dur_combat_ms: self.ink_dur_ms,
-                    label: "笔意真伤池",
+                    key: "si_ink_pool",
                 });
                 fx.emit(WorldEffect::SetTargetControl {
                     immobilize_ms: 1000,
@@ -289,7 +277,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     5.0,
                 )));
             }
@@ -303,7 +291,7 @@ impl OperatorKit for Kit {
                 state.ink_expires_ms = 0;
                 fx.emit(WorldEffect::CloseDamageRecordingPool {
                     poise: 5.0,
-                    label: "收笔真伤结算",
+                    hit_key: "si_ink_close_settle",
                 });
             }
             Cue::ComboHit => {
@@ -315,7 +303,6 @@ impl OperatorKit for Kit {
                     if val > 0.0 {
                         fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
                             "si_p2_atk",
-                            "祀潜能攻刃",
                             val,
                             self.p2_dur_ms.max(10_000),
                         )));
@@ -325,7 +312,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 );
                 hit.hit_segments = 3;
@@ -339,14 +326,12 @@ impl OperatorKit for Kit {
             Cue::UltStroke => {
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
                     "si_ult_cryst_amp",
-                    "流华寒冷增幅",
                     ElemFilter::Exact(Elem::Cryst),
                     self.ult_amp,
                     self.ult_amp_dur_ms,
                 )));
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
                     "si_ult_fire_amp",
-                    "流华灼热增幅",
                     ElemFilter::Exact(Elem::Fire),
                     self.ult_amp,
                     self.ult_amp_dur_ms,
@@ -361,7 +346,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.ult_stroke_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_stroke_label,
+                    "si_ult_stroke",
                     0.0,
                 );
                 stroke.hit_segments = 8;
@@ -372,7 +357,7 @@ impl OperatorKit for Kit {
                     Elem::Cryst,
                     self.ult_final_mult,
                     HitSkillKind::Ultimate,
-                    self.ult_final_label,
+                    "si_ult_final",
                     20.0,
                 )));
             }
@@ -394,7 +379,7 @@ impl OperatorKit for Kit {
         {
             state.last_combo_layers = consumed_stacks.clamp(1, 4);
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "消耗寒冷或灼热附着",
+                trigger: ComboTriggerKind::CrystOrFireInflictConsumed,
                 dur_combat_ms: 4000,
                 consumed_stacks,
                 elem: Some(elem),
@@ -411,15 +396,16 @@ impl OperatorKit for Kit {
         if view.target_has_damage_pool_owned_by_me && view.target_damage_pool_remain_ms > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Cryst,
-                label: if state.stage == 2 { "墨魂" } else { "笔意" }.to_string(),
-                value_text: format!("{:.1}s", view.target_damage_pool_remain_ms as f64 / 1000.0),
+                badge_key: if state.stage == 2 { "si_ink_soul" } else { "si_ink_pool" }.to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: None,
                 max_stacks: None,
+                secondary_stacks: None,
                 remain_sec: Some(view.target_damage_pool_remain_ms as f64 / 1000.0),
                 total_sec: Some(self.ink_dur_ms as f64 / 1000.0),
+                value: None,
             });
         }
     }
@@ -428,9 +414,6 @@ impl OperatorKit for Kit {
         out.push(DerivedPolicyMeta {
             key: "si_ink_soul".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
-            operator_name: Self::OP.zh_name().to_string(),
-            title: format!("{} 起墨拉魂与收笔提前结算", Self::OP.zh_name()),
-            detail: "笔意期间可穿插 0.15 格起墨与 0 技力收笔提前引爆池内固定真伤，否则在 20s 到期时自然结算。".to_string(),
         });
     }
 
@@ -438,12 +421,14 @@ impl OperatorKit for Kit {
         out.push(PaletteExtraMove {
             action: InstructionActionKind::Battle,
             form_id: "si_ink_open",
-            label: "起墨",
+            variant_key: "si_ink_open",
+            cue_hint_key: "open_ink_soul",
         });
         out.push(PaletteExtraMove {
             action: InstructionActionKind::Battle,
             form_id: "si_ink_close",
-            label: "收笔",
+            variant_key: "si_ink_close",
+            cue_hint_key: "early_settle_pool",
         });
     }
 }

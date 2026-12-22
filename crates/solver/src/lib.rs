@@ -42,7 +42,7 @@ pub fn compute_combat_panels_json(input_json: &str) -> String {
         Ok(req) => combat::compute_panels(&req),
         Err(err) => combat::api::ComputePanelsResponse {
             ok: false,
-            error: Some(format!("面板请求解析失败: {err}")),
+            error: Some(combat::api::CombatError::invalid_input(err.to_string())),
             panels: Vec::new(),
             derived_policies: Vec::new(),
             resolved_roles: Vec::new(),
@@ -56,7 +56,9 @@ pub fn compute_combat_panels_json(input_json: &str) -> String {
 pub fn solve_combat_json(input_json: &str) -> String {
     let out = match serde_json::from_str::<combat::api::CombatSolveRequest>(input_json) {
         Ok(req) => combat::solve(&req),
-        Err(err) => combat::api::CombatSolveResponse::err(format!("战斗求解参数解析失败: {err}")),
+        Err(err) => combat::api::CombatSolveResponse::err(combat::api::CombatError::invalid_input(
+            err.to_string(),
+        )),
     };
     serde_json::to_string(&out).unwrap()
 }
@@ -65,7 +67,9 @@ pub fn solve_combat_json(input_json: &str) -> String {
 pub fn replay_combat_json(input_json: &str) -> String {
     let out = match serde_json::from_str::<combat::api::CombatReplayRequest>(input_json) {
         Ok(req) => combat::replay(&req),
-        Err(err) => combat::api::CombatReplayResponse::err(format!("手排回放参数解析失败: {err}")),
+        Err(err) => combat::api::CombatReplayResponse::err(
+            combat::api::CombatError::invalid_input(err.to_string()),
+        ),
     };
     serde_json::to_string(&out).unwrap()
 }
@@ -74,7 +78,9 @@ pub fn replay_combat_json(input_json: &str) -> String {
 pub fn compute_combat_tables_json(input_json: &str) -> String {
     let out = match serde_json::from_str::<combat::api::CombatTablesRequest>(input_json) {
         Ok(req) => combat::compute_tables(&req),
-        Err(err) => combat::api::CombatTablesResponse::err(format!("拉表参数解析失败: {err}")),
+        Err(err) => combat::api::CombatTablesResponse::err(
+            combat::api::CombatError::invalid_input(err.to_string()),
+        ),
     };
     serde_json::to_string(&out).unwrap()
 }
@@ -83,7 +89,9 @@ pub fn compute_combat_tables_json(input_json: &str) -> String {
 pub fn solve_json(input_json: &str) -> String {
     let out = match serde_json::from_str::<dijiang::types::SolveInput>(input_json) {
         Ok(input) => dijiang::solver::solve(&input),
-        Err(err) => dijiang::types::SolveOutput::err(format!("输入参数解析失败: {err}")),
+        Err(err) => dijiang::types::SolveOutput::err(dijiang::types::DijiangError::invalid_input(
+            err.to_string(),
+        )),
     };
 
     serde_json::to_string(&out).unwrap()
@@ -93,7 +101,9 @@ pub fn solve_json(input_json: &str) -> String {
 pub fn evaluate_manual_json(input_json: &str) -> String {
     let out = match serde_json::from_str::<dijiang::types::EvaluateInput>(input_json) {
         Ok(input) => dijiang::solver::evaluate_manual(&input),
-        Err(err) => dijiang::types::SolveOutput::err(format!("手动方案解析失败: {err}")),
+        Err(err) => dijiang::types::SolveOutput::err(dijiang::types::DijiangError::invalid_input(
+            err.to_string(),
+        )),
     };
 
     serde_json::to_string(&out).unwrap()

@@ -868,7 +868,7 @@ pub fn compute_single_slot_panel(
     let heal_taken_bonus = (final_attrs[3] as f64) * bc.recover_efficiency_of_will;
     let dmg_taken_reduction = (1.0 - st.dmg_taken_scalar).max(0.0);
     let active_stance_spec = query_active_stance(st.op_idx, final_attrs[2], final_attrs[3]);
-    let active_stance = active_stance_spec.map(|s| s.zh_label.to_string());
+    let stance_badge = active_stance_spec.map(|s| s.badge);
     let stance_id = active_stance_spec
         .map(|s| s.id)
         .unwrap_or(StanceId::Default);
@@ -883,7 +883,6 @@ pub fn compute_single_slot_panel(
 
     let report = OperatorPanelReport {
         operator_id: op.id.clone(),
-        operator_name: op.name.clone(),
         element: op.element,
         main_attr: op.main_attr,
         sub_attr: op.sub_attr,
@@ -928,8 +927,7 @@ pub fn compute_single_slot_panel(
         spell_dmg_bonus: st.spell_dmg_bonus,
         elem_dmg_bonus: ElemResMap::from_array(st.elem_dmg),
         active_suit_id: active_suit.map(|s| s.id.clone()),
-        active_suit_name: active_suit.map(|s| s.name.clone()),
-        active_stance,
+        stance_badge,
         stance_id,
         weapon_skill_id,
         slot0_cd_reduce_sec: 0.0,

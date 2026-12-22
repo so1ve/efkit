@@ -63,7 +63,6 @@ impl WorldState {
                 .iter()
                 .map(|a| HudEnemyMarker {
                     key: a.key.to_string(),
-                    label: a.label.to_string(),
                     visual_tag: a.visual_tag.to_string(),
                     owner_slot: self.formation_slot(a.owner_slot),
                 })
@@ -74,7 +73,6 @@ impl WorldState {
                 .filter(|f| f.expires_combat_ms > now)
                 .map(|f| HudFieldOverlay {
                     key: f.key.to_string(),
-                    label: f.label.to_owned_string(),
                     visual_tag: f.visual_tag.to_string(),
                     owner_slot: self.formation_slot(f.owner_slot),
                     remain_sec: ((f.expires_combat_ms - now) as f64) / 1000.0,
@@ -117,9 +115,9 @@ impl WorldState {
             {
                 prompts.push(HudPromptSpec {
                     slot: s.slot,
-                    operator_name: s.operator_name.to_string(),
+                    operator_id: s.operator_id.to_string(),
                     remain_sec: ((p.expires_combat_ms - now) as f64) / 1000.0,
-                    reason: p.reason.to_string(),
+                    trigger: p.trigger,
                 });
             }
 
@@ -135,15 +133,14 @@ impl WorldState {
                     && rem > 0.0
                     && tot > 0.0
                 {
-                    slot_ult_timer = Some((rem, tot, med.label.clone()));
+                    slot_ult_timer = Some((rem, tot, med.badge_key.clone()));
                 }
             }
             if let Some((rem, tot, ref lbl)) = slot_ult_timer {
                 ult_windows.push(HudUltWindowSpec {
                     slot: s.slot,
                     operator_id: s.operator_id.to_string(),
-                    operator_name: s.operator_name.to_string(),
-                    label: lbl.clone(),
+                    badge_key: lbl.clone(),
                     remain_sec: rem,
                     total_sec: tot,
                 });
@@ -162,10 +159,11 @@ impl WorldState {
                         .iter()
                         .find(|m| m.action == InstructionActionKind::Battle)
                 });
-            let (battle_form_id, battle_label, battle_sp_cost, battle_ready) = match battle_mv {
+            let (battle_form_id, battle_action_key, battle_sp_cost, battle_ready) = match battle_mv
+            {
                 Some(bm) => (
                     bm.form_id.to_string(),
-                    bm.label.to_owned_string(),
+                    bm.action_key.to_string(),
                     (bm.sp_cost_milli.max(0) as f64) / 1000.0,
                     bm.block.is_none(),
                 ),
@@ -177,13 +175,13 @@ impl WorldState {
             let mut p2_progress_hits = 0u8;
             let mut p2_remain_sec = 0.0;
             let mut p2_total_sec = 0.0;
-            let mut ult_p2_label = String::new();
+            let mut ult_p2_key: Option<String> = None;
             if let Some(p2_mv) = move_scratch
                 .items
                 .iter()
                 .find(|m| m.action == InstructionActionKind::UltimateP2)
             {
-                ult_p2_label = p2_mv.label.to_owned_string();
+                ult_p2_key = Some(p2_mv.action_key.to_string());
                 match p2_mv.block {
                     None => {
                         p2_active = true;
@@ -210,7 +208,7 @@ impl WorldState {
             skill_states.push(HudSkillReadySpec {
                 slot: s.slot,
                 battle_form_id,
-                battle_label,
+                battle_action_key,
                 battle_sp_cost,
                 battle_ready,
                 p2_active,
@@ -218,7 +216,7 @@ impl WorldState {
                 p2_progress_hits,
                 p2_remain_sec,
                 p2_total_sec,
-                ult_p2_label,
+                ult_p2_key,
             });
         }
 

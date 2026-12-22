@@ -28,11 +28,10 @@ fn default_target() -> TargetInput {
     }
 }
 
-fn mk_op(name: &str) -> SlotLoadoutInput {
-    if name.is_empty() {
+fn mk_op(key: &str) -> SlotLoadoutInput {
+    if key.is_empty() {
         return SlotLoadoutInput {
             operator_id: String::new(),
-            operator_name: String::new(),
             level: 90,
             elite: 4,
             potential: 0,
@@ -55,10 +54,11 @@ fn mk_op(name: &str) -> SlotLoadoutInput {
         };
     }
     let cat = &*CATALOG;
-    let op = cat.operator_by_name(name).unwrap();
+    let op = cat
+        .resolve_operator(key)
+        .unwrap_or_else(|| panic!("unknown operator key: {key}"));
     SlotLoadoutInput {
         operator_id: op.id.clone(),
-        operator_name: op.name.clone(),
         level: 90,
         elite: 4,
         potential: 0,
@@ -86,15 +86,16 @@ fn mk_op(name: &str) -> SlotLoadoutInput {
 }
 
 fn mk_op_with_weapon_and_role(
-    name: &str,
+    key: &str,
     wpn_override: Option<&str>,
     role: RoleIntent,
 ) -> SlotLoadoutInput {
     let cat = &*CATALOG;
-    let op = cat.operator_by_name(name).unwrap();
+    let op = cat
+        .resolve_operator(key)
+        .unwrap_or_else(|| panic!("unknown operator key: {key}"));
     SlotLoadoutInput {
         operator_id: op.id.clone(),
-        operator_name: op.name.clone(),
         level: 90,
         elite: 4,
         potential: 0,
@@ -131,7 +132,7 @@ fn test_all_36_operators_registered_and_compile() {
         let resolved = OperatorId::from_id_or_alias(&op.id)
             .unwrap_or_else(|| panic!("Missing Rust module for {} ({})", name, op.id));
         assert_eq!(resolved.as_char_id(), op.id);
-        let slot = mk_op(&op.name);
+        let slot = mk_op(&op.id);
         let resp = combat::compute_panels(&ComputePanelsRequest { squad: vec![slot] });
         assert!(resp.ok, "Panel computation failed for {name}");
         let panel = resp.panels[0].as_ref().expect("panel present");
@@ -141,7 +142,12 @@ fn test_all_36_operators_registered_and_compile() {
 
 #[test]
 fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
-    let squad = vec![mk_op("别礼"), mk_op("祀"), mk_op("汤汤"), mk_op("诀")];
+    let squad = vec![
+        mk_op("last_rite"),
+        mk_op("si"),
+        mk_op("tangtang"),
+        mk_op("arcane"),
+    ];
     let target = default_target();
 
     let solve_req = CombatSolveRequest {
@@ -169,7 +175,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         std_tier
             .cues
             .iter()
-            .map(|c| (&c.operator_name, &c.action_label, &c.blocked_reason))
+            .map(|c| (&c.operator_id, &c.action_key, &c.blocked_reason))
             .collect::<Vec<_>>()
     );
     assert!(
@@ -218,39 +224,42 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
             .multi_lane
             .buff_spans
             .iter()
-            .any(|b| b.category == "vuln" && b.scope == BuffScope::Enemy)
+            .any(|b| b.category == BuffCategory::Vuln && b.scope == BuffScope::Enemy)
             && std_tier
                 .multi_lane
                 .buff_spans
                 .iter()
-                .any(|b| b.category == "amp" && b.scope == BuffScope::Team),
+                .any(|b| b.category == BuffCategory::Amp && b.scope == BuffScope::Team),
         "BuffCoverageSpan must accurately tag Enemy vuln and Team amp scopes"
     );
     assert!(
         std_tier.multi_lane.hud_keyframes.iter().any(|kf| {
             kf.skill_states
                 .iter()
-                .any(|s| s.slot == 3 && s.ult_p2_label == "破晦诀明")
+                .any(|s| s.slot == 3 && s.ult_p2_key.as_deref() == Some("arcane_ult_p2"))
                 && kf
                     .skill_states
                     .iter()
                     .filter(|s| s.slot != 3)
-                    .all(|s| s.ult_p2_label.is_empty())
+                    .all(|s| s.ult_p2_key.is_none())
         }),
-        "HudSkillReadySpec must populate ult_p2_label generically for UltimateP2 operators"
+        "HudSkillReadySpec must populate ult_p2_key generically for UltimateP2 operators"
     );
 
-    // Check all 3 distinct slashes of 别礼 临终别礼 exist and have 0 missed coverages!
+    // Check all 3 distinct slashes of Last Rite Ult exist and have 0 missed coverages!
     let last_rite_slashes: Vec<&HitTickReport> = std_tier
         .multi_lane
         .hits
         .iter()
-        .filter(|h| h.operator_name == "别礼" && h.label.starts_with("临终别礼 第"))
+        .filter(|h| {
+            h.operator_id == OperatorId::LastRite.as_char_id()
+                && h.hit_key.starts_with("last_rite_ult_slash_")
+        })
         .collect();
     assert_eq!(
         last_rite_slashes.len(),
         3,
-        "别礼 Ult must emit 3 distinct post-cutscene slash impacts"
+        "Last Rite Ult must emit 3 distinct post-cutscene slash impacts"
     );
     assert!(
         last_rite_slashes[2].combat_ms > last_rite_slashes[0].combat_ms + 1_200,
@@ -260,7 +269,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         assert!(
             sl.missed_coverages.is_empty(),
             "Slash {} dropped coverage: {:?}",
-            sl.label,
+            sl.hit_key,
             sl.missed_coverages
         );
     }
@@ -270,8 +279,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
     let fake_double_prog = vec![
         ProgramInstruction {
             slot: 2,
-            operator_id: String::new(),
-            operator_name: "汤汤".into(),
+            operator_id: OperatorId::Tangtang.as_char_id().into(),
             action: InstructionActionKind::Battle,
             form_id: Some("battle".into()),
             cue: CueConditionKind::OnReady,
@@ -283,8 +291,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         },
         ProgramInstruction {
             slot: 1,
-            operator_id: String::new(),
-            operator_name: "祀".into(),
+            operator_id: OperatorId::Si.as_char_id().into(),
             action: InstructionActionKind::Battle,
             form_id: Some("battle".into()),
             cue: CueConditionKind::OnReady,
@@ -296,8 +303,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         },
         ProgramInstruction {
             slot: 2,
-            operator_id: String::new(),
-            operator_name: "汤汤".into(),
+            operator_id: OperatorId::Tangtang.as_char_id().into(),
             action: InstructionActionKind::Battle,
             form_id: Some("battle".into()),
             cue: CueConditionKind::OnReady,
@@ -309,8 +315,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         },
         ProgramInstruction {
             slot: 0,
-            operator_id: String::new(),
-            operator_name: "别礼".into(),
+            operator_id: OperatorId::LastRite.as_char_id().into(),
             action: InstructionActionKind::Combo,
             form_id: Some("combo".into()),
             cue: CueConditionKind::OnReady,
@@ -322,8 +327,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         },
         ProgramInstruction {
             slot: 1,
-            operator_id: String::new(),
-            operator_name: "祀".into(),
+            operator_id: OperatorId::Si.as_char_id().into(),
             action: InstructionActionKind::Combo,
             form_id: Some("combo".into()),
             cue: CueConditionKind::OnReady,
@@ -335,8 +339,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         },
         ProgramInstruction {
             slot: 1,
-            operator_id: String::new(),
-            operator_name: "祀".into(),
+            operator_id: OperatorId::Si.as_char_id().into(),
             action: InstructionActionKind::Ultimate,
             form_id: Some("ult".into()),
             cue: CueConditionKind::OnReady,
@@ -348,8 +351,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         },
         ProgramInstruction {
             slot: 1,
-            operator_id: String::new(),
-            operator_name: "祀".into(),
+            operator_id: OperatorId::Si.as_char_id().into(),
             action: InstructionActionKind::Combo,
             form_id: Some("combo".into()),
             cue: CueConditionKind::OnReady,
@@ -361,15 +363,14 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         },
     ];
     let mut fake_squad = squad.clone();
-    // Put 祀 in slot 0 so her Ult reduces her own CD by -20s to test prompt exhaustion directly!
+    // Put Si in slot 0 so her Ult reduces her own CD by -20s to test prompt exhaustion directly!
     fake_squad.swap(0, 1);
     let replay = combat::replay(&CombatReplayRequest {
         squad: fake_squad,
         target: target.clone(),
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 0.0,
-        main_control_operator_id: String::new(),
-        main_control_operator: "别礼".into(),
+        main_control_operator_id: OperatorId::LastRite.as_char_id().into(),
         program: fake_double_prog,
         benchmark_program: None,
     });
@@ -391,7 +392,6 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         scenario: ScenarioMode::Sustained,
         timed_seconds: 0.0,
         main_control_operator_id: std_tier.main_control_operator_id.clone(),
-        main_control_operator: std_tier.main_control_operator.clone(),
         focus_slot: 0,
         program: std_tier.program.clone(),
     });
@@ -416,10 +416,10 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
         .map(|w| w.id.as_str())
         .unwrap();
     let fire_squad = vec![
-        mk_op_with_weapon_and_role("莱万汀", None, RoleIntent::PrimaryCore),
-        mk_op_with_weapon_and_role("小刻", Some(jet_wpn_id), RoleIntent::Auto),
-        mk_op_with_weapon_and_role("狼卫", None, RoleIntent::PureSupport),
-        mk_op_with_weapon_and_role("艾尔黛拉", None, RoleIntent::PureSupport),
+        mk_op_with_weapon_and_role("laevatain", None, RoleIntent::PrimaryCore),
+        mk_op_with_weapon_and_role("kay", Some(jet_wpn_id), RoleIntent::Auto),
+        mk_op_with_weapon_and_role("wulfgard", None, RoleIntent::PureSupport),
+        mk_op_with_weapon_and_role("ardelia", None, RoleIntent::PureSupport),
     ];
     let fire_resp = combat::solve(&CombatSolveRequest {
         squad: fire_squad,
@@ -441,7 +441,7 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
         fire_std
             .cues
             .iter()
-            .map(|c| (&c.operator_name, &c.action_label, &c.blocked_reason))
+            .map(|c| (&c.operator_id, &c.action_key, &c.blocked_reason))
             .collect::<Vec<_>>()
     );
     assert_eq!(
@@ -453,16 +453,17 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
         fire_std
             .cues
             .iter()
-            .all(|c| !(c.operator_name == "狼卫" && c.form_id == "battle_consume")),
+            .all(|c| !(c.operator_id == OperatorId::Wulfgard.as_char_id()
+                && c.form_id == "battle_consume")),
         "PureSupport 狼卫 must never steal reactions via consuming battle skill"
     );
 
     // 2. Physical Team (`管理员 / 黎风 / 骏卫 / 陈千语`)
     let phys_squad = vec![
-        mk_op_with_weapon_and_role("管理员", None, RoleIntent::Auto),
-        mk_op_with_weapon_and_role("黎风", None, RoleIntent::Auto),
-        mk_op_with_weapon_and_role("骏卫", None, RoleIntent::Auto),
-        mk_op_with_weapon_and_role("陈千语", None, RoleIntent::Auto),
+        mk_op_with_weapon_and_role("endministrator", None, RoleIntent::Auto),
+        mk_op_with_weapon_and_role("lifeng", None, RoleIntent::Auto),
+        mk_op_with_weapon_and_role("pogranichnik", None, RoleIntent::Auto),
+        mk_op_with_weapon_and_role("chen_qianyu", None, RoleIntent::Auto),
     ];
     let phys_resp = combat::solve(&CombatSolveRequest {
         squad: phys_squad,
@@ -486,14 +487,19 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
     let target = default_target();
 
     // 1. Sparse 3-operator squad with empty slot 02 (`[祀, "", 别礼, 汤汤]`): must not panic and must preserve slots 0, 2, 3!
-    let sparse_squad = vec![mk_op("祀"), mk_op(""), mk_op("别礼"), mk_op("汤汤")];
+    let sparse_squad = vec![
+        mk_op("si"),
+        mk_op(""),
+        mk_op("last_rite"),
+        mk_op("tangtang"),
+    ];
     let sparse_res = combat::solve(&CombatSolveRequest {
         squad: sparse_squad,
         target: target.clone(),
         scenario: ScenarioMode::Sustained,
         timed_seconds: 0.0,
         gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: Some("别礼".to_string()),
+        pinned_main_control: Some(OperatorId::LastRite.as_char_id().to_string()),
         derived_policies: Vec::new(),
         pinned_program: None,
     });
@@ -517,7 +523,12 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
     }
 
     // 2. Derived action policies (`liino_toggle`, `kay_pickup`, `camille_hunt`, `mimino_unit_detonate`) genuinely toggle!
-    let nat_squad = vec![mk_op("提弗洛斯"), mk_op("小刻"), mk_op("诀"), mk_op("梨诺")];
+    let nat_squad = vec![
+        mk_op("typhoeus"),
+        mk_op("kay"),
+        mk_op("arcane"),
+        mk_op("liino"),
+    ];
     let nat_prefer = combat::solve(&CombatSolveRequest {
         squad: nat_squad.clone(),
         target: target.clone(),
@@ -579,7 +590,12 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         );
     }
 
-    let fire_cam_squad = vec![mk_op("莱万汀"), mk_op("祀"), mk_op("卡缪"), mk_op("诀")];
+    let fire_cam_squad = vec![
+        mk_op("laevatain"),
+        mk_op("si"),
+        mk_op("camille"),
+        mk_op("arcane"),
+    ];
     let fire_cam = combat::solve(&CombatSolveRequest {
         squad: fire_cam_squad,
         target: target.clone(),
@@ -602,10 +618,10 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
     );
 
     let mim_squad = vec![
-        mk_op("弭弗"),
-        mk_op("米米诺"),
-        mk_op("骏卫"),
-        mk_op("管理员"),
+        mk_op("mifu"),
+        mk_op("mimino"),
+        mk_op("pogranichnik"),
+        mk_op("endministrator"),
     ];
     let mim_res = combat::solve(&CombatSolveRequest {
         squad: mim_squad,
@@ -630,12 +646,16 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
 
     // 3. Explicit manual derived forms without prerequisite state MUST block (never fall back to 100-SP base battle!)
     //    AND expired-before-press buffs/pools MUST flag coverage_warning & slack_ms == 0!
-    let ice_squad = vec![mk_op("别礼"), mk_op("祀"), mk_op("汤汤"), mk_op("诀")];
+    let ice_squad = vec![
+        mk_op("last_rite"),
+        mk_op("si"),
+        mk_op("tangtang"),
+        mk_op("arcane"),
+    ];
     let manual_prog = vec![
         ProgramInstruction {
             slot: 1,
-            operator_id: String::new(),
-            operator_name: "祀".into(),
+            operator_id: OperatorId::Si.as_char_id().into(),
             action: InstructionActionKind::Battle,
             form_id: Some("si_ink_open".into()),
             cue: CueConditionKind::OnReady,
@@ -647,8 +667,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         },
         ProgramInstruction {
             slot: 1,
-            operator_id: String::new(),
-            operator_name: "祀".into(),
+            operator_id: OperatorId::Si.as_char_id().into(),
             action: InstructionActionKind::Battle,
             form_id: Some("battle".into()),
             cue: CueConditionKind::OnReady,
@@ -660,8 +679,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         },
         ProgramInstruction {
             slot: 1,
-            operator_id: String::new(),
-            operator_name: "祀".into(),
+            operator_id: OperatorId::Si.as_char_id().into(),
             action: InstructionActionKind::Ultimate,
             form_id: Some("ult".into()),
             cue: CueConditionKind::OnReady,
@@ -673,8 +691,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         },
         ProgramInstruction {
             slot: 0,
-            operator_id: String::new(),
-            operator_name: "别礼".into(),
+            operator_id: OperatorId::LastRite.as_char_id().into(),
             action: InstructionActionKind::Hold,
             form_id: None,
             cue: CueConditionKind::Immediate,
@@ -686,8 +703,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         },
         ProgramInstruction {
             slot: 0,
-            operator_id: String::new(),
-            operator_name: "别礼".into(),
+            operator_id: OperatorId::LastRite.as_char_id().into(),
             action: InstructionActionKind::Ultimate,
             form_id: Some("ult".into()),
             cue: CueConditionKind::OnReady,
@@ -703,24 +719,23 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         target: target.clone(),
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 0.0,
-        main_control_operator_id: String::new(),
-        main_control_operator: "别礼".into(),
+        main_control_operator_id: OperatorId::LastRite.as_char_id().into(),
         program: manual_prog,
         benchmark_program: None,
     })
     .report
     .unwrap();
     assert!(
-        manual_rep.cues[0]
-            .blocked_reason
-            .as_deref()
-            .is_some_and(|r| r.contains("笔意")),
-        "ink_open without 笔意 must block instead of falling back to 河山共影: {:?}",
+        matches!(
+            manual_rep.cues[0].blocked_reason,
+            Some(MoveBlockReason::NeedsDamagePool)
+        ),
+        "ink_open without pool must block instead of falling back to base battle: {:?}",
         manual_rep.cues[0]
     );
     assert!(
         manual_rep.cues[4].coverage_warning.is_some() && manual_rep.cues[4].slack_ms == 0,
-        "Expired 笔意 & 流华增幅 before 临终别礼 MUST trigger coverage_warning & slack_ms == 0: {:?}",
+        "Expired pool & amp before Last Rite Ult MUST trigger coverage_warning & slack_ms == 0: {:?}",
         manual_rep.cues[4].coverage_warning
     );
 
@@ -729,7 +744,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         .multi_lane
         .buff_spans
         .iter()
-        .find(|b| b.category == "pool")
+        .find(|b| b.category == BuffCategory::Pool)
         .expect("pool span recorded");
     assert!(
         (pool_span.end_elapsed_ms - pool_span.start_elapsed_ms)
@@ -775,15 +790,14 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         tuohuang_eqs[2].clone(),
         default_eqs[3].clone(),
     ];
-    let mut s1 = vec![mk_op("莱万汀"), mk_op("卡缪"), mk_op("小刻")];
+    let mut s1 = vec![mk_op("laevatain"), mk_op("camille"), mk_op("kay")];
     s1[1].equip_ids = th4.clone();
     let mut s2 = s1.clone();
     s2[2].equip_ids = th4;
     let p_th = vec![
         ProgramInstruction {
             slot: 1,
-            operator_id: String::new(),
-            operator_name: "卡缪".into(),
+            operator_id: OperatorId::Camille.as_char_id().into(),
             action: InstructionActionKind::Ultimate,
             form_id: Some("ult".into()),
             cue: CueConditionKind::OnReady,
@@ -795,8 +809,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         },
         ProgramInstruction {
             slot: 2,
-            operator_id: String::new(),
-            operator_name: "小刻".into(),
+            operator_id: OperatorId::Kay.as_char_id().into(),
             action: InstructionActionKind::Ultimate,
             form_id: Some("ult".into()),
             cue: CueConditionKind::OnReady,
@@ -808,8 +821,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         },
         ProgramInstruction {
             slot: 0,
-            operator_id: String::new(),
-            operator_name: "莱万汀".into(),
+            operator_id: OperatorId::Laevatain.as_char_id().into(),
             action: InstructionActionKind::Battle,
             form_id: Some("battle".into()),
             cue: CueConditionKind::OnReady,
@@ -825,8 +837,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         target: target.clone(),
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 0.0,
-        main_control_operator_id: String::new(),
-        main_control_operator: "莱万汀".into(),
+        main_control_operator_id: OperatorId::Laevatain.as_char_id().into(),
         program: p_th.clone(),
         benchmark_program: None,
     })
@@ -837,8 +848,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         target,
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 0.0,
-        main_control_operator_id: String::new(),
-        main_control_operator: "莱万汀".into(),
+        main_control_operator_id: OperatorId::Laevatain.as_char_id().into(),
         program: p_th,
         benchmark_program: None,
     })
@@ -861,12 +871,22 @@ fn test_rayon_solve_deterministic_across_repeated_runs() {
     let cases = [
         (
             "祀汤诀梨(KeepWeapons)",
-            vec![mk_op("祀"), mk_op("汤汤"), mk_op("诀"), mk_op("梨诺")],
+            vec![
+                mk_op("si"),
+                mk_op("tangtang"),
+                mk_op("arcane"),
+                mk_op("liino"),
+            ],
             GearScope::KeepWeapons,
         ),
         (
             "庄佩诀梨(WeaponsAndEquips)",
-            vec![mk_op("庄方宜"), mk_op("佩丽卡"), mk_op("诀"), mk_op("梨诺")],
+            vec![
+                mk_op("zhuang_fangyi"),
+                mk_op("perlica"),
+                mk_op("arcane"),
+                mk_op("liino"),
+            ],
             GearScope::WeaponsAndEquips,
         ),
     ];

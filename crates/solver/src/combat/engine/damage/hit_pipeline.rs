@@ -15,7 +15,7 @@ const MAX_RESISTANCE: f64 = 90.0;
 pub struct FixedTrueDamageOrder {
     pub amount: f64,
     pub poise: f64,
-    pub label: &'static str,
+    pub hit_key: &'static str,
 }
 
 pub fn apply_poise_and_check_stagger(
@@ -171,9 +171,9 @@ pub fn deal_hit_damage(
         if trace_enabled {
             for pool in &world.target.damage_pools {
                 if pool.expires_combat_ms > now
-                    && !zone_trace.active_coverages.iter().any(|x| x == pool.label)
+                    && !zone_trace.active_coverages.iter().any(|x| x == pool.key)
                 {
-                    zone_trace.active_coverages.push(pool.label.to_string());
+                    zone_trace.active_coverages.push(pool.key.to_string());
                 }
             }
         }
@@ -316,7 +316,7 @@ pub fn settle_fixed_true_damage(
             slot_idx,
             &squad[slot_idx],
             order.amount,
-            order.label,
+            order.hit_key,
         );
     }
 

@@ -1,7 +1,7 @@
-use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
+use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -21,10 +21,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
-    battle_free_label: SkillLabel,
-    battle_ult_label: SkillLabel,
-    battle_hit_label: SkillLabel,
     base_chain: AttackChainSpec,
     ult_chain: AttackChainSpec,
     per_hit_mult: f64,
@@ -97,10 +93,6 @@ impl OperatorKit for Kit {
         let amp_per_sword = view.talent_val(0, "enhance_rate", 0.01);
 
         Self {
-            skills: view.skill_labels(),
-            battle_free_label: view.battle_sub("免费"),
-            battle_ult_label: view.battle_sub("天理合真"),
-            battle_hit_label: view.battle_sub("青霆剑"),
             base_chain: view.standard_attack_chain(Elem::Pulse),
             ult_chain: AttackChainSpec {
                 stages: u_stages,
@@ -128,6 +120,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PrimaryCore
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::FinalStrikePulseInflict
     }
 
     fn attack_chain_spec(&self, state: &Self::State, view: WorldView<'_>) -> AttackChainSpec {
@@ -167,11 +163,11 @@ impl OperatorKit for Kit {
         let mut battle = MoveDescriptor::battle(
             if is_free { "battle_free" } else { "battle" },
             if is_free {
-                self.battle_free_label
+                "zhuang_fangyi_battle_free"
             } else if in_ult {
-                self.battle_ult_label
+                "zhuang_fangyi_battle_ult"
             } else {
-                self.skills.battle
+                "battle"
             },
             cost,
             320,
@@ -183,43 +179,39 @@ impl OperatorKit for Kit {
             battle.icon_kind = "battle_sub1";
         }
         if is_free {
-            battle.cue_hint = "免费铸3剑";
+            battle.cue_hint_key = "free_forge_3_swords";
         } else if view.target_conduct_level > 0 {
-            battle.cue_hint = "消导电铸剑";
+            battle.cue_hint_key = "consume_conduct_forge";
             battle.visual_tag = "conduct";
             battle.elem_hint = Some(Elem::Pulse);
         } else {
-            battle.cue_hint = "唤剑落雷";
+            battle.cue_hint_key = "summon_sword_lightning";
         }
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "一息万变尚在冷却中",
-            "需目标带电磁附着时打出重击触发一息万变",
-            1,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::FinalStrikePulseInflict, 1);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             260,
             720,
             Cue::ComboConvert,
             combo_block,
         );
-        combo.cue_hint = "雷击补能量";
+        combo.cue_hint_key = "lightning_energy";
         out.push(combo);
 
         let ult_block = if in_ult {
-            Some(MoveBlock::AlreadyActive {
-                hint: "天理合真状态持续中",
+            Some(MoveBlock::AlreadyInStance {
+                key: "zhuang_fangyi_ult",
             })
         } else {
             view.ult_block()
         };
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1450,
             550,
@@ -227,7 +219,7 @@ impl OperatorKit for Kit {
             ult_block,
         );
         ult.can_off_field = false;
-        ult.cue_hint = "";
+        ult.cue_hint_key = "";
         out.push(ult);
     }
 
@@ -273,7 +265,6 @@ impl OperatorKit for Kit {
 
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                     "zhuang_fangyi_self_pulse_amp",
-                    "天地造化电磁增幅",
                     BuffTarget::SelfOnly, BuffStat::Amp,
                     ElemFilter::Exact(Elem::Pulse),
                     self.amp_base + self.amp_per_sword * (state.swords as f64),
@@ -318,7 +309,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     mult,
                     HitSkillKind::Battle,
-                    self.battle_hit_label,
+                    "zhuang_fangyi_battle_sword",
                     15.0,
                 );
                 hit.hit_segments = swords.min(6);
@@ -355,7 +346,7 @@ impl OperatorKit for Kit {
                         self.combo_mult
                     },
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 );
                 if in_ult && self.potential >= 5 {
@@ -405,7 +396,7 @@ impl OperatorKit for Kit {
                     scope: TargetScope::Single,
                 });
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "雷体终结一击挂电",
+                    trigger: ComboTriggerKind::FinalStrikeThunderBody,
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: Some(Elem::Pulse),
@@ -413,7 +404,7 @@ impl OperatorKit for Kit {
             } else if view.target_inflict_elem == Some(Elem::Pulse) && view.target_inflict_stacks > 0
             {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    reason: "电磁附着目标受重击",
+                    trigger: ComboTriggerKind::FinalStrikePulseInflict,
                     dur_combat_ms: 4000,
                     consumed_stacks: view.target_inflict_stacks,
                     elem: Some(Elem::Pulse),
@@ -431,30 +422,32 @@ impl OperatorKit for Kit {
         if state.swords > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Pulse,
-                label: "青霆剑".to_string(),
-                value_text: format!("{}/9", state.swords),
+                badge_key: "zhuang_fangyi_swords".to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: Some(state.swords),
                 max_stacks: Some(9),
+                secondary_stacks: None,
                 remain_sec: None,
                 total_sec: None,
+                value: None,
             });
         }
         if state.ult_expires_ms > view.combat_ms {
             let rem = (state.ult_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_name: Self::OP.zh_name().to_string(),
+                operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Pulse,
-                label: "天理合真".to_string(),
-                value_text: format!("{rem:.1}s"),
+                badge_key: "zhuang_fangyi_ult".to_string(),
                 icon_slot: "ultimate".to_string(),
                 stacks: None,
                 max_stacks: None,
+                secondary_stacks: None,
                 remain_sec: Some(rem),
                 total_sec: Some(self.ult_dur_ms as f64 / 1000.0),
+                value: None,
             });
         }
     }

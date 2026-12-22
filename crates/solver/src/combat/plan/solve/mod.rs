@@ -528,11 +528,10 @@ mod tests {
     #[test]
     fn test_select_controller_candidates_prefers_cores_over_support() {
         let cat = &*CATALOG;
-        let mk_input = |name: &str| {
-            let o = cat.operator_by_name(name).unwrap();
+        let mk_input = |slug: &str| {
+            let o = cat.resolve_operator(slug).unwrap();
             SlotLoadoutInput {
                 operator_id: o.id.clone(),
-                operator_name: o.name.clone(),
                 level: 90,
                 elite: 4,
                 potential: 0,
@@ -559,10 +558,10 @@ mod tests {
             }
         };
         let inputs = vec![
-            mk_input("祀"),
-            mk_input("汤汤"),
-            mk_input("诀"),
-            mk_input("梨诺"),
+            mk_input("si"),
+            mk_input("tangtang"),
+            mk_input("arcane"),
+            mk_input("liino"),
         ];
         let panels = compute_squad_panels(&inputs);
         let tmpl = PreCompiledSquadTemplate::build(&inputs, &panels);
@@ -583,7 +582,7 @@ mod tests {
         );
         assert!(
             !cands.contains(&3),
-            "PureSupport 梨诺 (slot 3) must not displace core/subcore candidates: {cands:?}"
+            "PureSupport liino (slot 3) must not displace core/subcore candidates: {cands:?}"
         );
     }
 }

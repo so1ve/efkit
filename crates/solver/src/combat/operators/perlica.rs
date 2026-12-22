@@ -1,7 +1,7 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PanelAccum, ScopedEffectEmitter, SelfPanelView, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PanelAccum, ScopedEffectEmitter, SelfPanelView, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -19,7 +19,6 @@ pub enum Cue {
 
 #[derive(Clone)]
 pub struct Kit {
-    skills: CompiledSkillLabels,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     combo_cd_ms: u64,
@@ -51,7 +50,6 @@ impl OperatorKit for Kit {
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
         Self {
-            skills: view.skill_labels(),
             attack_chain: view.standard_attack_chain(Elem::Pulse),
             battle_mult: bb_val(&bbb, "atk_scale", 4.0),
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -69,6 +67,10 @@ impl OperatorKit for Kit {
 
     fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PureSupport
+    }
+
+    fn combo_trigger(&self) -> ComboTriggerKind {
+        ComboTriggerKind::FinalStrike
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -103,47 +105,43 @@ impl OperatorKit for Kit {
     ) {
         let mut battle = MoveDescriptor::battle(
             "battle",
-            self.skills.battle,
+            "battle",
             100_000,
             280,
             800,
             Cue::BattlePulse,
             view.sp_block(100_000),
         );
-        battle.cue_hint = "挂电磁附着";
+        battle.cue_hint_key = "inflict_pulse";
         battle.visual_tag = "inflict";
         battle.elem_hint = Some(Elem::Pulse);
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(
-            "即时协议 闪链尚在冷却中",
-            "需主控重击命中触发即时协议 闪链",
-            1,
-        );
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::FinalStrike, 1);
         let mut combo = MoveDescriptor::combo(
             "combo",
-            self.skills.combo,
+            "combo",
             self.combo_cd_ms,
             240,
             680,
             Cue::ComboFlash,
             combo_block,
         );
-        combo.cue_hint = "强制挂导电";
+        combo.cue_hint_key = "force_conduct";
         combo.visual_tag = "conduct";
         combo.elem_hint = Some(Elem::Pulse);
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
             "ult",
-            self.skills.ultimate,
+            "ultimate",
             self.ult_cd_ms,
             1250,
             840,
             [(320, Cue::UltStrike)],
             view.ult_block(),
         );
-        ult.cue_hint = "电磁爆发落雷";
+        ult.cue_hint_key = "pulse_burst_lightning";
         out.push(ult);
     }
 
@@ -165,7 +163,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.battle_mult,
                     HitSkillKind::Battle,
-                    self.skills.battle,
+                    "battle",
                     10.0,
                 )));
             }
@@ -182,7 +180,7 @@ impl OperatorKit for Kit {
                     };
                     state.p3_stacks = (prev + 1).min(2);
                     state.p3_expires_ms = view.combat_ms + 5_000;
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("perlica_p3_atk", "监督重任攻刃",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("perlica_p3_atk",
                         0.20 * (state.p3_stacks as f64),
                         5_000,
                     )));
@@ -199,7 +197,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     mult,
                     HitSkillKind::Combo,
-                    self.skills.combo,
+                    "combo",
                     10.0,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
@@ -213,7 +211,7 @@ impl OperatorKit for Kit {
                     Elem::Pulse,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
-                    self.skills.ultimate,
+                    "ultimate",
                     20.0,
                 );
                 hit.is_anchor_payoff = true;
@@ -232,7 +230,7 @@ impl OperatorKit for Kit {
     ) {
         if matches!(fact, CombatFact::FinalStrikeImpact { .. }) {
             fx.emit(WorldEffect::OpenComboOpportunity {
-                reason: "主控重击命中",
+                trigger: ComboTriggerKind::FinalStrike,
                 dur_combat_ms: 4000,
                 consumed_stacks: 1,
                 elem: Some(Elem::Pulse),

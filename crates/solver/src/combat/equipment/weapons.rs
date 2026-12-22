@@ -1,5 +1,6 @@
 use rustc_hash::FxHashMap;
 
+use crate::combat::api::RoleBadgeKey;
 use crate::combat::catalog::bb_val;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -415,9 +416,9 @@ impl CompiledWeaponPassive {
     }
 
     #[inline]
-    pub fn flex_role_badge(&self) -> Option<&'static str> {
+    pub fn flex_role_badge(&self) -> Option<RoleBadgeKey> {
         match self.kind {
-            WeaponProcKind::Jet => Some("J.E.T.副C"),
+            WeaponProcKind::Jet => Some(RoleBadgeKey::JetSubCore),
             _ => None,
         }
     }
