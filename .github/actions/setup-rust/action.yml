@@ -1,0 +1,38 @@
+name: Setup Rust
+description: Read channel from rust-toolchain.toml, install toolchain via dtolnay/rust-toolchain, and cache Cargo artifacts.
+
+inputs:
+  components:
+    description: Comma-separated rustup components to install
+    required: false
+    default: ""
+  targets:
+    description: Comma-separated rustup targets to install
+    required: false
+    default: ""
+  cache-key:
+    description: Shared key for Swatinem/rust-cache
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Read Rust toolchain
+      id: rust-toolchain
+      shell: bash
+      run: |
+        channel="$(sed -n 's/^channel *= *"\([^"]*\)"/\1/p' rust-toolchain.toml)"
+        test -n "$channel"
+        echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+    - name: Setup Rust
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+        components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}
+
+    - name: Cache Cargo
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.cache-key }}

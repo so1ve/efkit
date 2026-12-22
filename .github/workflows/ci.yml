@@ -21,23 +21,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Read Rust toolchain
-        id: rust-toolchain
-        run: |
-          channel="$(sed -n 's/^channel *= *"\([^"]*\)"/\1/p' rust-toolchain.toml)"
-          test -n "$channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: ./.github/actions/setup-rust
         with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: rustfmt, clippy
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: rust-native
+          cache-key: rust-native
 
       - name: Check Rust formatting
         run: cargo fmt --all --check
@@ -70,35 +58,8 @@ jobs:
       - name: Check operator codegen and consistency
         run: node scripts/check-operators.mjs
 
-      - name: Read Rust toolchain
-        id: rust-toolchain
-        run: |
-          channel="$(sed -n 's/^channel *= *"\([^"]*\)"/\1/p' rust-toolchain.toml)"
-          test -n "$channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          targets: wasm32-unknown-unknown
-          components: rust-src
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: rust-wasm
-
-      - name: Install wasm-bindgen CLI
-        uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-bindgen-cli@0.2.130
-
-      - name: Install Binaryen (wasm-opt)
-        run: sudo apt-get update && sudo apt-get install -y binaryen
-
       - name: Build WASM
-        run: cargo xtask build-wasm
+        uses: ./.github/actions/build-wasm
 
       - name: Typecheck SvelteKit
         run: npm run typecheck
