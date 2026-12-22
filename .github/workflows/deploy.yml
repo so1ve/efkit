@@ -31,9 +31,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Read Rust toolchain
+        id: rust-toolchain
+        run: |
+          channel="$(sed -n 's/^channel *= *"\([^"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           targets: wasm32-unknown-unknown
           components: rust-src
 
