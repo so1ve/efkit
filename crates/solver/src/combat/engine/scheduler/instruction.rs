@@ -3,13 +3,14 @@ use crate::combat::api::{
     ScenarioMode, SectionKind,
 };
 use crate::combat::catalog::SkillLabel;
+use crate::combat::engine::observers::{ExecutedCueRecord, SimObservers};
 use crate::combat::engine::reactions::on_skill_cast_start;
 use crate::combat::engine::world::{MAX_SP_MILLI, SquadSlotStatic, WorldState};
 use crate::combat::operators::{
     CombatFact, HitSkillKind, InlineCues, MoveBlock, MoveDescriptor, MoveList, MoveTacticalRole,
 };
 
-use super::ExecutedCueRecord;
+use super::effects::CueEffectBatch;
 use super::hold::{snapshot_covered_buffs, snapshot_enemy_badges, snapshot_ult_pct};
 use super::stepper::{EventPayload, SchedulerCtx, SimStepper};
 
@@ -71,7 +72,7 @@ fn find_matching_move(
     let view = world.make_world_view(slot_idx, squad);
     squad[slot_idx]
         .kit
-        .describe_moves(&world.slots[slot_idx].local_state, view, list);
+        .describe_moves(&world.active_slots()[slot_idx].local_state, view, list);
 
     let raw_form = inst.form_id.as_deref().unwrap_or("").trim();
     let is_explicit_derived =
@@ -124,7 +125,7 @@ fn slot_has_unblocked_ult_p2(
     let view = world.make_world_view(slot_idx, squad);
     squad[slot_idx]
         .kit
-        .describe_moves(&world.slots[slot_idx].local_state, view, list);
+        .describe_moves(&world.active_slots()[slot_idx].local_state, view, list);
     if list
         .items
         .iter()
@@ -138,7 +139,8 @@ fn slot_has_unblocked_ult_p2(
         }
         list.items.clear();
         let v = world.make_world_view(idx, squad);
-        s.kit.describe_moves(&world.slots[idx].local_state, v, list);
+        s.kit
+            .describe_moves(&world.active_slots()[idx].local_state, v, list);
         if list
             .items
             .iter()
@@ -186,7 +188,7 @@ fn check_cue_condition(
         }
         CueConditionKind::AtInflictStacks => {
             let needed = inst.cue_value.clamp(1, 4);
-            if world.target.inflict_stacks >= needed {
+            if world.target.primary.inflict_stacks >= needed {
                 None
             } else {
                 Some("目标法术附着层数不足")
@@ -215,9 +217,17 @@ impl<'a> SimStepper<'a> {
         &mut self,
         prog_idx: usize,
         inst: &ProgramInstruction,
-        enable_trace: bool,
-        cue_records: &mut Vec<ExecutedCueRecord>,
         move_scratch: &mut MoveList,
+    ) -> bool {
+        self.step_instruction_observed(prog_idx, inst, move_scratch, &mut SimObservers::none())
+    }
+
+    pub fn step_instruction_observed(
+        &mut self,
+        prog_idx: usize,
+        inst: &ProgramInstruction,
+        move_scratch: &mut MoveList,
+        observers: &mut SimObservers<'_>,
     ) -> bool {
         let squad = self.ctx.squad;
         let horizon_combat_ms = self.ctx.horizon_combat_ms;
@@ -230,12 +240,18 @@ impl<'a> SimStepper<'a> {
             && self.world.clock.combat_ms >= h
         {
             self.any_blocked = true;
-            if enable_trace {
+            if let Some(trace) = observers.trace_mut() {
                 let fb_op = squad
                     .iter()
-                    .find(|s| inst.matches_operator(s.operator_id, s.operator_name))
+                    .find(|s| {
+                        crate::combat::operators::instruction_matches_operator(
+                            inst,
+                            s.operator_id,
+                            s.operator_name,
+                        )
+                    })
                     .or_else(|| squad.iter().find(|s| s.slot == inst.slot));
-                cue_records.push(ExecutedCueRecord {
+                trace.cue_records.push(ExecutedCueRecord {
                     press_number: None,
                     resolved_slot: fb_op.map(|s| s.slot).unwrap_or(inst.slot),
                     operator_id: fb_op
@@ -273,18 +289,24 @@ impl<'a> SimStepper<'a> {
         // Resolve slot index (prefer matching canonical operator_id / alias, fallback to formation slot `inst.slot`)
         let slot_idx = squad
             .iter()
-            .position(|s| inst.matches_operator(s.operator_id, s.operator_name))
+            .position(|s| {
+                crate::combat::operators::instruction_matches_operator(
+                    inst,
+                    s.operator_id,
+                    s.operator_name,
+                )
+            })
             .or_else(|| squad.iter().position(|s| s.slot == inst.slot));
 
         let Some(slot_idx) = slot_idx else {
             self.any_blocked = true;
-            if enable_trace {
+            if let Some(trace) = observers.trace_mut() {
                 let missing_label = if !inst.operator_name.is_empty() {
                     inst.operator_name.as_str()
                 } else {
                     inst.operator_id.as_str()
                 };
-                cue_records.push(ExecutedCueRecord {
+                trace.cue_records.push(ExecutedCueRecord {
                     press_number: None,
                     resolved_slot: inst.slot,
                     operator_id: inst.operator_id.clone(),
@@ -317,16 +339,16 @@ impl<'a> SimStepper<'a> {
 
         // Semantic Hold Node
         if inst.action == InstructionActionKind::Hold {
-            return self.step_hold_instruction(slot_idx, inst, enable_trace, cue_records);
+            return self.step_hold_instruction(slot_idx, inst, observers);
         }
 
-        match self.wait_and_resolve_move(slot_idx, inst, enable_trace, move_scratch) {
+        match self.wait_and_resolve_move(slot_idx, inst, move_scratch, observers) {
             Err(blocked) => {
-                self.record_blocked_instruction(slot_idx, inst, blocked, enable_trace, cue_records);
+                self.record_blocked_instruction(slot_idx, inst, blocked, observers);
                 false
             }
             Ok(mv) => {
-                self.execute_resolved_move(prog_idx, slot_idx, mv, enable_trace, cue_records);
+                self.execute_resolved_move(prog_idx, slot_idx, mv, observers);
                 true
             }
         }
@@ -336,11 +358,12 @@ impl<'a> SimStepper<'a> {
         &mut self,
         slot_idx: usize,
         inst: &ProgramInstruction,
-        enable_trace: bool,
         move_scratch: &mut MoveList,
+        observers: &mut SimObservers<'_>,
     ) -> Result<MoveDescriptor, (Option<String>, Option<SkillLabel>)> {
         let squad = self.ctx.squad;
         let horizon_combat_ms = self.ctx.horizon_combat_ms;
+        let trace_enabled = observers.trace_enabled();
         let baseline_fs = self.ctx.final_strikes_completed;
         let wait_started_cb = self.world.clock.combat_ms;
         let max_wait_budget_ms: u64 = match inst.action {
@@ -365,13 +388,14 @@ impl<'a> SimStepper<'a> {
                 .is_some_and(|f| !f.trim().is_empty() && f.trim() != "battle");
 
         loop {
-            self.ctx.fire_due_events_at_now(&mut self.world);
-            self.ctx.ensure_controller_attacking(&mut self.world);
+            self.ctx.fire_due_events_at_now(&mut self.world, observers);
+            self.ctx
+                .ensure_controller_attacking(&self.world, observers.trace_mut());
 
             let now_cb = self.world.clock.combat_ms;
             let now_el = self.world.clock.elapsed_ms;
             let input_ready = now_el >= self.ctx.next_input_ready_elapsed_ms;
-            let actor_ready = now_cb >= self.world.slots[slot_idx].actor_busy_until_ms;
+            let actor_ready = now_cb >= self.world.active_slots()[slot_idx].actor_busy_until_ms;
 
             let mv_opt = find_matching_move(&self.world, squad, slot_idx, inst, move_scratch);
             if let Some(ref mv) = mv_opt {
@@ -396,7 +420,7 @@ impl<'a> SimStepper<'a> {
                     break;
                 }
                 let mk_err = |fallback: &'static str| -> Option<String> {
-                    if enable_trace {
+                    if trace_enabled {
                         Some(
                             mv_opt
                                 .and_then(|m| m.block.map(|b| b.display_reason().to_string()))
@@ -491,11 +515,9 @@ impl<'a> SimStepper<'a> {
                     )
                 {
                     self.world.record_blocked_ult_attempt(slot_idx);
-                    chosen_move = Err(if enable_trace {
-                        let deficit = (self.world.slots[slot_idx].ult_cost_milli
-                            - self.world.slots[slot_idx].energy_milli)
-                            as f64
-                            / 1000.0;
+                    chosen_move = Err(if trace_enabled {
+                        let sw = &self.world.active_slots()[slot_idx];
+                        let deficit = (sw.ult_cost_milli - sw.energy_milli) as f64 / 1000.0;
                         let shown_deficit = ((deficit * 10.0).ceil() / 10.0).max(0.1);
                         Some(format!(
                             "终结技能量差 {:.1} 点（需前置补充战技/连携或提高充能效率）",
@@ -511,15 +533,15 @@ impl<'a> SimStepper<'a> {
             if now_cb >= deadline_cb
                 || !self
                     .ctx
-                    .step_forward_until_next_tick(&mut self.world, deadline_cb)
+                    .step_forward_until_next_tick(&mut self.world, deadline_cb, observers)
             {
                 if inst.action == InstructionActionKind::Ultimate
                     && self.world.effective_energy_milli(slot_idx)
-                        < self.world.slots[slot_idx].ult_cost_milli
+                        < self.world.active_slots()[slot_idx].ult_cost_milli
                 {
                     self.world.record_blocked_ult_attempt(slot_idx);
                 }
-                chosen_move = Err(if enable_trace {
+                chosen_move = Err(if trace_enabled {
                     Some(
                         mv_opt
                             .and_then(|m| m.block.map(|b| b.display_reason().to_string()))
@@ -540,13 +562,12 @@ impl<'a> SimStepper<'a> {
         slot_idx: usize,
         inst: &ProgramInstruction,
         (reason_opt, last_seen_label): (Option<String>, Option<SkillLabel>),
-        enable_trace: bool,
-        cue_records: &mut Vec<ExecutedCueRecord>,
+        observers: &mut SimObservers<'_>,
     ) {
         let squad = self.ctx.squad;
         self.any_blocked = true;
         self.button_press_count += 1;
-        if enable_trace {
+        if let Some(trace) = observers.trace_mut() {
             let fallback_lbl = last_seen_label.unwrap_or_else(|| {
                 SkillLabel::plain(match inst.action {
                     InstructionActionKind::Battle => "战技",
@@ -567,7 +588,7 @@ impl<'a> SimStepper<'a> {
                 InstructionActionKind::Pickup => "拾取",
                 InstructionActionKind::Hold => "停手",
             };
-            cue_records.push(ExecutedCueRecord {
+            trace.cue_records.push(ExecutedCueRecord {
                 press_number: Some(self.button_press_count),
                 resolved_slot: squad[slot_idx].slot,
                 operator_id: squad[slot_idx].operator_id.to_string(),
@@ -611,8 +632,7 @@ impl<'a> SimStepper<'a> {
         prog_idx: usize,
         slot_idx: usize,
         mv: MoveDescriptor,
-        enable_trace: bool,
-        cue_records: &mut Vec<ExecutedCueRecord>,
+        observers: &mut SimObservers<'_>,
     ) {
         let squad = self.ctx.squad;
         self.button_press_count += 1;
@@ -626,7 +646,7 @@ impl<'a> SimStepper<'a> {
 
         if is_ctrl {
             self.ctx
-                .cancel_controller_swing(&mut self.world, !mv.preserves_controller_chain);
+                .cancel_controller_swing(!mv.preserves_controller_chain, observers.trace_mut());
         }
 
         // Deduct SP & check one-shot ally SP refund coupons
@@ -654,7 +674,7 @@ impl<'a> SimStepper<'a> {
             self.world.spend_ult_energy(slot_idx);
         }
         if let Some(ucd) = mv.starts_ult_cd_ms {
-            self.world.slots[slot_idx].ult_cd_until_ms = press_cb + ucd;
+            self.world.active_slots_mut()[slot_idx].ult_cd_until_ms = press_cb + ucd;
         }
         if mv.consumes_combo_prompt {
             self.world.consume_one_prompt_for_slot(slot_idx as u8);
@@ -662,21 +682,22 @@ impl<'a> SimStepper<'a> {
         if let Some(base_ccd) = mv.starts_combo_cd_ms {
             let cdr = squad[slot_idx].panel.report.combo_cd_reduction;
             let eff_ms = ((base_ccd as f64) * (1.0 - cdr).max(0.1)).round();
-            self.world.slots[slot_idx].combo_cd_work_remain_x100 = (eff_ms * 100.0).round() as u64;
+            self.world.active_slots_mut()[slot_idx].combo_cd_work_remain_x100 =
+                (eff_ms * 100.0).round() as u64;
         }
 
         let cast_kind = match mv.action {
             InstructionActionKind::Battle => {
-                self.world.slots[slot_idx].stats.battle_casts += 1;
+                self.world.active_slots_mut()[slot_idx].stats.battle_casts += 1;
                 HitSkillKind::Battle
             }
             InstructionActionKind::Combo => {
-                self.world.slots[slot_idx].stats.combo_casts += 1;
+                self.world.active_slots_mut()[slot_idx].stats.combo_casts += 1;
                 HitSkillKind::Combo
             }
             InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2 => {
                 if mv.action == InstructionActionKind::Ultimate {
-                    self.world.slots[slot_idx].stats.ult_casts += 1;
+                    self.world.active_slots_mut()[slot_idx].stats.ult_casts += 1;
                 }
                 HitSkillKind::Ultimate
             }
@@ -687,60 +708,74 @@ impl<'a> SimStepper<'a> {
             cast_kind,
             HitSkillKind::Battle | HitSkillKind::Combo | HitSkillKind::Ultimate
         ) {
-            let prev_prog = self.world.trace.active_program_index;
-            let prev_slot = self.world.trace.active_press_slot;
-            self.world.trace.active_program_index = Some(prog_idx);
-            self.world.trace.active_press_slot = Some(slot_idx as u8);
-            on_skill_cast_start(&mut self.world, slot_idx, squad, cast_kind);
-            self.world.trace.active_program_index = prev_prog;
-            self.world.trace.active_press_slot = prev_slot;
+            let prev_trace_ctx = if let Some(trace) = observers.trace_mut() {
+                let prev = (trace.active_program_index, trace.active_press_slot);
+                trace.active_program_index = Some(prog_idx);
+                trace.active_press_slot = Some(slot_idx as u8);
+                Some(prev)
+            } else {
+                None
+            };
+            on_skill_cast_start(
+                &mut self.world,
+                slot_idx,
+                squad,
+                cast_kind,
+                observers.trace_mut(),
+            );
+            if let (Some((prev_prog, prev_slot)), Some(trace)) =
+                (prev_trace_ctx, observers.trace_mut())
+            {
+                trace.active_program_index = prev_prog;
+                trace.active_press_slot = prev_slot;
+            }
         }
 
         if mv.action == InstructionActionKind::Combo {
             self.ctx.process_effects_and_facts(
                 &mut self.world,
-                slot_idx,
-                Some(prog_idx),
-                HitSkillKind::Combo,
-                0,
-                Vec::new(),
+                CueEffectBatch {
+                    origin_slot: slot_idx,
+                    program_index: Some(prog_idx),
+                    cast_kind: HitSkillKind::Combo,
+                    pending_sp_convert_milli: 0,
+                    effects: Vec::new(),
+                },
+                observers,
             );
             self.ctx.broadcast_facts(
                 &mut self.world,
                 vec![CombatFact::AllyComboExecuted {
                     source_slot: slot_idx as u8,
                 }],
+                observers,
             );
         }
 
         if let Some((cin_start_el, cin_end_el)) =
             self.world.clock.apply_cinematic_stop(mv.cinematic_stop_ms)
+            && let Some(trace) = observers.trace_mut()
         {
-            self.ctx.shift_in_flight_chain_for_cinematic(
-                &mut self.world,
-                press_cb,
-                mv.cinematic_stop_ms,
-            );
-            if self.world.trace.enabled {
-                self.world.trace.cinematic_spans.push(CinematicSpan {
-                    slot: squad[slot_idx].slot,
-                    operator_name: squad[slot_idx].operator_name.to_string(),
-                    label: format!("{} 动画特写", mv.label),
-                    start_elapsed_ms: cin_start_el,
-                    end_elapsed_ms: cin_end_el,
-                    frozen_combat_ms: press_cb,
-                });
-            }
+            self.ctx
+                .shift_in_flight_chain_for_cinematic(press_cb, mv.cinematic_stop_ms, trace);
+            trace.cinematic_spans.push(CinematicSpan {
+                slot: squad[slot_idx].slot,
+                operator_name: squad[slot_idx].operator_name.to_string(),
+                label: format!("{} 动画特写", mv.label),
+                start_elapsed_ms: cin_start_el,
+                end_elapsed_ms: cin_end_el,
+                frozen_combat_ms: press_cb,
+            });
         }
 
         let occupy_cb = mv.actor_occupy_combat_ms as u64;
-        self.world.slots[slot_idx].actor_busy_until_ms = press_cb + occupy_cb;
+        self.world.active_slots_mut()[slot_idx].actor_busy_until_ms = press_cb + occupy_cb;
         self.ctx.next_input_ready_elapsed_ms =
             self.world.clock.elapsed_ms + (mv.input_lock_elapsed_ms as u64);
 
         let post_cin_el = self.world.clock.elapsed_ms;
-        if self.world.trace.enabled {
-            self.world.trace.actor_spans.push(ActorActionSpan {
+        if let Some(trace) = observers.trace_mut() {
+            trace.actor_spans.push(ActorActionSpan {
                 slot: squad[slot_idx].slot,
                 operator_name: squad[slot_idx].operator_name.to_string(),
                 program_index: Some(prog_idx),
@@ -782,10 +817,13 @@ impl<'a> SimStepper<'a> {
             }
         }
 
-        self.world.record_hud_keyframe(squad);
-        self.ctx.ensure_controller_attacking(&mut self.world);
+        if let Some(trace) = observers.trace_mut() {
+            self.world.record_hud_keyframe(squad, trace);
+        }
+        self.ctx
+            .ensure_controller_attacking(&self.world, observers.trace_mut());
 
-        if enable_trace {
+        if let Some(trace) = observers.trace_mut() {
             let sp_after = (self.world.sp_milli as f64) / 1000.0;
             let sp_cost_f = (mv.sp_cost_milli as f64) / 1000.0;
             let sp_delta_note = if sp_cost_f > 0.0 {
@@ -794,7 +832,7 @@ impl<'a> SimStepper<'a> {
                 "0".to_string()
             };
             let elem = squad[slot_idx].panel.report.element;
-            cue_records.push(ExecutedCueRecord {
+            trace.cue_records.push(ExecutedCueRecord {
                 press_number: Some(self.button_press_count),
                 resolved_slot: squad[slot_idx].slot,
                 operator_id: squad[slot_idx].operator_id.to_string(),

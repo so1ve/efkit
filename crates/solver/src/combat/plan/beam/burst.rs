@@ -4,7 +4,7 @@ use crate::combat::api::{
     CueConditionKind, DerivedMovePolicyMode, DerivedPolicyEntry, HoldKind, InstructionActionKind,
     ProgramInstruction, ResolvedRole, ScenarioMode, SectionKind, TargetInput, TierKey,
 };
-use crate::combat::engine::scheduler::{ExecutedCueRecord, SimStepper, SimulationResult};
+use crate::combat::engine::scheduler::{SimStepper, SimulationResult};
 use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::operators::{MoveBlock, MoveList};
 
@@ -27,10 +27,10 @@ fn burst_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
     let mut h = rustc_hash::FxHasher::default();
     (now_ms / 250).hash(&mut h);
     (stepper.world.sp_milli / 20_000).hash(&mut h);
-    stepper.world.target.inflict_elem.hash(&mut h);
-    stepper.world.target.inflict_stacks.hash(&mut h);
+    stepper.world.target.primary.inflict_elem.hash(&mut h);
+    stepper.world.target.primary.inflict_stacks.hash(&mut h);
     stepper.world.target.break_stacks.hash(&mut h);
-    (stepper.world.target.frozen_until_ms > now_ms).hash(&mut h);
+    stepper.world.target.primary.is_frozen(now_ms).hash(&mut h);
     for f in &stepper.world.active_fields {
         if f.expires_combat_ms > now_ms {
             f.key.hash(&mut h);
@@ -40,7 +40,7 @@ fn burst_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
         a.key.hash(&mut h);
     }
     stepper.world.target.damage_pools.len().hash(&mut h);
-    for (i, sw) in stepper.world.slots.iter().enumerate() {
+    for (i, sw) in stepper.world.active_slots().iter().enumerate() {
         sw.stats.battle_casts.hash(&mut h);
         sw.stats.combo_casts.hash(&mut h);
         sw.stats.ult_casts.hash(&mut h);
@@ -95,7 +95,7 @@ fn primary_ult_requirement_met(
     for (idx, s) in squad.iter().enumerate().take(n_slots) {
         if (ctx.allowed_ult_mask & (1u8 << idx)) != 0 && s.role == ResolvedRole::PrimaryCore {
             has_allowed_primary = true;
-            if world.slots[idx].stats.ult_casts > 0 {
+            if world.active_slots()[idx].stats.ult_casts > 0 {
                 return true;
             }
         }
@@ -118,7 +118,7 @@ fn push_finished_trajectory(
     let bucket = compute_charge_profile_bucket(&req_effs, ctx.envelopes, n_slots);
     let ult_cnt = sim
         .world
-        .slots
+        .active_slots()
         .iter()
         .filter(|s| s.stats.ult_casts > 0)
         .count() as u8;
@@ -140,7 +140,7 @@ fn record_burst_terminal(
     if !primary_ult_requirement_met(ctx, squad, &st.world) {
         return;
     }
-    let term = st.clone().finish(Vec::new(), Vec::new());
+    let term = st.clone().finish(Vec::new());
     let term_elapsed_ms = term.world.clock.elapsed_ms;
     push_finished_trajectory(ctx, st, steps.to_vec(), &term, out);
 
@@ -167,12 +167,9 @@ fn record_burst_terminal(
         let mut early_st = st.clone();
         let prog_idx = steps.len();
         let inst = make_program_instruction(squad, &end_step, 0);
-        let mut tmp_cues = Vec::new();
         let mut tmp_mv = MoveList { items: Vec::new() };
-        if early_st.step_instruction(prog_idx, &inst, false, &mut tmp_cues, &mut tmp_mv)
-            && !early_st.any_blocked
-        {
-            let early_term = early_st.clone().finish(Vec::new(), Vec::new());
+        if early_st.step_instruction(prog_idx, &inst, &mut tmp_mv) && !early_st.any_blocked {
+            let early_term = early_st.clone().finish(Vec::new());
             if early_term.world.clock.elapsed_ms.saturating_add(2_000) <= term_elapsed_ms {
                 let mut early_steps = steps.to_vec();
                 early_steps.push(end_step);
@@ -200,7 +197,6 @@ struct BurstScratch {
     ult_check_scratch: MoveList,
     probe_list: MoveList,
     exec_scratch: MoveList,
-    empty_cues: Vec<ExecutedCueRecord>,
 }
 
 impl BurstScratch {
@@ -218,7 +214,6 @@ impl BurstScratch {
             exec_scratch: MoveList {
                 items: Vec::with_capacity(8),
             },
-            empty_cues: Vec::new(),
         }
     }
 }
@@ -622,13 +617,8 @@ fn expand_burst_layer<'a>(
             let mut child_st = cur_st.clone();
             let prog_idx = node.steps.len();
             let inst = make_program_instruction(squad, &raw_step, 0);
-            if !child_st.step_instruction(
-                prog_idx,
-                &inst,
-                false,
-                &mut scratch.empty_cues,
-                &mut scratch.exec_scratch,
-            ) || child_st.any_blocked
+            if !child_st.step_instruction(prog_idx, &inst, &mut scratch.exec_scratch)
+                || child_st.any_blocked
             {
                 continue;
             }
@@ -839,11 +829,8 @@ pub fn polish_program_burst_on_squad(
         input.scenario,
         input.horizon_ms,
         input.ctrl_slot,
-        false,
-        existing_program.len() + 8,
     );
     stepper.world.virtual_max_charge_eff = Some(exact_effs);
-    let mut empty_cues: Vec<ExecutedCueRecord> = Vec::new();
     let mut scratch = MoveList {
         items: Vec::with_capacity(8),
     };
@@ -852,12 +839,16 @@ pub fn polish_program_burst_on_squad(
     for (idx, inst) in existing_program[..first_burst].iter().enumerate() {
         let slot_idx = squad
             .iter()
-            .position(|s| inst.matches_operator(s.operator_id, s.operator_name))
+            .position(|s| {
+                crate::combat::operators::instruction_matches_operator(
+                    inst,
+                    s.operator_id,
+                    s.operator_name,
+                )
+            })
             .or_else(|| squad.iter().position(|s| s.slot == inst.slot))
             .unwrap_or(0);
-        if !stepper.step_instruction(idx, inst, false, &mut empty_cues, &mut scratch)
-            || stepper.any_blocked
-        {
+        if !stepper.step_instruction(idx, inst, &mut scratch) || stepper.any_blocked {
             return None;
         }
         // Preserve prefix `ProgramInstruction`s verbatim

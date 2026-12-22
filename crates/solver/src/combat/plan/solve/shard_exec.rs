@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::combat::api::{
-    CombatSolveRequest, DerivedPolicyMeta, GearScope, ProgramInstruction, ScenarioMode,
-    SlotLoadoutInput, SlotRoleReport, TierKey, TierSolutionReport,
+    CombatSolveRequest, DerivedPolicyMeta, GearScope, ProgramInstruction, ResolvedRole,
+    ScenarioMode, SlotLoadoutInput, SlotRoleReport, TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::{CompiledSlotPanel, compute_squad_panels};
+use crate::combat::build::roles::resolve_squad_roles;
 use crate::combat::catalog::CATALOG;
 use crate::combat::engine::world::{PreCompiledSquadTemplate, SquadSlotStatic};
 use crate::combat::plan::beam::{
@@ -12,8 +13,7 @@ use crate::combat::plan::beam::{
     squad_has_zero_sp_cancel_toggle, synthesize_beam_programs,
 };
 use crate::combat::plan::contract::{
-    TacticalHypothesis, enumerate_tactical_hypotheses, resolve_squad_roles,
-    select_controller_candidates,
+    TacticalHypothesis, enumerate_tactical_hypotheses, select_controller_candidates,
 };
 use crate::combat::report::trace::{TierReportInput, build_tier_solution_report};
 
@@ -46,6 +46,7 @@ pub(crate) struct SharedSolveEnv {
     pub req: CombatSolveRequest,
     pub horizon_ms: Option<u64>,
     pub base_panels: Vec<Option<CompiledSlotPanel>>,
+    pub base_roles: [ResolvedRole; 4],
     pub base_role_reports: Vec<SlotRoleReport>,
     pub derived_policies: Vec<DerivedPolicyMeta>,
     pub squad_template: PreCompiledSquadTemplate,
@@ -101,8 +102,12 @@ impl SharedSolveEnv {
             })
             .collect();
         let base_panels = compute_squad_panels(&canon_squad);
-        let (_, base_role_reports, derived_policies) =
+        let (raw_base_roles, base_role_reports, derived_policies) =
             resolve_squad_roles(&canon_squad, &base_panels);
+        let mut base_roles = [ResolvedRole::PureSupport; 4];
+        for (idx, (r, _)) in raw_base_roles.iter().take(4).enumerate() {
+            base_roles[idx] = *r;
+        }
         let squad_template = PreCompiledSquadTemplate::build(&canon_squad, &base_panels);
 
         let hypotheses =
@@ -127,6 +132,7 @@ impl SharedSolveEnv {
             req: req.clone(),
             horizon_ms,
             base_panels,
+            base_roles,
             base_role_reports,
             derived_policies,
             squad_template,
@@ -613,7 +619,9 @@ fn exec_final_report_shard(
             require_primary_ult_closure: true,
         })
     } else {
-        let sq = env.squad_template.instantiate(&req.squad, &env.base_panels);
+        let sq = env
+            .squad_template
+            .instantiate_with_roles(&env.base_panels, &env.base_roles);
         build_tier_solution_report(TierReportInput {
             tier,
             squad: &sq,

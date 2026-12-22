@@ -1,13 +1,16 @@
 use rustc_hash::FxHashMap;
 
+use crate::combat::api::{Elem, ResolvedRole};
 use crate::combat::catalog::bb_val;
 
-pub(crate) const SUIT_BUFF_ETERNAL_XIRANITE_OTHERS_DMG: &str = "suit_eternal_xiranite_others_dmg";
-pub(crate) const SUIT_BUFF_FRONTIERS_TEAM_DMG: &str = "suit_frontiers_team_dmg";
-pub(crate) const SUIT_BUFF_LYNX_DMG_RED: &str = "suit_lynx_dmg_red";
+use super::state::SlotDamageSensitivity;
+
+pub(super) const SUIT_BUFF_ETERNAL_XIRANITE_OTHERS_DMG: &str = "suit_eternal_xiranite_others_dmg";
+pub(super) const SUIT_BUFF_FRONTIERS_TEAM_DMG: &str = "suit_frontiers_team_dmg";
+pub(super) const SUIT_BUFF_LYNX_DMG_RED: &str = "suit_lynx_dmg_red";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub enum SuitProcKind {
+pub(super) enum SuitProcKind {
     #[default]
     None,
     Type50Yinglung,  // suit_atk02
@@ -30,7 +33,7 @@ pub enum SuitProcKind {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CompiledSuitPassive {
-    pub kind: SuitProcKind,
+    pub(super) kind: SuitProcKind,
     pub val1: f64,
     pub val2: f64,
     pub dur_ms: u64,
@@ -121,103 +124,85 @@ impl CompiledSuitPassive {
             dur_ms: dur_ms.max(1000),
         }
     }
-}
 
-/// Fixed-size deterministic integer-tick stack tracker (supports fractional expected crit weights in milli-units).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub struct StackTimersMs {
-    pub expiries_ms: [u64; 10],
-    pub weights_milli: [u16; 10],
-    pub icd_until_ms: u64,
-    pub extra_until_ms: u64,
-}
-
-impl StackTimersMs {
     #[inline]
-    pub fn count(&self, now_ms: u64) -> u8 {
-        self.expiries_ms.iter().filter(|&&exp| exp > now_ms).count() as u8
+    pub fn is_active(&self) -> bool {
+        self.kind != SuitProcKind::None
     }
 
     #[inline]
-    pub fn weighted_stacks(&self, now_ms: u64, max_stacks: u8) -> f64 {
-        let mut sum_milli: u32 = 0;
-        for i in 0..self.expiries_ms.len() {
-            if self.expiries_ms[i] > now_ms {
-                sum_milli += self.weights_milli[i] as u32;
-            }
-        }
-        let cap_milli = (max_stacks as u32) * 1000;
-        (sum_milli.min(cap_milli) as f64) / 1000.0
+    pub fn is_team_aura_suit(&self) -> bool {
+        matches!(
+            self.kind,
+            SuitProcKind::EternalXiranite | SuitProcKind::Frontiers | SuitProcKind::Lynx
+        )
     }
 
-    pub fn add_stack(&mut self, max_stacks: usize, now_ms: u64, expires_ms: u64) {
-        let cap = max_stacks.clamp(1, self.expiries_ms.len());
-        let mut active = 0usize;
-        for i in 0..self.expiries_ms.len() {
-            if self.expiries_ms[i] > now_ms {
-                self.expiries_ms[active] = self.expiries_ms[i];
-                self.weights_milli[active] = 1000;
-                active += 1;
-            }
-        }
-        if active < cap {
-            self.expiries_ms[active] = expires_ms;
-            self.weights_milli[active] = 1000;
-            active += 1;
-        } else {
-            for i in 1..cap {
-                self.expiries_ms[i - 1] = self.expiries_ms[i];
-                self.weights_milli[i - 1] = 1000;
-            }
-            self.expiries_ms[cap - 1] = expires_ms;
-            self.weights_milli[cap - 1] = 1000;
-            active = cap;
-        }
-        for i in active..self.expiries_ms.len() {
-            self.expiries_ms[i] = 0;
-            self.weights_milli[i] = 0;
+    #[inline]
+    pub fn is_dmg_support_suit(&self) -> bool {
+        matches!(
+            self.kind,
+            SuitProcKind::EternalXiranite | SuitProcKind::Frontiers
+        )
+    }
+
+    #[inline]
+    pub fn team_aura_buff_key(&self) -> Option<&'static str> {
+        match self.kind {
+            SuitProcKind::EternalXiranite => Some(SUIT_BUFF_ETERNAL_XIRANITE_OTHERS_DMG),
+            SuitProcKind::Frontiers => Some(SUIT_BUFF_FRONTIERS_TEAM_DMG),
+            SuitProcKind::Lynx => Some(SUIT_BUFF_LYNX_DMG_RED),
+            _ => None,
         }
     }
 
-    pub fn add_weighted_stack(
-        &mut self,
-        max_stacks: usize,
-        now_ms: u64,
-        expires_ms: u64,
-        weight: f64,
-    ) {
-        let w_milli = (weight * 1000.0).round() as i32;
-        if w_milli <= 0 {
-            return;
-        }
-        if w_milli >= 1000 {
-            self.add_stack(max_stacks, now_ms, expires_ms);
-            return;
-        }
-        let buf_cap = self.expiries_ms.len();
-        let mut active = 0usize;
-        for i in 0..buf_cap {
-            if self.expiries_ms[i] > now_ms {
-                self.expiries_ms[active] = self.expiries_ms[i];
-                self.weights_milli[active] = self.weights_milli[i];
-                active += 1;
+    #[inline]
+    pub fn same_suit_as(&self, other: &Self) -> bool {
+        self.kind == other.kind
+    }
+
+    #[inline]
+    pub fn estimate_sensitivity_bonus(
+        &self,
+        sens: &SlotDamageSensitivity,
+        role: ResolvedRole,
+        team_total_damage: f64,
+    ) -> f64 {
+        match self.kind {
+            SuitProcKind::HotWork => {
+                sens.d_elem_dmg[Elem::Fire.idx()] * self.val1 * 0.70
+                    + sens.d_elem_dmg[Elem::Natural.idx()] * self.val2 * 0.70
             }
-        }
-        if active < buf_cap {
-            self.expiries_ms[active] = expires_ms;
-            self.weights_milli[active] = w_milli as u16;
-            active += 1;
-        } else {
-            for i in 1..buf_cap {
-                self.expiries_ms[i - 1] = self.expiries_ms[i];
-                self.weights_milli[i - 1] = self.weights_milli[i];
+            SuitProcKind::PulserLabs => {
+                sens.d_elem_dmg[Elem::Pulse.idx()] * self.val1 * 0.70
+                    + sens.d_elem_dmg[Elem::Cryst.idx()] * self.val2 * 0.70
             }
-            self.expiries_ms[buf_cap - 1] = expires_ms;
-            self.weights_milli[buf_cap - 1] = w_milli as u16;
-        }
-        for i in active..buf_cap {
-            self.expiries_ms[i] = 0;
-            self.weights_milli[i] = 0;
+            SuitProcKind::TideSurge => sens.d_spell_dmg * self.val2 * 0.65,
+            SuitProcKind::Bonekrusha => (sens.d_battle_dmg + sens.d_combo_dmg) * self.val1 * 0.65,
+            SuitProcKind::Type50Yinglung => sens.d_combo_dmg * self.val1 * 1.35,
+            SuitProcKind::Qingbo => {
+                (sens.d_battle_dmg + sens.d_combo_dmg + sens.d_ult_dmg) * self.val1 * 1.10
+            }
+            SuitProcKind::MiSecurity => {
+                sens.d_atk_pct * (self.val1 * 3.8) + sens.d_crit_rate * (self.val2 * 0.65)
+            }
+            SuitProcKind::GrizzledEdge => sens.d_elem_dmg[Elem::Physical.idx()] * self.val1 * 2.6,
+            SuitProcKind::Aethertech => sens.d_elem_dmg[Elem::Physical.idx()] * self.val1 * 2.4,
+            SuitProcKind::Xiranflow => {
+                (sens.d_elem_dmg[Elem::Pulse.idx()] + sens.d_elem_dmg[Elem::Natural.idx()])
+                    * self.val1
+                    * 1.8
+            }
+            SuitProcKind::DeepRampart => sens.d_arts_intensity * (self.val1 * 2.2),
+            SuitProcKind::EternalXiranite | SuitProcKind::Frontiers => {
+                let other_share = if role == ResolvedRole::PrimaryCore {
+                    0.25
+                } else {
+                    0.78
+                };
+                team_total_damage * other_share * (self.val1 * 0.55)
+            }
+            _ => 0.0,
         }
     }
 }

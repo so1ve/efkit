@@ -442,6 +442,14 @@ impl MoveBlock {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TargetAuraView {
+    pub inflict_elem: Option<Elem>,
+    pub inflict_stacks: u8,
+    pub burning: bool,
+    pub corrupt: bool,
+}
+
 #[derive(Clone, Copy)]
 pub struct WorldView<'a> {
     pub my_slot: u8,
@@ -468,10 +476,7 @@ pub struct WorldView<'a> {
     pub target_conduct_level: u8,
     pub target_frozen: bool,
     pub target_corrupt: bool,
-    pub extra_inflict_elem: Option<Elem>,
-    pub extra_inflict_stacks: u8,
-    pub extra_burning: bool,
-    pub extra_corrupt: bool,
+    pub secondary_aura: Option<TargetAuraView>,
     pub target_fracture: bool,
     pub target_immobilized: bool,
     pub target_slowed: bool,
@@ -494,18 +499,21 @@ impl<'a> WorldView<'a> {
         self.target_count.saturating_sub(1)
     }
 
-    /// Total arts infliction stacks matching `elem` across the primary target and extra targets.
+    /// Total arts infliction stacks matching `elem` across primary and secondary targets.
     #[inline]
     pub const fn total_inflict_stacks_matching(&self, elem: Elem) -> u8 {
         let primary = match self.target_inflict_elem {
             Some(e) if e as u8 == elem as u8 => self.target_inflict_stacks,
             _ => 0,
         };
-        let extra_per = match self.extra_inflict_elem {
-            Some(e) if e as u8 == elem as u8 => self.extra_inflict_stacks,
-            _ => 0,
+        let secondary_per = match self.secondary_aura {
+            Some(sec) => match sec.inflict_elem {
+                Some(e) if e as u8 == elem as u8 => sec.inflict_stacks,
+                _ => 0,
+            },
+            None => 0,
         };
-        primary.saturating_add(extra_per.saturating_mul(self.extra_target_count()))
+        primary.saturating_add(secondary_per.saturating_mul(self.extra_target_count()))
     }
 
     /// Number of targets currently afflicted with Burning or Corrupt (`0..=target_count`).
@@ -516,12 +524,11 @@ impl<'a> WorldView<'a> {
         } else {
             0
         };
-        let extra = if self.extra_burning || self.extra_corrupt {
-            self.extra_target_count()
-        } else {
-            0
+        let secondary = match self.secondary_aura {
+            Some(sec) if sec.burning || sec.corrupt => self.extra_target_count(),
+            _ => 0,
         };
-        primary.saturating_add(extra)
+        primary.saturating_add(secondary)
     }
 
     #[inline]

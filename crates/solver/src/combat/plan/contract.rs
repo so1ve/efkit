@@ -1,23 +1,22 @@
 use std::sync::Arc;
 
 use crate::combat::api::{
-    DerivedPolicyMeta, Elem, GearScope, InstructionActionKind, OperatorPaletteReport,
-    PaletteMoveSpecReport, ResolvedRole, RoleIntent, SlotLoadoutInput, SlotRoleReport, StanceId,
+    Elem, GearScope, InstructionActionKind, OperatorPaletteReport, PaletteMoveSpecReport,
+    ResolvedRole, RoleIntent, SlotLoadoutInput, StanceId,
 };
-use crate::combat::build::domain::{SlotEquipUniverse, score_panel_damage_proxy};
+use crate::combat::build::domain::{SlotChargeEnvelope, SlotEquipUniverse};
 use crate::combat::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel,
+    score_panel_damage_proxy,
 };
+use crate::combat::build::roles::resolve_slot_role;
 use crate::combat::catalog::CATALOG;
 use crate::combat::engine::world::{
     PreCompiledSquadTemplate, SquadSlotStatic, compile_squad_static,
 };
-use crate::combat::equipment::weapons::WeaponProcKind;
 use crate::combat::operators::{
-    CompileView, DefaultRoleClass, MoveList, MoveTacticalRole, PaletteExtraMove, StartView,
-    TeamStaticView, compile_discovered_kit,
+    MoveList, MoveTacticalRole, PaletteExtraMove, StartView, TeamStaticView,
 };
-use crate::combat::plan::beam::SlotChargeEnvelope;
 
 #[derive(Clone)]
 pub struct TacticalHypothesis {
@@ -64,33 +63,16 @@ pub fn enumerate_tactical_hypotheses(
         }
 
         let base_panel = compute_single_slot_panel(inp, &team_auras);
-        let inp_weapon_kind = base_panel
+        let inp_weapon_passive = base_panel
             .as_ref()
-            .map(|p| p.weapon_passive.kind)
-            .unwrap_or(WeaponProcKind::None);
+            .map(|p| p.weapon_passive)
+            .unwrap_or_default();
 
         for &(sid, ref kit) in &tmpl.kits_by_stance {
             let tv = TeamStaticView {
                 slot0_elem: squad_template.slot0_elem,
             };
-            let mut def_role = match kit.default_role_class(tv) {
-                DefaultRoleClass::PrimaryCore => ResolvedRole::PrimaryCore,
-                DefaultRoleClass::SubCore => ResolvedRole::SubCore,
-                DefaultRoleClass::PureSupport => ResolvedRole::PureSupport,
-            };
-            if def_role == ResolvedRole::PureSupport
-                && kit.build_profile().can_flex_to_core
-                && inp_weapon_kind == WeaponProcKind::Jet
-            {
-                def_role = ResolvedRole::SubCore;
-            }
-
-            let candidate_role = match inp.role_intent {
-                RoleIntent::Auto => def_role,
-                RoleIntent::PrimaryCore => ResolvedRole::PrimaryCore,
-                RoleIntent::SubCore => ResolvedRole::SubCore,
-                RoleIntent::PureSupport => ResolvedRole::PureSupport,
-            };
+            let candidate_role = resolve_slot_role(kit, tv, &inp_weapon_passive, inp.role_intent);
 
             if tmpl.kits_by_stance.len() > 1 && inp.role_intent != RoleIntent::Auto {
                 if candidate_role == ResolvedRole::PureSupport && sid == StanceId::WisdDominant {
@@ -341,169 +323,6 @@ pub fn enumerate_tactical_hypotheses(
         }
     }
     out
-}
-
-pub type ResolvedSquadRoles = (
-    Vec<(ResolvedRole, Option<String>)>,
-    Vec<SlotRoleReport>,
-    Vec<DerivedPolicyMeta>,
-);
-
-pub fn resolve_squad_roles(
-    inputs: &[SlotLoadoutInput],
-    panels: &[Option<CompiledSlotPanel>],
-) -> ResolvedSquadRoles {
-    let catalog = &*CATALOG;
-    let slot0_elem = panels
-        .first()
-        .and_then(|p| p.as_ref())
-        .map(|p| p.report.element)
-        .unwrap_or(Elem::Physical);
-
-    let mut raw_roles: Vec<(ResolvedRole, Option<String>)> = Vec::with_capacity(inputs.len());
-    let mut derived_policies: Vec<DerivedPolicyMeta> = Vec::new();
-
-    for (inp, opt_panel) in inputs.iter().zip(panels.iter()).take(4) {
-        let Some(panel) = opt_panel.as_ref() else {
-            raw_roles.push((ResolvedRole::PureSupport, None));
-            continue;
-        };
-        let Some(cat_op) = catalog.resolve_operator(inp.operator_key()) else {
-            raw_roles.push((ResolvedRole::PureSupport, None));
-            continue;
-        };
-        let kit = compile_discovered_kit(
-            panel.op_idx,
-            CompileView {
-                op: cat_op,
-                elite: inp.elite,
-                potential: inp.potential.min(5),
-                skill_levels: inp.skill_levels,
-                wisd: panel.report.wisd_val,
-                will: panel.report.will_val,
-            },
-        );
-        let tv = TeamStaticView { slot0_elem };
-        kit.derived_policies(tv, &mut derived_policies);
-
-        let mut auto_role = match kit.default_role_class(tv) {
-            DefaultRoleClass::PrimaryCore => ResolvedRole::PrimaryCore,
-            DefaultRoleClass::SubCore => ResolvedRole::SubCore,
-            DefaultRoleClass::PureSupport => ResolvedRole::PureSupport,
-        };
-        if auto_role == ResolvedRole::PureSupport
-            && kit.build_profile().can_flex_to_core
-            && panel.weapon_passive.kind == WeaponProcKind::Jet
-        {
-            auto_role = ResolvedRole::SubCore;
-        }
-        let resolved = match inp.role_intent {
-            RoleIntent::Auto => auto_role,
-            RoleIntent::PrimaryCore => ResolvedRole::PrimaryCore,
-            RoleIntent::SubCore => ResolvedRole::SubCore,
-            RoleIntent::PureSupport => ResolvedRole::PureSupport,
-        };
-
-        let mut badge = panel.report.active_stance.clone();
-        if badge.is_none()
-            && panel.weapon_passive.kind == WeaponProcKind::Jet
-            && resolved != ResolvedRole::PureSupport
-        {
-            badge = Some("J.E.T.副C".to_string());
-        }
-        raw_roles.push((resolved, badge));
-    }
-
-    let explicit_primary = inputs
-        .iter()
-        .zip(panels.iter())
-        .take(4)
-        .any(|(inp, p)| p.is_some() && inp.role_intent == RoleIntent::PrimaryCore);
-    if explicit_primary {
-        for idx in 0..raw_roles.len().min(4) {
-            if panels.get(idx).and_then(|p| p.as_ref()).is_some()
-                && raw_roles[idx].0 == ResolvedRole::PrimaryCore
-                && inputs[idx].role_intent == RoleIntent::Auto
-            {
-                raw_roles[idx].0 = ResolvedRole::SubCore;
-            }
-        }
-    } else {
-        let auto_primaries: Vec<usize> = (0..raw_roles.len().min(4))
-            .filter(|&i| {
-                panels.get(i).and_then(|p| p.as_ref()).is_some()
-                    && raw_roles[i].0 == ResolvedRole::PrimaryCore
-            })
-            .collect();
-        if auto_primaries.len() > 1 {
-            let keep_idx = auto_primaries
-                .iter()
-                .copied()
-                .min_by_key(|&i| {
-                    let multi_stance = u8::from(
-                        panels[i]
-                            .as_ref()
-                            .is_some_and(|p| p.report.active_stance.is_some()),
-                    );
-                    (multi_stance, i)
-                })
-                .unwrap_or(auto_primaries[0]);
-            for idx in auto_primaries {
-                if idx != keep_idx {
-                    raw_roles[idx].0 = ResolvedRole::SubCore;
-                }
-            }
-        }
-    }
-
-    let has_primary = inputs
-        .iter()
-        .zip(panels.iter())
-        .zip(raw_roles.iter())
-        .any(|((_, p), (r, _))| p.is_some() && *r == ResolvedRole::PrimaryCore);
-
-    if !has_primary {
-        let mut best_slot: Option<(usize, u8, f64)> = None;
-        for (idx, (inp, opt_panel)) in inputs.iter().zip(panels.iter()).take(4).enumerate() {
-            if inp.role_intent == RoleIntent::PureSupport {
-                continue;
-            }
-            if let Some(panel) = opt_panel.as_ref() {
-                let role_tier = u8::from(raw_roles[idx].0 == ResolvedRole::SubCore);
-                let score = score_panel_damage_proxy(panel, ResolvedRole::PrimaryCore);
-                if best_slot.is_none_or(|(_, bt, bs)| (role_tier, score) > (bt, bs)) {
-                    best_slot = Some((idx, role_tier, score));
-                }
-            }
-        }
-        if let Some((bidx, _, _)) = best_slot {
-            raw_roles[bidx].0 = ResolvedRole::PrimaryCore;
-        }
-    }
-
-    let mut role_reports = Vec::new();
-    for (idx, ((inp, opt_panel), (res, badge))) in inputs
-        .iter()
-        .zip(panels.iter())
-        .zip(raw_roles.iter())
-        .take(4)
-        .enumerate()
-    {
-        let Some(panel) = opt_panel.as_ref() else {
-            continue;
-        };
-        let panel_rep = &panel.report;
-        role_reports.push(SlotRoleReport {
-            slot: idx as u8,
-            operator_id: panel_rep.operator_id.clone(),
-            operator_name: panel_rep.operator_name.clone(),
-            intent: inp.role_intent,
-            resolved: *res,
-            badge: badge.clone(),
-        });
-    }
-
-    (raw_roles, role_reports, derived_policies)
 }
 
 pub fn build_squad_palettes(

@@ -1,31 +1,30 @@
 use crate::combat::api::{Elem, HoldKind, ProgramInstruction};
+use crate::combat::engine::observers::{ExecutedCueRecord, SimObservers};
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
 use crate::combat::operators::{BuffConsumeOn, BuffStat};
 
-use super::ExecutedCueRecord;
 use super::stepper::SimStepper;
 
 pub(super) fn snapshot_enemy_badges(world: &WorldState) -> Vec<String> {
     let now = world.clock.combat_ms;
+    let primary = &world.target.primary;
     let mut out = Vec::new();
-    if let Some(e) = world.target.inflict_elem
-        && world.target.inflict_stacks > 0
-    {
-        out.push(format!("{}x{}", e.zh_label(), world.target.inflict_stacks));
+    if let Some(e) = primary.active_inflict_elem() {
+        out.push(format!("{}x{}", e.zh_label(), primary.inflict_stacks));
     }
     if world.target.break_stacks > 0 {
         out.push(format!("破防x{}", world.target.break_stacks));
     }
-    if world.target.burning_until_ms > now {
+    if primary.is_burning(now) {
         out.push("燃烧".to_string());
     }
-    if world.target.conduct_until_ms > now {
+    if primary.is_conduct(now) {
         out.push(format!("导电{}阶", world.target.conduct_level));
     }
-    if world.target.frozen_until_ms > now {
+    if primary.is_frozen(now) {
         out.push("冻结".to_string());
     }
-    if world.target.corrupt_until_ms > now {
+    if primary.is_corrupt(now) {
         out.push(format!("腐蚀-{:.0}%", world.target.corrupt_shred));
     }
     if world.target.fracture_until_ms > now {
@@ -70,7 +69,7 @@ pub(super) fn snapshot_covered_buffs(world: &WorldState, slot_u8: u8, elem: Elem
                 | BuffStat::ResShred => {
                     b.target.applies_to_slot(b.owner_slot, slot_u8) && b.elem_filter.matches(elem)
                 }
-                BuffStat::ConductOmni => world.target.conduct_until_ms > now,
+                BuffStat::ConductOmni => world.target.primary.is_conduct(now),
                 BuffStat::ArtsIntensity
                 | BuffStat::AllAttrPct
                 | BuffStat::DmgReduction
@@ -91,7 +90,7 @@ pub(super) fn snapshot_covered_buffs(world: &WorldState, slot_u8: u8, elem: Elem
 
 pub(super) fn snapshot_ult_pct(world: &WorldState, squad: &[SquadSlotStatic]) -> [f64; 4] {
     let mut out = [0.0; 4];
-    for (i, sw) in world.slots.iter().enumerate() {
+    for (i, sw) in world.active_slots().iter().enumerate() {
         let fslot = squad.get(i).map(|s| s.slot as usize).unwrap_or(i).min(3);
         if sw.ult_cost_milli > 0 {
             out[fslot] =
@@ -106,8 +105,7 @@ impl<'a> SimStepper<'a> {
         &mut self,
         slot_idx: usize,
         inst: &ProgramInstruction,
-        enable_trace: bool,
-        cue_records: &mut Vec<ExecutedCueRecord>,
+        observers: &mut SimObservers<'_>,
     ) -> bool {
         let squad = self.ctx.squad;
         let horizon_combat_ms = self.ctx.horizon_combat_ms;
@@ -145,7 +143,7 @@ impl<'a> SimStepper<'a> {
         let check_hold_done = |world: &WorldState, pools_done: u32| -> bool {
             match hk {
                 HoldKind::MaxStacks => {
-                    world.target.inflict_stacks >= 4 || world.target.break_stacks >= 4
+                    world.target.primary.inflict_stacks >= 4 || world.target.break_stacks >= 4
                 }
                 HoldKind::PoolSettle => {
                     had_active_pool
@@ -170,7 +168,7 @@ impl<'a> SimStepper<'a> {
             }
             if !self
                 .ctx
-                .step_forward_until_next_tick(&mut self.world, cap_ms)
+                .step_forward_until_next_tick(&mut self.world, cap_ms, observers)
             {
                 break;
             }
@@ -185,7 +183,7 @@ impl<'a> SimStepper<'a> {
             self.any_blocked = true;
         }
 
-        if enable_trace {
+        if let Some(trace) = observers.trace_mut() {
             let sp_after = (self.world.sp_milli as f64) / 1000.0;
             let blocked_reason = if satisfied {
                 None
@@ -202,7 +200,7 @@ impl<'a> SimStepper<'a> {
                     .to_string(),
                 )
             };
-            cue_records.push(ExecutedCueRecord {
+            trace.cue_records.push(ExecutedCueRecord {
                 press_number: None,
                 resolved_slot: squad[slot_idx].slot,
                 operator_id: squad[slot_idx].operator_id.to_string(),

@@ -10,8 +10,10 @@ pub use self::state::{SlotChargeEnvelope, SynthesizedProgram, squad_has_zero_sp_
 use crate::combat::api::{
     DerivedPolicyEntry, ProgramInstruction, ResolvedRole, ScenarioMode, TargetInput, TierKey,
 };
-use crate::combat::engine::scheduler::{SimStepper, SimulationResult, execute_program};
+use crate::combat::engine::observers::SimObservers;
+use crate::combat::engine::scheduler::{SimStepper, SimulationResult, execute_program_observed};
 use crate::combat::engine::world::SquadSlotStatic;
+use crate::combat::equipment::SlotDamageSensitivity;
 
 use self::burst::run_rollout_burst_beam;
 use self::charge_loop::run_stratified_charge_beam;
@@ -40,8 +42,6 @@ fn run_hot_burst(ctx: &BeamCtx<'_>) -> Vec<SynthesizedProgram> {
         ScenarioMode::HotBurst,
         ctx.horizon_ms,
         ctx.ctrl_slot,
-        false,
-        24,
     );
     let bw = match ctx.tier {
         TierKey::Easy => 12,
@@ -159,11 +159,58 @@ pub fn sanitize_candidate_via_dry_run(
     scenario: ScenarioMode,
     horizon_ms: Option<u64>,
     ctrl_slot: u8,
+    program: Vec<ProgramInstruction>,
+) -> (Vec<ProgramInstruction>, SimulationResult) {
+    sanitize_candidate_inner(
+        squad, target, scenario, horizon_ms, ctrl_slot, program, None,
+    )
+}
+
+pub fn sanitize_candidate_with_sensitivity(
+    squad: &[SquadSlotStatic],
+    target: &TargetInput,
+    scenario: ScenarioMode,
+    horizon_ms: Option<u64>,
+    ctrl_slot: u8,
+    program: Vec<ProgramInstruction>,
+    sens_out: &mut [SlotDamageSensitivity; 4],
+) -> (Vec<ProgramInstruction>, SimulationResult) {
+    sanitize_candidate_inner(
+        squad,
+        target,
+        scenario,
+        horizon_ms,
+        ctrl_slot,
+        program,
+        Some(sens_out),
+    )
+}
+
+fn sanitize_candidate_inner(
+    squad: &[SquadSlotStatic],
+    target: &TargetInput,
+    scenario: ScenarioMode,
+    horizon_ms: Option<u64>,
+    ctrl_slot: u8,
     mut program: Vec<ProgramInstruction>,
+    mut sens_out: Option<&mut [SlotDamageSensitivity; 4]>,
 ) -> (Vec<ProgramInstruction>, SimulationResult) {
     for _ in 0..3 {
-        let sim = execute_program(
-            squad, target, scenario, horizon_ms, ctrl_slot, &program, false,
+        if let Some(sens) = sens_out.as_deref_mut() {
+            *sens = [SlotDamageSensitivity::default(); 4];
+        }
+        let mut observers = SimObservers {
+            trace: None,
+            sensitivity: sens_out.as_deref_mut(),
+        };
+        let sim = execute_program_observed(
+            squad,
+            target,
+            scenario,
+            horizon_ms,
+            ctrl_slot,
+            &program,
+            &mut observers,
         );
         if !sim.any_blocked || program.len() <= 1 {
             return (program, sim);
@@ -179,8 +226,21 @@ pub fn sanitize_candidate_via_dry_run(
         }
         program = filtered;
     }
-    let sim = execute_program(
-        squad, target, scenario, horizon_ms, ctrl_slot, &program, false,
+    if let Some(sens) = sens_out.as_deref_mut() {
+        *sens = [SlotDamageSensitivity::default(); 4];
+    }
+    let mut observers = SimObservers {
+        trace: None,
+        sensitivity: sens_out,
+    };
+    let sim = execute_program_observed(
+        squad,
+        target,
+        scenario,
+        horizon_ms,
+        ctrl_slot,
+        &program,
+        &mut observers,
     );
     (program, sim)
 }

@@ -1,46 +1,18 @@
 use crate::combat::api::Elem;
-use crate::combat::equipment::suits::StackTimersMs;
+use crate::combat::equipment::hooks::{
+    suit_runtime_arts_intensity_bonus, suit_runtime_crit_rate_bonus,
+};
 pub(crate) use crate::combat::operators::ActiveFieldInstance;
 use crate::combat::operators::{
     BuffConsumeOn, BuffStackMode, BuffStat, BuffTarget, ComboPromptSummary, ElemFilter,
-    HitSkillKind, TargetAttachment,
+    TargetAttachment,
 };
 
 use super::state::WorldState;
 use super::static_squad::SquadSlotStatic;
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct WeaponRuntimeState {
-    pub stacks: StackTimersMs,
-    pub bedazzling_night_debut_stacks: StackTimersMs,
-    pub bedazzling_night_debut_step_val: f64,
-    pub grand_vision_bonus: f64,
-    pub grand_vision_until_ms: u64,
-    pub grand_vision_armed_at_ms: u64,
-    pub jade_vessel_next_combo: f64,
-    pub jade_vessel_until_ms: u64,
-    pub lupine_scarlet_stacks: u8,
-    pub lupine_scarlet_crit_milli: u32,
-    pub lupine_scarlet_fury_until_ms: u64,
-    pub clannibal_cd_until_ms: u64,
-    pub active_cast_kind: Option<HitSkillKind>,
-    pub active_cast_combo_bonus: f64,
-    pub active_cast_grand_vision_bonus: f64,
-    pub cast_triggered_junction_point: bool,
-    pub cast_triggered_spell_vuln_wpn: bool,
-    pub cast_triggered_phys_vuln_wpn: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SuitRuntimeState {
-    pub stacks: StackTimersMs,
-    pub swordmancer_cd_until_ms: u64,
-    pub cast_triggered_eternal_xiranite: bool,
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct ComboOpportunityInstance {
-    pub owner_slot: u8,
     pub reason: &'static str,
     pub expires_combat_ms: u64,
     pub consumed_stacks: u8,
@@ -82,24 +54,29 @@ pub struct OneShotSpRefundCoupon {
 }
 
 impl WorldState {
-    pub fn active_prompt_for_slot(&self, slot: u8) -> Option<ComboPromptSummary> {
+    #[inline]
+    pub fn active_prompt_count(&self) -> usize {
         let now = self.clock.combat_ms;
         self.combo_prompts
             .iter()
-            .find(|p| p.owner_slot == slot && p.expires_combat_ms > now)
-            .map(|p| ComboPromptSummary {
-                remain_combat_ms: p.expires_combat_ms - now,
-            })
+            .filter(|p| p.is_some_and(|c| c.expires_combat_ms > now))
+            .count()
+    }
+
+    pub fn active_prompt_for_slot(&self, slot: u8) -> Option<ComboPromptSummary> {
+        let now = self.clock.combat_ms;
+        let p = self.combo_prompts.get(slot as usize).and_then(|x| *x)?;
+        (p.expires_combat_ms > now).then_some(ComboPromptSummary {
+            remain_combat_ms: p.expires_combat_ms - now,
+        })
     }
 
     pub fn consume_one_prompt_for_slot(&mut self, slot: u8) {
         let now = self.clock.combat_ms;
-        if let Some(pos) = self
-            .combo_prompts
-            .iter()
-            .position(|p| p.owner_slot == slot && p.expires_combat_ms > now)
+        if let Some(entry) = self.combo_prompts.get_mut(slot as usize)
+            && entry.is_some_and(|p| p.expires_combat_ms > now)
         {
-            self.combo_prompts.remove(pos);
+            *entry = None;
         }
     }
 
@@ -111,14 +88,15 @@ impl WorldState {
         consumed_stacks: u8,
         elem: Option<Elem>,
     ) {
+        let Some(entry) = self.combo_prompts.get_mut(slot as usize) else {
+            return;
+        };
         let now = self.clock.combat_ms;
         let exp = now + dur_combat_ms.max(500);
         // Refresh existing unexpired prompt from the same trigger reason on the same slot
         // (multiple simultaneous hits within one trigger only give 1 combo opportunity, NOT 2!)
-        if let Some(existing) = self
-            .combo_prompts
-            .iter_mut()
-            .find(|p| p.owner_slot == slot && p.expires_combat_ms > now)
+        if let Some(existing) = entry
+            && existing.expires_combat_ms > now
         {
             existing.reason = reason;
             existing.expires_combat_ms = existing.expires_combat_ms.max(exp);
@@ -128,8 +106,7 @@ impl WorldState {
             }
             return;
         }
-        self.combo_prompts.push(ComboOpportunityInstance {
-            owner_slot: slot,
+        *entry = Some(ComboOpportunityInstance {
             reason,
             expires_combat_ms: exp,
             consumed_stacks,
@@ -231,15 +208,11 @@ impl WorldState {
                 cr += b.value;
             }
         }
-        // M.I.警用 (suit_criti01) 5th-stack crit bonus (unified with deal_hit_damage)
-        if squad[slot_idx].panel.suit_passive.kind
-            == crate::combat::equipment::suits::SuitProcKind::MiSecurity
-        {
-            let w = self.slots[slot_idx].suit_rt.stacks.weighted_stacks(now, 5);
-            if w > 4.0 {
-                cr += squad[slot_idx].panel.suit_passive.val2 * (w - 4.0).clamp(0.0, 1.0);
-            }
-        }
+        cr += suit_runtime_crit_rate_bonus(
+            &squad[slot_idx].panel.suit_passive,
+            &self.active_slots()[slot_idx].suit_rt,
+            now,
+        );
         cr.clamp(0.0, 1.0)
     }
 
@@ -255,13 +228,11 @@ impl WorldState {
                 em += b.value;
             }
         }
-        // 险关 (suit_spellburst) stackable arts intensity
-        if squad[slot_idx].panel.suit_passive.kind
-            == crate::combat::equipment::suits::SuitProcKind::DeepRampart
-        {
-            let stacks = self.slots[slot_idx].suit_rt.stacks.count(now) as f64;
-            em += stacks * squad[slot_idx].panel.suit_passive.val1;
-        }
+        em += suit_runtime_arts_intensity_bonus(
+            &squad[slot_idx].panel.suit_passive,
+            &self.active_slots()[slot_idx].suit_rt,
+            now,
+        );
         em.max(0.0)
     }
 

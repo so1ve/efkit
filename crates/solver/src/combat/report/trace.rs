@@ -6,10 +6,13 @@ use crate::combat::api::{
 };
 use crate::combat::build::panel::populate_panel_gear_contributions;
 use crate::combat::catalog::CATALOG;
-use crate::combat::engine::scheduler::{SimulationResult, execute_program};
+use crate::combat::engine::observers::{SimObservers, TraceSink};
+use crate::combat::engine::scheduler::{
+    SimulationResult, execute_program, execute_program_observed,
+};
 use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::plan::energy::compute_slot_charge_reports;
 use crate::combat::report::audit::audit_coverage_and_slack;
+use crate::combat::report::energy::compute_slot_charge_reports;
 use crate::combat::report::mastery::{MasteryPriorityCtx, compute_squad_mastery_priorities};
 
 pub fn build_cue_sections(
@@ -173,14 +176,15 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         evaluate_res_curve,
         require_primary_ult_closure,
     } = input;
-    let sim: SimulationResult = execute_program(
+    let mut trace = TraceSink::with_program_len(program.len());
+    let sim: SimulationResult = execute_program_observed(
         squad,
         target,
         scenario,
         horizon_combat_ms,
         controller_slot,
         &program,
-        true,
+        &mut SimObservers::with_trace(&mut trace),
     );
 
     let charge_by_slot = compute_slot_charge_reports(squad, &sim.world, &program, scenario);
@@ -202,14 +206,8 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
     let mut cues = Vec::with_capacity(program.len());
     let mut cum_dmg = 0.0_f64;
 
-    for (idx, (inst, rec)) in program.iter().zip(sim.cue_records.iter()).enumerate() {
-        let bucket = sim
-            .world
-            .trace
-            .step_buckets
-            .get(idx)
-            .cloned()
-            .unwrap_or_default();
+    for (idx, (inst, rec)) in program.iter().zip(trace.cue_records.iter()).enumerate() {
+        let bucket = trace.step_buckets.get(idx).cloned().unwrap_or_default();
         let step_total = bucket.direct + bucket.reaction + bucket.follow_up;
         cum_dmg += step_total;
 
@@ -257,14 +255,14 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         });
     }
 
-    let mut hits = sim.world.trace.hits;
-    let buff_spans = sim.world.trace.buff_spans;
+    let mut hits = trace.hits;
+    let buff_spans = trace.buff_spans;
     let sp_overflow = (sim.world.sp_overflow_total_milli as f64) / 1000.0;
     let (tightest_slack_ms, issues) = audit_coverage_and_slack(
         tier,
         &mut cues,
         &mut hits,
-        &sim.world.trace.controller_chains,
+        &trace.controller_chains,
         &buff_spans,
         &charge_by_slot,
         sp_overflow,
@@ -304,7 +302,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
 
     let mut by_operator = Vec::with_capacity(squad.len());
     for (i, s) in squad.iter().enumerate() {
-        let st = &sim.world.slots[i].stats;
+        let st = &sim.world.active_slots()[i].stats;
         let op_tot = st.direct_damage + st.reaction_damage + st.true_damage;
         let share = if total_damage > 1e-6 {
             (op_tot / total_damage) * 100.0
@@ -370,7 +368,6 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
                 horizon_combat_ms,
                 controller_slot,
                 &program,
-                false,
             );
             let r_el = (r_sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
             let r_cb = (r_sim.world.clock.combat_ms.max(500) as f64) / 1000.0;
@@ -398,7 +395,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         && has_any_primary
         && !squad.iter().enumerate().any(|(i, s)| {
             s.role == crate::combat::api::ResolvedRole::PrimaryCore
-                && sim.world.slots[i].stats.ult_casts > 0
+                && sim.world.active_slots()[i].stats.ult_casts > 0
         });
     let feasible = !sim.any_blocked && !any_deficit && !primary_missing_ult;
     let infeasible_reason = if sim.any_blocked {
@@ -483,12 +480,12 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         multi_lane: MultiLaneReport {
             total_elapsed_ms: elapsed_ms,
             total_combat_ms: combat_ms,
-            controller_chains: sim.world.trace.controller_chains,
-            actor_spans: sim.world.trace.actor_spans,
-            cinematic_spans: sim.world.trace.cinematic_spans,
+            controller_chains: trace.controller_chains,
+            actor_spans: trace.actor_spans,
+            cinematic_spans: trace.cinematic_spans,
             hits,
             buff_spans,
-            hud_keyframes: sim.world.trace.hud_keyframes,
+            hud_keyframes: trace.hud_keyframes,
         },
         by_operator,
         resistance_curve,

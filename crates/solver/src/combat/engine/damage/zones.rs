@@ -1,25 +1,20 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{BuffCoverageSpan, Elem};
+use crate::combat::engine::observers::TraceSink;
 use crate::combat::engine::world::{BuffEntry, SquadSlotStatic, WorldState};
-use crate::combat::equipment::suits::SuitProcKind;
-use crate::combat::equipment::weapons::WeaponProcKind;
+use crate::combat::equipment::hooks::{
+    clear_expired_weapon_state, gear_post_buff_hit_dmg_mods, gear_pre_buff_hit_stats,
+};
+use crate::combat::equipment::{GearHitCtx, GearPreBuffCtx, TeamWeaponView};
 use crate::combat::operators::{
     BuffConsumeOn, BuffRequest, BuffStackMode, BuffStat, BuffTarget, ElemFilter, HitOrder,
     HitSkillKind, SkillMask,
 };
 
-pub fn upsert_buff(world: &mut WorldState, owner_slot: u8, req: &BuffRequest) {
-    upsert_buff_inner(world, owner_slot, req, true);
-}
-
-pub(crate) fn upsert_buff_no_trace(world: &mut WorldState, owner_slot: u8, req: &BuffRequest) {
-    upsert_buff_inner(world, owner_slot, req, false);
-}
-
-fn upsert_buff_inner(
+pub fn upsert_buff(
     world: &mut WorldState,
     owner_slot: u8,
     req: &BuffRequest,
-    record_trace_span: bool,
+    trace: Option<&mut TraceSink>,
 ) {
     let now = world.clock.combat_ms;
     let exp = now + req.dur_combat_ms;
@@ -88,7 +83,7 @@ fn upsert_buff_inner(
     }
 
     // Extend live trace buff span on refresh, or open a new span if expired/new
-    if record_trace_span && world.trace.enabled {
+    if let Some(trace) = trace {
         let owner_fslot = world.formation_slot(owner_slot);
         let span_key = if collapse_across_owners {
             req.key.to_string()
@@ -109,8 +104,7 @@ fn upsert_buff_inner(
             BuffStat::ArtsIntensity => format!("+{:.0}技艺", eff_value),
             _ => format!("+{:.0}%", eff_value * 100.0),
         };
-        if let Some(live_span) = world
-            .trace
+        if let Some(live_span) = trace
             .buff_spans
             .iter_mut()
             .rev()
@@ -122,25 +116,22 @@ fn upsert_buff_inner(
             }
             live_span.value_label = val_lbl;
         } else {
-            world
-                .trace
-                .buff_spans
-                .push(crate::combat::api::BuffCoverageSpan {
-                    key: span_key,
-                    label: req.label.to_string(),
-                    category: cat.to_string(),
-                    scope: req.target.scope(),
-                    owner_slot: Some(owner_fslot),
-                    element: match req.elem_filter {
-                        ElemFilter::Exact(e) => Some(e),
-                        _ => None,
-                    },
-                    value_label: val_lbl,
-                    start_elapsed_ms: elapsed_now,
-                    end_elapsed_ms: elapsed_now + req.dur_combat_ms,
-                    start_combat_ms: now,
-                    end_combat_ms: exp,
-                });
+            trace.buff_spans.push(BuffCoverageSpan {
+                key: span_key,
+                label: req.label.to_string(),
+                category: cat.to_string(),
+                scope: req.target.scope(),
+                owner_slot: Some(owner_fslot),
+                element: match req.elem_filter {
+                    ElemFilter::Exact(e) => Some(e),
+                    _ => None,
+                },
+                value_label: val_lbl,
+                start_elapsed_ms: elapsed_now,
+                end_elapsed_ms: elapsed_now + req.dur_combat_ms,
+                start_combat_ms: now,
+                end_combat_ms: exp,
+            });
         }
     }
 }
@@ -166,31 +157,13 @@ pub(super) struct HitZoneTotals {
     pub(super) is_staggered: bool,
 }
 
-#[inline]
-fn clear_expired_weapon_states(world: &mut WorldState, slot_idx: usize, now: u64) {
-    let wrt = &mut world.slots[slot_idx].weapon_rt;
-    if wrt.lupine_scarlet_fury_until_ms > 0 && now >= wrt.lupine_scarlet_fury_until_ms {
-        wrt.lupine_scarlet_stacks = 0;
-        wrt.lupine_scarlet_crit_milli = 0;
-        wrt.lupine_scarlet_fury_until_ms = 0;
-    }
-    if wrt.grand_vision_until_ms > 0 && now >= wrt.grand_vision_until_ms {
-        wrt.grand_vision_bonus = 0.0;
-        wrt.grand_vision_until_ms = 0;
-        wrt.grand_vision_armed_at_ms = 0;
-    }
-    if wrt.jade_vessel_until_ms > 0 && now >= wrt.jade_vessel_until_ms {
-        wrt.jade_vessel_next_combo = 0.0;
-        wrt.jade_vessel_until_ms = 0;
-    }
-}
-
 pub(super) fn accumulate_hit_zones(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     hit: &HitOrder,
     is_reaction: bool,
+    trace_enabled: bool,
 ) -> (HitZoneTotals, HitZoneTrace) {
     let now = world.clock.combat_ms;
     let slot_u8 = slot_idx as u8;
@@ -199,47 +172,38 @@ pub(super) fn accumulate_hit_zones(
     let r = &panel.report;
     let hit_elem = hit.elem;
     let is_spell = hit_elem.is_spell();
-    let trace_enabled = world.trace.enabled;
 
-    clear_expired_weapon_states(world, slot_idx, now);
+    clear_expired_weapon_state(&mut world.active_slots_mut()[slot_idx].weapon_rt, now);
 
     let mut runtime_atk_pct = r.permanent_atk_pct;
     let mut extra_crit_rate = hit.extra_crit_rate;
     let mut extra_crit_dmg = hit.extra_crit_dmg;
 
-    // Weapon / Suit stackable ATK%
-    if panel.weapon_passive.kind == WeaponProcKind::SunderingSteel
-        && panel.weapon_passive.vals[0] > 0.0
+    let mut team_slots = [None; 4];
+    let team_len = squad.len().min(4);
+    for (i, (member, sw)) in squad
+        .iter()
+        .zip(world.active_slots().iter())
+        .take(team_len)
+        .enumerate()
     {
-        let st = world.slots[slot_idx].weapon_rt.stacks.count(now) as f64;
-        runtime_atk_pct += panel.weapon_passive.vals[0] * st;
+        team_slots[i] = Some((&member.panel.weapon_passive, &sw.weapon_rt));
     }
-    for (other_idx, other_s) in squad.iter().enumerate() {
-        if other_s.panel.weapon_passive.kind == WeaponProcKind::JunctionPoint {
-            let st = world.slots[other_idx].weapon_rt.stacks.count(now) as f64;
-            if st > 0.0 {
-                runtime_atk_pct += if other_idx == slot_idx {
-                    other_s.panel.weapon_passive.vals[0] * st
-                } else {
-                    other_s.panel.weapon_passive.vals[1] * st
-                };
-            }
-        }
-    }
-    {
-        let wrt = &world.slots[slot_idx].weapon_rt;
-        if wrt.bedazzling_night_debut_step_val > 0.0 {
-            let st = wrt.bedazzling_night_debut_stacks.count(now) as f64;
-            runtime_atk_pct += wrt.bedazzling_night_debut_step_val * st;
-        }
-    }
-    if panel.suit_passive.kind == SuitProcKind::MiSecurity {
-        let w = world.slots[slot_idx].suit_rt.stacks.weighted_stacks(now, 5);
-        runtime_atk_pct += panel.suit_passive.val1 * w;
-        if w > 4.0 {
-            extra_crit_rate += panel.suit_passive.val2 * (w - 4.0).clamp(0.0, 1.0);
-        }
-    }
+    let team_view = TeamWeaponView {
+        len: team_len,
+        slots: team_slots,
+    };
+    let pre_gear = gear_pre_buff_hit_stats(&GearPreBuffCtx {
+        attacker_slot: slot_idx,
+        now_ms: now,
+        weapon_passive: &panel.weapon_passive,
+        weapon_state: &world.active_slots()[slot_idx].weapon_rt,
+        suit_passive: &panel.suit_passive,
+        suit_state: &world.active_slots()[slot_idx].suit_rt,
+        team_weapons: &team_view,
+    });
+    runtime_atk_pct += pre_gear.atk_pct;
+    extra_crit_rate += pre_gear.crit_rate;
 
     let elem_arr = r.elem_dmg_bonus.to_array();
     let mut dmg_bonus = elem_arr[hit_elem.idx()] + r.all_dmg_bonus + hit.extra_dmg_bonus;
@@ -450,140 +414,27 @@ pub(super) fn accumulate_hit_zones(
     }
 
     // Active Suit & Weapon runtime stack bonuses
-    match panel.suit_passive.kind {
-        SuitProcKind::Qingbo
-            if !is_reaction
-                && matches!(
-                    hit.kind,
-                    HitSkillKind::Battle | HitSkillKind::Combo | HitSkillKind::Ultimate
-                ) =>
-        {
-            let st = world.slots[slot_idx].suit_rt.stacks.count(now) as f64;
-            if st > 0.0 {
-                let add = panel.suit_passive.val1 * st;
-                dmg_bonus += add;
-                if trace_enabled {
-                    trace
-                        .dmg_sources
-                        .push(format!("轻波叠层 +{:.1}%", add * 100.0));
-                }
-            }
-        }
-        SuitProcKind::Aethertech if hit_elem == Elem::Physical => {
-            let srt = &world.slots[slot_idx].suit_rt;
-            let st = srt.stacks.count(now) as f64;
-            let mut add = panel.suit_passive.val1 * st;
-            if srt.stacks.extra_until_ms > now {
-                add += panel.suit_passive.val2;
-            }
-            if add > 0.0 {
-                dmg_bonus += add;
-                if trace_enabled {
-                    trace
-                        .dmg_sources
-                        .push(format!("轻超域 +{:.1}%", add * 100.0));
-                }
-            }
-        }
-        SuitProcKind::Xiranflow if matches!(hit_elem, Elem::Pulse | Elem::Natural) => {
-            let st = world.slots[slot_idx].suit_rt.stacks.count(now) as f64;
-            if st > 0.0 {
-                let add = panel.suit_passive.val1 * st;
-                dmg_bonus += add;
-                if trace_enabled {
-                    trace
-                        .dmg_sources
-                        .push(format!("壤流叠层 +{:.1}%", add * 100.0));
-                }
-            }
-        }
-        _ => {}
-    }
-
-    match panel.weapon_passive.kind {
-        WeaponProcKind::ArtzyTyrannical
-            if hit_elem == Elem::Cryst && panel.weapon_passive.vals[0] > 0.0 =>
-        {
-            let w = world.slots[slot_idx]
-                .weapon_rt
-                .stacks
-                .weighted_stacks(now, 3);
-            if w > 0.0 {
-                let add = panel.weapon_passive.vals[0] * w;
-                dmg_bonus += add;
-                if trace_enabled {
-                    trace
-                        .dmg_sources
-                        .push(format!("艺术暴君 +{:.1}%", add * 100.0));
-                }
-            }
-        }
-        WeaponProcKind::PhantomPain
-            if hit_elem == Elem::Physical && panel.weapon_passive.vals[0] > 0.0 =>
-        {
-            let st = world.slots[slot_idx].weapon_rt.stacks.count(now) as f64;
-            if st > 0.0 {
-                let add = panel.weapon_passive.vals[0] * st;
-                dmg_bonus += add;
-                if trace_enabled {
-                    trace.dmg_sources.push(format!("幻想 +{:.1}%", add * 100.0));
-                }
-            }
-        }
-        WeaponProcKind::LoneBarge
-            if !is_reaction
-                && hit.kind == HitSkillKind::Battle
-                && hit_elem == Elem::Pulse
-                && panel.weapon_passive.vals[0] > 0.0 =>
-        {
-            let st = world.slots[slot_idx].weapon_rt.stacks.count(now) as f64;
-            if st > 0.0 {
-                let add = panel.weapon_passive.vals[0] * st;
-                dmg_bonus += add;
-                if trace_enabled {
-                    trace.dmg_sources.push(format!("孤舟 +{:.1}%", add * 100.0));
-                }
-            }
-        }
-        WeaponProcKind::MountainBearer
-            if world.target.break_stacks > 0 && panel.weapon_passive.vals[0] > 0.0 =>
-        {
-            dmg_bonus += panel.weapon_passive.vals[0];
-            if trace_enabled {
-                trace.dmg_sources.push(format!(
-                    "扶山破防增伤 +{:.1}%",
-                    panel.weapon_passive.vals[0] * 100.0
-                ));
-            }
-        }
-        _ => {}
-    }
-
-    if !is_reaction {
-        let wrt = &mut world.slots[slot_idx].weapon_rt;
-        if hit.kind == HitSkillKind::Combo {
-            if wrt.active_cast_combo_bonus > 0.0 {
-                dmg_bonus += wrt.active_cast_combo_bonus;
-            } else if wrt.jade_vessel_next_combo > 0.0 && wrt.jade_vessel_until_ms > now {
-                dmg_bonus += wrt.jade_vessel_next_combo;
-                wrt.jade_vessel_next_combo = 0.0;
-                wrt.jade_vessel_until_ms = 0;
-            }
-        }
-        if matches!(hit.kind, HitSkillKind::Battle | HitSkillKind::Ultimate)
-            && hit_elem == Elem::Physical
-        {
-            if wrt.active_cast_grand_vision_bonus > 0.0 {
-                dmg_bonus += wrt.active_cast_grand_vision_bonus;
-            } else if wrt.grand_vision_bonus > 0.0
-                && wrt.grand_vision_until_ms > now
-                && now > wrt.grand_vision_armed_at_ms
-            {
-                dmg_bonus += wrt.grand_vision_bonus;
-                wrt.grand_vision_bonus = 0.0;
-                wrt.grand_vision_until_ms = 0;
-                wrt.grand_vision_armed_at_ms = 0;
-            }
+    let target_break_stacks = world.target.break_stacks;
+    let sw = &mut world.active_slots_mut()[slot_idx];
+    let hit_gear = gear_post_buff_hit_dmg_mods(
+        &GearHitCtx {
+            now_ms: now,
+            hit_elem,
+            hit_kind: hit.kind,
+            is_reaction,
+            target_break_stacks,
+            weapon_passive: &panel.weapon_passive,
+            suit_passive: &panel.suit_passive,
+        },
+        &mut sw.weapon_rt,
+        &sw.suit_rt,
+    );
+    dmg_bonus += hit_gear.dmg_bonus;
+    if trace_enabled {
+        for &(lbl, add) in hit_gear.trace_entries() {
+            trace
+                .dmg_sources
+                .push(format!("{lbl} +{:.1}%", add * 100.0));
         }
     }
 
@@ -616,7 +467,7 @@ pub(super) fn accumulate_hit_zones(
             trace.active_coverages.push("碎甲".to_string());
         }
     }
-    if (is_spell || has_conduct_omni) && world.target.conduct_until_ms > now {
+    if (is_spell || has_conduct_omni) && world.target.primary.is_conduct(now) {
         status_taken += world.target.conduct_vuln;
         if trace_enabled {
             trace.vuln_sources.push(format!(
@@ -627,7 +478,7 @@ pub(super) fn accumulate_hit_zones(
             trace.active_coverages.push("导电".to_string());
         }
     }
-    if hit_elem == Elem::Fire && world.target.burning_until_ms > now {
+    if hit_elem == Elem::Fire && world.target.primary.is_burning(now) {
         status_taken += world.target.burning_vuln;
         if trace_enabled {
             trace.vuln_sources.push(format!(
@@ -637,7 +488,7 @@ pub(super) fn accumulate_hit_zones(
             trace.active_coverages.push("燃烧".to_string());
         }
     }
-    if world.target.corrupt_until_ms > now && world.target.corrupt_shred > 0.0 {
+    if world.target.primary.is_corrupt(now) && world.target.corrupt_shred > 0.0 {
         shred += world.target.corrupt_shred;
         if trace_enabled {
             trace

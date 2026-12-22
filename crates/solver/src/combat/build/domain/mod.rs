@@ -3,10 +3,8 @@ mod hill_climb;
 mod sensitivity;
 
 pub use self::candidates::{
-    EQUIP_VEC_DIMS, EquipTupleQuery, SlotEquipUniverse, count_charge_pieces,
+    EQUIP_VEC_DIMS, EquipTupleQuery, SlotChargeEnvelope, SlotEquipUniverse, count_charge_pieces,
     enumerate_equip_tuples_for_suit, enumerate_weapon_candidates, panel_satisfies_suit_lock,
 };
 pub use self::hill_climb::{HillClimbCtx, hill_climb_equips_exact};
-pub use self::sensitivity::{
-    ShortlistQuery, score_panel_damage_proxy, score_panel_with_sensitivity,
-};
+pub use self::sensitivity::{ShortlistQuery, score_panel_with_sensitivity};

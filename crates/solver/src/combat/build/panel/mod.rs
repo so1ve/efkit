@@ -5,7 +5,7 @@ pub use self::gear_contrib::populate_panel_gear_contributions;
 pub(crate) use self::stats::SlotPreGearBase;
 pub use self::stats::{collect_team_panel_auras, compute_single_slot_panel, compute_squad_panels};
 
-use crate::combat::api::OperatorPanelReport;
+use crate::combat::api::{OperatorPanelReport, ResolvedRole};
 use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::equipment::weapons::CompiledWeaponPassive;
 use crate::combat::operators::DiscoveredOpIdx;
@@ -20,4 +20,40 @@ pub struct CompiledSlotPanel {
     pub ult_cost_milli: i64,
     pub weapon_passive: CompiledWeaponPassive,
     pub suit_passive: CompiledSuitPassive,
+}
+
+/// Lightweight panel-only proxy retained strictly for pre-simulation UI role tie-breaking
+/// (never used to prune equipment candidates before simulation).
+pub fn score_panel_damage_proxy(panel: &CompiledSlotPanel, role: ResolvedRole) -> f64 {
+    let r = &panel.report;
+    let crit_mult = 1.0 + r.crit_rate.clamp(0.0, 1.0) * r.crit_dmg;
+    let elem_arr = r.elem_dmg_bonus.to_array();
+    let my_elem_bonus = elem_arr[r.element.idx()];
+    let spell_bonus = if r.element.is_spell() {
+        r.spell_dmg_bonus
+    } else {
+        0.0
+    };
+    let skill_avg = match role {
+        ResolvedRole::PrimaryCore => {
+            0.15 * r.normal_attack_dmg_bonus
+                + 0.25 * r.battle_skill_dmg_bonus
+                + 0.20 * r.combo_skill_dmg_bonus
+                + 0.40 * r.ult_skill_dmg_bonus
+        }
+        ResolvedRole::SubCore => {
+            0.35 * r.battle_skill_dmg_bonus
+                + 0.35 * r.combo_skill_dmg_bonus
+                + 0.30 * r.ult_skill_dmg_bonus
+        }
+        ResolvedRole::PureSupport => {
+            0.30 * r.battle_skill_dmg_bonus
+                + 0.35 * r.combo_skill_dmg_bonus
+                + 0.35 * r.ult_skill_dmg_bonus
+        }
+    };
+    let arts_factor = 1.0 + (r.arts_intensity.max(0) as f64) * 0.0010;
+    let bonus_mult =
+        1.0 + r.all_dmg_bonus + r.all_skill_dmg_bonus + my_elem_bonus + spell_bonus + skill_avg;
+    r.panel_atk * crit_mult * bonus_mult * arts_factor
 }

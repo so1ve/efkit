@@ -6,7 +6,7 @@ use crate::combat::catalog::{CATALOG, CatalogOperator, SkillSlotKey};
 use crate::combat::engine::scheduler::{SimulationResult, execute_program};
 use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::operators::{CompileView, MoveList, StartView, compile_discovered_kit};
-use crate::combat::plan::energy::compute_slot_charge_reports;
+use crate::combat::report::energy::compute_slot_charge_reports;
 
 fn compiled_combo_base_cd_sec(slot: &SquadSlotStatic, slot0_elem: Elem) -> Option<f64> {
     let st = slot.kit.initial_state(StartView { hot_start: false });
@@ -212,8 +212,7 @@ fn sim_elapsed_dps(sim: &SimulationResult) -> f64 {
 #[inline]
 fn sim_slot_damage(sim: &SimulationResult, dense_idx: usize) -> f64 {
     sim.world
-        .slots
-        .get(dense_idx)
+        .slot(dense_idx)
         .map(|s| s.stats.direct_damage + s.stats.reaction_damage + s.stats.true_damage)
         .unwrap_or(0.0)
 }
@@ -280,7 +279,6 @@ pub fn compute_squad_mastery_priorities(
             horizon_combat_ms,
             controller_slot,
             program,
-            false,
         ))
     };
     let ref_sim: &SimulationResult = owned_m3_sim.as_ref().unwrap_or(base_sim);
@@ -290,10 +288,15 @@ pub fn compute_squad_mastery_priorities(
         .iter()
         .any(|c| c.status == ChargeStatusKind::Deficit);
     let ref_team_dps = sim_elapsed_dps(ref_sim);
-    let ref_ult_casts_total: u32 = ref_sim.world.slots.iter().map(|s| s.stats.ult_casts).sum();
+    let ref_ult_casts_total: u32 = ref_sim
+        .world
+        .active_slots()
+        .iter()
+        .map(|s| s.stats.ult_casts)
+        .sum();
     let ref_combo_casts_total: u32 = ref_sim
         .world
-        .slots
+        .active_slots()
         .iter()
         .map(|s| s.stats.combo_casts)
         .sum();
@@ -308,7 +311,7 @@ pub fn compute_squad_mastery_priorities(
             continue;
         };
 
-        let ref_stats = &ref_sim.world.slots[dense_idx].stats;
+        let ref_stats = &ref_sim.world.active_slots()[dense_idx].stats;
         let has_plunge = program
             .iter()
             .any(|inst| inst.slot == f_slot && inst.action == InstructionActionKind::Plunge);
@@ -351,12 +354,16 @@ pub fn compute_squad_mastery_priorities(
             horizon_combat_ms,
             controller_slot,
             program,
-            false,
         );
-        let all9_ults: u32 = all9_sim.world.slots.iter().map(|s| s.stats.ult_casts).sum();
+        let all9_ults: u32 = all9_sim
+            .world
+            .active_slots()
+            .iter()
+            .map(|s| s.stats.ult_casts)
+            .sum();
         let all9_combos: u32 = all9_sim
             .world
-            .slots
+            .active_slots()
             .iter()
             .map(|s| s.stats.combo_casts)
             .sum();
@@ -366,8 +373,8 @@ pub fn compute_squad_mastery_priorities(
                 || all9_ults < ref_ult_casts_total
                 || all9_combos < ref_combo_casts_total)
         {
-            let ref_slot_combos = ref_sim.world.slots[dense_idx].stats.combo_casts;
-            let raw_slot_combos = all9_sim.world.slots[dense_idx].stats.combo_casts;
+            let ref_slot_combos = ref_sim.world.active_slots()[dense_idx].stats.combo_casts;
+            let raw_slot_combos = all9_sim.world.active_slots()[dense_idx].stats.combo_casts;
             let tight_waits = ref_slot_combos.saturating_sub(raw_slot_combos).max(1) as f64;
             all9_extra_wait =
                 tight_waits * (eff_combo_9 - eff_combo_12).max(0.0) * (1.0 - orig_cdr).max(0.1);
@@ -386,7 +393,6 @@ pub fn compute_squad_mastery_priorities(
                 horizon_combat_ms,
                 controller_slot,
                 program,
-                false,
             );
         }
         let all9_el_sec =
@@ -447,14 +453,18 @@ pub fn compute_squad_mastery_priorities(
                 horizon_combat_ms,
                 controller_slot,
                 program,
-                false,
             );
 
             let cd_reduced = delta_info.cd_9 - delta_info.cd_12 >= 0.45;
-            let raw_drop_ults: u32 = drop_sim.world.slots.iter().map(|s| s.stats.ult_casts).sum();
+            let raw_drop_ults: u32 = drop_sim
+                .world
+                .active_slots()
+                .iter()
+                .map(|s| s.stats.ult_casts)
+                .sum();
             let raw_drop_combos: u32 = drop_sim
                 .world
-                .slots
+                .active_slots()
                 .iter()
                 .map(|s| s.stats.combo_casts)
                 .sum();
@@ -466,8 +476,8 @@ pub fn compute_squad_mastery_priorities(
 
             let mut extra_cd_wait_sec = 0.0_f64;
             if had_combo_cd_prompt_miss {
-                let ref_slot_combos = ref_sim.world.slots[dense_idx].stats.combo_casts;
-                let raw_slot_combos = drop_sim.world.slots[dense_idx].stats.combo_casts;
+                let ref_slot_combos = ref_sim.world.active_slots()[dense_idx].stats.combo_casts;
+                let raw_slot_combos = drop_sim.world.active_slots()[dense_idx].stats.combo_casts;
                 let tight_waits = ref_slot_combos.saturating_sub(raw_slot_combos).max(1) as f64;
                 extra_cd_wait_sec =
                     tight_waits * (eff_combo_9 - eff_combo_12).max(0.0) * (1.0 - orig_cdr).max(0.1);
@@ -488,7 +498,6 @@ pub fn compute_squad_mastery_priorities(
                     horizon_combat_ms,
                     controller_slot,
                     program,
-                    false,
                 );
             }
 
@@ -512,10 +521,15 @@ pub fn compute_squad_mastery_priorities(
             let drop_any_deficit = drop_charge
                 .iter()
                 .any(|c| c.status == ChargeStatusKind::Deficit);
-            let drop_ults: u32 = drop_sim.world.slots.iter().map(|s| s.stats.ult_casts).sum();
+            let drop_ults: u32 = drop_sim
+                .world
+                .active_slots()
+                .iter()
+                .map(|s| s.stats.ult_casts)
+                .sum();
             let drop_combos: u32 = drop_sim
                 .world
-                .slots
+                .active_slots()
                 .iter()
                 .map(|s| s.stats.combo_casts)
                 .sum();

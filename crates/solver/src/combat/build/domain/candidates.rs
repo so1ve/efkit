@@ -3,16 +3,40 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::combat::api::{AttrKey, Elem, GearScope, ResolvedRole, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::{CompiledSlotPanel, compute_single_slot_panel};
 use crate::combat::catalog::{CATALOG, CatalogEquip, CatalogOperator, EquipStatKind};
-use crate::combat::engine::world::SlotDamageSensitivity;
-use crate::combat::equipment::suits::SuitProcKind;
+use crate::combat::equipment::SlotDamageSensitivity;
 use crate::combat::equipment::weapons::CompiledWeaponPassive;
 use crate::combat::operators::{
     CompileView, DiscoveredOpIdx, TeamPanelAura, compile_discovered_kit, find_op_idx_by_char_id,
     query_operator_stances,
 };
-use crate::combat::plan::beam::SlotChargeEnvelope;
 
 use super::sensitivity::{FastEvalCtx, FastNoEquipBase, FastSuitAdjust, eval_fast_tuple_sum};
+
+#[derive(Clone, Copy, Debug)]
+pub struct SlotChargeEnvelope {
+    /// Charge efficiency already available with 0 charge pieces on an offensive 3pc set.
+    pub free_0chg_eff: f64,
+    /// Maximum ult charge efficiency reachable under user locks for this slot.
+    pub max_eff: f64,
+    /// Maximum ult charge efficiency reachable while preserving a role-appropriate 3-piece set.
+    pub max_3pc_eff: f64,
+    /// Fractional team DPS opportunity cost per +1.0 (+100%) charge in `[free_0chg_eff, max_3pc_eff]`.
+    pub mild_slope: f64,
+    /// Fractional team DPS opportunity cost per +1.0 (+100%) charge above `max_3pc_eff`.
+    pub steep_slope: f64,
+}
+
+impl Default for SlotChargeEnvelope {
+    fn default() -> Self {
+        Self {
+            free_0chg_eff: 1.0,
+            max_eff: 2.10,
+            max_3pc_eff: 1.35,
+            mild_slope: 0.12,
+            steep_slope: 0.45,
+        }
+    }
+}
 
 pub const EQUIP_VEC_DIMS: usize = 20;
 
@@ -987,12 +1011,7 @@ impl SlotEquipUniverse {
                 let has_3pc = suit_opt.is_some();
                 let is_role_fit_3pc = has_3pc
                     && (role == ResolvedRole::PureSupport
-                        || !matches!(
-                            suit_adj.suit_passive.kind,
-                            SuitProcKind::EternalXiranite
-                                | SuitProcKind::Frontiers
-                                | SuitProcKind::Lynx
-                        ));
+                        || !suit_adj.suit_passive.is_team_aura_suit());
                 let eval_ctx = FastEvalCtx {
                     op,
                     has_multi_stance,
@@ -1031,10 +1050,7 @@ impl SlotEquipUniverse {
                     }
                     let mut sc = ev.proxy_score;
                     if role == ResolvedRole::PureSupport {
-                        if matches!(
-                            suit_adj.suit_passive.kind,
-                            SuitProcKind::EternalXiranite | SuitProcKind::Frontiers
-                        ) {
+                        if suit_adj.suit_passive.is_dmg_support_suit() {
                             sc *= 1.35;
                         }
                         sc += (ev.will_val.max(ev.wisd_val) as f64) * 3.5;

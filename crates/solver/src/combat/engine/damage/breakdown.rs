@@ -1,4 +1,5 @@
 use crate::combat::api::{DamageBreakdownReport, HitTickReport};
+use crate::combat::engine::observers::TraceSink;
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
 use crate::combat::operators::HitOrder;
 
@@ -29,15 +30,15 @@ pub(super) struct HitTraceContext<'a> {
 }
 
 pub(super) fn record_hit_trace(
-    world: &mut WorldState,
+    trace: &mut TraceSink,
     ctx: &HitTraceContext<'_>,
-    trace: HitZoneTrace,
+    zone_trace: HitZoneTrace,
 ) {
     let r = &ctx.slot_static.panel.report;
-    let prog_idx = world.trace.active_program_index;
-    let press_slot = world.trace.active_press_slot;
+    let prog_idx = trace.active_program_index;
+    let press_slot = trace.active_press_slot;
 
-    world.trace.hits.push(HitTickReport {
+    trace.hits.push(HitTickReport {
         elapsed_ms: ctx.elapsed_now,
         combat_ms: ctx.now,
         slot: ctx.slot_static.slot,
@@ -49,12 +50,12 @@ pub(super) fn record_hit_trace(
         is_anchor_hit: ctx.hit.is_anchor_payoff,
         is_reaction: ctx.is_reaction,
         is_fixed_true_dmg: false,
-        active_coverages: trace.active_coverages,
+        active_coverages: zone_trace.active_coverages,
         missed_coverages: Vec::new(),
     });
 
     if let Some(pidx) = prog_idx
-        && let Some(bucket) = world.trace.step_buckets.get_mut(pidx)
+        && let Some(bucket) = trace.step_buckets.get_mut(pidx)
     {
         if ctx.is_reaction {
             bucket.reaction += ctx.total_expected;
@@ -91,17 +92,17 @@ pub(super) fn record_hit_trace(
                 arts_intensity_mult: ctx.arts_mult,
                 crit_mult: ctx.crit_mult,
                 dmg_bonus_mult: ctx.dmg_bonus_mult,
-                dmg_bonus_sources: trace.dmg_sources,
+                dmg_bonus_sources: zone_trace.dmg_sources,
                 amp_mult: ctx.amp_mult,
-                amp_sources: trace.amp_sources,
+                amp_sources: zone_trace.amp_sources,
                 vuln_mult: ctx.vuln_mult,
-                vuln_sources: trace.vuln_sources,
+                vuln_sources: zone_trace.vuln_sources,
                 stagger_mult: ctx.stagger_mult,
                 def_mult: ctx.def_mult,
                 res_mult: ctx.res_mult,
                 base_res: ctx.base_res,
                 effective_res: ctx.eff_res,
-                res_sources: trace.res_sources,
+                res_sources: zone_trace.res_sources,
                 expected_damage: ctx.total_expected,
             };
             if ctx.is_reaction {
@@ -116,7 +117,8 @@ pub(super) fn record_hit_trace(
 }
 
 pub(super) fn record_fixed_true_damage_trace(
-    world: &mut WorldState,
+    world: &WorldState,
+    trace: &mut TraceSink,
     slot_idx: usize,
     slot_static: &SquadSlotStatic,
     amount: f64,
@@ -124,10 +126,10 @@ pub(super) fn record_fixed_true_damage_trace(
 ) {
     let now = world.clock.combat_ms;
     let elapsed_now = world.clock.elapsed_ms;
-    let prog_idx = world.trace.active_program_index;
-    let press_slot = world.trace.active_press_slot;
+    let prog_idx = trace.active_program_index;
+    let press_slot = trace.active_press_slot;
 
-    world.trace.hits.push(HitTickReport {
+    trace.hits.push(HitTickReport {
         elapsed_ms: elapsed_now,
         combat_ms: now,
         slot: slot_static.slot,
@@ -144,7 +146,7 @@ pub(super) fn record_fixed_true_damage_trace(
     });
 
     if let Some(pidx) = prog_idx
-        && let Some(bucket) = world.trace.step_buckets.get_mut(pidx)
+        && let Some(bucket) = trace.step_buckets.get_mut(pidx)
     {
         if press_slot == Some(slot_idx as u8) {
             bucket.direct += amount;

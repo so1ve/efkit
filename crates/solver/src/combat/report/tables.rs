@@ -7,12 +7,14 @@ use crate::combat::build::domain::{
     score_panel_with_sensitivity,
 };
 use crate::combat::build::panel::{collect_team_panel_auras, compute_squad_panels};
+use crate::combat::build::roles::resolve_squad_roles;
 use crate::combat::catalog::CATALOG;
-use crate::combat::engine::scheduler::execute_program;
+use crate::combat::engine::observers::SimObservers;
+use crate::combat::engine::scheduler::{execute_program, execute_program_observed};
 use crate::combat::engine::world::compile_squad_static;
+use crate::combat::equipment::SlotDamageSensitivity;
 use crate::combat::operators::find_op_idx_by_char_id;
-use crate::combat::plan::contract::resolve_squad_roles;
-use crate::combat::plan::energy::compute_slot_charge_reports;
+use crate::combat::report::energy::compute_slot_charge_reports;
 
 pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResponse {
     let catalog = &*CATALOG;
@@ -60,14 +62,15 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
     };
     let focus_role = base_squad[focus_static_pos].role;
 
-    let base_sim = execute_program(
+    let mut base_sens = [SlotDamageSensitivity::default(); 4];
+    let base_sim = execute_program_observed(
         &base_squad,
         &req.target,
         req.scenario,
         horizon_ms,
         ctrl_slot,
         &req.program,
-        false,
+        &mut SimObservers::with_sensitivity(&mut base_sens),
     );
     let charge_reports =
         compute_slot_charge_reports(&base_squad, &base_sim.world, &req.program, req.scenario);
@@ -95,9 +98,8 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
                 horizon_ms,
                 ctrl_slot,
                 &req.program,
-                false,
             );
-            let st = &sim.world.slots[focus_static_pos].stats;
+            let st = &sim.world.active_slots()[focus_static_pos].stats;
             let personal = st.direct_damage + st.reaction_damage + st.true_damage;
             let el_sec = (sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
             let team_dps = sim.world.total_damage / el_sec;
@@ -141,8 +143,10 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
     charge_pool.extend(enumerate_equip_tuples_for_suit(&mk_query(None)));
 
     let team_auras = collect_team_panel_auras(&req.squad);
-    let focus_sens = base_sim.world.slots[focus_static_pos].stats.sensitivity;
-    let focus_anom = base_sim.world.slots[focus_static_pos].stats.anomaly_procs;
+    let focus_sens = base_sens[focus_static_pos];
+    let focus_anom = base_sim.world.active_slots()[focus_static_pos]
+        .stats
+        .anomaly_procs;
     let base_total_dmg = base_sim.world.total_damage.max(1.0);
     let mut best_by_cp: [Option<([String; 4], f64)>; 5] = [None, None, None, None, None];
     let mut scratch_slot = focus_in.clone();

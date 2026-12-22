@@ -3,8 +3,9 @@ mod physical;
 mod procs;
 
 pub use self::arts::{
-    ConsumeAnomaliesArgs, ConsumeInflictionArgs, ForcedArtsAnomalyArgs, apply_arts_infliction,
-    consume_arts_anomalies, consume_arts_infliction, trigger_forced_arts_anomaly,
+    ApplyInflictionArgs, ConsumeAnomaliesArgs, ConsumeInflictionArgs, ForcedArtsAnomalyArgs,
+    apply_arts_infliction, consume_arts_anomalies, consume_arts_infliction,
+    trigger_forced_arts_anomaly,
 };
 pub use self::physical::{PhysAnomalyArgs, apply_phys_anomaly};
 pub use self::procs::{

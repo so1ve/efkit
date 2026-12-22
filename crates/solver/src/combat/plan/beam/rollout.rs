@@ -370,7 +370,6 @@ pub(super) fn rollout_burst_completion(
     tier_allows_pool_weave: bool,
     policy_map: &FxHashMap<&str, DerivedMovePolicyMode>,
 ) -> (SimulationResult, Vec<RawActionStep>) {
-    let mut empty_cues = Vec::new();
     let mut roll_steps = Vec::with_capacity(8);
     let mut move_scratch = MoveList {
         items: Vec::with_capacity(8),
@@ -404,16 +403,14 @@ pub(super) fn rollout_burst_completion(
             break;
         };
         let inst = make_program_instruction(squad, &chosen, 0);
-        if !stepper.step_instruction(step_iter, &inst, false, &mut empty_cues, &mut move_scratch)
-            || stepper.any_blocked
-        {
+        if !stepper.step_instruction(step_iter, &inst, &mut move_scratch) || stepper.any_blocked {
             break;
         }
         chosen.press_combat_ms = stepper.world.clock.combat_ms;
         roll_steps.push(chosen);
     }
 
-    (stepper.finish(Vec::new(), Vec::new()), roll_steps)
+    (stepper.finish(Vec::new()), roll_steps)
 }
 
 fn run_cold_start_pilot<'a>(
@@ -423,17 +420,8 @@ fn run_cold_start_pilot<'a>(
     include_plunge: bool,
 ) -> SimStepper<'a> {
     let n = squad.len().min(4);
-    let mut cold_stepper = SimStepper::new(
-        squad,
-        target,
-        ScenarioMode::Sustained,
-        None,
-        ctrl_slot,
-        false,
-        32,
-    );
+    let mut cold_stepper = SimStepper::new(squad, target, ScenarioMode::Sustained, None, ctrl_slot);
     cold_stepper.world.virtual_max_charge_eff = Some([1.45; 4]);
-    let mut empty_cues = Vec::new();
     let mut scratch = MoveList {
         items: Vec::with_capacity(8),
     };
@@ -446,7 +434,7 @@ fn run_cold_start_pilot<'a>(
             .map(|(i, _)| i)
             .unwrap_or(0);
         if cold_stepper.world.effective_energy_milli(primary_ready)
-            >= cold_stepper.world.slots[primary_ready].ult_cost_milli
+            >= cold_stepper.world.active_slots()[primary_ready].ult_cost_milli
         {
             break;
         }
@@ -538,7 +526,7 @@ fn run_cold_start_pilot<'a>(
             continue;
         };
         let inst = make_program_instruction(squad, &raw, 1);
-        if !cold_stepper.step_instruction(step_idx, &inst, false, &mut empty_cues, &mut scratch)
+        if !cold_stepper.step_instruction(step_idx, &inst, &mut scratch)
             && !cold_stepper.advance_until_next_decision_event(2_000)
         {
             break;
@@ -559,15 +547,7 @@ pub(super) fn calibrate_squad_potential(
     let n = squad.len().min(4);
     let full_mask = (1u8 << n) - 1;
 
-    let base_hot = SimStepper::new(
-        squad,
-        target,
-        ScenarioMode::HotBurst,
-        None,
-        ctrl_slot,
-        false,
-        16,
-    );
+    let base_hot = SimStepper::new(squad, target, ScenarioMode::HotBurst, None, ctrl_slot);
     let (full_res, _) =
         rollout_burst_completion(base_hot, full_mask, include_plunge, true, policy_map);
     let burst_total_dmg = full_res.world.total_damage.max(10_000.0);
@@ -586,15 +566,7 @@ pub(super) fn calibrate_squad_potential(
     let mut slot_ult_value = [0.0; 4];
     for (i, ult_slot) in slot_ult_value.iter_mut().enumerate().take(n) {
         let mask_without = full_mask & !(1u8 << i);
-        let sub_hot = SimStepper::new(
-            squad,
-            target,
-            ScenarioMode::HotBurst,
-            None,
-            ctrl_slot,
-            false,
-            16,
-        );
+        let sub_hot = SimStepper::new(squad, target, ScenarioMode::HotBurst, None, ctrl_slot);
         let (sub_res, _) =
             rollout_burst_completion(sub_hot, mask_without, include_plunge, true, policy_map);
         let sub_sec = (sub_res.world.clock.elapsed_ms.max(4_000) as f64) / 1000.0;

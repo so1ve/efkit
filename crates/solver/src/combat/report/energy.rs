@@ -3,6 +3,7 @@ use crate::combat::api::{
     SlotChargeReport,
 };
 use crate::combat::engine::world::{CompletedSpendInterval, SquadSlotStatic, WorldState};
+use crate::combat::operators::instruction_matches_operator;
 
 fn interval_required_eff(iv: &CompletedSpendInterval) -> f64 {
     let needed_milli = (iv.ult_cost_milli - iv.acc.start_milli - iv.acc.flat_milli).max(0);
@@ -25,7 +26,7 @@ pub fn compute_slot_charge_reports(
     let mut reports = Vec::with_capacity(squad.len());
 
     for (idx, s) in squad.iter().enumerate() {
-        let sw = &world.slots[idx];
+        let sw = &world.active_slots()[idx];
         let actual_eff = s.panel.report.ult_charge_eff;
         let ult_cost = s.panel.report.effective_ult_cost;
         let ult_casts = sw.stats.ult_casts.min(255) as u8;
@@ -33,7 +34,7 @@ pub fn compute_slot_charge_reports(
             .iter()
             .filter(|inst| {
                 inst.action == InstructionActionKind::Ultimate
-                    && (inst.matches_operator(s.operator_id, s.operator_name)
+                    && (instruction_matches_operator(inst, s.operator_id, s.operator_name)
                         || inst.slot == s.slot)
             })
             .count();

@@ -4,7 +4,6 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::combat::api::{AttrKey, Elem, ElemResMap};
-use crate::combat::operators::OperatorId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -647,9 +646,25 @@ impl CombatCatalogIndex {
         for (key, op) in &raw.operators {
             op_id_by_name.insert(op.name.clone(), key.clone());
             op_id_by_name.insert(op.id.clone(), key.clone());
+            op_id_by_name.insert(op.id.to_ascii_lowercase(), key.clone());
             if !op.slug.is_empty() {
                 op_id_by_name.insert(op.slug.clone(), key.clone());
+                op_id_by_name.insert(op.slug.to_ascii_lowercase(), key.clone());
             }
+            if !op.en_name.is_empty() {
+                op_id_by_name.insert(op.en_name.clone(), key.clone());
+                op_id_by_name.insert(op.en_name.to_ascii_lowercase(), key.clone());
+            }
+        }
+        if raw.operators.contains_key("chr_9000_endmin") {
+            op_id_by_name.insert(
+                "chr_0002_endminm".to_string(),
+                "chr_9000_endmin".to_string(),
+            );
+            op_id_by_name.insert(
+                "chr_0003_endminf".to_string(),
+                "chr_9000_endmin".to_string(),
+            );
         }
 
         let mut equip_idx_by_id = FxHashMap::default();
@@ -708,13 +723,11 @@ impl CombatCatalogIndex {
         {
             return Some(op);
         }
-        if let Some(op_id) = OperatorId::from_id_or_alias(trimmed) {
-            if let Some(op) = self.raw.operators.get(op_id.as_char_id()) {
-                return Some(op);
-            }
-            if let Some(mapped) = self.op_id_by_name.get(op_id.zh_name()) {
-                return self.raw.operators.get(mapped);
-            }
+        let lower = trimmed.to_ascii_lowercase();
+        if let Some(mapped) = self.op_id_by_name.get(&lower)
+            && let Some(op) = self.raw.operators.get(mapped)
+        {
+            return Some(op);
         }
         None
     }

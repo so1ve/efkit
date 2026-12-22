@@ -1,13 +1,22 @@
-use crate::combat::api::Elem;
+use crate::combat::engine::observers::SimObservers;
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
-use crate::combat::equipment::suits::SuitProcKind;
-use crate::combat::equipment::weapons::WeaponProcKind;
+use crate::combat::equipment::GearPostHitCritCtx;
+use crate::combat::equipment::hooks::{
+    on_post_hit_crit, on_target_staggered, weapon_hit_segment_dmg_bonus, weapon_hit_segment_post,
+};
 use crate::combat::operators::{CombatFact, HitOrder, HitSkillKind};
 
 use super::breakdown::{HitTraceContext, record_fixed_true_damage_trace, record_hit_trace};
 use super::zones::accumulate_hit_zones;
 
 const MAX_RESISTANCE: f64 = 90.0;
+
+#[derive(Clone, Copy, Debug)]
+pub struct FixedTrueDamageOrder {
+    pub amount: f64,
+    pub poise: f64,
+    pub label: &'static str,
+}
 
 pub fn apply_poise_and_check_stagger(
     world: &mut WorldState,
@@ -32,13 +41,12 @@ pub fn apply_poise_and_check_stagger(
     if world.target.poise_current + 1e-6 >= world.target.poise_max {
         world.target.poise_current = world.target.poise_max;
         world.target.stagger_until_ms = now + 8_000;
-        // 轻超域 (suit_poise01) extra phys dmg on stagger!
-        if let Some(s) = squad.get(source_slot as usize)
-            && s.panel.suit_passive.kind == SuitProcKind::Aethertech
-        {
-            let rt = &mut world.slots[source_slot as usize].suit_rt;
-            rt.stacks.add_stack(4, now, now + 15_000);
-            rt.stacks.extra_until_ms = rt.stacks.extra_until_ms.max(now + 10_000);
+        if let Some(s) = squad.get(source_slot as usize) {
+            on_target_staggered(
+                now,
+                &s.panel.suit_passive,
+                &mut world.active_slots_mut()[source_slot as usize].suit_rt,
+            );
         }
         pending_facts.push(CombatFact::TargetStaggered);
     }
@@ -55,29 +63,19 @@ fn apply_post_hit_crit_procs(
     now: u64,
 ) {
     let panel = &slot_static.panel;
-    if panel.suit_passive.kind == SuitProcKind::MiSecurity {
-        let mut rem = (hits as f64) * c_rate;
-        while rem > 1e-6 {
-            let w = rem.min(1.0);
-            world.slots[slot_idx]
-                .suit_rt
-                .stacks
-                .add_weighted_stack(5, now, now + 5_000, w);
-            rem -= w;
-        }
-    }
-    if panel.weapon_passive.kind == WeaponProcKind::ArtzyTyrannical
-        && matches!(hit.kind, HitSkillKind::Battle | HitSkillKind::Combo)
-        && panel.weapon_passive.vals[0] > 0.0
-    {
-        let wrt = &mut world.slots[slot_idx].weapon_rt;
-        if now >= wrt.stacks.icd_until_ms {
-            wrt.stacks.icd_until_ms = now + 100;
-            let proc_prob = 1.0 - (1.0 - c_rate).powi(hits as i32);
-            wrt.stacks
-                .add_weighted_stack(3, now, now + 30_000, proc_prob);
-        }
-    }
+    let sw = &mut world.active_slots_mut()[slot_idx];
+    on_post_hit_crit(
+        &GearPostHitCritCtx {
+            now_ms: now,
+            hit_kind: hit.kind,
+            hits,
+            c_rate,
+            weapon_passive: &panel.weapon_passive,
+            suit_passive: &panel.suit_passive,
+        },
+        &mut sw.weapon_rt,
+        &mut sw.suit_rt,
+    );
 }
 
 pub fn deal_hit_damage(
@@ -87,6 +85,7 @@ pub fn deal_hit_damage(
     hit: &HitOrder,
     is_reaction: bool,
     pending_facts: &mut Vec<CombatFact>,
+    observers: &mut SimObservers<'_>,
 ) -> f64 {
     if hit.mult <= 0.0 {
         if hit.poise > 0.0 {
@@ -103,8 +102,10 @@ pub fn deal_hit_damage(
     let r = &panel.report;
     let hit_elem = hit.elem;
     let is_spell = hit_elem.is_spell();
+    let trace_enabled = observers.trace_enabled();
 
-    let (zones, mut trace) = accumulate_hit_zones(world, slot_idx, squad, hit, is_reaction);
+    let (zones, mut zone_trace) =
+        accumulate_hit_zones(world, slot_idx, squad, hit, is_reaction, trace_enabled);
 
     let attr_pct = world.runtime_all_attr_pct(slot_idx);
     let ability_scalar = r.ability_atk_scalar + panel.raw_ability_atk_scalar * attr_pct;
@@ -149,21 +150,14 @@ pub fn deal_hit_damage(
 
     let mut total_expected = 0.0;
     let mut wb_sum = 0.0;
-    let is_lupine_scarlet = panel.weapon_passive.kind == WeaponProcKind::LupineScarlet;
-    let wb_vals = panel.weapon_passive.vals;
 
     for _ in 0..hits {
-        let wb_bonus = if is_lupine_scarlet && hit_elem == Elem::Physical {
-            let wrt = &world.slots[slot_idx].weapon_rt;
-            let max_st = (wb_vals[2].round() as u8).max(1);
-            let mut b = wb_vals[0] * (wrt.lupine_scarlet_stacks.min(max_st) as f64);
-            if wrt.lupine_scarlet_fury_until_ms > now {
-                b += wb_vals[1];
-            }
-            b
-        } else {
-            0.0
-        };
+        let wb_bonus = weapon_hit_segment_dmg_bonus(
+            &panel.weapon_passive,
+            &world.active_slots()[slot_idx].weapon_rt,
+            hit_elem,
+            now,
+        );
         wb_sum += wb_bonus;
         let seg_dmg = base_expected * (1.0 + zones.dmg_bonus + wb_bonus);
         total_expected += seg_dmg;
@@ -174,31 +168,22 @@ pub fn deal_hit_damage(
                 pool.accumulated += seg_dmg * pool.rate;
             }
         }
-        if world.trace.enabled {
+        if trace_enabled {
             for pool in &world.target.damage_pools {
                 if pool.expires_combat_ms > now
-                    && !trace.active_coverages.iter().any(|x| x == pool.label)
+                    && !zone_trace.active_coverages.iter().any(|x| x == pool.label)
                 {
-                    trace.active_coverages.push(pool.label.to_string());
+                    zone_trace.active_coverages.push(pool.label.to_string());
                 }
             }
         }
 
-        if is_lupine_scarlet {
-            let wrt = &mut world.slots[slot_idx].weapon_rt;
-            let max_st = (wb_vals[2].round() as u8).max(1);
-            let dur_ms = (wb_vals[3].max(5.0) * 1000.0).round() as u64;
-            wrt.lupine_scarlet_crit_milli += (c_rate * 1000.0).round() as u32;
-            while wrt.lupine_scarlet_crit_milli >= 1000 {
-                wrt.lupine_scarlet_crit_milli -= 1000;
-                if wrt.lupine_scarlet_stacks < max_st {
-                    wrt.lupine_scarlet_stacks += 1;
-                }
-                if wrt.lupine_scarlet_stacks >= max_st && wrt.lupine_scarlet_fury_until_ms <= now {
-                    wrt.lupine_scarlet_fury_until_ms = now + dur_ms;
-                }
-            }
-        }
+        weapon_hit_segment_post(
+            &panel.weapon_passive,
+            &mut world.active_slots_mut()[slot_idx].weapon_rt,
+            c_rate,
+            now,
+        );
     }
 
     // Apply poise AFTER damage calculation (matching official hit resolution order)
@@ -211,20 +196,21 @@ pub fn deal_hit_damage(
         apply_post_hit_crit_procs(world, slot_idx, slot_static, hit, hits, c_rate, now);
     }
 
-    // Bookkeeping totals & exact first-order partial derivatives for gear adaptation
-    let active_pool_rate: f64 = world
-        .target
-        .damage_pools
-        .iter()
-        .filter(|p| p.expires_combat_ms > now && p.rate > 0.0)
-        .map(|p| p.rate)
-        .sum();
-    let pool_amp = 1.0 + active_pool_rate;
-    let team_total_expected = total_expected * pool_amp;
-    let dmg_base_sum = (hits as f64) * base_expected * pool_amp;
-
+    // Optional first-order partial derivatives for gear adaptation (skipped on beam hot path!)
+    if let Some(sens_arr) = observers.sensitivity.as_deref_mut()
+        && let Some(sens) = sens_arr.get_mut(slot_idx)
     {
-        let sens = &mut world.slots[slot_idx].stats.sensitivity;
+        let active_pool_rate: f64 = world
+            .target
+            .damage_pools
+            .iter()
+            .filter(|p| p.expires_combat_ms > now && p.rate > 0.0)
+            .map(|p| p.rate)
+            .sum();
+        let pool_amp = 1.0 + active_pool_rate;
+        let team_total_expected = total_expected * pool_amp;
+        let dmg_base_sum = (hits as f64) * base_expected * pool_amp;
+
         if runtime_atk > 1e-6 {
             let atk_ratio = team_total_expected / runtime_atk;
             sens.d_flat_atk += (1.0 + ability_scalar) * atk_ratio;
@@ -266,12 +252,12 @@ pub fn deal_hit_damage(
         world.burst_damage += total_expected;
     }
     if is_reaction {
-        world.slots[slot_idx].stats.reaction_damage += total_expected;
+        world.active_slots_mut()[slot_idx].stats.reaction_damage += total_expected;
     } else {
-        world.slots[slot_idx].stats.direct_damage += total_expected;
+        world.active_slots_mut()[slot_idx].stats.direct_damage += total_expected;
     }
 
-    if world.trace.enabled {
+    if let Some(trace_sink) = observers.trace_mut() {
         let avg_wb = wb_sum / (hits as f64);
         let ctx = HitTraceContext {
             hit,
@@ -296,7 +282,7 @@ pub fn deal_hit_damage(
             eff_res,
             total_expected,
         };
-        record_hit_trace(world, &ctx, trace);
+        record_hit_trace(trace_sink, &ctx, zone_trace);
     }
 
     total_expected
@@ -306,27 +292,33 @@ pub fn settle_fixed_true_damage(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
-    amount: f64,
-    poise: f64,
-    label: &'static str,
+    order: FixedTrueDamageOrder,
     pending_facts: &mut Vec<CombatFact>,
+    observers: &mut SimObservers<'_>,
 ) -> f64 {
-    if poise > 0.0 {
-        apply_poise_and_check_stagger(world, slot_idx as u8, squad, poise, pending_facts);
+    if order.poise > 0.0 {
+        apply_poise_and_check_stagger(world, slot_idx as u8, squad, order.poise, pending_facts);
     }
-    if amount <= 0.0 {
+    if order.amount <= 0.0 {
         return 0.0;
     }
     // IMPORTANT: True damage pool settlement does NOT recursively re-record into any DamageRecordingPool!
-    world.total_damage += amount;
+    world.total_damage += order.amount;
     if world.in_burst_section {
-        world.burst_damage += amount;
+        world.burst_damage += order.amount;
     }
-    world.slots[slot_idx].stats.true_damage += amount;
+    world.active_slots_mut()[slot_idx].stats.true_damage += order.amount;
 
-    if world.trace.enabled {
-        record_fixed_true_damage_trace(world, slot_idx, &squad[slot_idx], amount, label);
+    if let Some(trace_sink) = observers.trace_mut() {
+        record_fixed_true_damage_trace(
+            world,
+            trace_sink,
+            slot_idx,
+            &squad[slot_idx],
+            order.amount,
+            order.label,
+        );
     }
 
-    amount
+    order.amount
 }

@@ -224,32 +224,6 @@ pub struct ProgramInstruction {
     pub loop_round: u8,
 }
 
-impl ProgramInstruction {
-    #[inline]
-    pub fn matches_operator(&self, op_id: &str, op_name: &str) -> bool {
-        let id = self.operator_id.trim();
-        if !id.is_empty() {
-            if id == op_id {
-                return true;
-            }
-            if let Some(resolved) = crate::combat::operators::OperatorId::from_id_or_alias(id) {
-                return resolved.as_char_id() == op_id;
-            }
-            return false;
-        }
-        let nm = self.operator_name.trim();
-        if !nm.is_empty() {
-            if nm == op_name || nm == op_id {
-                return true;
-            }
-            if let Some(resolved) = crate::combat::operators::OperatorId::from_id_or_alias(nm) {
-                return resolved.as_char_id() == op_id;
-            }
-        }
-        false
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]

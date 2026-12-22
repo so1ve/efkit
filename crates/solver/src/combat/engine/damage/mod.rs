@@ -2,9 +2,8 @@ mod breakdown;
 mod hit_pipeline;
 mod zones;
 
-pub use self::hit_pipeline::{deal_hit_damage, settle_fixed_true_damage};
+pub use self::hit_pipeline::{FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage};
 pub use self::zones::upsert_buff;
-pub(crate) use self::zones::upsert_buff_no_trace;
 
 #[cfg(test)]
 mod tests {
@@ -14,7 +13,9 @@ mod tests {
     };
     use crate::combat::build::panel::compute_squad_panels;
     use crate::combat::catalog::CATALOG;
+    use crate::combat::engine::observers::{SimObservers, TraceSink};
     use crate::combat::engine::world::{PreCompiledSquadTemplate, WorldState};
+    use crate::combat::equipment::SlotDamageSensitivity;
     use crate::combat::equipment::suits::CompiledSuitPassive;
     use crate::combat::equipment::weapons::CompiledWeaponPassive;
     use crate::combat::operators::{HitOrder, HitSkillKind};
@@ -83,27 +84,46 @@ mod tests {
         let mut facts = Vec::new();
 
         // Unstaggered: broken_dmg_bonus must have zero effect and zero sensitivity.
-        let mut w_un = WorldState::new(&squad, &target, ScenarioMode::Sustained, 0, false, 0);
-        let dmg_un = deal_hit_damage(&mut w_un, 0, &squad, &hit, false, &mut facts);
-        assert_eq!(w_un.slots[0].stats.sensitivity.d_broken_dmg, 0.0);
+        let mut w_un = WorldState::new(&squad, &target, ScenarioMode::Sustained, 0);
+        let mut sens_un = [SlotDamageSensitivity::default(); 4];
+        let dmg_un = deal_hit_damage(
+            &mut w_un,
+            0,
+            &squad,
+            &hit,
+            false,
+            &mut facts,
+            &mut SimObservers::with_sensitivity(&mut sens_un),
+        );
+        assert_eq!(sens_un[0].d_broken_dmg, 0.0);
 
         // Staggered: stagger_mult stays 1.3 and broken_dmg_bonus adds to dmg_bonus_mult (1.0 + 0.20 + 0.50).
-        let mut w_st = WorldState::new(&squad, &target, ScenarioMode::Sustained, 0, true, 1);
+        let mut w_st = WorldState::new(&squad, &target, ScenarioMode::Sustained, 0);
         w_st.target.stagger_until_ms = 10_000;
-        w_st.trace.active_program_index = Some(0);
-        w_st.trace.active_press_slot = Some(0);
-        let dmg_st = deal_hit_damage(&mut w_st, 0, &squad, &hit, false, &mut facts);
+        let mut trace_st = TraceSink::with_program_len(1);
+        trace_st.active_program_index = Some(0);
+        trace_st.active_press_slot = Some(0);
+        let mut sens_st = [SlotDamageSensitivity::default(); 4];
+        let dmg_st = deal_hit_damage(
+            &mut w_st,
+            0,
+            &squad,
+            &hit,
+            false,
+            &mut facts,
+            &mut SimObservers {
+                trace: Some(&mut trace_st),
+                sensitivity: Some(&mut sens_st),
+            },
+        );
         let expected_ratio = 1.3 * (1.0 + 0.20 + 0.50) / (1.0 + 0.20);
         assert!(
             (dmg_st / dmg_un - expected_ratio).abs() < 1e-6,
             "Expected additive broken_dmg_bonus ratio {expected_ratio:.6}, got {:.6}",
             dmg_st / dmg_un
         );
-        assert!(w_st.slots[0].stats.sensitivity.d_broken_dmg > 0.0);
-        let bd = w_st.trace.step_buckets[0]
-            .primary_breakdown
-            .as_ref()
-            .unwrap();
+        assert!(sens_st[0].d_broken_dmg > 0.0);
+        let bd = trace_st.step_buckets[0].primary_breakdown.as_ref().unwrap();
         assert!((bd.stagger_mult - 1.3).abs() < 1e-9);
         assert!((bd.dmg_bonus_mult - 1.7).abs() < 1e-9);
     }

@@ -4,7 +4,7 @@ use crate::combat::api::{
     CueConditionKind, DerivedMovePolicyMode, InstructionActionKind, ResolvedRole, SectionKind,
     TierKey,
 };
-use crate::combat::engine::scheduler::{ExecutedCueRecord, SimStepper};
+use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::operators::{MoveBlock, MoveList};
 
 use super::burst::run_rollout_burst_beam;
@@ -20,7 +20,6 @@ struct EasyScratch {
     move_scratch: MoveList,
     probe_list: MoveList,
     exec_scratch: MoveList,
-    empty_cues: Vec<ExecutedCueRecord>,
 }
 
 impl EasyScratch {
@@ -35,7 +34,6 @@ impl EasyScratch {
             exec_scratch: MoveList {
                 items: Vec::with_capacity(8),
             },
-            empty_cues: Vec::new(),
         }
     }
 }
@@ -72,14 +70,7 @@ fn run_easy_stance_prelude(
         };
         let pidx = prelude_steps.len();
         let inst = make_program_instruction(ctx.squad, &step, 1);
-        if root.step_instruction(
-            pidx,
-            &inst,
-            false,
-            &mut scratch.empty_cues,
-            &mut scratch.exec_scratch,
-        ) && !root.any_blocked
-        {
+        if root.step_instruction(pidx, &inst, &mut scratch.exec_scratch) && !root.any_blocked {
             step.press_combat_ms = root.world.clock.combat_ms;
             prelude_steps.push(step);
         } else {
@@ -265,13 +256,8 @@ fn search_one_round_templates<'a>(
                         let mut child_st = cur_st.clone();
                         let prog_idx = prelude_len + node.steps.len();
                         let inst = make_program_instruction(ctx.squad, &raw_step, 1);
-                        if !child_st.step_instruction(
-                            prog_idx,
-                            &inst,
-                            false,
-                            &mut scratch.empty_cues,
-                            &mut scratch.exec_scratch,
-                        ) || child_st.any_blocked
+                        if !child_st.step_instruction(prog_idx, &inst, &mut scratch.exec_scratch)
+                            || child_st.any_blocked
                         {
                             continue;
                         }
@@ -389,8 +375,6 @@ fn evaluate_repeating_templates(
             ctx.scenario,
             ctx.horizon_ms,
             ctx.ctrl_slot,
-            false,
-            48,
         );
         st.world.virtual_max_charge_eff = Some(ctx.max_effs);
         let mut acc_steps: Vec<RawActionStep> =
@@ -400,14 +384,7 @@ fn evaluate_repeating_templates(
             let mut sc = pre.clone();
             let pidx = acc_steps.len();
             let inst = make_program_instruction(ctx.squad, &sc, 1);
-            if st.step_instruction(
-                pidx,
-                &inst,
-                false,
-                &mut scratch.empty_cues,
-                &mut scratch.exec_scratch,
-            ) && !st.any_blocked
-            {
+            if st.step_instruction(pidx, &inst, &mut scratch.exec_scratch) && !st.any_blocked {
                 sc.press_combat_ms = st.world.clock.combat_ms;
                 acc_steps.push(sc);
             } else {
@@ -427,13 +404,8 @@ fn evaluate_repeating_templates(
                 let mut step_copy = raw.clone();
                 let prog_idx = acc_steps.len() + round_steps.len();
                 let inst = make_program_instruction(ctx.squad, &step_copy, k);
-                if round_st.step_instruction(
-                    prog_idx,
-                    &inst,
-                    false,
-                    &mut scratch.empty_cues,
-                    &mut scratch.exec_scratch,
-                ) && !round_st.any_blocked
+                if round_st.step_instruction(prog_idx, &inst, &mut scratch.exec_scratch)
+                    && !round_st.any_blocked
                 {
                     step_copy.press_combat_ms = round_st.world.clock.combat_ms;
                     round_steps.push(step_copy);
@@ -485,8 +457,6 @@ fn evaluate_single_round_fallback(
             ctx.scenario,
             ctx.horizon_ms,
             ctx.ctrl_slot,
-            false,
-            32,
         );
         st.world.virtual_max_charge_eff = Some(ctx.max_effs);
         let mut acc_steps: Vec<RawActionStep> = Vec::new();
@@ -495,14 +465,7 @@ fn evaluate_single_round_fallback(
             let mut sc = raw.clone();
             let pidx = acc_steps.len();
             let inst = make_program_instruction(ctx.squad, &sc, 1);
-            if st.step_instruction(
-                pidx,
-                &inst,
-                false,
-                &mut scratch.empty_cues,
-                &mut scratch.exec_scratch,
-            ) && !st.any_blocked
-            {
+            if st.step_instruction(pidx, &inst, &mut scratch.exec_scratch) && !st.any_blocked {
                 sc.press_combat_ms = st.world.clock.combat_ms;
                 acc_steps.push(sc);
             } else {
@@ -529,8 +492,6 @@ pub(super) fn search_easy_repeating_trajectories(
         ctx.scenario,
         ctx.horizon_ms,
         ctx.ctrl_slot,
-        false,
-        32,
     );
     root.world.virtual_max_charge_eff = Some(ctx.max_effs);
     let mut scratch = EasyScratch::new();

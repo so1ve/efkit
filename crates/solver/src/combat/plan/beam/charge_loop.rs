@@ -4,7 +4,7 @@ use crate::combat::api::{
     CueConditionKind, DerivedMovePolicyMode, Elem, HoldKind, InstructionActionKind, ResolvedRole,
     ScenarioMode, SectionKind, TierKey,
 };
-use crate::combat::engine::scheduler::{ExecutedCueRecord, SimStepper};
+use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::operators::{BuffStat, BuffTarget, MoveBlock, MoveList};
 
 use super::burst::run_rollout_burst_beam;
@@ -47,8 +47,8 @@ fn charge_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
     let mut h = rustc_hash::FxHasher::default();
     (now_ms / 400).hash(&mut h);
     (stepper.world.sp_milli / 25_000).hash(&mut h);
-    stepper.world.target.inflict_elem.hash(&mut h);
-    stepper.world.target.inflict_stacks.hash(&mut h);
+    stepper.world.target.primary.inflict_elem.hash(&mut h);
+    stepper.world.target.primary.inflict_stacks.hash(&mut h);
     stepper.world.target.break_stacks.hash(&mut h);
     for f in &stepper.world.active_fields {
         if f.expires_combat_ms > now_ms {
@@ -58,7 +58,7 @@ fn charge_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
     for a in &stepper.world.target.attachments {
         a.key.hash(&mut h);
     }
-    for (i, sw) in stepper.world.slots.iter().enumerate() {
+    for (i, sw) in stepper.world.active_slots().iter().enumerate() {
         sw.stats.battle_casts.hash(&mut h);
         sw.stats.combo_casts.hash(&mut h);
         sw.stats.ult_casts.hash(&mut h);
@@ -105,7 +105,7 @@ pub(super) fn evaluate_charge_node(
     };
 
     for i in 0..n {
-        let sw = &stepper.world.slots[i];
+        let sw = &stepper.world.active_slots()[i];
         let slot_w = calib.slot_ult_value[i].max(min_slot_weight);
         weighted_prog_den += slot_w;
         let mut slot_prog_3pc = 1.0;
@@ -169,18 +169,10 @@ pub(super) fn evaluate_charge_node(
     // Banked SP + currently open Combo prompts + active reaction stacks
     let sp_bank_val =
         ((stepper.world.sp_milli - 50_000).max(0) as f64) * calib.sp_unit_value_per_milli;
-    let open_prompts = stepper
-        .world
-        .combo_prompts
-        .iter()
-        .filter(|p| p.expires_combat_ms > now)
-        .count() as f64;
-    let active_anom = u8::from(stepper.world.target.conduct_until_ms > now)
-        + u8::from(stepper.world.target.corrupt_until_ms > now)
-        + u8::from(stepper.world.target.burning_until_ms > now)
-        + u8::from(stepper.world.target.frozen_until_ms > now);
-    let stack_bonus = ((stepper.world.target.inflict_stacks + stepper.world.target.break_stacks)
-        as f64)
+    let open_prompts = stepper.world.active_prompt_count() as f64;
+    let active_anom = stepper.world.target.primary.active_anomaly_count(now);
+    let stack_bonus = ((stepper.world.target.primary.inflict_stacks
+        + stepper.world.target.break_stacks) as f64)
         * (calib.ref_dps * 0.14)
         + (active_anom as f64) * (calib.ref_dps * 0.28)
         + open_prompts * (calib.ref_dps * 0.35);
@@ -371,7 +363,6 @@ struct ChargeScratch {
     move_scratch: MoveList,
     probe_list: MoveList,
     exec_scratch: MoveList,
-    empty_cues: Vec<ExecutedCueRecord>,
 }
 
 impl ChargeScratch {
@@ -386,7 +377,6 @@ impl ChargeScratch {
             exec_scratch: MoveList {
                 items: Vec::with_capacity(8),
             },
-            empty_cues: Vec::new(),
         }
     }
 }
@@ -443,7 +433,7 @@ fn maybe_record_timed_terminal(
     if ctx.scenario != ScenarioMode::Timed || cur_st.world.clock.combat_ms + 4_000 < time_cap_ms {
         return;
     }
-    let term = cur_st.clone().finish(Vec::new(), Vec::new());
+    let term = cur_st.clone().finish(Vec::new());
     if term.any_blocked {
         return;
     }
@@ -456,7 +446,7 @@ fn maybe_record_timed_terminal(
         charge_profile_bucket: compute_charge_profile_bucket(&reqs, ctx.envelopes, ctx.n_slots),
         ult_cast_count: term
             .world
-            .slots
+            .active_slots()
             .iter()
             .filter(|s| s.stats.ult_casts > 0)
             .count() as u8,
@@ -721,7 +711,7 @@ fn collect_charge_candidates(
                         if mv.sp_cost_milli > 0
                             && cur_st.world.sp_milli >= mv.sp_cost_milli
                             && ((is_ctrl && !mv.preserves_controller_chain && near_final_strike)
-                                || cur_st.world.target.inflict_stacks > 0)
+                                || cur_st.world.target.primary.inflict_stacks > 0)
                         {
                             push_c(
                                 mk_cstep(
@@ -750,7 +740,9 @@ fn collect_charge_candidates(
         .count()
         > 1;
     if cur_st.world.forced_controller.is_some()
-        || (many_primaries && opener_setup.is_none() && cur_st.world.target.inflict_stacks > 0)
+        || (many_primaries
+            && opener_setup.is_none()
+            && cur_st.world.target.primary.inflict_stacks > 0)
     {
         let ctrl_idx = cur_st.world.current_controller_slot();
         cand_steps.push((
@@ -810,13 +802,8 @@ fn expand_charge_layer<'a>(
             let mut child_st = cur_st.clone();
             let prog_idx = node.steps.len();
             let inst = make_program_instruction(ctx.squad, &raw_step, 1);
-            if !child_st.step_instruction(
-                prog_idx,
-                &inst,
-                false,
-                &mut scratch.empty_cues,
-                &mut scratch.exec_scratch,
-            ) || child_st.any_blocked
+            if !child_st.step_instruction(prog_idx, &inst, &mut scratch.exec_scratch)
+                || child_st.any_blocked
             {
                 continue;
             }
@@ -1073,8 +1060,6 @@ pub(super) fn run_stratified_charge_beam<'a>(ctx: &BeamCtx<'a>) -> Vec<Synthesiz
         ctx.scenario,
         ctx.horizon_ms,
         ctx.ctrl_slot,
-        false,
-        48,
     );
     root.world.virtual_max_charge_eff = Some(max_effs);
     let (r_sc, r_pb, r_lc) = evaluate_charge_node(&root, ctx.envelopes, &ctx.calib);

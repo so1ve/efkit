@@ -1,47 +1,11 @@
-use crate::combat::api::{Elem, ResolvedRole, SlotLoadoutInput, StanceId};
-use crate::combat::build::panel::{CompiledSlotPanel, SlotPreGearBase};
+use crate::combat::api::{ResolvedRole, SlotLoadoutInput, StanceId};
+use crate::combat::build::panel::{CompiledSlotPanel, SlotPreGearBase, score_panel_damage_proxy};
 use crate::combat::catalog::{CATALOG, CatalogOperator, SuitStaticBonus};
-use crate::combat::engine::world::SlotDamageSensitivity;
-use crate::combat::equipment::suits::{CompiledSuitPassive, SuitProcKind};
+use crate::combat::equipment::SlotDamageSensitivity;
+use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::operators::{TeamPanelAura, query_operator_stances};
 
 use super::candidates::{EQUIP_VEC_DIMS, SlotEquipUniverse};
-
-/// Lightweight panel-only proxy retained strictly for pre-simulation UI role tie-breaking
-/// (never used to prune equipment candidates before simulation).
-pub fn score_panel_damage_proxy(panel: &CompiledSlotPanel, role: ResolvedRole) -> f64 {
-    let r = &panel.report;
-    let crit_mult = 1.0 + r.crit_rate.clamp(0.0, 1.0) * r.crit_dmg;
-    let elem_arr = r.elem_dmg_bonus.to_array();
-    let my_elem_bonus = elem_arr[r.element.idx()];
-    let spell_bonus = if r.element.is_spell() {
-        r.spell_dmg_bonus
-    } else {
-        0.0
-    };
-    let skill_avg = match role {
-        ResolvedRole::PrimaryCore => {
-            0.15 * r.normal_attack_dmg_bonus
-                + 0.25 * r.battle_skill_dmg_bonus
-                + 0.20 * r.combo_skill_dmg_bonus
-                + 0.40 * r.ult_skill_dmg_bonus
-        }
-        ResolvedRole::SubCore => {
-            0.35 * r.battle_skill_dmg_bonus
-                + 0.35 * r.combo_skill_dmg_bonus
-                + 0.30 * r.ult_skill_dmg_bonus
-        }
-        ResolvedRole::PureSupport => {
-            0.30 * r.battle_skill_dmg_bonus
-                + 0.35 * r.combo_skill_dmg_bonus
-                + 0.35 * r.ult_skill_dmg_bonus
-        }
-    };
-    let arts_factor = 1.0 + (r.arts_intensity.max(0) as f64) * 0.0010;
-    let bonus_mult =
-        1.0 + r.all_dmg_bonus + r.all_skill_dmg_bonus + my_elem_bonus + spell_bonus + skill_avg;
-    r.panel_atk * crit_mult * bonus_mult * arts_factor
-}
 
 /// Scores a candidate `CompiledSlotPanel` using the EXACT first-order partial derivatives
 /// (`SlotDamageSensitivity`) measured on the current candidate trajectory!
@@ -80,58 +44,15 @@ pub fn score_panel_with_sensitivity(
     }
 
     // Runtime 3-piece active suit contribution weighted by real trajectory derivatives
-    val += estimate_suit_sensitivity_bonus(&panel.suit_passive, sens, role, team_total_damage);
+    val += panel
+        .suit_passive
+        .estimate_sensitivity_bonus(sens, role, team_total_damage);
 
     // Fallback tie-breaker when a pure buffer dealt near-zero direct hits on the probe
     if val.abs() < 1.0 {
         score_panel_damage_proxy(panel, role) * 1e-3
     } else {
         val
-    }
-}
-
-#[inline]
-fn estimate_suit_sensitivity_bonus(
-    sp: &CompiledSuitPassive,
-    sens: &SlotDamageSensitivity,
-    role: ResolvedRole,
-    team_total_damage: f64,
-) -> f64 {
-    match sp.kind {
-        SuitProcKind::HotWork => {
-            sens.d_elem_dmg[Elem::Fire.idx()] * sp.val1 * 0.70
-                + sens.d_elem_dmg[Elem::Natural.idx()] * sp.val2 * 0.70
-        }
-        SuitProcKind::PulserLabs => {
-            sens.d_elem_dmg[Elem::Pulse.idx()] * sp.val1 * 0.70
-                + sens.d_elem_dmg[Elem::Cryst.idx()] * sp.val2 * 0.70
-        }
-        SuitProcKind::TideSurge => sens.d_spell_dmg * sp.val2 * 0.65,
-        SuitProcKind::Bonekrusha => (sens.d_battle_dmg + sens.d_combo_dmg) * sp.val1 * 0.65,
-        SuitProcKind::Type50Yinglung => sens.d_combo_dmg * sp.val1 * 1.35,
-        SuitProcKind::Qingbo => {
-            (sens.d_battle_dmg + sens.d_combo_dmg + sens.d_ult_dmg) * sp.val1 * 1.10
-        }
-        SuitProcKind::MiSecurity => {
-            sens.d_atk_pct * (sp.val1 * 3.8) + sens.d_crit_rate * (sp.val2 * 0.65)
-        }
-        SuitProcKind::GrizzledEdge => sens.d_elem_dmg[Elem::Physical.idx()] * sp.val1 * 2.6,
-        SuitProcKind::Aethertech => sens.d_elem_dmg[Elem::Physical.idx()] * sp.val1 * 2.4,
-        SuitProcKind::Xiranflow => {
-            (sens.d_elem_dmg[Elem::Pulse.idx()] + sens.d_elem_dmg[Elem::Natural.idx()])
-                * sp.val1
-                * 1.8
-        }
-        SuitProcKind::DeepRampart => sens.d_arts_intensity * (sp.val1 * 2.2),
-        SuitProcKind::EternalXiranite | SuitProcKind::Frontiers => {
-            let other_share = if role == ResolvedRole::PrimaryCore {
-                0.25
-            } else {
-                0.78
-            };
-            team_total_damage * other_share * (sp.val1 * 0.55)
-        }
-        _ => 0.0,
     }
 }
 
@@ -247,12 +168,9 @@ pub(super) fn eval_fast_tuple_sum(
         val += (ctx.team_total_damage * 0.035) * enh * (ctx.anomaly_procs.min(3) as f64 / 3.0);
     }
 
-    val += estimate_suit_sensitivity_bonus(
-        &suit_adj.suit_passive,
-        sens,
-        ctx.role,
-        ctx.team_total_damage,
-    );
+    val += suit_adj
+        .suit_passive
+        .estimate_sensitivity_bonus(sens, ctx.role, ctx.team_total_damage);
     let sens_score = if val.abs() < 1.0 {
         proxy_score * 1e-3
     } else {

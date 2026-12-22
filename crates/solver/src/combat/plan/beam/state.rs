@@ -6,6 +6,7 @@ use crate::combat::api::{
     InstructionActionKind, ProgramInstruction, ResolvedRole, ScenarioMode, SectionKind,
     TargetInput, TierKey,
 };
+pub use crate::combat::build::domain::SlotChargeEnvelope;
 use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::engine::world::{NATURAL_SP_PER_COMBAT_MS, SquadSlotStatic, WorldState};
 use crate::combat::operators::{MoveBlock, MoveList, MoveTacticalRole, StartView};
@@ -17,32 +18,6 @@ pub struct SynthesizedProgram {
     pub has_tail_variation: bool,
     pub has_zero_sp_cancel: bool,
     pub has_preferred_policy: bool,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct SlotChargeEnvelope {
-    /// Charge efficiency already available with 0 charge pieces on an offensive 3pc set.
-    pub free_0chg_eff: f64,
-    /// Maximum ult charge efficiency reachable under user locks for this slot.
-    pub max_eff: f64,
-    /// Maximum ult charge efficiency reachable while preserving a role-appropriate 3-piece set.
-    pub max_3pc_eff: f64,
-    /// Fractional team DPS opportunity cost per +1.0 (+100%) charge in `[free_0chg_eff, max_3pc_eff]`.
-    pub mild_slope: f64,
-    /// Fractional team DPS opportunity cost per +1.0 (+100%) charge above `max_3pc_eff`.
-    pub steep_slope: f64,
-}
-
-impl Default for SlotChargeEnvelope {
-    fn default() -> Self {
-        Self {
-            free_0chg_eff: 1.0,
-            max_eff: 2.10,
-            max_3pc_eff: 1.35,
-            mild_slope: 0.12,
-            steep_slope: 0.45,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -194,15 +169,7 @@ pub(super) fn squad_zero_sp_cancel_forms(squad: &[SquadSlotStatic]) -> [&'static
         res: Default::default(),
         target_count: 1,
     };
-    let st = SimStepper::new(
-        squad,
-        &dummy_target,
-        ScenarioMode::Sustained,
-        None,
-        0,
-        false,
-        1,
-    );
+    let st = SimStepper::new(squad, &dummy_target, ScenarioMode::Sustained, None, 0);
     let mut scratch = MoveList {
         items: Vec::with_capacity(8),
     };
@@ -327,8 +294,7 @@ pub(super) fn missing_opening_setup_with_priority(
                 mv.block.is_none()
                     && stepper
                         .world
-                        .slots
-                        .get(idx)
+                        .slot(idx)
                         .is_none_or(|sw| sw.actor_busy_until_ms <= now)
             } else {
                 mv.block.is_none() || matches!(mv.block, Some(MoveBlock::InsufficientSp { .. }))
@@ -385,8 +351,7 @@ pub(super) fn next_required_opening_setup(
                 None => {
                     stepper
                         .world
-                        .slots
-                        .get(idx)
+                        .slot(idx)
                         .is_none_or(|sw| sw.actor_busy_until_ms <= now)
                         || priority >= 2
                 }
@@ -456,8 +421,6 @@ pub(super) fn estimate_controller_sp_per_sec(squad: &[SquadSlotStatic], ctrl_slo
         },
         ScenarioMode::Sustained,
         idx as u8,
-        false,
-        0,
     );
     let view = dummy_world.make_world_view(idx, squad);
     let chain = s.kit.attack_chain_spec(&st, view);
@@ -502,7 +465,7 @@ pub(super) fn current_virtual_req_effs(stepper: &SimStepper<'_>) -> [f64; 4] {
 }
 
 pub(super) fn current_open_interval_req_eff(stepper: &SimStepper<'_>, slot_idx: usize) -> f64 {
-    let Some(sw) = stepper.world.slots.get(slot_idx) else {
+    let Some(sw) = stepper.world.slot(slot_idx) else {
         return 9.99;
     };
     let needed = (sw.ult_cost_milli - sw.spend_acc.start_milli - sw.spend_acc.flat_milli).max(0);
@@ -719,7 +682,7 @@ pub(super) fn prune_pareto_trajectories(
 pub(super) fn squad_participation_counts(stepper: &SimStepper<'_>) -> (u8, u8) {
     let mut active = 0u8;
     let mut combo = 0u8;
-    for sw in stepper.world.slots.iter().take(4) {
+    for sw in stepper.world.active_slots() {
         if sw.stats.combo_casts > 0 {
             active += 1;
             combo += 1;

@@ -2,6 +2,7 @@ use crate::combat::api::{
     HudEnemyMarker, HudEnemySnap, HudFieldOverlay, HudKeyframe, HudPromptSpec, HudSkillReadySpec,
     HudUltWindowSpec, InstructionActionKind,
 };
+use crate::combat::engine::observers::TraceSink;
 use crate::combat::operators::{MoveBlock, MoveList};
 
 use super::state::WorldState;
@@ -16,16 +17,13 @@ impl WorldState {
             .filter(|p| p.expires_combat_ms > now)
             .max_by(|a, b| a.accumulated.total_cmp(&b.accumulated));
 
-        let conduct_active = self.target.conduct_until_ms > now;
-        let corrupt_active = self.target.corrupt_until_ms > now;
+        let primary = &self.target.primary;
+        let conduct_active = primary.is_conduct(now);
+        let corrupt_active = primary.is_corrupt(now);
         let fracture_active = self.target.fracture_until_ms > now;
         HudEnemySnap {
-            inflict_elem: if self.target.inflict_stacks > 0 {
-                self.target.inflict_elem
-            } else {
-                None
-            },
-            inflict_stacks: self.target.inflict_stacks,
+            inflict_elem: primary.active_inflict_elem(),
+            inflict_stacks: primary.inflict_stacks,
             armor_break_stacks: self.target.break_stacks,
             poise_ratio: if self.target.poise_max > 0.0 {
                 (self.target.poise_current / self.target.poise_max).clamp(0.0, 1.0)
@@ -33,16 +31,16 @@ impl WorldState {
                 0.0
             },
             stagger_remain_sec: (self.target.stagger_until_ms.saturating_sub(now) as f64) / 1000.0,
-            burning_remain_sec: (self.target.burning_until_ms.saturating_sub(now) as f64) / 1000.0,
-            conduct_remain_sec: (self.target.conduct_until_ms.saturating_sub(now) as f64) / 1000.0,
+            burning_remain_sec: (primary.burning_until_ms.saturating_sub(now) as f64) / 1000.0,
+            conduct_remain_sec: (primary.conduct_until_ms.saturating_sub(now) as f64) / 1000.0,
             conduct_level: if conduct_active {
                 self.target.conduct_level
             } else {
                 0
             },
             conduct_is_omni: conduct_active && self.has_conduct_omni(),
-            frozen_remain_sec: (self.target.frozen_until_ms.saturating_sub(now) as f64) / 1000.0,
-            corrupt_remain_sec: (self.target.corrupt_until_ms.saturating_sub(now) as f64) / 1000.0,
+            frozen_remain_sec: (primary.frozen_until_ms.saturating_sub(now) as f64) / 1000.0,
+            corrupt_remain_sec: (primary.corrupt_until_ms.saturating_sub(now) as f64) / 1000.0,
             corrupt_shred: if corrupt_active {
                 self.target.corrupt_shred
             } else {
@@ -85,17 +83,14 @@ impl WorldState {
         }
     }
 
-    pub fn record_hud_keyframe(&mut self, squad: &[SquadSlotStatic]) {
-        if !self.trace.enabled {
-            return;
-        }
+    pub fn record_hud_keyframe(&self, squad: &[SquadSlotStatic], trace: &mut TraceSink) {
         let now = self.clock.combat_ms;
         let elapsed = self.clock.elapsed_ms;
-        if let Some(last) = self.trace.hud_keyframes.last()
+        if let Some(last) = trace.hud_keyframes.last()
             && last.elapsed_ms == elapsed
             && last.combat_ms == now
         {
-            self.trace.hud_keyframes.pop();
+            trace.hud_keyframes.pop();
         }
 
         let mut ult_energy = [0.0; 4];
@@ -110,17 +105,15 @@ impl WorldState {
         };
 
         for (i, s) in squad.iter().enumerate() {
-            let sw = &self.slots[i];
+            let sw = &self.active_slots()[i];
             let fslot = (s.slot as usize).min(3);
             ult_energy[fslot] = (sw.energy_milli as f64) / 1000.0;
             ult_max[fslot] = (sw.ult_cost_milli as f64) / 1000.0;
             combo_cd_remain_sec[fslot] = (self.combo_cd_remain_ms(i) as f64) / 1000.0;
 
             if self.combo_cd_remain_ms(i) == 0
-                && let Some(p) = self
-                    .combo_prompts
-                    .iter()
-                    .find(|p| p.owner_slot == i as u8 && p.expires_combat_ms > now)
+                && let Some(p) = self.combo_prompts.get(i).and_then(|x| *x)
+                && p.expires_combat_ms > now
             {
                 prompts.push(HudPromptSpec {
                     slot: s.slot,
@@ -231,7 +224,7 @@ impl WorldState {
 
         let enemy = self.build_hud_enemy_snap(now);
 
-        self.trace.hud_keyframes.push(HudKeyframe {
+        trace.hud_keyframes.push(HudKeyframe {
             elapsed_ms: elapsed,
             combat_ms: now,
             controller_slot: self.formation_slot(self.current_controller_slot()),

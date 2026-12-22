@@ -5,8 +5,8 @@ use crate::combat::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel,
 };
 use crate::combat::catalog::CATALOG;
-use crate::combat::engine::world::SlotDamageSensitivity;
-use crate::combat::equipment::suits::SuitProcKind;
+use crate::combat::equipment::SlotDamageSensitivity;
+use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::operators::query_operator_stances;
 
 use super::candidates::{
@@ -99,11 +99,11 @@ pub fn hill_climb_equips_exact<F>(
                 ])
             };
 
-            let before_suit_kind = resolve_cur_idx(&cur_inputs[slot_idx].equip_ids)
+            let before_suit = resolve_cur_idx(&cur_inputs[slot_idx].equip_ids)
                 .and_then(active_suit_of_indices)
                 .and_then(|sid| univ.suit_adj_by_id.get(sid))
-                .map(|a| a.suit_passive.kind)
-                .unwrap_or(SuitProcKind::None);
+                .map(|a| a.suit_passive)
+                .unwrap_or_else(CompiledSuitPassive::default);
 
             // 1. Suit-Preserving Off-Piece Position Shift (`2-Piece Neighborhood`, 15ns fast index pre-screen!)
             if let Some(orig_idx) = resolve_cur_idx(&cur_inputs[slot_idx].equip_ids)
@@ -395,19 +395,13 @@ pub fn hill_climb_equips_exact<F>(
                 }
             }
 
-            let after_suit_kind = resolve_cur_idx(&cur_inputs[slot_idx].equip_ids)
+            let after_suit = resolve_cur_idx(&cur_inputs[slot_idx].equip_ids)
                 .and_then(active_suit_of_indices)
                 .and_then(|sid| univ.suit_adj_by_id.get(sid))
-                .map(|a| a.suit_passive.kind)
-                .unwrap_or(SuitProcKind::None);
-            if before_suit_kind != after_suit_kind
-                && (matches!(
-                    before_suit_kind,
-                    SuitProcKind::EternalXiranite | SuitProcKind::Frontiers | SuitProcKind::Lynx
-                ) || matches!(
-                    after_suit_kind,
-                    SuitProcKind::EternalXiranite | SuitProcKind::Frontiers | SuitProcKind::Lynx
-                ))
+                .map(|a| a.suit_passive)
+                .unwrap_or_else(CompiledSuitPassive::default);
+            if !before_suit.same_suit_as(&after_suit)
+                && (before_suit.is_team_aura_suit() || after_suit.is_team_aura_suit())
             {
                 pass_changed_team_aura = true;
             }

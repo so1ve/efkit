@@ -4,9 +4,9 @@ use crate::combat::api::{
     SlotRoleReport, TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::compute_squad_panels;
+use crate::combat::build::roles::resolve_squad_roles;
 use crate::combat::engine::world::{SquadSlotStatic, compile_squad_static};
 use crate::combat::operators::OperatorId;
-use crate::combat::plan::contract::resolve_squad_roles;
 use crate::combat::report::audit::compare_manual_vs_benchmark;
 use crate::combat::report::trace::{TierReportInput, build_tier_solution_report};
 

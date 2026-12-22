@@ -1,6 +1,35 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{Elem, ProgramInstruction};
 
+use super::OperatorId;
 use super::types::{AttackChainSpec, AttackStageSpec};
+
+#[inline]
+pub(crate) fn instruction_matches_operator(
+    inst: &ProgramInstruction,
+    op_id: &str,
+    op_name: &str,
+) -> bool {
+    let id = inst.operator_id.trim();
+    if !id.is_empty() {
+        if id == op_id {
+            return true;
+        }
+        if let Some(resolved) = OperatorId::from_id_or_alias(id) {
+            return resolved.as_char_id() == op_id;
+        }
+        return false;
+    }
+    let nm = inst.operator_name.trim();
+    if !nm.is_empty() {
+        if nm == op_name || nm == op_id {
+            return true;
+        }
+        if let Some(resolved) = OperatorId::from_id_or_alias(nm) {
+            return resolved.as_char_id() == op_id;
+        }
+    }
+    false
+}
 
 pub fn standard_attack_chain(
     weapon_type: u8,

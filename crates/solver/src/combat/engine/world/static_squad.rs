@@ -1,5 +1,6 @@
 use crate::combat::api::{Elem, ResolvedRole, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::CompiledSlotPanel;
+use crate::combat::build::roles::resolve_slot_role_badge;
 use crate::combat::catalog::CATALOG;
 use crate::combat::operators::{
     CompileView, CompiledKitEnum, WorldView, compile_discovered_kit, query_operator_stances,
@@ -47,10 +48,7 @@ impl SquadSlotStatic {
             target_conduct_level: 0,
             target_frozen: false,
             target_corrupt: false,
-            extra_inflict_elem: None,
-            extra_inflict_stacks: 0,
-            extra_burning: false,
-            extra_corrupt: false,
+            secondary_aura: None,
             target_fracture: false,
             target_immobilized: false,
             target_slowed: false,
@@ -241,14 +239,7 @@ impl PreCompiledSquadTemplate {
                 continue;
             };
             let role = explicit_roles[idx];
-            let mut badge = panel.report.active_stance.clone();
-            if badge.is_none()
-                && panel.weapon_passive.kind
-                    == crate::combat::equipment::weapons::WeaponProcKind::Jet
-                && role != ResolvedRole::PureSupport
-            {
-                badge = Some("J.E.T.副C".to_string());
-            }
+            let badge = resolve_slot_role_badge(panel, role);
             let kit = tmpl.kit_for_stance(panel.report.stance_id).clone();
             out.push(SquadSlotStatic {
                 slot: tmpl.slot,
@@ -280,77 +271,5 @@ impl PreCompiledSquadTemplate {
             entry.kit = tmpl.kit_for_stance(panel.report.stance_id).clone();
         }
         entry.panel = panel;
-    }
-
-    pub fn instantiate(
-        &self,
-        inputs: &[SlotLoadoutInput],
-        panels: &[Option<CompiledSlotPanel>],
-    ) -> Vec<SquadSlotStatic> {
-        use crate::combat::api::RoleIntent;
-        use crate::combat::build::domain::score_panel_damage_proxy;
-        use crate::combat::operators::{DefaultRoleClass, TeamStaticView};
-
-        let mut raw_roles: [ResolvedRole; 4] = [ResolvedRole::PureSupport; 4];
-
-        for idx in 0..4 {
-            let Some(tmpl) = self.slots[idx].as_ref() else {
-                continue;
-            };
-            let Some(panel) = panels.get(idx).and_then(|p| p.as_ref()) else {
-                continue;
-            };
-            let inp = &inputs[idx];
-            let kit = tmpl.kit_for_stance(panel.report.stance_id);
-            let tv = TeamStaticView {
-                slot0_elem: self.slot0_elem,
-            };
-            let mut auto_role = match kit.default_role_class(tv) {
-                DefaultRoleClass::PrimaryCore => ResolvedRole::PrimaryCore,
-                DefaultRoleClass::SubCore => ResolvedRole::SubCore,
-                DefaultRoleClass::PureSupport => ResolvedRole::PureSupport,
-            };
-            if auto_role == ResolvedRole::PureSupport
-                && kit.build_profile().can_flex_to_core
-                && panel.weapon_passive.kind
-                    == crate::combat::equipment::weapons::WeaponProcKind::Jet
-            {
-                auto_role = ResolvedRole::SubCore;
-            }
-            raw_roles[idx] = match inp.role_intent {
-                RoleIntent::Auto => auto_role,
-                RoleIntent::PrimaryCore => ResolvedRole::PrimaryCore,
-                RoleIntent::SubCore => ResolvedRole::SubCore,
-                RoleIntent::PureSupport => ResolvedRole::PureSupport,
-            };
-        }
-
-        let has_primary = (0..4).any(|idx| {
-            panels.get(idx).and_then(|p| p.as_ref()).is_some()
-                && raw_roles[idx] == ResolvedRole::PrimaryCore
-        });
-        if !has_primary {
-            let mut best_slot: Option<(usize, u8, f64)> = None;
-            for (idx, &role) in raw_roles.iter().enumerate() {
-                let Some(inp) = inputs.get(idx) else {
-                    continue;
-                };
-                if inp.role_intent == RoleIntent::PureSupport {
-                    continue;
-                }
-                if let Some(panel) = panels.get(idx).and_then(|p| p.as_ref()) {
-                    let role_tier = u8::from(role == ResolvedRole::SubCore);
-                    let score = score_panel_damage_proxy(panel, ResolvedRole::PrimaryCore);
-                    if best_slot.is_none_or(|(_, bt, bs)| (role_tier, score) > (bt, bs)) {
-                        best_slot = Some((idx, role_tier, score));
-                    }
-                }
-            }
-            if let Some((bidx, _, _)) = best_slot {
-                raw_roles[bidx] = ResolvedRole::PrimaryCore;
-            }
-        }
-
-        self.instantiate_with_roles(panels, &raw_roles)
     }
 }

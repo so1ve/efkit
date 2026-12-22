@@ -14,7 +14,8 @@ use self::api::{
     CombatTablesRequest, CombatTablesResponse, ComputePanelsRequest, ComputePanelsResponse,
 };
 use self::build::panel::{compute_squad_panels, populate_panel_gear_contributions};
-use self::plan::contract::{build_squad_palettes, resolve_squad_roles};
+use self::build::roles::resolve_squad_roles;
+use self::plan::contract::build_squad_palettes;
 use self::plan::solve::{
     exec_worker_shard, replay_combat, seed_worker_env, session_resume, session_start, solve_combat,
 };

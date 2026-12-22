@@ -132,7 +132,7 @@ pub fn weapon_passive_static_policy(skill_id: &str) -> WeaponPassiveStaticPolicy
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub enum WeaponProcKind {
+pub(super) enum WeaponProcKind {
     #[default]
     None,
     Jet,                       // sk_wpn_lance_0011
@@ -178,7 +178,7 @@ pub enum WeaponProcKind {
 
 #[derive(Clone, Copy, Debug)]
 pub struct CompiledWeaponPassive {
-    pub kind: WeaponProcKind,
+    pub(super) kind: WeaponProcKind,
     pub vals: [f64; 6],
 }
 
@@ -407,6 +407,19 @@ impl CompiledWeaponPassive {
             _ => WeaponProcKind::None,
         };
         Self { kind, vals }
+    }
+
+    #[inline]
+    pub fn promotes_flex_support_to_sub_core(&self) -> bool {
+        self.kind == WeaponProcKind::Jet
+    }
+
+    #[inline]
+    pub fn flex_role_badge(&self) -> Option<&'static str> {
+        match self.kind {
+            WeaponProcKind::Jet => Some("J.E.T.副C"),
+            _ => None,
+        }
     }
 
     pub fn is_team_aura(&self) -> bool {
