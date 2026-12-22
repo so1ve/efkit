@@ -1,0 +1,1294 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+use endfield_solver::combat;
+use endfield_solver::combat::api::*;
+use endfield_solver::combat::catalog::{CombatCatalogIndex, global_catalog};
+use endfield_solver::combat::operators::OperatorId;
+use serde::{Deserialize, Serialize};
+
+const RAW_PRESETS_JSON: &str = include_str!("../../../src/data/combat-presets.json");
+
+const ARCHETYPE_PRESET_IDS: &[&str] = &[
+    "cryst_jsspsi_lastrite",
+    "nature_jue_main",
+    "fire_laevat_jsspsi",
+    "pulse_zhuangfy_conduct",
+    "pulse_zhuangfy_arclight",
+    "cryst_si_tangtang_carry",
+    "phys_endmin_mimino_pograni",
+    "cryst_yvonne_freeze",
+    "phys_lifeng_pograni",
+];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPresetSlot {
+    slug: String,
+    #[serde(default)]
+    role_intent: Option<RoleIntent>,
+    #[serde(default)]
+    override_weapon_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPresetDef {
+    id: String,
+    featured: bool,
+    #[serde(default)]
+    pinned_main: Option<String>,
+    slots: [RawPresetSlot; 4],
+}
+
+fn presets() -> &'static [RawPresetDef] {
+    static PRESETS: OnceLock<Vec<RawPresetDef>> = OnceLock::new();
+    PRESETS.get_or_init(|| serde_json::from_str(RAW_PRESETS_JSON).expect("parse combat-presets.json"))
+}
+
+fn cat() -> &'static CombatCatalogIndex {
+    global_catalog().expect("load embedded combat-catalog.json")
+}
+
+fn default_target() -> TargetInput {
+    let enemy = &cat().raw.enemies[0];
+    TargetInput {
+        enemy_id: enemy.id.clone(),
+        level: 90,
+        def: enemy.def,
+        poise: enemy.poise,
+        res: enemy.res.clone(),
+    }
+}
+
+fn default_seed_equips() -> [String; 4] {
+    let c = cat();
+    [
+        c.raw.t4_equips[c.equips_by_part[0][0]].id.clone(),
+        c.raw.t4_equips[c.equips_by_part[1][0]].id.clone(),
+        c.raw.t4_equips[c.equips_by_part[2][0]].id.clone(),
+        c.raw.t4_equips[c.equips_by_part[2][1]].id.clone(),
+    ]
+}
+
+fn dedicated_support_weapon(op: OperatorId) -> Option<&'static str> {
+    match op {
+        OperatorId::Wulfgard | OperatorId::Fluorite | OperatorId::Mimino => Some("wpn_pistol_0013"),
+        OperatorId::Perlica => Some("wpn_funnel_0004"),
+        OperatorId::ChenQianyu | OperatorId::Purrchena => Some("wpn_sword_0026"),
+        OperatorId::Akekuri => Some("wpn_sword_0012"),
+        OperatorId::Alesh => Some("wpn_sword_0020"),
+        _ => None,
+    }
+}
+
+fn mk_slot(
+    op_id: OperatorId,
+    role_intent: RoleIntent,
+    override_weapon_id: Option<&str>,
+) -> SlotLoadoutInput {
+    let c = cat();
+    let op = c
+        .operator_by_id(op_id.as_char_id())
+        .unwrap_or_else(|| panic!("missing operator {:?}", op_id));
+    let has_override = override_weapon_id.is_some_and(|id| c.raw.weapons.contains_key(id));
+    let weapon_id = if let Some(wid) = override_weapon_id.filter(|id| c.raw.weapons.contains_key(*id)) {
+        wid.to_string()
+    } else if op_id == OperatorId::Kay
+        && matches!(role_intent, RoleIntent::PrimaryCore | RoleIntent::SubCore)
+        && c.raw.weapons.contains_key("wpn_lance_0011")
+    {
+        "wpn_lance_0011".to_string()
+    } else if let Some(sw) = dedicated_support_weapon(op_id)
+        .filter(|_| role_intent == RoleIntent::PureSupport)
+        .filter(|id| c.raw.weapons.contains_key(*id))
+    {
+        sw.to_string()
+    } else if op_id == OperatorId::Arcane && c.raw.weapons.contains_key("wpn_funnel_0016") {
+        "wpn_funnel_0016".to_string()
+    } else if let Some(rec) = op.recommended_weapons.first() {
+        rec.clone()
+    } else {
+        c.raw
+            .weapons
+            .values()
+            .filter(|w| w.weapon_type == op.weapon_type)
+            .max_by_key(|w| w.rarity)
+            .map(|w| w.id.clone())
+            .unwrap_or_else(|| op.default_weapon_id.clone())
+    };
+    SlotLoadoutInput {
+        operator_id: op.id.clone(),
+        operator_name: op.name.clone(),
+        level: 90,
+        elite: 4,
+        potential: 0,
+        skill_levels: [12, 12, 12, 12],
+        weapon_id,
+        weapon_level: 90,
+        weapon_ranks: [9, 9, 4],
+        equip_ids: default_seed_equips(),
+        equip_forge: 3,
+        role_intent,
+        weapon_locked: has_override,
+        equip_locked: [false; 4],
+        locked_suit_id: None,
+        extra_atk_pct: 0.0,
+        extra_elem_dmg: 0.0,
+        extra_crit_rate: 0.0,
+        extra_crit_dmg: 0.0,
+        extra_ult_charge: 0.0,
+        extra_arts_intensity: 0.0,
+    }
+}
+
+fn empty_slot() -> SlotLoadoutInput {
+    SlotLoadoutInput {
+        operator_id: String::new(),
+        operator_name: String::new(),
+        level: 90,
+        elite: 4,
+        potential: 0,
+        skill_levels: [12, 12, 12, 12],
+        weapon_id: String::new(),
+        weapon_level: 90,
+        weapon_ranks: [9, 9, 4],
+        equip_ids: [String::new(), String::new(), String::new(), String::new()],
+        equip_forge: 3,
+        role_intent: RoleIntent::Auto,
+        weapon_locked: false,
+        equip_locked: [false; 4],
+        locked_suit_id: None,
+        extra_atk_pct: 0.0,
+        extra_elem_dmg: 0.0,
+        extra_crit_rate: 0.0,
+        extra_crit_dmg: 0.0,
+        extra_ult_charge: 0.0,
+        extra_arts_intensity: 0.0,
+    }
+}
+
+fn op_id_from_slug(slug: &str) -> OperatorId {
+    OperatorId::from_id_or_alias(slug).unwrap_or_else(|| panic!("unknown slug {slug}"))
+}
+
+fn op_name(op: OperatorId) -> &'static str {
+    &cat().operator_by_id(op.as_char_id()).unwrap().name
+}
+
+fn preset_by_id(id: &str) -> &'static RawPresetDef {
+    presets()
+        .iter()
+        .find(|p| p.id == id)
+        .unwrap_or_else(|| panic!("preset {id} not found"))
+}
+
+fn build_preset_req(preset: &RawPresetDef, gear_scope: GearScope) -> CombatSolveV2Request {
+    let squad = preset
+        .slots
+        .iter()
+        .map(|s| {
+            mk_slot(
+                op_id_from_slug(&s.slug),
+                s.role_intent.unwrap_or(RoleIntent::Auto),
+                s.override_weapon_id.as_deref(),
+            )
+        })
+        .collect();
+    let pinned_main_control = preset
+        .pinned_main
+        .as_deref()
+        .map(|slug| op_name(op_id_from_slug(slug)).to_string());
+    CombatSolveV2Request {
+        squad,
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 30.0,
+        gear_scope,
+        pinned_main_control,
+        derived_policies: Vec::new(),
+        pinned_program: None,
+    }
+}
+
+fn apply_gear_choices(base: &[SlotLoadoutInput], choices: &[SlotGearChoice]) -> Vec<SlotLoadoutInput> {
+    let mut out = base.to_vec();
+    for ch in choices {
+        let idx = ch.slot as usize;
+        if idx < out.len() {
+            out[idx].weapon_id = ch.weapon_id.clone();
+            out[idx].equip_ids = ch.equip_ids.clone();
+        }
+    }
+    out
+}
+
+fn assert_preset_solve_clean<'a>(
+    base_squad: &[SlotLoadoutInput],
+    resp: &'a CombatSolveV2Response,
+    label: &str,
+    check_featured_diff: bool,
+) -> (&'a TierSolutionReport, &'a TierSolutionReport, &'a TierSolutionReport) {
+    if let Err(err) = check_preset_solve_clean(base_squad, resp, label, check_featured_diff) {
+        panic!("{err}");
+    }
+    let easy = resp.tiers.iter().find(|t| t.tier == TierKey::Easy).unwrap();
+    let std = resp.tiers.iter().find(|t| t.tier == TierKey::Standard).unwrap();
+    let lim = resp.tiers.iter().find(|t| t.tier == TierKey::Limit).unwrap();
+    (easy, std, lim)
+}
+
+fn assert_si_opens_every_round(tiers: &[TierSolutionReport], label: &str) {
+    let si_id = OperatorId::Si.as_char_id();
+    for tier in tiers {
+        let c0 = &tier.cues[0];
+        assert_eq!(c0.operator_id, si_id, "{label} [{:?}] #1 must be Si", tier.tier);
+        assert_eq!(c0.action, InstructionActionKind::Battle);
+        assert_eq!(c0.action_label, "河山共影");
+
+        let charge_sec = tier
+            .sections
+            .iter()
+            .find(|s| s.kind == SectionKind::ChargeLoop)
+            .expect("charge_loop section");
+        for (r_idx, indices) in charge_sec.round_program_indices.iter().enumerate() {
+            let round_cues: Vec<&CueInstructionReport> = indices
+                .iter()
+                .filter_map(|&p_idx| tier.cues.iter().find(|c| c.program_index == p_idx))
+                .collect();
+            let pos = round_cues.iter().position(|c| {
+                c.operator_id == si_id
+                    && c.action == InstructionActionKind::Battle
+                    && (c.form_id.is_empty() || c.form_id == "battle")
+            });
+            if r_idx == 0 {
+                assert_eq!(pos, Some(0), "{label} [{:?}] round 0 must open Si pool", tier.tier);
+            } else if let Some(p) = pos {
+                assert_eq!(p, 0, "{label} [{:?}] round {r_idx} Si pool must be at index 0", tier.tier);
+            }
+        }
+    }
+}
+
+fn remaining_presets() -> Vec<&'static RawPresetDef> {
+    presets()
+        .iter()
+        .filter(|p| !p.featured && !ARCHETYPE_PRESET_IDS.contains(&p.id.as_str()))
+        .collect()
+}
+
+fn solve_offmeta(label: &str, squad: Vec<SlotLoadoutInput>) -> (CombatSolveV2Request, CombatSolveV2Response) {
+    let req = CombatSolveV2Request {
+        squad,
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 30.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        derived_policies: Vec::new(),
+        pinned_program: None,
+    };
+    let resp = combat::solve_v2(&req);
+    assert!(resp.ok, "{label} failed: {:?}", resp.error);
+    for tr in &resp.tiers {
+        assert!(
+            tr.feasible,
+            "{label} [{:?}] infeasible: {:?}",
+            tr.tier, tr.infeasible_reason
+        );
+        let warns: Vec<&AuditIssueReport> = tr
+            .issues
+            .iter()
+            .filter(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error))
+            .collect();
+        assert!(warns.is_empty(), "{label} [{:?}] audit warns: {warns:?}", tr.tier);
+        for cue in &tr.cues {
+            assert!(cue.blocked_reason.is_none());
+            assert!(cue.coverage_warning.is_none());
+            assert!(cue.cue_badge.chars().count() <= 6);
+        }
+    }
+    (req, resp)
+}
+
+#[derive(Serialize)]
+struct PresetTierBrief {
+    main_control: String,
+    cycle_badge: String,
+    elapsed_sec: f64,
+    elapsed_dps_k: f64,
+    button_presses: u32,
+}
+
+#[derive(Serialize)]
+struct PresetSnapshot {
+    easy: PresetTierBrief,
+    standard: PresetTierBrief,
+    limit: PresetTierBrief,
+    std_loadout: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    std_mastery: Vec<String>,
+    std_steps: Vec<String>,
+}
+
+fn tier_brief(t: &TierSolutionReport) -> PresetTierBrief {
+    PresetTierBrief {
+        main_control: t.main_control_operator.clone(),
+        cycle_badge: t.cycle_badge.clone(),
+        elapsed_sec: (t.elapsed_ms as f64 / 100.0).round() / 10.0,
+        elapsed_dps_k: (t.elapsed_dps / 100.0).round() / 10.0,
+        button_presses: t.button_press_count,
+    }
+}
+
+fn build_preset_snapshot(base_squad: &[SlotLoadoutInput], resp: &CombatSolveV2Response) -> PresetSnapshot {
+    let easy = resp.tiers.iter().find(|t| t.tier == TierKey::Easy).unwrap();
+    let std = resp.tiers.iter().find(|t| t.tier == TierKey::Standard).unwrap();
+    let lim = resp.tiers.iter().find(|t| t.tier == TierKey::Limit).unwrap();
+    let pans = combat::compute_panels(&ComputePanelsRequest {
+        squad: apply_gear_choices(base_squad, &std.squad_loadout),
+    });
+    let std_loadout: Vec<String> = std
+        .squad_loadout
+        .iter()
+        .enumerate()
+        .map(|(idx, g)| {
+            let pan = pans.panels.get(idx).and_then(|p| p.as_ref());
+            let suit = pan
+                .and_then(|p| p.active_suit_id.as_deref())
+                .unwrap_or("scatter");
+            let stance = pan
+                .and_then(|p| p.active_stance.as_deref())
+                .map(|s| format!(" ({s})"))
+                .unwrap_or_default();
+            format!("{}: {} / {suit}{stance}", g.operator_name, g.weapon_id)
+        })
+        .collect();
+    let std_mastery: Vec<String> = std
+        .mastery_by_slot
+        .iter()
+        .map(|m| format!("{}: {}", m.operator_name, m.expression))
+        .collect();
+    let std_steps: Vec<String> = std
+        .cues
+        .iter()
+        .map(|c| match c.press_number {
+            Some(n) => format!("#{n} {} {}", c.operator_name, c.action_label),
+            None => format!("[hold] {}", c.action_label),
+        })
+        .collect();
+    PresetSnapshot {
+        easy: tier_brief(easy),
+        standard: tier_brief(std),
+        limit: tier_brief(lim),
+        std_loadout,
+        std_mastery,
+        std_steps,
+    }
+}
+
+fn check_preset_solve_clean(
+    base_squad: &[SlotLoadoutInput],
+    resp: &CombatSolveV2Response,
+    label: &str,
+    check_featured_diff: bool,
+) -> Result<(), String> {
+    if !resp.ok {
+        return Err(format!("{label} solve failed: {:?}", resp.error));
+    }
+    let easy = resp.tiers.iter().find(|t| t.tier == TierKey::Easy).unwrap();
+    let std = resp.tiers.iter().find(|t| t.tier == TierKey::Standard).unwrap();
+    let lim = resp.tiers.iter().find(|t| t.tier == TierKey::Limit).unwrap();
+    if !(easy.feasible && std.feasible && lim.feasible) {
+        return Err(format!("{label} infeasible tier"));
+    }
+    if !(lim.elapsed_dps + 1.0 >= std.elapsed_dps && std.elapsed_dps + 1.0 >= easy.elapsed_dps) {
+        return Err(format!(
+            "{label} non-monotonic DPS: easy={}, std={}, lim={}",
+            easy.elapsed_dps, std.elapsed_dps, lim.elapsed_dps
+        ));
+    }
+    if check_featured_diff && !(lim.elapsed_dps > easy.elapsed_dps + 50.0) {
+        return Err(format!(
+            "expected genuine tier differentiation on {label}, got easy={} vs limit={}",
+            easy.elapsed_dps, lim.elapsed_dps
+        ));
+    }
+    for tier_rep in [easy, std, lim] {
+        let active_warns: Vec<&AuditIssueReport> = tier_rep
+            .issues
+            .iter()
+            .filter(|iss| matches!(iss.severity, AuditSeverity::Warn | AuditSeverity::Error))
+            .collect();
+        if !active_warns.is_empty() {
+            return Err(format!(
+                "{label} [{:?}] emitted audit warn/error: {active_warns:?}",
+                tier_rep.tier
+            ));
+        }
+        for cue in &tier_rep.cues {
+            if cue.blocked_reason.is_some() {
+                return Err(format!("{label} [{:?}] blocked cue: {}", tier_rep.tier, cue.action_label));
+            }
+            if cue.coverage_warning.is_some() {
+                return Err(format!(
+                    "{label} [{:?}] coverageWarning: {} ({:?})",
+                    tier_rep.tier, cue.action_label, cue.coverage_warning
+                ));
+            }
+            if cue.cue_badge.chars().count() > 6 {
+                return Err(format!(
+                    "{label} [{:?}] cueBadge {:?} exceeds 6 chars",
+                    tier_rep.tier, cue.cue_badge
+                ));
+            }
+        }
+        let pans = combat::compute_panels(&ComputePanelsRequest {
+            squad: apply_gear_choices(base_squad, &tier_rep.squad_loadout),
+        });
+        for p in pans.panels.iter().flatten() {
+            if p.active_suit_id.as_deref() == Some("suit_generaltype") {
+                return Err(format!(
+                    "{label} [{:?}] operator {} fell back to beginner suit",
+                    tier_rep.tier, p.operator_name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn test_presets_featured_keep_weapons() {
+    let mut saw_equal_priority_tie = false;
+    let mut snaps: BTreeMap<String, PresetSnapshot> = BTreeMap::new();
+    let selected: Vec<&RawPresetDef> = presets()
+        .iter()
+        .filter(|p| p.featured || ARCHETYPE_PRESET_IDS.contains(&p.id.as_str()))
+        .collect();
+
+    for preset in selected {
+        let req = build_preset_req(preset, GearScope::KeepWeapons);
+        let resp = combat::solve_v2(&req);
+        let (easy, std, _lim) =
+            assert_preset_solve_clean(&req.squad, &resp, &preset.id, preset.featured);
+        snaps.insert(preset.id.clone(), build_preset_snapshot(&req.squad, &resp));
+
+        if preset.featured {
+            assert_eq!(std.mastery_by_slot.len(), 4);
+            for m in &std.mastery_by_slot {
+                assert_eq!(m.skills.len(), 4);
+                assert!(!m.expression.is_empty());
+                assert!(m.full_m3_team_gain_pct >= 0.0);
+                if m.expression.contains(" = ") {
+                    saw_equal_priority_tie = true;
+                }
+                if m.skills[0].casts == 0 {
+                    assert_eq!(m.skills[0].priority_tier, 0);
+                    assert_eq!(m.skills[0].tier_label, "可缓");
+                }
+            }
+        }
+
+        match preset.id.as_str() {
+            "cryst_jsspsi_lastrite" => {
+                assert_si_opens_every_round(&resp.tiers, &preset.id);
+                let ice_charge = std
+                    .sections
+                    .iter()
+                    .find(|s| s.kind == SectionKind::ChargeLoop)
+                    .unwrap();
+                assert!(ice_charge.has_tail_variation);
+                assert!(ice_charge.title.contains("充能铺垫"));
+                let lens: BTreeSet<usize> = ice_charge
+                    .round_program_indices
+                    .iter()
+                    .map(|r| r.len())
+                    .collect();
+                assert!(lens.len() >= 2);
+
+                let lr_m = std
+                    .mastery_by_slot
+                    .iter()
+                    .find(|m| m.operator_id == OperatorId::LastRite.as_char_id())
+                    .unwrap();
+                assert!(lr_m.expression.contains(" = "));
+
+                let mut ink_req = req.clone();
+                ink_req.derived_policies.push(DerivedPolicyEntry {
+                    key: "si_ink_soul".to_string(),
+                    mode: DerivedMovePolicyMode::Prefer,
+                });
+                let ink_resp = combat::solve_v2(&ink_req);
+                assert!(ink_resp.ok, "{:?}", ink_resp.error);
+                let ink_std = ink_resp
+                    .tiers
+                    .iter()
+                    .find(|t| t.tier == TierKey::Standard)
+                    .unwrap();
+                assert!(ink_std.feasible);
+                assert!(ink_std.cues.iter().any(|c| c.action_label == "起墨"));
+                assert!(ink_std.cues.iter().any(|c| c.action_label == "收笔"));
+            }
+            "fire_laevat_jsspsi" => {
+                assert_si_opens_every_round(&resp.tiers, &preset.id);
+            }
+            "pulse_zhuangfy_conduct" => {
+                for tier in &resp.tiers {
+                    let c0 = &tier.cues[0];
+                    assert_eq!(c0.operator_id, OperatorId::Liino.as_char_id());
+                    assert_eq!(c0.action_label, "闪耀焦点");
+                    assert!(c0.press_combat_ms <= 100);
+                    assert_eq!(c0.sp_before, 200.0);
+                    assert_eq!(c0.sp_cost, 25.0);
+                    assert_eq!(c0.sp_after, 175.0);
+                }
+                let zfy_chg = std
+                    .charge_by_slot
+                    .iter()
+                    .find(|c| c.operator_id == OperatorId::ZhuangFangyi.as_char_id())
+                    .unwrap();
+                assert!(zfy_chg.actual_eff - zfy_chg.required_eff <= 0.16);
+            }
+            "pulse_zhuangfy_arclight" => {
+                let r1_cues: Vec<&CueInstructionReport> = std
+                    .sections
+                    .iter()
+                    .find(|s| s.kind == SectionKind::ChargeLoop)
+                    .unwrap()
+                    .round_program_indices[0]
+                    .iter()
+                    .map(|&p_idx| std.cues.iter().find(|c| c.program_index == p_idx).unwrap())
+                    .collect();
+                let zhuang_idx = r1_cues.iter().position(|c| {
+                    c.operator_id == OperatorId::ZhuangFangyi.as_char_id()
+                        && c.action == InstructionActionKind::Battle
+                });
+                let arc_idx = r1_cues.iter().position(|c| {
+                    c.operator_id == OperatorId::Arclight.as_char_id()
+                        && c.action == InstructionActionKind::Battle
+                });
+                assert!(zhuang_idx.is_some());
+                assert!(arc_idx.is_none() || zhuang_idx.unwrap() < arc_idx.unwrap());
+            }
+            "cryst_si_tangtang_carry" => {
+                assert_eq!(
+                    std.resolved_roles
+                        .iter()
+                        .filter(|r| r.resolved == ResolvedRole::PrimaryCore)
+                        .count(),
+                    1
+                );
+            }
+            "phys_lifeng_pograni" => {
+                let phys_easy_charge = easy
+                    .sections
+                    .iter()
+                    .find(|s| s.kind == SectionKind::ChargeLoop)
+                    .unwrap();
+                assert!(!phys_easy_charge.has_tail_variation);
+                assert!(phys_easy_charge.title.contains("充能循环"));
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_equal_priority_tie, "expected at least one equal-priority mastery tie");
+    insta::assert_yaml_snapshot!("presets_featured_keep_weapons", snaps);
+}
+
+#[test]
+fn test_presets_featured_weapons_and_equips() {
+    let mut snaps: BTreeMap<String, PresetSnapshot> = BTreeMap::new();
+    for preset in presets().iter().filter(|p| p.featured) {
+        let req = build_preset_req(preset, GearScope::WeaponsAndEquips);
+        let resp = combat::solve_v2(&req);
+        assert_preset_solve_clean(
+            &req.squad,
+            &resp,
+            &format!("{} [weapons_and_equips]", preset.id),
+            true,
+        );
+        snaps.insert(preset.id.clone(), build_preset_snapshot(&req.squad, &resp));
+    }
+    insta::assert_yaml_snapshot!("presets_featured_weapons_and_equips", snaps);
+}
+
+fn run_remaining_shard(shard_idx: usize, shard_count: usize, snap_name: &str) {
+    let rem = remaining_presets();
+    let mut snaps: BTreeMap<String, PresetSnapshot> = BTreeMap::new();
+    let mut failures: Vec<String> = Vec::new();
+    for (i, preset) in rem.into_iter().enumerate() {
+        if i % shard_count != shard_idx {
+            continue;
+        }
+        let req = build_preset_req(preset, GearScope::KeepWeapons);
+        let resp = combat::solve_v2(&req);
+        if resp.ok && resp.tiers.len() == 3 {
+            snaps.insert(preset.id.clone(), build_preset_snapshot(&req.squad, &resp));
+        }
+        if let Err(err) = check_preset_solve_clean(&req.squad, &resp, &preset.id, false) {
+            failures.push(err);
+        }
+    }
+    insta::assert_yaml_snapshot!(snap_name, snaps);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn test_presets_remaining_shard_1() {
+    run_remaining_shard(0, 3, "presets_remaining_shard_1");
+}
+
+#[test]
+fn test_presets_remaining_shard_2() {
+    run_remaining_shard(1, 3, "presets_remaining_shard_2");
+}
+
+#[test]
+fn test_presets_remaining_shard_3() {
+    run_remaining_shard(2, 3, "presets_remaining_shard_3");
+}
+
+#[test]
+fn test_offmeta_phys_and_rossi() {
+    let (_req, resp) = solve_offmeta(
+        "argent_flow+chen_qianyu+mifu+pogranichnik",
+        vec![
+            mk_slot(OperatorId::ArgentFlow, RoleIntent::Auto, None),
+            mk_slot(OperatorId::ChenQianyu, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Mifu, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Pogranichnik, RoleIntent::Auto, None),
+        ],
+    );
+    let std = resp.tiers.iter().find(|t| t.tier == TierKey::Standard).unwrap();
+    let lim = resp.tiers.iter().find(|t| t.tier == TierKey::Limit).unwrap();
+    for tr in [std, lim] {
+        assert!(
+            tr.by_operator
+                .iter()
+                .find(|o| o.operator_id == OperatorId::ArgentFlow.as_char_id())
+                .unwrap()
+                .ult_casts
+                >= 1
+        );
+        assert!(tr.cues.iter().any(|c| {
+            c.operator_id == OperatorId::ArgentFlow.as_char_id() && c.action_label == "奔霆"
+        }));
+        let mifu = tr
+            .by_operator
+            .iter()
+            .find(|o| o.operator_id == OperatorId::Mifu.as_char_id())
+            .unwrap();
+        assert!(mifu.ult_casts >= 1);
+        assert!(mifu.battle_casts >= 3);
+        for lbl in ["断云", "追形", "开天"] {
+            assert!(tr.cues.iter().any(|c| {
+                c.operator_id == OperatorId::Mifu.as_char_id() && c.action_label.contains(lbl)
+            }));
+        }
+    }
+    let yinlei_crush = std
+        .multi_lane
+        .hits
+        .iter()
+        .find(|h| h.label == "殷雷 猛击引爆" && h.damage > 0.0)
+        .expect("yinlei crush hit");
+    let crush_cue = std
+        .cues
+        .iter()
+        .find(|c| {
+            Some(c.program_index) == yinlei_crush.program_index
+                && c.reaction_breakdown
+                    .as_ref()
+                    .is_some_and(|rb| rb.hit_label == "猛击反应")
+        })
+        .expect("crush cue");
+    let mult = crush_cue.reaction_breakdown.as_ref().unwrap().skill_multiplier;
+    assert!(
+        ![3.0, 4.5, 6.0, 7.5]
+            .iter()
+            .any(|unscaled| (mult - unscaled).abs() < 1e-4),
+        "expected scaled 1.2x yinlei crush multiplier, got {mult}"
+    );
+
+    let (_r2, rossi_resp) = solve_offmeta(
+        "rossi+perlica+camille+antal",
+        vec![
+            mk_slot(OperatorId::Rossi, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Perlica, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Camille, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Antal, RoleIntent::Auto, None),
+        ],
+    );
+    for tk in [TierKey::Standard, TierKey::Limit] {
+        let tr = rossi_resp.tiers.iter().find(|t| t.tier == tk).unwrap();
+        let rossi = tr
+            .by_operator
+            .iter()
+            .find(|o| o.operator_id == OperatorId::Rossi.as_char_id())
+            .unwrap();
+        assert!(rossi.ult_casts >= 1);
+        assert!(rossi.combo_casts >= 2);
+        assert!(tr.cues.iter().any(|c| {
+            c.operator_id == OperatorId::Rossi.as_char_id() && c.action_label == "燎影时刻"
+        }));
+        assert!(tr.cues.iter().any(|c| {
+            c.operator_id == OperatorId::Rossi.as_char_id() && c.form_id == "rossi_combo_p2"
+        }));
+    }
+
+    let (_r3, dapan_resp) = solve_offmeta(
+        "da_pan+chen_qianyu+mimino+pogranichnik",
+        vec![
+            mk_slot(OperatorId::DaPan, RoleIntent::PrimaryCore, None),
+            mk_slot(OperatorId::ChenQianyu, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Mimino, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Pogranichnik, RoleIntent::Auto, None),
+        ],
+    );
+    let std3 = dapan_resp.tiers.iter().find(|t| t.tier == TierKey::Standard).unwrap();
+    assert!(
+        std3.by_operator
+            .iter()
+            .find(|o| o.operator_id == OperatorId::DaPan.as_char_id())
+            .unwrap()
+            .ult_casts
+            >= 1
+    );
+    assert!(
+        std3.by_operator
+            .iter()
+            .find(|o| o.operator_id == OperatorId::Mimino.as_char_id())
+            .unwrap()
+            .combo_casts
+            >= 1
+    );
+}
+
+#[test]
+fn test_offmeta_subcore_and_sparse() {
+    let (_r1, freeze_resp) = solve_offmeta(
+        "yvonne+estella+alesh+arcane",
+        vec![
+            mk_slot(OperatorId::Yvonne, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Estella, RoleIntent::SubCore, None),
+            mk_slot(OperatorId::Alesh, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Arcane, RoleIntent::Auto, None),
+        ],
+    );
+    let fz_std = freeze_resp.tiers.iter().find(|t| t.tier == TierKey::Standard).unwrap();
+    assert!(
+        fz_std
+            .by_operator
+            .iter()
+            .find(|o| o.operator_id == OperatorId::Estella.as_char_id())
+            .unwrap()
+            .ult_casts
+            >= 1
+    );
+    assert!(
+        fz_std
+            .by_operator
+            .iter()
+            .find(|o| o.operator_id == OperatorId::Alesh.as_char_id())
+            .unwrap()
+            .ult_casts
+            >= 1
+    );
+
+    let (_r2, wolf_resp) = solve_offmeta(
+        "laevatain+wulfgard+camille+arcane",
+        vec![
+            mk_slot(OperatorId::Laevatain, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Wulfgard, RoleIntent::SubCore, None),
+            mk_slot(OperatorId::Camille, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Arcane, RoleIntent::Auto, None),
+        ],
+    );
+    assert!(
+        wolf_resp
+            .tiers
+            .iter()
+            .find(|t| t.tier == TierKey::Standard)
+            .unwrap()
+            .by_operator
+            .iter()
+            .find(|o| o.operator_id == OperatorId::Wulfgard.as_char_id())
+            .unwrap()
+            .ult_casts
+            >= 1
+    );
+
+    solve_offmeta(
+        "wulfgard+perlica+camille+antal",
+        vec![
+            mk_slot(OperatorId::Wulfgard, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Perlica, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Camille, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Antal, RoleIntent::Auto, None),
+        ],
+    );
+    solve_offmeta(
+        "zhuang_fangyi+perlica+arclight+antal",
+        vec![
+            mk_slot(OperatorId::ZhuangFangyi, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Perlica, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Arclight, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Antal, RoleIntent::Auto, None),
+        ],
+    );
+    solve_offmeta(
+        "mifu+perlica_2op",
+        vec![
+            mk_slot(OperatorId::Mifu, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Perlica, RoleIntent::Auto, None),
+            empty_slot(),
+            empty_slot(),
+        ],
+    );
+    solve_offmeta(
+        "mifu_1op",
+        vec![
+            mk_slot(OperatorId::Mifu, RoleIntent::Auto, None),
+            empty_slot(),
+            empty_slot(),
+            empty_slot(),
+        ],
+    );
+    solve_offmeta(
+        "mimino_1op",
+        vec![
+            mk_slot(OperatorId::Mimino, RoleIntent::Auto, None),
+            empty_slot(),
+            empty_slot(),
+            empty_slot(),
+        ],
+    );
+}
+
+#[test]
+fn test_scenarios_locks_and_derived_forbid() {
+    let mut lock_req = build_preset_req(preset_by_id("fire_laevat_jsspsi"), GearScope::WeaponsAndEquips);
+    lock_req.squad[0].weapon_id = "wpn_sword_0006".to_string();
+    lock_req.squad[0].weapon_locked = true;
+    lock_req.squad[1].equip_locked = [true, false, false, false];
+    let orig_body1 = lock_req.squad[1].equip_ids[0].clone();
+    let lock_res = combat::solve_v2(&lock_req);
+    assert!(lock_res.ok, "{:?}", lock_res.error);
+    assert_eq!(lock_res.tiers[1].squad_loadout[0].weapon_id, "wpn_sword_0006");
+    assert_eq!(lock_res.tiers[1].squad_loadout[1].equip_ids[0], orig_body1);
+
+    let mut hot_req = build_preset_req(preset_by_id("cryst_jsspsi_lastrite"), GearScope::KeepWeapons);
+    hot_req.scenario = ScenarioMode::HotBurst;
+    let hot_res = combat::solve_v2(&hot_req);
+    assert!(hot_res.ok, "{:?}", hot_res.error);
+    assert!(hot_res.tiers[1].elapsed_ms < 25_000);
+
+    let mut timed_req = build_preset_req(preset_by_id("pulse_zhuangfy_conduct"), GearScope::KeepWeapons);
+    timed_req.scenario = ScenarioMode::Timed;
+    timed_req.timed_seconds = 30.0;
+    let timed_res = combat::solve_v2(&timed_req);
+    assert!(timed_res.ok, "{:?}", timed_res.error);
+    assert!(timed_res.tiers[1].total_damage > 100_000.0);
+
+    let mut no_plunge_req = build_preset_req(preset_by_id("cryst_jsspsi_lastrite"), GearScope::KeepWeapons);
+    no_plunge_req.derived_policies.push(DerivedPolicyEntry {
+        key: "tangtang_plunge".to_string(),
+        mode: DerivedMovePolicyMode::Forbid,
+    });
+    let no_plunge_res = combat::solve_v2(&no_plunge_req);
+    assert!(no_plunge_res.ok, "{:?}", no_plunge_res.error);
+    assert!(
+        !no_plunge_res.tiers[1]
+            .program
+            .iter()
+            .any(|inst| inst.action == InstructionActionKind::Plunge)
+    );
+
+    let mut short_timed_req = build_preset_req(preset_by_id("cryst_jsspsi_lastrite"), GearScope::KeepWeapons);
+    short_timed_req.scenario = ScenarioMode::Timed;
+    short_timed_req.timed_seconds = 6.0;
+    let short_timed_res = combat::solve_v2(&short_timed_req);
+    assert!(short_timed_res.ok, "{:?}", short_timed_res.error);
+    assert!(short_timed_res.tiers[1].combat_ms <= 6050);
+
+    let dual_req = CombatSolveV2Request {
+        squad: vec![
+            mk_slot(OperatorId::Laevatain, RoleIntent::PrimaryCore, None),
+            mk_slot(OperatorId::ZhuangFangyi, RoleIntent::PrimaryCore, None),
+            mk_slot(OperatorId::Si, RoleIntent::PureSupport, None),
+            mk_slot(OperatorId::Perlica, RoleIntent::SubCore, None),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 30.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: None,
+        derived_policies: Vec::new(),
+        pinned_program: None,
+    };
+    let dual_res = combat::solve_v2(&dual_req);
+    assert!(dual_res.ok && dual_res.tiers[1].total_damage > 1_000_000.0);
+}
+
+#[test]
+fn test_openers_mastery_and_architectural_invariants() {
+    // 1. Custom Si + Tangtang + Arcane + Liino opener: Liino at 0.0s, Si immediately after
+    let si_liino_req = CombatSolveV2Request {
+        squad: vec![
+            mk_slot(OperatorId::Si, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Tangtang, RoleIntent::Auto, None),
+            mk_slot(OperatorId::Arcane, RoleIntent::PrimaryCore, None),
+            mk_slot(OperatorId::Liino, RoleIntent::Auto, None),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 30.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        derived_policies: Vec::new(),
+        pinned_program: None,
+    };
+    let si_liino_res = combat::solve_v2(&si_liino_req);
+    assert!(si_liino_res.ok, "{:?}", si_liino_res.error);
+    for tier in &si_liino_res.tiers {
+        let c0 = &tier.cues[0];
+        let c1 = &tier.cues[1];
+        assert_eq!(c0.operator_id, OperatorId::Liino.as_char_id());
+        assert_eq!(c0.action_label, "闪耀焦点");
+        assert_eq!(c0.sp_before, 200.0);
+        assert_eq!(c0.sp_after, 175.0);
+        assert_eq!(c1.operator_id, OperatorId::Si.as_char_id());
+        assert_eq!(c1.action_label, "河山共影");
+        assert!(c1.press_combat_ms <= 400);
+    }
+
+    // 2. Lv.9 mastery gain on ice team
+    let mut ice_lv9 = build_preset_req(preset_by_id("cryst_jsspsi_lastrite"), GearScope::KeepWeapons);
+    for s in &mut ice_lv9.squad {
+        s.skill_levels = [9, 9, 9, 9];
+    }
+    let lv9_res = combat::solve_v2(&ice_lv9);
+    let lr_lv9 = lv9_res
+        .tiers
+        .iter()
+        .find(|t| t.tier == TierKey::Standard)
+        .unwrap()
+        .mastery_by_slot
+        .iter()
+        .find(|m| m.operator_id == OperatorId::LastRite.as_char_id())
+        .unwrap();
+    assert!(lr_lv9.skills[2].priority_tier <= 2);
+    assert!(lr_lv9.skills[3].priority_tier <= 2);
+    assert!(lr_lv9.full_m3_team_gain_pct > 5.0 && lr_lv9.full_m3_team_gain_pct < 30.0);
+
+    // 3. Wulfgard U->B replay
+    let fire_squad = build_preset_req(preset_by_id("fire_laevat_wolf_gilberta"), GearScope::KeepWeapons).squad;
+    let wolf_replay = combat::replay_v2(&CombatReplayV2Request {
+        squad: fire_squad,
+        target: default_target(),
+        scenario: ScenarioMode::HotBurst,
+        timed_seconds: 30.0,
+        main_control_operator_id: OperatorId::Laevatain.as_char_id().to_string(),
+        main_control_operator: op_name(OperatorId::Laevatain).to_string(),
+        program: vec![
+            ProgramInstruction {
+                id: "m1".to_string(),
+                slot: 1,
+                operator_id: OperatorId::Wulfgard.as_char_id().to_string(),
+                operator_name: op_name(OperatorId::Wulfgard).to_string(),
+                action: InstructionActionKind::Ultimate,
+                form_id: None,
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "m2".to_string(),
+                slot: 1,
+                operator_id: OperatorId::Wulfgard.as_char_id().to_string(),
+                operator_name: op_name(OperatorId::Wulfgard).to_string(),
+                action: InstructionActionKind::Battle,
+                form_id: None,
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+        ],
+        benchmark_program: None,
+    });
+    assert!(wolf_replay.ok && wolf_replay.report.is_some());
+    let wr = wolf_replay.report.unwrap();
+    assert!(wr.cues[0].blocked_reason.is_none());
+    assert!(wr.cues[1].blocked_reason.is_none());
+
+    // 4. Seed-gear invariance
+    let base_tang = build_preset_req(preset_by_id("cryst_si_tangtang_carry"), GearScope::KeepWeapons);
+    let mut pert_tang = base_tang.clone();
+    for s in &mut pert_tang.squad {
+        s.equip_ids = [
+            "item_equip_t4_suit_generaltype_body_01".to_string(),
+            "item_equip_t4_suit_generaltype_hand_01".to_string(),
+            "item_equip_t4_suit_generaltype_edc_01".to_string(),
+            "item_equip_t4_suit_generaltype_edc_01".to_string(),
+        ];
+        s.equip_locked = [false; 4];
+        s.locked_suit_id = None;
+    }
+    let base_std = combat::solve_v2(&base_tang)
+        .tiers
+        .into_iter()
+        .find(|t| t.tier == TierKey::Standard)
+        .unwrap();
+    let pert_std = combat::solve_v2(&pert_tang)
+        .tiers
+        .into_iter()
+        .find(|t| t.tier == TierKey::Standard)
+        .unwrap();
+    assert!((base_std.elapsed_dps - pert_std.elapsed_dps).abs() < 1e-3);
+    let base_roles: Vec<_> = base_std.resolved_roles.iter().map(|r| r.resolved).collect();
+    let pert_roles: Vec<_> = pert_std.resolved_roles.iter().map(|r| r.resolved).collect();
+    assert_eq!(base_roles, pert_roles);
+    let base_eq: Vec<_> = base_std.squad_loadout.iter().map(|g| &g.equip_ids).collect();
+    let pert_eq: Vec<_> = pert_std.squad_loadout.iter().map(|g| &g.equip_ids).collect();
+    assert_eq!(base_eq, pert_eq);
+    assert!(
+        base_std
+            .by_operator
+            .iter()
+            .find(|o| o.operator_id == OperatorId::Liino.as_char_id())
+            .unwrap()
+            .ult_casts
+            >= 1
+    );
+
+    // 5. suit_heal01 lock
+    let mut heal_req = base_tang.clone();
+    heal_req.squad[3].locked_suit_id = Some("suit_heal01".to_string());
+    heal_req.squad[3].equip_locked = [false; 4];
+    let heal_std = combat::solve_v2(&heal_req)
+        .tiers
+        .into_iter()
+        .find(|t| t.tier == TierKey::Standard)
+        .unwrap();
+    assert!(
+        heal_std.squad_loadout[3]
+            .equip_ids
+            .iter()
+            .filter(|id| id.contains("suit_heal01"))
+            .count()
+            >= 3
+    );
+    assert_eq!(
+        heal_std.panels[3].active_suit_id.as_deref(),
+        Some("suit_heal01")
+    );
+    assert!(
+        cat()
+            .raw
+            .t4_equips
+            .iter()
+            .any(|e| e.id == "item_equip_t4_suit_heal01_edc_01")
+    );
+
+    // 6. Unclosed pool tail drain
+    let ice_squad = build_preset_req(preset_by_id("cryst_jsspsi_lastrite"), GearScope::KeepWeapons).squad;
+    let unclosed = combat::replay_v2(&CombatReplayV2Request {
+        squad: ice_squad.clone(),
+        target: default_target(),
+        scenario: ScenarioMode::HotBurst,
+        timed_seconds: 30.0,
+        main_control_operator_id: OperatorId::Si.as_char_id().to_string(),
+        main_control_operator: op_name(OperatorId::Si).to_string(),
+        program: vec![
+            ProgramInstruction {
+                id: "p1".to_string(),
+                slot: 0,
+                operator_id: OperatorId::Si.as_char_id().to_string(),
+                operator_name: op_name(OperatorId::Si).to_string(),
+                action: InstructionActionKind::Battle,
+                form_id: None,
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "p2".to_string(),
+                slot: 1,
+                operator_id: OperatorId::LastRite.as_char_id().to_string(),
+                operator_name: op_name(OperatorId::LastRite).to_string(),
+                action: InstructionActionKind::Ultimate,
+                form_id: None,
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+        ],
+        benchmark_program: None,
+    });
+    if let Some(hit) = unclosed
+        .report
+        .unwrap()
+        .multi_lane
+        .hits
+        .iter()
+        .find(|h| h.label.contains("笔意"))
+    {
+        assert!(hit.combat_ms >= 19_900);
+    }
+
+    // 7. Yvonne takeover drain
+    let yvonne_squad = build_preset_req(preset_by_id("cryst_yvonne_freeze"), GearScope::KeepWeapons).squad;
+    let yvonne_replay = combat::replay_v2(&CombatReplayV2Request {
+        squad: yvonne_squad,
+        target: default_target(),
+        scenario: ScenarioMode::HotBurst,
+        timed_seconds: 30.0,
+        main_control_operator_id: OperatorId::Yvonne.as_char_id().to_string(),
+        main_control_operator: op_name(OperatorId::Yvonne).to_string(),
+        program: vec![ProgramInstruction {
+            id: "y1".to_string(),
+            slot: 0,
+            operator_id: OperatorId::Yvonne.as_char_id().to_string(),
+            operator_name: op_name(OperatorId::Yvonne).to_string(),
+            action: InstructionActionKind::Ultimate,
+            form_id: None,
+            cue: CueConditionKind::OnReady,
+            cue_value: 0,
+            hold_kind: None,
+            hold_ms: None,
+            section: SectionKind::BurstPayoff,
+            loop_round: 0,
+        }],
+        benchmark_program: None,
+    });
+    assert!(yvonne_replay.report.unwrap().combat_ms >= 6_500);
+
+    // 8. Illegal cue guards & pinned blocked step preservation
+    let illegal_prog = vec![
+        ProgramInstruction {
+            id: "il1".to_string(),
+            slot: 0,
+            operator_id: OperatorId::Si.as_char_id().to_string(),
+            operator_name: op_name(OperatorId::Si).to_string(),
+            action: InstructionActionKind::Plunge,
+            form_id: None,
+            cue: CueConditionKind::InsideField,
+            cue_value: 0,
+            hold_kind: None,
+            hold_ms: None,
+            section: SectionKind::BurstPayoff,
+            loop_round: 0,
+        },
+        ProgramInstruction {
+            id: "il2".to_string(),
+            slot: 3,
+            operator_id: OperatorId::Arcane.as_char_id().to_string(),
+            operator_name: op_name(OperatorId::Arcane).to_string(),
+            action: InstructionActionKind::UltimateP2,
+            form_id: None,
+            cue: CueConditionKind::AfterP2Open,
+            cue_value: 0,
+            hold_kind: None,
+            hold_ms: None,
+            section: SectionKind::BurstPayoff,
+            loop_round: 0,
+        },
+        ProgramInstruction {
+            id: "il3".to_string(),
+            slot: 0,
+            operator_id: OperatorId::Si.as_char_id().to_string(),
+            operator_name: op_name(OperatorId::Si).to_string(),
+            action: InstructionActionKind::Hold,
+            form_id: None,
+            cue: CueConditionKind::OnReady,
+            cue_value: 0,
+            hold_kind: Some(HoldKind::PoolSettle),
+            hold_ms: None,
+            section: SectionKind::BurstPayoff,
+            loop_round: 0,
+        },
+    ];
+    let illegal_replay = combat::replay_v2(&CombatReplayV2Request {
+        squad: ice_squad.clone(),
+        target: default_target(),
+        scenario: ScenarioMode::HotBurst,
+        timed_seconds: 30.0,
+        main_control_operator_id: OperatorId::Si.as_char_id().to_string(),
+        main_control_operator: op_name(OperatorId::Si).to_string(),
+        program: illegal_prog.clone(),
+        benchmark_program: None,
+    });
+    let ir = illegal_replay.report.unwrap();
+    assert!(ir.cues[0].blocked_reason.is_some());
+    assert!(ir.cues[1].blocked_reason.is_some());
+    assert!(ir.cues[2].blocked_reason.is_some());
+
+    let mut pinned_req = build_preset_req(preset_by_id("cryst_jsspsi_lastrite"), GearScope::KeepWeapons);
+    pinned_req.pinned_program = Some(illegal_prog.clone());
+    let pinned_res = combat::solve_v2(&pinned_req);
+    assert_eq!(pinned_res.pinned_solution.unwrap().program.len(), illegal_prog.len());
+
+    // 9. Double-ult HotBurst deficit
+    let double_ult = combat::replay_v2(&CombatReplayV2Request {
+        squad: ice_squad,
+        target: default_target(),
+        scenario: ScenarioMode::HotBurst,
+        timed_seconds: 30.0,
+        main_control_operator_id: OperatorId::Si.as_char_id().to_string(),
+        main_control_operator: op_name(OperatorId::Si).to_string(),
+        program: vec![
+            ProgramInstruction {
+                id: "du1".to_string(),
+                slot: 1,
+                operator_id: OperatorId::LastRite.as_char_id().to_string(),
+                operator_name: op_name(OperatorId::LastRite).to_string(),
+                action: InstructionActionKind::Ultimate,
+                form_id: None,
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+            ProgramInstruction {
+                id: "du2".to_string(),
+                slot: 1,
+                operator_id: OperatorId::LastRite.as_char_id().to_string(),
+                operator_name: op_name(OperatorId::LastRite).to_string(),
+                action: InstructionActionKind::Ultimate,
+                form_id: None,
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            },
+        ],
+        benchmark_program: None,
+    });
+    let dr = double_ult.report.unwrap();
+    assert!(!dr.feasible);
+    assert_eq!(
+        dr.charge_by_slot
+            .iter()
+            .find(|c| c.operator_id == OperatorId::LastRite.as_char_id())
+            .unwrap()
+            .status,
+        ChargeStatusKind::Deficit
+    );
+}

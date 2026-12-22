@@ -1,0 +1,470 @@
+---
+source: crates/solver/tests/combat_presets.rs
+expression: snaps
+---
+cryst_budget_estella_aurora:
+  easy:
+    main_control: 埃特拉
+    cycle_badge: 2轮充能+爆发 (34.1s)
+    elapsed_sec: 34.1
+    elapsed_dps_k: 25.6
+    button_presses: 16
+  standard:
+    main_control: 埃特拉
+    cycle_badge: 2轮充能+爆发 (40.0s)
+    elapsed_sec: 40
+    elapsed_dps_k: 27
+    button_presses: 18
+  limit:
+    main_control: 埃特拉
+    cycle_badge: 2轮充能+爆发 (40.0s)
+    elapsed_sec: 40
+    elapsed_dps_k: 27
+    button_presses: 18
+  std_loadout:
+    - "埃特拉: wpn_lance_0011 / suit_atk02"
+    - "阿列什: wpn_sword_0020 / suit_atb01"
+    - "昼雪: wpn_claym_0006 / suit_usp02"
+    - "赛希: wpn_funnel_0010 / suit_atk02"
+  std_mastery:
+    - "埃特拉: 连携 > 普攻 > 战技 > 终结"
+    - "阿列什: 战技 > 终结 > 连携"
+    - "昼雪: 战技"
+    - "赛希: 连携"
+  std_steps:
+    - "#1 昼雪 饱和性防御"
+    - "#2 阿列什 非常规路亚"
+    - "#3 阿列什 凿孔底钓术"
+    - "#4 埃特拉 失真"
+    - "#5 赛希 分布式拒绝服务"
+    - "#6 赛希 压力测试"
+    - "#7 埃特拉 凝声"
+    - "#8 阿列什 非常规路亚"
+    - "#9 阿列什 凿孔底钓术"
+    - "#10 埃特拉 失真"
+    - "#11 昼雪 饱和性防御"
+    - "#12 埃特拉 凝声"
+    - "#13 阿列什 非常规路亚"
+    - "#14 阿列什 凿孔底钓术"
+    - "#15 埃特拉 失真"
+    - "#16 埃特拉 凝声"
+    - "#17 阿列什 大鳞，上钩！"
+    - "#18 埃特拉 震音"
+cryst_dual_lastrite_yvonne:
+  easy:
+    main_control: 祀
+    cycle_badge: 2轮充能+爆发 (51.3s)
+    elapsed_sec: 51.3
+    elapsed_dps_k: 43.9
+    button_presses: 21
+  standard:
+    main_control: 祀
+    cycle_badge: 2轮充能+爆发 (45.7s)
+    elapsed_sec: 45.7
+    elapsed_dps_k: 51.3
+    button_presses: 21
+  limit:
+    main_control: 祀
+    cycle_badge: 2轮充能+爆发 (45.3s)
+    elapsed_sec: 45.3
+    elapsed_dps_k: 52
+    button_presses: 23
+  std_loadout:
+    - "祀: wpn_claym_0018 / suit_atk02"
+    - "别礼: wpn_claym_0013 / suit_burst01"
+    - "伊冯: wpn_pistol_0010 / suit_pulse_cryst01"
+    - "汤汤: wpn_pistol_0011 / suit_attri01"
+  std_mastery:
+    - "祀: 连携 = 战技 > 普攻 = 终结"
+    - "别礼: 终结 > 连携 > 战技"
+    - "伊冯: 战技 = 连携"
+    - "汤汤: 战技 > 终结 > 连携"
+  std_steps:
+    - "#1 祀 河山共影"
+    - "#2 别礼 塞什卡的秘传"
+    - "#3 别礼 塞什卡的秘传"
+    - "#4 伊冯 冰冰弹 β型"
+    - "#5 别礼 噬冬"
+    - "#6 祀 成竹在胸"
+    - "#7 汤汤 河水，助我！"
+    - "#8 伊冯 速冻仔 υ37"
+    - "#9 别礼 塞什卡的秘传"
+    - "#10 祀 河山共影"
+    - "#11 汤汤 河水，助我！"
+    - "#12 汤汤 踏潮卷浪！"
+    - "#13 别礼 塞什卡的秘传"
+    - "#14 别礼 噬冬"
+    - "#15 祀 成竹在胸"
+    - "#16 汤汤 踏潮卷浪！"
+    - "#17 汤汤 河水，助我！"
+    - "#18 汤汤 大当家盯着呢！"
+    - "#19 祀 谁都不许扫兴"
+    - "#20 别礼 临终别礼"
+    - "#21 祀 下落攻击"
+fire_laevat_ember_sustain:
+  easy:
+    main_control: 莱万汀
+    cycle_badge: 2轮充能+爆发 (80.7s)
+    elapsed_sec: 80.7
+    elapsed_dps_k: 45.5
+    button_presses: 27
+  standard:
+    main_control: 莱万汀
+    cycle_badge: 2轮充能+爆发 (74.0s)
+    elapsed_sec: 74
+    elapsed_dps_k: 54.5
+    button_presses: 36
+  limit:
+    main_control: 莱万汀
+    cycle_badge: 2轮充能+爆发 (74.7s)
+    elapsed_sec: 74.7
+    elapsed_dps_k: 57.2
+    button_presses: 37
+  std_loadout:
+    - "莱万汀: wpn_sword_0006 / suit_fire_natr01"
+    - "祀: wpn_claym_0018 / suit_atb01"
+    - "卡缪: wpn_lance_0015 / suit_atb01"
+    - "余烬: wpn_claym_0007 / suit_pulse_cryst01"
+  std_mastery:
+    - "莱万汀: 终结 = 战技 > 普攻 > 连携"
+    - "祀: 连携 = 战技 > 终结"
+    - "卡缪: 连携 > 终结 > 战技"
+    - "余烬: 暂无需专精"
+  std_steps:
+    - "#1 祀 河山共影"
+    - "#2 祀 起墨"
+    - "#3 卡缪 驱火焚影"
+    - "#4 卡缪 锥心之棘"
+    - "#5 祀 成竹在胸"
+    - "#6 卡缪 驱火焚影"
+    - "#7 卡缪 驱火焚影"
+    - "#8 莱万汀 焚灭 满熔火"
+    - "#9 卡缪 锥心之棘"
+    - "#10 祀 收笔"
+    - "#11 祀 成竹在胸"
+    - "#12 莱万汀 沸腾"
+    - "#13 祀 河山共影"
+    - "#14 卡缪 驱火焚影"
+    - "#15 祀 成竹在胸"
+    - "#16 祀 起墨"
+    - "#17 卡缪 驱火焚影"
+    - "#18 莱万汀 焚灭 满熔火"
+    - "#19 卡缪 锥心之棘"
+    - "#20 祀 收笔"
+    - "#21 祀 成竹在胸"
+    - "#22 莱万汀 沸腾"
+    - "#23 祀 谁都不许扫兴"
+    - "#24 卡缪 猩红坠雨"
+    - "#25 卡缪 追猎"
+    - "#26 祀 河山共影"
+    - "#27 祀 起墨"
+    - "#28 莱万汀 黄昏"
+    - "#29 莱万汀 沸腾"
+    - "#30 莱万汀 焚灭 强化"
+    - "#31 莱万汀 焚灭 强化"
+    - "#32 祀 成竹在胸"
+    - "#33 卡缪 锥心之棘"
+    - "#34 莱万汀 焚灭 强化"
+    - "#35 祀 收笔"
+    - "#36 莱万汀 沸腾"
+hybrid_laevat_rossi_dream:
+  easy:
+    main_control: 莱万汀
+    cycle_badge: 3轮充能+爆发 (73.1s)
+    elapsed_sec: 73.1
+    elapsed_dps_k: 51.5
+    button_presses: 32
+  standard:
+    main_control: 莱万汀
+    cycle_badge: 2轮充能+爆发 (73.2s)
+    elapsed_sec: 73.2
+    elapsed_dps_k: 53.4
+    button_presses: 35
+  limit:
+    main_control: 莱万汀
+    cycle_badge: 2轮充能+爆发 (73.2s)
+    elapsed_sec: 73.2
+    elapsed_dps_k: 53.7
+    button_presses: 35
+  std_loadout:
+    - "莱万汀: wpn_sword_0006 / suit_fire_natr01"
+    - "洛茜: wpn_sword_0022 / suit_phy01"
+    - "狼卫: wpn_pistol_0013 / suit_fire_natr01"
+    - "洁尔佩塔: wpn_funnel_0011 / suit_fire_natr01"
+  std_mastery:
+    - "莱万汀: 终结 = 战技 > 连携 > 普攻"
+    - "洛茜: 终结 = 连携"
+    - "狼卫: 连携"
+    - "洁尔佩塔: 连携 = 终结"
+  std_steps:
+    - "#1 狼卫 灼热弹痕"
+    - "#2 洁尔佩塔 秘杖 引力模式"
+    - "#3 洁尔佩塔 秘杖 矩阵位移"
+    - "#4 莱万汀 沸腾"
+    - "#5 洁尔佩塔 秘杖 引力模式"
+    - "#6 狼卫 爆裂手雷 β型"
+    - "#7 洛茜 燎影时刻"
+    - "#8 洛茜 燎影时刻 二段"
+    - "#9 洛茜 血红之影"
+    - "#10 莱万汀 沸腾"
+    - "#11 洁尔佩塔 秘杖 引力模式"
+    - "#12 狼卫 灼热弹痕"
+    - "#13 洛茜 燎影时刻"
+    - "#14 洛茜 燎影时刻 二段"
+    - "#15 莱万汀 沸腾"
+    - "#16 狼卫 爆裂手雷 β型"
+    - "#17 莱万汀 焚灭 满熔火"
+    - "#18 洁尔佩塔 秘杖 矩阵位移"
+    - "#19 莱万汀 沸腾"
+    - "#20 洛茜 血红之影"
+    - "#21 洁尔佩塔 秘杖 引力模式"
+    - "#22 狼卫 爆裂手雷 β型"
+    - "#23 洛茜 燎影时刻"
+    - "#24 洛茜 燎影时刻 二段"
+    - "#25 莱万汀 沸腾"
+    - "#26 莱万汀 黄昏"
+    - "#27 洛茜 “利爪”奇袭"
+    - "#28 洁尔佩塔 秘杖 重力场"
+    - "#29 洁尔佩塔 秘杖 矩阵位移"
+    - "#30 狼卫 狼之怒"
+    - "#31 莱万汀 焚灭 强化"
+    - "#32 莱万汀 焚灭 强化"
+    - "#33 莱万汀 沸腾"
+    - "#34 莱万汀 焚灭 强化"
+    - "#35 狼卫 爆裂手雷 β型"
+natural_kay_carry_honey:
+  easy:
+    main_control: 小刻
+    cycle_badge: 3轮充能+爆发 (63.6s)
+    elapsed_sec: 63.6
+    elapsed_dps_k: 15.8
+    button_presses: 24
+  standard:
+    main_control: 小刻
+    cycle_badge: 4轮充能+爆发 (61.0s)
+    elapsed_sec: 61
+    elapsed_dps_k: 17.8
+    button_presses: 27
+  limit:
+    main_control: 小刻
+    cycle_badge: 4轮充能+爆发 (66.1s)
+    elapsed_sec: 66.1
+    elapsed_dps_k: 19.3
+    button_presses: 33
+  std_loadout:
+    - "小刻: wpn_lance_0011 / scatter"
+    - "洁尔佩塔: wpn_funnel_0011 / suit_burst01"
+    - "萤石: wpn_pistol_0005 / suit_atb01"
+    - "梨诺: wpn_lance_0014 / suit_attri01"
+  std_mastery:
+    - "小刻: 连携 > 普攻 > 战技 > 终结"
+    - "洁尔佩塔: 终结 > 战技"
+    - "萤石: 终结 > 连携"
+    - "梨诺: 战技"
+  std_steps:
+    - "#1 梨诺 闪耀焦点"
+    - "#2 萤石 小惊喜"
+    - "#3 小刻 “很快地砸”"
+    - "#4 小刻 “很重地打”"
+    - "#5 洁尔佩塔 秘杖 引力模式"
+    - "#6 萤石 免费赠礼"
+    - "#7 小刻 “很快地砸”"
+    - "#8 洁尔佩塔 秘杖 引力模式"
+    - "#9 小刻 “很快地砸”"
+    - "#10 小刻 “很重地打”"
+    - "#11 小刻 “很快地砸”"
+    - "#12 小刻 “很重地打”"
+    - "#13 小刻 “很重地打”"
+    - "#14 小刻 “很快地砸”"
+    - "#15 小刻 “很重地打”"
+    - "#16 小刻 “很快地砸”"
+    - "#17 小刻 “很重地打”"
+    - "#18 萤石 免费赠礼"
+    - "#19 小刻 顺路拾武捡点心"
+    - "#20 小刻 “很快地砸”"
+    - "#21 小刻 顺路拾武捡点心"
+    - "#22 洁尔佩塔 秘杖 引力模式"
+    - "#23 洁尔佩塔 秘杖 重力场"
+    - "#24 小刻 “很快地砸”"
+    - "#25 小刻 顺路拾武捡点心"
+    - "#26 萤石 巅峰闹剧"
+    - "#27 小刻 “超甜蜜复合重锤！”"
+phys_dapan_mimino_slam:
+  easy:
+    main_control: 大潘
+    cycle_badge: 3轮充能+爆发 (53.6s)
+    elapsed_sec: 53.6
+    elapsed_dps_k: 37
+    button_presses: 26
+  standard:
+    main_control: 大潘
+    cycle_badge: 3轮充能+爆发 (53.6s)
+    elapsed_sec: 53.6
+    elapsed_dps_k: 37
+    button_presses: 26
+  limit:
+    main_control: 大潘
+    cycle_badge: 3轮充能+爆发 (53.6s)
+    elapsed_sec: 53.6
+    elapsed_dps_k: 37.7
+    button_presses: 26
+  std_loadout:
+    - "大潘: wpn_claym_0004 / suit_phy01"
+    - "陈千语: wpn_sword_0011 / suit_phy01"
+    - "米米诺: wpn_pistol_0013 / suit_atb01"
+    - "骏卫: wpn_sword_0016 / suit_atb01"
+  std_mastery:
+    - "大潘: 普攻 > 连携 = 终结"
+    - "陈千语: 终结 > 战技 = 连携"
+    - "米米诺: 终结 = 战技 > 连携"
+    - "骏卫: 战技 > 连携 > 终结"
+  std_steps:
+    - "#1 米米诺 抗敌突击战术 区域标记"
+    - "#2 陈千语 归穹宇"
+    - "#3 米米诺 逐次集中射击"
+    - "#4 陈千语 见天河"
+    - "#5 骏卫 粉碎阵线"
+    - "#6 骏卫 盈月邀击"
+    - "#7 骏卫 粉碎阵线"
+    - "#8 米米诺 抗敌突击战术 区域标记"
+    - "#9 陈千语 归穹宇"
+    - "#10 米米诺 逐次集中射击"
+    - "#11 陈千语 见天河"
+    - "#12 骏卫 粉碎阵线"
+    - "#13 骏卫 盈月邀击"
+    - "#14 骏卫 粉碎阵线"
+    - "#15 米米诺 抗敌突击战术 区域标记"
+    - "#16 陈千语 归穹宇"
+    - "#17 米米诺 逐次集中射击"
+    - "#18 陈千语 见天河"
+    - "#19 骏卫 粉碎阵线"
+    - "#20 骏卫 盈月邀击"
+    - "#21 骏卫 粉碎阵线"
+    - "#22 米米诺 直接瞄准射击"
+    - "#23 大潘 切丝入锅！"
+    - "#24 骏卫 盾卫旗队，上前"
+    - "#25 陈千语 冽风霜"
+    - "#26 大潘 加料！"
+pulse_minghe_avywenna_dual:
+  easy:
+    main_control: 明河
+    cycle_badge: 2轮充能+爆发 (33.0s)
+    elapsed_sec: 33
+    elapsed_dps_k: 62.2
+    button_presses: 17
+  standard:
+    main_control: 明河
+    cycle_badge: 3轮充能+爆发 (35.9s)
+    elapsed_sec: 35.9
+    elapsed_dps_k: 92.2
+    button_presses: 22
+  limit:
+    main_control: 明河
+    cycle_badge: 3轮充能+爆发 (35.9s)
+    elapsed_sec: 35.9
+    elapsed_dps_k: 92.2
+    button_presses: 22
+  std_loadout:
+    - "明河: wpn_sword_0025 / suit_pulse_cryst01"
+    - "艾维文娜: wpn_lance_0011 / suit_attri01"
+    - "弧光: wpn_sword_0014 / suit_atb01"
+    - "梨诺: wpn_lance_0014 / suit_usp02"
+  std_mastery:
+    - "明河: 连携 = 终结 > 普攻 > 战技"
+    - "艾维文娜: 战技 > 终结 > 连携"
+    - "弧光: 战技 > 连携 > 终结"
+    - "梨诺: 终结 > 连携"
+  std_steps:
+    - "#1 梨诺 闪耀焦点"
+    - "#2 明河 镇影"
+    - "#3 艾维文娜 雷枪 截回"
+    - "#4 明河 星移"
+    - "#5 明河 奔霆"
+    - "#6 艾维文娜 雷枪 掣击"
+    - "#7 弧光 鸣雷"
+    - "#8 梨诺 悦心音调"
+    - "#9 艾维文娜 雷枪 截回"
+    - "#10 弧光 疾风迅雷"
+    - "#11 梨诺 悦心音调"
+    - "#12 明河 星移"
+    - "#13 明河 奔霆"
+    - "#14 弧光 鸣雷"
+    - "#15 艾维文娜 雷枪 掣击"
+    - "#16 梨诺 晨星的协奏曲"
+    - "#17 艾维文娜 雷枪 决颤"
+    - "#18 弧光 鸣雷"
+    - "#19 弧光 轰雷掣电"
+    - "#20 艾维文娜 雷枪 截回"
+    - "#21 梨诺 悦心音调"
+    - "#22 明河 裂天"
+pulse_zhuangfy_arclight_gilberta:
+  easy:
+    main_control: 庄方宜
+    cycle_badge: 3轮充能+爆发 (78.1s)
+    elapsed_sec: 78.1
+    elapsed_dps_k: 72.5
+    button_presses: 43
+  standard:
+    main_control: 庄方宜
+    cycle_badge: 3轮充能+爆发 (73.1s)
+    elapsed_sec: 73.1
+    elapsed_dps_k: 74.7
+    button_presses: 41
+  limit:
+    main_control: 庄方宜
+    cycle_badge: 3轮充能+爆发 (73.1s)
+    elapsed_sec: 73.1
+    elapsed_dps_k: 74.7
+    button_presses: 41
+  std_loadout:
+    - "庄方宜: wpn_funnel_0015 / suit_pulse_cryst01"
+    - "佩丽卡: wpn_funnel_0009 / suit_pulse_cryst01"
+    - "弧光: wpn_sword_0014 / suit_atb01"
+    - "洁尔佩塔: wpn_funnel_0011 / suit_combo_cd01"
+  std_mastery:
+    - "庄方宜: 战技 > 终结 > 连携 > 普攻"
+    - "佩丽卡: 连携 > 终结"
+    - "弧光: 连携"
+    - "洁尔佩塔: 终结 > 连携"
+  std_steps:
+    - "#1 佩丽卡 协议ω 雷击"
+    - "#2 庄方宜 一息万变"
+    - "#3 洁尔佩塔 秘杖 矩阵位移"
+    - "#4 庄方宜 惊霆诀"
+    - "#5 佩丽卡 即时协议 闪链"
+    - "#6 庄方宜 惊霆诀"
+    - "#7 弧光 鸣雷"
+    - "#8 庄方宜 惊霆诀"
+    - "#9 佩丽卡 协议ω 雷击"
+    - "#10 佩丽卡 即时协议 闪链"
+    - "#11 庄方宜 一息万变"
+    - "#12 弧光 鸣雷"
+    - "#13 庄方宜 惊霆诀"
+    - "#14 弧光 鸣雷"
+    - "#15 洁尔佩塔 秘杖 矩阵位移"
+    - "#16 弧光 鸣雷"
+    - "#17 佩丽卡 协议ω 雷击"
+    - "#18 洁尔佩塔 秘杖 引力模式"
+    - "#19 庄方宜 一息万变"
+    - "#20 佩丽卡 即时协议 闪链"
+    - "#21 弧光 鸣雷"
+    - "#22 庄方宜 万钧风雷"
+    - "#23 庄方宜 惊霆诀 免费"
+    - "#24 庄方宜 惊霆诀 天理合真"
+    - "#25 庄方宜 一息万变"
+    - "#26 洁尔佩塔 秘杖 矩阵位移"
+    - "#27 弧光 鸣雷"
+    - "#28 佩丽卡 协议ε 70.41κ"
+    - "#29 弧光 轰雷掣电"
+    - "#30 洁尔佩塔 秘杖 重力场"
+    - "#31 庄方宜 惊霆诀 天理合真"
+    - "#32 弧光 鸣雷"
+    - "#33 庄方宜 一息万变"
+    - "#34 庄方宜 惊霆诀 天理合真"
+    - "#35 庄方宜 一息万变"
+    - "#36 弧光 鸣雷"
+    - "#37 庄方宜 惊霆诀 天理合真"
+    - "#38 庄方宜 一息万变"
+    - "#39 佩丽卡 即时协议 闪链"
+    - "#40 弧光 鸣雷"
+    - "#41 洁尔佩塔 秘杖 矩阵位移"

@@ -1,0 +1,8 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`sparse squads, derived DnD, resistance curve, and blueprint round-trip > handles sparse squads, derived move round-trip/DnD, 1-based playback stages, and 6-grade res curve > derived-moves-blueprint 1`] = `
+"# efkit 排轴 | 编队: 祀 / 梨诺 / 卡缪 / 明河 | 主控: 祀 | 常态循环
+爆发轴: 祀起墨 > 祀收笔
+充能第 1 轮: 梨诺中止
+爆发轴: 卡缪追猎 > 明河奔霆"
+`;

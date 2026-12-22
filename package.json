@@ -11,12 +11,13 @@
     "check:operators": "node scripts/check-operators.mjs",
     "build:wasm": "cargo build -p endfield_solver --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir src/wasm target/wasm32-unknown-unknown/release/endfield_solver.wasm",
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "test:ts": "node scripts/test-ts.mjs",
+    "test:ts": "vitest run",
     "test:rust": "cargo test -p endfield_solver --release",
     "test": "npm run check:operators && npm run test:ts && npm run test:rust",
     "build": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && vite build",
     "build:all": "npm run codegen && npm run build:wasm && npm run build",
-    "preview": "vite preview --host 127.0.0.1 --port 5180"
+    "preview": "vite preview --host 127.0.0.1 --port 5180",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@atlaskit/pragmatic-drag-and-drop": "^1.8.1",
@@ -33,10 +34,10 @@
     "@sveltejs/ts-content-mapper": "^0.2.2",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@types/node": "^26.6.12",
-    "esbuild": "^0.28.2",
     "svelte-check": "^4.8.2",
     "typescript": "^7.1.2",
-    "vite": "^8.4.4"
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   },
   "imports": {
     "#lib/*": "./src/lib/*",

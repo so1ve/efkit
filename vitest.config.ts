@@ -1,0 +1,11 @@
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    environment: "node",
+    pool: "forks",
+    include: ["src/**/*.test.ts"],
+    setupFiles: ["src/lib/combat/__tests__/setup.ts"],
+    testTimeout: 60_000,
+  },
+});
