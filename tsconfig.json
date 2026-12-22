@@ -14,27 +14,6 @@
     "paths": {
       "#lib/*": [
         "./src/lib/*"
-      ],
-      "#features/*": [
-        "./src/features/*"
-      ],
-      "#ui/*": [
-        "./src/ui/*"
-      ],
-      "#stores/*": [
-        "./src/stores/*"
-      ],
-      "#styles/*": [
-        "./src/styles/*"
-      ],
-      "#data/*": [
-        "./src/data/*"
-      ],
-      "#wasm/*": [
-        "./src/wasm/*"
-      ],
-      "#worker/*": [
-        "./src/worker/*"
       ]
     }
   },

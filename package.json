@@ -9,7 +9,7 @@
     "sync:data": "python3 scripts/sync-data.py --target normalize",
     "codegen": "node scripts/codegen-operators.mjs",
     "check:operators": "node scripts/check-operators.mjs",
-    "build:wasm": "cargo build -p endfield_solver --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir src/wasm target/wasm32-unknown-unknown/release/endfield_solver.wasm",
+    "build:wasm": "cargo build -p endfield_solver --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir src/lib/wasm target/wasm32-unknown-unknown/release/endfield_solver.wasm && (command -v wasm-opt >/dev/null 2>&1 && wasm-opt -O3 --enable-bulk-memory --enable-nontrapping-float-to-int src/lib/wasm/endfield_solver_bg.wasm -o src/lib/wasm/endfield_solver_bg.wasm || true)",
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "test:ts": "vitest run",
     "test:rust": "cargo test -p endfield_solver --release",
@@ -20,19 +20,25 @@
     "deploy:dry-run": "cf deploy ./dist --dry-run",
     "deploy:preview": "cf previews deploy ./dist",
     "deploy": "cf deploy ./dist",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "ts:bindings": "cargo test -p endfield_solver --features ts-export --test export_ts_bindings",
+    "check:ts-bindings": "EFKIT_CHECK_TS_BINDINGS=1 cargo test -p endfield_solver --features ts-export --test export_ts_bindings"
   },
   "dependencies": {
     "@atlaskit/pragmatic-drag-and-drop": "^1.8.1",
     "@fontsource/barlow-condensed": "^5.3.1",
-    "@internationalized/date": "^3.12.4",
     "@lucide/svelte": "^1.94.0",
+    "birpc": "^4.2.0",
     "bits-ui": "^2.24.3",
     "driver.js": "^1.14.0",
-    "svelte": "^5.63.0"
+    "mode-watcher": "^1.1.0",
+    "runed": "^0.38.0",
+    "svelte": "^5.63.0",
+    "svelte-sonner": "^1.2.3"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/enhanced-img": "^1.0.2",
     "@sveltejs/kit": "^3.5.3",
     "@sveltejs/ts-content-mapper": "^0.2.2",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
@@ -44,13 +50,6 @@
     "vitest": "^5.1.2"
   },
   "imports": {
-    "#lib/*": "./src/lib/*",
-    "#features/*": "./src/features/*",
-    "#ui/*": "./src/ui/*",
-    "#stores/*": "./src/stores/*",
-    "#styles/*": "./src/styles/*",
-    "#data/*": "./src/data/*",
-    "#wasm/*": "./src/wasm/*",
-    "#worker/*": "./src/worker/*"
+    "#lib/*": "./src/lib/*"
   }
 }

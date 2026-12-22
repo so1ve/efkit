@@ -1,7 +1,7 @@
 /* Global styles for Bits UI portaled floating layers (mounted under document.body) */
 
 .ef-popover-content {
-  z-index: var(--z-overlay);
+  z-index: var(--z-popover);
   max-width: min(360px, calc(100vw - 16px));
   max-height: var(--bits-popover-content-available-height, 75vh);
   overflow-y: auto;
@@ -22,7 +22,7 @@
 }
 
 .ef-select-content {
-  z-index: var(--z-overlay);
+  z-index: var(--z-popover);
   min-width: var(--bits-select-anchor-width, 120px);
   max-width: min(380px, calc(100vw - 16px));
   max-height: min(300px, var(--bits-select-content-available-height, 300px));
@@ -40,7 +40,7 @@
 .ef-dialog-overlay {
   position: fixed;
   inset: 0;
-  z-index: calc(var(--z-overlay) + 10);
+  z-index: var(--z-dialog);
   background: rgba(0, 0, 0, 0.48);
   backdrop-filter: blur(2px);
 }
@@ -50,7 +50,7 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  z-index: calc(var(--z-overlay) + 12);
+  z-index: calc(var(--z-dialog) + 2);
   display: flex;
   flex-direction: column;
   width: min(calc(100vw - 2rem), var(--ef-modal-max-w, 36rem));
@@ -68,7 +68,7 @@
   position: fixed;
   inset-inline: 0;
   bottom: 0;
-  z-index: calc(var(--z-overlay) + 12);
+  z-index: calc(var(--z-dialog) + 2);
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -191,4 +191,55 @@
 .ef-menu-item:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.ef-combobox-content {
+  z-index: var(--z-popover);
+  min-width: var(--bits-combobox-anchor-width, 160px);
+  max-width: min(380px, calc(100vw - 16px));
+  max-height: min(340px, var(--bits-combobox-content-available-height, 340px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-popover);
+  padding: 0.25rem;
+  outline: none;
+}
+
+.ef-tooltip-content {
+  z-index: var(--z-tooltip);
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  box-shadow: var(--shadow-popover);
+  outline: none;
+}
+
+.ef-overlay-toolbar {
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.ef-overlay-footer {
+  padding: 0.55rem 0.75rem;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
 }

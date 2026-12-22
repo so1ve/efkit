@@ -44,8 +44,11 @@
   --shadow-modal: 0 24px 60px rgba(15, 16, 18, 0.28);
   --z-header: 30;
   --z-nav: 40;
-  --z-overlay: 70;
-  --font-sans: "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --z-dialog: 70;
+  --z-popover: 85;
+  --z-tooltip: 95;
+  --z-toast: 100;
+  --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-display: "Barlow Condensed", "DIN Condensed", ui-sans-serif, system-ui, sans-serif;
 }
 

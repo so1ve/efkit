@@ -13,3 +13,4 @@ __pycache__/
 *.pyc
 .cloudflare/
 .dev.vars*
+src/lib/wasm/
