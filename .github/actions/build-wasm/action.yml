@@ -1,15 +1,13 @@
 name: Build WASM
-description: Set up Rust wasm32 toolchain, wasm-bindgen-cli, and binaryen, then build src/lib/wasm via cargo xtask.
+description: Set up Rust wasm32 toolchain from rust-toolchain.toml, install wasm-bindgen-cli and binaryen, and build src/lib/wasm via cargo xtask.
 
 runs:
   using: composite
   steps:
-    - name: Setup Rust (wasm32)
-      uses: ./.github/actions/setup-rust
+    - name: Setup Rust
+      uses: actions-rust-lang/setup-rust-toolchain@v2
       with:
-        targets: wasm32-unknown-unknown
-        components: rust-src
-        cache-key: rust-wasm
+        cache-shared-key: rust-wasm
 
     - name: Read wasm-bindgen version
       id: wasm-bindgen

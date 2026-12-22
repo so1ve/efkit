@@ -22,10 +22,9 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          components: rustfmt, clippy
-          cache-key: rust-native
+          cache-shared-key: rust-native
 
       - name: Check Rust formatting
         run: cargo fmt --all --check
