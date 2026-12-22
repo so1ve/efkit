@@ -16,6 +16,7 @@
     maxSkillForElite,
     minBreakForLevel,
   } from "#lib/domains/planner/constants";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
@@ -51,6 +52,7 @@
 
   const activeIdx = $derived(slotIndex ?? 0);
   const resolved = $derived(combatStore.resolvedSquad[activeIdx]);
+  const operatorLabel = $derived(OPERATOR_META[resolved.operatorId].name);
   const op = $derived(getCombatOperator(resolved.operatorId));
   const weapon = $derived(getCombatCatalog().weapons[resolved.weaponId]);
   const rosterEntry = $derived(rosterStore.getEntry(resolved.operatorId));
@@ -113,13 +115,13 @@
 </script>
 
 {#if slotIndex !== null}
-  <ResponsiveModal open={true} title="{resolved.operatorName} 配装与练度细调" maxWidth="38rem" {onClose}>
+  <ResponsiveModal open={true} title="{operatorLabel} 配装与练度细调" maxWidth="38rem" {onClose}>
     {#snippet header()}
       <div class="cft-head">
         <div class="cft-head-id">
           <span class="cft-slot font-display-num">0{activeIdx + 1}</span>
           <OperatorAvatar name={resolved.operatorId} size="xs" />
-          <span class="ef-trunc">{resolved.operatorName} 配装与练度细调</span>
+          <span class="ef-trunc">{operatorLabel} 配装与练度细调</span>
         </div>
         <div class="cft-acts">
           {#if onOpenStatsInspector}
@@ -216,7 +218,7 @@
 
         <div class="cft-wpn-box">
           <WeaponRankEditor
-            operatorName={resolved.operatorName}
+            operatorId={resolved.operatorId}
             weaponId={resolved.weaponId}
             weaponRanks={resolved.weaponRanks}
             showHeader={false}

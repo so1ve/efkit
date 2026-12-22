@@ -99,7 +99,7 @@
 <div class="rcd-wpn-section">
   <div class="rcd-wpn-row">
     <WeaponPicker
-      operatorName={op.name}
+      operatorId={op.id}
       weaponId={effectiveWeaponId}
       fullWidth
       surface="subtle"

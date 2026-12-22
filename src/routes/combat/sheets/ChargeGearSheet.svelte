@@ -30,7 +30,7 @@
   } = $props();
 
   const store = useCombatUi().store;
-  const focusOp = $derived(getCombatOperator(focusSlot.operatorId || focusSlot.operatorName));
+  const focusOp = $derived(getCombatOperator(focusSlot.operatorId));
   const mainLabel = $derived(focusOp ? ATTR_LABELS[focusOp.mainAttr] : "主能力");
   const subLabel = $derived(focusOp ? ATTR_LABELS[focusOp.subAttr] : "副能力");
   const forge = $derived(focusSlot.equipForge ?? 3);
@@ -42,14 +42,14 @@
 
 <div class="cgs-grid">
   <div class="cgs-main">
-    <div class="cgs-mobile tabular-nums">
+    <div class="ef-resp-cards tabular-nums">
       {#each rows as row, rIdx (`m-tier-${row.tierLabel}-${rIdx}`)}
-        <div class={["cgs-mcard", row.isCurrent && "is-cur"]}>
+        <div class={["ef-subcard", row.isCurrent && "is-cur"]}>
           <div class="cgs-mtop">
             <div class="cgs-mleft">
               <div class="cgs-mtitle">
                 <strong>{row.suitName} ({row.tierLabel})</strong>
-                {#if row.isCurrent}<span class="cgs-cur-badge">当前</span>{/if}
+                {#if row.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
               </div>
               <div class="cgs-mstrip">
                 <EquipThumbStrip equipIds={row.equipIds} {forge} {mainLabel} {subLabel} size="sm" />
@@ -88,8 +88,8 @@
       {/each}
     </div>
 
-    <div class="cgs-desktop">
-      <table class="cgs-table tabular-nums">
+    <div class="ef-resp-table">
+      <table class="ef-table cgs-table tabular-nums">
         <thead>
           <tr>
             <th>套装与充能挡位方案</th>
@@ -119,7 +119,7 @@
                 <div class="cgs-row-head">
                   <DragGrip title="拖动此配装方案到干员标签即可换上并锁定" />
                   <strong>{row.suitName} ({row.tierLabel})</strong>
-                  {#if row.isCurrent}<span class="cgs-cur-badge">当前</span>{/if}
+                  {#if row.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
                 </div>
                 <div class="cgs-row-sub">
                   <EquipThumbStrip equipIds={row.equipIds} {forge} {mainLabel} {subLabel} size="sm" />
@@ -164,30 +164,19 @@
     .cgs-main { grid-column: span 8 / span 8; }
   }
   .cgs-main { min-width: 0; }
-  .cgs-mobile { display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.75rem; }
-  .cgs-desktop { display: none; overflow-x: auto; }
-  @media (min-width: 768px) { .cgs-mobile { display: none; } .cgs-desktop { display: block; } }
-  .cgs-mcard { border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 35%, transparent); padding: 0.625rem; }
-  .cgs-mcard.is-cur { border-color: var(--accent); background: color-mix(in srgb, var(--accent-bg) 40%, transparent); }
+
   .cgs-mtop { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
   .cgs-mleft { min-width: 0; }
   .cgs-mtitle { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; color: var(--ink); }
   .cgs-mstrip { margin-top: 0.25rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .cgs-mnames { margin-top: 0.125rem; font-size: 0.6875rem; color: var(--ink-muted); }
-  .cgs-cur-badge { border-radius: 3px; background: var(--accent-bright); padding: 0.0625rem 0.375rem; font-size: 0.625rem; font-weight: 700; color: var(--accent-ink); }
   .cgs-using { flex-shrink: 0; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
   .cgs-mstats { margin-top: 0.5rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.375rem; border-radius: 4px; background: color-mix(in srgb, var(--surface) 80%, transparent); padding: 0.375rem 0.5rem; font-size: 0.6875rem; }
   .cgs-mlbl { font-size: 0.625rem; color: var(--ink-muted); }
   .cgs-mval { font-weight: 700; color: var(--ink); }
   .cgs-ok { font-weight: 600; color: var(--ok); }
   .cgs-warn { font-weight: 600; color: var(--warn); }
-  .cgs-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 0.75rem; }
-  .cgs-table thead tr { border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); text-align: left; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
-  .cgs-table th, .cgs-table td { padding: 0.5rem; }
-  .cgs-table tbody tr { border-bottom: 1px solid var(--border-subtle); }
-  .cgs-table tbody tr:last-child { border-bottom: 0; }
-  .cgs-table tbody tr:hover { background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); }
-  .cgs-table tbody tr.is-cur { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
+  .cgs-table { min-width: 560px; }
   .r { text-align: right; }
   .cgs-row-head, .cgs-row-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; color: var(--ink); }
   .cgs-row-sub { margin-top: 0.25rem; }

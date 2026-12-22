@@ -85,7 +85,7 @@
 <section data-tour="essence-step1" class="ef-panel eq-panel">
   <div class="eq-head">
     <div class="eq-title-row">
-      <span class="eq-num">1</span>
+      <span class="ef-step-num">1</span>
       <h1>待刷基质武器</h1>
       <span class="ef-badge tabular-nums">{activeTargetIds.length} / {selectedIds.length}</span>
     </div>
@@ -167,7 +167,6 @@
   .eq-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .eq-title-row { display: flex; align-items: center; gap: 0.45rem; }
   .eq-title-row h1 { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--ink); }
-  .eq-num { display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.25rem; border-radius: 999px; background: var(--ink); color: var(--surface); font-size: 0.6875rem; font-weight: 700; }
   .eq-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .eq-list { border-radius: 4px; border: 1px solid var(--border); background: var(--surface-raised); overflow: hidden; }
 </style>

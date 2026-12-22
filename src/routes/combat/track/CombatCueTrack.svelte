@@ -76,7 +76,7 @@
           {#each store.derivedPolicyMetas as meta (meta.key)}
             <div class="cct-pol-card">
               <div class="cct-pol-title">
-                <OperatorAvatar name={meta.operatorName} size="xs" />
+                <OperatorAvatar name={meta.operatorId} size="xs" />
                 <strong>{meta.title}</strong>
               </div>
               <p>{meta.detail}</p>
@@ -101,7 +101,7 @@
             {cueByProgramIdx}
             controllerChains={solution.multiLane.controllerChains}
             panels={solution.panels}
-            mainControlOperator={solution.mainControlOperator}
+            mainControlOperatorId={store.mainControlOperatorId}
             selectedStepIndex={ui.selectedStepIndex}
             onToggleExpand={(key, next) => (expandedSections[key] = next)}
             onSelectStep={handleSelectStep}

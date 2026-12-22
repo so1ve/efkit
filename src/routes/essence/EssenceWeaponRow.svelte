@@ -11,7 +11,7 @@
 <script lang="ts">
   import { Check, Crosshair, Plus, Trash2 } from "@lucide/svelte";
   import type { EssenceWeapon } from "#lib/domains/essence/catalog";
-  import { OPERATOR_META, resolveOperatorId } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
@@ -51,7 +51,7 @@
   let dropEdge = $state<"before" | "after" | null>(null);
 
   const fallbackOpId = $derived(
-    resolveOperatorId(weapon.signatureFor[0] ?? weapon.recommendedFor[0]),
+    weapon.signatureFor[0] ?? weapon.recommendedFor[0] ?? null,
   );
   const sigOpId = $derived(equippedOwner?.operatorId ?? fallbackOpId);
   const sigOpName = $derived(sigOpId ? OPERATOR_META[sigOpId].name : undefined);

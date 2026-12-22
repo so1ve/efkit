@@ -16,6 +16,7 @@
     PROFESSION_LABELS,
   } from "#lib/domains/combat/catalog";
   import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref } from "#lib/routes";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { ELITE_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
@@ -57,7 +58,7 @@
   const operatorTabs = $derived<readonly TabItem<string>[]>(
     combatStore.resolvedSquad.map((s, idx) => ({
       value: String(idx),
-      label: s.operatorName,
+      label: OPERATOR_META[s.operatorId].name,
       badge: `0${idx + 1}`,
     })),
   );

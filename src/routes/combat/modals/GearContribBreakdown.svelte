@@ -96,13 +96,13 @@
   );
 </script>
 
-<div class="gcb-tbl">
-  <div class="gcb-tbl-head">
+<div class="ef-panel ef-panel--clip">
+  <div class="ef-panel-head gcb-tbl-head">
     <span>{scope === "all_gear" ? "穿戴装备与武器常驻属性加成总计" : "4件金装与套装常驻属性加成总计"}</span>
     <small>共 {visibleAgg.length} 项</small>
   </div>
   {#if visibleAgg.length > 0}
-    <div class="gcb-agg-grid">
+    <div class="ef-grid-2 gcb-agg-grid">
       {#each visibleAgg as row (row.key)}
         {const total = $derived(scope === "equips_only" ? row.equipVal + row.suitVal : row.equipVal + row.suitVal + row.weaponVal)}
         <div class="gcb-tbl-row tabular-nums">
@@ -129,13 +129,13 @@
   {#if primarySuit.suit}<p>{primarySuit.suit.desc}</p>{/if}
 </div>
 
-<div class="gcb-eq-grid">
+<div class="ef-grid-2">
   {#each SLOT_TITLES as slotTitle, idx (`${slotTitle}-${idx}`)}
     {const eq = $derived(getEquipById(resolved.equipIds[idx] ?? ""))}
     {const part = $derived(SLOT_PARTS[idx] ?? 2)}
     {const isLocked = $derived(resolved.equipSources[idx] === "locked")}
     {const inSuit = $derived(Boolean(primarySuit.active && eq?.suitId && eq.suitId === primarySuit.suit?.id))}
-    <div class="gcb-eq-card">
+    <div class="ef-panel gcb-eq-card">
       <div class="gcb-eq-top">
         <div class="gcb-eq-id">
           <EquipThumb equipOrId={eq} {part} size="lg" inActiveSuit={inSuit} source={resolved.equipSources[idx]} />
@@ -169,7 +169,7 @@
 </div>
 
 {#if weapon}
-  <div class="gcb-wpn-box">
+  <div class="ef-panel gcb-wpn-box">
     <div class="gcb-wpn-head">
       <div class="gcb-eq-id">
         <EnhancedImg picture={getWeaponPicture(weapon.icon)} alt={weapon.name} class="gcb-wpn-ic" />
@@ -199,11 +199,9 @@
 {/if}
 
 <style>
-  .gcb-tbl { border-radius: 6px; border: 1px solid var(--border); background: var(--surface); overflow: hidden; }
-  .gcb-tbl-head { display: flex; align-items: center; justify-content: space-between; padding: 0.45rem 0.75rem; border-bottom: 1px solid var(--border-subtle); background: var(--surface-subtle); font-size: 0.75rem; font-weight: 700; }
+  .gcb-tbl-head { padding: 0.45rem 0.75rem; background: var(--surface-subtle); font-size: 0.75rem; font-weight: 700; }
   .gcb-tbl-head small { font-weight: 500; color: var(--ink-muted); }
-  .gcb-agg-grid { display: grid; grid-template-columns: 1fr; }
-  @media (min-width: 640px) { .gcb-agg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .gcb-agg-grid { gap: 0; }
   .gcb-tbl-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border-subtle); font-size: 0.75rem; }
   .gcb-bold { font-weight: 700; color: var(--ink); }
   .gcb-ok { color: var(--ok); }
@@ -212,9 +210,7 @@
   .gcb-suit-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; font-size: 0.75rem; }
   :global(.gcb-suit-ic) { width: 1.75rem; height: 1.75rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); object-fit: contain; padding: 2px; }
   .gcb-suit-box p { margin: 0.375rem 0 0; font-size: 0.75rem; line-height: 1.5; color: var(--ink-secondary); white-space: pre-line; }
-  .gcb-eq-grid { display: grid; grid-template-columns: 1fr; gap: 0.625rem; }
-  @media (min-width: 640px) { .gcb-eq-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .gcb-eq-card { border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 0.625rem; }
+  .gcb-eq-card { padding: 0.625rem; }
   .gcb-eq-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-subtle); }
   .gcb-eq-id { display: flex; min-width: 0; align-items: center; gap: 0.5rem; }
   .gcb-eq-meta { display: flex; flex-direction: column; min-width: 0; font-size: 0.75rem; }
@@ -225,7 +221,7 @@
   .gcb-eq-def dd, .gcb-eq-mod dd { margin: 0; font-weight: 700; }
   .gcb-eq-mod { display: flex; align-items: center; justify-content: space-between; padding: 0 0.25rem; }
   .gcb-eq-mod dt small { margin-left: 0.25rem; font-size: 0.656rem; color: var(--ink-muted); }
-  .gcb-wpn-box { border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 0.75rem; }
+  .gcb-wpn-box { padding: 0.75rem; }
   .gcb-wpn-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-subtle); }
   :global(.gcb-wpn-ic) { width: 2.25rem; height: 2.25rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); object-fit: contain; padding: 2px; }
   .gcb-wpn-head strong { display: block; font-size: 0.8rem; }

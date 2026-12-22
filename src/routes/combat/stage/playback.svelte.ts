@@ -1,6 +1,7 @@
 import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
 import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
 import type { OperatorCombatLoadout } from "#lib/domains/combat/types";
+import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import {
   interpolatePlaybackFrame,
   type PlaybackFrameSnapshot,
@@ -40,7 +41,7 @@ export interface CombatPlaybackController {
 export function createCombatPlayback(opts: {
   getSolution: () => TierSolutionReport | null;
   getSquad: () => readonly OperatorCombatLoadout[];
-  getMainControlOp: () => string;
+  getMainControlOperatorId: () => OperatorId;
   getEnemyId: () => string;
   getEnemyLevel: () => number;
   getSelectedStepIndex: () => number | null;
@@ -64,14 +65,16 @@ export function createCombatPlayback(opts: {
     return en.hpByLevel[lvIdx] ?? 1_500_000;
   });
 
-  const playbackWindow = $derived(buildPlaybackWindow(opts.getSolution()));
+  const playbackWindow = $derived(
+    buildPlaybackWindow(opts.getSolution(), opts.getSquad()),
+  );
 
   const playbackFrame = $derived(
     interpolatePlaybackFrame(
       opts.getSolution(),
       playbackWindow,
       opts.getSquad(),
-      opts.getMainControlOp(),
+      opts.getMainControlOperatorId(),
       playTimeSec,
       targetMaxHp,
     ),

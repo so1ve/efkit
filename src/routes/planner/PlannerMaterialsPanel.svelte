@@ -36,13 +36,13 @@
   ]);
 </script>
 
-<aside data-tour="planner-step2" class="ef-panel pm-aside">
-  <header class="pm-head">
+<aside data-tour="planner-step2" class="ef-panel ef-panel--clip">
+  <header class="ef-panel-head">
     <div class="pm-step">
-      <span class="pm-num">2</span>
+      <span class="ef-step-num">2</span>
       <h2>扣减库存与刷本路线</h2>
     </div>
-    <span class="pm-muted tabular-nums">待刷 {missingCount} / {allRowCount} 项</span>
+    <span class="ef-sec-meta tabular-nums">待刷 {missingCount} / {allRowCount} 项</span>
   </header>
 
   <div data-tour="planner-views" class="pm-tabs">
@@ -63,18 +63,6 @@
 </aside>
 
 <style>
-  .pm-aside { overflow: hidden; }
-  .pm-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-    padding: 0.625rem 0.875rem; border-bottom: 1px solid var(--border-subtle);
-  }
   .pm-step { display: flex; align-items: center; gap: 0.5rem; }
-  .pm-step h2 { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--ink); }
-  .pm-num {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 1.25rem; height: 1.25rem; border-radius: 999px;
-    background: var(--ink); color: var(--surface); font-size: 0.6875rem; font-weight: 700;
-  }
-  .pm-muted { font-size: 0.6875rem; color: var(--ink-muted); }
   .pm-tabs { padding: 0 0.625rem; }
 </style>

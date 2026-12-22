@@ -3,6 +3,7 @@
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import type { ResolvedRole, RoleIntent, SlotRoleReport } from "#lib/domains/combat/api.gen";
   import { RESOLVED_ROLE_LABELS, ROLE_INTENT_LABELS } from "#lib/domains/combat/catalog";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
 
   const MANUAL_ROLES: readonly Exclude<RoleIntent, "auto">[] = [
     "primary_core",
@@ -11,18 +12,19 @@
   ];
 
   let {
-    operatorName,
+    operatorId,
     roleIntent,
     roleReport,
     onchange,
   }: {
-    operatorName: string;
+    operatorId: OperatorId;
     roleIntent: RoleIntent;
     roleReport?: SlotRoleReport;
     onchange: (next: RoleIntent) => void;
   } = $props();
 
   let open = $state(false);
+  const operatorLabel = $derived(OPERATOR_META[operatorId].name);
 
   const resolvedRole = $derived<ResolvedRole>(roleReport?.resolved ?? "sub_core");
   const isAuto = $derived(roleIntent === "auto");
@@ -36,12 +38,12 @@
   );
 </script>
 
-<ResponsivePopover bind:open title="{operatorName} 战术定位" align="end" panelClass="rip-pop">
+<ResponsivePopover bind:open title="{operatorLabel} 战术定位" align="end" panelClass="rip-pop">
   {#snippet trigger({ props })}
     <button
       {...props}
       type="button"
-      aria-label="{operatorName} 战术定位"
+      aria-label="{operatorLabel} 战术定位"
       title={titleText}
       class={["rip-btn", isAuto ? "is-auto" : "is-manual"]}
     >

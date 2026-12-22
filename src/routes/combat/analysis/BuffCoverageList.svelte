@@ -7,10 +7,10 @@
   let { items }: { items: readonly SynergyBuffCoverageItem[] } = $props();
 </script>
 
-<section class="bcl-card">
-  <div class="bcl-head">
-    <h2 class="bcl-title">团队协同增益与脆弱</h2>
-    <span class="bcl-meta tabular-nums">共 {items.length} 项生效</span>
+<section class="ef-card">
+  <div class="ef-sec-head">
+    <h2 class="ef-sec-title">团队协同增益与脆弱</h2>
+    <span class="ef-sec-meta bcl-meta tabular-nums">共 {items.length} 项生效</span>
   </div>
 
   {#if items.length === 0}
@@ -21,8 +21,8 @@
         <div class="bcl-item">
           <div class="bcl-row">
             <div class="bcl-left">
-              {#if b.ownerName}
-                <OperatorAvatar name={b.ownerName} size="xs" />
+              {#if b.ownerOperatorId}
+                <OperatorAvatar name={b.ownerOperatorId} size="xs" />
               {:else}
                 <Sparkles size={14} class="bcl-ico-muted" />
               {/if}
@@ -47,11 +47,7 @@
 </section>
 
 <style>
-  .bcl-card { border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 0.875rem; }
-  @media (min-width: 640px) { .bcl-card { padding: 1rem; } }
-  .bcl-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.625rem; }
-  .bcl-title { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
-  .bcl-meta { font-size: 0.6875rem; color: var(--ink-muted); white-space: nowrap; }
+  .bcl-meta { white-space: nowrap; }
   .bcl-empty { padding: 1.25rem 0; text-align: center; font-size: 0.75rem; color: var(--ink-muted); }
   .bcl-list { margin-top: 0.625rem; display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.75rem; }
   .bcl-item { display: flex; flex-direction: column; gap: 0.25rem; }

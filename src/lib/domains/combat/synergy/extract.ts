@@ -1,3 +1,8 @@
+import {
+  OPERATOR_ID,
+  resolveOperatorId,
+  type OperatorId,
+} from "#lib/domains/operators/operators.gen";
 import type {
   BuffCoverageSpan,
   CueInstructionReport,
@@ -13,6 +18,7 @@ import type { CombatElement, OperatorCombatLoadout } from "../types";
 import type {
   SquadSynergyFacts,
   SynergyBuffCoverageItem,
+  SynergyDeficitChargeItem,
   SynergyOperatorLoopItem,
   SynergyTriggerEdge,
   SynergyUnmetTrigger,
@@ -20,10 +26,22 @@ import type {
 
 interface PromptOpening {
   slot: number;
-  operatorName: string;
   reason: string;
   openedElapsedMs: number;
   controllerSlot: number;
+}
+
+function resolveSlotOperatorId(
+  squad: readonly OperatorCombatLoadout[],
+  slot: number,
+  rawId?: string | null,
+): OperatorId {
+  return (
+    resolveOperatorId(rawId) ??
+    squad[slot]?.operatorId ??
+    squad[0]?.operatorId ??
+    OPERATOR_ID.endministrator
+  );
 }
 
 function cleanTriggerHint(raw: string): string {
@@ -104,7 +122,6 @@ function extractPromptOpenings(solution: TierSolutionReport): PromptOpening[] {
       if (isFresh) {
         openings.push({
           slot: p.slot,
-          operatorName: p.operatorName,
           reason: p.reason,
           openedElapsedMs: kf.elapsedMs,
           controllerSlot: kf.controllerSlot,
@@ -127,24 +144,27 @@ function resolveTriggerSource(
   opening: PromptOpening | undefined,
   squad: readonly OperatorCombatLoadout[],
   solution: TierSolutionReport,
+  panelBySlot: ReadonlyMap<number, OperatorPanelReport>,
 ): {
   fromSlot: number;
-  fromName: string;
+  fromOperatorId: OperatorId;
   sourceAction: string;
   reason: string;
   hasRuntimePromptReason: boolean;
 } {
   const hasRuntimePromptReason = Boolean(opening?.reason);
-  const catOp = getCombatOperator(comboCue.operatorId || comboCue.operatorName);
-  const activeStance = solution.panels.find(
-    (p) => p.operatorName === comboCue.operatorName,
-  )?.activeStance;
+  const comboOpId = resolveSlotOperatorId(squad, comboCue.slot, comboCue.operatorId);
+  const catOp = getCombatOperator(comboOpId);
+  const activeStance = panelBySlot.get(comboCue.slot)?.activeStance;
   const fallbackTrigger = resolveInterpolatedTriggerHint(catOp, undefined, activeStance);
   const reason = opening?.reason || fallbackTrigger;
   const openMs = opening?.openedElapsedMs ?? comboCue.pressElapsedMs;
   const ctrlSlot = opening?.controllerSlot ?? solution.mainControlSlot;
-  const ctrlName =
-    squad[ctrlSlot]?.operatorName || solution.mainControlOperator;
+  const ctrlOpId = resolveSlotOperatorId(
+    squad,
+    ctrlSlot,
+    solution.mainControlOperatorId,
+  );
 
   if (
     reason.includes("重击") ||
@@ -153,7 +173,7 @@ function resolveTriggerSource(
   ) {
     return {
       fromSlot: ctrlSlot,
-      fromName: ctrlName,
+      fromOperatorId: ctrlOpId,
       sourceAction: "重击",
       reason,
       hasRuntimePromptReason,
@@ -173,7 +193,7 @@ function resolveTriggerSource(
     if (priorCombo) {
       return {
         fromSlot: priorCombo.slot,
-        fromName: priorCombo.operatorName,
+        fromOperatorId: resolveSlotOperatorId(squad, priorCombo.slot, priorCombo.operatorId),
         sourceAction: "连携",
         reason,
         hasRuntimePromptReason,
@@ -196,7 +216,7 @@ function resolveTriggerSource(
         : undefined;
     return {
       fromSlot: chosen.slot,
-      fromName: chosen.operatorName,
+      fromOperatorId: resolveSlotOperatorId(squad, chosen.slot),
       sourceAction: matchedCue
         ? shortActionLabel(matchedCue)
         : chosen.label.includes("重击")
@@ -221,7 +241,7 @@ function resolveTriggerSource(
         : priorCues[priorCues.length - 1];
     return {
       fromSlot: chosen.slot,
-      fromName: chosen.operatorName,
+      fromOperatorId: resolveSlotOperatorId(squad, chosen.slot, chosen.operatorId),
       sourceAction: shortActionLabel(chosen),
       reason,
       hasRuntimePromptReason,
@@ -230,7 +250,7 @@ function resolveTriggerSource(
 
   return {
     fromSlot: comboCue.slot,
-    fromName: comboCue.operatorName,
+    fromOperatorId: comboOpId,
     sourceAction: "自触发",
     reason,
     hasRuntimePromptReason,
@@ -241,6 +261,7 @@ function buildTriggerEdges(
   squad: readonly OperatorCombatLoadout[],
   solution: TierSolutionReport,
   openings: readonly PromptOpening[],
+  panelBySlot: ReadonlyMap<number, OperatorPanelReport>,
 ): SynergyTriggerEdge[] {
   const edgeMap = new Map<
     string,
@@ -258,7 +279,8 @@ function buildTriggerEdges(
       }
     }
 
-    const src = resolveTriggerSource(cue, matchedOpening, squad, solution);
+    const src = resolveTriggerSource(cue, matchedOpening, squad, solution, panelBySlot);
+    const toOperatorId = resolveSlotOperatorId(squad, cue.slot, cue.operatorId);
     const key = `${src.fromSlot}->${cue.slot}::${src.sourceAction}`;
     const existing = edgeMap.get(key);
     if (existing) {
@@ -270,9 +292,9 @@ function buildTriggerEdges(
     } else {
       edgeMap.set(key, {
         fromSlot: src.fromSlot,
-        fromName: src.fromName,
+        fromOperatorId: src.fromOperatorId,
         toSlot: cue.slot,
-        toName: cue.operatorName,
+        toOperatorId,
         reason: src.reason,
         sourceAction: src.sourceAction,
         castCount: 1,
@@ -340,8 +362,8 @@ function extractBuffCoverage(
         label: g.label,
         category: g.category,
         ownerSlot: g.ownerSlot,
-        ownerName:
-          g.ownerSlot != null ? (squad[g.ownerSlot]?.operatorName ?? null) : null,
+        ownerOperatorId:
+          g.ownerSlot != null ? (squad[g.ownerSlot]?.operatorId ?? null) : null,
         element: g.element,
         valueLabel: g.valueLabel,
         uptimePct,
@@ -364,13 +386,19 @@ export function extractSquadSynergyFacts(
     openingCountBySlot.set(op.slot, (openingCountBySlot.get(op.slot) ?? 0) + 1);
   }
 
-  const edges = buildTriggerEdges(squad, solution, openings);
-
   const panelBySlot = new Map<number, OperatorPanelReport>();
-  for (const p of solution.panels) {
-    const idx = squad.findIndex((s) => s.operatorName === p.operatorName);
-    if (idx >= 0) panelBySlot.set(idx, p);
-  }
+  solution.panels.forEach((p, panelIdx) => {
+    const pid = resolveOperatorId(p.operatorId);
+    const idx = pid ? squad.findIndex((s) => s.operatorId === pid) : -1;
+    if (idx >= 0) {
+      panelBySlot.set(idx, p);
+    } else if (panelIdx < squad.length) {
+      panelBySlot.set(panelIdx, p);
+    }
+  });
+
+  const edges = buildTriggerEdges(squad, solution, openings, panelBySlot);
+
   const roleBySlot = new Map<number, string>();
   for (const r of solution.resolvedRoles) {
     roleBySlot.set(
@@ -401,10 +429,9 @@ export function extractSquadSynergyFacts(
 
   for (let slot = 0; slot < squad.length; slot += 1) {
     const s = squad[slot];
-    if (!s.operatorName) continue;
     totalSlots += 1;
 
-    const catOp = getCombatOperator(s.operatorId || s.operatorName);
+    const catOp = getCombatOperator(s.operatorId);
     const contrib = contribBySlot.get(slot);
     const panel = panelBySlot.get(slot);
     const hint = catOp
@@ -440,7 +467,7 @@ export function extractSquadSynergyFacts(
       comboStatus = "idle";
       unmetTriggers.push({
         slot,
-        operatorName: s.operatorName,
+        operatorId: s.operatorId,
         kind: "idle_slot",
         reason: `整轮 0 战技 / 0 连携 / 0 终结（未参与循环）。连携条件：${hint}`,
       });
@@ -449,7 +476,7 @@ export function extractSquadSynergyFacts(
         comboStatus = "reactive_hit";
         unmetTriggers.push({
           slot,
-          operatorName: s.operatorName,
+          operatorId: s.operatorId,
           kind: "reactive_hit",
           reason: `${hint}（标准测伤木桩不主动攻击，默认 0 次触发）`,
         });
@@ -458,7 +485,7 @@ export function extractSquadSynergyFacts(
         const openedCount = openingCountBySlot.get(slot) ?? 0;
         unmetTriggers.push({
           slot,
-          operatorName: s.operatorName,
+          operatorId: s.operatorId,
           kind: openedCount > 0 ? "unused_prompt" : "missing_prereq",
           reason:
             openedCount > 0
@@ -468,24 +495,24 @@ export function extractSquadSynergyFacts(
       }
     }
 
-    const triggeredBy = [
+    const triggeredBy: Array<OperatorId | "self"> = [
       ...new Set(
         edges
           .filter((e) => e.toSlot === slot)
-          .map((e) => (e.isSelfTrigger ? "自触发" : e.fromName)),
+          .map((e) => (e.isSelfTrigger ? ("self" as const) : e.fromOperatorId)),
       ),
     ];
-    const triggersOthers = [
+    const triggersOthers: OperatorId[] = [
       ...new Set(
         edges
           .filter((e) => e.fromSlot === slot && !e.isSelfTrigger)
-          .map((e) => e.toName),
+          .map((e) => e.toOperatorId),
       ),
     ];
 
     operatorLoops.push({
       slot,
-      operatorName: s.operatorName,
+      operatorId: s.operatorId,
       element: catOp?.element ?? "Physical",
       roleLabel: roleBySlot.get(slot) ?? "成员",
       activeStance: panel?.activeStance ?? null,
@@ -543,7 +570,7 @@ export function extractSquadSynergyFacts(
 
   const battleInflictElemSet = new Set<CombatElement>();
   for (const s of squad) {
-    const catOp = getCombatOperator(s.operatorId || s.operatorName);
+    const catOp = getCombatOperator(s.operatorId);
     if (!catOp) continue;
     for (const tag of catOp.skills.battle.tags) {
       if (tag === "fireinflict") battleInflictElemSet.add("Fire");
@@ -559,9 +586,15 @@ export function extractSquadSynergyFacts(
   const activeSpRecovery = Math.max(0, solution.spRecoveredTotal - naturalRegen);
   const castsPer10s = totalSkillCastsAll / Math.max(1, durSec / 10);
 
-  const deficitChargeRows = solution.chargeBySlot.filter(
-    (c) => c.status === "deficit",
-  );
+  const deficitChargeRows: SynergyDeficitChargeItem[] = solution.chargeBySlot
+    .filter((c) => c.status === "deficit")
+    .map((c) => ({
+      slot: c.slot,
+      operatorId: resolveSlotOperatorId(squad, c.slot, c.operatorId),
+      actualEff: c.actualEff,
+      requiredEff: c.requiredEff,
+      marginPctPoints: c.marginPctPoints,
+    }));
   const chargeTights = solution.chargeBySlot.filter(
     (c) => c.status === "tight",
   ).length;
@@ -601,7 +634,7 @@ export function extractSquadSynergyFacts(
     chargeDeficits: deficitChargeRows.length,
     chargeTights,
     deficitChargeRows,
-    slot0OperatorName: squad[0]?.operatorName || null,
+    slot0OperatorId: squad[0]?.operatorId ?? null,
     nonInfoIssues,
   };
 }

@@ -234,7 +234,7 @@ export function resolveOwnerPalette(
   squad: readonly OperatorCombatLoadout[],
 ): ElemPalette {
   const member = squad[ownerSlot];
-  const elem = member ? getCombatOperator(member.operatorId || member.operatorName)?.element : undefined;
+  const elem = member ? getCombatOperator(member.operatorId)?.element : undefined;
   if (elem) return ELEM_PALETTES[elem];
   if (visualTag.includes("water") || visualTag.includes("frost")) return ELEM_PALETTES.Cryst;
   if (visualTag.includes("matrix") || visualTag.includes("nature")) return ELEM_PALETTES.Natural;

@@ -3,6 +3,7 @@
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { OperatorMasteryPriorityReport } from "#lib/domains/combat/api.gen";
   import { getCombatOperator } from "#lib/domains/combat/catalog";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
 
@@ -62,7 +63,7 @@
     </div>
   </div>
 
-  <div class="sle-grid">
+  <div class="ef-grid-4 sle-grid">
     {#each SKILL_SPECS as spec (spec.key)}
       {const skEntry = $derived(op?.skills[spec.key])}
       {const mastery = $derived(masteryReport?.skills[spec.idx])}
@@ -84,7 +85,7 @@
           compact
           highlightMastery
           surface="raised"
-          ariaLabel="{resolved.operatorName} {spec.label}等级"
+          ariaLabel="{OPERATOR_META[resolved.operatorId].name} {spec.label}等级"
           class="sle-sel"
           onchange={(lv) => setSkillLevel(spec.idx, lv)}
         />
@@ -98,8 +99,7 @@
   .sle-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem; }
   .sle-left, .sle-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
   .sle-lbl { font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary); }
-  .sle-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.375rem; padding-top: 0.2rem; }
-  @media (min-width: 640px) { .sle-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .sle-grid { gap: 0.375rem; padding-top: 0.2rem; }
   .sle-card {
     position: relative; display: flex; flex-direction: column; gap: 0.3rem;
     border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.375rem;

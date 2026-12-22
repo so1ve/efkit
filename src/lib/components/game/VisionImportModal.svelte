@@ -2,11 +2,12 @@
   import { Camera, Check, ImagePlus, Loader2 } from "@lucide/svelte";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import {
-    scanInventoryScreenshot,
-    scanRosterScreenshot,
+    scanInventoryInWorker,
+    scanRosterInWorker,
     type RecognizedInventoryHit,
     type RecognizedRosterHit,
-  } from "#lib/domains/vision/scanner";
+    type VisionScanProgress,
+  } from "#lib/domains/vision/vision-client";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import { pickFiles } from "#lib/utils/file";
@@ -22,32 +23,49 @@
     kind: "inventory" | "roster";
     onApplyInventory?: (updates: Record<string, number>, mergeMode: "merge" | "replace") => void;
     onApplyRoster?: (
-      updates: Array<{ id: OperatorId; name: string; elite: number; level: number }>,
+      updates: Array<{ id: OperatorId; elite: number; level: number }>,
       mergeMode: "merge" | "replace",
     ) => void;
   } = $props();
 
   let busy = $state(false);
+  let scanProgress = $state<VisionScanProgress | null>(null);
   let error = $state<string | null>(null);
   let invHits = $state<RecognizedInventoryHit[]>([]);
   let rosterHits = $state<RecognizedRosterHit[]>([]);
   let mergeMode = $state<"merge" | "replace">("merge");
   let shotCount = $state(0);
 
+  const busyLabel = $derived.by(() => {
+    if (!scanProgress) return "正在后台线程比对图标与数字特征...";
+    if (scanProgress.phase === "templates") return "正在后台线程加载图标模板...";
+    if (scanProgress.total > 1) {
+      const current = Math.min(scanProgress.completed + 1, scanProgress.total);
+      return `正在后台线程识别第 ${current} / ${scanProgress.total} 张截图...`;
+    }
+    return "正在后台线程比对图标与数字特征...";
+  });
+
   function triggerPickImages() {
+    if (busy) return;
     void pickFiles({ accept: "image/*", multiple: true }).then((files) => {
       if (files.length > 0) void processFiles(files);
     });
   }
 
   async function processFiles(files: File[]) {
+    if (busy) return;
     const images = files.filter((f) => f.type.startsWith("image/"));
     if (images.length === 0) return;
     busy = true;
+    scanProgress = null;
     error = null;
+    const handleProgress = (progress: VisionScanProgress) => {
+      scanProgress = progress;
+    };
     try {
       if (kind === "inventory") {
-        const fresh = await scanInventoryScreenshot(images);
+        const fresh = await scanInventoryInWorker(images, handleProgress);
         shotCount += images.length;
         if (fresh.length === 0) {
           error = "未在截图中匹配到养成材料图标。请截取游戏背包材料网格（或清晰局部截图）再试。";
@@ -57,7 +75,7 @@
           invHits = [...map.values()].sort((a, b) => b.rarity - a.rarity);
         }
       } else {
-        const fresh = await scanRosterScreenshot(images);
+        const fresh = await scanRosterInWorker(images, handleProgress);
         shotCount += images.length;
         if (fresh.length === 0) {
           error = "未在截图中匹配到干员头像。请截取游戏干员列表网格（或包含干员头像的截图）再试。";
@@ -71,11 +89,12 @@
       error = err instanceof Error ? err.message : "截图识别失败";
     } finally {
       busy = false;
+      scanProgress = null;
     }
   }
 
   function handleWindowPaste(e: ClipboardEvent) {
-    if (!open) return;
+    if (!open || busy) return;
     const items = e.clipboardData?.items;
     if (!items) return;
     const files: File[] = [];
@@ -109,7 +128,7 @@
       onApplyRoster(
         rosterHits
           .filter((h) => h.selected)
-          .map((h) => ({ id: h.operatorId, name: h.operatorName, elite: h.elite, level: h.level })),
+          .map((h) => ({ id: h.operatorId, elite: h.elite, level: h.level })),
         mergeMode,
       );
     }
@@ -127,8 +146,10 @@
   <div class="vis-body">
     <div
       role="button"
-      tabindex="0"
-      class="vis-dropzone"
+      tabindex={busy ? -1 : 0}
+      aria-busy={busy}
+      aria-disabled={busy}
+      class={["vis-dropzone", busy && "is-busy"]}
       ondragover={(e) => e.preventDefault()}
       ondrop={(e) => {
         e.preventDefault();
@@ -144,7 +165,15 @@
     >
       {#if busy}
         <span class="ef-spin"><Loader2 size={20} /></span>
-        <span class="vis-dz-title">正在本地比对图标与数字特征...</span>
+        <span class="vis-dz-title tabular-nums">{busyLabel}</span>
+        {#if scanProgress && scanProgress.phase === "scanning" && scanProgress.total > 1}
+          <div class="vis-progress-track" aria-hidden="true">
+            <div
+              class="vis-progress-fill"
+              style:width={`${Math.round((scanProgress.completed / scanProgress.total) * 100)}%`}
+            ></div>
+          </div>
+        {/if}
       {:else}
         <ImagePlus size={20} />
         <div class="vis-dz-title">直接按 Ctrl+V 粘贴剪贴板截图，或点击 / 拖入多张截图</div>
@@ -159,7 +188,7 @@
     {/if}
 
     {#if error}
-      <div class="vis-err">{error}</div>
+      <div class="ef-banner ef-banner--warn vis-err">{error}</div>
     {/if}
 
     {#if hasResults}
@@ -218,15 +247,20 @@
     color: var(--ink-secondary);
     transition: border-color 0.14s ease, background-color 0.14s ease;
   }
-  .vis-dropzone:hover { border-color: var(--accent); background: var(--accent-bg); }
+  .vis-dropzone:hover:not(.is-busy) { border-color: var(--accent); background: var(--accent-bg); }
+  .vis-dropzone.is-busy { cursor: progress; opacity: 0.85; }
   .vis-dz-title { font-size: 0.75rem; font-weight: 600; color: var(--ink); }
   .vis-dz-sub { font-size: 0.6875rem; color: var(--ink-muted); }
-  .vis-meta { display: flex; gap: 0.5rem; }
-  .vis-err {
-    padding: 0.5rem 0.75rem; border-radius: 4px;
-    border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
-    background: var(--warn-bg); color: var(--warn); font-size: 0.75rem;
+  .vis-progress-track {
+    width: min(14rem, 100%); height: 4px; margin-top: 0.25rem;
+    border-radius: 999px; background: var(--border); overflow: hidden;
   }
+  .vis-progress-fill {
+    height: 100%; border-radius: 999px; background: var(--accent);
+    transition: width 0.16s ease;
+  }
+  .vis-meta { display: flex; gap: 0.5rem; }
+  .vis-err { color: var(--warn); }
   .vis-footer {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
     gap: 0.5rem; padding-top: 0.75rem; margin-top: 0.25rem;

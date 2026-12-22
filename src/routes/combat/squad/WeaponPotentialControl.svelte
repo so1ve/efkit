@@ -2,16 +2,17 @@
   import { ChevronDown } from "@lucide/svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import WeaponRankEditor from "../modals/WeaponRankEditor.svelte";
 
   let {
-    operatorName,
+    operatorId,
     weaponId,
     weaponRanks,
     align = "right",
     onChangeRanks,
   }: {
-    operatorName: string;
+    operatorId: OperatorId;
     weaponId: string;
     weaponRanks: readonly [number, number, number];
     align?: "left" | "right";
@@ -19,6 +20,7 @@
   } = $props();
 
   let open = $state(false);
+  const operatorLabel = $derived(OPERATOR_META[operatorId].name);
 
   const info = $derived(decomposeWeaponRanks(weaponRanks));
   const potShort = $derived(formatWeaponPotentialLabel(info.potential));
@@ -35,7 +37,7 @@
 <div class="wpc-wrap">
   <ResponsivePopover
     bind:open
-    title="{operatorName} 武器潜能与基质"
+    title="{operatorLabel} 武器潜能与基质"
     align={align === "right" ? "end" : "start"}
     panelClass="wpc-panel"
   >
@@ -43,7 +45,7 @@
       <button
         {...props}
         type="button"
-        aria-label="{operatorName} 武器潜能与基质"
+        aria-label="{operatorLabel} 武器潜能与基质"
         title="武器潜能: {potShort} / 词条等级 {info.ranks.join('/')}（点击调整潜能 0-5 与基质词条）"
         class={[
           "wpc-trigger tabular-nums",
@@ -56,7 +58,7 @@
       </button>
     {/snippet}
 
-    <WeaponRankEditor {operatorName} {weaponId} {weaponRanks} {onChangeRanks} />
+    <WeaponRankEditor {operatorId} {weaponId} {weaponRanks} {onChangeRanks} />
   </ResponsivePopover>
 </div>
 

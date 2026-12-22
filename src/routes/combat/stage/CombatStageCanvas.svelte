@@ -12,7 +12,7 @@
   } from "#lib/domains/combat/stage/primitives";
   import { configureStageCanvas, renderCombatStageFrame } from "#lib/domains/combat/stage/renderer";
   import type { OperatorCombatLoadout } from "#lib/domains/combat/types";
-  import { resolveOperatorPortrait } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { getEnemyImageUrl } from "#lib/utils/assets/urls";
@@ -21,7 +21,7 @@
 
   let {
     squad,
-    mainControlOp,
+    mainControlOperatorId,
     enemyId,
     enemyName,
     enemyLevel,
@@ -29,7 +29,7 @@
     onClickComboPrompt,
   }: {
     squad: readonly OperatorCombatLoadout[];
-    mainControlOp: string;
+    mainControlOperatorId: OperatorId;
     enemyId: string;
     enemyName: string;
     enemyLevel: number;
@@ -87,10 +87,10 @@
       frame.stepProgress <= 0.78,
   );
   const cutInAccent = $derived(
-    ELEM_PALETTES[activeStep ? (getCombatOperator(activeStep.operatorId || activeStep.operatorName)?.element ?? "Physical") : "Physical"].mid,
+    ELEM_PALETTES[activeStep ? (getCombatOperator(activeStep.operatorId)?.element ?? "Physical") : "Physical"].mid,
   );
   const cutInPicture = $derived(
-    activeStep ? getOperatorPicture(resolveOperatorPortrait(activeStep.operatorId || activeStep.operatorName)) : undefined,
+    activeStep ? getOperatorPicture(OPERATOR_META[activeStep.operatorId].portrait) : undefined,
   );
 </script>
 
@@ -111,7 +111,8 @@
 
       {#if frame.litComboPrompts.length > 0}
         <div data-testid="lit-combo-qte-overlay" class="cscv-qte-row">
-          {#each frame.litComboPrompts as prompt (`qte-${prompt.stepIndex}-${prompt.operatorName}`)}
+          {#each frame.litComboPrompts as prompt (`qte-${prompt.stepIndex}-${prompt.operatorId}`)}
+            {const opLabel = $derived(OPERATOR_META[prompt.operatorId].name)}
             {const isFiring = $derived(prompt.state === "firing")}
             {const elemAccent = $derived(ELEM_PALETTES[prompt.element].mid)}
             {const ringR = $derived(27)}
@@ -119,12 +120,12 @@
             {const arcOffset = $derived(isFiring ? ringCirc * Math.max(0, prompt.progress - 0.25) * 0.75 : ringCirc * (1 - Math.max(0.18, prompt.progress)))}
             {const firingScale = $derived(isFiring ? (prompt.progress < 0.3 ? 0.9 : 1 + Math.min(0.14, (prompt.progress - 0.3) * 0.28)) : 1)}
             {const firingOpacity = $derived(isFiring ? (prompt.progress <= 0.68 ? 1 : Math.max(0.2, 1 - ((prompt.progress - 0.68) / 0.32) * 0.8)) : 1)}
-            {const opPic = $derived(getOperatorPicture(resolveOperatorPortrait(prompt.operatorName)))}
+            {const opPic = $derived(getOperatorPicture(OPERATOR_META[prompt.operatorId].portrait))}
             <button
               type="button"
               class="cscv-qte-btn"
-              aria-label="{prompt.operatorName} 连携技 {prompt.skillName}"
-              title="{prompt.operatorName}：{prompt.skillName}（{prompt.triggerSource}）"
+              aria-label="{opLabel} 连携技 {prompt.skillName}"
+              title="{opLabel}：{prompt.skillName}（{prompt.triggerSource}）"
               style:opacity={firingOpacity}
               style:transform="scale({firingScale.toFixed(3)})"
               onclick={() => onClickComboPrompt(prompt)}
@@ -135,7 +136,7 @@
                   stroke-dasharray={ringCirc} stroke-dashoffset={arcOffset} />
               </svg>
               <span class={["cscv-qte-pic", isFiring && "is-firing"]}>
-                <EnhancedImg picture={opPic} alt={prompt.operatorName} class="cscv-qte-img" />
+                <EnhancedImg picture={opPic} alt={opLabel} class="cscv-qte-img" />
               </span>
               <span class="cscv-qte-sk">
                 <EnhancedImg picture={getSkillPicture(prompt.skillIcon)} fallbackSrc={prompt.skillIcon} alt="" class="cscv-qte-sk-ic" />
@@ -149,7 +150,7 @@
       {/if}
     </div>
 
-    <StageControlsOverlay {squad} {mainControlOp} {frame} />
+    <StageControlsOverlay {squad} {mainControlOperatorId} {frame} />
   </div>
 </div>
 

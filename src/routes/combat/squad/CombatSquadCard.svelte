@@ -1,5 +1,6 @@
 <script lang="ts">
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { dragState, efDropZone } from "#lib/utils/dnd.svelte";
   import { useCombatUi } from "../context";
@@ -43,8 +44,8 @@
   let isDropOver = $state(false);
 
   const resolved = $derived(combatStore.resolvedSquad[slotIndex]);
-  const squadIds = $derived(combatStore.resolvedSquad.map((s) => s.userInput.operatorId));
-  const squadNames = $derived(combatStore.resolvedSquad.map((s) => s.operatorName));
+  const operatorLabel = $derived(OPERATOR_META[resolved.operatorId].name);
+  const squadIds = $derived(combatStore.resolvedSquad.map((s) => s.operatorId));
   const panel = $derived(
     combatStore.activePanels.find((p) => p?.operatorId === resolved.operatorId) ??
       combatStore.panelsResponse?.panels.find((p) => p?.operatorId === resolved.operatorId) ??
@@ -68,7 +69,7 @@
   const dropHint = $derived.by(() => {
     const d = dragState.active;
     if (!d || !canAcceptSquadCardDrop(d, slotIndex, resolved, isMainControl)) return null;
-    return describeSquadCardDropHint(d, squadNames);
+    return describeSquadCardDropHint(d, squadIds);
   });
 </script>
 
@@ -90,8 +91,7 @@
 
   <SquadCardHeader
     {slotIndex}
-    operatorId={resolved.userInput.operatorId}
-    operatorName={resolved.operatorName}
+    operatorId={resolved.operatorId}
     {roleReport}
     {slot0CdReduceSec}
     {isMainControl}
@@ -99,20 +99,20 @@
     onMoveSlot={(delta) =>
       onMoveSlot ? onMoveSlot(delta) : combatStore.swapSlots(slotIndex, slotIndex + delta)}
     onTogglePinMainControl={() =>
-      combatStore.setPinnedMainControl(isMainPinned ? null : resolved.userInput.operatorId)}
+      combatStore.setPinnedMainControl(isMainPinned ? null : resolved.operatorId)}
     {onCollapseMobile}
   />
 
   <div class="csc-row2">
     <OperatorPickerPopover
-      operatorId={resolved.userInput.operatorId}
+      operatorId={resolved.operatorId}
       squadOperatorIds={squadIds}
       onSelect={(opId) => combatStore.replaceSlotOperator(slotIndex, opId)}
     />
     <SelectMenu
       value={resolved.potential}
       options={POTENTIAL_OPTIONS}
-      ariaLabel="{resolved.operatorName} 潜能"
+      ariaLabel="{operatorLabel} 潜能"
       size="md"
       surface="subtle"
       compact
@@ -122,7 +122,7 @@
         combatStore.updateSlot(slotIndex, { potential: potential as 0 | 1 | 2 | 3 | 4 | 5 }, true)}
     />
     <RoleIntentPopover
-      operatorName={resolved.operatorName}
+      operatorId={resolved.operatorId}
       roleIntent={resolved.roleIntent}
       {roleReport}
       onchange={(next) => combatStore.setSlotRoleIntent(slotIndex, next)}

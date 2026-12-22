@@ -9,6 +9,7 @@
   import type { ScenarioMode } from "#lib/domains/combat/api.gen";
   import { getCombatCatalog, SCENARIO_MODE_LABELS } from "#lib/domains/combat/catalog";
   import type { TargetCount } from "#lib/domains/combat/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getEnemyPicture } from "#lib/utils/assets/enemies";
   import { clampInt } from "#lib/utils/math";
@@ -169,7 +170,7 @@
         {#each combatStore.resolvedSquad as s, idx (idx)}
           {const active = $derived(combatStore.state.pinnedMainControl === s.operatorId)}
           <button type="button" class={["ef-menu-item", active && "is-selected"]} onclick={() => { combatStore.setPinnedMainControl(s.userInput.operatorId); mainCtrlOpen = false; }}>
-            <span class="seb-mc-opt"><OperatorAvatar name={s.operatorId} size="xs" />锁定 0{idx + 1} {s.operatorName}</span>
+            <span class="seb-mc-opt"><OperatorAvatar name={s.operatorId} size="xs" />锁定 0{idx + 1} {OPERATOR_META[s.operatorId].name}</span>
             {#if active}<Lock size={12} />{/if}
           </button>
         {/each}

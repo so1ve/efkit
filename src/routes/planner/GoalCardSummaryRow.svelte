@@ -1,5 +1,6 @@
 <script lang="ts">
   import { CheckCheck, Trash2 } from "@lucide/svelte";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { getPlannerCatalog, getPlannerOperator } from "#lib/domains/planner/catalog";
   import type { GoalCostBreakdown } from "#lib/domains/planner/cost";
   import type { ResolvedUpgradeGoal, UpgradeGoal } from "#lib/domains/planner/goal";
@@ -26,6 +27,7 @@
     goalIndex: number;
   } = $props();
 
+  const opName = $derived(OPERATOR_META[goal.operatorId].name);
   const op = $derived(getPlannerOperator(goal.operatorId));
   const rosterEntry = $derived(rosterStore.roster[goal.operatorId]);
   const activePreset = $derived(detectMatchingPreset(goal, rosterEntry));
@@ -44,9 +46,8 @@
           mode: "reorder",
           operatorId: goal.operatorId,
           fromIndex: goalIndex,
-          operatorName: resolved.operatorName,
         }),
-        ghost: { kind: "pill", badge: `#${goalIndex + 1}`, label: resolved.operatorName },
+        ghost: { kind: "pill", badge: `#${goalIndex + 1}`, label: opName },
       })}
     >
       <DragGrip title="按住拖动调整养成队列优先级" />
@@ -55,7 +56,7 @@
     <input
       type="checkbox"
       checked={goal.enabled}
-      aria-label="计入 {resolved.operatorName} 养成目标"
+      aria-label="计入 {opName} 养成目标"
       onchange={(e) =>
         plannerStore.updateGoal(goal.operatorId, {
           enabled: (e.currentTarget as HTMLInputElement).checked,
@@ -65,7 +66,7 @@
     <a
       href={operatorAtlasHref(goal.operatorId)}
       class="gs-avatar-btn"
-      aria-label="查看 {resolved.operatorName} 图鉴"
+      aria-label="查看 {opName} 图鉴"
     >
       <OperatorAvatar name={goal.operatorId} size="md" />
     </a>
@@ -73,7 +74,7 @@
     <div class="gs-meta">
       <div class="gs-name-line">
         <a href={operatorAtlasHref(goal.operatorId)} class="gs-name-btn">
-          {resolved.operatorName}
+          {opName}
         </a>
         {#if op}
           <span class="gs-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>
@@ -99,7 +100,7 @@
   </div>
 
   <div class="gs-actions">
-    <div class="gs-presets" role="group" aria-label="{resolved.operatorName} 目标预设">
+    <div class="gs-presets" role="group" aria-label="{opName} 目标预设">
       {#each GOAL_PRESETS as p (p.id)}
         <button
           type="button"
@@ -128,7 +129,7 @@
     <button
       type="button"
       class="ef-btn ef-btn--sm ef-btn--icon ef-btn--ghost"
-      aria-label="删除 {resolved.operatorName} 养成目标"
+      aria-label="删除 {opName} 养成目标"
       onclick={() => plannerStore.removeGoal(goal.operatorId)}
     >
       <Trash2 size={14} />

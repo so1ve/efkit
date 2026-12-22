@@ -56,7 +56,7 @@
   );
 </script>
 
-<article data-tour="roster-card" class={["ros-card", !entry.owned && "is-unowned"]}>
+<article data-tour="roster-card" class={["ef-panel ros-card", !entry.owned && "is-unowned"]}>
   <div class="ros-card-head">
     <div class="ros-card-id">
       <a
@@ -149,10 +149,7 @@
 </article>
 
 <style>
-  .ros-card {
-    display: flex; flex-direction: column; padding: 0.875rem;
-    border-radius: 6px; border: 1px solid var(--border); background: var(--surface);
-  }
+  .ros-card { display: flex; flex-direction: column; padding: 0.875rem; }
   .ros-card.is-unowned {
     border-color: var(--border-subtle);
     background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);

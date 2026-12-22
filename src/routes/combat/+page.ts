@@ -1,3 +1,4 @@
+import { browser } from "$app/env";
 import { getCombatPresetById } from "#lib/domains/combat/presets";
 import { ensureEssenceCatalog } from "#lib/domains/essence/catalog";
 import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
@@ -12,7 +13,7 @@ export const load: PageLoad = async ({ url }) => {
     ensureEssenceCatalog(),
   ]);
 
-  if (typeof window !== "undefined") {
+  if (browser) {
     const presetParam = url.searchParams.get("preset")?.trim();
     const opParam = url.searchParams.get("op")?.trim();
 

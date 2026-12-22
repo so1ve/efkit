@@ -9,6 +9,7 @@
     resolveInterpolatedTriggerHint,
   } from "#lib/domains/combat/catalog";
   import { resolveCueStatusIcon } from "#lib/domains/combat/status-icons";
+  import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
   import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { getStatusPicture } from "#lib/utils/assets/status";
@@ -36,10 +37,11 @@
   let dropSide = $state<"before" | "after" | null>(null);
 
   const formId = $derived(cue.formId || undefined);
+  const opLabel = $derived(resolveOperatorName(cue.operatorId));
   const skillPicture = $derived(
     getSkillPicture(
       resolveCueSkillIcon(
-        cue.operatorId || cue.operatorName,
+        cue.operatorId,
         cue.action,
         formId,
         cue.iconKind,
@@ -54,7 +56,7 @@
   const comboHint = $derived(
     cue.action === "combo"
       ? resolveInterpolatedTriggerHint(
-          getCombatOperator(cue.operatorId || cue.operatorName),
+          getCombatOperator(cue.operatorId),
           undefined,
           activeStance,
         )
@@ -105,7 +107,7 @@
   <button
     type="button"
     class={["coi-orb", ringClass, selected && "is-sel"]}
-    title="{cue.operatorName} {cue.actionLabel} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){comboHint ? ` | 触发：${comboHint}` : ""}{cue.cueBadge ? ` | 作用：${cue.cueBadge}` : ""}"
+    title="{opLabel} {cue.actionLabel} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){comboHint ? ` | 触发：${comboHint}` : ""}{cue.cueBadge ? ` | 作用：${cue.cueBadge}` : ""}"
     {@attach efDraggable({
       payload: () => ({
         channel: "combat-step",
@@ -128,7 +130,7 @@
 
     {#if cue.action !== "hold"}
       <span class="coi-av">
-        <OperatorAvatar name={cue.operatorName} size={18} shape="circle" />
+        <OperatorAvatar name={cue.operatorId} size={18} shape="circle" />
       </span>
     {/if}
 
@@ -140,7 +142,7 @@
   </button>
 
   <span class="ef-trunc coi-lbl">
-    {cue.action === "hold" ? cue.actionLabel : `${cue.operatorName}${cue.shortLabel || "战技"}`}
+    {cue.action === "hold" ? cue.actionLabel : `${opLabel}${cue.shortLabel || "战技"}`}
   </span>
 
   {#if cue.blockedReason}

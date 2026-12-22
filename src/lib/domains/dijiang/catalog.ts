@@ -88,7 +88,6 @@ interface RawShipData {
 
 let cachedCatalog: CatalogOperator[] | null = null;
 let cachedById: Map<OperatorId, CatalogOperator> | null = null;
-let cachedByName: Map<string, CatalogOperator> | null = null;
 let loadPromise: Promise<CatalogOperator[]> | null = null;
 
 function buildCatalog(raw: RawShipData): CatalogOperator[] {
@@ -143,7 +142,6 @@ export async function ensureShipCatalog(): Promise<CatalogOperator[]> {
         const list = buildCatalog(raw);
         cachedCatalog = list;
         cachedById = new Map(list.map((op) => [op.id, op]));
-        cachedByName = new Map(list.map((op) => [op.name, op]));
         return list;
       })
       .catch((err: unknown) => {
@@ -168,12 +166,11 @@ export function getShipCatalog(): CatalogOperator[] {
 export function getShipCatalogOperator(
   idOrName: string | null | undefined,
 ): CatalogOperator | undefined {
-  if (!cachedById || !cachedByName) {
+  if (!cachedById) {
     throw new Error("Ship catalog not loaded. Call ensureShipCatalog() first.");
   }
   const id = resolveOperatorId(idOrName);
-  if (id) return cachedById.get(id);
-  return idOrName ? cachedByName.get(idOrName) : undefined;
+  return id ? cachedById.get(id) : undefined;
 }
 
 export function maxSkillNodesFor(op: CatalogOperator, elite: number): string[] {
@@ -189,7 +186,7 @@ export function maxSkillNodesFor(op: CatalogOperator, elite: number): string[] {
 }
 
 export function resolveOperatorForSolver(entry: RosterSolverEntry): OperatorInput | null {
-  const cat = getShipCatalogOperator(entry.id) ?? getShipCatalogOperator(entry.name);
+  const cat = getShipCatalogOperator(entry.id);
   if (!cat) return null;
 
   const activeSkills = Array.isArray(entry.latestSpaceshipSkillNodes)

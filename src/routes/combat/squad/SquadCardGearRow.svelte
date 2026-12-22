@@ -4,6 +4,7 @@
   import type { GearScope, OperatorPanelReport } from "#lib/domains/combat/api.gen";
   import { ATTR_LABELS, getCombatCatalog, getCombatOperator } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import SuitLoadoutPicker from "./SuitLoadoutPicker.svelte";
@@ -33,7 +34,7 @@
   const currentWeapon = $derived(getCombatCatalog().weapons[resolved.weaponId]);
   const currentSuitId = $derived(panel?.activeSuitId ?? "__custom__");
   const currentSuitLabel = $derived(
-    panel?.activeSuitName ? `${panel.activeSuitName} 3件` : `${resolved.operatorName}散件`,
+    panel?.activeSuitName ? `${panel.activeSuitName} 3件` : `${OPERATOR_META[resolved.operatorId].name}散件`,
   );
 
   const isWeaponAutoScope = $derived(gearScope === "weapons_and_equips");
@@ -100,7 +101,7 @@
       <div class="scg-skel-box" data-testid="squad-weapon-skeleton-{slotIndex}"><span></span></div>
     {:else}
       <WeaponPicker
-        operatorName={resolved.operatorName}
+        operatorId={resolved.operatorId}
         weaponId={resolved.weaponId}
         fullWidth
         compactTrigger
@@ -128,7 +129,7 @@
   </div>
 
   <WeaponPotentialControl
-    operatorName={resolved.operatorName}
+    operatorId={resolved.operatorId}
     weaponId={resolved.weaponId}
     weaponRanks={resolved.weaponRanks}
     align="right"
@@ -164,7 +165,7 @@
       <div class="scg-skel-box" data-testid="squad-suit-skeleton-{slotIndex}"><span></span></div>
     {:else}
       <SuitLoadoutPicker
-        operatorName={resolved.operatorName}
+        operatorId={resolved.operatorId}
         {currentSuitId}
         lockedSuitId={resolved.userInput.suitOverride}
         equipIds={resolved.equipIds}

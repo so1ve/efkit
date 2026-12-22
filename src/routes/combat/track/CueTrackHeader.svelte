@@ -142,7 +142,7 @@
     {:else if solution}
       <span class="ef-badge">{solution.cycleBadge}</span>
       <span class="cth-meta-txt">
-        主控 <strong>{solution.mainControlOperator}</strong> / {solution.buttonPressCount} 键
+        主控 <strong>{store.mainControlName}</strong> / {solution.buttonPressCount} 键
         {#if solution.tightestSlackMs > 0 && solution.tightestSlackMs < 9000} / 余量 {solution.tightestSlackMs}ms{/if}
       </span>
     {/if}

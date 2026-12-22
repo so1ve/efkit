@@ -1,7 +1,7 @@
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { getCombatOperator } from "#lib/domains/combat/catalog";
 import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
-import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
+import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
 import { combatStore } from "#lib/stores/combat.svelte";
 import type {
   CombatEquipPieceDragPayload,
@@ -33,7 +33,7 @@ export function canAcceptSquadCardDrop(
     case "combat-main-control":
       return !isMainControl;
     case "combat-operator":
-      return p.operatorName !== resolved.operatorName;
+      return p.operatorId !== resolved.operatorId;
     case "combat-weapon": {
       const op = getCombatOperator(resolved.operatorId);
       return Boolean(op && op.weaponType === p.weaponType) && p.fromSlotIndex !== slotIndex;
@@ -48,7 +48,7 @@ export function canAcceptSquadCardDrop(
 
 export function describeSquadCardDropHint(
   d: SquadCardDropPayload,
-  squadNames: readonly string[],
+  squadIds: readonly OperatorId[],
 ): string {
   switch (d.channel) {
     case "combat-squad-slot":
@@ -56,7 +56,9 @@ export function describeSquadCardDropHint(
     case "combat-main-control":
       return "松开锁为主控";
     case "combat-operator":
-      return squadNames.includes(d.operatorName) ? "互换干员站位" : `换入 ${d.operatorName}`;
+      return squadIds.includes(d.operatorId)
+        ? "互换干员站位"
+        : `换入 ${OPERATOR_META[d.operatorId].name}`;
     case "combat-weapon":
       return d.fromSlotIndex != null ? "互换武器" : "换装并锁定武器";
     case "combat-suit":
@@ -78,11 +80,9 @@ export function applySquadCardDrop(
     case "combat-main-control":
       combatStore.setPinnedMainControl(resolved.userInput.operatorId);
       return;
-    case "combat-operator": {
-      const id = resolveOperatorId(p.operatorName);
-      if (id) combatStore.replaceSlotOperator(slotIndex, id);
+    case "combat-operator":
+      combatStore.replaceSlotOperator(slotIndex, p.operatorId);
       return;
-    }
     case "combat-weapon": {
       if (p.fromSlotIndex != null && p.fromSlotIndex !== slotIndex) {
         const snap = snapshotClone(combatStore.state);

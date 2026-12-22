@@ -1,6 +1,7 @@
 <script lang="ts">
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
+  import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
   import { useCombatUi } from "../context";
   import CombatPlaybackBar from "./CombatPlaybackBar.svelte";
   import CombatStageCanvas from "./CombatStageCanvas.svelte";
@@ -16,14 +17,14 @@
     if (!store.catalogReady || !isCombatCatalogLoaded()) return enemyId;
     return getCombatCatalog().enemies.find((e) => e.id === enemyId)?.name ?? enemyId;
   });
-  const mainControlOp = $derived(
-    solution?.mainControlOperator || store.mainControlName,
+  const mainControlOperatorId = $derived(
+    resolveOperatorId(solution?.mainControlOperatorId) ?? store.mainControlOperatorId,
   );
 
   const playback = createCombatPlayback({
     getSolution: () => solution,
     getSquad: () => store.resolvedSquad,
-    getMainControlOp: () => mainControlOp,
+    getMainControlOperatorId: () => mainControlOperatorId,
     getEnemyId: () => enemyId,
     getEnemyLevel: () => enemyLevel,
     getSelectedStepIndex: () => ui.selectedStepIndex,
@@ -72,7 +73,7 @@
     <div class="csm-body">
       <CombatStageCanvas
         squad={store.resolvedSquad}
-        {mainControlOp}
+        {mainControlOperatorId}
         {enemyId}
         {enemyName}
         {enemyLevel}

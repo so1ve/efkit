@@ -17,6 +17,7 @@
     resolveInterpolatedTriggerHint,
     SECTION_KIND_LABELS,
   } from "#lib/domains/combat/catalog";
+  import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
@@ -46,11 +47,12 @@
   const instruction = $derived(cue ? editableProgram[cue.programIndex] : undefined);
   let holdDraft = $derived(((instruction?.holdMs ?? 1500) / 1000).toFixed(1));
 
+  const cueOperatorLabel = $derived(cue ? resolveOperatorName(cue.operatorId) : "");
   const skillPicture = $derived(
     cue
       ? getSkillPicture(
           resolveCueSkillIcon(
-            cue.operatorId || cue.operatorName,
+            cue.operatorId,
             cue.action,
             cue.formId || undefined,
             cue.iconKind,
@@ -62,14 +64,14 @@
 
   const activeStance = $derived(
     cue && solution
-      ? (solution.panels.find((p) => p.operatorName === cue.operatorName)?.activeStance ?? null)
+      ? (solution.panels.find((p) => p.operatorId === cue.operatorId)?.activeStance ?? null)
       : null,
   );
 
   const triggerRuleText = $derived.by(() => {
     if (!cue) return null;
     if (cue.action === "combo") {
-      return resolveInterpolatedTriggerHint(getCombatOperator(cue.operatorId || cue.operatorName), undefined, activeStance);
+      return resolveInterpolatedTriggerHint(getCombatOperator(cue.operatorId), undefined, activeStance);
     }
     if (instruction && instruction.action !== "hold" && instruction.cue !== "on_ready") {
       return CUE_CONDITION_LABELS[instruction.cue];
@@ -103,14 +105,14 @@
         <span class="csi-step-num font-display-num">{cue.pressNumber != null ? `#${cue.pressNumber}` : "停手"}</span>
         {#if cue.action !== "hold"}
           <button type="button" class="csi-op-btn" onclick={() => ui.openInspector(cue.slot)}>
-            <OperatorAvatar name={cue.operatorName} size="xs" />
+            <OperatorAvatar name={cue.operatorId} size="xs" />
             <EnhancedImg picture={skillPicture} alt="" class="csi-sk-ic" />
-            <span class="csi-title">{cue.operatorName} {cue.actionLabel}</span>
+            <span class="csi-title">{cueOperatorLabel} {cue.actionLabel}</span>
           </button>
         {:else}
           <span class="csi-op-btn is-static">
-            <OperatorAvatar name={cue.operatorName} size="xs" />
-            <span class="csi-title">{cue.operatorName} {cue.actionLabel}</span>
+            <OperatorAvatar name={cue.operatorId} size="xs" />
+            <span class="csi-title">{cueOperatorLabel} {cue.actionLabel}</span>
           </span>
         {/if}
         <span class="ef-badge">{SECTION_KIND_LABELS[cue.section]}</span>
@@ -148,7 +150,7 @@
       <div class="csi-ult-snaps">
         {#each store.resolvedSquad as s, idx (idx)}
           <span class="csi-ult-chip">
-            <OperatorAvatar name={s.operatorName} size="xs" />
+            <OperatorAvatar name={s.operatorId} size="xs" />
             <span class="font-display-num">{Math.round(cue.ultPctAfter[idx] ?? 0)}%</span>
           </span>
         {/each}

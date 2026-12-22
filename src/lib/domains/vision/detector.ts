@@ -1,6 +1,5 @@
 import { clamp } from "#lib/utils/math";
 import {
-  loadImage,
   scorePatchAgainstTemplate,
   TPL_SIZE,
   type MaskedTemplate,
@@ -193,105 +192,106 @@ function fillPatchFromIntegral(
 }
 
 export async function scanImageWithTemplates(
-  file: File,
+  source: Blob,
   templates: readonly MaskedTemplate[],
   isPortrait: boolean,
-): Promise<{ workCanvas: HTMLCanvasElement; detections: RawDetection[] }> {
-  const url = URL.createObjectURL(file);
+): Promise<{ workCanvas: OffscreenCanvas; detections: RawDetection[] }> {
+  const bitmap = await createImageBitmap(source);
+  let w: number;
+  let h: number;
+  let workCanvas: OffscreenCanvas;
+  let wctx: OffscreenCanvasRenderingContext2D;
   try {
-    const img = await loadImage(url);
-    const maxEdge = Math.max(img.naturalWidth, img.naturalHeight);
+    const maxEdge = Math.max(bitmap.width, bitmap.height);
     const ratio = Math.min(1, 960 / maxEdge);
-    const w = Math.max(32, Math.round(img.naturalWidth * ratio));
-    const h = Math.max(32, Math.round(img.naturalHeight * ratio));
+    w = Math.max(32, Math.round(bitmap.width * ratio));
+    h = Math.max(32, Math.round(bitmap.height * ratio));
 
-    const workCanvas = document.createElement("canvas");
-    workCanvas.width = w;
-    workCanvas.height = h;
-    const wctx = workCanvas.getContext("2d", { willReadFrequently: true })!;
-    wctx.drawImage(img, 0, 0, w, h);
-
-    const integral = buildIntegralImage(wctx.getImageData(0, 0, w, h).data, w, h);
-    const patchRgb = new Float32Array(TPL_SIZE * TPL_SIZE * 3);
-    const xBounds = new Int32Array(TPL_SIZE + 1);
-    const yBounds = new Int32Array(TPL_SIZE + 1);
-    const minSide = Math.min(w, h);
-    const candidateSizes = [36, 46, 58, 72, 90, 112, 140, 174].filter((s) => s <= minSide * 0.95);
-    if (candidateSizes.length === 0 && minSide >= 20) {
-      candidateSizes.push(Math.floor(minSide * 0.85));
-    }
-
-    const coarseSites: CoarseSite[] = [];
-    const coarseMinScore = isPortrait ? 0.58 : 0.56;
-    const refinedMinScore = isPortrait ? 0.75 : 0.76;
-    const scoresBuf = new Float32Array(templates.length);
-
-    for (const sz of candidateSizes) {
-      const stride = Math.max(4, Math.round(sz * 0.09));
-      for (let y = 0; y <= h - sz; y += stride) {
-        for (let x = 0; x <= w - sz; x += stride) {
-          if (!fillPatchFromIntegral(integral, patchRgb, xBounds, yBounds, x, y, sz, true)) continue;
-          let bestS = -1;
-          for (let t = 0; t < templates.length; t++) {
-            const sc = scorePatchAgainstTemplate(patchRgb, templates[t]);
-            scoresBuf[t] = sc;
-            if (sc > bestS) bestS = sc;
-          }
-          if (bestS >= coarseMinScore) {
-            const topIdx: number[] = [];
-            for (let k = 0; k < 5 && k < templates.length; k++) {
-              let bt = -1;
-              let bs = -2;
-              for (let t = 0; t < templates.length; t++) {
-                if (scoresBuf[t] > bs && !topIdx.includes(t)) {
-                  bs = scoresBuf[t];
-                  bt = t;
-                }
-              }
-              if (bt >= 0) topIdx.push(bt);
-            }
-            coarseSites.push({ x, y, size: sz, bestScore: bestS, topTemplateIndices: topIdx });
-          }
-        }
-      }
-    }
-
-    coarseSites.sort((a, b) => b.bestScore - a.bestScore);
-    const keptSites: CoarseSite[] = [];
-    for (const site of coarseSites) {
-      if (keptSites.some((k) => k.size === site.size && overlapsBox(k.x, k.y, k.size, site.x, site.y, site.size))) {
-        continue;
-      }
-      keptSites.push(site);
-    }
-
-    const refinedHits: RawDetection[] = [];
-    for (const site of keptSites) {
-      let bestHit: RawDetection | null = null;
-      const step = Math.max(2, Math.round(site.size * 0.035));
-      for (const sf of [0.92, 0.96, 1.0, 1.04, 1.08]) {
-        const rsz = Math.round(site.size * sf);
-        if (rsz < 22 || rsz > minSide) continue;
-        for (let dy = -2; dy <= 2; dy++) {
-          for (let dx = -2; dx <= 2; dx++) {
-            const rx = site.x + dx * step;
-            const ry = site.y + dy * step;
-            if (rx < 0 || ry < 0 || rx + rsz > w || ry + rsz > h) continue;
-            fillPatchFromIntegral(integral, patchRgb, xBounds, yBounds, rx, ry, rsz, false);
-            for (const tidx of site.topTemplateIndices) {
-              const sc = scorePatchAgainstTemplate(patchRgb, templates[tidx]);
-              if (sc >= refinedMinScore && (!bestHit || sc > bestHit.score)) {
-                bestHit = { templateId: templates[tidx].id, x: rx, y: ry, size: rsz, score: sc };
-              }
-            }
-          }
-        }
-      }
-      if (bestHit) refinedHits.push(bestHit);
-    }
-
-    return { workCanvas, detections: suppressOverlappingDetections(refinedHits, isPortrait) };
+    workCanvas = new OffscreenCanvas(w, h);
+    wctx = workCanvas.getContext("2d", { willReadFrequently: true })!;
+    wctx.drawImage(bitmap, 0, 0, w, h);
   } finally {
-    URL.revokeObjectURL(url);
+    bitmap.close();
   }
+
+  const integral = buildIntegralImage(wctx.getImageData(0, 0, w, h).data, w, h);
+  const patchRgb = new Float32Array(TPL_SIZE * TPL_SIZE * 3);
+  const xBounds = new Int32Array(TPL_SIZE + 1);
+  const yBounds = new Int32Array(TPL_SIZE + 1);
+  const minSide = Math.min(w, h);
+  const candidateSizes = [36, 46, 58, 72, 90, 112, 140, 174].filter((s) => s <= minSide * 0.95);
+  if (candidateSizes.length === 0 && minSide >= 20) {
+    candidateSizes.push(Math.floor(minSide * 0.85));
+  }
+
+  const coarseSites: CoarseSite[] = [];
+  const coarseMinScore = isPortrait ? 0.58 : 0.56;
+  const refinedMinScore = isPortrait ? 0.75 : 0.76;
+  const scoresBuf = new Float32Array(templates.length);
+
+  for (const sz of candidateSizes) {
+    const stride = Math.max(4, Math.round(sz * 0.09));
+    for (let y = 0; y <= h - sz; y += stride) {
+      for (let x = 0; x <= w - sz; x += stride) {
+        if (!fillPatchFromIntegral(integral, patchRgb, xBounds, yBounds, x, y, sz, true)) continue;
+        let bestS = -1;
+        for (let t = 0; t < templates.length; t++) {
+          const sc = scorePatchAgainstTemplate(patchRgb, templates[t]);
+          scoresBuf[t] = sc;
+          if (sc > bestS) bestS = sc;
+        }
+        if (bestS >= coarseMinScore) {
+          const topIdx: number[] = [];
+          for (let k = 0; k < 5 && k < templates.length; k++) {
+            let bt = -1;
+            let bs = -2;
+            for (let t = 0; t < templates.length; t++) {
+              if (scoresBuf[t] > bs && !topIdx.includes(t)) {
+                bs = scoresBuf[t];
+                bt = t;
+              }
+            }
+            if (bt >= 0) topIdx.push(bt);
+          }
+          coarseSites.push({ x, y, size: sz, bestScore: bestS, topTemplateIndices: topIdx });
+        }
+      }
+    }
+  }
+
+  coarseSites.sort((a, b) => b.bestScore - a.bestScore);
+  const keptSites: CoarseSite[] = [];
+  for (const site of coarseSites) {
+    if (keptSites.some((k) => k.size === site.size && overlapsBox(k.x, k.y, k.size, site.x, site.y, site.size))) {
+      continue;
+    }
+    keptSites.push(site);
+  }
+
+  const refinedHits: RawDetection[] = [];
+  for (const site of keptSites) {
+    let bestHit: RawDetection | null = null;
+    const step = Math.max(2, Math.round(site.size * 0.035));
+    for (const sf of [0.92, 0.96, 1.0, 1.04, 1.08]) {
+      const rsz = Math.round(site.size * sf);
+      if (rsz < 22 || rsz > minSide) continue;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const rx = site.x + dx * step;
+          const ry = site.y + dy * step;
+          if (rx < 0 || ry < 0 || rx + rsz > w || ry + rsz > h) continue;
+          fillPatchFromIntegral(integral, patchRgb, xBounds, yBounds, rx, ry, rsz, false);
+          for (const tidx of site.topTemplateIndices) {
+            const sc = scorePatchAgainstTemplate(patchRgb, templates[tidx]);
+            if (sc >= refinedMinScore && (!bestHit || sc > bestHit.score)) {
+              bestHit = { templateId: templates[tidx].id, x: rx, y: ry, size: rsz, score: sc };
+            }
+          }
+        }
+      }
+    }
+    if (bestHit) refinedHits.push(bestHit);
+  }
+
+  return { workCanvas, detections: suppressOverlappingDetections(refinedHits, isPortrait) };
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import type { SynergyOperatorLoopItem } from "#lib/domains/combat/synergy/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
 
   let {
     operatorLoops,
@@ -11,25 +12,26 @@
   } = $props();
 </script>
 
-<section class="srr-card">
-  <div class="srr-head">
-    <h2 class="srr-title">队伍分工与连携条件</h2>
+<section class="ef-card">
+  <div class="ef-sec-head">
+    <h2 class="ef-sec-title">队伍分工与连携条件</h2>
   </div>
 
-  <div class="srr-loops">
-    {#each operatorLoops as op (`loop-${op.slot}-${op.operatorName}`)}
-      <div class="srr-item">
+  <div class="ef-grid-2 srr-loops">
+    {#each operatorLoops as op (`loop-${op.slot}-${op.operatorId}`)}
+      {const opLabel = $derived(OPERATOR_META[op.operatorId].name)}
+      <div class="ef-subcard srr-item">
         <div class="srr-top">
           <div class="srr-id">
             <span class="srr-slot font-display-num">0{op.slot + 1}</span>
             {#if onInspectSlot}
-              <button type="button" class="srr-op-btn" title="查看 {op.operatorName} 能力详情" onclick={() => onInspectSlot(op.slot)}>
-                <OperatorAvatar name={op.operatorName} size="xs" />
-                <span class="ef-trunc srr-name">{op.operatorName}</span>
+              <button type="button" class="srr-op-btn" title="查看 {opLabel} 能力详情" onclick={() => onInspectSlot(op.slot)}>
+                <OperatorAvatar name={op.operatorId} size="xs" />
+                <span class="ef-trunc srr-name">{opLabel}</span>
               </button>
             {:else}
-              <OperatorAvatar name={op.operatorName} size="xs" />
-              <span class="ef-trunc srr-name">{op.operatorName}</span>
+              <OperatorAvatar name={op.operatorId} size="xs" />
+              <span class="ef-trunc srr-name">{opLabel}</span>
             {/if}
             <span class="srr-chip">{op.roleLabel}</span>
             {#if op.comboStatus === "idle"}
@@ -51,7 +53,7 @@
               {op.comboStatus === "idle"
                 ? "全程未出手"
                 : op.triggeredBy.length > 0
-                  ? op.triggeredBy.join("、")
+                  ? op.triggeredBy.map((id) => (id === "self" ? "自触发" : OPERATOR_META[id].name)).join("、")
                   : op.comboStatus === "reactive_hit"
                     ? "敌方攻击"
                     : "无触发"}
@@ -59,7 +61,7 @@
           </span>
           <span>
             触发队友：
-            <strong>{op.triggersOthers.length > 0 ? op.triggersOthers.join("、") : "直伤/增益"}</strong>
+            <strong>{op.triggersOthers.length > 0 ? op.triggersOthers.map((id) => OPERATOR_META[id].name).join("、") : "直伤/增益"}</strong>
           </span>
         </div>
 
@@ -70,13 +72,8 @@
 </section>
 
 <style>
-  .srr-card { border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 0.875rem; }
-  @media (min-width: 640px) { .srr-card { padding: 1rem; } }
-  .srr-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.625rem; }
-  .srr-title { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
-  .srr-loops { margin-top: 0.75rem; display: grid; grid-template-columns: 1fr; gap: 0.625rem; }
-  @media (min-width: 640px) { .srr-loops { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .srr-item { display: flex; flex-direction: column; gap: 0.375rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 45%, transparent); padding: 0.625rem; font-size: 0.75rem; }
+  .srr-loops { margin-top: 0.75rem; }
+  .srr-item { display: flex; flex-direction: column; gap: 0.375rem; font-size: 0.75rem; }
   .srr-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .srr-id { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .srr-slot { border-radius: 4px; background: var(--surface); padding: 0.0625rem 0.25rem; font-size: 0.625rem; font-weight: 700; color: var(--ink-muted); }

@@ -1,9 +1,14 @@
+import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import { getSkillImageUrl } from "#lib/utils/assets/urls";
 import { clamp } from "#lib/utils/math";
-import type { ChainStageSpan, HudKeyframe, InstructionActionKind, TierSolutionReport } from "../api.gen";
+import type { InstructionActionKind } from "../api.gen";
 import { getCombatOperator, resolveCueSkillIcon } from "../catalog";
 import type { CombatElement, OperatorCombatLoadout, SimulatedTimelineStep } from "../types";
-import type { PlaybackWindow } from "./window";
+import type {
+  PlaybackChainStage,
+  PlaybackHudKeyframe,
+  PlaybackWindow,
+} from "./window";
 
 export type BeatMotionKind =
   | "light_slash" | "heavy_windup" | "heavy_strike" | "jump_rise"
@@ -28,8 +33,7 @@ export interface PlaybackSubBeat {
 
 export interface StepOperationGuide {
   slotNumber: number;
-  operatorId: string;
-  operatorName: string;
+  operatorId: OperatorId;
   isOnFieldMain: boolean;
   weaponType: number;
   actionElement: CombatElement;
@@ -40,7 +44,7 @@ export interface StepOperationGuide {
 export interface LitComboPrompt {
   stepIndex: number;
   slot: number;
-  operatorName: string;
+  operatorId: OperatorId;
   slotNumber: number;
   skillName: string;
   skillIcon: string;
@@ -57,7 +61,7 @@ export type KeyTokenCategory =
 export interface RecentKeyToken {
   key: string;
   category: KeyTokenCategory;
-  operatorName: string;
+  operatorId: OperatorId;
   actionTag?: string;
   slotNumber: number;
   timeSec: number;
@@ -93,18 +97,15 @@ function makeBeat(
 export function buildStepOperationGuide(
   step: SimulatedTimelineStep,
   squad: readonly OperatorCombatLoadout[],
-  mainControlOp: string,
+  mainControlOperatorId: OperatorId,
 ): StepOperationGuide {
-  const slotIdx = squad.findIndex(
-    (s) => (step.operatorId && s.operatorId === step.operatorId) || s.operatorName === step.operatorName,
-  );
+  const slotIdx = squad.findIndex((s) => s.operatorId === step.operatorId);
   const slotNumber = slotIdx >= 0 ? slotIdx + 1 : step.slot + 1;
-  const op = getCombatOperator(step.operatorId || step.operatorName);
+  const op = getCombatOperator(step.operatorId);
   const base = {
     slotNumber,
     operatorId: step.operatorId,
-    operatorName: step.operatorName,
-    isOnFieldMain: step.operatorName === mainControlOp,
+    isOnFieldMain: step.operatorId === mainControlOperatorId,
     weaponType: op?.weaponType ?? 1,
     actionElement: step.elemHint ?? op?.element ?? "Physical",
     attackSegmentCount: 0,
@@ -146,11 +147,11 @@ export function buildStepOperationGuide(
   }
 }
 
-export function buildChainOperationGuide(chain: ChainStageSpan): {
+export function buildChainOperationGuide(chain: PlaybackChainStage): {
   operation: StepOperationGuide;
   beat: PlaybackSubBeat;
 } {
-  const opMeta = getCombatOperator(chain.operatorName);
+  const opMeta = getCombatOperator(chain.operatorId);
   const stageNum = Math.max(1, chain.stageIndex);
   const beat = makeBeat({
     segmentNumber: stageNum,
@@ -163,8 +164,7 @@ export function buildChainOperationGuide(chain: ChainStageSpan): {
   return {
     operation: {
       slotNumber: chain.slot + 1,
-      operatorId: opMeta?.id ?? "",
-      operatorName: chain.operatorName,
+      operatorId: chain.operatorId,
       isOnFieldMain: true,
       weaponType: opMeta?.weaponType ?? 1,
       actionElement: chain.isEnhancedForm ? (opMeta?.element ?? "Physical") : "Physical",
@@ -192,33 +192,34 @@ function resolveCueKeyToken(
 }
 
 export function buildRecentKeyTokens(
-  solution: TierSolutionReport,
+  window: PlaybackWindow,
   timeMs: number,
   maxCount = 14,
 ): RecentKeyToken[] {
   const tokens: RecentKeyToken[] = [];
-  for (const c of solution.multiLane.controllerChains) {
+  for (const c of window.chains) {
     if (c.startElapsedMs > timeMs) break;
     if (timeMs - c.startElapsedMs > 9000) continue;
     tokens.push({
       key: c.isFinalStrike ? "重" : "A",
       category: c.isFinalStrike ? "heavy" : "attack",
-      operatorName: c.operatorName,
+      operatorId: c.operatorId,
       actionTag: c.isFinalStrike ? "重击" : `A${Math.max(1, c.stageIndex)}`,
       slotNumber: c.slot + 1,
       timeSec: c.startElapsedMs / 1000,
       isLatest: false,
     });
   }
-  for (const cue of solution.cues) {
-    if (cue.pressElapsedMs > timeMs) break;
-    if (timeMs - cue.pressElapsedMs > 12000) continue;
-    const sNum = cue.slot + 1;
+  const timeSec = timeMs / 1000;
+  for (const step of window.steps) {
+    if (step.timeStart > timeSec) break;
+    if (timeSec - step.timeStart > 12) continue;
+    const sNum = step.slot + 1;
     tokens.push({
-      ...resolveCueKeyToken(cue.action, sNum, cue.actionLabel),
-      operatorName: cue.operatorName,
+      ...resolveCueKeyToken(step.action, sNum, step.actionLabel),
+      operatorId: step.operatorId,
       slotNumber: sNum,
-      timeSec: cue.pressElapsedMs / 1000,
+      timeSec: step.timeStart,
       isLatest: false,
     });
   }
@@ -234,22 +235,22 @@ export function buildLitComboPrompts(
   activeStep: SimulatedTimelineStep | null,
   prevStep: SimulatedTimelineStep | null,
   stepProgress: number,
-  kf: HudKeyframe | null,
+  kf: PlaybackHudKeyframe | null,
   window: PlaybackWindow,
   squad: readonly OperatorCombatLoadout[],
   timeSec: number,
 ): LitComboPrompt[] {
   if (activeStep?.action === "combo") {
-    const op = getCombatOperator(activeStep.operatorId || activeStep.operatorName);
-    const sIdx = squad.findIndex((s) => s.operatorName === activeStep.operatorName);
+    const op = getCombatOperator(activeStep.operatorId);
+    const sIdx = squad.findIndex((s) => s.operatorId === activeStep.operatorId);
     const slot = sIdx >= 0 ? sIdx : activeStep.slot;
     return [{
       stepIndex: activeStep.index,
       slot,
-      operatorName: activeStep.operatorName,
+      operatorId: activeStep.operatorId,
       slotNumber: slot + 1,
       skillName: op?.skills.combo.name ?? activeStep.actionLabel,
-      skillIcon: skillUrl(resolveCueSkillIcon(activeStep.operatorId || activeStep.operatorName, "combo", activeStep.formId, activeStep.iconKind, activeStep.visualTag)),
+      skillIcon: skillUrl(resolveCueSkillIcon(activeStep.operatorId, "combo", activeStep.formId, activeStep.iconKind, activeStep.visualTag)),
       element: op?.element ?? "Physical",
       triggerSource: activeStep.cueBadge,
       state: "firing",
@@ -259,17 +260,17 @@ export function buildLitComboPrompts(
   }
   if (!kf) return [];
   return kf.prompts.map((p, pIdx) => {
-    const op = getCombatOperator(p.operatorName);
+    const op = getCombatOperator(p.operatorId);
     const nextCombo = window.steps.find(
-      (s) => s.timeStart >= timeSec - 0.05 && s.action === "combo" && s.operatorName === p.operatorName,
+      (s) => s.timeStart >= timeSec - 0.05 && s.action === "combo" && s.operatorId === p.operatorId,
     );
     return {
       stepIndex: nextCombo?.index ?? prevStep?.index ?? 0,
       slot: p.slot,
-      operatorName: p.operatorName,
+      operatorId: p.operatorId,
       slotNumber: p.slot + 1,
       skillName: op?.skills.combo.name ?? "连携技",
-      skillIcon: skillUrl(resolveCueSkillIcon(p.operatorName, "combo")),
+      skillIcon: skillUrl(resolveCueSkillIcon(p.operatorId, "combo")),
       element: op?.element ?? "Physical",
       triggerSource: p.reason,
       state: "ready",

@@ -2,6 +2,7 @@
   import { Lock, Sparkles } from "@lucide/svelte";
   import { getCombatCatalog, getEquipById } from "#lib/domains/combat/catalog";
   import type { GearOverrideSource } from "#lib/domains/combat/types";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import {
     efDraggable,
     efDropZone,
@@ -12,7 +13,7 @@
 
   let {
     operatorSlotIndex,
-    operatorName,
+    operatorId,
     equipSlotIndex,
     part,
     partLabel,
@@ -29,7 +30,7 @@
     onDropPiece,
   }: {
     operatorSlotIndex: number;
-    operatorName: string;
+    operatorId: OperatorId;
     equipSlotIndex: 0 | 1 | 2 | 3;
     part: 0 | 1 | 2;
     partLabel: string;
@@ -84,7 +85,7 @@
     type="button"
     class={["eps-body", (isAutoScope || isLocked) && "has-lock-pad"]}
     aria-expanded={isPicking}
-    aria-label="更换 {operatorName} {partLabel} ({eq?.name ?? '未装备'})"
+    aria-label="更换 {OPERATOR_META[operatorId].name} {partLabel} ({eq?.name ?? '未装备'})"
     {@attach efDraggable({
       disabled: !eq,
       payload: () => ({

@@ -35,8 +35,8 @@
   }
 </script>
 
-<section class="ef-panel inv-group">
-  <header class="inv-group-head">{title}</header>
+<section class="ef-panel ef-panel--clip">
+  <header class="ef-panel-head inv-group-head">{title}</header>
   <div class="inv-grid">
     {#each items as item (item.id)}
       {const owned = $derived(inventoryStore.items[item.id] ?? 0)}
@@ -136,11 +136,7 @@
 </section>
 
 <style>
-  .inv-group { overflow: hidden; }
-  .inv-group-head {
-    padding: 0.5rem 1rem; border-bottom: 1px solid var(--border-subtle);
-    background: var(--surface-raised); font-size: 0.75rem; font-weight: 600; color: var(--ink-secondary);
-  }
+  .inv-group-head { padding: 0.5rem 1rem; font-size: 0.75rem; font-weight: 600; color: var(--ink-secondary); }
   .inv-grid { display: grid; grid-template-columns: 1fr; }
   @media (min-width: 640px) { .inv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (min-width: 1024px) { .inv-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

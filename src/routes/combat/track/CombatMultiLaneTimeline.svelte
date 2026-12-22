@@ -1,6 +1,7 @@
 <script lang="ts">
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import type { BuffCoverageSpan, CueInstructionReport } from "#lib/domains/combat/api.gen";
+  import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import MultiLaneTrackBody, { type PhaseBand } from "./MultiLaneTrackBody.svelte";
@@ -122,7 +123,7 @@
 </script>
 
 {#if solution && ml}
-  <div data-testid="combat-multilane-timeline" class="cml-root">
+  <div data-testid="combat-multilane-timeline" class="ef-panel cml-root">
     <div class="cml-head">
       <div class="cml-head-l">
         <strong>多轨并发真实时间刻度图</strong>
@@ -132,7 +133,7 @@
         {#if inspectedCue}
           <span class="cml-insp tabular-nums">
             <strong class="font-display-num">{inspectedCue.pressNumber != null ? `#${inspectedCue.pressNumber}` : "停手"}</strong>
-            <span>{inspectedCue.operatorName} {inspectedCue.actionLabel}</span>
+            <span>{resolveOperatorName(inspectedCue.operatorId)} {inspectedCue.actionLabel}</span>
             <small>{(inspectedCue.pressElapsedMs / 1000).toFixed(2)}s{inspectedCue.totalDamage > 0 ? ` / ${formatWan(inspectedCue.totalDamage)}` : ""}</small>
           </span>
         {/if}
@@ -158,7 +159,7 @@
 {/if}
 
 <style>
-  .cml-root { border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 0.625rem 0.75rem; }
+  .cml-root { padding: 0.625rem 0.75rem; }
   .cml-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; font-size: 0.72rem; }
   .cml-head-l { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
   .cml-muted { color: var(--ink-muted); }

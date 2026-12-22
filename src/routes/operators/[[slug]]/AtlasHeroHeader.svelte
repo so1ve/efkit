@@ -96,8 +96,8 @@
     </div>
   </div>
 
-  <div class="ah-prog">
-    <div class="ah-prog-item tabular-nums">
+  <div class="ef-grid-2 ah-prog">
+    <div class="ef-subcard ah-prog-item tabular-nums">
       <span class="ah-prog-k">干员名册</span>
       <span class="ah-prog-v">
         {isOwned && rosterEntry
@@ -105,7 +105,7 @@
           : "未标为持有"}
       </span>
     </div>
-    <div class="ah-prog-item tabular-nums">
+    <div class="ef-subcard ah-prog-item tabular-nums">
       <span class="ah-prog-k">养成规划</span>
       <span class="ah-prog-v">
         {resolvedGoal && plannedCost
@@ -131,9 +131,8 @@
   .ah-tags { display: flex; flex-wrap: wrap; gap: 0.35rem; }
   .ah-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .is-planned { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); font-weight: 600; }
-  .ah-prog { display: grid; grid-template-columns: 1fr; gap: 0.5rem; padding-top: 0.625rem; border-top: 1px solid var(--border-subtle); }
-  @media (min-width: 640px) { .ah-prog { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .ah-prog-item { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0.625rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); font-size: 0.6875rem; }
+  .ah-prog { gap: 0.5rem; padding-top: 0.625rem; border-top: 1px solid var(--border-subtle); }
+  .ah-prog-item { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0.625rem; font-size: 0.6875rem; }
   .ah-prog-k { font-weight: 600; color: var(--ink-secondary); flex-shrink: 0; }
   .ah-prog-v { color: var(--ink-muted); text-align: right; }
 </style>

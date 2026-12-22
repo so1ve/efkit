@@ -3,14 +3,15 @@
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
   import { ELEMENT_COLORS, formatSpBars } from "#lib/domains/combat/catalog";
+  import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
   import { formatWan } from "#lib/utils/format";
 
   let { solution }: { solution: TierSolutionReport } = $props();
 </script>
 
-<section class="occ-card">
-  <div class="occ-head">
-    <h2 class="occ-title">干员输出占比与资源循环统计</h2>
+<section class="ef-card">
+  <div class="ef-sec-head">
+    <h2 class="ef-sec-title">干员输出占比与资源循环统计</h2>
     <div class="occ-meta tabular-nums">
       <span>总耗技 {formatSpBars(solution.spConsumedTotal)}</span>
       <span>总回技 {formatSpBars(solution.spRecoveredTotal)}</span>
@@ -21,12 +22,12 @@
   </div>
 
   <div class="occ-ops tabular-nums">
-    {#each solution.byOperator as opRow (`contrib-${opRow.slot}-${opRow.operatorName}`)}
-      <div class="occ-op">
+    {#each solution.byOperator as opRow (`contrib-${opRow.slot}-${opRow.operatorId}`)}
+      <div class="ef-subcard occ-op">
         <div class="occ-op-top">
           <div class="occ-op-id">
-            <OperatorAvatar name={opRow.operatorName} size="xs" />
-            <span class="occ-op-name">{opRow.operatorName}</span>
+            <OperatorAvatar name={opRow.operatorId} size="xs" />
+            <span class="occ-op-name">{resolveOperatorName(opRow.operatorId)}</span>
             <span class="occ-op-counts">
               重击 {opRow.attackChains} / 战技 {opRow.battleCasts} / 连携 {opRow.comboCasts} / 终结 {opRow.ultCasts}
             </span>
@@ -60,14 +61,11 @@
 </section>
 
 <style>
-  .occ-card { border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 0.875rem; min-width: 0; }
-  @media (min-width: 640px) { .occ-card { padding: 1rem; } }
-  .occ-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.625rem; }
-  .occ-title { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
+
   .occ-meta { display: flex; flex-wrap: wrap; column-gap: 0.625rem; row-gap: 0.125rem; font-size: 0.75rem; color: var(--ink-muted); }
   .occ-meta span { white-space: nowrap; }
   .occ-ops { margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.625rem; font-size: 0.75rem; }
-  .occ-op { display: flex; flex-direction: column; gap: 0.25rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 45%, transparent); padding: 0.5rem; }
+  .occ-op { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem; }
   .occ-op-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 0.5rem; row-gap: 0.125rem; }
   .occ-op-id { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .occ-op-name { font-weight: 700; color: var(--ink); }

@@ -84,7 +84,7 @@
     </div>
 
     {#if queueEssenceStops.length === 0}
-      <div class="fr-ok-box">当前养成队列中的所有配套武器均已标为「珠子已毕业」。</div>
+      <div class="ef-banner ef-banner--ok fr-ok-box">当前养成队列中的所有配套武器均已标为「珠子已毕业」。</div>
     {:else}
       <div class="fr-stops">
         {#each queueEssenceStops as st, sIdx (st.spot.id)}
@@ -205,7 +205,7 @@
   .fr-label { font-weight: 600; color: var(--ink-secondary); }
   .fr-muted { font-size: 0.6875rem; color: var(--ink-muted); }
   .fr-ess-title { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; color: var(--ink); }
-  .fr-ok-box { padding: 0.5rem 0.75rem; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent); background: var(--ok-bg); color: var(--ok); font-size: 0.6875rem; }
+  .fr-ok-box { color: var(--ok); font-size: 0.6875rem; }
   .fr-stops { display: flex; flex-direction: column; gap: 0.5rem; }
   .fr-stop-card { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.625rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-raised); }
   .fr-prob { font-size: 0.6875rem; font-weight: 700; color: var(--ok); }

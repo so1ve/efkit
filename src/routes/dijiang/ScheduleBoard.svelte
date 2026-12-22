@@ -1,9 +1,10 @@
 <script lang="ts">
   import type {
-    CenterResult,
-    RoomLock,
-    RoomResult,
+    DijiangCenterResult,
+    DijiangRoomLock,
+    DijiangRoomResult,
   } from "#lib/domains/dijiang/types";
+  import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { useDijiangUi } from "./context";
   import ScheduleRoomCard, { type ScheduleRoomCardData } from "./ScheduleRoomCard.svelte";
 
@@ -11,8 +12,8 @@
     center,
     rooms,
   }: {
-    center: CenterResult;
-    rooms: RoomResult[];
+    center: DijiangCenterResult;
+    rooms: DijiangRoomResult[];
   } = $props();
 
   const ui = useDijiangUi();
@@ -40,16 +41,16 @@
     })),
   ]);
 
-  function lockFor(roomKey: string): RoomLock | undefined {
+  function lockFor(roomKey: string): DijiangRoomLock | undefined {
     return ui.locks.find((x) => x.room_key === roomKey);
   }
 
-  function changedSet(roomKey: string, shift: "A" | "B", members: readonly string[]): Set<string> {
+  function changedSet(roomKey: string, shift: "A" | "B", members: readonly OperatorId[]): Set<OperatorId> {
     if (!ui.baseline?.center) return new Set();
     const baseRoom = roomKey === "center" ? ui.baseline.center : ui.baseline.rooms.find((x) => x.room_key === roomKey);
     if (!baseRoom) return new Set();
     const baseSet = new Set(shift === "A" ? baseRoom.a : baseRoom.b);
-    return new Set(members.filter((n) => !baseSet.has(n)));
+    return new Set(members.filter((id) => !baseSet.has(id)));
   }
 </script>
 

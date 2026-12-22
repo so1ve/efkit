@@ -9,6 +9,7 @@
     type CombatEquipSuit,
   } from "#lib/domains/combat/catalog";
   import type { GearOverrideSource } from "#lib/domains/combat/types";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import EquipMiniStrip from "./EquipMiniStrip.svelte";
@@ -18,7 +19,7 @@
     | { kind: "suit"; suit: CombatEquipSuit };
 
   let {
-    operatorName,
+    operatorId,
     currentSuitId,
     lockedSuitId = null,
     equipIds,
@@ -30,7 +31,7 @@
     onSelectSuit,
     onOpenPieceGrid,
   }: {
-    operatorName: string;
+    operatorId: OperatorId;
     currentSuitId: string;
     lockedSuitId?: string | null;
     equipIds: readonly [string, string, string, string];
@@ -45,6 +46,7 @@
 
   let open = $state(false);
   let query = $state("");
+  const operatorLabel = $derived(OPERATOR_META[operatorId].name);
 
   const activeSuit = $derived(
     currentSuitId !== "__custom__"
@@ -79,7 +81,7 @@
   <SearchablePicker
     bind:open
     bind:query
-    title="{operatorName} 选择 3 件套"
+    title="{operatorLabel} 选择 3 件套"
     placeholder="搜索 3 件套名称或效果..."
     emptyText="未找到匹配套装"
     {items}
@@ -97,7 +99,7 @@
       <button
         {...props}
         type="button"
-        aria-label="{operatorName} 装备套装"
+        aria-label="{operatorLabel} 装备套装"
         class="slp-trigger"
       >
         <span class="slp-inner">

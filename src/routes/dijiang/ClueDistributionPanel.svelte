@@ -1,7 +1,12 @@
 <script lang="ts">
   import { AlertCircle, ShieldCheck } from "@lucide/svelte";
   import { CLUE_LABELS } from "#lib/domains/dijiang/catalog";
-  import type { ClueBalanceMode, ClueDistribution, CluePolicy } from "#lib/domains/dijiang/types";
+  import type {
+    ClueBalanceMode,
+    CluePolicy,
+    DijiangClueDistribution,
+  } from "#lib/domains/dijiang/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
 
   let {
@@ -9,7 +14,7 @@
     policy,
     onChangePolicy,
   }: {
-    distribution: ClueDistribution | null;
+    distribution: DijiangClueDistribution | null;
     policy: CluePolicy;
     onChangePolicy: (next: CluePolicy) => void;
   } = $props();
@@ -31,8 +36,8 @@
 </script>
 
 <div class="cd-wrap">
-  <section class="ef-panel cd-panel">
-    <div class="cd-head">
+  <section class="ef-panel ef-panel--clip">
+    <div class="ef-panel-head">
       <h3>线索分配策略</h3>
       <div class="cd-modes">
         {#each [["balanced16", "均衡 1-6（避开 7）"], ["balanced17", "全 1-7 均衡"], ["custom", "自定义权重"]] as const as [mode, label] (mode)}
@@ -75,8 +80,8 @@
   {#if !distribution}
     <div class="ef-empty">当前会客室未开启或尚未求解。</div>
   {:else}
-    <section class="ef-panel cd-panel">
-      <div class="cd-head">
+    <section class="ef-panel ef-panel--clip">
+      <div class="ef-panel-head">
         <div class="cd-head-meta">
           <h3>线索 1-7 日均期望产出</h3>
           <span class="font-display-num cd-total">{distribution.total_daily.toFixed(3)} 条 / 日</span>
@@ -105,10 +110,10 @@
       </div>
       {#if distribution.active_boosters.length > 0}
         <div class="cd-ops">
-          {#each distribution.active_boosters as op (`${op.operator_name}-${op.shift}`)}
+          {#each distribution.active_boosters as op (`${op.operatorId}-${op.shift}`)}
             <div class="cd-op-chip">
-              <OperatorAvatar name={op.operator_name} size="xs" />
-              <span>{op.operator_name}</span>
+              <OperatorAvatar name={op.operatorId} size="xs" />
+              <span>{OPERATOR_META[op.operatorId].name}</span>
               <span class="cd-muted">{op.shift}班 线索{op.clue_index + 1}</span>
             </div>
           {/each}
@@ -120,13 +125,6 @@
 
 <style>
   .cd-wrap { display: flex; flex-direction: column; gap: 1rem; }
-  .cd-panel { overflow: hidden; }
-  .cd-head {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--border-subtle);
-    background: var(--surface-raised);
-  }
-  .cd-head h3 { margin: 0; font-size: 0.8125rem; font-weight: 600; }
   .cd-head-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem; }
   .cd-total { font-size: 0.9rem; font-weight: 600; }
   .cd-modes { display: inline-flex; padding: 2px; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); }

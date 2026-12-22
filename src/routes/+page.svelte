@@ -16,6 +16,7 @@
     Users,
   } from "@lucide/svelte";
   import type { Component } from "svelte";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { ROUTE_BY_ID, type ToolRouteId } from "#lib/routes";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import Switch from "#lib/components/ui/Switch.svelte";
@@ -42,7 +43,7 @@
   });
 
   const currentSquadNames = $derived(
-    combatStore.state.squad.map((s) => s.operatorName).filter(Boolean),
+    combatStore.state.squad.map((s) => OPERATOR_META[s.operatorId].name),
   );
 
   const mfgSummary = $derived.by(() => {
@@ -152,7 +153,7 @@
           {#if card.id === "combat" && currentSquadNames.length > 0}
             <div class="hub-squad-avatars">
               {#each combatStore.state.squad as slot (slot.operatorId)}
-                <OperatorAvatar name={slot.operatorName} size="xs" />
+                <OperatorAvatar name={slot.operatorId} size="xs" />
               {/each}
             </div>
           {/if}

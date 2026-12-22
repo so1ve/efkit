@@ -156,7 +156,7 @@ export function renderStageActionCallout(stage: StageRenderContext): void {
     if ((activeBeat.motion === "skill_cast" || activeBeat.motion === "micro_cancel") && beatP < 0.74) {
       const skIcon = loadStageImage(
         imageCache,
-        resolveCueSkillIcon(activeStep.operatorId || activeStep.operatorName, activeStep.action, activeStep.formId, activeStep.iconKind, activeStep.visualTag),
+        resolveCueSkillIcon(activeStep.operatorId, activeStep.action, activeStep.formId, activeStep.iconKind, activeStep.visualTag),
         onImageLoad,
       );
       drawPill(ctx, {
@@ -174,7 +174,7 @@ export function renderStageActionCallout(stage: StageRenderContext): void {
     } else if (activeBeat.motion === "qte_dash" && beatP < 0.78) {
       const skIcon = loadStageImage(
         imageCache,
-        resolveCueSkillIcon(activeStep.operatorId || activeStep.operatorName, "combo", activeStep.formId, activeStep.iconKind, activeStep.visualTag),
+        resolveCueSkillIcon(activeStep.operatorId, "combo", activeStep.formId, activeStep.iconKind, activeStep.visualTag),
         onImageLoad,
       );
       drawPill(ctx, {

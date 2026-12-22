@@ -1,3 +1,4 @@
+import { browser } from "$app/env";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { PersistedState, StateHistory } from "runed";
 import { toast } from "svelte-sonner";
@@ -29,7 +30,6 @@ import type {
 import {
   ensureCombatCatalog,
   getCombatCatalog,
-  getCombatOperator,
   isCombatCatalogLoaded,
 } from "#lib/domains/combat/catalog";
 import {
@@ -103,7 +103,7 @@ class CombatStore {
     },
   );
 
-  private history!: StateHistory<CombatPlannerState>;
+  private history: StateHistory<CombatPlannerState> | null = null;
   private disposeHistoryRoot: (() => void) | null = null;
 
   // Async WASM worker outputs (strictly one-way: NEVER written back to persisted state!)
@@ -139,6 +139,7 @@ class CombatStore {
   private lastTablesKey = "";
 
   constructor() {
+    if (!browser) return;
     this.disposeHistoryRoot = $effect.root(() => {
       this.history = new StateHistory<CombatPlannerState>(
         () => snapshotClone(this.persisted.current),
@@ -304,23 +305,27 @@ class CombatStore {
 
   async ensureLoaded(): Promise<void> {
     await Promise.all([ensureCombatCatalog(), ensureCombatPresets()]);
-    const cur = snapshotClone(this.persisted.current);
-    const hydrated = hydrateCombatStateWithCatalog(cur, rosterStore.roster);
-    if (hydrated !== cur) {
-      this.persisted.current = hydrated;
+    if (browser) {
+      const cur = snapshotClone(this.persisted.current);
+      const hydrated = hydrateCombatStateWithCatalog(cur, rosterStore.roster);
+      if (hydrated !== cur) {
+        this.persisted.current = hydrated;
+      }
     }
     this.catalogReady = true;
-    warmCombatPool();
+    if (browser) {
+      warmCombatPool();
+    }
   }
 
   undo(): void {
     if (!this.canUndo) return;
-    this.history.undo();
+    this.history?.undo();
   }
 
   redo(): void {
     if (!this.canRedo) return;
-    this.history.redo();
+    this.history?.redo();
   }
 
   replaceState(next: CombatPlannerState): void {
@@ -331,7 +336,7 @@ class CombatStore {
   // --- Computation triggers (100% off main thread via birpc workers) ---
 
   async refreshPanels(): Promise<void> {
-    if (!isCombatCatalogLoaded()) return;
+    if (!browser || !isCombatCatalogLoaded()) return;
     const seq = ++this.panelsDispatchSeq;
     const squadInput = this.resolvedSquad.map((s) => toPlainSlotLoadoutInput(s));
     try {
@@ -349,7 +354,7 @@ class CombatStore {
    * In custom program mode, runs lightweight async replay instead of wasting full 3-tier beam search!
    */
   async syncCompute(): Promise<void> {
-    if (!isCombatCatalogLoaded()) return;
+    if (!browser || !isCombatCatalogLoaded()) return;
     void this.refreshPanels();
     if (this.isCustom) {
       await this.runCustomReplay();
@@ -359,7 +364,7 @@ class CombatStore {
   }
 
   async runAutoSolve(): Promise<void> {
-    if (!isCombatCatalogLoaded()) return;
+    if (!browser || !isCombatCatalogLoaded()) return;
     const seq = ++this.solveDispatchSeq;
     const cur = snapshotClone(this.persisted.current);
     const req = buildCombatSolveRequest(cur, rosterStore.roster);
@@ -389,7 +394,7 @@ class CombatStore {
   }
 
   async runCustomReplay(): Promise<void> {
-    if (!isCombatCatalogLoaded()) return;
+    if (!browser || !isCombatCatalogLoaded()) return;
     const program = this.persisted.current.customProgram;
     if (!program) {
       this.customReplay = null;
@@ -399,9 +404,8 @@ class CombatStore {
     const cur = snapshotClone(this.persisted.current);
     const resolved = snapshotClone(this.resolvedSquad);
     const req = buildCombatReplayRequest(cur, {
-      squad: resolved.map((s) => toPlainSlotLoadoutInput(s)),
+      squad: resolved,
       mainControlOperatorId: this.mainControlOperatorId,
-      mainControlOperator: this.mainControlName,
       program: snapshotClone(program),
       benchmarkProgram: this.activeAutoSolution?.program
         ? snapshotClone(this.activeAutoSolution.program)
@@ -433,7 +437,7 @@ class CombatStore {
    * eliminating the old self-invalidation feedback loop and redundant full beam search.
    */
   async optimizeGearForCustomProgram(): Promise<void> {
-    if (!isCombatCatalogLoaded()) return;
+    if (!browser || !isCombatCatalogLoaded()) return;
     const program = this.persisted.current.customProgram;
     if (!program || program.length === 0) return;
 
@@ -473,7 +477,7 @@ class CombatStore {
    * Computes theorycraft tables asynchronously inside the aux Worker (never blocks main thread!).
    */
   async loadTablesForSlot(focusSlot: number, force = false): Promise<void> {
-    if (!isCombatCatalogLoaded()) return;
+    if (!browser || !isCombatCatalogLoaded()) return;
     const sol = this.activeSolution;
     if (!sol || sol.program.length === 0) {
       this.tablesResponse = null;
@@ -488,9 +492,8 @@ class CombatStore {
     const cur = snapshotClone(this.persisted.current);
     const resolved = snapshotClone(this.resolvedSquad);
     const req = buildCombatTablesRequest(cur, {
-      squad: resolved.map((s) => toPlainSlotLoadoutInput(s)),
+      squad: resolved,
       mainControlOperatorId: this.mainControlOperatorId,
-      mainControlOperator: this.mainControlName,
       focusSlot,
       program: snapshotClone(sol.program),
     });
@@ -767,7 +770,7 @@ class CombatStore {
   }
 
   insertInstruction(opts: {
-    operatorName: string;
+    operatorId: OperatorId;
     action: InstructionActionKind;
     formId?: string;
     cue?: CueConditionKind;
@@ -793,7 +796,7 @@ class CombatStore {
     const res = applyCueTrackDrop(
       base,
       this.resolvedSquad,
-      this.mainControlName,
+      this.mainControlOperatorId,
       payload,
       target,
     );
@@ -844,7 +847,7 @@ class CombatStore {
       },
       Boolean(weaponRanks),
     );
-    toast.success(`已为 ${this.workingSquad[slotIndex].operatorName} 锁定武器「${w.name}」`);
+    toast.success(`已为 ${OPERATOR_META[this.workingSquad[slotIndex].operatorId].name} 锁定武器「${w.name}」`);
   }
 
   /** Helper for applying a 4-piece gear set directly from Charge / Suit sheets */
@@ -853,7 +856,7 @@ class CombatStore {
       suitOverride: null,
       equipOverrides: [...equipIds],
     });
-    toast.success(`已为 ${this.workingSquad[slotIndex].operatorName} 锁定装备「${label}」`);
+    toast.success(`已为 ${OPERATOR_META[this.workingSquad[slotIndex].operatorId].name} 锁定装备「${label}」`);
   }
 
   /** Helper for applying potential/refine directly from PotentialLadderSheet */
@@ -863,8 +866,7 @@ class CombatStore {
     weaponRanks: [number, number, number],
   ): void {
     this.updateSlot(slotIndex, { potential, weaponRanks }, true);
-    const op = getCombatOperator(this.workingSquad[slotIndex].operatorId);
-    toast.success(`已切换 ${op?.name ?? ""} 练度为 ${potential}潜`);
+    toast.success(`已切换 ${OPERATOR_META[this.workingSquad[slotIndex].operatorId].name} 练度为 ${potential}潜`);
   }
 
   dispose(): void {

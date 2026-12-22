@@ -98,7 +98,7 @@
   </div>
 </div>
 
-<div class="oat-attrs4 tabular-nums">
+<div class="ef-grid-4 tabular-nums">
   {#each primaryAttrs as [k, val, base, note] (k)}
     {const isMain = $derived(op.mainAttr === k)}
     {const isSub = $derived(op.subAttr === k)}
@@ -113,10 +113,10 @@
   {/each}
 </div>
 
-<div class="oat-tbl-grid">
+<div class="ef-grid-2--md">
   {#each sections as sec (sec.title)}
-    <div class="oat-tbl">
-      <div class="oat-tbl-head">{sec.title}</div>
+    <div class="ef-panel ef-panel--clip oat-tbl">
+      <div class="ef-panel-head oat-tbl-head">{sec.title}</div>
       <dl>
         {#each sec.rows as row (row.label)}
           <div class="oat-tbl-row tabular-nums">
@@ -141,8 +141,7 @@
   .oat-kpi-top strong { font-size: 1.15rem; font-weight: 700; }
   .oat-kpi-box small { display: block; margin-top: 2px; font-size: 0.6875rem; color: var(--ink-muted); }
   .oat-kpi-box em { font-style: normal; font-weight: 600; color: var(--ok); }
-  .oat-attrs4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
-  @media (min-width: 640px) { .oat-attrs4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
   .oat-attr-card { border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.5rem 0.625rem; }
   .oat-attr-card.is-main { border-color: var(--accent); background: color-mix(in srgb, var(--accent-bg) 30%, transparent); }
   .oat-attr-card.is-sub { border-color: var(--border-strong); }
@@ -153,10 +152,7 @@
   .oat-attr-card small { font-size: 0.6875rem; color: var(--ink-muted); }
   .oat-attr-card b { color: var(--ok); }
   .oat-attr-note { margin-top: 0.25rem; padding-top: 0.25rem; border-top: 1px solid var(--border-subtle); font-size: 0.656rem; color: var(--ink-secondary); }
-  .oat-tbl-grid { display: grid; grid-template-columns: 1fr; gap: 0.75rem; }
-  @media (min-width: 768px) { .oat-tbl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .oat-tbl { border-radius: 6px; border: 1px solid var(--border); background: var(--surface); overflow: hidden; }
-  .oat-tbl-head { padding: 0.45rem 0.75rem; border-bottom: 1px solid var(--border-subtle); background: var(--surface-subtle); font-size: 0.75rem; font-weight: 700; }
+  .oat-tbl-head { padding: 0.45rem 0.75rem; background: var(--surface-subtle); font-size: 0.75rem; font-weight: 700; }
   .oat-tbl dl { margin: 0; }
   .oat-tbl-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border-subtle); font-size: 0.75rem; }
   .oat-tbl-row dt { color: var(--ink-muted); }

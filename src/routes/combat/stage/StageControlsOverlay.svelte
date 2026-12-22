@@ -10,28 +10,29 @@
   import type { PlaybackFrameSnapshot } from "#lib/domains/combat/playback/interpolator";
   import { ELEM_PALETTES } from "#lib/domains/combat/stage/primitives";
   import type { OperatorCombatLoadout, OperatorMechanismBadge } from "#lib/domains/combat/types";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { describeArcPath } from "./arc";
   import CombatStageSkillRings from "./CombatStageSkillRings.svelte";
 
   let {
     squad,
-    mainControlOp,
+    mainControlOperatorId,
     frame,
   }: {
     squad: readonly OperatorCombatLoadout[];
-    mainControlOp: string;
+    mainControlOperatorId: OperatorId;
     frame: PlaybackFrameSnapshot;
   } = $props();
 
   const activeStep = $derived(frame.activeStep);
-  const effectiveMain = $derived(frame.liveMainControlOp || mainControlOp);
+  const effectiveMainId = $derived(frame.liveMainControlOperatorId || mainControlOperatorId);
 
   const spFlankMechanisms = $derived.by(() => {
     const list = [...frame.liveHud.mechanisms];
     list.sort(
       (a, b) =>
-        Number(b.operatorName === effectiveMain) - Number(a.operatorName === effectiveMain),
+        Number(b.operatorId === effectiveMainId) - Number(a.operatorId === effectiveMainId),
     );
     return list.slice(0, 3);
   });
@@ -39,9 +40,9 @@
   const rightGauges = $derived(spFlankMechanisms.slice(2, 3));
 
   const mechByOp = $derived.by(() => {
-    const map = new Map<string, OperatorMechanismBadge>();
+    const map = new Map<OperatorId, OperatorMechanismBadge>();
     for (const m of frame.liveHud.mechanisms) {
-      if (!map.has(m.operatorName)) map.set(m.operatorName, m);
+      if (!map.has(m.operatorId)) map.set(m.operatorId, m);
     }
     return map;
   });
@@ -64,8 +65,8 @@
         ? clamp(badge.remainSec! / badge.totalSec!, 0, 1)
         : null,
   )}
-  {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(badge.operatorName, "battle", undefined, badge.iconSlot)))}
-  <div class="sco-med" title="{badge.operatorName} {badge.label}：{badge.valueText}{hasTimer ? ` (${badge.remainSec?.toFixed(1)}s)` : ""}">
+  {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(badge.operatorId, "battle", undefined, badge.iconSlot)))}
+  <div class="sco-med" title="{OPERATOR_META[badge.operatorId].name} {badge.label}：{badge.valueText}{hasTimer ? ` (${badge.remainSec?.toFixed(1)}s)` : ""}">
     <div class="sco-med-ring">
       <svg viewBox="0 0 32 32" aria-hidden="true">
         <circle cx="16" cy="16" r="12" fill="rgba(16,20,26,0.9)" stroke="rgba(255,255,255,0.18)" stroke-width="1" />
@@ -106,7 +107,7 @@
 
 <div class="sco-bottom">
   <div class="sco-mob-sp">
-    {#each leftGauges.slice(0, 1) as g (`m-g-${g.operatorName}-${g.label}`)}
+    {#each leftGauges.slice(0, 1) as g (`m-g-${g.operatorId}-${g.label}`)}
       <span class="sco-mob-mech font-display-num" style:border-color={ELEM_PALETTES[g.element].mid}>
         {g.label.slice(0, 2)} {g.valueText}
       </span>
@@ -120,15 +121,15 @@
 
   <div class="sco-console-row">
     <div data-testid="official-squad-hud" class="sco-squad">
-      {#each squad as slot, idx (`sq-hud-${slot.operatorName}-${idx}`)}
-        {const nm = $derived(slot.operatorName)}
-        {const elemCol = $derived(ELEM_PALETTES[getCombatOperator(slot.operatorId || nm)?.element ?? "Physical"].mid)}
-        {const isMain = $derived(nm === effectiveMain)}
-        {const isActing = $derived(activeStep != null && activeStep.action !== "hold" && activeStep.operatorName === nm)}
-        {const personalMech = $derived(mechByOp.get(nm))}
+      {#each squad as slot, idx (`sq-hud-${slot.operatorId}-${idx}`)}
+        {const opId = $derived(slot.operatorId)}
+        {const elemCol = $derived(ELEM_PALETTES[getCombatOperator(opId)?.element ?? "Physical"].mid)}
+        {const isMain = $derived(opId === effectiveMainId)}
+        {const isActing = $derived(activeStep != null && activeStep.action !== "hold" && activeStep.operatorId === opId)}
+        {const personalMech = $derived(mechByOp.get(opId))}
         <div class="sco-sq-item">
           <div class={["sco-sq-av", isActing && "is-acting", !isActing && isMain && "is-main"]}>
-            <OperatorAvatar name={nm} shape="circle" size={28} />
+            <OperatorAvatar name={opId} shape="circle" size={28} />
             <span class="sco-elem-dot" style:background={elemCol}></span>
             {#if personalMech}
               <span class="sco-sq-mech font-display-num" style:border-color={elemCol}>{personalMech.valueText}</span>
@@ -142,7 +143,7 @@
     <div data-testid="official-sp-hud" class="sco-sp-desk">
       {#if leftGauges.length > 0}
         <div data-testid="official-mechanism-gauges" class="sco-gauges">
-          {#each leftGauges as g (`g-l-${g.operatorName}-${g.label}`)}{@render medallion(g)}{/each}
+          {#each leftGauges as g (`g-l-${g.operatorId}-${g.label}`)}{@render medallion(g)}{/each}
         </div>
       {/if}
 
@@ -164,7 +165,7 @@
 
       {#if rightGauges.length > 0}
         <div class="sco-gauges">
-          {#each rightGauges as g (`g-r-${g.operatorName}-${g.label}`)}{@render medallion(g)}{/each}
+          {#each rightGauges as g (`g-r-${g.operatorId}-${g.label}`)}{@render medallion(g)}{/each}
         </div>
       {/if}
     </div>

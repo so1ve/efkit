@@ -33,17 +33,18 @@ const BITMAP_GLYPHS: readonly (readonly string[])[] = [
 
 let cachedDigitGlyphs: DigitGlyph[] | null = null;
 
-function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+function makeOffscreenCanvas(
+  w: number,
+  h: number,
+): [OffscreenCanvas, OffscreenCanvasRenderingContext2D] {
+  const canvas = new OffscreenCanvas(w, h);
   return [canvas, canvas.getContext("2d", { willReadFrequently: true })!];
 }
 
 function normalizeGlyphCanvas(
-  srcCanvas: HTMLCanvasElement,
+  srcCanvas: OffscreenCanvas,
   sx: number, sy: number, sw: number, sh: number,
-  boxCtx: CanvasRenderingContext2D,
+  boxCtx: OffscreenCanvasRenderingContext2D,
 ): Float32Array {
   boxCtx.fillStyle = "#000";
   boxCtx.fillRect(0, 0, DIGIT_BOX_W, DIGIT_BOX_H);
@@ -77,8 +78,8 @@ export function getDigitGlyphs(): DigitGlyph[] {
     "600 20px sans-serif",
     "700 20px monospace",
   ];
-  const [c, ctx] = makeCanvas(36, 36);
-  const [, boxCtx] = makeCanvas(DIGIT_BOX_W, DIGIT_BOX_H);
+  const [c, ctx] = makeOffscreenCanvas(36, 36);
+  const [, boxCtx] = makeOffscreenCanvas(DIGIT_BOX_W, DIGIT_BOX_H);
 
   for (const font of fonts) {
     for (let d = 0; d <= 9; d++) {
@@ -233,7 +234,7 @@ export function decodeBadgeDigits(
 }
 
 export function readBadgeNumber(
-  sourceCanvas: HTMLCanvasElement,
+  sourceCanvas: OffscreenCanvas,
   rx: number, ry: number, rw: number, rh: number,
   maxAllowed: number,
 ): { value: number | null; confidence: "high" | "low" } {
@@ -244,7 +245,7 @@ export function readBadgeNumber(
 
   const scale = clamp(84 / h, 1.25, 2.4);
   const targetW = Math.max(20, Math.round(w * scale)), targetH = Math.max(16, Math.round(h * scale));
-  const [, sctx] = makeCanvas(targetW, targetH);
+  const [, sctx] = makeOffscreenCanvas(targetW, targetH);
   sctx.drawImage(sourceCanvas, x0, y0, w, h, 0, 0, targetW, targetH);
   const rgba = sctx.getImageData(0, 0, targetW, targetH).data;
 
@@ -258,7 +259,8 @@ export function readBadgeNumber(
   if (maxL - minL < 0.24) return { value: null, confidence: "low" };
 
   const glyphs = getDigitGlyphs();
-  const [, boxCtx] = makeCanvas(DIGIT_BOX_W, DIGIT_BOX_H);
+  const [, boxCtx] = makeOffscreenCanvas(DIGIT_BOX_W, DIGIT_BOX_H);
+  const [patchCanvas, pctx] = makeOffscreenCanvas(1, 1);
   const bin = new Uint8Array(targetW * targetH);
   const visited = new Uint8Array(targetW * targetH);
   const queue = new Int32Array(targetW * targetH);
@@ -269,7 +271,8 @@ export function readBadgeNumber(
     for (let i = 0; i < lum.length; i++) bin[i] = (bright ? lum[i] >= thresh : lum[i] <= thresh) ? 1 : 0;
     const classified: ClassifiedDigitBlob[] = [];
     for (const b of extractConnectedBlobs(bin, targetW, targetH, visited, queue)) {
-      const [patchCanvas, pctx] = makeCanvas(b.w, b.h);
+      if (patchCanvas.width !== b.w) patchCanvas.width = b.w;
+      if (patchCanvas.height !== b.h) patchCanvas.height = b.h;
       const pImg = pctx.createImageData(b.w, b.h);
       for (let yy = 0; yy < b.h; yy++) {
         for (let xx = 0; xx < b.w; xx++) {

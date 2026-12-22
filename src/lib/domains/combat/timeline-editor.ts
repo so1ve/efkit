@@ -1,4 +1,8 @@
-import { OPERATOR_META, resolveOperatorId } from "#lib/domains/operators/operators.gen";
+import {
+  OPERATOR_META,
+  resolveOperatorId,
+  type OperatorId,
+} from "#lib/domains/operators/operators.gen";
 import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
 import type {
   CueConditionKind,
@@ -17,8 +21,7 @@ export interface PaletteMoveOption {
 }
 
 interface SquadSlotRef {
-  readonly operatorId?: string;
-  readonly operatorName: string;
+  readonly operatorId: OperatorId;
 }
 
 export function buildOperatorPaletteMoves(
@@ -49,19 +52,28 @@ export interface CueDropTarget {
   loopRound: number;
 }
 
-function resolveSlotIndex(
+function resolveSlotByOperatorId(
   squad: readonly SquadSlotRef[],
-  operatorIdOrName: string,
-): { slot: number; operatorId: string; operatorName: string } {
-  const resolvedId = resolveOperatorId(operatorIdOrName);
-  const canonicalName = resolvedId ? OPERATOR_META[resolvedId].name : operatorIdOrName;
-  const idx = squad.findIndex(
-    (s) => (resolvedId && s.operatorId === resolvedId) || s.operatorName === canonicalName,
-  );
+  operatorId: OperatorId,
+): { slot: number; operatorId: OperatorId } {
+  const idx = squad.findIndex((s) => s.operatorId === operatorId);
   return {
     slot: Math.max(0, idx),
-    operatorId: resolvedId ?? "",
-    operatorName: canonicalName,
+    operatorId,
+  };
+}
+
+/** Rust `ProgramInstruction` FFI builder — populates `operatorName` ONLY at the FFI boundary. */
+function makeProgramInstruction(
+  slot: number,
+  operatorId: OperatorId,
+  fields: Omit<ProgramInstruction, "slot" | "operatorId" | "operatorName">,
+): ProgramInstruction {
+  return {
+    slot,
+    operatorId,
+    operatorName: OPERATOR_META[operatorId].name,
+    ...fields,
   };
 }
 
@@ -69,7 +81,7 @@ export function insertProgramInstruction(
   program: readonly ProgramInstruction[],
   squad: readonly SquadSlotRef[],
   opts: {
-    operatorName: string;
+    operatorId: OperatorId;
     action: InstructionActionKind;
     formId?: string;
     cue?: CueConditionKind;
@@ -109,11 +121,8 @@ export function insertProgramInstruction(
     loopRound = tail.loopRound;
   }
 
-  const targetOp = resolveSlotIndex(squad, opts.operatorName);
-  const inst: ProgramInstruction = {
-    slot: targetOp.slot,
-    operatorId: targetOp.operatorId,
-    operatorName: targetOp.operatorName,
+  const targetOp = resolveSlotByOperatorId(squad, opts.operatorId);
+  const inst = makeProgramInstruction(targetOp.slot, targetOp.operatorId, {
     action: opts.action,
     ...(opts.formId ? { formId: opts.formId } : {}),
     cue: opts.cue ?? (opts.action === "hold" ? "immediate" : "on_ready"),
@@ -122,7 +131,7 @@ export function insertProgramInstruction(
     ...(opts.holdMs !== undefined ? { holdMs: opts.holdMs } : {}),
     section,
     loopRound,
-  };
+  });
 
   list.splice(insertAt, 0, inst);
   return {
@@ -130,7 +139,7 @@ export function insertProgramInstruction(
     label:
       opts.action === "hold"
         ? "插入战术停手等待"
-        : `插入「${targetOp.operatorName}」动作`,
+        : `插入「${OPERATOR_META[targetOp.operatorId].name}」动作`,
     nextSelectedIndex: insertAt,
   };
 }
@@ -138,7 +147,7 @@ export function insertProgramInstruction(
 export function applyCueTrackDrop(
   program: readonly ProgramInstruction[],
   squad: readonly SquadSlotRef[],
-  mainControlOp: string,
+  mainControlOperatorId: OperatorId,
   payload: CombatStepDragPayload,
   target: CueDropTarget,
 ): {
@@ -149,8 +158,8 @@ export function applyCueTrackDrop(
   const list = program.map((x) => ({ ...x }));
 
   if (payload.mode === "new") {
-    const opRef = payload.action === "hold" ? mainControlOp : payload.operatorName;
-    const targetOp = resolveSlotIndex(squad, opRef);
+    const opId = payload.action === "hold" ? mainControlOperatorId : payload.operatorId;
+    const targetOp = resolveSlotByOperatorId(squad, opId);
     let insertAt = list.length;
     if (target.anchorProgramIndex >= 0 && target.anchorProgramIndex < list.length) {
       insertAt =
@@ -158,10 +167,7 @@ export function applyCueTrackDrop(
           ? target.anchorProgramIndex
           : target.anchorProgramIndex + 1;
     }
-    const inst: ProgramInstruction = {
-      slot: targetOp.slot,
-      operatorId: targetOp.operatorId,
-      operatorName: targetOp.operatorName,
+    const inst = makeProgramInstruction(targetOp.slot, targetOp.operatorId, {
       action: payload.action,
       ...(payload.formId ? { formId: payload.formId } : {}),
       cue: payload.action === "hold" ? "immediate" : "on_ready",
@@ -177,11 +183,11 @@ export function applyCueTrackDrop(
         : {}),
       section: target.section,
       loopRound: target.loopRound,
-    };
+    });
     list.splice(insertAt, 0, inst);
     return {
       program: list,
-      label: `拖入「${targetOp.operatorName}」动作`,
+      label: `拖入「${OPERATOR_META[targetOp.operatorId].name}」动作`,
       nextSelectedIndex: insertAt,
     };
   }
@@ -208,9 +214,12 @@ export function applyCueTrackDrop(
     loopRound: target.loopRound,
   };
   list.splice(insertAt, 0, updated);
+  const movedOpId =
+    resolveOperatorId(moved.operatorId) ?? squad[moved.slot]?.operatorId;
+  const movedLabel = movedOpId ? OPERATOR_META[movedOpId].name : moved.operatorId;
   return {
     program: list,
-    label: `调整「${moved.operatorName}」按键顺序`,
+    label: `调整「${movedLabel}」按键顺序`,
     nextSelectedIndex: insertAt,
   };
 }
@@ -224,14 +233,19 @@ export function patchProgramInstruction(
   if (programIndex < 0 || programIndex >= program.length) return null;
   const list = program.map((x) => ({ ...x }));
   const cur = list[programIndex];
-  const nextOp = patch.operatorId || patch.operatorName || cur.operatorId || cur.operatorName;
-  const targetOp = resolveSlotIndex(squad, nextOp);
+  const nextOpId =
+    resolveOperatorId(patch.operatorId) ??
+    resolveOperatorId(cur.operatorId) ??
+    squad[patch.slot ?? cur.slot]?.operatorId ??
+    squad[0]?.operatorId;
+  if (!nextOpId) return null;
+  const targetOp = resolveSlotByOperatorId(squad, nextOpId);
   list[programIndex] = {
     ...cur,
     ...patch,
-    operatorId: targetOp.operatorId || cur.operatorId,
-    operatorName: targetOp.operatorName,
     slot: targetOp.slot,
+    operatorId: targetOp.operatorId,
+    operatorName: OPERATOR_META[targetOp.operatorId].name,
   };
   return list;
 }

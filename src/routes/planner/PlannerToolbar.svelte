@@ -91,10 +91,10 @@
   }
 </script>
 
-<section class="ef-panel pt-wrap">
+<section class="ef-panel ef-panel--clip pt-wrap">
   <div class="pt-top">
     <div class="pt-title">
-      <span class="pt-step">1</span>
+      <span class="ef-step-num">1</span>
       <h2>选定干员与目标</h2>
       <span class="ef-badge tabular-nums">{activeGoalCount} / {totalGoalCount}</span>
     </div>
@@ -157,7 +157,7 @@
               </div>
               <div class="pt-op-sub">{WEAPON_TYPE_LABEL[op.weaponType] ?? "武器"}</div>
             </div>
-            <span class={["ef-badge", inList && "pt-in-badge"]}>{inList ? "已选" : "加入"}</span>
+            <span class={["ef-badge", inList && "ef-badge--dark"]}>{inList ? "已选" : "加入"}</span>
           </div>
         {/snippet}
 
@@ -225,11 +225,10 @@
 />
 
 <style>
-  .pt-wrap { display: flex; flex-direction: column; overflow: hidden; }
+  .pt-wrap { display: flex; flex-direction: column; }
   .pt-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.625rem 0.875rem; }
   .pt-title { display: flex; align-items: center; gap: 0.45rem; }
   .pt-title h2 { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--ink); }
-  .pt-step { display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.25rem; border-radius: 999px; background: var(--ink); color: var(--surface); font-size: 0.6875rem; font-weight: 700; }
   .pt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
   .pt-settings { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; padding: 0.5rem 0.875rem; border-top: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); font-size: 0.75rem; }
   .pt-sanity { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
@@ -243,7 +242,6 @@
   .pt-op-meta { flex: 1; min-width: 0; }
   .pt-op-name { display: flex; align-items: center; gap: 0.35rem; font-weight: 600; }
   .pt-op-sub { font-size: 0.65rem; color: var(--ink-muted); }
-  .pt-in-badge { background: var(--ink); border-color: var(--ink); color: var(--surface); }
   .pt-preset-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; width: 100%; }
   .pt-foot-label { font-size: 0.65rem; font-weight: 600; color: var(--ink-muted); }
   .pt-preset-btns { display: flex; flex-wrap: wrap; gap: 0.25rem; }

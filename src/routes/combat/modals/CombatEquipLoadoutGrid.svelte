@@ -9,6 +9,7 @@
     getCombatOperator,
     getEquipsByPart,
   } from "#lib/domains/combat/catalog";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { getEquipStatChips } from "../equip-helpers";
@@ -31,6 +32,7 @@
   let query = $state("");
 
   const resolved = $derived(combatStore.resolvedSquad[slotIndex]);
+  const operatorLabel = $derived(OPERATOR_META[resolved.operatorId].name);
   const op = $derived(getCombatOperator(resolved.operatorId));
   const panel = $derived(combatStore.activePanels.find((p) => p?.operatorId === resolved.operatorId) ?? null);
   const activeSuitId = $derived(panel?.activeSuitId ?? null);
@@ -90,11 +92,11 @@
   }
 </script>
 
-<div class="elg-grid">
+<div class="ef-grid-2 elg-grid">
   {#each SLOT_METAS as meta (meta.equipSlotIndex)}
     <EquipPieceSlotButton
       operatorSlotIndex={slotIndex}
-      operatorName={resolved.operatorName}
+      operatorId={resolved.operatorId}
       equipSlotIndex={meta.equipSlotIndex}
       part={meta.part}
       partLabel={meta.label}
@@ -120,7 +122,7 @@
   bind:open={pickerOpen}
   bind:query
   bind:filter={filterKey}
-  title={activeMeta ? `更换 ${resolved.operatorName} ${activeMeta.label}` : "选择装备"}
+  title={activeMeta ? `更换 ${operatorLabel} ${activeMeta.label}` : "选择装备"}
   placeholder={activeMeta ? `搜索${activeMeta.label}或词条 (如 充能 / 智识)...` : "搜索装备..."}
   emptyText="无匹配散件"
   items={candidates}
@@ -185,8 +187,7 @@
 </SearchablePicker>
 
 <style>
-  .elg-grid { display: grid; grid-template-columns: 1fr; gap: 0.375rem; }
-  @media (min-width: 640px) { .elg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .elg-grid { gap: 0.375rem; }
   :global(.elg-popover) { width: min(26rem, calc(100vw - 1.5rem)); max-height: min(460px, 74vh); }
   .elg-cand {
     display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem;

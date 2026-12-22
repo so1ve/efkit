@@ -2,6 +2,7 @@
   import { Minus, Plus } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import { getCombatCatalog } from "#lib/domains/combat/catalog";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import {
     decomposeWeaponRanks,
     weaponRanksForEssencePreset,
@@ -20,13 +21,13 @@
   const TERM_KIND_LABELS = ["基础", "附加", "特性"] as const;
 
   let {
-    operatorName,
+    operatorId,
     weaponId,
     weaponRanks,
     showHeader = true,
     onChangeRanks,
   }: {
-    operatorName: string;
+    operatorId: OperatorId;
     weaponId: string;
     weaponRanks: readonly [number, number, number];
     showHeader?: boolean;
@@ -71,7 +72,7 @@
           type="number"
           min="0"
           max="5"
-          aria-label="{operatorName} 武器潜能数值"
+          aria-label="{OPERATOR_META[operatorId].name} 武器潜能数值"
           value={info.potential}
           onchange={(e) => {
             const nextPot = clampInt((e.currentTarget as HTMLInputElement).value, 0, 5, 0);

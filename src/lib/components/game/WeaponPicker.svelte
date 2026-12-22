@@ -6,6 +6,7 @@
     shortPrimName,
     termName,
   } from "#lib/domains/essence/catalog";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import {
     getPlannerCatalog,
     getPlannerOperator,
@@ -19,7 +20,7 @@
   import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
 
   let {
-    operatorName,
+    operatorId,
     weaponId,
     fullWidth = false,
     surface = "raised",
@@ -27,7 +28,7 @@
     borderless = false,
     onchange,
   }: {
-    operatorName: string;
+    operatorId: OperatorId;
     weaponId: string;
     fullWidth?: boolean;
     surface?: "raised" | "subtle";
@@ -39,10 +40,11 @@
   let open = $state(false);
   let query = $state("");
 
-  const op = $derived(getPlannerOperator(operatorName));
+  const operatorLabel = $derived(OPERATOR_META[operatorId].name);
+  const op = $derived(getPlannerOperator(operatorId));
   const recIds = $derived(new Set(op?.recommendedWeapons ?? []));
   const signatureId = $derived(op?.recommendedWeapons?.[0] ?? "");
-  const options = $derived(weaponsForOperator(operatorName));
+  const options = $derived(weaponsForOperator(operatorId));
   const selected = $derived<CatalogWeapon | undefined>(
     getPlannerCatalog().weapons[weaponId] ?? options[0],
   );
@@ -67,7 +69,7 @@
   <SearchablePicker
     bind:open
     bind:query
-    title="{operatorName} 选择武器"
+    title="{operatorLabel} 选择武器"
     placeholder="搜索{WEAPON_TYPE_LABEL[op?.weaponType ?? 1] ?? '武器'}或词条..."
     emptyText="未找到匹配武器"
     items={filtered}

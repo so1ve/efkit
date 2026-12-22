@@ -6,6 +6,7 @@
     OperatorPanelReport,
   } from "#lib/domains/combat/api.gen";
   import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
+  import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
   import { formatWan } from "#lib/utils/format";
   import CueGapPill from "./CueGapPill.svelte";
@@ -17,7 +18,7 @@
     cueByProgramIdx,
     controllerChains,
     panels,
-    mainControlOperator,
+    mainControlOperatorId,
     selectedStepIndex,
     onToggleExpand,
     onSelectStep,
@@ -27,7 +28,7 @@
     cueByProgramIdx: ReadonlyMap<number, CueInstructionReport>;
     controllerChains: readonly ChainStageSpan[];
     panels: readonly OperatorPanelReport[];
-    mainControlOperator: string;
+    mainControlOperatorId: OperatorId;
     selectedStepIndex: number | null;
     onToggleExpand?: (expandKey: string, nextExpanded: boolean) => void;
     onSelectStep: (programIndex: number) => void;
@@ -36,7 +37,7 @@
 
   const stanceByOp = $derived.by(() => {
     const map = new Map<string, string | null>();
-    for (const p of panels) map.set(p.operatorName, p.activeStance);
+    for (const p of panels) map.set(p.operatorId, p.activeStance);
     return map;
   });
 </script>
@@ -108,7 +109,7 @@
         <div class="crr-step-wrap">
           {#if showGap}
             <CueGapPill
-              {mainControlOperator}
+              {mainControlOperatorId}
               {gapMs}
               {heavyCount}
               needsSp={cue.spCost > 0}
@@ -117,7 +118,7 @@
           <CueOrbItem
             {cue}
             selected={selectedStepIndex === pIdx}
-            activeStance={stanceByOp.get(cue.operatorName) ?? null}
+            activeStance={stanceByOp.get(cue.operatorId) ?? null}
             onSelect={onSelectStep}
             onDrop={onDropCue}
           />

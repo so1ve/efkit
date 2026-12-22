@@ -42,7 +42,7 @@
 </script>
 
 {#if variant === "card"}
-  <div class="msr-card">
+  <div class="ef-subcard">
     <div class="msr-top">
       <div class="msr-id">
         <span class={["msr-ring", `slot-${skill.slotKey}`]}>
@@ -76,7 +76,7 @@
     </div>
   </div>
 {:else}
-  <tr class="msr-tr">
+  <tr>
     <td>
       <div class="msr-id">
         <span class={["msr-ring", `slot-${skill.slotKey}`]}>
@@ -121,12 +121,7 @@
 {/if}
 
 <style>
-  .msr-card { border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 30%, transparent); padding: 0.625rem; }
   .msr-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .msr-tr { border-bottom: 1px solid var(--border-subtle); }
-  .msr-tr:last-child { border-bottom: 0; }
-  .msr-tr:hover { background: color-mix(in srgb, var(--surface-subtle) 45%, transparent); }
-  .msr-tr td { padding: 0.5rem; }
   .msr-id { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
   .msr-ring { display: inline-flex; height: 1.5rem; width: 1.5rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; border: 2px solid #64748b; background: #1e242c; }
   .msr-ring.slot-battle { border-color: #4d7bb0; background: #1c232d; }

@@ -13,6 +13,7 @@
     type CombatCatalogOperator,
   } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { useCombatUi } from "../context";
   import MasterySkillRow from "./MasterySkillRow.svelte";
@@ -36,7 +37,7 @@
     masteryList.find((m) => m.slot === activeSlotIdx) ?? masteryList[0],
   );
   const focusOp = $derived(
-    focusSlot ? getCombatOperator(focusSlot.operatorId || focusSlot.operatorName) : undefined,
+    focusSlot ? getCombatOperator(focusSlot.operatorId) : undefined,
   );
 
   const sortedFocusSkills = $derived.by(() => {
@@ -75,13 +76,13 @@
     const next: [number, number, number, number] = [...focusSlot.skillLevels];
     next[sk.skillIndex] = 12;
     store.updateSlot(activeSlotIdx, { skillLevels: next }, true);
-    toast.success(`已将「${focusSlot.operatorName}」${sk.slotLabel}升至专三`);
+    toast.success(`已将「${OPERATOR_META[focusSlot.operatorId].name}」${sk.slotLabel}升至专三`);
   }
 </script>
 
 {#snippet priorityChain(rep: OperatorMasteryPriorityReport)}
   {const tiers = $derived(getTiers(rep))}
-  {const op = $derived(getCombatOperator(rep.operatorId || rep.operatorName))}
+  {const op = $derived(getCombatOperator(rep.operatorId))}
   <div class="mps-chain">
     {#if tiers.length === 0}
       <span class="mps-muted">{rep.expression}</span>
@@ -111,17 +112,17 @@
 {/snippet}
 
 <div class="mps-root">
-  <div class="mps-mobile tabular-nums">
-    {#each squad as slot, idx (`m-mst-${idx}-${slot.operatorName}`)}
+  <div class="ef-resp-cards tabular-nums">
+    {#each squad as slot, idx (`m-mst-${idx}-${slot.operatorId}`)}
       {const rep = $derived(masteryList.find((m) => m.slot === idx))}
       {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
       {#if rep}
         {const skipped = $derived(rep.skills.filter((s) => s.priorityTier === 0))}
-        <button type="button" class={["mps-mcard", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
+        <button type="button" class={["ef-subcard mps-mcard", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
           <div class="mps-mtop">
             <div class="mps-op-id">
-              <OperatorAvatar name={slot.operatorName} size="xs" />
-              <strong>{slot.operatorName}</strong>
+              <OperatorAvatar name={slot.operatorId} size="xs" />
+              <strong>{OPERATOR_META[slot.operatorId].name}</strong>
               <span class="mps-role">{rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
             </div>
             <span class="mps-gain font-display-num">+{rep.fullM3TeamGainPct.toFixed(1)}%</span>
@@ -135,8 +136,8 @@
     {/each}
   </div>
 
-  <div class="mps-desktop mps-box">
-    <table class="mps-table tabular-nums">
+  <div class="ef-resp-table mps-desktop mps-box">
+    <table class="ef-table mps-table tabular-nums">
       <thead>
         <tr>
           <th>干员 / 定位</th>
@@ -146,7 +147,7 @@
         </tr>
       </thead>
       <tbody>
-        {#each squad as slot, idx (`mst-row-${idx}-${slot.operatorName}`)}
+        {#each squad as slot, idx (`mst-row-${idx}-${slot.operatorId}`)}
           {const rep = $derived(masteryList.find((m) => m.slot === idx))}
           {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
           {#if rep}
@@ -154,8 +155,8 @@
             <tr class={["mps-row", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
               <td class="nowrap">
                 <div class="mps-op-id">
-                  <OperatorAvatar name={slot.operatorName} size="xs" />
-                  <strong>{slot.operatorName}</strong>
+                  <OperatorAvatar name={slot.operatorId} size="xs" />
+                  <strong>{OPERATOR_META[slot.operatorId].name}</strong>
                   <span class="mps-role">{rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
                 </div>
               </td>
@@ -170,7 +171,7 @@
   </div>
 
   {#if focusReport && focusSlot}
-    <div class="mps-mobile tabular-nums">
+    <div class="ef-resp-cards tabular-nums">
       {#each sortedFocusSkills as sk (`m-sk-${sk.slotKey}`)}
         <MasterySkillRow
           skill={sk}
@@ -183,11 +184,11 @@
       {/each}
     </div>
 
-    <div class="mps-desktop">
-      <table class="mps-table mps-table--wide tabular-nums">
+    <div class="ef-resp-table mps-desktop">
+      <table class="ef-table mps-table mps-table--wide tabular-nums">
         <thead>
           <tr>
-            <th>{focusSlot.operatorName} 四技能专三拆解 (对比 Lv.9)</th>
+            <th>{OPERATOR_META[focusSlot.operatorId].name} 四技能专三拆解 (对比 Lv.9)</th>
             <th>优先级档位</th>
             <th class="r">本轴用量</th>
             <th>专三关键变化</th>
@@ -215,12 +216,8 @@
 
 <style>
   .mps-root { margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.75rem; }
-  .mps-mobile { display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.75rem; }
-  .mps-desktop { display: none; overflow-x: auto; }
   .mps-box { border-radius: 4px; border: 1px solid var(--border-subtle); }
-  @media (min-width: 768px) { .mps-mobile { display: none; } .mps-desktop { display: block; } }
-  .mps-mcard { width: 100%; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 35%, transparent); padding: 0.625rem; text-align: left; font-size: 0.75rem; color: var(--ink); }
-  .mps-mcard.is-cur { border-color: var(--accent); background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
+  .mps-mcard { width: 100%; text-align: left; font-size: 0.75rem; color: var(--ink); }
   .mps-mtop { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .mps-op-id { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
   .mps-role { border-radius: 4px; background: var(--surface-subtle); padding: 0.0625rem 0.375rem; font-size: 0.625rem; color: var(--ink-muted); }
@@ -240,15 +237,9 @@
   .mps-skip { margin-top: 0.25rem; font-size: 0.6875rem; color: var(--ink-muted); }
   .mps-muted { color: var(--ink-muted); }
   .mps-muted-sm { font-size: 0.6875rem; color: var(--ink-muted); }
-  .mps-table { width: 100%; min-width: 660px; border-collapse: collapse; font-size: 0.75rem; }
+  .mps-table { min-width: 660px; }
   .mps-table--wide { min-width: 680px; }
-  .mps-table thead tr { border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); text-align: left; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
-  .mps-table th, .mps-table td { padding: 0.5rem; }
-  .mps-table tbody tr { border-bottom: 1px solid var(--border-subtle); }
-  .mps-table tbody tr:last-child { border-bottom: 0; }
-  .mps-table tbody tr:hover { background: color-mix(in srgb, var(--surface-subtle) 45%, transparent); }
   .mps-row { cursor: pointer; }
-  .mps-row.is-cur { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
   .mps-col-bar { width: 10rem; }
   .r { text-align: right; }
   .nowrap { white-space: nowrap; }

@@ -1,6 +1,11 @@
 <script lang="ts">
   import { clamp } from "#lib/utils/math";
-  import type { CenterResult, OperatorMoodCurve, RoomResult } from "#lib/domains/dijiang/types";
+  import type {
+    DijiangCenterResult,
+    DijiangMoodCurve,
+    DijiangRoomResult,
+  } from "#lib/domains/dijiang/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
 
   let {
@@ -9,8 +14,8 @@
     selectedRoomKey,
     onSelectRoomKey,
   }: {
-    center: CenterResult;
-    rooms: RoomResult[];
+    center: DijiangCenterResult;
+    rooms: DijiangRoomResult[];
     selectedRoomKey: string;
     onSelectRoomKey: (key: string) => void;
   } = $props();
@@ -18,7 +23,7 @@
   const LINE_COLORS = ["#0284c7", "#0d9488", "#4f46e5", "#d97706", "#dc2626", "#9333ea"];
   let hoverHour = $state<number | null>(null);
 
-  function sampleAt(curve: OperatorMoodCurve, t: number): number {
+  function sampleAt(curve: DijiangMoodCurve, t: number): number {
     const pts = curve.keyframes;
     if (!pts.length) return 1;
     if (t <= pts[0].t) return pts[0].mood;
@@ -46,7 +51,7 @@
   const xOf = (t: number) => padL + (t / 24) * innerW;
   const yOf = (m: number) => padT + (1 - clamp(m, 0, 1)) * innerH;
 
-  function buildPath(curve: OperatorMoodCurve): string {
+  function buildPath(curve: DijiangMoodCurve): string {
     return curve.keyframes
       .map((p, i) => `${i === 0 ? "M" : "L"}${xOf(p.t).toFixed(1)},${yOf(p.mood).toFixed(1)}`)
       .join(" ");
@@ -62,8 +67,8 @@
 </script>
 
 <div class="mt-wrap">
-  <section class="ef-panel mt-panel">
-    <div class="mt-head">
+  <section class="ef-panel ef-panel--clip">
+    <div class="ef-panel-head">
       <h3>24 小时全舱班次总览</h3>
       <div class="mt-legend">
         <span><i style:background="var(--shift-a)"></i>A 班</span>
@@ -99,8 +104,8 @@
     </div>
   </section>
 
-  <section class="ef-panel mt-panel">
-    <div class="mt-head">
+  <section class="ef-panel ef-panel--clip">
+    <div class="ef-panel-head">
       <h3>{active.label} 心情变化曲线</h3>
       <div class="mt-tabs">
         {#each roomTabs as t (t.key)}
@@ -121,7 +126,7 @@
           <text x={xOf(hr)} y={height - 10} text-anchor="middle" font-size="10" fill="var(--ink-muted)">{hr}h</text>
         {/each}
         <line x1={xOf(active.hour)} y1={padT} x2={xOf(active.hour)} y2={height - padB} stroke="var(--accent)" stroke-dasharray="4 3" stroke-width="1.5" />
-        {#each active.curves as curve, idx (curve.operator_name)}
+        {#each active.curves as curve, idx (curve.operatorId)}
           <path d={buildPath(curve)} fill="none" stroke={LINE_COLORS[idx % LINE_COLORS.length]} stroke-width="2" />
         {/each}
         {#if hoverHour !== null}
@@ -130,12 +135,12 @@
       </svg>
 
       <div class="mt-curve-legend">
-        {#each active.curves as curve, idx (curve.operator_name)}
+        {#each active.curves as curve, idx (curve.operatorId)}
           {const val = $derived(hoverHour !== null ? sampleAt(curve, hoverHour) : curve.min_mood)}
           <div class="mt-curve-chip tabular-nums">
             <span class="mt-line-dot" style:background={LINE_COLORS[idx % LINE_COLORS.length]}></span>
-            <OperatorAvatar name={curve.operator_name} size="xs" />
-            <span>{curve.operator_name}</span>
+            <OperatorAvatar name={curve.operatorId} size="xs" />
+            <span>{OPERATOR_META[curve.operatorId].name}</span>
             <span class="mt-muted">{hoverHour !== null ? `${hoverHour.toFixed(2)}h: ${Math.round(val * 100)}%` : `最低 ${Math.round(val * 100)}%`}</span>
           </div>
         {/each}
@@ -146,12 +151,6 @@
 
 <style>
   .mt-wrap { display: flex; flex-direction: column; gap: 1rem; }
-  .mt-panel { overflow: hidden; }
-  .mt-head {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--border-subtle); background: var(--surface-raised);
-  }
-  .mt-head h3 { margin: 0; font-size: 0.8125rem; font-weight: 600; }
   .mt-legend { display: flex; gap: 0.75rem; font-size: 0.75rem; color: var(--ink-muted); }
   .mt-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
   .mt-legend i { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }

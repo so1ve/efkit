@@ -5,6 +5,11 @@
   import type { HoldKind, InstructionActionKind } from "#lib/domains/combat/api.gen";
   import { resolveCueSkillIcon } from "#lib/domains/combat/catalog";
   import { buildOperatorPaletteMoves } from "#lib/domains/combat/timeline-editor";
+  import {
+    OPERATOR_META,
+    resolveOperatorId,
+    type OperatorId,
+  } from "#lib/domains/operators/operators.gen";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { useCombatUi } from "../context";
@@ -14,8 +19,9 @@
 
   const squad = $derived(store.resolvedSquad);
   const paletteBySlot = $derived(store.paletteBySlot);
-  const mainControlOp = $derived(
-    store.activeSolution?.mainControlOperator || store.mainControlName,
+  const mainControlOperatorId = $derived(
+    resolveOperatorId(store.activeSolution?.mainControlOperatorId) ??
+      store.mainControlOperatorId,
   );
   const hasDamagePool = $derived(paletteBySlot.some((p) => p.hasDamagePool));
 
@@ -36,9 +42,9 @@
     return "is-bat";
   }
 
-  function insertMove(operatorName: string, action: InstructionActionKind, formId?: string) {
+  function insertMove(operatorId: OperatorId, action: InstructionActionKind, formId?: string) {
     ui.selectedStepIndex = store.insertInstruction({
-      operatorName,
+      operatorId,
       action,
       formId,
       afterProgramIndex: ui.selectedStepIndex,
@@ -47,7 +53,7 @@
 
   function insertHold(holdKind: HoldKind, holdMs?: number) {
     ui.selectedStepIndex = store.insertInstruction({
-      operatorName: mainControlOp,
+      operatorId: mainControlOperatorId,
       action: "hold",
       holdKind,
       holdMs,
@@ -58,31 +64,32 @@
 
 <div class="csp-root">
   {#each squad as slot, slotIdx (`palette-${slotIdx}-${slot.operatorId}`)}
-    {const palReport = $derived(paletteBySlot.find((p) => p.slot === slotIdx || p.operatorName === slot.operatorName))}
-    {const moves = $derived(buildOperatorPaletteMoves(slot.operatorName === mainControlOp, palReport))}
+    {const opLabel = $derived(OPERATOR_META[slot.operatorId].name)}
+    {const palReport = $derived(paletteBySlot.find((p) => p.slot === slotIdx || p.operatorId === slot.operatorId))}
+    {const moves = $derived(buildOperatorPaletteMoves(slot.operatorId === mainControlOperatorId, palReport))}
     <div class="csp-op-row">
       <span class="csp-op-lbl">
-        <OperatorAvatar name={slot.operatorName} size="xs" />
-        <span class="ef-trunc">{slot.operatorName}</span>
+        <OperatorAvatar name={slot.operatorId} size="xs" />
+        <span class="ef-trunc">{opLabel}</span>
       </span>
       <div class="csp-chips">
         {#each moves as m (`${slot.operatorId}-${m.action}-${m.formId ?? "base"}`)}
-          {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(slot.operatorId || slot.operatorName, m.action, m.formId)))}
+          {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(slot.operatorId, m.action, m.formId)))}
           <button
             type="button"
             class={["csp-chip", chipTone(m.action, m.formId)]}
-            title="插入 {slot.operatorName} {m.label}（主控普攻与重击会自动补齐）"
+            title="插入 {opLabel} {m.label}（主控普攻与重击会自动补齐）"
             {@attach efDraggable({
               payload: {
                 channel: "combat-step",
                 mode: "new",
-                operatorName: slot.operatorName,
+                operatorId: slot.operatorId,
                 action: m.action,
                 formId: m.formId,
               },
               ghost: { kind: "orb", action: m.action, formId: m.formId },
             })}
-            onclick={() => insertMove(slot.operatorName, m.action, m.formId)}
+            onclick={() => insertMove(slot.operatorId, m.action, m.formId)}
           >
             {#if m.action === "pickup"}
               <Package size={13} />

@@ -7,6 +7,7 @@
     Sparkles,
   } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import RotationStepLedger from "./RotationStepLedger.svelte";
@@ -24,14 +25,14 @@
 
 {#if solution}
   <div class="aud-wrap">
-    <section aria-label="排轴诊断与推荐轴对比" class="aud-card">
-      <div class="aud-head">
+    <section aria-label="排轴诊断与推荐轴对比" class="ef-panel aud-card">
+      <div class="ef-sec-head aud-head">
         <div class="aud-head-left">
           <span class="aud-title">{store.isCustom ? "自定义轴检查与对比" : "排轴检查"}</span>
           {#if actionableIssues.length > 0}
-            <span class="aud-badge is-warn">发现 {actionableIssues.length} 项问题</span>
+            <span class="ef-badge ef-badge--warn">发现 {actionableIssues.length} 项问题</span>
           {:else}
-            <span class="aud-badge is-ok">全部步骤合法且核心爆发吃满增益</span>
+            <span class="ef-badge ef-badge--ok">全部步骤合法且核心爆发吃满增益</span>
           {/if}
         </div>
 
@@ -62,25 +63,25 @@
 
       {#if store.isCustom && comparison && benchmark}
         <div class="aud-cmp">
-          <div class="aud-kpis tabular-nums">
-            <div class="aud-kpi">
+          <div class="ef-grid-4 aud-kpis tabular-nums">
+            <div class="ef-subcard aud-kpi">
               <div class="aud-kpi-lbl">自定义实机秒伤</div>
               <div class="aud-kpi-val font-display-num">{formatWan(comparison.manualElapsedDps)}/s</div>
               <div class="aud-kpi-sub">耗时 {comparison.manualElapsedSec.toFixed(1)}s ({comparison.manualPresses}键)</div>
             </div>
-            <div class="aud-kpi">
+            <div class="ef-subcard aud-kpi">
               <div class="aud-kpi-lbl">推荐轴 ({benchmark.tierLabel})</div>
               <div class="aud-kpi-val font-display-num">{formatWan(comparison.benchmarkElapsedDps)}/s</div>
               <div class="aud-kpi-sub">耗时 {comparison.benchmarkElapsedSec.toFixed(1)}s ({comparison.benchmarkPresses}键)</div>
             </div>
-            <div class="aud-kpi">
+            <div class="ef-subcard aud-kpi">
               <div class="aud-kpi-lbl">秒伤差距</div>
               <div class={["aud-kpi-val font-display-num", comparison.elapsedDpsDeltaPct >= -0.2 ? "is-ok" : "is-warn"]}>
                 {comparison.elapsedDpsDeltaPct >= 0 ? "+" : ""}{comparison.elapsedDpsDeltaPct.toFixed(1)}%
               </div>
               <div class="aud-kpi-sub">总伤 {formatWan(comparison.manualTotalDamage)} vs {formatWan(comparison.benchmarkTotalDamage)}</div>
             </div>
-            <div class="aud-kpi">
+            <div class="ef-subcard aud-kpi">
               <div class="aud-kpi-lbl">停表秒伤</div>
               <div class="aud-kpi-val is-sec font-display-num">{formatWan(comparison.manualCombatDps)}/s</div>
               <div class="aud-kpi-sub">推荐 {formatWan(comparison.benchmarkCombatDps)}/s</div>
@@ -89,10 +90,10 @@
 
           {#if comparison.byOperator.length > 0}
             <div class="aud-op-chips tabular-nums">
-              {#each comparison.byOperator as row (row.operatorName)}
+              {#each comparison.byOperator as row (row.operatorId)}
                 <span class="aud-op-chip">
-                  <OperatorAvatar name={row.operatorName} size="xs" />
-                  <span class="aud-op-name">{row.operatorName}</span>
+                  <OperatorAvatar name={row.operatorId} size="xs" />
+                  <span class="aud-op-name">{resolveOperatorName(row.operatorId)}</span>
                   <span class="aud-op-dmg">{formatWan(row.manualDamage)}</span>
                   <span class={["aud-op-delta", row.deltaPct >= -0.5 ? "is-ok" : "is-warn"]}>
                     ({row.deltaPct >= 0 ? "+" : ""}{row.deltaPct.toFixed(1)}%)
@@ -107,7 +108,7 @@
       {#if actionableIssues.length > 0}
         <div class="aud-issues">
           {#each actionableIssues as iss, iIdx (`iss-${iIdx}`)}
-            <div class={["aud-issue", `sev-${iss.severity}`]}>
+            <div class={["ef-banner aud-issue", iss.severity === "error" ? "ef-banner--danger" : iss.severity === "warn" ? "ef-banner--warn" : ""]}>
               <div class="aud-issue-main">
                 {#if iss.severity === "error"}
                   <AlertCircle size={14} class="aud-ico" />
@@ -145,19 +146,15 @@
 
 <style>
   .aud-wrap { display: flex; flex-direction: column; gap: 0.75rem; }
-  .aud-card { display: flex; flex-direction: column; gap: 0.625rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 0.75rem; }
-  .aud-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.5rem; }
+  .aud-card { display: flex; flex-direction: column; gap: 0.625rem; padding: 0.75rem; }
+  .aud-head { padding-bottom: 0.5rem; }
   .aud-head-left { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.75rem; }
   .aud-title { font-weight: 700; color: var(--ink); }
-  .aud-badge { border-radius: 4px; padding: 0.125rem 0.375rem; font-size: 0.6875rem; font-weight: 700; }
-  .aud-badge.is-warn { background: var(--warn-bg); color: var(--warn); }
-  .aud-badge.is-ok { background: var(--ok-bg); color: var(--ok); }
   .aud-actions { display: flex; align-items: center; gap: 0.375rem; }
   .aud-btn-reset { border-color: var(--accent); background: var(--accent-bg); font-weight: 700; color: var(--ink); }
   .aud-cmp { display: flex; flex-direction: column; gap: 0.5rem; }
-  .aud-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; font-size: 0.75rem; }
-  @media (min-width: 640px) { .aud-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  .aud-kpi { border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 65%, transparent); padding: 0.5rem; }
+  .aud-kpis { font-size: 0.75rem; }
+  .aud-kpi { padding: 0.5rem; }
   .aud-kpi-lbl { font-size: 0.6875rem; color: var(--ink-muted); }
   .aud-kpi-val { margin-top: 0.125rem; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
   .aud-kpi-val.is-sec { color: var(--ink-secondary); }
@@ -172,9 +169,7 @@
   .aud-op-delta.is-ok { color: var(--ok); }
   .aud-op-delta.is-warn { color: var(--warn); }
   .aud-issues { display: flex; flex-direction: column; gap: 0.375rem; }
-  .aud-issue { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.5rem; border-radius: 4px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); padding: 0.5rem; font-size: 0.75rem; }
-  .aud-issue.sev-error { border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger-bg) 55%, transparent); }
-  .aud-issue.sev-warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn-bg) 55%, transparent); }
+  .aud-issue { flex-wrap: wrap; justify-content: space-between; padding: 0.5rem; color: var(--ink); }
   .aud-issue-main { display: flex; min-width: 0; flex: 1; align-items: flex-start; gap: 0.5rem; }
   .aud-issue-body { display: flex; min-width: 0; flex-direction: column; gap: 0.125rem; }
   .aud-issue-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; font-weight: 700; color: var(--ink); }

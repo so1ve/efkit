@@ -5,6 +5,7 @@
   import WeaponPicker from "#lib/components/game/WeaponPicker.svelte";
   import Switch from "#lib/components/ui/Switch.svelte";
   import type { EssenceWeapon } from "#lib/domains/essence/catalog";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import type { ResolvedUpgradeGoal, UpgradeGoal } from "#lib/domains/planner/goal";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
@@ -33,7 +34,7 @@
       <span class="gws-label"><Swords size={14} color="var(--cat-wp)" />配套武器</span>
       {#if goal.includeWeapon}
         <WeaponPicker
-          operatorName={resolved.operatorName}
+          operatorId={goal.operatorId}
           weaponId={resolved.weaponId}
           onchange={(wid) => plannerStore.updateGoal(goal.operatorId, { weaponId: wid })}
         />
@@ -41,7 +42,7 @@
     </div>
     <Switch
       checked={goal.includeWeapon}
-      ariaLabel="同步规划 {resolved.operatorName} 的配套武器"
+      ariaLabel="同步规划 {OPERATOR_META[goal.operatorId].name} 的配套武器"
       onchange={(checked) =>
         plannerStore.updateGoal(goal.operatorId, { includeWeapon: checked })}
     />
@@ -59,7 +60,7 @@
       level={resolved.targetWeaponLevel}
       minLevel={resolved.curWeaponLevel}
       tone="target"
-      ariaLabelPrefix="{resolved.operatorName} 武器目标"
+      ariaLabelPrefix="{OPERATOR_META[goal.operatorId].name} 武器目标"
       onchange={(nextBrk, nextLv) =>
         plannerStore.updateGoal(goal.operatorId, {
           targetWeaponBreak: nextBrk,

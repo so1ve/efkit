@@ -1,6 +1,7 @@
 import type { CombatTablesResponse, TierSolutionReport } from "#lib/domains/combat/api.gen";
 import { RESOLVED_ROLE_LABELS } from "#lib/domains/combat/catalog";
 import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
+import { OPERATOR_META, resolveOperatorName } from "#lib/domains/operators/operators.gen";
 import { EMPTY_CELL, formatWan } from "#lib/utils/format";
 
 export function buildTheorycraftMarkdown(opts: {
@@ -10,8 +11,9 @@ export function buildTheorycraftMarkdown(opts: {
   tables: CombatTablesResponse | null;
 }): string {
   const { focusSlot, squad, solution, tables } = opts;
+  const focusName = OPERATOR_META[focusSlot.operatorId].name;
   const lines: string[] = [
-    `## ${focusSlot.operatorName} 拉表数据 (${solution.tierLabel} / 实机秒伤 ${formatWan(solution.elapsedDps)}/s)`,
+    `## ${focusName} 拉表数据 (${solution.tierLabel} / 实机秒伤 ${formatWan(solution.elapsedDps)}/s)`,
     "",
     "### 全队充能阈值",
     "| 干员 | 定位 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 所需充能 | 当前充能 | 状态 |",
@@ -25,7 +27,7 @@ export function buildTheorycraftMarkdown(opts: {
     const spText = ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL;
     const reqText = ch.status === "no_target" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`;
     lines.push(
-      `| ${ch.operatorName} | ${rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]} | ${Math.round(ch.ultCost)} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${ch.label} |`,
+      `| ${OPERATOR_META[squad[i].operatorId].name} | ${rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]} | ${Math.round(ch.ultCost)} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${ch.label} |`,
     );
   }
 
@@ -41,7 +43,7 @@ export function buildTheorycraftMarkdown(opts: {
         .map((s) => `${s.slotLabel}: ${s.highlightNote}`)
         .join("; ");
       lines.push(
-        `| ${m.operatorName} | ${m.expression} | +${m.fullM3TeamGainPct.toFixed(1)}% | ${topNotes || "常规提升"} |`,
+        `| ${resolveOperatorName(m.operatorId)} | ${m.expression} | +${m.fullM3TeamGainPct.toFixed(1)}% | ${topNotes || "常规提升"} |`,
       );
     }
     lines.push("");
@@ -49,7 +51,7 @@ export function buildTheorycraftMarkdown(opts: {
 
   const weaponRows = tables?.weaponRows ?? [];
   if (weaponRows.length > 0) {
-    lines.push(`### ${focusSlot.operatorName} 武器对比`);
+    lines.push(`### ${focusName} 武器对比`);
     lines.push("| 武器 | 0潜全队秒伤 | 0潜相对% | 满潜全队秒伤 | 满潜相对% | 面板攻 | 充能 |");
     lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
     for (const w of weaponRows) {

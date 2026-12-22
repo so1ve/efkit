@@ -1,6 +1,7 @@
 <script lang="ts">
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { getCombatOperator } from "#lib/domains/combat/catalog";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import {
     dragState,
     efDraggable,
@@ -26,7 +27,7 @@
     if (!slot) return false;
     if (p.channel === "combat-squad-slot") return p.fromSlotIndex !== idx;
     if (p.channel === "combat-weapon") {
-      const op = getCombatOperator(slot.operatorId || slot.operatorName);
+      const op = getCombatOperator(slot.operatorId);
       return Boolean(op && op.weaponType === p.weaponType);
     }
     if (p.channel === "combat-suit") return true;
@@ -50,6 +51,7 @@
 
 <div class="tst-tabs">
   {#each store.resolvedSquad as slot, idx (`sheet-op-${idx}`)}
+    {const opLabel = $derived(OPERATOR_META[slot.operatorId].name)}
     <button
       type="button"
       class={[
@@ -62,9 +64,9 @@
         payload: {
           channel: "combat-squad-slot",
           fromSlotIndex: idx,
-          operatorName: slot.operatorName,
+          operatorId: slot.operatorId,
         },
-        ghost: { kind: "pill", badge: "站位", label: slot.operatorName },
+        ghost: { kind: "pill", badge: "站位", label: opLabel },
       })}
       {@attach efDropZone({
         accept: (p): p is EfkitDragPayload => canAcceptOnTab(p, idx),
@@ -80,8 +82,8 @@
       onclick={() => onSelectSlot(idx)}
     >
       <span class="tst-num font-display-num">0{idx + 1}</span>
-      <OperatorAvatar name={slot.operatorName} size="xs" />
-      <span class="ef-trunc">{slot.operatorName}</span>
+      <OperatorAvatar name={slot.operatorId} size="xs" />
+      <span class="ef-trunc">{opLabel}</span>
     </button>
   {/each}
 </div>

@@ -4,6 +4,7 @@
   import type { OperatorPanelReport, SlotChargeReport } from "#lib/domains/combat/api.gen";
   import { SP_TO_ULT_BASE_PER_BAR } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
 
   const CHARGE_EPS = 1e-4;
 
@@ -199,7 +200,7 @@
 
       {#if focusPanel}
         <div class="cc-result-sub">
-          <span class="cc-cur">{focusSlot.operatorName}当前 {(focusPanel.ultChargeEff * 100).toFixed(1)}%</span>
+          <span class="cc-cur">{OPERATOR_META[focusSlot.operatorId].name}当前 {(focusPanel.ultChargeEff * 100).toFixed(1)}%</span>
           {#if focusPanel.ultChargeEff + CHARGE_EPS >= calc.requiredEff}
             <span class="cc-ok">已超出 +{Math.max(0, (focusPanel.ultChargeEff - calc.requiredEff) * 100).toFixed(1)}%</span>
           {:else}

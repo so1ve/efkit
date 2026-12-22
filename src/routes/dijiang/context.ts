@@ -1,6 +1,10 @@
 import { Context } from "runed";
 import type { CatalogOperator } from "#lib/domains/dijiang/catalog";
-import type { DijiangSolveOutput, RoomLock } from "#lib/domains/dijiang/types";
+import type {
+  DijiangRoomLock,
+  DijiangSolveOutput,
+} from "#lib/domains/dijiang/types";
+import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import type { PlannerSummary } from "#lib/domains/planner/summary";
 
 export interface DijiangUiContext {
@@ -8,24 +12,24 @@ export interface DijiangUiContext {
   readonly totalCatalogCount: number;
   readonly activeLockCount: number;
   readonly candidates: readonly CatalogOperator[];
-  readonly assignedLocation: ReadonlyMap<string, string>;
+  readonly assignedLocation: ReadonlyMap<OperatorId, string>;
   readonly baseline: DijiangSolveOutput | null;
-  readonly locks: readonly RoomLock[];
+  readonly locks: readonly DijiangRoomLock[];
   readonly plannerSummary: PlannerSummary | null;
   openRoster: () => void;
   openMobileConfig: () => void;
   toggleOperatorLock: (
-    roomKey: RoomLock["room_key"],
+    roomKey: DijiangRoomLock["room_key"],
     shift: "A" | "B",
-    operatorName: string,
+    operatorId: OperatorId,
   ) => void;
-  toggleHourLock: (roomKey: RoomLock["room_key"], hour: number) => void;
+  toggleHourLock: (roomKey: DijiangRoomLock["room_key"], hour: number) => void;
   changeHour: (roomKey: string, nextHour: number) => void;
   swapOperator: (
     roomKey: string,
     shift: "A" | "B",
-    oldName: string,
-    newName: string,
+    oldOperatorId: OperatorId,
+    newOperatorId: OperatorId,
   ) => void;
   inspectRoomCurve: (roomKey: string) => void;
   maxedAll: () => void;

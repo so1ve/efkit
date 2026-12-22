@@ -69,7 +69,7 @@
       {const coveredIds = $derived(new Set(covered.map((w) => w.id)))}
       {const altTargets = $derived(rawCompatibleTargets.filter((w) => !coveredIds.has(w.id)))}
 
-      <article class={["er-card", isTop && "is-top"]}>
+      <article class={["ef-panel er-card", isTop && "is-top"]}>
         <div class="er-card-head">
           <div class="er-spot-meta">
             <div class="er-spot-title">
@@ -113,7 +113,7 @@
         </div>
 
         {#if mode === "engrave"}
-          <div class="er-blueprint">
+          <div class="ef-grid-2 ef-subcard er-blueprint">
             <div class="er-bp-col">
               <div class="er-bp-label">预刻写基础属性（勾选这 3 项）</div>
               <div class="er-bp-pills">
@@ -191,9 +191,9 @@
           {#if showZeroSpots}<ChevronUp size={14} />{:else}<ChevronDown size={14} />{/if}
         </button>
         {#if showZeroSpots}
-          <div class="er-zero-grid">
+          <div class="ef-grid-2 er-zero-grid">
             {#each nonMatching as r (r.spot.id)}
-              <div class="er-zero-row"><span>{r.spot.fullName}</span><span>{r.spot.region}</span></div>
+              <div class="ef-subcard er-zero-row"><span>{r.spot.fullName}</span><span>{r.spot.region}</span></div>
             {/each}
           </div>
         {/if}
@@ -204,7 +204,7 @@
 
 <style>
   .er-body { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem; }
-  .er-card { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); }
+  .er-card { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem; }
   .er-card.is-top { border-color: var(--accent); background: var(--surface-raised); }
   .er-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
   .er-spot-meta { display: flex; flex-direction: column; gap: 0.25rem; }
@@ -217,8 +217,7 @@
   .er-prob-val span { font-size: 1.5rem; font-weight: 600; color: var(--ink); }
   .er-prob-val small { font-size: 0.6875rem; color: var(--ink-muted); }
   .er-prob-sub { margin-top: 0.25rem; font-size: 0.6875rem; font-weight: 500; color: var(--ok); }
-  .er-blueprint { display: grid; grid-template-columns: 1fr; gap: 0.625rem; padding: 0.625rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 65%, transparent); }
-  @media (min-width: 640px) { .er-blueprint { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .er-blueprint { background: color-mix(in srgb, var(--surface-subtle) 65%, transparent); }
   .er-bp-col { display: flex; flex-direction: column; gap: 0.35rem; }
   .er-bp-label { font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary); }
   .er-bp-pills { display: flex; flex-wrap: wrap; gap: 0.25rem; }
@@ -233,7 +232,6 @@
   .er-bonus-label { display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 500; color: var(--ink-secondary); }
   .er-zero-toggle { display: inline-flex; align-items: center; gap: 0.25rem; border: 0; padding: 0; background: transparent; color: var(--ink-muted); font-size: 0.75rem; }
   .er-zero-toggle:hover { color: var(--ink); }
-  .er-zero-grid { display: grid; grid-template-columns: 1fr; gap: 0.35rem; margin-top: 0.5rem; }
-  @media (min-width: 640px) { .er-zero-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .er-zero-row { display: flex; justify-content: space-between; padding: 0.5rem 0.75rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); font-size: 0.75rem; color: var(--ink-muted); }
+  .er-zero-grid { gap: 0.35rem; margin-top: 0.5rem; }
+  .er-zero-row { display: flex; justify-content: space-between; padding: 0.5rem 0.75rem; font-size: 0.75rem; color: var(--ink-muted); }
 </style>

@@ -5,6 +5,7 @@
   import type { PlaybackFrameSnapshot } from "#lib/domains/combat/playback/interpolator";
   import { ELEM_PALETTES } from "#lib/domains/combat/stage/primitives";
   import type { OperatorCombatLoadout } from "#lib/domains/combat/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { describeArcPath } from "./arc";
 
@@ -23,26 +24,27 @@
 </script>
 
 <div data-testid="official-skill-rings-hud" class="cssr-root">
-  {#each squad as slot, sIdx (`hud-btn-col-${slot.operatorName}-${sIdx}`)}
-    {const nm = $derived(slot.operatorName)}
+  {#each squad as slot, sIdx (`hud-btn-col-${slot.operatorId}-${sIdx}`)}
+    {const opId = $derived(slot.operatorId)}
+    {const nm = $derived(OPERATOR_META[opId].name)}
     {const slotNum = $derived(sIdx + 1)}
-    {const opMeta = $derived(getCombatOperator(slot.operatorId || nm))}
+    {const opMeta = $derived(getCombatOperator(opId))}
     {const elemCol = $derived(ELEM_PALETTES[opMeta?.element ?? "Physical"].mid)}
-    {const ultPct = $derived(clamp(frame.liveUltPctByOp[nm] ?? 0, 0, 100))}
-    {const isActing = $derived(activeStep != null && activeStep.action !== "hold" && activeStep.operatorName === nm)}
+    {const ultPct = $derived(clamp(frame.liveUltPctByOp[opId] ?? 0, 0, 100))}
+    {const isActing = $derived(activeStep != null && activeStep.action !== "hold" && activeStep.operatorId === opId)}
     {const isCastingUlt = $derived(isActing && (activeStep?.action === "ultimate" || activeStep?.action === "ultimate_p2"))}
     {const isHoldingUltKey = $derived(isCastingUlt && activeStep?.action === "ultimate" && frame.ultHoldProgress > 0)}
     {const isReleasingUlt = $derived(isCastingUlt && !isHoldingUltKey)}
     {const isCastingBattle = $derived(isActing && activeStep?.action === "battle")}
     {const p2State = $derived(!isCastingUlt && frame.liveHud.ultP2BySlot[sIdx]?.active ? frame.liveHud.ultP2BySlot[sIdx] : undefined)}
-    {const activeUltDur = $derived(!isCastingUlt ? frame.liveHud.activeUltDurations[nm] : undefined)}
-    {const battleOverrideLabel = $derived(frame.liveHud.battleSkillOverride[nm])}
+    {const activeUltDur = $derived(!isCastingUlt ? frame.liveHud.activeUltDurations[opId] : undefined)}
+    {const battleOverrideLabel = $derived(frame.liveHud.battleSkillOverride[opId])}
     {const isUltReady = $derived(ultPct >= 99.9 || isCastingUlt)}
-    {const canCastBattle = $derived(frame.liveHud.battleReadyByOp[nm] ?? frame.liveSp >= Math.max(0, (opMeta?.skills.battle.spCost ?? 100) - 0.5))}
+    {const canCastBattle = $derived(frame.liveHud.battleReadyByOp[opId] ?? frame.liveSp >= Math.max(0, (opMeta?.skills.battle.spCost ?? 100) - 0.5))}
     {const battleIconPic = $derived(
       getSkillPicture(
         resolveCueSkillIcon(
-          slot.operatorId || nm,
+          opId,
           "battle",
           isCastingBattle ? activeStep?.formId : undefined,
           isCastingBattle ? activeStep?.iconKind : undefined,
@@ -52,7 +54,7 @@
     {const ultIconPic = $derived(
       getSkillPicture(
         resolveCueSkillIcon(
-          slot.operatorId || nm,
+          opId,
           (activeStep?.action === "ultimate_p2" && isActing) || p2State ? "ultimate_p2" : "ultimate",
         ),
       ),

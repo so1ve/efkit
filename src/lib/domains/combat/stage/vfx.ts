@@ -252,8 +252,8 @@ export function renderStageVfx(stage: StageRenderContext): void {
     drawImpactSparks(ctx, hitX, hitY, beatP, 18, 68, palette, seed + 31);
   }
 
-  if (frame.followUpOperator) {
-    const fPal = ELEM_PALETTES[getCombatOperator(frame.followUpOperator)?.element ?? "Physical"];
+  if (frame.followUpOperatorId) {
+    const fPal = ELEM_PALETTES[getCombatOperator(frame.followUpOperatorId)?.element ?? "Physical"];
     drawCrescentSlash(ctx, hitX, hitY - 6, 56, 44, 1.12, -1.4, 1.3, 12, fPal, Math.max(0.25, frame.hitPulse));
   }
 }

@@ -1,6 +1,5 @@
 import {
   OPERATOR_ID,
-  OPERATOR_META,
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
@@ -37,7 +36,6 @@ export interface UpgradeGoal {
 }
 
 export interface ResolvedUpgradeGoal extends UpgradeGoal {
-  operatorName: string;
   curLevel: number;
   curElite: number;
   curSkills: [number, number, number, number];
@@ -80,9 +78,9 @@ export function sanitizeGoal(raw: unknown): UpgradeGoal | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const rec = raw as Record<string, unknown>;
 
-  const operatorId =
-    resolveOperatorId(typeof rec.operatorId === "string" ? rec.operatorId : undefined) ??
-    resolveOperatorId(typeof rec.operatorName === "string" ? rec.operatorName : undefined);
+  const operatorId = resolveOperatorId(
+    typeof rec.operatorId === "string" ? rec.operatorId : undefined,
+  );
   if (!operatorId) return null;
 
   const rawTargetLevel = clampInt(rec.targetLevel, 1, 90, 80);
@@ -225,7 +223,6 @@ export function resolveGoalWithRoster(
 
   return {
     ...goal,
-    operatorName: OPERATOR_META[goal.operatorId].name,
     weaponId,
     curLevel,
     curElite,

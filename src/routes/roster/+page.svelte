@@ -25,19 +25,24 @@
   import RosterOperatorCard from "./RosterOperatorCard.svelte";
 
   const operators = getPlannerOperators();
-  const initialQuery = page.url.searchParams.get("q") ?? "";
-  const initialMatchedId = resolveOperatorId(initialQuery);
-
-  let query = $state(initialQuery);
+  let query = $state("");
   let ownedFilter = $state<OwnedFilter>("all");
   let rarityFilter = $state<RarityFilter>("all");
   let elementFilter = $state("all");
   let roomFilter = $state("all");
   let expandAll = $state(false);
-  let expandedIds = $state<string[]>(initialMatchedId ? [initialMatchedId] : []);
+  let expandedIds = $state<string[]>([]);
   let visionOpen = $state(false);
 
   onMount(() => {
+    const initialQuery = page.url.searchParams.get("q") ?? "";
+    if (initialQuery && !query) {
+      query = initialQuery;
+      const matchedId = resolveOperatorId(initialQuery);
+      if (matchedId && !expandedIds.includes(matchedId)) {
+        expandedIds = [...expandedIds, matchedId];
+      }
+    }
     if (page.url.searchParams.get("vision") === "1") {
       visionOpen = true;
       const url = new URL(page.url.href);
@@ -120,7 +125,7 @@
   }
 
   function handleApplyVisionRoster(
-    updates: Array<{ id: OperatorId; name: string; elite: number; level: number }>,
+    updates: Array<{ id: OperatorId; elite: number; level: number }>,
     mergeMode: "merge" | "replace",
   ) {
     const base = createDefaultProfileRoster("fresh");

@@ -1,3 +1,4 @@
+import { browser } from "$app/env";
 import { clamp } from "#lib/utils/math";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { createBirpc, type BirpcReturn } from "birpc";
@@ -7,14 +8,16 @@ import { ensureShipCatalog, resolveOperatorForSolver } from "#lib/domains/dijian
 import {
   defaultDijiangConfig,
   sanitizeDijiangConfig,
+  toSolverManualAssignments,
+  toSolverRoomLocks,
   type DijiangConfig,
+  type DijiangManualAssignment,
+  type DijiangRoomLock,
   type DijiangSolveOutput,
   type EvaluateInput,
   type GrowAllocation,
-  type ManualRoomAssignment,
   type MfgKind,
   type OperatorInput,
-  type RoomLock,
   type SolveInput,
 } from "#lib/domains/dijiang/types";
 import type { DijiangWorkerApi } from "#lib/domains/dijiang/dijiang.worker";
@@ -24,9 +27,9 @@ import { getCompiledWasmModule } from "#lib/wasm-loader";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 import { rosterStore } from "./roster.svelte";
 
-function buildKeepOtherLocks(base: DijiangSolveOutput | null): RoomLock[] {
+function buildKeepOtherLocks(base: DijiangSolveOutput | null): DijiangRoomLock[] {
   if (!base?.center) return [];
-  const locks: RoomLock[] = [
+  const locks: DijiangRoomLock[] = [
     {
       room_key: "center",
       hour: base.center.hour,
@@ -85,7 +88,7 @@ class DijiangStore {
   private initialized = false;
 
   private readonly scheduleSnipeSolve = useDebounce(
-    (cfg: DijiangConfig, locks?: RoomLock[]) => {
+    (cfg: DijiangConfig, locks?: DijiangRoomLock[]) => {
       void this.runSolve(cfg, locks);
     },
     120,
@@ -117,7 +120,7 @@ class DijiangStore {
   private ensureClient(
     cancelBusy = false,
   ): BirpcReturn<DijiangWorkerApi, Record<string, never>> | null {
-    if (typeof Worker === "undefined") return null;
+    if (!browser || typeof Worker === "undefined") return null;
     if (cancelBusy && this.workerBusy && this.worker) {
       this.terminateWorker();
     }
@@ -155,6 +158,7 @@ class DijiangStore {
   }
 
   async ensureInitialSolve(): Promise<void> {
+    if (!browser) return;
     if (this.initialized && !this.isResultStale) return;
     this.initialized = true;
     await this.runSolve();
@@ -162,7 +166,7 @@ class DijiangStore {
 
   async runSolve(
     explicitCfg?: DijiangConfig,
-    overrideLocks?: RoomLock[],
+    overrideLocks?: DijiangRoomLock[],
   ): Promise<void> {
     const shipCatalog = await ensureShipCatalog();
     const cfg = explicitCfg
@@ -199,9 +203,7 @@ class DijiangStore {
       weights: cfg.weights,
       assist: cfg.assist,
       clue_policy: cfg.cluePolicy,
-      locks: overrideLocks
-        ? snapshotClone(overrideLocks)
-        : cfg.locks,
+      locks: toSolverRoomLocks(overrideLocks ?? cfg.locks),
       max_nodes: 2_000_000,
     };
 
@@ -233,11 +235,11 @@ class DijiangStore {
     }
   }
 
-  async runManualEvaluate(rawAssignments: ManualRoomAssignment[]): Promise<void> {
+  async runManualEvaluate(rawAssignments: DijiangManualAssignment[]): Promise<void> {
     const shipCatalog = await ensureShipCatalog();
     const cfg = snapshotClone(this.persisted.current);
     const roster = snapshotClone(rosterStore.roster);
-    const assignments = snapshotClone(rawAssignments);
+    const assignments = toSolverManualAssignments(rawAssignments);
     const ops = profileRosterToSolverEntries(roster, shipCatalog)
       .map((entry) => resolveOperatorForSolver(entry))
       .filter((x): x is OperatorInput => x !== null);

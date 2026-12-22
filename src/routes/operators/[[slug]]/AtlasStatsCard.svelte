@@ -58,9 +58,9 @@
   ]);
 </script>
 
-<section class="ef-panel asc-card">
-  <div class="asc-head">
-    <span class="asc-title">基础属性（{ELITE_LABELS[previewElite]} Lv.{previewLevel}）</span>
+<section class="ef-card ef-card--compact">
+  <div class="ef-sec-head asc-head">
+    <span class="ef-sec-title">基础属性（{ELITE_LABELS[previewElite]} Lv.{previewLevel}）</span>
     <div class="asc-ctrl">
       <div class="asc-presets">
         <button type="button" class={["ef-btn ef-btn--xs", effectiveMode === "lv90" && "ef-btn--dark"]} onclick={() => (statMode = "lv90")}>精四 90</button>
@@ -106,10 +106,10 @@
   </div>
 </section>
 
-<div class="asc-two-col">
-  <section class="ef-panel asc-card">
-    <div class="asc-head">
-      <h3>干员天赋</h3>
+<div class="ef-grid-2--lg">
+  <section class="ef-card ef-card--compact">
+    <div class="ef-sec-head asc-head">
+      <h3 class="ef-sec-title">干员天赋</h3>
       <SegmentedControl
         value={talentTierIdx}
         ariaLabel="天赋等级"
@@ -121,7 +121,7 @@
       {#each combatOp.talents as tiers, idx (idx)}
         {const chosen = $derived(tiers[Math.min(talentTierIdx, tiers.length - 1)] ?? tiers[0])}
         {#if chosen}
-          <div class="asc-sub-card">
+          <div class="ef-subcard">
             <div class="asc-sub-top">
               <strong>天赋 {idx + 1} {chosen.name}</strong>
               <span class="ef-badge">{ELITE_LABELS[chosen.breakStage] ?? `E${chosen.breakStage}`}解锁</span>
@@ -133,16 +133,16 @@
     </div>
   </section>
 
-  <section class="ef-panel asc-card">
-    <div class="asc-head">
-      <h3>潜能提升</h3>
-      <span class="asc-muted">1潜 - 5潜</span>
+  <section class="ef-card ef-card--compact">
+    <div class="ef-sec-head asc-head">
+      <h3 class="ef-sec-title">潜能提升</h3>
+      <span class="ef-sec-meta">1潜 - 5潜</span>
     </div>
     <div class="asc-pot-list">
       {#each combatOp.potentials ?? [] as p (p.level)}
         <div class="asc-pot-row">
           <div class="asc-sub-top">
-            <span class="asc-pot-lv font-display-num">{p.level}潜</span>
+            <span class="ef-badge ef-badge--dark font-display-num">{p.level}潜</span>
             <strong>{p.name}</strong>
             {#if p.ultCostMult && p.ultCostMult < 0.999}
               <span class="ef-badge ef-badge--accent">能量 ×{p.ultCostMult.toFixed(2)}</span>
@@ -160,17 +160,17 @@
   </section>
 </div>
 
-<section class="ef-panel asc-card">
-  <div class="asc-head">
-    <h3>帝江号基建技能</h3>
+<section class="ef-card ef-card--compact">
+  <div class="ef-sec-head asc-head">
+    <h3 class="ef-sec-title">帝江号基建技能</h3>
     <a href="/dijiang" class="ef-btn ef-btn--xs">
       <Building2 size={12} /><span>前往排班</span>
     </a>
   </div>
   {#if shipOp && shipOp.skills.length > 0}
-    <div class="asc-ship-grid">
+    <div class="ef-grid-2--md asc-ship-grid">
       {#each shipOp.skills as s (s.skillId)}
-        <div class="asc-base-row">
+        <div class="ef-subcard asc-base-row">
           {#if s.icon}
             <EnhancedImg picture={getSkillPicture(s.icon)} alt={s.name} class="asc-base-ic" />
           {/if}
@@ -178,7 +178,7 @@
             <div class="asc-sub-top">
               <strong>{s.name}</strong>
               <span class="ef-badge">{s.roomName}</span>
-              <span class="asc-muted tabular-nums">E{s.unlock}解锁</span>
+              <span class="ef-sec-meta tabular-nums">E{s.unlock}解锁</span>
             </div>
             <p class="asc-pre">{s.desc}</p>
           </div>
@@ -191,9 +191,7 @@
 </section>
 
 <style>
-  .asc-card { padding: 0.875rem; }
-  .asc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.625rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-subtle); }
-  .asc-head h3, .asc-title { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
+  .asc-head { margin-bottom: 0.625rem; padding-bottom: 0.5rem; }
   .asc-ctrl { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
   .asc-presets { display: inline-flex; gap: 0.25rem; }
   .asc-stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.375rem; }
@@ -203,21 +201,15 @@
   .asc-stat-k { display: flex; align-items: center; justify-content: space-between; font-size: 0.65rem; color: var(--ink-muted); }
   .asc-role { font-weight: 700; }
   .asc-stat-v { margin-top: 2px; font-size: 0.9rem; font-weight: 700; color: var(--ink); }
-  .asc-two-col { display: grid; grid-template-columns: 1fr; gap: 0.75rem; align-items: start; }
-  @media (min-width: 1024px) { .asc-two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .asc-stack { display: flex; flex-direction: column; gap: 0.625rem; }
-  .asc-sub-card { padding: 0.625rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 45%, transparent); }
   .asc-sub-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; font-size: 0.75rem; color: var(--ink); }
   .asc-pre { margin: 0.35rem 0 0; white-space: pre-line; font-size: 0.75rem; line-height: 1.55; color: var(--ink-secondary); }
-  .asc-muted { font-size: 0.6875rem; color: var(--ink-muted); }
   .asc-pot-list { display: flex; flex-direction: column; }
   .asc-pot-row { padding: 0.5rem 0; border-bottom: 1px solid var(--border-subtle); }
   .asc-pot-row:first-child { padding-top: 0; }
   .asc-pot-row:last-child { padding-bottom: 0; border-bottom: 0; }
-  .asc-pot-lv { display: inline-flex; align-items: center; height: 1.25rem; padding: 0 0.375rem; border-radius: 3px; background: var(--ink); color: var(--surface); font-size: 0.65rem; font-weight: 700; }
-  .asc-ship-grid { display: grid; grid-template-columns: 1fr; gap: 0.5rem; }
-  @media (min-width: 768px) { .asc-ship-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .asc-base-row { display: flex; align-items: flex-start; gap: 0.625rem; padding: 0.625rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 45%, transparent); }
+  .asc-ship-grid { gap: 0.5rem; }
+  .asc-base-row { display: flex; align-items: flex-start; gap: 0.625rem; }
   :global(.asc-base-ic) { width: 1.75rem; height: 1.75rem; border-radius: 4px; background: var(--surface); object-fit: contain; padding: 2px; flex-shrink: 0; }
   .asc-base-meta { flex: 1; min-width: 0; }
 </style>

@@ -8,7 +8,7 @@
 </script>
 
 {#if solution}
-  <div class="anl-grid">
+  <div class="ef-grid-2--lg anl-grid">
     <ResistanceCurveCard {solution} />
     <OperatorContributionChart {solution} />
   </div>
@@ -17,6 +17,5 @@
 {/if}
 
 <style>
-  .anl-grid { display: grid; grid-template-columns: 1fr; align-items: start; gap: 1rem; }
-  @media (min-width: 1024px) { .anl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .anl-grid { gap: 1rem; }
 </style>

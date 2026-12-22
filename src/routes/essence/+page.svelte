@@ -1,7 +1,7 @@
 <script lang="ts">
   import { afterNavigate, replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import { onMount, untrack } from "svelte";
+  import { onMount } from "svelte";
   import { getEssenceCatalog } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { essenceStore } from "#lib/stores/essence.svelte";
@@ -38,9 +38,7 @@
 
   let viewTab = $state<ViewTab>("engrave");
   let regionFilter = $state<"all" | "四号谷地" | "武陵">("all");
-  let focusWeaponId = $state<string | null>(
-    untrack(() => page.url.searchParams.get("focus")),
-  );
+  let focusWeaponId = $state<string | null>(null);
 
   export const snapshot: Snapshot<{
     focusWeaponId: string | null;
@@ -54,6 +52,10 @@
   };
 
   onMount(() => {
+    const initialFocus = page.url.searchParams.get("focus");
+    if (initialFocus && !focusWeaponId) {
+      focusWeaponId = initialFocus;
+    }
     essenceStore.ensureInitialized([
       ...plannerStore.weaponIds,
       ...rosterStore.weaponIds.slice(0, 5),
@@ -121,10 +123,10 @@
   </div>
 
   <div data-tour="essence-step2" class="es-right">
-    <section class="ef-panel es-panel">
+    <section class="ef-panel ef-panel--clip">
       <header data-tour="essence-mode" class="es-head">
         <div class="es-head-left">
-          <span class="es-num">2</span>
+          <span class="ef-step-num">2</span>
           <TabsBar
             bind:value={viewTab}
             items={VIEW_TABS}
@@ -200,10 +202,8 @@
   .es-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; align-items: start; }
   @media (min-width: 1024px) { .es-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.25rem; } }
   .es-left, .es-right { min-width: 0; }
-  .es-panel { overflow: hidden; }
   .es-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--border-subtle); }
   .es-head-left, .es-head-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
-  .es-num { display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.25rem; border-radius: 999px; background: var(--ink); color: var(--surface); font-size: 0.6875rem; font-weight: 700; }
   .es-focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; padding: 0.625rem 1rem; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 45%, transparent); }
   .es-focus-label { font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary); margin-right: 0.25rem; }
   .es-focus-active { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); }

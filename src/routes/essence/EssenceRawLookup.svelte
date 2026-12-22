@@ -2,7 +2,7 @@
   import { Check, Plus } from "@lucide/svelte";
   import { getEssenceTermsByType, termName } from "#lib/domains/essence/catalog";
   import { lookupWeaponsByTerms } from "#lib/domains/essence/route";
-  import { OPERATOR_META, resolveOperatorId } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
@@ -97,13 +97,13 @@
       <div class="ef-empty">当前版本没有任何武器同时需要这组三词条，可放心作为狗粮消耗。</div>
     {:else}
       <div class="rl-ok">匹配到 {matches.length} 把完美契合武器（建议上锁保留）：</div>
-      <div class="rl-grid">
+      <div class="ef-grid-2 rl-grid">
         {#each matches as w (w.id)}
           {const isTarget = $derived(selectedSet.has(w.id))}
           {const isGrad = $derived(gradSet.has(w.id))}
           {const equippedOwner = $derived(equippedOwnerByWeapon.get(w.id))}
           {const sigOpId = $derived(
-            equippedOwner?.operatorId ?? resolveOperatorId(w.signatureFor[0] ?? w.recommendedFor[0]),
+            equippedOwner?.operatorId ?? w.signatureFor[0] ?? w.recommendedFor[0] ?? null,
           )}
           {const sigOpName = $derived(sigOpId ? OPERATOR_META[sigOpId].name : undefined)}
           <div class="rl-card">
@@ -165,8 +165,7 @@
   .rl-results { padding-top: 0.75rem; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 0.5rem; }
   .rl-hint { padding: 1rem; text-align: center; color: var(--ink-muted); }
   .rl-ok { font-size: 0.6875rem; font-weight: 600; color: var(--ok); }
-  .rl-grid { display: grid; grid-template-columns: 1fr; gap: 0.5rem; }
-  @media (min-width: 640px) { .rl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .rl-grid { gap: 0.5rem; }
   .rl-card { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.625rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-raised); }
   .rl-card-left { display: flex; align-items: center; gap: 0.625rem; min-width: 0; }
   .rl-wpn-box { display: flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; padding: 3px; flex-shrink: 0; border-radius: 4px; border: 1px solid var(--border); border-bottom-width: 2px; background: var(--surface-subtle); }

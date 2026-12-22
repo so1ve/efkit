@@ -22,36 +22,55 @@ export interface MaskedTemplate {
 
 let cachedItemTemplatesPromise: Promise<MaskedTemplate[]> | null = null;
 let cachedOperatorTemplatesPromise: Promise<MaskedTemplate[]> | null = null;
+let scratchTemplateCanvas: OffscreenCanvas | null = null;
+let scratchTemplateCtx: OffscreenCanvasRenderingContext2D | null = null;
 
-export function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`无法加载图片资源: ${src}`));
-    img.src = src;
-  });
+function getTemplateScratchContext(): OffscreenCanvasRenderingContext2D {
+  if (!scratchTemplateCanvas || !scratchTemplateCtx) {
+    scratchTemplateCanvas = new OffscreenCanvas(TPL_SIZE, TPL_SIZE);
+    scratchTemplateCtx = scratchTemplateCanvas.getContext("2d", {
+      willReadFrequently: true,
+    })!;
+  }
+  return scratchTemplateCtx;
 }
 
-export function buildTemplateFromImage(
+export function areItemTemplatesCached(): boolean {
+  return cachedItemTemplatesPromise !== null;
+}
+
+export function areOperatorTemplatesCached(): boolean {
+  return cachedOperatorTemplatesPromise !== null;
+}
+
+export async function loadImageBitmap(src: string): Promise<ImageBitmap> {
+  if (!src) {
+    throw new Error("无法加载图片资源：资源路径为空");
+  }
+  const response = await fetch(src);
+  if (!response.ok) {
+    throw new Error(`无法加载图片资源: ${src}`);
+  }
+  const blob = await response.blob();
+  return createImageBitmap(blob);
+}
+
+export function buildTemplateFromBitmap(
   id: string,
   name: string,
   iconUrl: string,
-  img: HTMLImageElement,
+  img: ImageBitmap,
   isPortrait: boolean,
 ): MaskedTemplate {
-  const canvas = document.createElement("canvas");
-  canvas.width = TPL_SIZE;
-  canvas.height = TPL_SIZE;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  const ctx = getTemplateScratchContext();
   ctx.clearRect(0, 0, TPL_SIZE, TPL_SIZE);
 
   if (isPortrait) {
     // Central face/hair crop (skip outer border & bottom UI text overlay)
-    const sx = img.naturalWidth * 0.1;
-    const sy = img.naturalHeight * 0.06;
-    const sw = img.naturalWidth * 0.8;
-    const sh = img.naturalHeight * 0.74;
+    const sx = img.width * 0.1;
+    const sy = img.height * 0.06;
+    const sw = img.width * 0.8;
+    const sh = img.height * 0.74;
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, TPL_SIZE, TPL_SIZE);
   } else {
     ctx.drawImage(img, 0, 0, TPL_SIZE, TPL_SIZE);
@@ -158,8 +177,12 @@ export async function getItemTemplates(): Promise<MaskedTemplate[]> {
       return Promise.all(
         Object.values(catalog.items).map(async (item) => {
           const url = getItemImageUrl(item.icon);
-          const img = await loadImage(url);
-          return buildTemplateFromImage(item.id, item.name, url, img, false);
+          const bitmap = await loadImageBitmap(url);
+          try {
+            return buildTemplateFromBitmap(item.id, item.name, url, bitmap, false);
+          } finally {
+            bitmap.close();
+          }
         }),
       );
     })().catch((err: unknown) => {
@@ -179,8 +202,12 @@ export async function getOperatorTemplates(): Promise<MaskedTemplate[]> {
         operators.map(async (op) => {
           const rawPortrait = op.portrait || resolveOperatorPortrait(op.id);
           const url = getOperatorImageUrl(rawPortrait);
-          const img = await loadImage(url);
-          return buildTemplateFromImage(op.id, op.name, url, img, true);
+          const bitmap = await loadImageBitmap(url);
+          try {
+            return buildTemplateFromBitmap(op.id, op.name, url, bitmap, true);
+          } finally {
+            bitmap.close();
+          }
         }),
       );
     })().catch((err: unknown) => {

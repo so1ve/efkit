@@ -111,7 +111,7 @@
       <div
         class={["opp-row", active && "is-cur"]}
         {@attach efDraggable({
-          payload: { channel: "combat-operator", operatorName: o.name },
+          payload: { channel: "combat-operator", operatorId: o.id },
           ghost: { kind: "pill", badge: ELEMENT_LABELS[o.element], label: o.name },
         })}
       >

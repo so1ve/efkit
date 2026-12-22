@@ -7,8 +7,9 @@
     CluePolicy,
     ClueSnipeMode,
     DijiangConfig,
-    RoomLock,
+    DijiangRoomLock,
   } from "#lib/domains/dijiang/types";
+  import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
   import {
     ensurePlannerCatalog,
@@ -72,18 +73,18 @@
   const solving = $derived(dijiangStore.solving);
 
   const solverEntries = $derived(profileRosterToSolverEntries(rosterStore.roster, shipCatalog));
-  const ownedSet = $derived(new Set(solverEntries.map((o) => o.name)));
+  const ownedSet = $derived(new Set(solverEntries.map((o) => o.id)));
   const candidates = $derived(
-    shipCatalog.filter((op) => ownedSet.has(op.name)).sort(compareOperatorsFeaturedFirst),
+    shipCatalog.filter((op) => ownedSet.has(op.id)).sort(compareOperatorsFeaturedFirst),
   );
   const assignedLocation = $derived.by(() => {
-    const map = new Map<string, string>();
+    const map = new Map<OperatorId, string>();
     if (!result?.center) return map;
-    for (const n of result.center.a) map.set(n, "中枢 A");
-    for (const n of result.center.b) map.set(n, "中枢 B");
+    for (const id of result.center.a) map.set(id, "中枢 A");
+    for (const id of result.center.b) map.set(id, "中枢 B");
     for (const r of result.rooms) {
-      for (const n of r.a) map.set(n, `${r.label} A`);
-      for (const n of r.b) map.set(n, `${r.label} B`);
+      for (const id of r.a) map.set(id, `${r.label} A`);
+      for (const id of r.b) map.set(id, `${r.label} B`);
     }
     return map;
   });
@@ -92,14 +93,14 @@
   );
   const plannerSummary = $derived(plannerReady ? plannerStore.computeSummary() : null);
 
-  function toggleOpLock(roomKey: RoomLock["room_key"], shift: "A" | "B", name: string) {
+  function toggleOpLock(roomKey: DijiangRoomLock["room_key"], shift: "A" | "B", operatorId: OperatorId) {
     dijiangStore.updateConfig((prev) => ({
       ...prev,
-      locks: toggleOperatorLockInList(prev.locks, roomKey, shift, name),
+      locks: toggleOperatorLockInList(prev.locks, roomKey, shift, operatorId),
     }));
   }
 
-  function toggleHourLock(roomKey: RoomLock["room_key"], hour: number) {
+  function toggleHourLock(roomKey: DijiangRoomLock["room_key"], hour: number) {
     dijiangStore.updateConfig((prev) => ({
       ...prev,
       locks: toggleHourLockInList(prev.locks, roomKey, hour),
@@ -113,13 +114,13 @@
     if (assignments.length) void dijiangStore.runManualEvaluate(assignments);
   }
 
-  function handleSwapOperator(roomKey: string, shift: "A" | "B", oldName: string, newName: string) {
+  function handleSwapOperator(roomKey: string, shift: "A" | "B", oldOperatorId: OperatorId, newOperatorId: OperatorId) {
     const next = swapOperatorInAssignments(
       buildManualAssignments(result),
       roomKey,
       shift,
-      oldName,
-      newName,
+      oldOperatorId,
+      newOperatorId,
     );
     if (next) void dijiangStore.runManualEvaluate(next);
   }

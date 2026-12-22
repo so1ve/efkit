@@ -1,3 +1,4 @@
+import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import { loadJsonModule } from "#lib/utils/json";
 export interface EssenceTerm {
   id: string;
@@ -17,8 +18,8 @@ export interface EssenceWeapon {
   /** [primTermId, secTermId, skillTermId] */
   terms: [string, string, string];
   specialtySkill: string;
-  signatureFor: string[];
-  recommendedFor: string[];
+  signatureFor: OperatorId[];
+  recommendedFor: OperatorId[];
 }
 
 export interface EnergySpot {

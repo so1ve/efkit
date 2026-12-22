@@ -11,6 +11,7 @@
   } from "#lib/domains/combat/api.gen";
   import { ELEMENT_COLORS, resolveCueSkillIcon } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { formatWan } from "#lib/utils/format";
 
@@ -106,6 +107,7 @@
     </div>
 
     {#each squad as slot, slotIdx (`lane-op-${slotIdx}`)}
+      {const opLabel = $derived(OPERATOR_META[slot.operatorId].name)}
       {const opSpans = $derived(ml.actorSpans.filter((a) => a.slot === slotIdx).slice().sort((a, b) => a.startElapsedMs - b.startElapsedMs))}
       {const slotChains = $derived(ml.controllerChains.filter((ch) => ch.slot === slotIdx))}
       {const slotHits = $derived(ml.hits.filter((h) => h.slot === slotIdx && (h.isAnchorHit || h.isReaction) && h.damage > 0))}
@@ -114,8 +116,8 @@
       <div class={["mlt-row", isController && "is-ctrl"]}>
         <div class={["mlt-lbl", hasRail && "is-tall"]}>
           <div class="mlt-lbl-op">
-            <OperatorAvatar name={slot.operatorName} size="xs" />
-            <span class="ef-trunc">{slot.operatorName}</span>
+            <OperatorAvatar name={slot.operatorId} size="xs" />
+            <span class="ef-trunc">{opLabel}</span>
             {#if isController}<em class="ef-badge ef-badge--accent">主控</em>{/if}
           </div>
         </div>
@@ -125,7 +127,7 @@
           {/each}
           {#each slotChains as ch, cIdx (`ch-${slotIdx}-${cIdx}`)}
             {#if ch.isFinalStrike}
-              <span class="mlt-heavy" style:left="{pctOfMs(ch.startElapsedMs)}%" title="{ch.operatorName} 重击回技">重</span>
+              <span class="mlt-heavy" style:left="{pctOfMs(ch.startElapsedMs)}%" title="{opLabel} 重击回技">重</span>
             {/if}
           {/each}
           {#each slotHits as hit, hIdx (`hit-${slotIdx}-${hIdx}`)}
@@ -136,13 +138,13 @@
             {const l = $derived(pctOfMs(sp.startElapsedMs))}
             {const w = $derived(Math.max(0.8, pctOfMs(sp.endElapsedMs) - l))}
             {const isBar = $derived(sp.action === "ultimate" || sp.action === "ultimate_p2" || (!sp.isOffField && sp.endCombatMs - sp.startCombatMs >= 1450))}
-            {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(slot.operatorId || sp.operatorName, sp.action, cue?.formId, cue?.iconKind, cue?.visualTag)))}
+            {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(slot.operatorId, sp.action, cue?.formId, cue?.iconKind, cue?.visualTag)))}
             <button
               type="button"
               class={["mlt-act", actionColor(sp.action), isBar && "is-bar", sp.programIndex === selectedStepIndex && "is-sel"]}
               style:left="{l}%"
               style:width={isBar ? `${Math.max(w, 2.2)}%` : undefined}
-              title="{sp.pressNumber ? `#${sp.pressNumber} ` : ""}{sp.operatorName} {sp.label} @ {(sp.startElapsedMs / 1000).toFixed(2)}s"
+              title="{sp.pressNumber ? `#${sp.pressNumber} ` : ""}{opLabel} {sp.label} @ {(sp.startElapsedMs / 1000).toFixed(2)}s"
               onmouseenter={() => { if (sp.programIndex != null) onHoverIdx(sp.programIndex); }}
               onmouseleave={() => onHoverIdx(null)}
               onclick={(e) => { e.stopPropagation(); if (sp.programIndex != null) onSelectStep(sp.programIndex); }}

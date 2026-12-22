@@ -1,7 +1,13 @@
 import { createBirpc } from "birpc";
 import { ensureWasmReady } from "#lib/wasm-loader";
 import { evaluate_manual_json, solve_json } from "#lib/wasm/endfield_solver.js";
-import type { DijiangSolveOutput, EvaluateInput, SolveInput } from "./types";
+import {
+  normalizeDijiangSolveOutput,
+  type DijiangSolveOutput,
+  type EvaluateInput,
+  type SolveInput,
+  type SolveOutput,
+} from "./types";
 
 export type DijiangWorkerApi = {
   solve(
@@ -20,18 +26,16 @@ const api: DijiangWorkerApi = {
     const t0 = performance.now();
     const raw = solve_json(JSON.stringify(payload));
     const elapsed_ms = Math.round((performance.now() - t0) * 100) / 100;
-    const result = JSON.parse(raw) as DijiangSolveOutput;
-    result.elapsed_ms = elapsed_ms;
-    return result;
+    const parsed = JSON.parse(raw) as SolveOutput;
+    return normalizeDijiangSolveOutput(parsed, elapsed_ms);
   },
   async evaluate(payload, wasmModule) {
     await ensureWasmReady(wasmModule);
     const t0 = performance.now();
     const raw = evaluate_manual_json(JSON.stringify(payload));
     const elapsed_ms = Math.round((performance.now() - t0) * 100) / 100;
-    const result = JSON.parse(raw) as DijiangSolveOutput;
-    result.elapsed_ms = elapsed_ms;
-    return result;
+    const parsed = JSON.parse(raw) as SolveOutput;
+    return normalizeDijiangSolveOutput(parsed, elapsed_ms);
   },
 };
 

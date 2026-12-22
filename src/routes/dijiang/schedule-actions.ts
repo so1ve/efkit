@@ -1,24 +1,27 @@
 import type {
+  DijiangManualAssignment,
+  DijiangRoomLock,
   DijiangSolveOutput,
-  ManualRoomAssignment,
-  RoomLock,
 } from "#lib/domains/dijiang/types";
+import type { OperatorId } from "#lib/domains/operators/operators.gen";
 
 export function toggleOperatorLockInList(
-  locks: readonly RoomLock[],
-  roomKey: RoomLock["room_key"],
+  locks: readonly DijiangRoomLock[],
+  roomKey: DijiangRoomLock["room_key"],
   shift: "A" | "B",
-  name: string,
-): RoomLock[] {
+  operatorId: OperatorId,
+): DijiangRoomLock[] {
   const cleaned = locks.map((l) => ({
     ...l,
-    locked_a: l.locked_a.filter((n) => n !== name),
-    locked_b: l.locked_b.filter((n) => n !== name),
+    locked_a: l.locked_a.filter((id) => id !== operatorId),
+    locked_b: l.locked_b.filter((id) => id !== operatorId),
   }));
   const wasHere = locks.some(
     (l) =>
       l.room_key === roomKey &&
-      (shift === "A" ? l.locked_a.includes(name) : l.locked_b.includes(name)),
+      (shift === "A"
+        ? l.locked_a.includes(operatorId)
+        : l.locked_b.includes(operatorId)),
   );
   if (wasHere) {
     return cleaned.filter(
@@ -27,8 +30,8 @@ export function toggleOperatorLockInList(
   }
   const existing = cleaned.find((l) => l.room_key === roomKey);
   if (existing) {
-    if (shift === "A") existing.locked_a.push(name);
-    else existing.locked_b.push(name);
+    if (shift === "A") existing.locked_a.push(operatorId);
+    else existing.locked_b.push(operatorId);
     return cleaned;
   }
   return [
@@ -36,17 +39,17 @@ export function toggleOperatorLockInList(
     {
       room_key: roomKey,
       hour: null,
-      locked_a: shift === "A" ? [name] : [],
-      locked_b: shift === "B" ? [name] : [],
+      locked_a: shift === "A" ? [operatorId] : [],
+      locked_b: shift === "B" ? [operatorId] : [],
     },
   ];
 }
 
 export function toggleHourLockInList(
-  locks: readonly RoomLock[],
-  roomKey: RoomLock["room_key"],
+  locks: readonly DijiangRoomLock[],
+  roomKey: DijiangRoomLock["room_key"],
   hour: number,
-): RoomLock[] {
+): DijiangRoomLock[] {
   const existing = locks.find((l) => l.room_key === roomKey);
   if (existing) {
     return locks
@@ -58,7 +61,7 @@ export function toggleHourLockInList(
 
 export function buildManualAssignments(
   result: DijiangSolveOutput | null,
-): ManualRoomAssignment[] {
+): DijiangManualAssignment[] {
   if (!result?.center) return [];
   return [
     {
@@ -79,29 +82,29 @@ export function buildManualAssignments(
 }
 
 export function swapOperatorInAssignments(
-  assignments: ManualRoomAssignment[],
+  assignments: DijiangManualAssignment[],
   roomKey: string,
   shift: "A" | "B",
-  oldName: string,
-  newName: string,
-): ManualRoomAssignment[] | null {
+  oldOperatorId: OperatorId,
+  newOperatorId: OperatorId,
+): DijiangManualAssignment[] | null {
   const tgt = assignments.find((a) => a.room_key === roomKey);
   if (!tgt) return null;
   const tgtList = shift === "A" ? tgt.a : tgt.b;
-  const oldIdx = tgtList.indexOf(oldName);
+  const oldIdx = tgtList.indexOf(oldOperatorId);
   if (oldIdx < 0) return null;
   for (const a of assignments) {
-    const ia = a.a.indexOf(newName);
+    const ia = a.a.indexOf(newOperatorId);
     if (ia >= 0) {
-      a.a[ia] = oldName;
+      a.a[ia] = oldOperatorId;
       break;
     }
-    const ib = a.b.indexOf(newName);
+    const ib = a.b.indexOf(newOperatorId);
     if (ib >= 0) {
-      a.b[ib] = oldName;
+      a.b[ib] = oldOperatorId;
       break;
     }
   }
-  tgtList[oldIdx] = newName;
+  tgtList[oldIdx] = newOperatorId;
   return assignments;
 }

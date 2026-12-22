@@ -22,7 +22,6 @@ export interface CombatRosterEntry {
 }
 export interface SlotUserInput {
   operatorId: OperatorId;
-  operatorName: string;
   level: number;
   elite: number;
   potential: 0 | 1 | 2 | 3 | 4 | 5;
@@ -41,7 +40,8 @@ export interface SlotUserInput {
   extraUltCharge: number;
   extraArtsIntensity: number;
 }
-export interface ResolvedSlotLoadout extends SlotLoadoutInput {
+export interface ResolvedSlotLoadout extends Omit<SlotLoadoutInput, "operatorId" | "operatorName"> {
+  operatorId: OperatorId;
   weaponSource: GearOverrideSource;
   suitSource: GearOverrideSource;
   equipSources: [GearOverrideSource, GearOverrideSource, GearOverrideSource, GearOverrideSource];
@@ -67,8 +67,7 @@ export interface SimulatedTimelineStep {
   index: number;
   programIndex: number;
   slot: number;
-  operatorId: string;
-  operatorName: string;
+  operatorId: OperatorId;
   action: InstructionActionKind;
   formId?: string;
   visualTag: string;
@@ -86,6 +85,7 @@ export interface SimulatedTimelineStep {
   directDamage: number;
   reactionDamage: number;
   followUpDamage: number;
+  followUpOperatorId?: OperatorId;
   totalDamage: number;
   cumulativeDamage: number;
   ultPctAfter: [number, number, number, number];
@@ -117,7 +117,7 @@ export interface StepEnemySnapshot {
 }
 export interface OperatorMechanismBadge {
   slot: number;
-  operatorName: string;
+  operatorId: OperatorId;
   element: Elem;
   label: string;
   valueText: string;
@@ -129,8 +129,7 @@ export interface OperatorMechanismBadge {
 }
 export interface UltP2HudState {
   slot: number;
-  operatorId: string;
-  operatorName: string;
+  operatorId: OperatorId;
   active: boolean;
   ready: boolean;
   progressHits: number;
@@ -141,8 +140,8 @@ export interface UltP2HudState {
 export interface StepHudSnapshot {
   mechanisms: OperatorMechanismBadge[];
   hudBuffChips: string[];
-  activeUltDurations: Record<string, { label: string; remainSec: number; totalSec: number }>;
-  battleSkillOverride: Record<string, string>;
-  battleReadyByOp: Record<string, boolean>;
+  activeUltDurations: Partial<Record<OperatorId, { label: string; remainSec: number; totalSec: number }>>;
+  battleSkillOverride: Partial<Record<OperatorId, string>>;
+  battleReadyByOp: Partial<Record<OperatorId, boolean>>;
   ultP2BySlot: Record<number, UltP2HudState>;
 }

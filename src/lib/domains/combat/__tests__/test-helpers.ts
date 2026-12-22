@@ -8,6 +8,7 @@ import type {
 import { getCombatPresetById } from "#lib/domains/combat/presets";
 import { createDefaultCombatState } from "#lib/domains/combat/state";
 import type { CombatPlannerState, OperatorCombatLoadout } from "#lib/domains/combat/types";
+import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
 
 export function stateForPreset(presetId: string): CombatPlannerState {
   const preset = getCombatPresetById(presetId);
@@ -117,11 +118,11 @@ export function makeSyntheticSolution(
     timingNote: "合成测试轴",
     mainControlSlot: 0,
     mainControlOperatorId: squad[0].operatorId,
-    mainControlOperator: squad[0].operatorName,
+    mainControlOperator: OPERATOR_META[squad[0].operatorId].name,
     resolvedRoles: squad.map((s, slot) => ({
       slot,
       operatorId: s.operatorId,
-      operatorName: s.operatorName,
+      operatorName: OPERATOR_META[s.operatorId].name,
       intent: "auto",
       resolved: slot === 0 ? "primary_core" : slot === 1 ? "sub_core" : "pure_support",
       badge: slot === 0 ? "主C" : slot === 1 ? "副C" : "辅助",
@@ -131,7 +132,7 @@ export function makeSyntheticSolution(
     chargeBySlot: squad.map((s, slot) => ({
       slot,
       operatorId: s.operatorId,
-      operatorName: s.operatorName,
+      operatorName: OPERATOR_META[s.operatorId].name,
       status: "surplus",
       label: "充能充裕",
       actualEff: 1.25,
@@ -206,7 +207,7 @@ export function makeSyntheticSolution(
     byOperator: squad.map((s, slot) => ({
       slot,
       operatorId: s.operatorId,
-      operatorName: s.operatorName,
+      operatorName: OPERATOR_META[s.operatorId].name,
       element: "Cryst",
       directDamage: slot === 0 ? 300_000 : 100_000,
       reactionDamage: slot === 1 ? 60_000 : 0,

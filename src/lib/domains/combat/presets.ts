@@ -2,7 +2,6 @@ import { loadJsonModule } from "#lib/utils/json";
 import {
   OPERATOR_ID,
   OPERATOR_META,
-  resolveOperatorId,
   type OperatorId,
   type OperatorSlug,
 } from "#lib/domains/operators/operators.gen";
@@ -103,7 +102,7 @@ export interface CombatSquadPreset {
     SquadMemberPreview,
   ];
   readonly buildSquad: (
-    roster?: Readonly<Record<string, CombatRosterEntry>>,
+    roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
   ) => [SlotUserInput, SlotUserInput, SlotUserInput, SlotUserInput];
 }
 
@@ -169,20 +168,18 @@ function buildMemberPreview(
   };
 }
 
-export function buildSquadMemberPreviewsFromNames(
-  operatorRefs: readonly string[],
-  mainControlOp?: string | null,
-  highlightedNewNames?: ReadonlySet<string>,
+export function buildSquadMemberPreviewsFromIds(
+  operatorIds: readonly OperatorId[],
+  mainControlOperatorId?: OperatorId | null,
+  highlightedNewIds?: ReadonlySet<OperatorId>,
 ): SquadMemberPreview[] {
-  const mainId = resolveOperatorId(mainControlOp);
   const out: SquadMemberPreview[] = [];
-  for (let i = 0; i < operatorRefs.length; i++) {
-    const id = resolveOperatorId(operatorRefs[i]);
-    if (!id) continue;
+  for (let i = 0; i < operatorIds.length; i++) {
+    const id = operatorIds[i];
     const meta = OPERATOR_META[id];
     const weaponId = resolvePreviewWeaponId(id);
     const wpn = isCombatCatalogLoaded() ? getCombatCatalog().weapons[weaponId] : undefined;
-    const isMain = mainId ? id === mainId : i === 0;
+    const isMain = mainControlOperatorId ? id === mainControlOperatorId : i === 0;
     out.push({
       slotIndex: i,
       operatorId: id,
@@ -199,7 +196,7 @@ export function buildSquadMemberPreviewsFromNames(
       weaponRarity: wpn?.rarity ?? meta.rarity,
       isLockedWeapon: false,
       isMainControl: isMain,
-      isHighlightedNew: highlightedNewNames?.has(meta.name) ?? false,
+      isHighlightedNew: highlightedNewIds?.has(id) ?? false,
     });
   }
   return out;
@@ -234,9 +231,8 @@ function instantiatePresets(
       buildSquad: (roster) => {
         const mk = (spec: SquadPresetSlotSpec): SlotUserInput => {
           const opId = OPERATOR_ID[spec.slug];
-          const opName = OPERATOR_META[opId].name;
           return createSlotUserInput(opId, {
-            rosterEntry: roster?.[opId] ?? roster?.[opName],
+            rosterEntry: roster?.[opId],
             roleIntent: spec.roleIntent ?? "auto",
             weaponOverride: spec.overrideWeaponId ?? null,
           });

@@ -56,7 +56,7 @@
 </script>
 
 <section
-  data-testid="planner-goal-card-{resolved.operatorName}"
+  data-testid="planner-goal-card-{goal.operatorId}"
   class={["ef-panel goal-card", !goal.enabled && "is-disabled"]}
   {@attach efDropZone({
     accept: (p): p is PlannerGoalDragPayload =>

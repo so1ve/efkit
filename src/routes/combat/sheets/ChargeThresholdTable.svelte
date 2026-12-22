@@ -4,6 +4,7 @@
   import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
   import { RESOLVED_ROLE_LABELS } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { EMPTY_CELL } from "#lib/utils/format";
 
   let {
@@ -19,21 +20,21 @@
   } = $props();
 </script>
 
-<section class="ctt-card">
+<section class="ef-card ef-card--compact">
   <div class="ctt-head">
-    <h3 class="ctt-title">全队充能阈值与回能拆解</h3>
+    <h3 class="ef-sec-title">全队充能阈值与回能拆解</h3>
   </div>
 
-  <div class="ctt-mobile tabular-nums">
-    {#each squad as slot, idx (`m-thr-${idx}-${slot.operatorName}`)}
+  <div class="ef-resp-cards tabular-nums">
+    {#each squad as slot, idx (`m-thr-${idx}-${slot.operatorId}`)}
       {const ch = $derived(solution.chargeBySlot.find((c) => c.slot === idx))}
       {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
       {#if ch}
-        <button type="button" class={["ctt-mcard", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
+        <button type="button" class={["ef-subcard ctt-mcard", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
           <div class="ctt-mtop">
             <div class="ctt-op-id">
-              <OperatorAvatar name={slot.operatorName} size="xs" />
-              <strong>{slot.operatorName}</strong>
+              <OperatorAvatar name={slot.operatorId} size="xs" />
+              <strong>{OPERATOR_META[slot.operatorId].name}</strong>
               <span class="ctt-role">{rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
             </div>
             <div class="ctt-mstat">
@@ -45,9 +46,9 @@
                   / 面板 <strong class="font-display-num">{(ch.actualEff * 100).toFixed(1)}%</strong>
                 </span>
                 {#if ch.status === "deficit"}
-                  <span class="ctt-badge is-danger">缺{Math.abs(ch.marginPctPoints).toFixed(1)}%</span>
+                  <span class="ef-badge ef-badge--danger">缺{Math.abs(ch.marginPctPoints).toFixed(1)}%</span>
                 {:else}
-                  <span class={["ctt-badge", ch.status === "tight" ? "is-warn" : "is-ok"]}>+{Math.max(0, ch.marginPctPoints).toFixed(1)}%</span>
+                  <span class={["ef-badge", ch.status === "tight" ? "ef-badge--warn" : "ef-badge--ok"]}>+{Math.max(0, ch.marginPctPoints).toFixed(1)}%</span>
                 {/if}
               {/if}
             </div>
@@ -63,8 +64,8 @@
     {/each}
   </div>
 
-  <div class="ctt-desktop">
-    <table class="ctt-table tabular-nums">
+  <div class="ef-resp-table">
+    <table class="ef-table ctt-table tabular-nums">
       <thead>
         <tr>
           <th>干员 / 实际定位</th>
@@ -79,15 +80,15 @@
         </tr>
       </thead>
       <tbody>
-        {#each squad as slot, idx (`thr-${idx}-${slot.operatorName}`)}
+        {#each squad as slot, idx (`thr-${idx}-${slot.operatorId}`)}
           {const ch = $derived(solution.chargeBySlot.find((c) => c.slot === idx))}
           {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
           {#if ch}
             <tr class={["ctt-row", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
               <td>
                 <div class="ctt-op-id">
-                  <OperatorAvatar name={slot.operatorName} size="xs" />
-                  <strong>{slot.operatorName}</strong>
+                  <OperatorAvatar name={slot.operatorId} size="xs" />
+                  <strong>{OPERATOR_META[slot.operatorId].name}</strong>
                   <span class="ctt-role">{rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
                 </div>
               </td>
@@ -118,15 +119,8 @@
 </section>
 
 <style>
-  .ctt-card { border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 0.625rem; min-width: 0; }
-  @media (min-width: 640px) { .ctt-card { padding: 0.875rem; } }
   .ctt-head { margin-bottom: 0.625rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .ctt-title { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
-  .ctt-mobile { display: grid; grid-template-columns: 1fr; gap: 0.5rem; font-size: 0.75rem; }
-  .ctt-desktop { display: none; overflow-x: auto; }
-  @media (min-width: 768px) { .ctt-mobile { display: none; } .ctt-desktop { display: block; } }
-  .ctt-mcard { display: flex; width: 100%; flex-direction: column; gap: 0.375rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 40%, transparent); padding: 0.5rem; text-align: left; color: var(--ink); }
-  .ctt-mcard.is-cur { border-color: var(--accent); background: color-mix(in srgb, var(--accent-bg) 35%, transparent); }
+  .ctt-mcard { display: flex; width: 100%; flex-direction: column; gap: 0.375rem; padding: 0.5rem; text-align: left; color: var(--ink); }
   .ctt-mtop { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .ctt-op-id { display: flex; min-width: 0; align-items: center; gap: 0.375rem; }
   .ctt-op-id strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -135,20 +129,10 @@
   .ctt-mreq { font-size: 0.6875rem; color: var(--ink-secondary); }
   .ctt-mreq strong { color: var(--ink); font-size: 0.75rem; }
   .ctt-muted { font-size: 0.6875rem; color: var(--ink-muted); }
-  .ctt-badge { border-radius: 4px; padding: 0.125rem 0.25rem; font-size: 0.625rem; font-weight: 700; }
-  .ctt-badge.is-danger { background: var(--danger-bg); color: var(--danger); }
-  .ctt-badge.is-warn { background: var(--warn-bg); color: var(--warn); }
-  .ctt-badge.is-ok { background: var(--ok-bg); color: var(--ok); }
   .ctt-mgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.25rem; border-radius: 4px; background: color-mix(in srgb, var(--surface) 80%, transparent); padding: 0.25rem 0.5rem; font-size: 0.656rem; color: var(--ink-secondary); }
   .ctt-mgrid strong { color: var(--ink); }
-  .ctt-table { width: 100%; min-width: 740px; border-collapse: collapse; font-size: 0.75rem; }
-  .ctt-table thead tr { border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); text-align: left; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
-  .ctt-table th, .ctt-table td { padding: 0.5rem; }
-  .ctt-table tbody tr { border-bottom: 1px solid var(--border-subtle); }
-  .ctt-table tbody tr:last-child { border-bottom: 0; }
+  .ctt-table { min-width: 740px; }
   .ctt-row { cursor: pointer; }
-  .ctt-row:hover { background: color-mix(in srgb, var(--surface-subtle) 60%, transparent); }
-  .ctt-row.is-cur { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
   .r { text-align: right; }
   .ctt-semi { font-weight: 600; color: var(--ink); }
   .ctt-sec { color: var(--ink-secondary); }

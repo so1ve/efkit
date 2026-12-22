@@ -6,7 +6,8 @@ import {
 import { resolveSquadLoadout, toPlainSlotLoadoutInput, toSolverSlotInput } from "#lib/domains/combat/loadout";
 import { buildCombatReplayRequest } from "#lib/domains/combat/state";
 import { getShipCatalog, resolveOperatorForSolver } from "#lib/domains/dijiang/catalog";
-import { defaultDijiangConfig, type DijiangSolveOutput } from "#lib/domains/dijiang/types";
+import { defaultDijiangConfig, normalizeDijiangSolveOutput, type SolveOutput } from "#lib/domains/dijiang/types";
+import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import { createDefaultProfileRoster, profileRosterToSolverEntries } from "#lib/domains/roster/profile";
 import { solve_json } from "#lib/wasm/endfield_solver.js";
 import { stateForPreset } from "./test-helpers";
@@ -25,10 +26,9 @@ describe("WASM FFI contract smoke", () => {
       buildCombatReplayRequest(st, {
         squad: resolved.map((s) => toPlainSlotLoadoutInput(s)),
         mainControlOperatorId: resolved[0].operatorId,
-        mainControlOperator: resolved[0].operatorName,
         program: [
-          { slot: 0, operatorId: resolved[0].operatorId, operatorName: resolved[0].operatorName, action: "battle", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
-          { slot: 1, operatorId: resolved[1].operatorId, operatorName: resolved[1].operatorName, action: "battle", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
+          { slot: 0, operatorId: resolved[0].operatorId, operatorName: OPERATOR_META[resolved[0].operatorId].name, action: "battle", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
+          { slot: 1, operatorId: resolved[1].operatorId, operatorName: OPERATOR_META[resolved[1].operatorId].name, action: "battle", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
         ],
       }),
     );
@@ -41,9 +41,11 @@ describe("WASM FFI contract smoke", () => {
     const ops = profileRosterToSolverEntries(createDefaultProfileRoster("maxed"), shipCatalog)
       .map((e) => resolveOperatorForSolver(e))
       .filter((x) => x !== null);
-    const dj = JSON.parse(
-      solve_json(JSON.stringify({ operators: ops, levels: cfg.levels, mfg: cfg.mfg, grow: cfg.grow, priority: cfg.priority, objective: cfg.objective, weights: cfg.weights, assist: cfg.assist, clue_policy: cfg.cluePolicy, locks: [], max_nodes: 5_000 })),
-    ) as DijiangSolveOutput;
+    const dj = normalizeDijiangSolveOutput(
+      JSON.parse(
+        solve_json(JSON.stringify({ operators: ops, levels: cfg.levels, mfg: cfg.mfg, grow: cfg.grow, priority: cfg.priority, objective: cfg.objective, weights: cfg.weights, assist: cfg.assist, clue_policy: cfg.cluePolicy, locks: [], max_nodes: 5_000 })),
+      ) as SolveOutput,
+    );
     expect(dj.ok, dj.error ?? undefined).toBe(true);
     expect(dj.center?.a.length).toBeGreaterThan(0);
   });

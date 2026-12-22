@@ -2,6 +2,7 @@
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import type { CueInstructionReport } from "#lib/domains/combat/api.gen";
   import { formatSpBars, SECTION_KIND_LABELS } from "#lib/domains/combat/catalog";
+  import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
   import { EMPTY_CELL, formatWan } from "#lib/utils/format";
 
   let {
@@ -15,8 +16,8 @@
   } = $props();
 </script>
 
-<section class="rsl-root">
-  <div class="rsl-mobile tabular-nums">
+<section class="ef-panel ef-panel--clip">
+  <div class="ef-resp-cards rsl-mobile tabular-nums">
     {#each cues as c (`m-cue-${c.programIndex}`)}
       {const isSel = $derived(selectedStepIndex === c.programIndex)}
       <button type="button" class={["rsl-mcard", isSel && "is-sel"]} onclick={() => onSelectStep(c.programIndex)}>
@@ -24,8 +25,8 @@
           <div class="rsl-mid">
             <span class="rsl-no font-display-num">{c.pressNumber != null ? `#${c.pressNumber}` : "等"}</span>
             <span class="rsl-t font-display-num">{(c.pressElapsedMs / 1000).toFixed(2)}s</span>
-            <OperatorAvatar name={c.operatorName} size="xs" />
-            <span class="ef-trunc rsl-act">{c.operatorName} {c.actionLabel}</span>
+            <OperatorAvatar name={c.operatorId} size="xs" />
+            <span class="ef-trunc rsl-act">{resolveOperatorName(c.operatorId)} {c.actionLabel}</span>
           </div>
           <div class="rsl-dmg">
             <strong>{c.totalDamage > 0 ? formatWan(c.totalDamage) : EMPTY_CELL}</strong>
@@ -49,8 +50,8 @@
     {/each}
   </div>
 
-  <div class="rsl-desktop">
-    <table class="rsl-table tabular-nums">
+  <div class="ef-resp-table">
+    <table class="ef-table rsl-table tabular-nums">
       <thead>
         <tr>
           <th>#</th>
@@ -67,15 +68,15 @@
       <tbody>
         {#each cues as c (`d-cue-${c.programIndex}`)}
           {const isSel = $derived(selectedStepIndex === c.programIndex)}
-          <tr class={["rsl-tr", isSel && "is-sel"]} onclick={() => onSelectStep(c.programIndex)}>
+          <tr class={["rsl-tr", isSel && "is-cur"]} onclick={() => onSelectStep(c.programIndex)}>
             <td class="rsl-no-td font-display-num">{c.pressNumber != null ? `#${c.pressNumber}` : "等"}</td>
             <td class="rsl-muted">{SECTION_KIND_LABELS[c.section]}</td>
             <td class="rsl-strong font-display-num">{(c.pressElapsedMs / 1000).toFixed(2)}s</td>
             <td class="rsl-sec font-display-num">{(c.pressCombatMs / 1000).toFixed(2)}s</td>
             <td>
               <div class="rsl-op-cell">
-                <OperatorAvatar name={c.operatorName} size="xs" />
-                <strong>{c.operatorName} {c.actionLabel}</strong>
+                <OperatorAvatar name={c.operatorId} size="xs" />
+                <strong>{resolveOperatorName(c.operatorId)} {c.actionLabel}</strong>
                 {#if c.isOffField}<span class="ef-badge">脱手</span>{/if}
               </div>
             </td>
@@ -99,13 +100,7 @@
 </section>
 
 <style>
-  .rsl-root { border-radius: 6px; border: 1px solid var(--border); background: var(--surface); overflow: hidden; }
-  .rsl-mobile { display: flex; flex-direction: column; font-size: 0.75rem; }
-  .rsl-desktop { display: none; overflow-x: auto; }
-  @media (min-width: 768px) {
-    .rsl-mobile { display: none; }
-    .rsl-desktop { display: block; }
-  }
+  .rsl-mobile { gap: 0; }
   .rsl-mcard { display: flex; flex-direction: column; gap: 0.25rem; width: 100%; border: 0; border-bottom: 1px solid var(--border-subtle); background: transparent; padding: 0.5rem 0.625rem; text-align: left; }
   .rsl-mcard:last-child { border-bottom: 0; }
   .rsl-mcard.is-sel { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
@@ -119,14 +114,9 @@
   .rsl-msub { font-size: 0.6875rem; color: var(--ink-muted); }
   .rsl-note { min-width: 0; }
   .rsl-sp { flex-shrink: 0; }
-  .rsl-table { width: 100%; min-width: 740px; border-collapse: collapse; font-size: 0.75rem; }
-  .rsl-table thead tr { border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); text-align: left; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
+  .rsl-table { min-width: 740px; }
   .rsl-table th, .rsl-table td { padding: 0.45rem 0.5rem; white-space: nowrap; }
-  .rsl-table tbody tr { border-bottom: 1px solid var(--border-subtle); }
-  .rsl-table tbody tr:last-child { border-bottom: 0; }
   .rsl-tr { cursor: pointer; }
-  .rsl-tr:hover { background: color-mix(in srgb, var(--surface-subtle) 55%, transparent); }
-  .rsl-tr.is-sel { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
   .rsl-no-td { font-weight: 700; color: var(--ink-secondary); }
   .rsl-strong { font-weight: 700; color: var(--ink); }
   .rsl-sec { color: var(--ink-secondary); }

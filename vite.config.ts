@@ -20,6 +20,9 @@ export default defineConfig({
   worker: {
     format: "es",
   },
+  ssr: {
+    noExternal: ["@atlaskit/pragmatic-drag-and-drop"],
+  },
   server: {
     fs: {
       allow: ["."],

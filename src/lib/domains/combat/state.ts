@@ -1,4 +1,4 @@
-import { OPERATOR_ID, OPERATOR_META, resolveOperatorId } from "#lib/domains/operators/operators.gen";
+import { OPERATOR_ID, OPERATOR_META, resolveOperatorId, type OperatorId } from "#lib/domains/operators/operators.gen";
 import { clamp, clampInt } from "#lib/utils/math";
 import { getCombatCatalog, getEquipById, isCombatCatalogLoaded, ROLE_INTENT_LABELS, type CombatCatalog } from "./catalog";
 import { clearAllSlotOverrides, createSlotUserInput, toPlainSlotLoadoutInput, toSolverSlotInput, weaponRanksFromRefine } from "./loadout";
@@ -7,8 +7,8 @@ import type {
   CombatPlannerState, CombatReplayRequest, CombatRosterEntry, CombatSolveRequest,
   CombatTablesRequest, CueConditionKind, DerivedMovePolicyMode, EnemyTargetConfig,
   GearScope, HoldKind, InstructionActionKind, ProgramInstruction, ProgressionSource,
-  RoleIntent, ScenarioMode, SectionKind, SlotLoadoutInput, SlotUserInput,
-  TargetCount, TierKey, TierSolutionReport,
+  ResolvedSlotLoadout, RoleIntent, ScenarioMode, SectionKind, SlotLoadoutInput,
+  SlotUserInput, TargetCount, TierKey, TierSolutionReport,
 } from "./types";
 
 const DEFAULT_PRESET_ID = "cryst_si_last_rite";
@@ -49,12 +49,12 @@ export const defaultTargetConfig = (): EnemyTargetConfig => resolveTargetForEnem
 export function applyProgressionSourceToSquad(
   squad: CombatPlannerState["squad"],
   source: ProgressionSource,
-  roster?: Readonly<Record<string, CombatRosterEntry>>,
+  roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
 ): CombatPlannerState["squad"] {
   if (source === "custom") return squad.map((s) => ({ ...s })) as CombatPlannerState["squad"];
   if (source === "roster") {
     return squad.map((slot) => {
-      const r = roster?.[slot.operatorId] ?? roster?.[slot.operatorName];
+      const r = roster?.[slot.operatorId];
       if (!r?.owned) return { ...slot };
       return {
         ...slot, elite: clampInt(r.elite, 0, 4, slot.elite), level: clampInt(r.level, 1, 90, slot.level),
@@ -72,22 +72,24 @@ export function applyProgressionSourceToSquad(
 
 function buildExecBase(
   state: CombatPlannerState,
-  opts: { squad: readonly SlotLoadoutInput[]; mainControlOperatorId?: string; mainControlOperator?: string; program: ProgramInstruction[] },
+  opts: { squad: readonly (ResolvedSlotLoadout | SlotLoadoutInput)[]; mainControlOperatorId?: OperatorId; program: ProgramInstruction[] },
 ) {
-  const id = resolveOperatorId(opts.mainControlOperatorId ?? state.pinnedMainControl) ?? resolveOperatorId(opts.mainControlOperator);
+  const plainSquad = opts.squad.map(toPlainSlotLoadoutInput);
+  const firstId = resolveOperatorId(plainSquad[0]?.operatorId) ?? OPERATOR_ID.endministrator;
+  const id: OperatorId = opts.mainControlOperatorId ?? state.pinnedMainControl ?? firstId;
   return {
-    squad: opts.squad.map(toPlainSlotLoadoutInput),
+    squad: plainSquad,
     target: { ...state.target, targetCount: sanitizeTargetCount(state.target.targetCount) },
     scenario: state.scenario, timedSeconds: state.timedSeconds,
-    mainControlOperatorId: id ?? opts.squad[0]?.operatorId ?? "",
-    mainControlOperator: id ? OPERATOR_META[id].name : (opts.squad[0]?.operatorName ?? ""),
+    mainControlOperatorId: id,
+    mainControlOperator: OPERATOR_META[id].name,
     program: opts.program,
   };
 }
 
 export function buildCombatSolveRequest(
   state: CombatPlannerState,
-  roster?: Readonly<Record<string, CombatRosterEntry>>,
+  roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
   options?: { pinCurrentProgram?: boolean },
 ): CombatSolveRequest {
   const workingSquad = applyProgressionSourceToSquad(state.squad, state.progressionSource, roster);
@@ -103,19 +105,19 @@ export function buildCombatSolveRequest(
 
 export function buildCombatReplayRequest(
   state: CombatPlannerState,
-  opts: { squad: readonly SlotLoadoutInput[]; mainControlOperatorId?: string; mainControlOperator?: string; program: ProgramInstruction[]; benchmarkProgram?: ProgramInstruction[] },
+  opts: { squad: readonly (ResolvedSlotLoadout | SlotLoadoutInput)[]; mainControlOperatorId?: OperatorId; program: ProgramInstruction[]; benchmarkProgram?: ProgramInstruction[] },
 ): CombatReplayRequest {
   return { ...buildExecBase(state, opts), ...(opts.benchmarkProgram ? { benchmarkProgram: opts.benchmarkProgram } : {}) };
 }
 
 export function buildCombatTablesRequest(
   state: CombatPlannerState,
-  opts: { squad: readonly SlotLoadoutInput[]; mainControlOperatorId?: string; mainControlOperator?: string; focusSlot: number; program: ProgramInstruction[] },
+  opts: { squad: readonly (ResolvedSlotLoadout | SlotLoadoutInput)[]; mainControlOperatorId?: OperatorId; focusSlot: number; program: ProgramInstruction[] },
 ): CombatTablesRequest {
   return { ...buildExecBase(state, opts), focusSlot: clampInt(opts.focusSlot, 0, 3, 0) };
 }
 
-export function createDefaultCombatState(roster?: Readonly<Record<string, CombatRosterEntry>>): CombatPlannerState {
+export function createDefaultCombatState(roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>): CombatPlannerState {
   const preset = isCombatPresetsLoaded() ? getCombatPresets()[0] : undefined;
   const squad: CombatPlannerState["squad"] = preset
     ? preset.buildSquad(roster)
@@ -143,13 +145,14 @@ function sanitizeProgram(raw: unknown, squad: readonly SlotUserInput[]): Program
     if (!item || typeof item !== "object") continue;
     const r = item as Record<string, unknown>;
     if (typeof r.action !== "string" || !ACTIONS.has(r.action as InstructionActionKind)) continue;
-    const opId = resolveOperatorId(optStr(r.operatorId) ?? optStr(r.operatorName));
-    const opName = opId ? OPERATOR_META[opId].name : (optStr(r.operatorName) ?? squad[0].operatorName);
-    const slot = squad.findIndex((s) => (opId && s.operatorId === opId) || s.operatorName === opName);
+    const opId = resolveOperatorId(optStr(r.operatorId)) ?? squad[0].operatorId;
+    const slot = squad.findIndex((s) => s.operatorId === opId);
     const formId = optStr(r.formId) ?? undefined;
     const holdKind = typeof r.holdKind === "string" && HOLDS.has(r.holdKind as HoldKind) ? (r.holdKind as HoldKind) : undefined;
     out.push({
-      slot: slot >= 0 ? slot : clampInt(r.slot, 0, 3, 0), operatorId: opId ?? "", operatorName: opName,
+      slot: slot >= 0 ? slot : clampInt(r.slot, 0, 3, 0),
+      operatorId: opId,
+      operatorName: OPERATOR_META[opId].name,
       action: r.action as InstructionActionKind, ...(formId ? { formId } : {}),
       cue: inSet(CUES, r.cue, "on_ready"), cueValue: clampInt(r.cueValue, 0, 12, 0),
       ...(holdKind ? { holdKind } : {}), ...(typeof r.holdMs === "number" ? { holdMs: clampInt(r.holdMs, 100, 20000, 1500) } : {}),
@@ -159,7 +162,7 @@ function sanitizeProgram(raw: unknown, squad: readonly SlotUserInput[]): Program
   return out.length > 0 ? out : null;
 }
 
-export function sanitizeCombatState(raw: unknown, roster?: Readonly<Record<string, CombatRosterEntry>>): CombatPlannerState {
+export function sanitizeCombatState(raw: unknown, roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>): CombatPlannerState {
   const fb = createDefaultCombatState(roster);
   if (!raw || typeof raw !== "object") return fb;
   const rec = raw as Record<string, unknown>;
@@ -172,13 +175,13 @@ export function sanitizeCombatState(raw: unknown, roster?: Readonly<Record<strin
       ? rawSquad.map((entry, idx) => {
           if (!entry || typeof entry !== "object") return fb.squad[idx];
           const s = entry as Record<string, unknown>;
-          const opId = resolveOperatorId(optStr(s.operatorId) ?? optStr(s.operatorName));
+          const opId = resolveOperatorId(optStr(s.operatorId));
           if (!opId) return fb.squad[idx];
           const skills = Array.isArray(s.skillLevels) ? s.skillLevels : [12, 12, 12, 12];
           const ranks = Array.isArray(s.weaponRanks) ? s.weaponRanks : [9, 9, 4];
           const eqOv = Array.isArray(s.equipOverrides) ? s.equipOverrides : [];
           return {
-            operatorId: opId, operatorName: OPERATOR_META[opId].name,
+            operatorId: opId,
             level: clampInt(s.level, 1, 90, 90), elite: clampInt(s.elite, 0, 4, 4),
             potential: clampInt(s.potential, 0, 5, 0) as 0 | 1 | 2 | 3 | 4 | 5,
             skillLevels: [0, 1, 2, 3].map((k) => clampInt(skills[k], 1, 12, 12)) as [number, number, number, number],
@@ -223,7 +226,7 @@ export function sanitizeCombatState(raw: unknown, roster?: Readonly<Record<strin
   };
 }
 
-export function hydrateCombatStateWithCatalog(state: CombatPlannerState, _roster?: Readonly<Record<string, CombatRosterEntry>>): CombatPlannerState {
+export function hydrateCombatStateWithCatalog(state: CombatPlannerState, _roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>): CombatPlannerState {
   if (!isCombatCatalogLoaded()) return state;
   const catalog = getCombatCatalog();
   let changed = false;
@@ -250,12 +253,13 @@ export function summarizeCombatOverrides(state: CombatPlannerState): CombatOverr
   if (state.pinnedMainControl) items.push(`主控锁定: ${OPERATOR_META[state.pinnedMainControl].name}`);
   const suits = isCombatCatalogLoaded() ? getCombatCatalog().suits : null;
   for (const slot of state.squad) {
-    if (slot.roleIntent !== "auto") items.push(`${slot.operatorName}定位: ${ROLE_INTENT_LABELS[slot.roleIntent]}`);
-    if (state.gearScope === "weapons_and_equips" && slot.weaponOverride !== null) items.push(`${slot.operatorName}武器已锁`);
+    const opName = OPERATOR_META[slot.operatorId].name;
+    if (slot.roleIntent !== "auto") items.push(`${opName}定位: ${ROLE_INTENT_LABELS[slot.roleIntent]}`);
+    if (state.gearScope === "weapons_and_equips" && slot.weaponOverride !== null) items.push(`${opName}武器已锁`);
     if (state.gearScope !== "locked_only") {
-      if (slot.suitOverride !== null) items.push(`${slot.operatorName}套装锁定: ${suits?.[slot.suitOverride]?.name ?? slot.suitOverride}`);
+      if (slot.suitOverride !== null) items.push(`${opName}套装锁定: ${suits?.[slot.suitOverride]?.name ?? slot.suitOverride}`);
       const lockedCnt = slot.equipOverrides.filter((x) => x !== null).length;
-      if (lockedCnt > 0) items.push(`${slot.operatorName}金装锁定${lockedCnt}件`);
+      if (lockedCnt > 0) items.push(`${opName}金装锁定${lockedCnt}件`);
     }
   }
   const activePolicies = Object.values(state.derivedPolicies).filter((m) => m && m !== "auto").length;

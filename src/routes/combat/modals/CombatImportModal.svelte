@@ -6,7 +6,7 @@
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import Switch from "#lib/components/ui/Switch.svelte";
   import { createSlotUserInput } from "#lib/domains/combat/loadout";
-  import { buildSquadMemberPreviewsFromNames } from "#lib/domains/combat/presets";
+  import { buildSquadMemberPreviewsFromIds } from "#lib/domains/combat/presets";
   import {
     buildMisalignedSampleBlueprint,
     formatInstructionToken,
@@ -14,7 +14,7 @@
   } from "#lib/domains/combat/rotation-io/formatter";
   import { parseRotationText } from "#lib/domains/combat/rotation-io/parser";
   import type { CombatPlannerState, SlotUserInput } from "#lib/domains/combat/types";
-  import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { useClipboardCopy } from "#lib/utils/clipboard.svelte";
@@ -32,20 +32,27 @@
   let syncSquad = $state(true);
 
   const squad = $derived(combatStore.resolvedSquad);
-  const mainControlOp = $derived(combatStore.mainControlName);
+  const mainControlOperatorId = $derived(combatStore.mainControlOperatorId);
   const currentProgram = $derived(
     combatStore.state.customProgram ?? combatStore.activeAutoSolution?.program ?? [],
   );
-  const sampleMisaligned = $derived(buildMisalignedSampleBlueprint(squad, mainControlOp));
-  const currentBlueprint = $derived(
-    formatProgramBlueprint(currentProgram, squad, mainControlOp, combatStore.state.scenario),
+  const sampleMisaligned = $derived(
+    buildMisalignedSampleBlueprint(squad, mainControlOperatorId),
   );
-  const parsed = $derived(parseRotationText(text, squad, mainControlOp));
+  const currentBlueprint = $derived(
+    formatProgramBlueprint(
+      currentProgram,
+      squad,
+      mainControlOperatorId,
+      combatStore.state.scenario,
+    ),
+  );
+  const parsed = $derived(parseRotationText(text, squad, mainControlOperatorId));
   const previewMembers = $derived(
     parsed.mentionedOperators.length > 0
-      ? buildSquadMemberPreviewsFromNames(
+      ? buildSquadMemberPreviewsFromIds(
           parsed.mentionedOperators.slice(0, 4),
-          parsed.detectedMainControl ?? mainControlOp,
+          parsed.detectedMainControl ?? mainControlOperatorId,
           new Set(parsed.missingFromSquad),
         )
       : [],
@@ -73,9 +80,7 @@
     let nextSquad: CombatPlannerState["squad"] = [...prev.squad] as CombatPlannerState["squad"];
 
     if (canSyncSquad && syncSquad && parsed.mentionedOperators.length > 0) {
-      const mentionedIds = parsed.mentionedOperators
-        .map((nm) => resolveOperatorId(nm))
-        .filter((id): id is NonNullable<typeof id> => id !== null);
+      const mentionedIds = parsed.mentionedOperators;
       const kept = prev.squad.filter((s) => mentionedIds.includes(s.operatorId));
       const added = mentionedIds
         .filter((id) => !kept.some((s) => s.operatorId === id))
@@ -96,12 +101,10 @@
     }
 
     const reindexedProgram = parsed.program.map((inst) => {
-      const idx = nextSquad.findIndex(
-        (s) => (inst.operatorId && s.operatorId === inst.operatorId) || s.operatorName === inst.operatorName,
-      );
+      const idx = nextSquad.findIndex((s) => s.operatorId === inst.operatorId);
       return idx >= 0 ? { ...inst, slot: idx } : inst;
     });
-    const detectedMainId = resolveOperatorId(parsed.detectedMainControl);
+    const detectedMainId = parsed.detectedMainControl ?? null;
     const nextPinned =
       detectedMainId && nextSquad.some((s) => s.operatorId === detectedMainId)
         ? detectedMainId
@@ -127,7 +130,7 @@
     <div class="imp-head">
       <div class="imp-head-left">
         <ClipboardPaste size={16} class="imp-ico-accent" />
-        <h3 class="imp-title">排轴文本导入与导出</h3>
+        <h3 class="ef-sec-title">排轴文本导入与导出</h3>
       </div>
       <div class="imp-head-actions">
         <button
@@ -164,7 +167,7 @@
     ></textarea>
 
     {#if parsed.program.length > 0}
-      <div class="imp-preview">
+      <div class="ef-subcard imp-preview">
         <div class="imp-preview-head">
           <span class="imp-preview-count">已识别 {parsed.program.length} 个操作步骤</span>
           {#if parsed.unparsedTokens.length > 0}
@@ -188,9 +191,9 @@
     {/if}
 
     {#if canSyncSquad}
-      <label class="imp-sync">
+      <label class="ef-banner ef-banner--accent imp-sync">
         <span>
-          同步切换编队干员（含不在当前队伍中的 <strong>{parsed.missingFromSquad.join("、")}</strong>）
+          同步切换编队干员（含不在当前队伍中的 <strong>{parsed.missingFromSquad.map((id) => OPERATOR_META[id].name).join("、")}</strong>）
         </span>
         <Switch checked={syncSquad} ariaLabel="同步切换编队干员" onchange={(next) => (syncSquad = next)} />
       </label>
@@ -208,7 +211,6 @@
 <style>
   .imp-head { display: flex; width: 100%; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .imp-head-left { display: flex; align-items: center; gap: 0.5rem; }
-  .imp-title { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
   .imp-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .imp-btn-warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-bg); font-weight: 600; color: var(--warn); }
   :global(.imp-body) { padding: 0.875rem; }
@@ -220,10 +222,7 @@
     padding: 0.625rem; font-size: 1rem; line-height: 1.5; color: var(--ink); resize: vertical;
   }
   @media (min-width: 640px) { .imp-textarea { font-size: 0.75rem; } }
-  .imp-preview {
-    border-radius: 4px; border: 1px solid var(--border-subtle);
-    background: color-mix(in srgb, var(--surface-subtle) 65%, transparent); padding: 0.5rem; font-size: 0.75rem;
-  }
+  .imp-preview { padding: 0.5rem; font-size: 0.75rem; }
   .imp-preview-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .imp-preview-count { font-weight: 600; color: var(--ink); }
   .imp-unparsed { font-size: 0.6875rem; color: var(--warn); }
@@ -231,11 +230,7 @@
   .imp-token { border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 0.125rem 0.375rem; font-size: 0.6875rem; font-weight: 500; color: var(--ink); }
   .imp-more { font-size: 0.6875rem; color: var(--ink-muted); }
   .imp-lineup { margin-top: 0.5rem; border-top: 1px solid var(--border-subtle); padding-top: 0.5rem; }
-  .imp-sync {
-    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; border-radius: 4px;
-    border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
-    background: color-mix(in srgb, var(--accent-bg) 35%, transparent); padding: 0.375rem 0.625rem; font-size: 0.75rem; color: var(--ink);
-  }
+  .imp-sync { align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.375rem 0.625rem; color: var(--ink); }
   .imp-foot { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; }
   .imp-txt-ok { color: var(--ok); }
   :global(.imp-ico-accent) { color: var(--accent); flex-shrink: 0; }

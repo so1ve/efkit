@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ArrowRight, Trash2 } from "@lucide/svelte";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import type { RecognizedInventoryHit, RecognizedRosterHit } from "#lib/domains/vision/scanner";
   import { ELITE_LABELS, rarityColorVar } from "#lib/utils/format";
   import ItemIconBox from "./ItemIconBox.svelte";
@@ -70,6 +71,7 @@
   {:else}
     <div class="vis-list">
       {#each rosterHits as hit, idx (hit.operatorId)}
+        {const opLabel = $derived(OPERATOR_META[hit.operatorId].name)}
         <div class={["vis-row", !hit.selected && "is-dim"]}>
           <div class="vis-row-left">
             <input
@@ -81,10 +83,10 @@
             />
             <img src={hit.cropDataUrl} alt="截图切片" class="vis-crop" />
             <ArrowRight size={12} />
-            <OperatorAvatar name={hit.operatorName} size="md" />
+            <OperatorAvatar name={hit.operatorId} size="md" />
             <div class="vis-info">
               <div class="vis-name-row">
-                <span class="ef-trunc vis-name">{hit.operatorName}</span>
+                <span class="ef-trunc vis-name">{opLabel}</span>
                 <span class="vis-rarity tabular-nums" style:color={rarityColorVar(hit.rarity)}>
                   {hit.rarity}★
                 </span>
@@ -106,7 +108,7 @@
             </div>
             <LevelInput
               value={hit.level}
-              ariaLabel="{hit.operatorName} 识别等级"
+              ariaLabel="{opLabel} 识别等级"
               onchange={(lv) => {
                 rosterHits[idx].level = lv;
                 rosterHits[idx].elite =

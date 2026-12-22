@@ -8,17 +8,18 @@
     Plus,
     Unlock,
   } from "@lucide/svelte";
-  import type { Category, RoomLock } from "#lib/domains/dijiang/types";
+  import type { Category, DijiangRoomLock } from "#lib/domains/dijiang/types";
+  import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { useDijiangUi } from "./context";
   import ScheduleOperatorSlot from "./ScheduleOperatorSlot.svelte";
 
   export interface ScheduleRoomCardData {
-    roomKey: RoomLock["room_key"];
+    roomKey: DijiangRoomLock["room_key"];
     label: string;
     category: Category | "center";
     hour: number;
-    a: string[];
-    b: string[];
+    a: OperatorId[];
+    b: OperatorId[];
     stable: boolean;
     assist: boolean;
   }
@@ -33,10 +34,10 @@
   }: {
     card: ScheduleRoomCardData;
     hourLocked: boolean;
-    lockedA: ReadonlySet<string>;
-    lockedB: ReadonlySet<string>;
-    changedA: ReadonlySet<string>;
-    changedB: ReadonlySet<string>;
+    lockedA: ReadonlySet<OperatorId>;
+    lockedB: ReadonlySet<OperatorId>;
+    changedA: ReadonlySet<OperatorId>;
+    changedB: ReadonlySet<OperatorId>;
   } = $props();
 
   const ui = useDijiangUi();
@@ -50,8 +51,8 @@
   }
 </script>
 
-<article class="ef-panel sb-card">
-  <header class="sb-head">
+<article class="ef-panel ef-panel--clip">
+  <header class="ef-panel-head">
     <div class="sb-head-left">
       <span class="sb-dot" style:background={roomColor(card.category)}></span>
       <h3>{card.label}</h3>
@@ -81,7 +82,7 @@
     </div>
   </header>
 
-  <div class="sb-shifts">
+  <div class="ef-grid-2 sb-shifts">
     {#each [["A", card.a, lockedA, changedA], ["B", card.b, lockedB, changedB]] as const as [shift, members, lockedSet, changedSet] (shift)}
       <div class="sb-shift">
         <div class="sb-shift-lbl">
@@ -89,15 +90,15 @@
           <span>{shift} 班（{shift === "A" ? card.hour : 24 - card.hour}h）</span>
         </div>
         <div class="sb-members">
-          {#each members as name (`${card.roomKey}-${shift}-${name}`)}
+          {#each members as operatorId (`${card.roomKey}-${shift}-${operatorId}`)}
             <ScheduleOperatorSlot
               roomKey={card.roomKey}
               roomLabel={card.label}
               category={card.category}
               {shift}
-              {name}
-              locked={lockedSet.has(name)}
-              changed={changedSet.has(name)}
+              {operatorId}
+              locked={lockedSet.has(operatorId)}
+              changed={changedSet.has(operatorId)}
             />
           {/each}
         </div>
@@ -107,13 +108,7 @@
 </article>
 
 <style>
-  .sb-card { overflow: hidden; }
-  .sb-head {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 0.5rem; padding: 0.625rem 0.875rem; border-bottom: 1px solid var(--border-subtle); background: var(--surface-raised);
-  }
   .sb-head-left, .sb-head-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
-  .sb-head h3 { margin: 0; font-size: 0.8125rem; font-weight: 700; }
   .sb-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
   .sb-hour-ctrl {
     display: inline-flex; align-items: center; gap: 2px; height: 1.5rem; padding: 0 2px;
@@ -127,8 +122,7 @@
   }
   .sb-step:hover:not(:disabled) { background: var(--surface-subtle); color: var(--ink); }
   .sb-step.is-locked { color: var(--accent); }
-  .sb-shifts { display: grid; grid-template-columns: 1fr; gap: 0.625rem; padding: 0.75rem 0.875rem; }
-  @media (min-width: 640px) { .sb-shifts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .sb-shifts { padding: 0.75rem 0.875rem; }
   .sb-shift { display: flex; flex-direction: column; gap: 0.375rem; }
   .sb-shift-lbl { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
   .sb-shift-lbl i { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }

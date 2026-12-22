@@ -1,5 +1,5 @@
 import { clamp } from "#lib/utils/math";
-import { resolveOperatorPortrait } from "#lib/domains/operators/operators.gen";
+import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import { getCombatOperator } from "../catalog";
 import {
   drawClippedAvatar,
@@ -40,21 +40,21 @@ export function renderStageActors(stage: StageRenderContext): void {
   const beatP = frame.activeBeatLocalProgress;
   const groundOff = isCompact ? 22 : 24;
 
-  const mainIdx = Math.max(0, squad.findIndex((s) => s.operatorName === frame.liveMainControlOp));
+  const mainIdx = Math.max(0, squad.findIndex((s) => s.operatorId === frame.liveMainControlOperatorId));
   const mainSlot = squad[mainIdx] ?? squad[0];
   const offSlots = squad
     .map((slot, idx) => ({ slot, idx }))
-    .filter(({ slot, idx }) => idx !== mainIdx && Boolean(slot.operatorName));
+    .filter(({ idx }) => idx !== mainIdx);
 
   stage.activeCasterPos = { x: mainHomeX, y: groundY - groundOff };
 
   // 1. Off-field squad members (faded standby formation + active cast / QTE warp / assist)
   offSlots.forEach(({ slot }, benchPos) => {
-    const nm = slot.operatorName;
-    const opMeta = getCombatOperator(slot.operatorId || nm);
-    const portraitImg = loadStageImage(imageCache, opMeta?.portrait ?? resolveOperatorPortrait(slot.operatorId || nm), onImageLoad);
-    const isDirectCaster = activeStep != null && activeStep.action !== "hold" && activeStep.operatorName === nm;
-    const isAssist = frame.followUpOperator === nm;
+    const opId = slot.operatorId;
+    const opMeta = getCombatOperator(opId);
+    const portraitImg = loadStageImage(imageCache, opMeta?.portrait ?? OPERATOR_META[opId].portrait, onImageLoad);
+    const isDirectCaster = activeStep != null && activeStep.action !== "hold" && activeStep.operatorId === opId;
+    const isAssist = frame.followUpOperatorId === opId;
     const melee = isMeleeWeapon(opMeta?.weaponType ?? 1);
 
     const standbyX = mainHomeX - (isCompact ? 34 : 52) - benchPos * (isCompact ? 16 : 24);
@@ -115,17 +115,18 @@ export function renderStageActors(stage: StageRenderContext): void {
       : isDirectCaster && activeStep?.action === "battle"
         ? "#60a5fa"
         : active ? "#ffffff" : withAlpha(elemPal.mid, 0.7);
-    drawClippedAvatar(ctx, portraitImg, drawX, drawY, radius, borderCol, active ? 2.4 : 1.5, nm.slice(0, 1), alpha);
+    drawClippedAvatar(ctx, portraitImg, drawX, drawY, radius, borderCol, active ? 2.4 : 1.5, OPERATOR_META[opId].name.slice(0, 1), alpha);
   });
 
   // 2. Main-control operator kinematics, generic mechanism aura & golden ring
-  if (!mainSlot || !mainSlot.operatorName) return;
-  const mainName = mainSlot.operatorName;
-  const mainMeta = getCombatOperator(mainSlot.operatorId || mainName);
-  const mainImg = loadStageImage(imageCache, mainMeta?.portrait ?? resolveOperatorPortrait(mainSlot.operatorId || mainName), onImageLoad);
+  if (!mainSlot) return;
+  const mainId = mainSlot.operatorId;
+  const mainLabel = OPERATOR_META[mainId].name;
+  const mainMeta = getCombatOperator(mainId);
+  const mainImg = loadStageImage(imageCache, mainMeta?.portrait ?? OPERATOR_META[mainId].portrait, onImageLoad);
   const mainWpn = mainMeta?.weaponType ?? 1;
   const meleeMain = isMeleeWeapon(mainWpn);
-  const mainIsActing = frame.operation?.operatorName === mainName;
+  const mainIsActing = frame.operation?.operatorId === mainId;
 
   let mx = mainHomeX;
   let my = groundY - groundOff;
@@ -199,7 +200,7 @@ export function renderStageActors(stage: StageRenderContext): void {
   const shScale = clamp(1 - (groundY - groundOff - my) / 90, 0.35, 1);
   drawGroundShadow(ctx, mx, groundY, 22 * shScale, 5.5 * shScale);
 
-  const mainMech = frame.liveHud.mechanisms.find((m) => m.operatorName === mainName && (m.stacks ?? 0) > 0);
+  const mainMech = frame.liveHud.mechanisms.find((m) => m.operatorId === mainId && (m.stacks ?? 0) > 0);
   if (mainMech) {
     const cnt = Math.min(6, mainMech.stacks ?? 0);
     const mPal = ELEM_PALETTES[mainMech.element];
@@ -220,14 +221,14 @@ export function renderStageActors(stage: StageRenderContext): void {
     ctx.restore();
   }
 
-  if (frame.liveHud.activeUltDurations[mainName]) {
+  if (frame.liveHud.activeUltDurations[mainId]) {
     const uPal = ELEM_PALETTES[mainMeta?.element ?? "Physical"];
     const r = 27 + Math.sin(frame.timeSec * 8) * 2;
     drawGlowRing(ctx, mx, my, r, r, uPal.mid, 2.4, { glowColor: uPal.glow, glowBlur: 14 });
   }
 
   if (!reducedMotion && showAfterimages) {
-    drawClippedAvatar(ctx, mainImg, mx - 18, my - (activeBeat?.motion === "plunge_slam" ? 16 : 0), 20, palette.mid, 1, mainName.slice(0, 1), 0.25);
+    drawClippedAvatar(ctx, mainImg, mx - 18, my - (activeBeat?.motion === "plunge_slam" ? 16 : 0), 20, palette.mid, 1, mainLabel.slice(0, 1), 0.25);
   }
   if (mainWpn === 2) {
     const bob = reducedMotion ? 0 : Math.sin(frame.timeSec * 4.5) * 3.5;
@@ -241,7 +242,7 @@ export function renderStageActors(stage: StageRenderContext): void {
     ctx.restore();
   }
 
-  drawClippedAvatar(ctx, mainImg, mx, my, isCompact ? 19 : 22, "#ebe028", 2.4, mainName.slice(0, 1));
+  drawClippedAvatar(ctx, mainImg, mx, my, isCompact ? 19 : 22, "#ebe028", 2.4, mainLabel.slice(0, 1));
   ctx.fillStyle = "#ebe028";
   ctx.beginPath();
   ctx.moveTo(mx - 4.5, my - 30);

@@ -10,7 +10,7 @@
     resolveSuitIcon,
   } from "#lib/domains/combat/catalog";
   import { countSlotOverrides } from "#lib/domains/combat/loadout";
-  import { resolveOperatorPortrait } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
@@ -85,8 +85,8 @@
 
         <div class="sms-ava">
           <EnhancedImg
-            picture={getOperatorPicture(resolveOperatorPortrait(slot.operatorId))}
-            alt={slot.operatorName}
+            picture={getOperatorPicture(OPERATOR_META[slot.operatorId].portrait)}
+            alt={OPERATOR_META[slot.operatorId].name}
             class="sms-ava-img"
           />
           {#if op}
@@ -109,7 +109,7 @@
         </div>
 
         <div class="sms-name">
-          <span>{slot.operatorName}</span>
+          <span>{OPERATOR_META[slot.operatorId].name}</span>
           <ChevronDown size={10} class={isSelected ? "sms-chev-up" : "sms-chev"} />
         </div>
 

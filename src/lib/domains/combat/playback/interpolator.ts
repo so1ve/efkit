@@ -1,9 +1,30 @@
+import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import { clamp } from "#lib/utils/math";
-import type { BuffCoverageSpan, ChainStageSpan, HudEnemySnap, HudKeyframe, TierSolutionReport } from "../api.gen";
+import type { BuffCoverageSpan, HudEnemySnap, TierSolutionReport } from "../api.gen";
 import { getCombatOperator, SP_NATURAL_REGEN_PER_SEC } from "../catalog";
-import type { CombatElement, OperatorCombatLoadout, SimulatedTimelineStep, StepEnemySnapshot, StepHudSnapshot, UltP2HudState } from "../types";
-import { buildChainOperationGuide, buildLitComboPrompts, buildRecentKeyTokens, buildStepOperationGuide, type LitComboPrompt, type PlaybackSubBeat, type RecentKeyToken, type StepOperationGuide } from "./cue-guide";
-import type { PlaybackWindow } from "./window";
+import type {
+  CombatElement,
+  OperatorCombatLoadout,
+  SimulatedTimelineStep,
+  StepEnemySnapshot,
+  StepHudSnapshot,
+  UltP2HudState,
+} from "../types";
+import {
+  buildChainOperationGuide,
+  buildLitComboPrompts,
+  buildRecentKeyTokens,
+  buildStepOperationGuide,
+  type LitComboPrompt,
+  type PlaybackSubBeat,
+  type RecentKeyToken,
+  type StepOperationGuide,
+} from "./cue-guide";
+import type {
+  PlaybackChainStage,
+  PlaybackHudKeyframe,
+  PlaybackWindow,
+} from "./window";
 
 export interface PlaybackFrameSnapshot {
   timeSec: number;
@@ -12,7 +33,7 @@ export interface PlaybackFrameSnapshot {
   activeStep: SimulatedTimelineStep | null;
   prevStep: SimulatedTimelineStep | null;
   nextStep: SimulatedTimelineStep | null;
-  activeChainStage: ChainStageSpan | null;
+  activeChainStage: PlaybackChainStage | null;
   operation: StepOperationGuide | null;
   activeBeat: PlaybackSubBeat | null;
   activeBeatLocalProgress: number;
@@ -24,7 +45,7 @@ export interface PlaybackFrameSnapshot {
   stepProgress: number;
   stepRemainingSec: number;
   liveSp: number;
-  liveUltPctByOp: Record<string, number>;
+  liveUltPctByOp: Partial<Record<OperatorId, number>>;
   liveCumulativeDamage: number;
   liveStepDamage: number;
   liveBeatDamage: number;
@@ -33,9 +54,9 @@ export interface PlaybackFrameSnapshot {
   liveHpCutPct: number;
   livePoisePct: number;
   liveHud: StepHudSnapshot;
-  liveMainControlOp: string;
+  liveMainControlOperatorId: OperatorId;
   ultHoldProgress: number;
-  followUpOperator: string | null;
+  followUpOperatorId: OperatorId | null;
   enemyVisual: StepEnemySnapshot;
 }
 
@@ -54,9 +75,9 @@ const EMPTY_HUD_SNAPSHOT: StepHudSnapshot = {
 };
 
 export function sampleHudKeyframe(
-  keyframes: readonly HudKeyframe[],
+  keyframes: readonly PlaybackHudKeyframe[],
   timeMs: number,
-): HudKeyframe | null {
+): PlaybackHudKeyframe | null {
   if (keyframes.length === 0) return null;
   let lo = 0;
   let hi = keyframes.length - 1;
@@ -103,7 +124,7 @@ export function projectEnemySnapshot(
 }
 
 export function projectStepHudSnapshot(
-  kf: HudKeyframe | null,
+  kf: PlaybackHudKeyframe | null,
   activeBuffs: readonly BuffCoverageSpan[],
   squad: readonly OperatorCombatLoadout[],
   timeMs: number,
@@ -114,8 +135,8 @@ export function projectStepHudSnapshot(
   const activeUltDurations: StepHudSnapshot["activeUltDurations"] = {};
   if (kf && kf.ultWindows.length > 0) {
     for (const uw of kf.ultWindows) {
-      if (!activeUltDurations[uw.operatorName]) {
-        activeUltDurations[uw.operatorName] = {
+      if (!activeUltDurations[uw.operatorId]) {
+        activeUltDurations[uw.operatorId] = {
           label: uw.label,
           remainSec: Math.max(0, uw.remainSec - dtFromKfSec),
           totalSec: Math.max(1, uw.totalSec),
@@ -125,9 +146,9 @@ export function projectStepHudSnapshot(
   } else {
     for (const b of activeBuffs) {
       if (b.ownerSlot == null || (b.category !== "amp" && b.category !== "field")) continue;
-      const nm = squad[b.ownerSlot]?.operatorName;
-      if (nm && !activeUltDurations[nm]) {
-        activeUltDurations[nm] = {
+      const opId = squad[b.ownerSlot]?.operatorId;
+      if (opId && !activeUltDurations[opId]) {
+        activeUltDurations[opId] = {
           label: b.label,
           remainSec: Math.max(0, (b.endElapsedMs - timeMs) / 1000),
           totalSec: Math.max(1, (b.endElapsedMs - b.startElapsedMs) / 1000),
@@ -136,23 +157,21 @@ export function projectStepHudSnapshot(
     }
   }
 
-  const battleSkillOverride: Record<string, string> = {};
-  const battleReadyByOp: Record<string, boolean> = {};
+  const battleSkillOverride: StepHudSnapshot["battleSkillOverride"] = {};
+  const battleReadyByOp: StepHudSnapshot["battleReadyByOp"] = {};
   const ultP2BySlot: Record<number, UltP2HudState> = {};
   for (const sk of kf?.skillStates ?? []) {
     const member = squad[sk.slot];
-    const opName = member?.operatorName ?? "";
-    const opId = member?.operatorId ?? "";
-    if (opName) {
-      battleReadyByOp[opName] = sk.battleReady;
-      const baseBattleName = getCombatOperator(opId || opName)?.skills.battle.name;
-      if (sk.battleLabel && baseBattleName && sk.battleLabel !== baseBattleName) {
-        battleSkillOverride[opName] = sk.battleLabel;
-      }
+    if (!member) continue;
+    const opId = member.operatorId;
+    battleReadyByOp[opId] = sk.battleReady;
+    const baseBattleName = getCombatOperator(opId)?.skills.battle.name;
+    if (sk.battleLabel && baseBattleName && sk.battleLabel !== baseBattleName) {
+      battleSkillOverride[opId] = sk.battleLabel;
     }
     if (sk.p2Active) {
       ultP2BySlot[sk.slot] = {
-        slot: sk.slot, operatorId: opId, operatorName: opName,
+        slot: sk.slot, operatorId: opId,
         active: true, ready: sk.p2Ready, progressHits: sk.p2ProgressHits,
         remainSec: Math.max(0, sk.p2RemainSec - dtFromKfSec),
         totalSec: Math.max(1, sk.p2TotalSec), label: sk.ultP2Label,
@@ -194,7 +213,7 @@ export function interpolatePlaybackFrame(
   solution: TierSolutionReport | null,
   window: PlaybackWindow,
   squad: readonly OperatorCombatLoadout[],
-  mainControlOp: string,
+  mainControlOperatorId: OperatorId,
   rawTimeSec: number,
   targetMaxHp = 1_500_000,
 ): PlaybackFrameSnapshot {
@@ -211,19 +230,21 @@ export function interpolatePlaybackFrame(
       consumedStacksFlash: null, stepProgress: 0, stepRemainingSec: 0,
       liveSp: 200, liveUltPctByOp: {}, liveCumulativeDamage: 0, liveStepDamage: 0,
       liveBeatDamage: 0, liveDps: 0, liveHpRemainingPct: 100, liveHpCutPct: 0,
-      livePoisePct: 100, liveHud: EMPTY_HUD_SNAPSHOT, liveMainControlOp: mainControlOp,
-      ultHoldProgress: 0, followUpOperator: null, enemyVisual: EMPTY_ENEMY_VISUAL,
+      livePoisePct: 100, liveHud: EMPTY_HUD_SNAPSHOT,
+      liveMainControlOperatorId: mainControlOperatorId,
+      ultHoldProgress: 0, followUpOperatorId: null, enemyVisual: EMPTY_ENEMY_VISUAL,
     };
   }
 
   const ml = solution.multiLane;
-  const kf = sampleHudKeyframe(ml.hudKeyframes, timeMs);
+  const effectiveMainId = window.mainControlOperatorId ?? mainControlOperatorId;
+  const kf = sampleHudKeyframe(window.keyframes, timeMs);
   const inCinematic = ml.cinematicSpans.some((c) => timeMs >= c.startElapsedMs && timeMs <= c.endElapsedMs);
   const dtFromKfSec = kf && !inCinematic ? Math.max(0, (timeMs - kf.elapsedMs) / 1000) : 0;
   const liveSp = kf ? clamp(kf.sp + dtFromKfSec * SP_NATURAL_REGEN_PER_SEC, 0, 300) : 200;
-  const liveUltPctByOp: Record<string, number> = {};
+  const liveUltPctByOp: Partial<Record<OperatorId, number>> = {};
   squad.forEach((slot, idx) => {
-    liveUltPctByOp[slot.operatorName] = kf ? clamp(((kf.ultEnergy[idx] ?? 0) / Math.max(1, kf.ultMax[idx] ?? 100)) * 100, 0, 100) : 0;
+    liveUltPctByOp[slot.operatorId] = kf ? clamp(((kf.ultEnergy[idx] ?? 0) / Math.max(1, kf.ultMax[idx] ?? 100)) * 100, 0, 100) : 0;
   });
 
   const metrics = computeLiveCombatMetrics(solution, timeSec, timeMs, targetMaxHp);
@@ -235,14 +256,14 @@ export function interpolatePlaybackFrame(
   let activeStep: SimulatedTimelineStep | null = null;
   let prevStep: SimulatedTimelineStep | null = null;
   let nextStep: SimulatedTimelineStep | null = null;
-  let activeChainStage: ChainStageSpan | null = null;
+  let activeChainStage: PlaybackChainStage | null = null;
   let operation: StepOperationGuide | null = null;
   let activeBeat: PlaybackSubBeat | null = null;
   let activeBeatLocalProgress = 0;
   let stepProgress = 0;
   let stepRemainingSec = 0;
   let ultHoldProgress = 0;
-  let followUpOperator: string | null = null;
+  let followUpOperatorId: OperatorId | null = null;
 
   if (activeCueIdx >= 0) {
     activeStep = window.steps[activeCueIdx];
@@ -250,18 +271,17 @@ export function interpolatePlaybackFrame(
     nextStep = activeCueIdx + 1 < window.steps.length ? window.steps[activeCueIdx + 1] : null;
     stepProgress = clamp((timeSec - activeStep.timeStart) / Math.max(0.08, activeStep.timeEnd - activeStep.timeStart), 0, 1);
     stepRemainingSec = Math.max(0, activeStep.timeEnd - timeSec);
-    operation = buildStepOperationGuide(activeStep, squad, solution.mainControlOperator);
+    operation = buildStepOperationGuide(activeStep, squad, effectiveMainId);
     activeBeat = operation.beats.find((b) => stepProgress >= b.startFrac && stepProgress <= b.endFrac) ?? operation.beats[operation.beats.length - 1];
     if (activeBeat) {
       activeBeatLocalProgress = clamp((stepProgress - activeBeat.startFrac) / Math.max(0.05, activeBeat.endFrac - activeBeat.startFrac), 0, 1);
       if (activeBeat.motion === "ult_hold") ultHoldProgress = activeBeatLocalProgress;
     }
-    const rawCue = solution.cues[activeCueIdx];
-    if (rawCue?.followUpOperator && rawCue.followUpDamage > 0 && (activeStep.action !== "plunge" || activeBeat?.motion === "plunge_slam")) {
-      followUpOperator = rawCue.followUpOperator;
+    if (activeStep.followUpOperatorId && activeStep.followUpDamage > 0 && (activeStep.action !== "plunge" || activeBeat?.motion === "plunge_slam")) {
+      followUpOperatorId = activeStep.followUpOperatorId;
     }
   } else {
-    activeChainStage = ml.controllerChains.find((c) => timeMs >= c.startElapsedMs && timeMs <= c.endElapsedMs) ?? null;
+    activeChainStage = window.chains.find((c) => timeMs >= c.startElapsedMs && timeMs <= c.endElapsedMs) ?? null;
     const nextIdx = window.steps.findIndex((s) => s.timeStart > timeSec);
     nextStep = nextIdx >= 0 ? window.steps[nextIdx] : null;
     prevStep = nextIdx > 0 ? window.steps[nextIdx - 1] : nextIdx < 0 && window.steps.length > 0 ? window.steps[window.steps.length - 1] : null;
@@ -282,14 +302,14 @@ export function interpolatePlaybackFrame(
     timeSec, combatTimeSec: kf ? kf.combatMs / 1000 : timeSec, progressPct,
     activeStep, prevStep, nextStep, activeChainStage, operation, activeBeat, activeBeatLocalProgress,
     litComboPrompts: buildLitComboPrompts(activeStep, prevStep, stepProgress, kf, window, squad, timeSec),
-    recentKeys: buildRecentKeyTokens(solution, timeMs),
+    recentKeys: buildRecentKeyTokens(window, timeMs),
     ...metrics,
     consumedStacksFlash: null, stepProgress, stepRemainingSec, liveSp, liveUltPctByOp,
     liveStepDamage: activeStep?.totalDamage ?? activeChainStage?.damage ?? 0,
     livePoisePct: kf?.enemy ? clamp(kf.enemy.poiseRatio * 100, 0, 100) : 100,
     liveHud: projectStepHudSnapshot(kf, activeBuffs, squad, timeMs, dtFromKfSec),
-    liveMainControlOp: solution.mainControlOperator || mainControlOp,
-    ultHoldProgress, followUpOperator,
+    liveMainControlOperatorId: effectiveMainId,
+    ultHoldProgress, followUpOperatorId,
     enemyVisual: projectEnemySnapshot(kf?.enemy, activeBuffs),
   };
 }

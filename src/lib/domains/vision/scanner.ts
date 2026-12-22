@@ -8,7 +8,18 @@ import {
 import { minBreakForLevel } from "#lib/domains/planner/constants";
 import { scanImageWithTemplates } from "./detector";
 import { readBadgeNumber } from "./ocr-digits";
-import { getItemTemplates, getOperatorTemplates } from "./templates";
+import {
+  areItemTemplatesCached,
+  areOperatorTemplatesCached,
+  getItemTemplates,
+  getOperatorTemplates,
+} from "./templates";
+
+export interface VisionScanProgress {
+  phase: "templates" | "scanning";
+  completed: number;
+  total: number;
+}
 
 export interface RecognizedInventoryHit {
   itemId: string;
@@ -25,7 +36,6 @@ export interface RecognizedInventoryHit {
 
 export interface RecognizedRosterHit {
   operatorId: OperatorId;
-  operatorName: string;
   rarity: number;
   level: number;
   elite: number;
@@ -35,39 +45,56 @@ export interface RecognizedRosterHit {
   selected: boolean;
 }
 
-function cropToDataUrl(
-  canvas: HTMLCanvasElement,
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return `data:${blob.type || "image/png"};base64,${btoa(binary)}`;
+}
+
+async function cropToDataUrl(
+  canvas: OffscreenCanvas,
   x: number,
   y: number,
   w: number,
   h: number,
-): string {
+): Promise<string> {
   const sx = Math.max(0, Math.round(x));
   const sy = Math.max(0, Math.round(y));
   const sw = clampInt(w, 1, canvas.width - sx, 1);
   const sh = clampInt(h, 1, canvas.height - sy, 1);
-  const out = document.createElement("canvas");
-  out.width = sw;
-  out.height = sh;
+  const out = new OffscreenCanvas(sw, sh);
   out.getContext("2d")!.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
-  return out.toDataURL("image/png");
+  const blob = await out.convertToBlob({ type: "image/png" });
+  return blobToDataUrl(blob);
 }
 
-function toFileList(files: File | readonly File[]): readonly File[] {
-  return Array.isArray(files) ? files : [files as File];
+function toBlobList(files: Blob | readonly Blob[]): readonly Blob[] {
+  return Array.isArray(files) ? files : [files as Blob];
 }
 
 export async function scanInventoryScreenshot(
-  files: File | readonly File[],
+  files: Blob | readonly Blob[],
+  onProgress?: (progress: VisionScanProgress) => void,
 ): Promise<RecognizedInventoryHit[]> {
+  const list = toBlobList(files);
+  if (list.length === 0) return [];
+
+  if (!areItemTemplatesCached()) {
+    onProgress?.({ phase: "templates", completed: 0, total: list.length });
+  }
   await ensurePlannerCatalog();
   const catalog = getPlannerCatalog();
   const templates = await getItemTemplates();
   const byItem = new Map<string, RecognizedInventoryHit>();
 
-  for (const file of toFileList(files)) {
+  for (let i = 0; i < list.length; i++) {
+    onProgress?.({ phase: "scanning", completed: i, total: list.length });
     const { workCanvas, detections } = await scanImageWithTemplates(
-      file,
+      list[i],
       templates,
       false,
     );
@@ -84,7 +111,7 @@ export async function scanInventoryScreenshot(
         99_999,
       );
 
-      const cropDataUrl = cropToDataUrl(
+      const cropDataUrl = await cropToDataUrl(
         workCanvas,
         det.x - det.size * 0.1,
         det.y - det.size * 0.06,
@@ -115,6 +142,7 @@ export async function scanInventoryScreenshot(
         });
       }
     }
+    onProgress?.({ phase: "scanning", completed: i + 1, total: list.length });
   }
 
   return [...byItem.values()].sort(
@@ -123,15 +151,23 @@ export async function scanInventoryScreenshot(
 }
 
 export async function scanRosterScreenshot(
-  files: File | readonly File[],
+  files: Blob | readonly Blob[],
+  onProgress?: (progress: VisionScanProgress) => void,
 ): Promise<RecognizedRosterHit[]> {
+  const list = toBlobList(files);
+  if (list.length === 0) return [];
+
+  if (!areOperatorTemplatesCached()) {
+    onProgress?.({ phase: "templates", completed: 0, total: list.length });
+  }
   await ensurePlannerCatalog();
   const templates = await getOperatorTemplates();
   const byOp = new Map<OperatorId, RecognizedRosterHit>();
 
-  for (const file of toFileList(files)) {
+  for (let i = 0; i < list.length; i++) {
+    onProgress?.({ phase: "scanning", completed: i, total: list.length });
     const { workCanvas, detections } = await scanImageWithTemplates(
-      file,
+      list[i],
       templates,
       true,
     );
@@ -151,7 +187,7 @@ export async function scanRosterScreenshot(
       const level = parsedLv.value ?? 80;
       const elite = level >= 80 ? 4 : minBreakForLevel(level);
 
-      const cropDataUrl = cropToDataUrl(
+      const cropDataUrl = await cropToDataUrl(
         workCanvas,
         det.x - det.size * 0.14,
         det.y - det.size * 0.08,
@@ -163,7 +199,6 @@ export async function scanRosterScreenshot(
       if (!prev || det.score > prev.matchScore) {
         byOp.set(op.id, {
           operatorId: op.id,
-          operatorName: op.name,
           rarity: op.rarity,
           level,
           elite,
@@ -174,6 +209,7 @@ export async function scanRosterScreenshot(
         });
       }
     }
+    onProgress?.({ phase: "scanning", completed: i + 1, total: list.length });
   }
 
   return [...byOp.values()].sort(

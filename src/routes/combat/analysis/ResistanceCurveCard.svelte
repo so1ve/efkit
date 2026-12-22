@@ -50,13 +50,13 @@
   }
 </script>
 
-<section data-tour="combat-target" class="rcc-card">
-  <div class="rcc-head">
+<section data-tour="combat-target" class="ef-card">
+  <div class="ef-sec-head">
     <div class="rcc-head-left">
       {#if selectedEnemy}
         <EnemyAvatar enemyId={selectedEnemy.id} name={selectedEnemy.name} size="sm" />
       {/if}
-      <h2 class="rcc-title">靶场首领与抗性配置</h2>
+      <h2 class="ef-sec-title">靶场首领与抗性配置</h2>
     </div>
     <div class="rcc-meta tabular-nums">
       {#if (target.targetCount ?? 1) > 1}
@@ -145,7 +145,7 @@
       <div class="rcc-curve-title">跨抗性秒伤曲线</div>
       <div class="rcc-curve-grid tabular-nums">
         {#each solution.resistanceCurve as r (r.grade)}
-          <div class="rcc-curve-cell">
+          <div class="ef-subcard rcc-curve-cell">
             <div class="rcc-curve-lbl">{r.grade} ({r.resValue > 0 ? `+${r.resValue}` : r.resValue})</div>
             <div class="rcc-curve-val font-display-num">{formatWan(r.elapsedDps)}/s</div>
           </div>
@@ -156,11 +156,7 @@
 </section>
 
 <style>
-  .rcc-card { border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 0.875rem; min-width: 0; }
-  @media (min-width: 640px) { .rcc-card { padding: 1rem; } }
-  .rcc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.625rem; }
   .rcc-head-left { display: flex; align-items: center; gap: 0.5rem; }
-  .rcc-title { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
   .rcc-meta { display: flex; flex-wrap: wrap; column-gap: 0.625rem; row-gap: 0.125rem; font-size: 0.75rem; color: var(--ink-muted); }
   .rcc-meta span { white-space: nowrap; }
   .rcc-tc-pill { border-radius: 3px; border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border)); background: var(--accent-bg); padding: 0 0.375rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink); }
@@ -184,7 +180,7 @@
   .rcc-curve-title { margin-bottom: 0.375rem; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
   .rcc-curve-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.375rem; font-size: 0.6875rem; }
   @media (min-width: 640px) { .rcc-curve-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-  .rcc-curve-cell { border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 45%, transparent); padding: 0.375rem; text-align: center; }
+  .rcc-curve-cell { padding: 0.375rem; text-align: center; }
   .rcc-curve-lbl { font-size: 0.625rem; font-weight: 600; color: var(--ink-muted); }
   .rcc-curve-val { margin-top: 0.125rem; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
 </style>

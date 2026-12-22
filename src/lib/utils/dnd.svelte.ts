@@ -20,7 +20,7 @@ export type CombatStepDragPayload =
   | {
       channel: "combat-step";
       mode: "new";
-      operatorName: string;
+      operatorId: OperatorId;
       action: InstructionActionKind;
       formId?: string;
       waitSeconds?: number;
@@ -29,18 +29,18 @@ export type CombatStepDragPayload =
 export interface CombatSquadSlotDragPayload {
   channel: "combat-squad-slot";
   fromSlotIndex: number;
-  operatorName: string;
+  operatorId: OperatorId;
 }
 
 export interface CombatOperatorDragPayload {
   channel: "combat-operator";
-  operatorName: string;
+  operatorId: OperatorId;
   fromSlotIndex?: number;
 }
 
 export interface CombatMainControlDragPayload {
   channel: "combat-main-control";
-  fromOperatorName: string;
+  fromOperatorId: OperatorId;
 }
 
 export interface CombatWeaponDragPayload {
@@ -71,7 +71,7 @@ export interface CombatEquipPieceDragPayload {
 
 export interface DijiangOperatorDragPayload {
   channel: "dijiang-operator";
-  operatorName: string;
+  operatorId: OperatorId;
   fromRoomKey?: string;
   fromShift?: "A" | "B";
 }
@@ -82,13 +82,11 @@ export type PlannerGoalDragPayload =
       mode: "reorder";
       operatorId: OperatorId;
       fromIndex: number;
-      operatorName: string;
     }
   | {
       channel: "planner-goal";
       mode: "add-operator";
       operatorId: OperatorId;
-      operatorName: string;
     };
 
 export type EssenceWeaponDragPayload =

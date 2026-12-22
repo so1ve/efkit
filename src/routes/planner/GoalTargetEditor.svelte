@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ExternalLink } from "@lucide/svelte";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { getPlannerOperator } from "#lib/domains/planner/catalog";
   import {
     ELITE_MIN_LEVEL,
@@ -84,7 +85,7 @@
     level={resolved.targetLevel}
     minLevel={resolved.curLevel}
     tone="target"
-    ariaLabelPrefix="{resolved.operatorName} 目标"
+    ariaLabelPrefix="{OPERATOR_META[goal.operatorId].name} 目标"
     onchange={(nextElite, nextLv) =>
       plannerStore.updateGoal(goal.operatorId, {
         targetElite: nextElite,
@@ -124,9 +125,9 @@
         </div>
       </div>
 
-      <div class="gte-sk-grid">
+      <div class="ef-grid-2 gte-sk-grid">
         {#each op.skills.slice(0, 4) as sk, idx (`${sk.type}-${idx}`)}
-          <div class="gte-sk-row">
+          <div class="ef-subcard gte-sk-row">
             <div class="gte-sk-name">
               <span class="ef-badge">{sk.type}</span>
               <span class="ef-trunc">{sk.name}</span>
@@ -165,13 +166,8 @@
   .gte-quick strong { margin-right: 0.2rem; color: var(--ink); }
   .gte-nodes { display: flex; flex-wrap: wrap; gap: 0.6rem; font-size: 0.6875rem; }
   .gte-check { display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; color: var(--ink-secondary); }
-  .gte-sk-grid { display: grid; grid-template-columns: 1fr; gap: 0.5rem; }
-  @media (min-width: 640px) { .gte-sk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .gte-sk-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-    padding: 0.375rem 0.6rem; border-radius: 4px;
-    border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 45%, transparent);
-  }
+  .gte-sk-grid { gap: 0.5rem; }
+  .gte-sk-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.375rem 0.6rem; }
   .gte-sk-name { display: flex; align-items: center; gap: 0.35rem; min-width: 0; font-size: 0.75rem; font-weight: 500; }
   .gte-sk-ctrl { display: flex; align-items: center; gap: 0.3rem; flex-shrink: 0; }
   .gte-cur-lv { font-size: 0.6875rem; color: var(--ink-muted); font-weight: 600; }

@@ -1,11 +1,12 @@
-import type { AuditIssueReport, SlotChargeReport } from "../api.gen";
+import type { OperatorId } from "#lib/domains/operators/operators.gen";
+import type { AuditIssueReport } from "../api.gen";
 import type { CombatElement } from "../types";
 
 export interface SynergyTriggerEdge {
   fromSlot: number;
-  fromName: string;
+  fromOperatorId: OperatorId;
   toSlot: number;
-  toName: string;
+  toOperatorId: OperatorId;
   reason: string;
   sourceAction: string;
   castCount: number;
@@ -14,7 +15,7 @@ export interface SynergyTriggerEdge {
 
 export interface SynergyUnmetTrigger {
   slot: number;
-  operatorName: string;
+  operatorId: OperatorId;
   kind: "idle_slot" | "missing_prereq" | "unused_prompt" | "reactive_hit";
   reason: string;
 }
@@ -24,7 +25,7 @@ export interface SynergyBuffCoverageItem {
   label: string;
   category: string;
   ownerSlot: number | null;
-  ownerName: string | null;
+  ownerOperatorId: OperatorId | null;
   element: CombatElement | null;
   valueLabel: string;
   uptimePct: number;
@@ -46,7 +47,7 @@ export interface SynergyDimensionScore {
 
 export interface SynergyOperatorLoopItem {
   slot: number;
-  operatorName: string;
+  operatorId: OperatorId;
   element: CombatElement;
   roleLabel: string;
   activeStance: string | null;
@@ -56,8 +57,16 @@ export interface SynergyOperatorLoopItem {
   ultCasts: number;
   comboStatus: "active" | "reactive_hit" | "unmet" | "idle";
   triggerHint: string;
-  triggeredBy: string[];
-  triggersOthers: string[];
+  triggeredBy: Array<OperatorId | "self">;
+  triggersOthers: OperatorId[];
+}
+
+export interface SynergyDeficitChargeItem {
+  slot: number;
+  operatorId: OperatorId;
+  actualEff: number;
+  requiredEff: number;
+  marginPctPoints: number;
 }
 
 export interface SynergyPenaltyItem {
@@ -93,8 +102,8 @@ export interface SquadSynergyFacts {
   totalUlts: number;
   chargeDeficits: number;
   chargeTights: number;
-  deficitChargeRows: SlotChargeReport[];
-  slot0OperatorName: string | null;
+  deficitChargeRows: SynergyDeficitChargeItem[];
+  slot0OperatorId: OperatorId | null;
   nonInfoIssues: AuditIssueReport[];
 }
 

@@ -9,6 +9,7 @@
     type PlaybackSpeed,
     type PlaybackWindow,
   } from "#lib/domains/combat/playback/window";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { EMPTY_CELL } from "#lib/utils/format";
 
   let {
@@ -153,13 +154,14 @@
         <span class="cpb-keys-empty">{EMPTY_CELL}</span>
       {:else}
         {#each compactRecentKeys as tok, tIdx (`${tok.timeSec}-${tok.slotNumber}-${tok.key}-${tIdx}`)}
-          <span class={["cpb-key", keyCatClass(tok.category), tok.isLatest && "is-latest", "font-display-num"]} title="{tok.operatorName} {tok.actionTag ?? ""} ({tok.timeSec.toFixed(1)}s)">
+          {const opLabel = $derived(OPERATOR_META[tok.operatorId].name)}
+          <span class={["cpb-key", keyCatClass(tok.category), tok.isLatest && "is-latest", "font-display-num"]} title="{opLabel} {tok.actionTag ?? ""} ({tok.timeSec.toFixed(1)}s)">
             {#if tok.isLatest && tok.category !== "wait"}
-              <OperatorAvatar name={tok.operatorName} shape="circle" size={16} />
+              <OperatorAvatar name={tok.operatorId} shape="circle" size={16} />
             {/if}
             <span>{tok.key}</span>
             {#if tok.isLatest && tok.actionTag}
-              <em class="cpb-key-tag">{tok.category === "wait" ? tok.actionTag : `${tok.operatorName}${tok.actionTag}`}</em>
+              <em class="cpb-key-tag">{tok.category === "wait" ? tok.actionTag : `${opLabel}${tok.actionTag}`}</em>
             {/if}
           </span>
         {/each}

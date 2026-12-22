@@ -4,6 +4,7 @@ import { analyzeSquadSynergy } from "#lib/domains/combat/synergy/analyze";
 import { extractSquadSynergyFacts } from "#lib/domains/combat/synergy/extract";
 import { scoreSquadSynergy, SYNERGY_SCORE_MODEL } from "#lib/domains/combat/synergy/score";
 import type { SquadSynergyFacts } from "#lib/domains/combat/synergy/types";
+import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import {
   makeCueReport,
   makeHudKeyframe,
@@ -40,7 +41,7 @@ function makeBaseFacts(overrides: Partial<SquadSynergyFacts> = {}): SquadSynergy
     chargeDeficits: 0,
     chargeTights: 0,
     deficitChargeRows: [],
-    slot0OperatorName: null,
+    slot0OperatorId: null,
     nonInfoIssues: [],
     ...overrides,
   };
@@ -154,6 +155,10 @@ describe("declarative squad synergy scoring model", () => {
     const st = stateForPreset("cryst_si_last_rite");
     const squad = resolveSquadLoadout(st.squad, null);
     const [op0, op1, op2, op3] = squad;
+    const op0Name = OPERATOR_META[op0.operatorId].name;
+    const op1Name = OPERATOR_META[op1.operatorId].name;
+    const op2Name = OPERATOR_META[op2.operatorId].name;
+    const op3Name = OPERATOR_META[op3.operatorId].name;
 
     const solution = makeSyntheticSolution(squad, {
       cues: [
@@ -161,7 +166,7 @@ describe("declarative squad synergy scoring model", () => {
           programIndex: 0,
           slot: 0,
           operatorId: op0.operatorId,
-          operatorName: op0.operatorName,
+          operatorName: op0Name,
           action: "battle",
           pressElapsedMs: 1000,
           releaseElapsedMs: 1900,
@@ -170,7 +175,7 @@ describe("declarative squad synergy scoring model", () => {
           programIndex: 1,
           slot: 1,
           operatorId: op1.operatorId,
-          operatorName: op1.operatorName,
+          operatorName: op1Name,
           action: "combo",
           pressElapsedMs: 2100,
           releaseElapsedMs: 2900,
@@ -179,18 +184,18 @@ describe("declarative squad synergy scoring model", () => {
           programIndex: 2,
           slot: 2,
           operatorId: op2.operatorId,
-          operatorName: op2.operatorName,
+          operatorName: op2Name,
           action: "combo",
           pressElapsedMs: 3600,
           releaseElapsedMs: 4400,
         }),
       ],
       byOperator: [
-        { slot: 0, operatorId: op0.operatorId, operatorName: op0.operatorName, element: "Cryst", directDamage: 280_000, reactionDamage: 40_000, trueDamage: 0, totalDamage: 320_000, sharePct: 53.3, attackChains: 5, battleCasts: 3, comboCasts: 1, ultCasts: 1 },
-        { slot: 1, operatorId: op1.operatorId, operatorName: op1.operatorName, element: "Cryst", directDamage: 140_000, reactionDamage: 60_000, trueDamage: 0, totalDamage: 200_000, sharePct: 33.3, attackChains: 0, battleCasts: 2, comboCasts: 2, ultCasts: 1 },
-        { slot: 2, operatorId: op2.operatorId, operatorName: op2.operatorName, element: "Cryst", directDamage: 80_000, reactionDamage: 0, trueDamage: 0, totalDamage: 80_000, sharePct: 13.4, attackChains: 0, battleCasts: 1, comboCasts: 1, ultCasts: 1 },
+        { slot: 0, operatorId: op0.operatorId, operatorName: op0Name, element: "Cryst", directDamage: 280_000, reactionDamage: 40_000, trueDamage: 0, totalDamage: 320_000, sharePct: 53.3, attackChains: 5, battleCasts: 3, comboCasts: 1, ultCasts: 1 },
+        { slot: 1, operatorId: op1.operatorId, operatorName: op1Name, element: "Cryst", directDamage: 140_000, reactionDamage: 60_000, trueDamage: 0, totalDamage: 200_000, sharePct: 33.3, attackChains: 0, battleCasts: 2, comboCasts: 2, ultCasts: 1 },
+        { slot: 2, operatorId: op2.operatorId, operatorName: op2Name, element: "Cryst", directDamage: 80_000, reactionDamage: 0, trueDamage: 0, totalDamage: 80_000, sharePct: 13.4, attackChains: 0, battleCasts: 1, comboCasts: 1, ultCasts: 1 },
         // Slot 3 completely idle (0 battle / 0 combo / 0 ult)
-        { slot: 3, operatorId: op3.operatorId, operatorName: op3.operatorName, element: "Cryst", directDamage: 0, reactionDamage: 0, trueDamage: 0, totalDamage: 0, sharePct: 0, attackChains: 0, battleCasts: 0, comboCasts: 0, ultCasts: 0 },
+        { slot: 3, operatorId: op3.operatorId, operatorName: op3Name, element: "Cryst", directDamage: 0, reactionDamage: 0, trueDamage: 0, totalDamage: 0, sharePct: 0, attackChains: 0, battleCasts: 0, comboCasts: 0, ultCasts: 0 },
       ],
       multiLane: {
         totalElapsedMs: 20_000,
@@ -203,7 +208,7 @@ describe("declarative squad synergy scoring model", () => {
             elapsedMs: 1800,
             combatMs: 1800,
             slot: 0,
-            operatorName: op0.operatorName,
+            operatorName: op0Name,
             programIndex: 0,
             label: "战技命中",
             element: "Cryst",
@@ -218,7 +223,7 @@ describe("declarative squad synergy scoring model", () => {
             elapsedMs: 3300,
             combatMs: 3300,
             slot: 1,
-            operatorName: op1.operatorName,
+            operatorName: op1Name,
             programIndex: 1,
             label: "连携命中",
             element: "Cryst",
@@ -289,12 +294,12 @@ describe("declarative squad synergy scoring model", () => {
         hudKeyframes: [
           makeHudKeyframe(1900, {
             prompts: [
-              { slot: 1, operatorName: op1.operatorName, remainSec: 4, reason: "寒冷附着触发" },
+              { slot: 1, operatorName: op1Name, remainSec: 4, reason: "寒冷附着触发" },
             ],
           }),
           makeHudKeyframe(3400, {
             prompts: [
-              { slot: 2, operatorName: op2.operatorName, remainSec: 4, reason: "冻结碎冰触发" },
+              { slot: 2, operatorName: op2Name, remainSec: 4, reason: "冻结碎冰触发" },
             ],
           }),
         ],

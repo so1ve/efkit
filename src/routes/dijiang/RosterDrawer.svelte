@@ -133,7 +133,7 @@
       </button>
     </div>
 
-    <div class="rd-filters">
+    <div class="ef-panel--subtle rd-filters">
       <SearchInput bind:value={query} size="md" surface="raised" allowClear placeholder="搜索干员名或基建技能效果..." />
       <div class="rd-chips">
         <FilterChipBar bind:value={rarityFilter} options={RARITY_CHIPS} ariaLabel="按星级筛选" />
@@ -142,7 +142,7 @@
       </div>
     </div>
 
-    <div class="rd-grid">
+    <div class="ef-grid-2 rd-grid">
       {#each filtered as op (op.id)}
         {const entry = $derived(ownedMap.get(op.id))}
         {const owned = $derived(Boolean(entry))}
@@ -150,7 +150,7 @@
         {const tags = $derived(operatorTagSummary(op))}
         <article class={["rd-card", !owned && "is-unowned"]}>
           <div class="rd-card-head">
-            <OperatorAvatar name={op.name} size="lg" />
+            <OperatorAvatar name={op.id} size="lg" />
             <div class="rd-meta">
               <div class="rd-name-line">
                 <strong class="ef-trunc">{op.name}</strong>
@@ -204,11 +204,10 @@
 <style>
   .rd-body { display: flex; flex-direction: column; gap: 0.75rem; }
   .rd-top-actions { display: flex; flex-wrap: wrap; gap: 0.375rem; }
-  .rd-filters { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.625rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); }
+  .rd-filters { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.625rem; border-color: var(--border); }
   .rd-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; font-size: 0.72rem; }
   .rd-check { margin-left: auto; display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; }
-  .rd-grid { display: grid; grid-template-columns: 1fr; gap: 0.5rem; }
-  @media (min-width: 640px) { .rd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .rd-grid { gap: 0.5rem; }
   .rd-card { padding: 0.75rem; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--surface); }
   .rd-card.is-unowned { border-color: var(--border); background: var(--surface-subtle); opacity: 0.75; }
   .rd-card-head { display: flex; align-items: center; gap: 0.625rem; }

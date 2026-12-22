@@ -1,15 +1,23 @@
 import {
   OPERATOR_ID,
   OPERATOR_META,
+  resolveOperatorId,
+  type OperatorId,
 } from "#lib/domains/operators/operators.gen";
 import type {
   ProgramInstruction,
   ScenarioMode,
-  SlotLoadoutInput,
   TierSolutionReport,
 } from "../api.gen";
 
-type SquadNameLike = Pick<SlotLoadoutInput, "operatorName">;
+interface SquadMemberLike {
+  readonly operatorId: OperatorId;
+}
+
+function instructionDisplayName(inst: ProgramInstruction): string {
+  const id = resolveOperatorId(inst.operatorId);
+  return id ? OPERATOR_META[id].name : inst.operatorName;
+}
 
 export function formatInstructionToken(inst: ProgramInstruction): string {
   if (inst.action === "hold") {
@@ -19,54 +27,56 @@ export function formatInstructionToken(inst: ProgramInstruction): string {
     const sec = ((inst.holdMs ?? 1500) / 1000).toFixed(1);
     return `停手${sec}s`;
   }
-  if (inst.action === "plunge") return `${inst.operatorName}下落`;
-  if (inst.action === "pickup") return `${inst.operatorName}拾取`;
-  if (inst.action === "ultimate_p2") return `${inst.operatorName}二段`;
-  if (inst.action === "ultimate") return `${inst.operatorName}终结`;
+  const opName = instructionDisplayName(inst);
+  if (inst.action === "plunge") return `${opName}下落`;
+  if (inst.action === "pickup") return `${opName}拾取`;
+  if (inst.action === "ultimate_p2") return `${opName}二段`;
+  if (inst.action === "ultimate") return `${opName}终结`;
   if (inst.action === "combo") {
     if (inst.formId === "rossi_combo_p2") {
-      return `${inst.operatorName}二段连携`;
+      return `${opName}二段连携`;
     }
-    return `${inst.operatorName}连携`;
+    return `${opName}连携`;
   }
   switch (inst.formId) {
     case "si_ink_open":
-      return `${inst.operatorName}起墨`;
+      return `${opName}起墨`;
     case "si_ink_close":
-      return `${inst.operatorName}收笔`;
+      return `${opName}收笔`;
     case "liino_cancel":
-      return `${inst.operatorName}中止`;
+      return `${opName}中止`;
     case "camille_hunt":
-      return `${inst.operatorName}追猎`;
+      return `${opName}追猎`;
     case "mimino_cancel":
-      return `${inst.operatorName}肃清`;
+      return `${opName}肃清`;
     case "arcane_detonate":
-      return `${inst.operatorName}引爆`;
+      return `${opName}引爆`;
     case "mifu_s2":
-      return `${inst.operatorName}追形`;
+      return `${opName}追形`;
     case "mifu_s3":
-      return `${inst.operatorName}开天`;
+      return `${opName}开天`;
     case "argent_flow_benting":
-      return `${inst.operatorName}奔霆`;
+      return `${opName}奔霆`;
     default:
-      return `${inst.operatorName}战技`;
+      return `${opName}战技`;
   }
 }
 
 export function formatProgramBlueprint(
   program: readonly ProgramInstruction[],
-  squad: readonly SquadNameLike[],
-  mainControlOp: string,
+  squad: readonly SquadMemberLike[],
+  mainControlOperatorId: OperatorId,
   scenario: ScenarioMode,
 ): string {
-  const squadNames = squad.map((s) => s.operatorName).filter(Boolean);
+  const squadNames = squad.map((s) => OPERATOR_META[s.operatorId].name);
+  const mainControlName = OPERATOR_META[mainControlOperatorId].name;
   const scenarioLabel =
     scenario === "hot_burst"
       ? "满能爆发"
       : scenario === "timed"
         ? "限时挑战"
         : "常态循环";
-  const header = `# efkit 排轴 | 编队: ${squadNames.join(" / ")} | 主控: ${mainControlOp} | ${scenarioLabel}`;
+  const header = `# efkit 排轴 | 编队: ${squadNames.join(" / ")} | 主控: ${mainControlName} | ${scenarioLabel}`;
 
   const groups: Array<{ label: string; tokens: string[] }> = [];
   for (const inst of program) {
@@ -90,13 +100,18 @@ export function formatProgramBlueprint(
 
 export function formatSolutionBlueprint(
   solution: TierSolutionReport,
-  squad: readonly SquadNameLike[],
+  squad: readonly SquadMemberLike[],
   scenario: ScenarioMode,
 ): string {
+  const mainControlId =
+    resolveOperatorId(solution.mainControlOperatorId) ??
+    squad[solution.mainControlSlot]?.operatorId ??
+    squad[0]?.operatorId ??
+    OPERATOR_ID.endministrator;
   const blueprint = formatProgramBlueprint(
     solution.program,
     squad,
-    solution.mainControlOperator,
+    mainControlId,
     scenario,
   );
   const metaLine = `# 挡位: ${solution.tierLabel} | ${solution.cycleBadge} | 综合DPS: ${Math.round(solution.elapsedDps)}`;
@@ -104,49 +119,58 @@ export function formatSolutionBlueprint(
 }
 
 export function buildMisalignedSampleBlueprint(
-  squad: readonly SquadNameLike[],
-  mainControlOp: string,
+  squad: readonly SquadMemberLike[],
+  mainControlOperatorId: OperatorId,
 ): { title: string; text: string } {
-  const names = squad.map((s) => s.operatorName).filter(Boolean);
-  const has = (nm: string) => names.includes(nm);
+  const ids = squad.map((s) => s.operatorId);
+  const has = (id: OperatorId) => ids.includes(id);
+  const nameOf = (id: OperatorId) => OPERATOR_META[id].name;
 
   if (
-    has(OPERATOR_META[OPERATOR_ID.si].name) &&
-    has(OPERATOR_META[OPERATOR_ID.last_rite].name) &&
-    has(OPERATOR_META[OPERATOR_ID.tangtang].name) &&
-    has(OPERATOR_META[OPERATOR_ID.arcane].name)
+    has(OPERATOR_ID.si) &&
+    has(OPERATOR_ID.last_rite) &&
+    has(OPERATOR_ID.tangtang) &&
+    has(OPERATOR_ID.arcane)
   ) {
+    const si = nameOf(OPERATOR_ID.si);
+    const lr = nameOf(OPERATOR_ID.last_rite);
+    const tt = nameOf(OPERATOR_ID.tangtang);
+    const ar = nameOf(OPERATOR_ID.arcane);
     return {
       title: "社区常见错轴：不满冰强开噬冬 + 主C先大丢破晦增幅",
       text: [
         "# 外部排轴示例（测试受阻定位与增益中断检查）",
-        "充能第 1 轮: 祀战技 > 别礼连携 > 汤汤战技 > 祀连携 > 诀战技",
-        "爆发轴: 别礼终结 > 祀终结 > 诀终结 > 汤汤终结 > 祀下落 > 诀二段",
+        `充能第 1 轮: ${si}战技 > ${lr}连携 > ${tt}战技 > ${si}连携 > ${ar}战技`,
+        `爆发轴: ${lr}终结 > ${si}终结 > ${ar}终结 > ${tt}终结 > ${si}下落 > ${ar}二段`,
       ].join("\n"),
     };
   }
 
-  if (
-    has(OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name) &&
-    has(OPERATOR_META[OPERATOR_ID.perlica].name)
-  ) {
-    const sup = has(OPERATOR_META[OPERATOR_ID.arclight].name)
-      ? OPERATOR_META[OPERATOR_ID.arclight].name
-      : (names[2] ?? OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name);
-    const fourth = names[3] ?? mainControlOp;
+  if (has(OPERATOR_ID.zhuang_fangyi) && has(OPERATOR_ID.perlica)) {
+    const zfy = nameOf(OPERATOR_ID.zhuang_fangyi);
+    const per = nameOf(OPERATOR_ID.perlica);
+    const sup = nameOf(
+      has(OPERATOR_ID.arclight)
+        ? OPERATOR_ID.arclight
+        : (ids[2] ?? OPERATOR_ID.zhuang_fangyi),
+    );
+    const fourth = nameOf(ids[3] ?? mainControlOperatorId);
     return {
       title: "社区常见错轴：未触发连携硬按 + 主C先大丢拐",
       text: [
         "# 外部电队错轴示例",
-        `充能第 1 轮: 佩丽卡连携 > ${sup}战技 > 庄方宜战技 > 庄方宜战技`,
-        `爆发轴: 庄方宜终结 > ${fourth}终结 > 庄方宜战技`,
+        `充能第 1 轮: ${per}连携 > ${sup}战技 > ${zfy}战技 > ${zfy}战技`,
+        `爆发轴: ${zfy}终结 > ${fourth}终结 > ${zfy}战技`,
       ].join("\n"),
     };
   }
 
-  const carry = names[0] ?? mainControlOp;
-  const sup1 = names.find((n) => n !== carry) ?? carry;
-  const sup2 = names.find((n) => n !== carry && n !== sup1) ?? sup1;
+  const carryId = ids[0] ?? mainControlOperatorId;
+  const sup1Id = ids.find((id) => id !== carryId) ?? carryId;
+  const sup2Id = ids.find((id) => id !== carryId && id !== sup1Id) ?? sup1Id;
+  const carry = nameOf(carryId);
+  const sup1 = nameOf(sup1Id);
+  const sup2 = nameOf(sup2Id);
   return {
     title: "常见错轴示例：无前置强开连携 + 主C裸开终结技",
     text: [

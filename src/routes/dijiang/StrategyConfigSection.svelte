@@ -107,7 +107,7 @@
   </CollapsibleSection>
 
   {#if activeLockCount > 0}
-    <div class="st-lock-banner">
+    <div class="ef-banner ef-banner--accent st-lock-banner">
       <span><Lock size={12} />已锁定 {activeLockCount} 项约束</span>
       <button type="button" class="st-clear-locks" onclick={() => dijiangStore.updateConfig((p) => ({ ...p, locks: [] }))}>
         全部清除
@@ -131,12 +131,7 @@
   .st-w-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.35rem; }
   .st-w-box { display: flex; flex-direction: column; gap: 2px; font-size: 0.65rem; color: var(--ink-muted); }
   .st-w-in { width: 100%; text-align: right; font-weight: 600; }
-  .st-lock-banner {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 0.45rem 0.625rem; border-radius: 4px;
-    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-    background: var(--accent-bg); font-size: 0.72rem;
-  }
+  .st-lock-banner { align-items: center; justify-content: space-between; padding: 0.45rem 0.625rem; font-size: 0.72rem; }
   .st-lock-banner span { display: inline-flex; align-items: center; gap: 0.3rem; font-weight: 500; }
   .st-clear-locks { border: 0; background: transparent; color: var(--danger); font-size: 0.7rem; font-weight: 600; }
 </style>

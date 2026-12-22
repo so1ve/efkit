@@ -5,7 +5,7 @@
 <script lang="ts">
   import { Check, Plus } from "@lucide/svelte";
   import { getAllEssenceWeapons, termName, type EssenceWeapon } from "#lib/domains/essence/catalog";
-  import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
@@ -48,8 +48,8 @@
       if (filter === "5" && w.rarity !== 5) return false;
       if (filter === "4" && w.rarity !== 4) return false;
       if (!q) return true;
-      const hay = `${w.name} ${w.signatureFor.map(resolveOperatorName).join(" ")} ${w.recommendedFor
-        .map(resolveOperatorName)
+      const hay = `${w.name} ${w.signatureFor.map((id) => OPERATOR_META[id].name).join(" ")} ${w.recommendedFor
+        .map((id) => OPERATOR_META[id].name)
         .join(" ")} ${w.terms.map(termName).join(" ")}`.toLowerCase();
       return hay.includes(q);
     });

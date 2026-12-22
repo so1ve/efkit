@@ -1,3 +1,4 @@
+import { browser } from "$app/env";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { PersistedState, StateHistory } from "runed";
 import { toast } from "svelte-sonner";
@@ -42,10 +43,11 @@ class PlannerStore {
     },
   );
 
-  private history!: StateHistory<PlannerState>;
+  private history: StateHistory<PlannerState> | null = null;
   private disposeHistoryRoot: (() => void) | null = null;
 
   constructor() {
+    if (!browser) return;
     this.disposeHistoryRoot = $effect.root(() => {
       this.history = new StateHistory<PlannerState>(
         () => snapshotClone(this.persisted.current),
@@ -97,12 +99,12 @@ class PlannerStore {
 
   undo(): void {
     if (!this.canUndo) return;
-    this.history.undo();
+    this.history?.undo();
   }
 
   redo(): void {
     if (!this.canRedo) return;
-    this.history.redo();
+    this.history?.redo();
   }
 
   /**

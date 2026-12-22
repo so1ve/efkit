@@ -1,4 +1,5 @@
 import {
+  OPERATOR_ID,
   OPERATOR_META,
   resolveOperatorId,
   type OperatorId,
@@ -10,32 +11,32 @@ import type {
   ProgramInstruction,
   ScenarioMode,
   SectionKind,
-  SlotLoadoutInput,
 } from "../api.gen";
-import { getCombatOperator } from "../catalog";
 import {
   getCatalogSkillRules,
   matchOperatorPrefix,
   resolveActionSuffix,
   resolveHoldKeyword,
-  resolveOperatorNameToken,
+  resolveOperatorIdToken,
   shieldMultiPartSkillKeywords,
   unshieldToken,
 } from "./keywords";
 
-type SquadMemberLike = Pick<SlotLoadoutInput, "operatorId" | "operatorName">;
+interface SquadMemberLike {
+  readonly operatorId: OperatorId;
+}
 
 export interface ParsedProgramResult {
   program: ProgramInstruction[];
-  mentionedOperators: string[];
-  missingFromSquad: string[];
-  detectedMainControl?: string;
+  mentionedOperators: OperatorId[];
+  missingFromSquad: OperatorId[];
+  detectedMainControl?: OperatorId;
   detectedScenario?: ScenarioMode;
   unparsedTokens: string[];
 }
 
 interface ParsedAtom {
-  operatorName: string;
+  operatorId: OperatorId;
   action: InstructionActionKind | "ignore_normal";
   formId?: string;
   holdKind?: HoldKind;
@@ -54,8 +55,8 @@ const VALID_ACTIONS = new Set<string>([
 
 function parseSingleToken(
   rawToken: string,
-  squadNames: readonly string[],
-  defaultControlOp: string,
+  squadIds: readonly OperatorId[],
+  defaultControlId: OperatorId,
 ): ParsedAtom[] | null {
   let tok = rawToken
     .trim()
@@ -77,7 +78,7 @@ function parseSingleToken(
   if (hold) {
     return [
       {
-        operatorName: defaultControlOp,
+        operatorId: defaultControlId,
         action: "hold",
         holdKind: hold.holdKind,
         holdMs: hold.holdMs,
@@ -89,31 +90,31 @@ function parseSingleToken(
   if (bare?.action === "ignore_normal") return [];
   if (bare?.action === "plunge") {
     return Array.from({ length: repeat }, () => ({
-      operatorName: defaultControlOp,
+      operatorId: defaultControlId,
       action: "plunge" as const,
     }));
   }
 
   const rules = getCatalogSkillRules();
-  const opPref = matchOperatorPrefix(tok, squadNames);
+  const opPref = matchOperatorPrefix(tok, squadIds);
   if (opPref) {
     const cleanedRest = opPref.rest.replace(/^[-_:：\s]+/, "");
     const suffix = resolveActionSuffix(cleanedRest);
     if (suffix) {
       if (suffix.action === "ignore_normal") return [];
       return Array.from({ length: repeat }, () => ({
-        operatorName: opPref.operatorName,
+        operatorId: opPref.operatorId,
         action: suffix.action as InstructionActionKind,
         formId: suffix.formId,
       }));
     }
     for (const rule of rules) {
       if (
-        rule.operatorName === opPref.operatorName &&
+        rule.operatorId === opPref.operatorId &&
         cleanedRest.includes(rule.keyword)
       ) {
         return Array.from({ length: repeat }, () => ({
-          operatorName: opPref.operatorName,
+          operatorId: opPref.operatorId,
           action: rule.action,
           formId: rule.formId,
         }));
@@ -124,7 +125,7 @@ function parseSingleToken(
   for (const rule of rules) {
     if (tok === rule.keyword || tok.includes(rule.keyword)) {
       return Array.from({ length: repeat }, () => ({
-        operatorName: rule.operatorName,
+        operatorId: rule.operatorId,
         action: rule.action,
         formId: rule.formId,
       }));
@@ -137,7 +138,7 @@ function parseSingleToken(
 function tryParseJsonProgram(
   trimmed: string,
   squad: readonly SquadMemberLike[],
-  squadNames: readonly string[],
+  squadIds: readonly OperatorId[],
 ): ParsedProgramResult | null {
   if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) return null;
   try {
@@ -152,7 +153,7 @@ function tryParseJsonProgram(
     if (!arr) return null;
 
     const program: ProgramInstruction[] = [];
-    const mentioned = new Set<string>();
+    const mentioned = new Set<OperatorId>();
     for (const item of arr) {
       if (!item || typeof item !== "object") continue;
       const rec = item as Partial<ProgramInstruction>;
@@ -160,13 +161,10 @@ function tryParseJsonProgram(
       if (!resolvedId || typeof rec.action !== "string" || !VALID_ACTIONS.has(rec.action)) {
         continue;
       }
-      const opName = OPERATOR_META[resolvedId].name;
-      mentioned.add(opName);
+      mentioned.add(resolvedId);
       const slotIdx = Math.max(
         0,
-        squad.findIndex(
-          (s) => s.operatorId === resolvedId || s.operatorName === opName,
-        ),
+        squad.findIndex((s) => s.operatorId === resolvedId),
       );
       const cleanFormId =
         typeof rec.formId === "string" && rec.formId.trim()
@@ -175,7 +173,7 @@ function tryParseJsonProgram(
       program.push({
         slot: slotIdx,
         operatorId: resolvedId,
-        operatorName: opName,
+        operatorName: OPERATOR_META[resolvedId].name,
         action: rec.action as InstructionActionKind,
         formId: cleanFormId,
         cue: rec.cue ?? "on_ready",
@@ -190,7 +188,7 @@ function tryParseJsonProgram(
     return {
       program,
       mentionedOperators,
-      missingFromSquad: mentionedOperators.filter((n) => !squadNames.includes(n)),
+      missingFromSquad: mentionedOperators.filter((id) => !squadIds.includes(id)),
       unparsedTokens: [],
     };
   } catch {
@@ -201,14 +199,14 @@ function tryParseJsonProgram(
 export function parseRotationText(
   rawText: string,
   squad: readonly SquadMemberLike[],
-  preferredMainControlOp?: string,
+  preferredMainControlId?: OperatorId,
 ): ParsedProgramResult {
   const trimmed = rawText.trim();
-  const squadNames = squad.map((s) => s.operatorName).filter(Boolean);
-  let mainCtrl =
-    preferredMainControlOp && squadNames.includes(preferredMainControlOp)
-      ? preferredMainControlOp
-      : (squadNames[0] ?? "");
+  const squadIds = squad.map((s) => s.operatorId);
+  let mainCtrlId: OperatorId =
+    preferredMainControlId && squadIds.includes(preferredMainControlId)
+      ? preferredMainControlId
+      : (squadIds[0] ?? OPERATOR_ID.endministrator);
 
   if (!trimmed) {
     return {
@@ -219,13 +217,13 @@ export function parseRotationText(
     };
   }
 
-  const jsonResult = tryParseJsonProgram(trimmed, squad, squadNames);
+  const jsonResult = tryParseJsonProgram(trimmed, squad, squadIds);
   if (jsonResult) return jsonResult;
 
   const program: ProgramInstruction[] = [];
   const unparsedTokens: string[] = [];
-  const mentioned = new Set<string>();
-  let detectedMainControl: string | undefined;
+  const mentioned = new Set<OperatorId>();
+  let detectedMainControl: OperatorId | undefined;
   let detectedScenario: ScenarioMode | undefined;
   let currentSection: SectionKind = "charge_loop";
   let currentRound = 0;
@@ -237,11 +235,10 @@ export function parseRotationText(
 
     if (line.startsWith("#") || line.startsWith("//") || line.startsWith("[efkit")) {
       const ctrlMatch = /主控\s*[:：]\s*([^\s|,，/]+)/.exec(line);
-      const ctrlId = ctrlMatch ? resolveOperatorId(ctrlMatch[1]) : null;
+      const ctrlId = ctrlMatch ? resolveOperatorIdToken(ctrlMatch[1]) : null;
       if (ctrlId) {
-        const ctrlName = OPERATOR_META[ctrlId].name;
-        detectedMainControl = ctrlName;
-        mainCtrl = ctrlName;
+        detectedMainControl = ctrlId;
+        mainCtrlId = ctrlId;
       }
       if (line.includes("热启动") || line.includes("满能爆发")) {
         detectedScenario = "hot_burst";
@@ -253,8 +250,8 @@ export function parseRotationText(
       const squadMatch = /编队\s*[:：]\s*([^|#]+)/.exec(line);
       if (squadMatch) {
         for (const chunk of squadMatch[1].split(/[/、,，+\s]+/)) {
-          const id = resolveOperatorId(chunk.trim());
-          if (id) mentioned.add(OPERATOR_META[id].name);
+          const id = resolveOperatorIdToken(chunk.trim());
+          if (id) mentioned.add(id);
         }
       }
       continue;
@@ -306,17 +303,17 @@ export function parseRotationText(
     for (let i = 0; i < rawTokens.length; i += 1) {
       const cur = rawTokens[i];
       const next = rawTokens[i + 1];
-      const curOp = resolveOperatorNameToken(cur);
+      const curOpId = resolveOperatorIdToken(cur);
       const nextMatchesCurOpSkill =
-        Boolean(curOp && next) &&
+        Boolean(curOpId && next) &&
         (resolveActionSuffix(next) !== null ||
           rules.some(
             (r) =>
-              r.operatorName === curOp &&
+              r.operatorId === curOpId &&
               (next === r.keyword || next.includes(r.keyword)),
           ));
-      if (curOp && next && nextMatchesCurOpSkill) {
-        mergedTokens.push(`${curOp}${next}`);
+      if (curOpId && next && nextMatchesCurOpSkill) {
+        mergedTokens.push(`${OPERATOR_META[curOpId].name}${next}`);
         i += 1;
       } else {
         mergedTokens.push(cur);
@@ -324,25 +321,17 @@ export function parseRotationText(
     }
 
     for (const tok of mergedTokens) {
-      const parsedList = parseSingleToken(tok, squadNames, mainCtrl);
+      const parsedList = parseSingleToken(tok, squadIds, mainCtrlId);
       if (!parsedList) {
         unparsedTokens.push(tok);
         continue;
       }
       for (const atom of parsedList) {
         if (atom.action === "ignore_normal") continue;
-        mentioned.add(atom.operatorName);
-        const atomId: OperatorId | "" = resolveOperatorId(atom.operatorName) ?? "";
-        const canonicalName = atomId
-          ? OPERATOR_META[atomId].name
-          : (getCombatOperator(atom.operatorName)?.name ?? atom.operatorName);
+        mentioned.add(atom.operatorId);
         const slotIdx = Math.max(
           0,
-          squad.findIndex(
-            (s) =>
-              (atomId && s.operatorId === atomId) ||
-              s.operatorName === canonicalName,
-          ),
+          squad.findIndex((s) => s.operatorId === atom.operatorId),
         );
         const inferredSection: SectionKind =
           atom.action === "ultimate" || atom.action === "ultimate_p2"
@@ -350,8 +339,8 @@ export function parseRotationText(
             : currentSection;
         program.push({
           slot: slotIdx,
-          operatorId: atomId,
-          operatorName: canonicalName,
+          operatorId: atom.operatorId,
+          operatorName: OPERATOR_META[atom.operatorId].name,
           action: atom.action,
           formId: atom.formId,
           cue: atom.action === "hold" ? "immediate" : "on_ready",
@@ -369,7 +358,7 @@ export function parseRotationText(
   return {
     program,
     mentionedOperators,
-    missingFromSquad: mentionedOperators.filter((nm) => !squadNames.includes(nm)),
+    missingFromSquad: mentionedOperators.filter((id) => !squadIds.includes(id)),
     detectedMainControl,
     detectedScenario,
     unparsedTokens,

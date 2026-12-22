@@ -36,17 +36,17 @@
 </script>
 
 <div class="scs-root">
-  <div class="scs-mobile tabular-nums">
+  <div class="ef-resp-cards tabular-nums">
     {#each rows as s, idx (`m-suit-${s.suitId}-${idx}`)}
       {const pct = $derived(metricBasis === "personal" ? s.relPersonalPct : s.relTeamPct)}
       {const suitPic = $derived(getEquipPicture(resolveSuitIcon(s.suitId)))}
-      <div class={["scs-mcard", s.isCurrent && "is-cur"]}>
+      <div class={["ef-subcard", s.isCurrent && "is-cur"]}>
         <div class="scs-mtop">
           <div class="scs-mleft">
             <div class="scs-title">
               <EnhancedImg picture={suitPic} alt={s.suitName} class="scs-sicon" />
               <strong>{s.suitName}</strong>
-              {#if s.isCurrent}<span class="scs-cur-badge">当前</span>{/if}
+              {#if s.isCurrent}<span class="ef-badge ef-badge--dark">当前</span>{/if}
             </div>
             <div class="scs-strip">
               <EquipThumbStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
@@ -80,8 +80,8 @@
     {/each}
   </div>
 
-  <div class="scs-desktop">
-    <table class="scs-table tabular-nums">
+  <div class="ef-resp-table">
+    <table class="ef-table scs-table tabular-nums">
       <thead>
         <tr>
           <th>套装与散件搭配 (当前配装 = 100%)</th>
@@ -109,7 +109,7 @@
                 <DragGrip title="拖动此套装搭配到干员标签即可换上并锁定" />
                 <EnhancedImg picture={suitPic} alt={s.suitName} class="scs-sicon" />
                 <strong>{s.suitName}</strong>
-                {#if s.isCurrent}<span class="scs-cur-badge">当前</span>{/if}
+                {#if s.isCurrent}<span class="ef-badge ef-badge--dark">当前</span>{/if}
               </div>
               <div class="scs-strip">
                 <EquipThumbStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
@@ -146,16 +146,11 @@
 
 <style>
   .scs-root { margin-top: 0.75rem; }
-  .scs-mobile { display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.75rem; }
-  .scs-desktop { display: none; overflow-x: auto; }
-  @media (min-width: 768px) { .scs-mobile { display: none; } .scs-desktop { display: block; } }
-  .scs-mcard { border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 35%, transparent); padding: 0.625rem; }
-  .scs-mcard.is-cur { border-color: var(--accent); background: color-mix(in srgb, var(--accent-bg) 40%, transparent); }
+
   .scs-mtop { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
   .scs-mleft { min-width: 0; }
   .scs-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; color: var(--ink); }
   .scs-title :global(.scs-sicon) { height: 1.5rem; width: 1.5rem; flex-shrink: 0; border-radius: 3px; border: 1px solid var(--border); background: var(--surface-subtle); object-fit: contain; padding: 2px; pointer-events: none; }
-  .scs-cur-badge { border-radius: 3px; background: var(--ink); padding: 0.0625rem 0.375rem; font-size: 0.625rem; font-weight: 700; color: var(--surface); }
   .scs-strip { margin-top: 0.25rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .scs-sum, .scs-dsum { font-size: 0.6875rem; color: var(--ink-muted); }
   .scs-using { flex-shrink: 0; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
@@ -165,13 +160,7 @@
   .scs-ok { font-weight: 600; color: var(--ok); }
   .scs-warn { font-weight: 600; color: var(--warn); }
   .scs-tag { margin-left: 0.25rem; font-size: 0.6875rem; }
-  .scs-table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 0.75rem; }
-  .scs-table thead tr { border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); text-align: left; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
-  .scs-table th, .scs-table td { padding: 0.5rem; }
-  .scs-table tbody tr { border-bottom: 1px solid var(--border-subtle); }
-  .scs-table tbody tr:last-child { border-bottom: 0; }
-  .scs-table tbody tr:hover { background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); }
-  .scs-table tbody tr.is-cur { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
+  .scs-table { min-width: 720px; }
   .scs-col-bar { width: 11rem; }
   .r { text-align: right; }
   .scs-sec { color: var(--ink-secondary); }

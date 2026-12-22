@@ -35,14 +35,14 @@
 </script>
 
 <div class="pls-root">
-  <div class="pls-mobile tabular-nums">
+  <div class="ef-resp-cards tabular-nums">
     {#each rows as p (`m-pot-${p.label}`)}
       {const relPct = $derived(metricBasis === "personal" ? p.relFromP0r1PersonalPct : p.relFromP0r1TeamPct)}
-      <div class={["pls-mcard", p.isCurrent && "is-cur"]}>
+      <div class={["ef-subcard", p.isCurrent && "is-cur"]}>
         <div class="pls-mtop">
           <div class="pls-mleft">
             <span class="pls-label font-display-num">{p.label}</span>
-            {#if p.isCurrent}<span class="pls-cur-badge">当前</span>{/if}
+            {#if p.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
             {#if Math.abs(p.stepGainPct) > 0.02}
               <span class={["pls-step", p.stepGainPct > 0 && "is-pos"]}>
                 单步 {p.stepGainPct >= 0 ? "+" : ""}{p.stepGainPct.toFixed(1)}%
@@ -72,8 +72,8 @@
     {/each}
   </div>
 
-  <div class="pls-desktop">
-    <table class="pls-table tabular-nums">
+  <div class="ef-resp-table">
+    <table class="ef-table pls-table tabular-nums">
       <thead>
         <tr>
           <th>配置阶梯</th>
@@ -91,7 +91,7 @@
           <tr class={p.isCurrent ? "is-cur" : ""}>
             <td class="nowrap">
               <span class="pls-label font-display-num">{p.label}</span>
-              {#if p.isCurrent}<span class="pls-cur-badge pls-cur-gap">当前</span>{/if}
+              {#if p.isCurrent}<span class="ef-badge ef-badge--solid-accent pls-cur-gap">当前</span>{/if}
             </td>
             <td class="pls-dnote">{p.note}</td>
             <td class="r nowrap pls-sec">
@@ -130,15 +130,10 @@
 
 <style>
   .pls-root { margin-top: 0.75rem; }
-  .pls-mobile { display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.75rem; }
-  .pls-desktop { display: none; overflow-x: auto; }
-  @media (min-width: 768px) { .pls-mobile { display: none; } .pls-desktop { display: block; } }
-  .pls-mcard { border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 35%, transparent); padding: 0.625rem; }
-  .pls-mcard.is-cur { border-color: var(--accent); background: color-mix(in srgb, var(--accent-bg) 40%, transparent); }
+
   .pls-mtop { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .pls-mleft { display: flex; align-items: center; gap: 0.375rem; flex-wrap: wrap; }
   .pls-label { display: inline-flex; min-width: 2.5rem; align-items: center; justify-content: center; border-radius: 4px; background: var(--ink); padding: 0.125rem 0.375rem; font-size: 0.75rem; font-weight: 700; color: var(--surface); }
-  .pls-cur-badge { border-radius: 4px; background: var(--accent-bright); padding: 0.125rem 0.375rem; font-size: 0.625rem; font-weight: 700; color: var(--accent-ink); }
   .pls-cur-gap { margin-left: 0.375rem; }
   .pls-step { font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
   .pls-step.is-pos { color: var(--ok); }
@@ -147,13 +142,7 @@
   .pls-bar { margin-top: 0.5rem; }
   .pls-mfoot { margin-top: 0.375rem; display: flex; align-items: center; justify-content: space-between; font-size: 0.6875rem; color: var(--ink-secondary); }
   .pls-mfoot strong { color: var(--ink); }
-  .pls-table { width: 100%; min-width: 740px; border-collapse: collapse; font-size: 0.75rem; }
-  .pls-table thead tr { border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); text-align: left; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
-  .pls-table th, .pls-table td { padding: 0.5rem; }
-  .pls-table tbody tr { border-bottom: 1px solid var(--border-subtle); }
-  .pls-table tbody tr:last-child { border-bottom: 0; }
-  .pls-table tbody tr:hover { background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); }
-  .pls-table tbody tr.is-cur { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
+  .pls-table { min-width: 740px; }
   .pls-col-bar { width: 11rem; }
   .r { text-align: right; }
   .nowrap { white-space: nowrap; }

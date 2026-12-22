@@ -9,14 +9,13 @@
     Sparkles,
   } from "@lucide/svelte";
   import type { SlotRoleReport } from "#lib/domains/combat/api.gen";
-  import type { OperatorId } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref } from "#lib/routes";
   import { efDraggable } from "#lib/utils/dnd.svelte";
 
   let {
     slotIndex,
     operatorId,
-    operatorName,
     roleReport,
     slot0CdReduceSec = 0,
     isMainControl,
@@ -27,7 +26,6 @@
   }: {
     slotIndex: number;
     operatorId: OperatorId;
-    operatorName: string;
     roleReport?: SlotRoleReport;
     slot0CdReduceSec?: number;
     isMainControl: boolean;
@@ -36,6 +34,8 @@
     onTogglePinMainControl: () => void;
     onCollapseMobile?: () => void;
   } = $props();
+
+  const operatorLabel = $derived(OPERATOR_META[operatorId].name);
 </script>
 
 <div class="sch-row">
@@ -44,8 +44,8 @@
       class={["sch-slot font-display-num", slotIndex === 0 && "is-first"]}
       title="按住拖动可与其他号位互换干员站位"
       {@attach efDraggable({
-        payload: () => ({ channel: "combat-squad-slot", fromSlotIndex: slotIndex, operatorName }),
-        ghost: { kind: "pill", badge: `0${slotIndex + 1}`, label: operatorName },
+        payload: () => ({ channel: "combat-squad-slot", fromSlotIndex: slotIndex, operatorId }),
+        ghost: { kind: "pill", badge: `0${slotIndex + 1}`, label: operatorLabel },
       })}
     >
       <GripVertical size={10} />
@@ -53,10 +53,10 @@
     </span>
 
     <div class="sch-move-btns">
-      <button type="button" disabled={slotIndex === 0} aria-label="将 {operatorName} 左移站位" onclick={() => onMoveSlot(-1)}>
+      <button type="button" disabled={slotIndex === 0} aria-label="将 {operatorLabel} 左移站位" onclick={() => onMoveSlot(-1)}>
         <ChevronLeft size={12} />
       </button>
-      <button type="button" disabled={slotIndex === 3} aria-label="将 {operatorName} 右移站位" onclick={() => onMoveSlot(1)}>
+      <button type="button" disabled={slotIndex === 3} aria-label="将 {operatorLabel} 右移站位" onclick={() => onMoveSlot(1)}>
         <ChevronRight size={12} />
       </button>
     </div>
@@ -75,8 +75,8 @@
     <a
       href={operatorAtlasHref(operatorId)}
       class="sch-icon-btn"
-      title="查看 {operatorName} 技能与天赋详情"
-      aria-label="查看 {operatorName} 技能与天赋详情"
+      title="查看 {operatorLabel} 技能与天赋详情"
+      aria-label="查看 {operatorLabel} 技能与天赋详情"
     >
       <BookOpen size={12} />
     </a>
@@ -87,8 +87,8 @@
       title={isMainPinned ? "已锁定驻场主控，点击恢复自动选择" : isMainControl ? "自动选为主控，点击锁定或拖动转移" : "点击锁定为驻场主控"}
       {@attach efDraggable({
         disabled: !isMainControl,
-        payload: () => ({ channel: "combat-main-control", fromOperatorName: operatorName }),
-        ghost: { kind: "pill", badge: "主控", label: operatorName, tone: "accent" },
+        payload: () => ({ channel: "combat-main-control", fromOperatorId: operatorId }),
+        ghost: { kind: "pill", badge: "主控", label: operatorLabel, tone: "accent" },
       })}
       onclick={onTogglePinMainControl}
     >

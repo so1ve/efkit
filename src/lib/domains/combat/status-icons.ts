@@ -114,7 +114,7 @@ function resolveOwnerSkillIcon(
 ): string {
   const member = squad?.[ownerSlot];
   if (!member) return FALLBACK_STATUS_ICON;
-  const op = getCombatOperator(member.operatorId || member.operatorName);
+  const op = getCombatOperator(member.operatorId);
   if (!op) return FALLBACK_STATUS_ICON;
   return skillIconUrl(op.skills[preferredSlot].icon) || FALLBACK_STATUS_ICON;
 }
@@ -129,7 +129,7 @@ function resolveMarkerAccent(
   }
   const member = squad?.[ownerSlot];
   if (member) {
-    const op = getCombatOperator(member.operatorId || member.operatorName);
+    const op = getCombatOperator(member.operatorId);
     if (op) return ELEMENT_TILE_ACCENTS[op.element];
   }
   return "#e2e8f0";

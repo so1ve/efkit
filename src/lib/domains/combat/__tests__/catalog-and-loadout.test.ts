@@ -23,7 +23,7 @@ import {
   sanitizeCombatState,
 } from "#lib/domains/combat/state";
 import { resolveCueStatusIcon } from "#lib/domains/combat/status-icons";
-import { ALL_OPERATOR_IDS, OPERATOR_ID } from "#lib/domains/operators/operators.gen";
+import { ALL_OPERATOR_IDS, OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import { createDefaultProfileRoster } from "#lib/domains/roster/profile";
 
 describe("combat catalog, presets, nullable override loadout, and structured icons", () => {
@@ -79,7 +79,7 @@ describe("combat catalog, presets, nullable override loadout, and structured ico
     const solverChoice = {
       slot: 0,
       operatorId: slot0.operatorId,
-      operatorName: slot0.operatorName,
+      operatorName: OPERATOR_META[slot0.operatorId].name,
       weaponId: "wpn_sword_0006",
       equipIds: [
         "item_equip_t4_suit_atk02_body_01",

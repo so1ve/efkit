@@ -103,8 +103,8 @@
   const skillPicture = $derived(getSkillPicture(skill.icon));
 </script>
 
-<article class="ef-panel sk-card">
-  <div class="sk-head">
+<article class="ef-card ef-card--compact sk-card">
+  <div class="ef-sec-head sk-head">
     <div class="sk-head-id">
       <span class="sk-ring" style:border-color={ringColor} style:background={ringBg}>
         {#if skillPicture}
@@ -113,7 +113,7 @@
       </span>
       <div class="sk-head-meta">
         <div class="sk-name-row">
-          <h3 class="sk-name">{skill.name}</h3>
+          <h3 class="ef-sec-title">{skill.name}</h3>
           <span class="ef-badge">{slotLabel}</span>
         </div>
         <div class="sk-costs tabular-nums">
@@ -145,7 +145,7 @@
   </div>
 
   {#if activeTriggerRule}
-    <div class="sk-trigger">
+    <div class="ef-banner ef-banner--ok sk-trigger">
       <span class="sk-trigger-badge"><Zap size={10} /><span>触发条件</span></span>
       <p>{activeTriggerRule}</p>
     </div>
@@ -172,7 +172,7 @@
 
       {#if showCompareTable}
         <div class="sk-table-wrap">
-          <table class="sk-table tabular-nums">
+          <table class="ef-table ef-table--compact sk-table tabular-nums">
             <thead>
               <tr>
                 <th>项目</th>
@@ -214,17 +214,16 @@
 </article>
 
 <style>
-  .sk-card { display: flex; flex-direction: column; padding: 0.875rem; }
-  .sk-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.5rem; padding-bottom: 0.625rem; border-bottom: 1px solid var(--border-subtle); }
+  .sk-card { display: flex; flex-direction: column; }
+  .sk-head { align-items: flex-start; }
   .sk-head-id { display: flex; align-items: center; gap: 0.625rem; min-width: 0; }
   .sk-ring { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: 999px; border: 2px solid; }
   :global(.sk-ring-img) { width: 1.5rem; height: 1.5rem; object-fit: contain; }
   .sk-head-meta { min-width: 0; }
   .sk-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
-  .sk-name { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
   .sk-costs { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin-top: 0.25rem; }
   .sk-hint { font-size: 0.65rem; color: var(--ink-muted); }
-  .sk-trigger { display: flex; align-items: flex-start; gap: 0.5rem; margin-top: 0.625rem; padding: 0.5rem 0.625rem; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); background: color-mix(in srgb, var(--ok-bg) 70%, transparent); font-size: 0.75rem; }
+  .sk-trigger { margin-top: 0.625rem; padding: 0.5rem 0.625rem; }
   .sk-trigger-badge { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; margin-top: 1px; padding: 1px 6px; border-radius: 3px; background: var(--surface); color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent); font-size: 0.625rem; font-weight: 700; }
   .sk-trigger p { margin: 0; line-height: 1.55; font-weight: 500; color: var(--ink); }
   .sk-effect { margin-top: 0.625rem; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.75rem; line-height: 1.55; color: var(--ink-secondary); }
@@ -233,11 +232,10 @@
   .sk-nums { margin-top: 0.75rem; padding-top: 0.625rem; border-top: 1px solid var(--border-subtle); }
   .sk-nums-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.4rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
   .sk-table-wrap { overflow-x: auto; border-radius: 4px; border: 1px solid var(--border-subtle); }
-  .sk-table { width: 100%; min-width: 300px; border-collapse: collapse; font-size: 0.6875rem; }
-  .sk-table thead tr { background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); border-bottom: 1px solid var(--border-subtle); }
-  .sk-table th { padding: 0.375rem 0.5rem; text-align: right; font-weight: 600; color: var(--ink-muted); }
+  .sk-table { min-width: 300px; font-size: 0.6875rem; }
+  .sk-table th, .sk-table td { text-align: right; }
   .sk-table th:first-child { text-align: left; }
-  .sk-table td { padding: 0.275rem 0.5rem; text-align: right; color: var(--ink-muted); border-top: 1px solid var(--border-subtle); }
+  .sk-table td { color: var(--ink-muted); }
   .sk-table td.sk-td-label { text-align: left; color: var(--ink-secondary); }
   .sk-table .is-cur { color: var(--ink); font-weight: 700; font-family: var(--font-display); }
   .sk-sum-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.375rem; }

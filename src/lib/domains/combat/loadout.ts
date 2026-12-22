@@ -1,4 +1,4 @@
-import { OPERATOR_ID, OPERATOR_META, resolveOperatorId, type OperatorId } from "#lib/domains/operators/operators.gen";
+import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
 import { clamp, clampInt } from "#lib/utils/math";
 import { getCombatOperator, getEquipsByPart, isCombatCatalogLoaded, type AttrKey, type CombatT4Equip } from "./catalog";
 import type {
@@ -118,7 +118,7 @@ export function createNeutralEquipIds(opId: OperatorId): [string, string, string
 }
 
 export function pickRecommendedEquipSetForSuit(
-  slot: { operatorId: string; roleIntent: RoleIntent; equipIds?: readonly [string, string, string, string] },
+  slot: { operatorId: OperatorId; roleIntent: RoleIntent; equipIds?: readonly [string, string, string, string] },
   suitId: string,
 ): [string, string, string, string] {
   const op = getCombatOperator(slot.operatorId);
@@ -128,7 +128,7 @@ export function pickRecommendedEquipSetForSuit(
 }
 
 export function createSlotUserInput(
-  operatorIdOrName: string,
+  operatorId: OperatorId,
   opts?: {
     rosterEntry?: CombatRosterEntry;
     roleIntent?: RoleIntent;
@@ -137,10 +137,9 @@ export function createSlotUserInput(
     equipOverrides?: [string | null, string | null, string | null, string | null];
   },
 ): SlotUserInput {
-  const opId = resolveOperatorId(operatorIdOrName) ?? OPERATOR_ID.endministrator;
   const r = opts?.rosterEntry?.owned ? opts.rosterEntry : undefined;
   return {
-    operatorId: opId, operatorName: OPERATOR_META[opId].name,
+    operatorId,
     level: r ? clampInt(r.level, 1, 90, 90) : 90, elite: r ? clampInt(r.elite, 0, 4, 4) : 4, potential: 0,
     skillLevels: r ? [0, 1, 2, 3].map((k) => clampInt(r.skills[k], 1, 12, 12)) as [number, number, number, number] : [12, 12, 12, 12],
     weaponLevel: r ? clampInt(r.weaponLevel, 1, 90, 90) : 90, weaponRanks: [9, 9, 4], equipForge: 3,
@@ -151,7 +150,10 @@ export function createSlotUserInput(
   };
 }
 
-function buildSlotLoadoutInput(slot: SlotUserInput, solverChoice?: SlotGearChoice | null): SlotLoadoutInput {
+function buildResolvedCore(
+  slot: SlotUserInput,
+  solverChoice?: SlotGearChoice | null,
+): Omit<SlotLoadoutInput, "operatorId" | "operatorName"> & { operatorId: OperatorId } {
   const { weaponOverride, suitOverride, equipOverrides, ...rest } = slot;
   const fbWeapon = createNeutralWeaponId(slot.operatorId);
   const fbEquips = suitOverride && suitOverride !== "__scatter__"
@@ -168,18 +170,31 @@ function buildSlotLoadoutInput(slot: SlotUserInput, solverChoice?: SlotGearChoic
   };
 }
 
+function buildSlotLoadoutInput(slot: SlotUserInput, solverChoice?: SlotGearChoice | null): SlotLoadoutInput {
+  const core = buildResolvedCore(slot, solverChoice);
+  return {
+    ...core,
+    operatorName: OPERATOR_META[slot.operatorId].name,
+  };
+}
+
 export const toSolverSlotInput = (slot: SlotUserInput): SlotLoadoutInput => buildSlotLoadoutInput(slot);
 
-export function toPlainSlotLoadoutInput(s: SlotLoadoutInput): SlotLoadoutInput {
-  const { weaponSource: _w, suitSource: _s, equipSources: _e, userInput: _u, ...plain } =
-    s as SlotLoadoutInput & Partial<ResolvedSlotLoadout>;
-  return plain;
+export function toPlainSlotLoadoutInput(s: ResolvedSlotLoadout | SlotLoadoutInput): SlotLoadoutInput {
+  if ("userInput" in s) {
+    const { weaponSource: _w, suitSource: _s, equipSources: _e, userInput: _u, ...rest } = s;
+    return {
+      ...rest,
+      operatorName: OPERATOR_META[s.operatorId].name,
+    };
+  }
+  return s;
 }
 
 export function resolveSlotLoadout(slot: SlotUserInput, solverChoice?: SlotGearChoice | null): ResolvedSlotLoadout {
   const src = (v: string | null): GearOverrideSource => (v !== null ? "locked" : "auto");
   return {
-    ...buildSlotLoadoutInput(slot, solverChoice),
+    ...buildResolvedCore(slot, solverChoice),
     weaponSource: src(slot.weaponOverride),
     suitSource: src(slot.suitOverride),
     equipSources: [src(slot.equipOverrides[0]), src(slot.equipOverrides[1]), src(slot.equipOverrides[2]), src(slot.equipOverrides[3])],
@@ -193,7 +208,7 @@ export function resolveSquadLoadout(
 ): [ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout] {
   return squad.map((slot, idx) => {
     const choice = solverLoadout?.find(
-      (c) => c.slot === idx && (c.operatorId ? c.operatorId === slot.operatorId : c.operatorName === slot.operatorName),
+      (c) => c.slot === idx && c.operatorId === slot.operatorId,
     );
     return resolveSlotLoadout(slot, choice ?? null);
   }) as [ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout];

@@ -8,7 +8,8 @@
     operatorRoomTag,
     operatorTagSummary,
   } from "#lib/domains/dijiang/catalog";
-  import type { Category, RoomLock } from "#lib/domains/dijiang/types";
+  import type { Category, DijiangRoomLock } from "#lib/domains/dijiang/types";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref } from "#lib/routes";
   import {
     efDraggable,
@@ -23,15 +24,15 @@
     roomLabel,
     category,
     shift,
-    name,
+    operatorId,
     locked,
     changed,
   }: {
-    roomKey: RoomLock["room_key"];
+    roomKey: DijiangRoomLock["room_key"];
     roomLabel: string;
     category: Category | "center";
     shift: "A" | "B";
-    name: string;
+    operatorId: OperatorId;
     locked: boolean;
     changed: boolean;
   } = $props();
@@ -42,8 +43,9 @@
   let query = $state("");
   let isOver = $state(false);
 
-  const slotKey = $derived(`${roomKey}-${shift}-${name}`);
-  const op = $derived(getShipCatalogOperator(name));
+  const opName = $derived(OPERATOR_META[operatorId].name);
+  const slotKey = $derived(`${roomKey}-${shift}-${operatorId}`);
+  const op = $derived(getShipCatalogOperator(operatorId));
   const tag = $derived(
     op ? operatorRoomTag(op, roomKey, category === "center" ? undefined : category) : EMPTY_CELL,
   );
@@ -61,17 +63,17 @@
   data-testid="dijiang-slot-{slotKey}"
   class={["sb-slot", locked && "is-locked", changed && "is-changed", isOver && "ef-drop-active"]}
   {@attach efDropZone({
-    accept: (p): p is DijiangOperatorDragPayload => p.channel === "dijiang-operator" && p.operatorName !== name,
+    accept: (p): p is DijiangOperatorDragPayload => p.channel === "dijiang-operator" && p.operatorId !== operatorId,
     onStateChange: (s) => (isOver = s.isOver),
-    onDrop: (p) => ui.swapOperator(roomKey, shift, name, p.operatorName),
+    onDrop: (p) => ui.swapOperator(roomKey, shift, operatorId, p.operatorId),
   })}
 >
   {#if changed}<span class="sb-chip-flag">换入</span>{/if}
   <span
     class="sb-grip-wrap"
     {@attach efDraggable({
-      payload: () => ({ channel: "dijiang-operator", operatorName: name, fromRoomKey: roomKey, fromShift: shift }),
-      ghost: { kind: "pill", badge: `${roomLabel}${shift}`, label: name },
+      payload: () => ({ channel: "dijiang-operator", operatorId, fromRoomKey: roomKey, fromShift: shift }),
+      ghost: { kind: "pill", badge: `${roomLabel}${shift}`, label: opName },
     })}
   >
     <DragGrip title="拖动与其他班次干员互换" />
@@ -80,39 +82,39 @@
   <SearchablePicker
     bind:open
     bind:query
-    title="替换干员 {name}"
+    title="替换干员 {opName}"
     placeholder="搜索替换干员..."
     emptyText="无匹配干员"
     items={filteredCandidates}
-    getKey={(c) => c.name}
+    getKey={(c) => c.id}
     getLabel={(c) => c.name}
-    selectedKey={name}
+    selectedKey={operatorId}
     panelClass="sb-pop"
     onClose={() => (query = "")}
     onSelect={(cand) => {
       open = false;
       query = "";
-      if (cand.name !== name) ui.swapOperator(roomKey, shift, name, cand.name);
+      if (cand.id !== operatorId) ui.swapOperator(roomKey, shift, operatorId, cand.id);
     }}
   >
     {#snippet trigger({ props })}
       <button {...props} type="button" class="sb-pick-btn">
         <div class="sb-av">
-          <OperatorAvatar {name} size="md" />
+          <OperatorAvatar name={operatorId} size="md" />
           <span class="sb-av-r" style:background={rarityColorVar(op?.rarity ?? 4)}></span>
         </div>
         <div class="sb-op-meta">
-          <div class="ef-trunc sb-op-name">{name}</div>
+          <div class="ef-trunc sb-op-name">{opName}</div>
           <div class="ef-trunc sb-op-tag">{tag}</div>
         </div>
       </button>
     {/snippet}
 
     {#snippet item({ item: cand, active })}
-      {const loc = $derived(ui.assignedLocation.get(cand.name))}
+      {const loc = $derived(ui.assignedLocation.get(cand.id))}
       <div class={["ef-menu-item", active && "is-selected"]}>
         <span class="sb-cand">
-          <OperatorAvatar name={cand.name} size="sm" />
+          <OperatorAvatar name={cand.id} size="sm" />
           <span class="ef-trunc">{cand.name}</span>
         </span>
         {#if active}
@@ -124,8 +126,8 @@
     {/snippet}
 
     {#snippet footer()}
-      <a href={operatorAtlasHref(name)} class="ef-btn ef-btn--xs sb-inspect-btn" onclick={() => (open = false)}>
-        <span>查看「{name}」图鉴详情</span>
+      <a href={operatorAtlasHref(operatorId)} class="ef-btn ef-btn--xs sb-inspect-btn" onclick={() => (open = false)}>
+        <span>查看「{opName}」图鉴详情</span>
       </a>
     {/snippet}
   </SearchablePicker>
@@ -135,7 +137,7 @@
     class={["sb-lock-btn", locked && "is-locked"]}
     aria-pressed={locked}
     aria-label={locked ? "取消锁定" : "锁定干员"}
-    onclick={() => ui.toggleOperatorLock(roomKey, shift, name)}
+    onclick={() => ui.toggleOperatorLock(roomKey, shift, operatorId)}
   >
     {#if locked}<Lock size={12} />{:else}<Unlock size={12} />{/if}
   </button>

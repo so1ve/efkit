@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronDown } from "@lucide/svelte";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
 
   const EXTRA_FIELDS = [
@@ -68,7 +69,7 @@
             type="number"
             step="0.1"
             value={slot[field]}
-            aria-label="{slot.operatorName} 额外{label}"
+            aria-label="{OPERATOR_META[slot.operatorId].name} 额外{label}"
             onchange={(e) => {
               const val = Number((e.currentTarget as HTMLInputElement).value);
               combatStore.updateSlot(slotIndex, { [field]: Number.isFinite(val) ? val : 0 });

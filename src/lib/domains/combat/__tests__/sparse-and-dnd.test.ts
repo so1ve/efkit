@@ -71,8 +71,8 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
       { slot: 2, operatorId: OPERATOR_ID.camille, operatorName: camilleName, action: "battle", formId: "camille_hunt", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
       { slot: 3, operatorId: OPERATOR_ID.argent_flow, operatorName: argentName, action: "battle", formId: "argent_flow_benting", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
     ];
-    const bp = formatProgramBlueprint(sampleDerived, derivedResolved, siName, "sustained");
-    const reparsed = parseRotationText(bp, derivedResolved, siName);
+    const bp = formatProgramBlueprint(sampleDerived, derivedResolved, OPERATOR_ID.si, "sustained");
+    const reparsed = parseRotationText(bp, derivedResolved, OPERATOR_ID.si);
     expect(reparsed.unparsedTokens).toEqual([]);
     expect(reparsed.program.map((p) => p.formId)).toEqual([
       "si_ink_open",
@@ -87,12 +87,12 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
 
     // Reject bogus "jet" alias on typhoeus
     const typhoeusSquad = resolveSquadLoadout(stateForPreset("natural_kay_jet_offmeta").squad, null);
-    const parsedJet = parseRotationText("jet战技", typhoeusSquad, typhoeusSquad[0].operatorName);
+    const parsedJet = parseRotationText("jet战技", typhoeusSquad, typhoeusSquad[0].operatorId);
     expect(parsedJet.program.length).toBe(0);
 
     // Sample misaligned blueprint parses cleanly
-    const flawed = buildMisalignedSampleBlueprint(derivedResolved, siName);
-    const parsedFlawed = parseRotationText(flawed.text, derivedResolved, siName);
+    const flawed = buildMisalignedSampleBlueprint(derivedResolved, OPERATOR_ID.si);
+    const parsedFlawed = parseRotationText(flawed.text, derivedResolved, OPERATOR_ID.si);
     expect(parsedFlawed.program.length).toBeGreaterThanOrEqual(4);
   });
 
@@ -100,19 +100,21 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     const ice = stateForPreset("cryst_si_last_rite");
     const resolved = resolveSquadLoadout(ice.squad, null);
     const [op0, op1] = resolved;
+    const op0Name = OPERATOR_META[op0.operatorId].name;
+    const op1Name = OPERATOR_META[op1.operatorId].name;
     const baseProgram: ProgramInstruction[] = [
-      { slot: 0, operatorId: op0.operatorId, operatorName: op0.operatorName, action: "battle", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
-      { slot: 1, operatorId: op1.operatorId, operatorName: op1.operatorName, action: "combo", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
+      { slot: 0, operatorId: op0.operatorId, operatorName: op0Name, action: "battle", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
+      { slot: 1, operatorId: op1.operatorId, operatorName: op1Name, action: "combo", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
     ];
 
     const dropped = applyCueTrackDrop(
       baseProgram,
       resolved,
-      op0.operatorName,
+      op0.operatorId,
       {
         channel: "combat-step",
         mode: "new",
-        operatorName: op1.operatorName,
+        operatorId: op1.operatorId,
         action: "ultimate",
       },
       { anchorProgramIndex: 0, position: "after", section: "charge_loop", loopRound: 0 },
@@ -125,7 +127,7 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     expect(moved?.program[1].action).toBe("combo");
 
     const inserted = insertProgramInstruction(moved!.program, resolved, {
-      operatorName: op0.operatorName,
+      operatorId: op0.operatorId,
       action: "battle",
       afterProgramIndex: 0,
       scenario: "sustained",
@@ -155,6 +157,8 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     const ice = stateForPreset("cryst_si_last_rite");
     const resolved = resolveSquadLoadout(ice.squad, null);
     const [op0, op1] = resolved;
+    const op0Name = OPERATOR_META[op0.operatorId].name;
+    const op1Name = OPERATOR_META[op1.operatorId].name;
 
     const synthetic = makeSyntheticSolution(resolved, {
       elapsedMs: 12_000,
@@ -164,7 +168,7 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
           programIndex: 0,
           slot: 0,
           operatorId: op0.operatorId,
-          operatorName: op0.operatorName,
+          operatorName: op0Name,
           action: "battle",
           pressElapsedMs: 2500,
           releaseElapsedMs: 3500,
@@ -179,7 +183,7 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
           programIndex: 1,
           slot: 1,
           operatorId: op1.operatorId,
-          operatorName: op1.operatorName,
+          operatorName: op1Name,
           action: "ultimate",
           section: "burst_payoff",
           pressElapsedMs: 6500,
@@ -200,7 +204,7 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
         controllerChains: [
           {
             slot: 0,
-            operatorName: op0.operatorName,
+            operatorName: op0Name,
             stageIndex: 1,
             totalStages: 4,
             isFinalStrike: false,
@@ -213,7 +217,7 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
           },
           {
             slot: 0,
-            operatorName: op0.operatorName,
+            operatorName: op0Name,
             stageIndex: 2,
             totalStages: 4,
             isFinalStrike: false,
@@ -232,7 +236,7 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
             elapsedMs: 3100,
             combatMs: 3100,
             slot: 0,
-            operatorName: op0.operatorName,
+            operatorName: op0Name,
             programIndex: 0,
             label: "战技命中",
             element: "Cryst",
@@ -274,25 +278,25 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
       },
     });
 
-    const win = buildPlaybackWindow(synthetic);
+    const win = buildPlaybackWindow(synthetic, resolved);
     expect(win.endSec).toBe(12);
     expect(win.steps).toHaveLength(2);
     expect(win.rounds).toHaveLength(2);
 
     // During chain 1 (gap before step 0)
-    const earlyFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorName, 0.5);
+    const earlyFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorId, 0.5);
     expect(earlyFrame.activeStep).toBeNull();
     expect(earlyFrame.activeBeat?.segmentNumber).toBe(1);
     expect(earlyFrame.recentKeys.some((k) => k.category === "attack" && k.actionTag === "A1")).toBe(true);
 
     // During active step 0
-    const stepFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorName, 3.0);
+    const stepFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorId, 3.0);
     expect(stepFrame.activeStep?.programIndex).toBe(0);
     expect(stepFrame.liveSp).toBeGreaterThanOrEqual(0);
     expect(stepFrame.liveSp).toBeLessThanOrEqual(300);
 
     // During gap chain 2 (between step 0 and step 1)
-    const gapFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorName, 4.6);
+    const gapFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorId, 4.6);
     expect(gapFrame.activeStep).toBeNull();
     expect(gapFrame.activeBeat?.segmentNumber).toBe(2);
     expect(gapFrame.enemyVisual.isFrozen).toBe(true);

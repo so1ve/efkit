@@ -1,3 +1,4 @@
+import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import { ELEMENT_LABELS, formatSpBars } from "../catalog";
 import type {
   SquadSynergyFacts,
@@ -15,7 +16,7 @@ export function buildSynergyDiagnostics(
     if (loop.comboStatus === "idle") {
       diagnostics.push({
         severity: "warn",
-        title: `0${loop.slot + 1} ${loop.operatorName} 全程未出手（挂机占格）`,
+        title: `0${loop.slot + 1} ${OPERATOR_META[loop.operatorId].name} 全程未出手（挂机占格）`,
         detail:
           "本轮 0 战技 / 0 连携 / 0 终结，与当前队伍机制脱节。建议更换可与队伍互相触发连携或提供团队增益的干员。",
       });
@@ -25,13 +26,14 @@ export function buildSynergyDiagnostics(
   for (const loop of facts.operatorLoops) {
     if (
       loop.slot0CdReduceSec > 0 &&
-      facts.slot0OperatorName &&
+      facts.slot0OperatorId &&
       loop.comboStatus !== "idle"
     ) {
+      const slot0Name = OPERATOR_META[facts.slot0OperatorId].name;
       diagnostics.push({
         severity: "ok",
-        title: `01 号位联动生效（${facts.slot0OperatorName}）`,
-        detail: `${loop.operatorName} 与 01 号位 ${facts.slot0OperatorName} 联动，冷却缩减 ${loop.slot0CdReduceSec.toFixed(1)}s。`,
+        title: `01 号位联动生效（${slot0Name}）`,
+        detail: `${OPERATOR_META[loop.operatorId].name} 与 01 号位 ${slot0Name} 联动，冷却缩减 ${loop.slot0CdReduceSec.toFixed(1)}s。`,
       });
     }
   }
@@ -39,7 +41,7 @@ export function buildSynergyDiagnostics(
   for (const c of facts.deficitChargeRows) {
     diagnostics.push({
       severity: "warn",
-      title: `${c.operatorName} 终结技充能存在缺口`,
+      title: `${OPERATOR_META[c.operatorId].name} 终结技充能存在缺口`,
       detail: `当前充能 ${(c.actualEff * 100).toFixed(1)}%，本轴需求 ${(
         c.requiredEff * 100
       ).toFixed(1)}%（差 ${Math.abs(c.marginPctPoints).toFixed(1)}%）。`,
@@ -89,7 +91,7 @@ export function buildSynergySummary(
 ): string {
   const idleNames = facts.operatorLoops
     .filter((o) => o.comboStatus === "idle")
-    .map((o) => o.operatorName);
+    .map((o) => OPERATOR_META[o.operatorId].name);
   if (idleNames.length > 0) {
     return `${idleNames.join("、")} 全程 0 次技能出手且未参与联动（存在挂机占格），建议更换同体系干员。`;
   }
@@ -99,13 +101,13 @@ export function buildSynergySummary(
   );
   if (activeUnmet.length > 0) {
     return `${activeUnmet
-      .map((u) => u.operatorName)
+      .map((u) => OPERATOR_META[u.operatorId].name)
       .join("、")} 连携未在当前轴触发，建议检查前置附着或替换站位。`;
   }
 
   if (facts.deficitChargeRows.length > 0) {
     return `连携可以正常衔接，但 ${facts.deficitChargeRows
-      .map((c) => c.operatorName)
+      .map((c) => OPERATOR_META[c.operatorId].name)
       .join("、")} 终结技充能不足。`;
   }
 

@@ -1,11 +1,13 @@
 <script lang="ts">
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
+
   let {
-    mainControlOperator,
+    mainControlOperatorId,
     gapMs,
     heavyCount,
     needsSp,
   }: {
-    mainControlOperator: string;
+    mainControlOperatorId: OperatorId;
     gapMs: number;
     heavyCount: number;
     needsSp: boolean;
@@ -19,7 +21,7 @@
 
 <div
   class="cgp-root"
-  title="{mainControlOperator} 驻场持续普攻/重击攒技 {secText}s"
+  title="{OPERATOR_META[mainControlOperatorId].name} 驻场持续普攻/重击攒技 {secText}s"
 >
   <span class="cgp-top">{topLabel}</span>
   <span class="cgp-line" aria-hidden="true"></span>

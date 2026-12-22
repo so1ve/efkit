@@ -93,7 +93,7 @@
   );
 
   const focusOpWeaponType = $derived(
-    getCombatOperator(focusSlot.operatorId || focusSlot.operatorName)?.weaponType ?? 1,
+    getCombatOperator(focusSlot.operatorId)?.weaponType ?? 1,
   );
   const curWeaponMeta = $derived(
     isCombatCatalogLoaded() ? getCombatCatalog().weapons[focusSlot.weaponId] : undefined,
@@ -133,7 +133,7 @@
     {/snippet}
   </SheetControlsBar>
 
-  <div class="wss-mobile tabular-nums">
+  <div class="ef-resp-cards tabular-nums">
     {#each resolvedRows as { row, pot, isRowOverridden, activeTier, maxTier } (`m-wpn-${row.weaponId}`)}
       {#if activeTier}
         <WeaponSheetCard
@@ -152,8 +152,8 @@
     {/each}
   </div>
 
-  <div class="wss-desktop">
-    <table class="wss-table tabular-nums">
+  <div class="ef-resp-table">
+    <table class="ef-table wss-table tabular-nums">
       <thead>
         <tr>
           <th>武器与词条特性</th>
@@ -196,12 +196,7 @@
   .wss-pot-btn:hover { background: var(--surface-subtle); color: var(--ink); }
   .wss-pot-btn.is-active { background: var(--ink); font-weight: 700; color: var(--surface); }
   .wss-base-strong { font-weight: 600; color: var(--ink-secondary); }
-  .wss-mobile { display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.75rem; }
-  .wss-desktop { display: none; overflow-x: auto; }
-  @media (min-width: 768px) { .wss-mobile { display: none; } .wss-desktop { display: block; } }
-  .wss-table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 0.75rem; }
-  .wss-table thead tr { border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); text-align: left; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
-  .wss-table th { padding: 0.5rem; }
+  .wss-table { min-width: 720px; }
   .wss-col-bar { width: 12rem; }
   .wss-col-act { width: 3.5rem; }
   .r { text-align: right; }
