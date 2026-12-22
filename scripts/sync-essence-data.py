@@ -18,7 +18,7 @@ from _tablecfg import (
     write_json_clean,
 )
 
-ITEMS_DIR = ROOT / "public" / "images" / "items"
+ITEMS_DIR = ROOT / "static" / "images" / "items"
 ASSET_BASE = "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon"
 
 

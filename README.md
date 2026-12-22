@@ -52,9 +52,14 @@ npm run build:all
 
 仓库已内置预编译 WASM。修改 Rust 求解器后，`npm run build:wasm` 会重新生成 `src/wasm`，`npm run build:all` 会先更新 WASM 再构建前端；`npm run build` 仅执行类型检查与前端打包。`npm test` 同时运行 TypeScript 回归测试与 Rust 求解器测试。
 
-## 部署（GitHub Pages）
+## 部署（Cloudflare Workers Static Assets）
 
-项目通过 GitHub Actions（[.github/workflows/deploy.yml](./.github/workflows/deploy.yml)）自动构建并发布到 GitHub Pages，自定义域名由 [public/CNAME](./public/CNAME)（`ef.so1ve.dev`）声明。
+项目通过 GitHub Actions（[.github/workflows/deploy.yml](./.github/workflows/deploy.yml)）从源码编译 Rust WASM 并执行 `npm run build` 生成静态产物 `dist/`，再使用 Cloudflare CLI（`cf deploy ./dist` / `cf previews deploy ./dist`）将静态资源发布到 Cloudflare Workers（配置见 [cloudflare.config.ts](./cloudflare.config.ts) 与 [static/_headers](./static/_headers)，自定义域名 `ef.so1ve.dev`）。
+
+GitHub 仓库需在 **Settings → Secrets and variables → Actions** 中配置：
+
+- `CLOUDFLARE_API_TOKEN`（拥有目标账号的 Workers Scripts 编辑、Workers Routes / Custom Domains 编辑与 Account Settings 读取权限）
+- `CLOUDFLARE_ACCOUNT_ID`（Cloudflare 账号 ID）
 
 ## 免责声明
 

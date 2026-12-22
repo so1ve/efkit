@@ -19,8 +19,8 @@ from _tablecfg import (
     write_json_clean,
 )
 
-ITEMS_DIR = ROOT / "public" / "images" / "items"
-WEAPONS_DIR = ROOT / "public" / "images" / "weapons"
+ITEMS_DIR = ROOT / "static" / "images" / "items"
+WEAPONS_DIR = ROOT / "static" / "images" / "weapons"
 
 ASSET_BASE = "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon"
 

@@ -57,7 +57,7 @@ for (const id of combatIds) {
   if (!cOp.slug || cOp.slug !== pOp?.slug || cOp.slug !== sOp?.slug) {
     fail(`Slug mismatch for ${id}: combat=${cOp.slug}, planner=${pOp?.slug}, ship=${sOp?.slug}`);
   }
-  if (!cOp.portrait || !fs.existsSync(path.join(ROOT, "public", cOp.portrait))) {
+  if (!cOp.portrait || !fs.existsSync(path.join(ROOT, "static", cOp.portrait))) {
     fail(`Missing portrait asset for ${id}: ${cOp.portrait}`);
   }
   slugById.set(id, cOp.slug);

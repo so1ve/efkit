@@ -13,9 +13,6 @@ export default defineConfig({
         fallback: "404.html",
         strict: false,
       }),
-      files: {
-        assets: "public",
-      },
     }),
   ],
   worker: {

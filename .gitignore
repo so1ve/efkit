@@ -11,3 +11,5 @@ target/
 devenv.local.nix
 __pycache__/
 *.pyc
+.cloudflare/
+.dev.vars*

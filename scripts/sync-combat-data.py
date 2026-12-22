@@ -22,8 +22,8 @@ from _tablecfg import (
     write_json_clean,
 )
 
-SKILLS_IMG_DIR = ROOT / "public" / "images" / "skills"
-EQUIPS_IMG_DIR = ROOT / "public" / "images" / "equips"
+SKILLS_IMG_DIR = ROOT / "static" / "images" / "skills"
+EQUIPS_IMG_DIR = ROOT / "static" / "images" / "equips"
 SKILL_ICON_BASE = "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/skillicon"
 EQUIP_ICON_BASES = (
     "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon",
