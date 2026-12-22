@@ -518,7 +518,7 @@ class CombatStore {
     this.mutate((prev) => ({
       ...prev,
       presetId: preset.id,
-      pinnedMainControl: preset.pinnedMainControl,
+      pinnedMainControl: null,
       squad: preset.buildSquad(
         prev.progressionSource === "roster" ? rosterStore.roster : undefined,
       ),
@@ -534,8 +534,8 @@ class CombatStore {
     const candidates = getCombatPresets()
       .filter((p) => p.members.some((m) => m.operatorId === operatorId))
       .sort((a, b) => {
-        const aMain = a.pinnedMainControl === operatorId ? 1 : 0;
-        const bMain = b.pinnedMainControl === operatorId ? 1 : 0;
+        const aMain = a.members[0].operatorId === operatorId ? 1 : 0;
+        const bMain = b.members[0].operatorId === operatorId ? 1 : 0;
         if (aMain !== bMain) return bMain - aMain;
         if (a.featured !== b.featured) return a.featured ? -1 : 1;
         return 0;

@@ -8,8 +8,7 @@
     "featured": true,
     "origin": "meta",
     "badge": "别礼主C",
-    "description": "01位祀主控减连携冷却并开笔意记伤，汤汤水阵下落与意诀复制攒满4层寒冷，别礼噬冬接终结技。",
-    "pinnedMain": "si",
+    "description": "01位祀减连携冷却并开笔意记伤，汤汤水阵下落与意诀复制攒满4层寒冷，别礼噬冬接终结技。",
     "slots": [
       {
         "slug": "si"
@@ -34,8 +33,7 @@
     "featured": true,
     "origin": "wheelchair",
     "badge": "汤汤主C",
-    "description": "01位祀主控记伤减冷却，意诀与梨诺提供增幅和充能，汤汤单核吃满拐力打水阵下落与双涡流战技。",
-    "pinnedMain": "si",
+    "description": "01位祀记伤减冷却，意诀与梨诺提供增幅和充能，汤汤单核吃满拐力打水阵下落与双涡流战技。",
     "slots": [
       {
         "slug": "si"
@@ -61,7 +59,6 @@
     "origin": "meta",
     "badge": "伊冯主C",
     "description": "伊冯战技消寒冷附着触发冻结回能，赛希与意诀挂法术增幅脆弱，开大进入冷冻射手打强化重击。",
-    "pinnedMain": "yvonne",
     "slots": [
       {
         "slug": "yvonne"
@@ -87,7 +84,6 @@
     "origin": "wheelchair",
     "badge": "别礼主C",
     "description": "不占祀与诀的别礼冰队，赛希供能增幅，汤汤与洁尔佩塔在别礼大招前叠法术脆弱。",
-    "pinnedMain": "last_rite",
     "slots": [
       {
         "slug": "last_rite"
@@ -113,18 +109,15 @@
     "origin": "wheelchair",
     "badge": "别礼+伊冯双C",
     "description": "别礼与伊冯双C编队，祀20s笔意同时记录两人终结技伤害，汤汤水阵补寒冷层数。",
-    "pinnedMain": "si",
     "slots": [
       {
         "slug": "si"
       },
       {
-        "slug": "last_rite",
-        "roleIntent": "primary_core"
+        "slug": "last_rite"
       },
       {
-        "slug": "yvonne",
-        "roleIntent": "sub_core"
+        "slug": "yvonne"
       },
       {
         "slug": "tangtang"
@@ -141,7 +134,6 @@
     "origin": "wheelchair",
     "badge": "无汤无祀",
     "description": "阿列什消冰回技维持战技循环，赛希挂寒冷与增幅，洁尔佩塔补法术脆弱。",
-    "pinnedMain": "last_rite",
     "slots": [
       {
         "slug": "last_rite"
@@ -167,7 +159,6 @@
     "origin": "wheelchair",
     "badge": "无汤伊冯",
     "description": "阿列什回技支撑伊冯高频放战技冻结回能，意诀复制寒冷层数并补破晦增幅。",
-    "pinnedMain": "yvonne",
     "slots": [
       {
         "slug": "yvonne"
@@ -193,11 +184,9 @@
     "origin": "budget",
     "badge": "四五星低配",
     "description": "零六星寒冷队，昼雪提供护盾，阿列什回技，赛希增幅埃特拉打冻结碎冰。",
-    "pinnedMain": "estella",
     "slots": [
       {
-        "slug": "estella",
-        "roleIntent": "primary_core"
+        "slug": "estella"
       },
       {
         "slug": "alesh"
@@ -220,7 +209,6 @@
     "origin": "meta",
     "badge": "莱万汀主C",
     "description": "01位莱万汀使祀战技转挂灼热，配合意诀复制与重击叠4层熔火，卡缪吸火衔接大招0技力追猎。",
-    "pinnedMain": "laevatain",
     "slots": [
       {
         "slug": "laevatain"
@@ -245,15 +233,13 @@
     "featured": false,
     "origin": "wheelchair",
     "badge": "常规火队",
-    "description": "狼卫锁辅助挂灼热不放战技吞火，秋栗回技，洁尔佩塔在莱万汀强化战技前开大挂法术脆弱。",
-    "pinnedMain": "laevatain",
+    "description": "狼卫挂灼热辅助，秋栗回技，洁尔佩塔在莱万汀强化战技前开大挂法术脆弱。",
     "slots": [
       {
         "slug": "laevatain"
       },
       {
-        "slug": "wulfgard",
-        "roleIntent": "pure_support"
+        "slug": "wulfgard"
       },
       {
         "slug": "gilberta"
@@ -273,14 +259,12 @@
     "origin": "budget",
     "badge": "单金低配",
     "description": "仅需莱万汀一名六星，狼卫与秋栗挂火回技，安塔尔挂灼热脆弱。",
-    "pinnedMain": "laevatain",
     "slots": [
       {
         "slug": "laevatain"
       },
       {
-        "slug": "wulfgard",
-        "roleIntent": "pure_support"
+        "slug": "wulfgard"
       },
       {
         "slug": "antal"
@@ -300,7 +284,6 @@
     "origin": "wheelchair",
     "badge": "带盾生存",
     "description": "用余烬替换诀，补充护盾治疗与倒地控制，适合高压生存环境。",
-    "pinnedMain": "laevatain",
     "slots": [
       {
         "slug": "laevatain"
@@ -326,7 +309,6 @@
     "origin": "meta",
     "badge": "三拐单核",
     "description": "祀、梨诺与意诀三辅助保莱万汀，梨诺启停演唱补充能。",
-    "pinnedMain": "laevatain",
     "slots": [
       {
         "slug": "laevatain"
@@ -351,12 +333,10 @@
     "featured": false,
     "origin": "offmeta",
     "badge": "卡缪主C",
-    "description": "卡缪驻场主C，秋栗与01火位祀高频挂火，卡缪吸火回技并在大招后打0技力追猎。",
-    "pinnedMain": "camille",
+    "description": "卡缪核心输出，秋栗与01火位祀高频挂火，卡缪吸火回技并在大招后打0技力追猎。",
     "slots": [
       {
-        "slug": "camille",
-        "roleIntent": "primary_core"
+        "slug": "camille"
       },
       {
         "slug": "si"
@@ -379,7 +359,6 @@
     "origin": "meta",
     "badge": "庄方宜主C",
     "description": "庄方宜4+5攒满9柄青霆剑进大招，佩丽卡重击常驻导电，03意诀与04梨诺提供充能与增幅。",
-    "pinnedMain": "zhuang_fangyi",
     "slots": [
       {
         "slug": "zhuang_fangyi"
@@ -405,7 +384,6 @@
     "origin": "wheelchair",
     "badge": "弧光回技",
     "description": "弧光替换梨诺，借佩丽卡常驻导电触发短冷却连携与消导电回技，技力更宽裕。",
-    "pinnedMain": "zhuang_fangyi",
     "slots": [
       {
         "slug": "zhuang_fangyi"
@@ -431,7 +409,6 @@
     "origin": "wheelchair",
     "badge": "聚怪清杂",
     "description": "不占诀与梨诺的电磁队，洁尔佩塔提供聚怪并在万钧风雷收尾前挂法术脆弱。",
-    "pinnedMain": "zhuang_fangyi",
     "slots": [
       {
         "slug": "zhuang_fangyi"
@@ -457,11 +434,9 @@
     "origin": "wheelchair",
     "badge": "明河主C",
     "description": "明河纯电磁单核队，佩丽卡挂导电，意诀与04梨诺增幅明河强化战技奔霆与终结技。",
-    "pinnedMain": "argent_flow",
     "slots": [
       {
-        "slug": "argent_flow",
-        "roleIntent": "primary_core"
+        "slug": "argent_flow"
       },
       {
         "slug": "perlica"
@@ -484,11 +459,9 @@
     "origin": "budget",
     "badge": "四五星低配",
     "description": "零六星电磁队，弧光回技，佩丽卡与安塔尔挂导电和电磁脆弱，艾维文娜战技回收雷枪输出。",
-    "pinnedMain": "avywenna",
     "slots": [
       {
-        "slug": "avywenna",
-        "roleIntent": "primary_core"
+        "slug": "avywenna"
       },
       {
         "slug": "arclight"
@@ -511,15 +484,12 @@
     "origin": "meta",
     "badge": "明河+艾维双C",
     "description": "明河与艾维文娜双电磁输出，弧光回技支撑双人战技消耗，梨诺大招覆盖爆发期。",
-    "pinnedMain": "argent_flow",
     "slots": [
       {
-        "slug": "argent_flow",
-        "roleIntent": "primary_core"
+        "slug": "argent_flow"
       },
       {
-        "slug": "avywenna",
-        "roleIntent": "sub_core"
+        "slug": "avywenna"
       },
       {
         "slug": "arclight"
@@ -539,7 +509,6 @@
     "origin": "wheelchair",
     "badge": "提弗洛斯主C",
     "description": "小刻带本职武器高频挂自然并回技，意诀与梨诺提供增幅充能，提弗洛斯叠启示转猎矢输出。",
-    "pinnedMain": "typhoeus",
     "slots": [
       {
         "slug": "typhoeus"
@@ -564,17 +533,13 @@
     "featured": true,
     "origin": "meta",
     "badge": "诀主C",
-    "description": "01位诀锁四二式走阵诀 智，佩丽卡导电转22s腐蚀触发动火套，轮间提前引爆囹圄返技，爆发打二段大招。",
-    "pinnedMain": "arcane",
+    "description": "01位诀走阵诀 智主C，佩丽卡导电转22s腐蚀触发动火套，轮间提前引爆囹圄返技，爆发打二段大招。",
     "slots": [
       {
-        "slug": "arcane",
-        "roleIntent": "primary_core",
-        "overrideWeaponId": "wpn_funnel_0016"
+        "slug": "arcane"
       },
       {
-        "slug": "perlica",
-        "roleIntent": "sub_core"
+        "slug": "perlica"
       },
       {
         "slug": "gilberta"
@@ -594,7 +559,6 @@
     "origin": "wheelchair",
     "badge": "带奶生存",
     "description": "艾尔黛拉负责群体治疗与腐蚀减抗，洁尔佩塔聚怪挂法术脆弱，小刻挂自然回技。",
-    "pinnedMain": "typhoeus",
     "slots": [
       {
         "slug": "typhoeus"
@@ -620,7 +584,6 @@
     "origin": "budget",
     "badge": "无刻低配",
     "description": "无小刻与诀时用四星萤石延迟引爆补自然附着，赛希与梨诺提供法术增幅。",
-    "pinnedMain": "typhoeus",
     "slots": [
       {
         "slug": "typhoeus"
@@ -645,12 +608,10 @@
     "featured": false,
     "origin": "offmeta",
     "badge": "小刻主C",
-    "description": "小刻单核驻场输出，萤石补自然附着，洁尔佩塔与梨诺提供脆弱和增幅。",
-    "pinnedMain": "kay",
+    "description": "小刻自然队，萤石补自然附着，洁尔佩塔与梨诺提供脆弱和增幅。",
     "slots": [
       {
-        "slug": "kay",
-        "roleIntent": "primary_core"
+        "slug": "kay"
       },
       {
         "slug": "gilberta"
@@ -673,7 +634,6 @@
     "origin": "wheelchair",
     "badge": "管理员主C",
     "description": "陈千语与黎风叠4层破防并挂物理脆弱，骏卫消破防挂碎甲回技，管理员连携封存源石结晶接大招。",
-    "pinnedMain": "endministrator",
     "slots": [
       {
         "slug": "endministrator"
@@ -699,15 +659,12 @@
     "origin": "meta",
     "badge": "弭弗+明河",
     "description": "弭弗打三段战技与终结技，明河终结技直挂破防与殷雷使猛击倍率提升1.2倍，骏卫碎甲回技。",
-    "pinnedMain": "mifu",
     "slots": [
       {
-        "slug": "mifu",
-        "roleIntent": "primary_core"
+        "slug": "mifu"
       },
       {
-        "slug": "argent_flow",
-        "roleIntent": "sub_core"
+        "slug": "argent_flow"
       },
       {
         "slug": "chen_qianyu"
@@ -727,7 +684,6 @@
     "origin": "budget",
     "badge": "单金骏卫",
     "description": "管理员主C配单六星骏卫，陈千语击飞触发米米诺连携与物理增幅，骏卫消4层破防挂碎甲回技。",
-    "pinnedMain": "endministrator",
     "slots": [
       {
         "slug": "endministrator"
@@ -753,7 +709,6 @@
     "origin": "wheelchair",
     "badge": "纯物弭弗",
     "description": "纯物理弭弗队，黎风挂物理脆弱与连击增幅，陈千语补破防，骏卫碎甲回技。",
-    "pinnedMain": "mifu",
     "slots": [
       {
         "slug": "mifu"
@@ -779,7 +734,6 @@
     "origin": "wheelchair",
     "badge": "带盾生存",
     "description": "余烬替换陈千语提供护盾与治疗，减少弭弗近战打三段战技时的生存压力。",
-    "pinnedMain": "mifu",
     "slots": [
       {
         "slug": "mifu"
@@ -805,11 +759,9 @@
     "origin": "offmeta",
     "badge": "大潘主C",
     "description": "大潘主C消耗破防层数打猛击，陈千语击飞触发米米诺连携增幅，骏卫负责回技与碎甲。",
-    "pinnedMain": "da_pan",
     "slots": [
       {
-        "slug": "da_pan",
-        "roleIntent": "primary_core"
+        "slug": "da_pan"
       },
       {
         "slug": "chen_qianyu"
@@ -832,7 +784,6 @@
     "origin": "budget",
     "badge": "免费全五星",
     "description": "无需抽卡六星，噗切娜提供护盾并补破防，米米诺提供物理增幅，管理员主C输出。",
-    "pinnedMain": "endministrator",
     "slots": [
       {
         "slug": "endministrator"
@@ -858,7 +809,6 @@
     "origin": "budget",
     "badge": "开荒初始队",
     "description": "初始干员物理队，秋栗回技，卡契尔架盾减伤补破防，管理员与陈千语主输出。",
-    "pinnedMain": "endministrator",
     "slots": [
       {
         "slug": "endministrator"
@@ -884,7 +834,6 @@
     "origin": "meta",
     "badge": "洛茜主C",
     "description": "佩丽卡与卡缪补法术附着配合洛茜物理破防，触发洛茜二段连携与物火易伤。",
-    "pinnedMain": "rossi",
     "slots": [
       {
         "slug": "rossi"
@@ -909,15 +858,13 @@
     "featured": true,
     "origin": "offmeta",
     "badge": "J.E.T.副C",
-    "description": "小刻锁 J.E.T. 强制触发燃烧点亮动火套当副C，意诀复制自然叠提弗洛斯启示，梨诺启停演唱补充能。",
-    "pinnedMain": "typhoeus",
+    "description": "小刻配 J.E.T. 触发燃烧点亮动火套当副C，意诀复制自然叠提弗洛斯启示，梨诺启停演唱补充能。",
     "slots": [
       {
         "slug": "typhoeus"
       },
       {
         "slug": "kay",
-        "roleIntent": "auto",
         "overrideWeaponId": "wpn_lance_0011"
       },
       {
@@ -937,8 +884,7 @@
     "featured": false,
     "origin": "wheelchair",
     "badge": "莱万汀+洛茜",
-    "description": "洛茜挂物火易伤并借洁尔佩塔自然附着打二段连携，狼卫锁辅助挂火供莱万汀叠熔火。",
-    "pinnedMain": "laevatain",
+    "description": "洛茜挂物火易伤并借洁尔佩塔自然附着打二段连携，狼卫挂火供莱万汀叠熔火。",
     "slots": [
       {
         "slug": "laevatain"
@@ -947,8 +893,7 @@
         "slug": "rossi"
       },
       {
-        "slug": "wulfgard",
-        "roleIntent": "pure_support"
+        "slug": "wulfgard"
       },
       {
         "slug": "gilberta"
@@ -965,18 +910,15 @@
     "origin": "offmeta",
     "badge": "物火带盾",
     "description": "不带杂色法术角色避免吞火，余烬提供护盾，骏卫4层破防挂碎甲，狼卫挂灼热配洛茜。",
-    "pinnedMain": "rossi",
     "slots": [
       {
-        "slug": "rossi",
-        "roleIntent": "primary_core"
+        "slug": "rossi"
       },
       {
         "slug": "ember"
       },
       {
-        "slug": "wulfgard",
-        "roleIntent": "pure_support"
+        "slug": "wulfgard"
       },
       {
         "slug": "pogranichnik"
@@ -992,12 +934,10 @@
     "featured": false,
     "origin": "budget",
     "badge": "全四星",
-    "description": "Z7行动组四星队，秋栗回技挂火，萤石挂自然，安塔尔聚焦增伤，埃特拉驻场碎冰。",
-    "pinnedMain": "estella",
+    "description": "Z7行动组四星队，秋栗回技挂火，萤石挂自然，安塔尔聚焦增伤，埃特拉打碎冰。",
     "slots": [
       {
-        "slug": "estella",
-        "roleIntent": "primary_core"
+        "slug": "estella"
       },
       {
         "slug": "akekuri"

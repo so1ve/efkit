@@ -13,7 +13,7 @@ import {
 } from "#lib/domains/weapons/catalog";
 import type { CombatElement } from "./catalog";
 import { createSlotUserInput } from "./loadout";
-import type { CombatRosterEntry, RoleIntent, SlotUserInput } from "./types";
+import type { CombatRosterEntry, SlotUserInput } from "./types";
 
 export type SquadPresetGroup =
   | "cryst"
@@ -55,7 +55,6 @@ export const SQUAD_PRESET_GROUP_BY_KEY: Record<
 
 export interface SquadPresetSlotSpec {
   readonly slug: OperatorSlug;
-  readonly roleIntent?: RoleIntent;
   readonly overrideWeaponId?: string;
 }
 
@@ -68,7 +67,6 @@ export interface SquadMemberPreview {
   readonly portrait: string;
   readonly rarity: number;
   readonly element: CombatElement;
-  readonly roleIntent: RoleIntent;
   readonly weaponId: string;
   readonly weaponName: string;
   readonly weaponIcon: string;
@@ -88,7 +86,6 @@ export interface CombatSquadPreset {
   readonly origin: SquadPresetOrigin;
   readonly badge: string;
   readonly description: string;
-  readonly pinnedMainControl: OperatorId | null;
   readonly slots: readonly [
     SquadPresetSlotSpec,
     SquadPresetSlotSpec,
@@ -116,7 +113,6 @@ interface RawSquadPresetDef {
   readonly origin: SquadPresetOrigin;
   readonly badge: string;
   readonly description: string;
-  readonly pinnedMain: OperatorSlug | null;
   readonly slots: readonly [
     SquadPresetSlotSpec,
     SquadPresetSlotSpec,
@@ -141,13 +137,11 @@ function resolvePreviewWeaponId(
 function buildMemberPreview(
   spec: SquadPresetSlotSpec,
   slotIndex: number,
-  pinnedMainId: OperatorId | null,
 ): SquadMemberPreview {
   const opId = OPERATOR_ID[spec.slug];
   const meta = OPERATOR_META[opId];
   const weaponId = resolvePreviewWeaponId(opId, spec.overrideWeaponId);
   const wpn = isWeaponsMetaLoaded() ? getWeaponMeta(weaponId) : undefined;
-  const isMainControl = pinnedMainId ? opId === pinnedMainId : slotIndex === 0;
   return {
     slotIndex,
     operatorId: opId,
@@ -157,13 +151,12 @@ function buildMemberPreview(
     portrait: meta.portrait,
     rarity: meta.rarity,
     element: meta.element as CombatElement,
-    roleIntent: spec.roleIntent ?? "auto",
     weaponId,
     weaponName: wpn?.name ?? "",
     weaponIcon: wpn?.icon ?? "",
     weaponRarity: wpn?.rarity ?? meta.rarity,
     isLockedWeapon: Boolean(spec.overrideWeaponId),
-    isMainControl,
+    isMainControl: false,
   };
 }
 
@@ -178,7 +171,7 @@ export function buildSquadMemberPreviewsFromIds(
     const meta = OPERATOR_META[id];
     const weaponId = resolvePreviewWeaponId(id);
     const wpn = isWeaponsMetaLoaded() ? getWeaponMeta(weaponId) : undefined;
-    const isMain = mainControlOperatorId ? id === mainControlOperatorId : i === 0;
+    const isMain = Boolean(mainControlOperatorId && id === mainControlOperatorId);
     out.push({
       slotIndex: i,
       operatorId: id,
@@ -188,7 +181,6 @@ export function buildSquadMemberPreviewsFromIds(
       portrait: meta.portrait,
       rarity: meta.rarity,
       element: meta.element as CombatElement,
-      roleIntent: "auto",
       weaponId,
       weaponName: wpn?.name ?? "",
       weaponIcon: wpn?.icon ?? "",
@@ -205,14 +197,11 @@ function instantiatePresets(
   defs: readonly RawSquadPresetDef[],
 ): readonly CombatSquadPreset[] {
   return defs.map((def) => {
-    const pinnedMainControl: OperatorId | null = def.pinnedMain
-      ? OPERATOR_ID[def.pinnedMain]
-      : null;
     const members = [
-      buildMemberPreview(def.slots[0], 0, pinnedMainControl),
-      buildMemberPreview(def.slots[1], 1, pinnedMainControl),
-      buildMemberPreview(def.slots[2], 2, pinnedMainControl),
-      buildMemberPreview(def.slots[3], 3, pinnedMainControl),
+      buildMemberPreview(def.slots[0], 0),
+      buildMemberPreview(def.slots[1], 1),
+      buildMemberPreview(def.slots[2], 2),
+      buildMemberPreview(def.slots[3], 3),
     ] as const;
     return {
       id: def.id,
@@ -224,7 +213,6 @@ function instantiatePresets(
       origin: def.origin,
       badge: def.badge,
       description: def.description,
-      pinnedMainControl,
       slots: def.slots,
       members,
       buildSquad: (roster) => {
@@ -232,7 +220,7 @@ function instantiatePresets(
           const opId = OPERATOR_ID[spec.slug];
           return createSlotUserInput(opId, {
             rosterEntry: roster?.[opId],
-            roleIntent: spec.roleIntent ?? "auto",
+            roleIntent: "auto",
             weaponOverride: spec.overrideWeaponId ?? null,
           });
         };

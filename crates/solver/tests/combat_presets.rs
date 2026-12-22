@@ -14,8 +14,6 @@ const RAW_PRESETS_JSON: &str = include_str!("../../../src/lib/data/combat-preset
 struct RawPresetSlot {
     slug: String,
     #[serde(default)]
-    role_intent: Option<RoleIntent>,
-    #[serde(default)]
     override_weapon_id: Option<String>,
 }
 
@@ -24,8 +22,6 @@ struct RawPresetSlot {
 struct RawPresetDef {
     id: String,
     featured: bool,
-    #[serde(default)]
-    pinned_main: Option<String>,
     slots: [RawPresetSlot; 4],
 }
 
@@ -191,22 +187,18 @@ fn build_preset_req(preset: &RawPresetDef, gear_scope: GearScope) -> CombatSolve
         .map(|s| {
             mk_slot(
                 op_id_from_slug(&s.slug),
-                s.role_intent.unwrap_or(RoleIntent::Auto),
+                RoleIntent::Auto,
                 s.override_weapon_id.as_deref(),
             )
         })
         .collect();
-    let pinned_main_control = preset
-        .pinned_main
-        .as_deref()
-        .map(|slug| op_id_from_slug(slug).as_char_id().to_string());
     CombatSolveRequest {
         squad,
         target: default_target(),
         scenario: ScenarioMode::Sustained,
         timed_seconds: 30.0,
         gear_scope,
-        pinned_main_control,
+        pinned_main_control: None,
         derived_policies: Vec::new(),
         pinned_program: None,
     }

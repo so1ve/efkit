@@ -124,7 +124,7 @@ export function createDefaultCombatState(roster?: Readonly<Partial<Record<Operat
   return {
     version: 10, presetId: preset?.id ?? DEFAULT_PRESET_ID, scenario: "sustained", timedSeconds: 45,
     activeTier: "standard", progressionSource: "benchmark_01", gearScope: "keep_weapons",
-    pinnedMainControl: preset ? preset.pinnedMainControl : OPERATOR_ID.si,
+    pinnedMainControl: null,
     squad, target: defaultTargetConfig(), derivedPolicies: {}, customProgram: null,
   };
 }

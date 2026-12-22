@@ -16,7 +16,7 @@ export function stateForPreset(presetId: string): CombatPlannerState {
   return {
     ...base,
     presetId: preset!.id,
-    pinnedMainControl: preset!.pinnedMainControl,
+    pinnedMainControl: null,
     squad: preset!.buildSquad(),
     customProgram: null,
   };

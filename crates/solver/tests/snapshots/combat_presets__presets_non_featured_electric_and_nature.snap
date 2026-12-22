@@ -1,74 +1,69 @@
 ---
 source: crates/solver/tests/combat_presets.rs
-assertion_line: 686
 expression: snaps
 ---
 natural_kay_carry_honey:
   easy:
-    main_control: kay
+    main_control: fluorite
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 59.7
-    elapsed_dps_k: 26
-    button_presses: 33
+    elapsed_sec: 53.9
+    elapsed_dps_k: 31.1
+    button_presses: 26
   standard:
-    main_control: kay
+    main_control: fluorite
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 59.7
-    elapsed_dps_k: 26.7
-    button_presses: 33
+    charge_repeats: 4
+    elapsed_sec: 62.8
+    elapsed_dps_k: 31.2
+    button_presses: 29
   limit:
-    main_control: kay
+    main_control: fluorite
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 59.7
-    elapsed_dps_k: 26.7
-    button_presses: 34
+    charge_repeats: 4
+    elapsed_sec: 61.9
+    elapsed_dps_k: 38.9
+    button_presses: 35
   std_loadout:
-    - "kay: wpn_lance_0017 / suit_fire_natr01"
+    - "kay: wpn_lance_0017 / suit_atb01"
     - "gilberta: wpn_funnel_0011 / suit_burst01"
-    - "fluorite: wpn_pistol_0005 / suit_atb01"
-    - "liino: wpn_lance_0014 / suit_usp02"
+    - "fluorite: wpn_pistol_0005 / suit_criti01"
+    - "liino: wpn_lance_0014 / suit_attri01"
   std_mastery:
-    - "kay: combo > attack > battle = ultimate"
-    - "gilberta: ultimate > battle > combo"
-    - "fluorite: ultimate > combo"
-    - "liino: ultimate > battle > combo"
+    - "kay: battle = combo > ultimate"
+    - "gilberta: ultimate > battle"
+    - "fluorite: attack > ultimate > combo = battle"
+    - "liino: battle"
   std_steps:
     - "#1 liino battle"
-    - "#2 fluorite battle"
+    - "#2 gilberta battle"
     - "#3 kay combo"
     - "#4 kay battle"
     - "#5 gilberta battle"
-    - "#6 fluorite combo"
-    - "#7 kay combo"
+    - "#6 kay combo"
+    - "#7 fluorite combo"
     - "#8 gilberta battle"
     - "#9 kay combo"
-    - "#10 fluorite battle"
+    - "#10 kay battle"
     - "#11 kay combo"
-    - "#12 kay battle"
-    - "#13 liino combo"
-    - "#14 gilberta combo"
-    - "#15 kay battle"
-    - "#16 kay combo"
-    - "#17 gilberta battle"
-    - "#18 kay combo"
-    - "#19 kay battle"
+    - "#12 gilberta battle"
+    - "#13 kay combo"
+    - "#14 kay battle"
+    - "#15 kay combo"
+    - "#16 kay battle"
+    - "#17 kay combo"
+    - "#18 kay battle"
+    - "#19 kay combo"
     - "#20 kay kay_pickup"
-    - "#21 kay combo"
-    - "#22 kay kay_pickup"
-    - "#23 fluorite combo"
-    - "#24 liino ultimate"
-    - "#25 liino combo"
-    - "#26 kay battle"
-    - "#27 gilberta ultimate"
-    - "#28 gilberta combo"
-    - "#29 fluorite ultimate"
-    - "#30 kay ultimate"
-    - "#31 kay kay_pickup"
-    - "#32 kay combo"
-    - "#33 gilberta battle"
+    - "#21 fluorite combo"
+    - "#22 fluorite battle"
+    - "#23 gilberta ultimate"
+    - "#24 fluorite ultimate"
+    - "#25 kay ultimate"
+    - "#26 kay kay_pickup"
+    - "#27 kay combo"
+    - "#28 kay kay_pickup"
+    - "#29 kay battle"
 natural_typhoeus_ardelia_safe:
   easy:
     main_control: typhoeus
@@ -181,9 +176,9 @@ pulse_argent_flow_avywenna_dual:
     main_control: argent_flow
     cycle_kind: multi_charge_burst
     charge_repeats: 3
-    elapsed_sec: 35.9
-    elapsed_dps_k: 82.3
-    button_presses: 22
+    elapsed_sec: 38.5
+    elapsed_dps_k: 82
+    button_presses: 25
   standard:
     main_control: argent_flow
     cycle_kind: multi_charge_burst
@@ -235,34 +230,34 @@ pulse_argent_flow_hyper_thunder:
   easy:
     main_control: argent_flow
     cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 34.3
-    elapsed_dps_k: 88.3
-    button_presses: 20
+    charge_repeats: 4
+    elapsed_sec: 63.2
+    elapsed_dps_k: 97.7
+    button_presses: 32
   standard:
     main_control: argent_flow
     cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 39.2
-    elapsed_dps_k: 93.4
-    button_presses: 22
+    charge_repeats: 4
+    elapsed_sec: 63.2
+    elapsed_dps_k: 97.7
+    button_presses: 32
   limit:
     main_control: argent_flow
     cycle_kind: multi_charge_burst
-    charge_repeats: 4
-    elapsed_sec: 39.5
-    elapsed_dps_k: 102.3
+    charge_repeats: 3
+    elapsed_sec: 39
+    elapsed_dps_k: 101.6
     button_presses: 23
   std_loadout:
-    - "argent_flow: wpn_sword_0025 / suit_attri01"
+    - "argent_flow: wpn_sword_0025 / suit_pulse_cryst01"
     - "perlica: wpn_funnel_0009 / suit_pulse_cryst01"
-    - "arcane: wpn_funnel_0016 / suit_fire_natr01 (arcane_wisd)"
-    - "liino: wpn_lance_0014 / scatter"
+    - "arcane: wpn_funnel_0016 / suit_burst01 (arcane_wisd)"
+    - "liino: wpn_lance_0014 / suit_usp02"
   std_mastery:
-    - "argent_flow: combo > ultimate = attack > battle"
-    - "perlica: combo > ultimate"
-    - "arcane: ultimate > combo > battle"
-    - "liino: ultimate = combo"
+    - "argent_flow: attack > ultimate > battle = combo"
+    - "perlica: ultimate > combo"
+    - "arcane: ultimate = combo = battle"
+    - "liino: ultimate > battle = combo"
   std_steps:
     - "#1 liino battle"
     - "#2 arcane battle"
@@ -272,75 +267,72 @@ pulse_argent_flow_hyper_thunder:
     - "#6 perlica combo"
     - "#7 liino combo"
     - "#8 argent_flow combo"
-    - "#9 argent_flow argent_flow_benting"
-    - "#10 perlica battle"
-    - "#11 arcane battle"
-    - "#12 liino combo"
-    - "#13 perlica combo"
+    - "#9 arcane battle"
+    - "#10 argent_flow argent_flow_benting"
+    - "#11 liino combo"
+    - "#12 arcane battle"
+    - "#13 arcane battle"
     - "#14 argent_flow combo"
-    - "#15 arcane combo"
-    - "#16 liino ultimate"
-    - "#17 argent_flow ultimate"
-    - "#18 arcane ultimate"
-    - "#19 arcane arcane_ult_p2"
-    - "#20 argent_flow argent_flow_benting"
-    - "#21 perlica ultimate"
-    - "#22 liino combo"
+    - "#15 perlica combo"
+    - "#16 liino combo"
+    - "#17 arcane combo"
+    - "#18 arcane arcane_detonate"
+    - "#19 argent_flow argent_flow_benting"
+    - "#20 liino combo"
+    - "#21 arcane battle"
+    - "#22 arcane battle"
+    - "#23 argent_flow combo"
+    - "#24 liino combo"
+    - "#25 perlica combo"
+    - "#26 liino ultimate"
+    - "#27 arcane ultimate"
+    - "#28 perlica ultimate"
+    - "#29 argent_flow ultimate"
+    - "#30 arcane combo"
+    - "#31 arcane arcane_ult_p2"
+    - "#32 arcane arcane_detonate"
 pulse_avywenna_spear:
   easy:
-    main_control: avywenna
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
-    elapsed_sec: 37.2
-    elapsed_dps_k: 32.4
-    button_presses: 22
+    main_control: arclight
+    cycle_kind: sustained_loop
+    charge_repeats: 1
+    elapsed_sec: 7.6
+    elapsed_dps_k: 38
+    button_presses: 9
   standard:
-    main_control: avywenna
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
-    elapsed_sec: 37.2
-    elapsed_dps_k: 32.6
-    button_presses: 22
+    main_control: arclight
+    cycle_kind: sustained_loop
+    charge_repeats: 1
+    elapsed_sec: 7.6
+    elapsed_dps_k: 38.6
+    button_presses: 9
   limit:
-    main_control: avywenna
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
-    elapsed_sec: 37.2
-    elapsed_dps_k: 32.6
-    button_presses: 22
+    main_control: arclight
+    cycle_kind: sustained_loop
+    charge_repeats: 1
+    elapsed_sec: 7.6
+    elapsed_dps_k: 39.7
+    button_presses: 9
   std_loadout:
     - "avywenna: wpn_lance_0011 / scatter"
     - "arclight: wpn_sword_0014 / suit_atb01"
     - "perlica: wpn_funnel_0009 / suit_pulse_cryst01"
-    - "antal: wpn_funnel_0008 / suit_usp02"
+    - "antal: wpn_funnel_0008 / suit_atk02"
   std_mastery:
-    - "avywenna: ultimate > attack = combo > battle"
-    - "arclight: combo > battle = ultimate"
-    - "perlica: ultimate > battle > combo"
-    - "antal: battle = ultimate > combo"
+    - "avywenna: ultimate > battle > combo"
+    - "arclight: combo > battle > attack"
+    - "perlica: battle > combo"
+    - "antal: combo"
   std_steps:
-    - "#1 perlica battle"
-    - "#2 perlica combo"
+    - "#1 perlica combo"
+    - "#2 arclight combo"
     - "#3 avywenna combo"
-    - "#4 antal combo"
-    - "#5 arclight combo"
-    - "#6 arclight battle"
-    - "#7 antal battle"
-    - "#8 arclight combo"
-    - "#9 perlica battle"
-    - "#10 perlica battle"
-    - "#11 avywenna combo"
-    - "#12 avywenna battle"
-    - "#13 perlica combo"
-    - "#14 arclight combo"
-    - "#15 perlica battle"
-    - "#16 avywenna combo"
-    - "#17 antal combo"
-    - "#18 arclight ultimate"
-    - "#19 antal ultimate"
-    - "#20 avywenna ultimate"
-    - "#21 perlica ultimate"
-    - "#22 arclight combo"
+    - "#4 arclight battle"
+    - "#5 avywenna battle"
+    - "#6 perlica battle"
+    - "#7 arclight combo"
+    - "#8 avywenna ultimate"
+    - "#9 antal combo"
 pulse_zhuang_fangyi_arclight:
   easy:
     main_control: zhuang_fangyi

@@ -80,9 +80,6 @@
                   alt={m.name}
                   class="fpb-mini-img"
                 />
-                {#if m.isMainControl}
-                  <span class="fpb-main-pip" aria-hidden="true"></span>
-                {/if}
                 <span
                   class="fpb-rarity-bar"
                   aria-hidden="true"
@@ -139,10 +136,6 @@
   }
   .fpb-mini.is-active { border-color: rgba(255, 255, 255, 0.25); }
   :global(.fpb-mini-img) { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
-  .fpb-main-pip {
-    position: absolute; top: 0; left: 0; width: 6px; height: 6px;
-    border-bottom-right-radius: 2px; background: var(--accent-bright);
-  }
   .fpb-rarity-bar { position: absolute; inset-inline: 0; bottom: 0; height: 1.5px; }
   .fpb-chip-lbl { display: inline-flex; align-items: center; gap: 0.25rem; padding-right: 0.125rem; }
   .fpb-grp-dot { width: 6px; height: 6px; flex-shrink: 0; border-radius: 999px; }
