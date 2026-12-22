@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount } from "svelte";
@@ -8,7 +7,6 @@
   import { getShipCatalogOperator } from "#lib/domains/dijiang/catalog";
   import {
     OPERATOR_META,
-    resolveOperatorId,
     type OperatorId,
   } from "#lib/domains/operators/operators.gen";
   import { getPlannerOperators } from "#lib/domains/planner/catalog";
@@ -19,10 +17,11 @@
   } from "#lib/domains/roster/profile";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { WEAPON_TYPE_LABEL } from "#lib/utils/format";
+  import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import VisionImportModal from "#lib/components/game/VisionImportModal.svelte";
-  import RosterBatchActions from "./RosterBatchActions.svelte";
-  import RosterFilterBar, { type OwnedFilter, type RarityFilter } from "./RosterFilterBar.svelte";
-  import RosterOperatorCard from "./RosterOperatorCard.svelte";
+  import OperatorFilterBar, { type OwnedFilter, type RarityFilter } from "./OperatorFilterBar.svelte";
+  import OperatorGridCard from "./OperatorGridCard.svelte";
+  import OperatorToolbar from "./OperatorToolbar.svelte";
 
   const operators = getPlannerOperators();
   let query = $state("");
@@ -30,18 +29,13 @@
   let rarityFilter = $state<RarityFilter>("all");
   let elementFilter = $state("all");
   let roomFilter = $state("all");
-  let expandAll = $state(false);
-  let expandedIds = $state<string[]>([]);
+  let batchMode = $state(false);
   let visionOpen = $state(false);
 
   onMount(() => {
     const initialQuery = page.url.searchParams.get("q") ?? "";
     if (initialQuery && !query) {
       query = initialQuery;
-      const matchedId = resolveOperatorId(initialQuery);
-      if (matchedId && !expandedIds.includes(matchedId)) {
-        expandedIds = [...expandedIds, matchedId];
-      }
     }
     if (page.url.searchParams.get("vision") === "1") {
       visionOpen = true;
@@ -51,22 +45,26 @@
     }
   });
 
-  export const snapshot: Snapshot<{ query: string; filter: string; expandedIds: string[] }> = {
+  export const snapshot: Snapshot<{ query: string; filter: string; batchMode: boolean }> = {
     capture: () => ({
       query,
-      filter: JSON.stringify({ owned: ownedFilter, rarity: rarityFilter, element: elementFilter, room: roomFilter, expandAll }),
-      expandedIds: [...expandedIds],
+      filter: JSON.stringify({
+        owned: ownedFilter,
+        rarity: rarityFilter,
+        element: elementFilter,
+        room: roomFilter,
+      }),
+      batchMode,
     }),
     restore: (saved) => {
       query = saved.query ?? "";
-      expandedIds = Array.isArray(saved.expandedIds) ? saved.expandedIds : [];
+      batchMode = Boolean(saved.batchMode);
       try {
         const p = JSON.parse(saved.filter) as Record<string, unknown>;
         if (p.owned === "all" || p.owned === "owned" || p.owned === "unowned") ownedFilter = p.owned;
         if (p.rarity === "all" || p.rarity === "6" || p.rarity === "5" || p.rarity === "4") rarityFilter = p.rarity;
         if (typeof p.element === "string") elementFilter = p.element;
         if (typeof p.room === "string") roomFilter = p.room;
-        if (typeof p.expandAll === "boolean") expandAll = p.expandAll;
       } catch {
         // Ignore malformed snapshot payload
       }
@@ -81,8 +79,6 @@
     else url.searchParams.delete("q");
     if (url.href !== page.url.href) void replaceState(url, page.state);
   }
-
-  const expandedSet = $derived(new Set(expandedIds));
 
   const stats = $derived.by(() => {
     let owned = 0;
@@ -112,17 +108,6 @@
       return hay.includes(q);
     });
   });
-
-  function toggleCardExpand(id: OperatorId) {
-    if (expandAll) {
-      expandAll = false;
-      expandedIds = operators.filter((o) => o.id !== id).map((o) => o.id);
-    } else if (expandedSet.has(id)) {
-      expandedIds = expandedIds.filter((x) => x !== id);
-    } else {
-      expandedIds = [...expandedIds, id];
-    }
-  }
 
   function handleApplyVisionRoster(
     updates: Array<{ id: OperatorId; elite: number; level: number }>,
@@ -157,23 +142,19 @@
 </script>
 
 <svelte:head>
-  <title>干员名册 | efkit</title>
+  <title>干员 | efkit</title>
 </svelte:head>
 
-<div class="ros-page">
-  <section data-tour="roster-toolbar" class="ef-panel ros-toolbar">
-    <RosterBatchActions
+<div class="ops-page">
+  <section data-tour="roster-toolbar" class="ef-panel ops-toolbar">
+    <OperatorToolbar
       ownedCount={stats.owned}
       totalCount={stats.total}
       e4Count={stats.e4}
-      {expandAll}
-      onToggleExpandAll={() => {
-        expandAll = !expandAll;
-        if (!expandAll) expandedIds = [];
-      }}
+      bind:batchMode
       onOpenVision={() => (visionOpen = true)}
     />
-    <RosterFilterBar
+    <OperatorFilterBar
       {query}
       bind:ownedFilter
       bind:rarityFilter
@@ -201,13 +182,9 @@
       </button>
     </div>
   {:else}
-    <div class="ros-grid">
+    <div class={["ops-grid", batchMode && "is-batch"]}>
       {#each filtered as op (op.id)}
-        <RosterOperatorCard
-          {op}
-          expanded={expandAll || expandedSet.has(op.id)}
-          onToggleExpand={() => toggleCardExpand(op.id)}
-        />
+        <OperatorGridCard {op} {batchMode} />
       {/each}
     </div>
   {/if}
@@ -216,9 +193,13 @@
 </div>
 
 <style>
-  .ros-page { display: flex; flex-direction: column; gap: 1rem; }
-  .ros-toolbar { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 1rem; }
-  .ros-grid { display: grid; grid-template-columns: 1fr; gap: 0.75rem; align-items: start; }
-  @media (min-width: 768px) { .ros-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (min-width: 1280px) { .ros-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .ops-page { display: flex; flex-direction: column; gap: 0.875rem; max-width: 76rem; margin: 0 auto; }
+  .ops-toolbar { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 1rem; }
+  .ops-grid { display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 0.625rem; }
+  @media (min-width: 520px) { .ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 900px) { .ops-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (min-width: 1200px) { .ops-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .ops-grid.is-batch { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+  @media (min-width: 768px) { .ops-grid.is-batch { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 1200px) { .ops-grid.is-batch { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 </style>

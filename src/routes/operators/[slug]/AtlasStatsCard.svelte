@@ -19,9 +19,11 @@
   let {
     entry,
     rosterEntry,
+    onOpenBuild,
   }: {
     entry: OperatorAtlasEntry;
     rosterEntry?: OperatorProfileEntry;
+    onOpenBuild?: () => void;
   } = $props();
 
   let statMode = $state<"lv90" | "lv80" | "roster" | "custom">("lv90");
@@ -89,7 +91,7 @@
       <div class="asc-presets">
         <button type="button" class={["ef-btn ef-btn--xs", effectiveMode === "lv90" && "ef-btn--dark"]} onclick={() => (statMode = "lv90")}>精四 90</button>
         <button type="button" class={["ef-btn ef-btn--xs", effectiveMode === "lv80" && "ef-btn--dark"]} onclick={() => (statMode = "lv80")}>精三 80</button>
-        <button type="button" class={["ef-btn ef-btn--xs", effectiveMode === "roster" && "ef-btn--dark"]} disabled={!isOwned} onclick={() => (statMode = "roster")}>我的名册</button>
+        <button type="button" class={["ef-btn ef-btn--xs", effectiveMode === "roster" && "ef-btn--dark"]} disabled={!isOwned} onclick={() => (statMode = "roster")}>当前练度</button>
       </div>
       <StageLevelControl
         stageLabels={ELITE_LABELS}
@@ -187,9 +189,16 @@
 <section class="ef-card ef-card--compact">
   <div class="ef-sec-head asc-head">
     <h3 class="ef-sec-title">帝江号基建技能</h3>
-    <a href="/dijiang" class="ef-btn ef-btn--xs">
-      <Building2 size={12} /><span>前往排班</span>
-    </a>
+    <div class="asc-ship-actions">
+      {#if onOpenBuild}
+        <button type="button" class="ef-btn ef-btn--xs" onclick={onOpenBuild}>
+          调整节点
+        </button>
+      {/if}
+      <a href="/dijiang" class="ef-btn ef-btn--xs">
+        <Building2 size={12} /><span>前往排班</span>
+      </a>
+    </div>
   </div>
   {#if shipOp && shipOp.skills.length > 0}
     <div class="ef-grid-2--md asc-ship-grid">
@@ -232,6 +241,7 @@
   .asc-pot-row { padding: 0.5rem 0; border-bottom: 1px solid var(--border-subtle); }
   .asc-pot-row:first-child { padding-top: 0; }
   .asc-pot-row:last-child { padding-bottom: 0; border-bottom: 0; }
+  .asc-ship-actions { display: inline-flex; align-items: center; gap: 0.35rem; }
   .asc-ship-grid { gap: 0.5rem; }
   .asc-base-row { display: flex; align-items: flex-start; gap: 0.625rem; }
   :global(.asc-base-ic) { width: 1.75rem; height: 1.75rem; border-radius: 4px; background: var(--surface); object-fit: contain; padding: 2px; flex-shrink: 0; }

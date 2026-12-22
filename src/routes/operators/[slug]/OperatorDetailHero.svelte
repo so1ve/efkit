@@ -1,0 +1,179 @@
+<script lang="ts">
+  import { ArrowRight, Check, Plus, SlidersHorizontal, Swords } from "@lucide/svelte";
+  import { ATTR_LABELS, ELEMENT_COLORS, ELEMENT_LABELS } from "#lib/domains/combat/catalog";
+  import type { OperatorAtlasEntry } from "#lib/domains/operators/atlas";
+  import { defaultWeaponForOperator, getPlannerCatalog } from "#lib/domains/planner/catalog";
+  import { formatSkillLevel } from "#lib/domains/planner/constants";
+  import { computeGoalCost } from "#lib/domains/planner/cost";
+  import { resolveGoalWithRoster, type UpgradeGoal } from "#lib/domains/planner/goal";
+  import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
+  import { combatOperatorHref, plannerHref } from "#lib/routes";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import { getWeaponPicture } from "#lib/utils/assets/weapons";
+  import { ELITE_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+
+  let {
+    entry,
+    rosterEntry,
+    plannedGoal,
+    activeTab,
+    onSelectTab,
+  }: {
+    entry: OperatorAtlasEntry;
+    rosterEntry?: OperatorProfileEntry;
+    plannedGoal?: UpgradeGoal;
+    activeTab: "dossier" | "build";
+    onSelectTab: (tab: "dossier" | "build") => void;
+  } = $props();
+
+  const op = $derived(entry.op);
+  const isOwned = $derived(Boolean(rosterEntry?.owned));
+  const effectiveWeaponId = $derived(rosterEntry?.weaponId || defaultWeaponForOperator(op.id));
+  const curWpn = $derived(
+    effectiveWeaponId ? getPlannerCatalog().weapons[effectiveWeaponId] : undefined,
+  );
+  const resolvedGoal = $derived(
+    plannedGoal ? resolveGoalWithRoster(plannedGoal, rosterEntry) : null,
+  );
+  const plannedCost = $derived(
+    plannedGoal ? computeGoalCost(plannedGoal, rosterEntry) : null,
+  );
+  const skillSummary = $derived.by(() => {
+    if (!rosterEntry) return "";
+    const allSame = rosterEntry.skills.every((v) => v === rosterEntry.skills[0]);
+    return allSame
+      ? `四技能 ${formatSkillLevel(rosterEntry.skills[0])}`
+      : `技能 ${rosterEntry.skills.map(formatSkillLevel).join("/")}`;
+  });
+</script>
+
+<section class="ef-panel odh-card">
+  <div class="odh-top">
+    <div class="odh-id">
+      <div class="odh-portrait">
+        <OperatorAvatar name={op.id} size="xl" />
+        <span class="odh-rbar" aria-hidden="true" style:background={rarityColorVar(op.rarity)}></span>
+      </div>
+      <div class="odh-meta">
+        <div class="odh-name-line">
+          <h1>{op.name}</h1>
+          <span class="odh-en">{op.enName}</span>
+          <span class="odh-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>
+            {op.rarity}★
+          </span>
+        </div>
+        <div class="odh-tags">
+          <span class="ef-badge" style:color={ELEMENT_COLORS[op.element]}>
+            {ELEMENT_LABELS[op.element]}
+          </span>
+          {#if entry.professionLabel}
+            <span class="ef-badge">{entry.professionLabel}</span>
+          {/if}
+          <span class="ef-badge">{WEAPON_TYPE_LABEL[op.weaponType] ?? "武器"}</span>
+          <span class="ef-badge">
+            主 {ATTR_LABELS[op.mainAttr]} / 副 {ATTR_LABELS[op.subAttr]}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div data-tour="atlas-links" class="odh-links">
+      <a href={combatOperatorHref(op.id)} class="ef-btn ef-btn--primary">
+        <Swords size={14} /><span>进入排轴</span>
+      </a>
+      <button
+        type="button"
+        class={["ef-btn", Boolean(plannedGoal) && "is-planned"]}
+        onclick={() => plannerStore.toggleOperator(op.id, effectiveWeaponId || undefined)}
+      >
+        {#if plannedGoal}
+          <Check size={14} /><span>已在养成</span>
+        {:else}
+          <Plus size={14} /><span>加入养成</span>
+        {/if}
+      </button>
+      <button
+        type="button"
+        aria-pressed={isOwned}
+        class={["ef-btn", isOwned && "ef-btn--dark"]}
+        onclick={() => rosterStore.updateEntry(op.id, { owned: !isOwned })}
+      >
+        {#if isOwned}<Check size={14} /><span>已持有</span>{:else}<Plus size={14} /><span>未持有</span>{/if}
+      </button>
+    </div>
+  </div>
+
+  <div class="odh-strip tabular-nums">
+    <button
+      type="button"
+      class={["odh-pill", activeTab === "build" && "is-active"]}
+      onclick={() => onSelectTab("build")}
+    >
+      <SlidersHorizontal size={12} />
+      {#if isOwned && rosterEntry}
+        <strong class="odh-seg">{ELITE_LABELS[rosterEntry.elite] ?? `E${rosterEntry.elite}`} Lv.{rosterEntry.level}</strong>
+        <span class="ef-divider-slash" aria-hidden="true">/</span>
+        <span class="odh-seg">{skillSummary}</span>
+        {#if curWpn}
+          <span class="ef-divider-slash" aria-hidden="true">/</span>
+          <span class="odh-wpn-seg">
+            <EnhancedImg picture={getWeaponPicture(curWpn.icon)} alt="" class="odh-wpn-ic" />
+            <span class="ef-trunc">{curWpn.name}</span>
+            <span class="odh-seg">Lv.{rosterEntry.weaponLevel}</span>
+          </span>
+        {/if}
+      {:else}
+        <span>未持有，点此记录个人练度</span>
+      {/if}
+    </button>
+
+    {#if resolvedGoal && plannedCost}
+      <a href={plannerHref()} class="odh-goal-link">
+        <span>养成规划 E{resolvedGoal.curElite} Lv.{resolvedGoal.curLevel} → E{resolvedGoal.targetElite} Lv.{resolvedGoal.targetLevel}（约 {Math.ceil(plannedCost.sanityEquiv)} 理智）</span>
+        <ArrowRight size={12} />
+      </a>
+    {/if}
+  </div>
+</section>
+
+<style>
+  .odh-card { padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
+  .odh-top { display: flex; flex-direction: column; gap: 0.75rem; }
+  @media (min-width: 640px) { .odh-top { flex-direction: row; align-items: flex-start; justify-content: space-between; } }
+  .odh-id { display: flex; align-items: center; gap: 0.875rem; min-width: 0; }
+  .odh-portrait { position: relative; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); flex-shrink: 0; }
+  .odh-rbar { position: absolute; inset-inline: 0; bottom: 0; height: 3px; }
+  .odh-meta { min-width: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+  .odh-name-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
+  .odh-name-line h1 { margin: 0; font-size: 1.25rem; font-weight: 800; color: var(--ink); letter-spacing: -0.01em; }
+  .odh-en { font-size: 0.75rem; color: var(--ink-muted); }
+  .odh-rarity { font-size: 0.875rem; font-weight: 700; }
+  .odh-tags { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .odh-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+  .is-planned { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); font-weight: 600; }
+  .odh-strip {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;
+    padding-top: 0.625rem; border-top: 1px solid var(--border-subtle);
+  }
+  .odh-pill {
+    display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.35rem;
+    min-width: 0; max-width: 100%; text-align: left;
+    padding: 0.3rem 0.6rem; border-radius: var(--radius-xs);
+    border: 1px solid var(--border-subtle); background: var(--surface-subtle);
+    font-size: 0.72rem; color: var(--ink-secondary);
+    transition: border-color 0.12s ease, color 0.12s ease;
+  }
+  .odh-pill:hover, .odh-pill.is-active { border-color: var(--border-strong); color: var(--ink); }
+  .odh-pill strong { color: var(--ink); }
+  .odh-seg { white-space: nowrap; flex-shrink: 0; }
+  .odh-wpn-seg { display: inline-flex; align-items: center; gap: 0.25rem; min-width: 0; max-width: 100%; }
+  :global(.odh-wpn-ic) { width: 0.95rem; height: 0.95rem; object-fit: contain; flex-shrink: 0; }
+  .odh-goal-link {
+    display: inline-flex; align-items: center; gap: 0.3rem;
+    font-size: 0.72rem; font-weight: 600; color: var(--ink-secondary);
+  }
+  .odh-goal-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+</style>

@@ -8,6 +8,7 @@
   import type { AtlasSkillEntry } from "#lib/domains/operators/atlas";
   import { formatSkillLevel } from "#lib/domains/planner/constants";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import ScrollArea from "#lib/components/ui/ScrollArea.svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
 
@@ -167,7 +168,7 @@
       </div>
 
       {#if showCompareTable}
-        <div class="sk-table-wrap">
+        <ScrollArea axis="x" class="sk-table-wrap">
           <table class="ef-table ef-table--compact sk-table tabular-nums">
             <thead>
               <tr>
@@ -194,7 +195,7 @@
               {/each}
             </tbody>
           </table>
-        </div>
+        </ScrollArea>
       {:else}
         <div class="sk-sum-grid">
           {#each visibleSummaryRows as r (r.id)}
@@ -227,7 +228,7 @@
   .sk-effect-label { font-size: 0.65rem; font-weight: 600; color: var(--ink-muted); }
   .sk-nums { margin-top: 0.75rem; padding-top: 0.625rem; border-top: 1px solid var(--border-subtle); }
   .sk-nums-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.4rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
-  .sk-table-wrap { overflow-x: auto; border-radius: 4px; border: 1px solid var(--border-subtle); }
+  :global(.sk-table-wrap) { border-radius: 4px; border: 1px solid var(--border-subtle); }
   .sk-table { min-width: 300px; font-size: 0.6875rem; }
   .sk-table th, .sk-table td { text-align: right; }
   .sk-table th:first-child { text-align: left; }

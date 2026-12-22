@@ -4,7 +4,6 @@
   import { onMount } from "svelte";
   import {
     ArrowRight,
-    BookOpen,
     Building2,
     Camera,
     Crosshair,
@@ -102,14 +101,6 @@
       summary: `中枢 Lv.${dijiangStore.config.levels.center} | ${mfgSummary} | 培养 ${dijiangStore.config.grow.crystal}/${dijiangStore.config.grow.fungus}/${dijiangStore.config.grow.mineral}`,
       icon: Building2,
     },
-    {
-      id: "operators",
-      href: "/operators",
-      label: "干员图鉴",
-      description: "36 名干员基础曲线、技能倍率、连携触发规则、潜能与推荐配队查询。",
-      summary: "覆盖全 36 名干员，直连排轴、基质与养成",
-      icon: BookOpen,
-    },
   ]);
 
 </script>
@@ -162,10 +153,10 @@
 
   <section class="ef-panel hub-account" aria-label="账号底表与本地档案">
     <div class="hub-account-links">
-      <a href="/roster" class="hub-stat-link">
+      <a href="/operators" class="hub-stat-link">
         <Users size={16} />
         <div class="hub-stat-meta">
-          <span class="hub-stat-label">干员名册</span>
+          <span class="hub-stat-label">干员名册与图鉴</span>
           <span class="hub-stat-val font-display-num">
             {rosterStore.ownedCount} / {rosterStore.totalCount}
           </span>
@@ -183,9 +174,9 @@
     </div>
 
     <div class="hub-account-actions">
-      <a href="/roster?vision=1" class="ef-btn ef-btn--sm">
+      <a href="/operators?vision=1" class="ef-btn ef-btn--sm">
         <Camera size={14} />
-        <span>截图识别名册</span>
+        <span>截图识别干员</span>
       </a>
       <a href="/inventory?vision=1" class="ef-btn ef-btn--sm">
         <Camera size={14} />
@@ -245,8 +236,7 @@
     .hub-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (min-width: 1024px) {
-    .hub-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .hub-card--accent { grid-column: span 2; }
+    .hub-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   .hub-card {
     display: flex;

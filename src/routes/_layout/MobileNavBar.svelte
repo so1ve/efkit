@@ -1,6 +1,5 @@
 <script lang="ts">
   import {
-    BookOpen,
     Building2,
     Crosshair,
     Package,
@@ -19,8 +18,7 @@
     planner: TrendingUp,
     essence: Crosshair,
     dijiang: Building2,
-    operators: BookOpen,
-    roster: Users,
+    operators: Users,
     inventory: Package,
   };
 </script>
@@ -60,7 +58,7 @@
     bottom: 0;
     z-index: var(--z-nav);
     display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     height: calc(52px + env(safe-area-inset-bottom));
     padding-bottom: env(safe-area-inset-bottom);
     border-top: 1px solid var(--border-strong);

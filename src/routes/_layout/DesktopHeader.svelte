@@ -48,7 +48,7 @@
     if (id === "planner") {
       return plannerStore.activeGoalCount > 0 ? plannerStore.activeGoalCount : null;
     }
-    if (id === "roster") {
+    if (id === "operators") {
       return rosterStore.ownedCount;
     }
     return null;

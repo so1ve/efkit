@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
   import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import SearchInput from "#lib/components/ui/SearchInput.svelte";
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
@@ -37,11 +38,11 @@
 
   const ELEMENT_OPTIONS: readonly FilterChipOption<string>[] = [
     { key: "all", label: "全属性" },
-    { key: "Physical", label: "物理" },
-    { key: "Fire", label: "灼热" },
-    { key: "Cryst", label: "寒冷" },
-    { key: "Pulse", label: "电磁" },
-    { key: "Natural", label: "自然" },
+    { key: "Physical", label: "物理", color: ELEMENT_COLORS.Physical },
+    { key: "Fire", label: "灼热", color: ELEMENT_COLORS.Fire },
+    { key: "Cryst", label: "寒冷", color: ELEMENT_COLORS.Cryst },
+    { key: "Pulse", label: "电磁", color: ELEMENT_COLORS.Pulse },
+    { key: "Natural", label: "自然", color: ELEMENT_COLORS.Natural },
   ];
 
   const ROOM_OPTIONS = [

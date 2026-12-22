@@ -8,7 +8,7 @@
     maxSkillForElite,
   } from "#lib/domains/planner/constants";
   import type { ResolvedUpgradeGoal, UpgradeGoal } from "#lib/domains/planner/goal";
-  import { rosterSearchHref } from "#lib/routes";
+  import { operatorBuildHref } from "#lib/routes";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { clamp } from "#lib/utils/math";
   import SkillLevelSelect from "#lib/components/game/SkillLevelSelect.svelte";
@@ -72,8 +72,8 @@
       <span class="ef-divider-slash">/</span>
       技能 {resolved.curSkills.map(formatSkillLevel).join(" / ")}
     </span>
-    <a href={rosterSearchHref(goal.operatorId)} class="ef-btn ef-btn--xs">
-      <ExternalLink size={11} /><span>去名册改起点</span>
+    <a href={operatorBuildHref(goal.operatorId)} class="ef-btn ef-btn--xs">
+      <ExternalLink size={11} /><span>去干员页改练度</span>
     </a>
   </div>
 

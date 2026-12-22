@@ -87,7 +87,7 @@
         <span class="dj-muted tabular-nums">+{ownedOperators.length - 6}</span>
       {/if}
     </div>
-    <a href="/roster" class="dj-roster-link">去干员名册详细维护</a>
+    <a href="/operators" class="dj-roster-link">去干员页详细维护</a>
   </section>
 
   <section data-tour="facilities" class="dj-cfg-sec">

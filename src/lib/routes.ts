@@ -11,7 +11,6 @@ export type AppRouteId =
   | "essence"
   | "dijiang"
   | "operators"
-  | "roster"
   | "inventory";
 
 export type ToolRouteId = Exclude<AppRouteId, "home">;
@@ -71,21 +70,11 @@ export const ROUTES: readonly RouteMeta[] = [
   {
     id: "operators",
     href: "/operators",
-    label: "干员图鉴",
-    shortLabel: "图鉴",
+    label: "干员",
+    shortLabel: "干员",
     group: "data",
-    title: "干员图鉴 | efkit",
-    description: "36 名干员技能倍率、连携触发条件、潜能与推荐配队",
-    hasTour: true,
-  },
-  {
-    id: "roster",
-    href: "/roster",
-    label: "干员名册",
-    shortLabel: "名册",
-    group: "data",
-    title: "干员名册 | efkit",
-    description: "维护全员持有状态、精阶、技能与武器练度，支持截图识别",
+    title: "干员名册与图鉴 | efkit",
+    description: "维护全员持有状态、精阶与技能，查看 36 名干员技能倍率、潜能与推荐配队",
     hasTour: true,
   },
   {
@@ -114,7 +103,6 @@ export function resolveRouteId(svelteRouteId: string | null | undefined): AppRou
   if (svelteRouteId.startsWith("/essence")) return "essence";
   if (svelteRouteId.startsWith("/dijiang")) return "dijiang";
   if (svelteRouteId.startsWith("/operators")) return "operators";
-  if (svelteRouteId.startsWith("/roster")) return "roster";
   if (svelteRouteId.startsWith("/inventory")) return "inventory";
   return "home";
 }
@@ -124,18 +112,25 @@ export function operatorAtlasHref(idOrName: string): string {
   return id ? `/operators/${OPERATOR_META[id].slug}` : "/operators";
 }
 
+export function operatorBuildHref(idOrName: string): string {
+  const id = resolveOperatorId(idOrName);
+  return id ? `/operators/${OPERATOR_META[id].slug}?tab=build` : "/operators";
+}
+
+export function operatorsHref(opts?: { q?: string; vision?: boolean }): string {
+  const params = new URLSearchParams();
+  if (opts?.q?.trim()) params.set("q", opts.q.trim());
+  if (opts?.vision) params.set("vision", "1");
+  const qs = params.toString();
+  return qs ? `/operators?${qs}` : "/operators";
+}
+
 export function combatPresetHref(presetId: string): string {
   return `/combat?preset=${encodeURIComponent(presetId)}`;
 }
 
 export function combatOperatorHref(operatorId: OperatorId): string {
   return `/combat?op=${encodeURIComponent(OPERATOR_META[operatorId].slug)}`;
-}
-
-export function rosterSearchHref(idOrName: string): string {
-  const id = resolveOperatorId(idOrName);
-  const q = id ? OPERATOR_META[id].name : idOrName;
-  return `/roster?q=${encodeURIComponent(q)}`;
 }
 
 export function essenceFocusHref(weaponId: string): string {

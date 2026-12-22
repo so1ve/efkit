@@ -34,7 +34,7 @@ export function buildTourSteps(
           popover: {
             title: "工具与底表自动互通",
             description:
-              "左侧「连携排轴 / 养成规划 / 基质联刷 / 帝江号排班」是计算工具，右侧「干员图鉴 / 干员名册 / 材料仓库」是账号底表与资料。底表改一次，各工具自动生效。",
+              "左侧「连携排轴 / 养成规划 / 基质联刷 / 帝江号排班」是计算工具，右侧「干员 / 材料仓库」是账号底表与资料。底表改一次，各工具自动生效。",
             side: "bottom",
             align: "start",
           },
@@ -185,50 +185,6 @@ export function buildTourSteps(
         },
       ];
 
-    case "roster":
-      return [
-        {
-          element: () => findVisibleElement('[data-tour="roster-vision"]'),
-          popover: {
-            title: "一键截图识别干员名册",
-            description:
-              "打开游戏干员列表截图后点此粘贴（Ctrl+V）或拖入图片，纯浏览器本地匹配干员头像并读取等级，核对无误即可一键写入名册。",
-            side: "bottom",
-            align: "start",
-          },
-        },
-        {
-          element: () => findVisibleElement('[data-tour="roster-toolbar"]'),
-          popover: {
-            title: "批量预设与筛选",
-            description:
-              "老玩家也可先点「全员满级满专三」再取消未持有干员；开荒玩家可点「重置为初始状态」后逐个勾选。右上角随时支持导入/导出完整档案。",
-            side: "bottom",
-            align: "start",
-          },
-        },
-        {
-          element: () => findVisibleElement('[data-tour="roster-card"]'),
-          popover: {
-            title: "第二步：勾选持有与精阶（按需展开微调）",
-            description:
-              "默认只展示最常用的「持有状态 + 精阶 E0-E4 + 等级」，配置排班只需这几项。如果想精确记录四项战斗技能、当前武器或开关基建技能节点，点卡片底部的「展开微调」即可。",
-            side: "bottom",
-            align: "start",
-          },
-        },
-        {
-          element: () => findVisibleElement('[data-tour="roster-plan-btn"]'),
-          popover: {
-            title: "第三步：一键送入养成规划",
-            description:
-              "想练哪位干员，直接点卡片右上角的「+ 养成」，就会以当前名册状态为起点加入养成规划队列。",
-            side: "bottom",
-            align: "end",
-          },
-        },
-      ];
-
     case "inventory":
       return [
         {
@@ -270,7 +226,7 @@ export function buildTourSteps(
           popover: {
             title: "第一步：确认可用干员与中枢等级",
             description:
-              "排班器自动读取「干员名册」中已持有的干员与精阶；可点「快速抽屉」就地勾选，或去顶栏「干员名册」集中维护。",
+              "排班器自动读取「干员名册」中已持有的干员与精阶；可点「快速抽屉」就地勾选，或去顶栏「干员」集中维护。",
             side: isCompact ? "bottom" : "right",
             align: "start",
           },
