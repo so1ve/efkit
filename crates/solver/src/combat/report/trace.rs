@@ -5,7 +5,7 @@ use crate::combat::api::{
     TierSolutionReport,
 };
 use crate::combat::build::panel::populate_panel_gear_contributions;
-use crate::combat::catalog::CombatCatalogIndex;
+use crate::combat::catalog::CATALOG;
 use crate::combat::engine::scheduler::{SimulationResult, execute_program};
 use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::plan::energy::compute_slot_charge_reports;
@@ -144,7 +144,6 @@ pub fn build_cue_sections(
 }
 
 pub struct TierReportInput<'a> {
-    pub catalog: &'static CombatCatalogIndex,
     pub tier: TierKey,
     pub squad: &'a [SquadSlotStatic],
     pub incumbent_inputs: &'a [SlotLoadoutInput],
@@ -161,7 +160,6 @@ pub struct TierReportInput<'a> {
 
 pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionReport {
     let TierReportInput {
-        catalog,
         tier,
         squad,
         incumbent_inputs,
@@ -188,7 +186,6 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
     let charge_by_slot = compute_slot_charge_reports(squad, &sim.world, &program, scenario);
     let mastery_by_slot = if evaluate_res_curve {
         compute_squad_mastery_priorities(&MasteryPriorityCtx {
-            catalog,
             squad,
             chosen_inputs,
             base_sim: &sim,
@@ -298,7 +295,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
     };
     let burst_elapsed_dps = burst_damage / ((burst_elapsed_ms as f64) / 1000.0);
 
-    let enemy_hp = catalog.enemy_hp(&target.enemy_id, target.level);
+    let enemy_hp = CATALOG.enemy_hp(&target.enemy_id, target.level);
     let hp_cut_pct = if enemy_hp > 0.0 {
         (total_damage / enemy_hp) * 100.0
     } else {
@@ -316,8 +313,8 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         };
         by_operator.push(OperatorContributionReport {
             slot: s.slot,
-            operator_id: s.operator_id.clone(),
-            operator_name: s.operator_name.clone(),
+            operator_id: s.operator_id.to_string(),
+            operator_name: s.operator_name.to_string(),
             element: s.panel.report.element,
             direct_damage: st.direct_damage,
             reaction_damage: st.reaction_damage,
@@ -339,8 +336,8 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         let cur = &chosen_inputs[slot_idx];
         squad_loadout.push(SlotGearChoice {
             slot: s.slot,
-            operator_id: s.operator_id.clone(),
-            operator_name: s.operator_name.clone(),
+            operator_id: s.operator_id.to_string(),
+            operator_name: s.operator_name.to_string(),
             weapon_id: cur.weapon_id.clone(),
             equip_ids: cur.equip_ids.clone(),
             changed_weapon: cur.weapon_id != inc.weapon_id,
@@ -348,7 +345,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         });
         let mut rep = s.panel.report.clone();
         if evaluate_res_curve {
-            populate_panel_gear_contributions(catalog, cur, s.panel.op_idx, &mut rep);
+            populate_panel_gear_contributions(cur, s.panel.op_idx, &mut rep);
         }
         panels.push(rep);
     }
@@ -442,7 +439,13 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
 
     let (ctrl_fslot, ctrl_id, ctrl_name) = squad
         .get(controller_slot as usize)
-        .map(|s| (s.slot, s.operator_id.clone(), s.operator_name.clone()))
+        .map(|s| {
+            (
+                s.slot,
+                s.operator_id.to_string(),
+                s.operator_name.to_string(),
+            )
+        })
         .unwrap_or((0, String::new(), String::new()));
 
     TierSolutionReport {

@@ -3,7 +3,7 @@ use rustc_hash::FxHashMap;
 use crate::combat::api::{
     AttrKey, Elem, GearStatContributionReport, OperatorPanelReport, SlotLoadoutInput,
 };
-use crate::combat::catalog::CombatCatalogIndex;
+use crate::combat::catalog::CATALOG;
 use crate::combat::operators::{CompileView, DiscoveredOpIdx, compile_discovered_kit};
 
 use super::stats::{
@@ -245,11 +245,11 @@ impl StatSink for ContributionStatSink<'_> {
 }
 
 pub fn populate_panel_gear_contributions(
-    catalog: &'static CombatCatalogIndex,
     loadout: &SlotLoadoutInput,
     op_idx: DiscoveredOpIdx,
     report: &mut OperatorPanelReport,
 ) {
+    let catalog = &*CATALOG;
     let Some(op) = catalog.resolve_operator(loadout.operator_key()) else {
         return;
     };
@@ -292,7 +292,7 @@ pub fn populate_panel_gear_contributions(
     }
 
     // 2. Active 3-Piece Set Bonus (via shared resolve_active_suit + SuitStaticBonus)
-    if let Some(suit) = resolve_active_suit(catalog, &loadout.equip_ids) {
+    if let Some(suit) = resolve_active_suit(&loadout.equip_ids) {
         let mut sink = ContributionStatSink {
             rows: &mut rows,
             src: ContributionSrc::Suit,

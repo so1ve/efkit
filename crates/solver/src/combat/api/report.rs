@@ -106,23 +106,20 @@ pub struct SlotGearChoice {
     pub changed_equips: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ChargeStatusKind {
     Surplus,
     Tight,
     Deficit,
+    #[default]
     NoTarget,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct SlotChargeReport {
     pub slot: u8,
     pub operator_id: String,
@@ -139,8 +136,30 @@ pub struct SlotChargeReport {
     pub base_from_combo: f64,
     pub base_from_sp_convert: f64,
     pub flat_energy: f64,
-    #[serde(default = "default_true")]
     pub accepts_sp_convert: bool,
+}
+
+impl Default for SlotChargeReport {
+    fn default() -> Self {
+        Self {
+            slot: 0,
+            operator_id: String::new(),
+            operator_name: String::new(),
+            status: ChargeStatusKind::NoTarget,
+            label: String::new(),
+            actual_eff: 0.0,
+            required_eff: 0.0,
+            margin_pct_points: 0.0,
+            ult_cost: 0.0,
+            ult_casts: 0,
+            limiting_cast_label: String::new(),
+            base_from_battle: 0.0,
+            base_from_combo: 0.0,
+            base_from_sp_convert: 0.0,
+            flat_energy: 0.0,
+            accepts_sp_convert: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

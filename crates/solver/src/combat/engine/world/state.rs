@@ -446,7 +446,7 @@ impl WorldState {
         let virt = sw.spend_acc.start_milli
             + sw.spend_acc.flat_milli
             + ((sw.spend_acc.total_base_milli() as f64) * cap_eff).round() as i64;
-        sw.energy_milli.max(virt).min(sw.ult_cost_milli)
+        virt.clamp(sw.energy_milli, sw.ult_cost_milli)
     }
 
     #[inline]

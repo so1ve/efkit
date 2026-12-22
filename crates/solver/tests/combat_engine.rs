@@ -2,12 +2,12 @@ use std::time::Instant;
 
 use endfield_solver::combat;
 use endfield_solver::combat::api::*;
-use endfield_solver::combat::catalog::global_catalog;
+use endfield_solver::combat::catalog::CATALOG;
 use endfield_solver::combat::operators::OperatorId;
 use endfield_solver::solve_combat_json;
 
 fn default_equips() -> [String; 4] {
-    let cat = global_catalog();
+    let cat = &*CATALOG;
     [
         cat.raw.t4_equips[cat.equips_by_part[0][0]].id.clone(),
         cat.raw.t4_equips[cat.equips_by_part[1][0]].id.clone(),
@@ -17,7 +17,7 @@ fn default_equips() -> [String; 4] {
 }
 
 fn default_target() -> TargetInput {
-    let cat = global_catalog();
+    let cat = &*CATALOG;
     TargetInput {
         enemy_id: cat.raw.enemies[0].id.clone(),
         level: 90,
@@ -54,7 +54,7 @@ fn mk_op(name: &str) -> SlotLoadoutInput {
             extra_arts_intensity: 0.0,
         };
     }
-    let cat = global_catalog();
+    let cat = &*CATALOG;
     let op = cat.operator_by_name(name).unwrap();
     SlotLoadoutInput {
         operator_id: op.id.clone(),
@@ -90,7 +90,7 @@ fn mk_op_with_weapon_and_role(
     wpn_override: Option<&str>,
     role: RoleIntent,
 ) -> SlotLoadoutInput {
-    let cat = global_catalog();
+    let cat = &*CATALOG;
     let op = cat.operator_by_name(name).unwrap();
     SlotLoadoutInput {
         operator_id: op.id.clone(),
@@ -121,7 +121,7 @@ fn mk_op_with_weapon_and_role(
 
 #[test]
 fn test_all_36_operators_registered_and_compile() {
-    let cat = global_catalog();
+    let cat = &*CATALOG;
     assert_eq!(
         OperatorId::ALL.len(),
         36,
@@ -404,7 +404,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
 
 #[test]
 fn test_multi_archetype_offmeta_and_physical_teams() {
-    let cat = global_catalog();
+    let cat = &*CATALOG;
     let target = default_target();
 
     // 1. Fire + Off-meta J.E.T. 小刻 (`wpn_lance_0011`) + PureSupport 狼卫 (must NOT steal Fire stacks!)
@@ -481,7 +481,7 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
 
 #[test]
 fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear() {
-    let cat = global_catalog();
+    let cat = &*CATALOG;
     let default_eqs = default_equips();
     let target = default_target();
 

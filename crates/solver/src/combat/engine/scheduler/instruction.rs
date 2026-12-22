@@ -233,16 +233,16 @@ impl<'a> SimStepper<'a> {
             if enable_trace {
                 let fb_op = squad
                     .iter()
-                    .find(|s| inst.matches_operator(&s.operator_id, &s.operator_name))
+                    .find(|s| inst.matches_operator(s.operator_id, s.operator_name))
                     .or_else(|| squad.iter().find(|s| s.slot == inst.slot));
                 cue_records.push(ExecutedCueRecord {
                     press_number: None,
                     resolved_slot: fb_op.map(|s| s.slot).unwrap_or(inst.slot),
                     operator_id: fb_op
-                        .map(|s| s.operator_id.clone())
+                        .map(|s| s.operator_id.to_string())
                         .unwrap_or_else(|| inst.operator_id.clone()),
                     operator_name: fb_op
-                        .map(|s| s.operator_name.clone())
+                        .map(|s| s.operator_name.to_string())
                         .unwrap_or_else(|| inst.operator_name.clone()),
                     action_label: "超出限时".to_string(),
                     short_label: "超时".to_string(),
@@ -273,7 +273,7 @@ impl<'a> SimStepper<'a> {
         // Resolve slot index (prefer matching canonical operator_id / alias, fallback to formation slot `inst.slot`)
         let slot_idx = squad
             .iter()
-            .position(|s| inst.matches_operator(&s.operator_id, &s.operator_name))
+            .position(|s| inst.matches_operator(s.operator_id, s.operator_name))
             .or_else(|| squad.iter().position(|s| s.slot == inst.slot));
 
         let Some(slot_idx) = slot_idx else {
@@ -570,8 +570,8 @@ impl<'a> SimStepper<'a> {
             cue_records.push(ExecutedCueRecord {
                 press_number: Some(self.button_press_count),
                 resolved_slot: squad[slot_idx].slot,
-                operator_id: squad[slot_idx].operator_id.clone(),
-                operator_name: squad[slot_idx].operator_name.clone(),
+                operator_id: squad[slot_idx].operator_id.to_string(),
+                operator_name: squad[slot_idx].operator_name.to_string(),
                 action_label: fallback_lbl.to_owned_string(),
                 short_label: fallback_short.to_string(),
                 form_id: inst.form_id.clone().unwrap_or_default(),
@@ -657,7 +657,7 @@ impl<'a> SimStepper<'a> {
             self.world.slots[slot_idx].ult_cd_until_ms = press_cb + ucd;
         }
         if mv.consumes_combo_prompt {
-            let _ = self.world.consume_one_prompt_for_slot(slot_idx as u8);
+            self.world.consume_one_prompt_for_slot(slot_idx as u8);
         }
         if let Some(base_ccd) = mv.starts_combo_cd_ms {
             let cdr = squad[slot_idx].panel.report.combo_cd_reduction;
@@ -724,7 +724,7 @@ impl<'a> SimStepper<'a> {
             if self.world.trace.enabled {
                 self.world.trace.cinematic_spans.push(CinematicSpan {
                     slot: squad[slot_idx].slot,
-                    operator_name: squad[slot_idx].operator_name.clone(),
+                    operator_name: squad[slot_idx].operator_name.to_string(),
                     label: format!("{} 动画特写", mv.label),
                     start_elapsed_ms: cin_start_el,
                     end_elapsed_ms: cin_end_el,
@@ -742,7 +742,7 @@ impl<'a> SimStepper<'a> {
         if self.world.trace.enabled {
             self.world.trace.actor_spans.push(ActorActionSpan {
                 slot: squad[slot_idx].slot,
-                operator_name: squad[slot_idx].operator_name.clone(),
+                operator_name: squad[slot_idx].operator_name.to_string(),
                 program_index: Some(prog_idx),
                 press_number: Some(self.button_press_count),
                 action: mv.action,
@@ -797,8 +797,8 @@ impl<'a> SimStepper<'a> {
             cue_records.push(ExecutedCueRecord {
                 press_number: Some(self.button_press_count),
                 resolved_slot: squad[slot_idx].slot,
-                operator_id: squad[slot_idx].operator_id.clone(),
-                operator_name: squad[slot_idx].operator_name.clone(),
+                operator_id: squad[slot_idx].operator_id.to_string(),
+                operator_name: squad[slot_idx].operator_name.to_string(),
                 action_label: mv.label.to_owned_string(),
                 short_label: mv.short_label.to_string(),
                 form_id: mv.form_id.to_string(),

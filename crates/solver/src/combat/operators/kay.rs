@@ -48,7 +48,7 @@ impl OperatorKit for Kit {
     type Cue = Cue;
 
     fn compile(view: CompileView) -> Self {
-                let atk_elem = if view.op.skills.attack.desc.contains("物理伤害") {
+                let atk_elem = if view.op.skills.attack.deals_phys {
             Elem::Physical
         } else {
             Elem::Natural
@@ -83,7 +83,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView<'_>) -> DefaultRoleClass {
+    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PureSupport
     }
 
@@ -393,7 +393,7 @@ impl OperatorKit for Kit {
         });
     }
 
-    fn derived_policies(&self, _view: TeamStaticView<'_>, out: &mut Vec<DerivedPolicyMeta>) {
+    fn derived_policies(&self, _view: TeamStaticView, out: &mut Vec<DerivedPolicyMeta>) {
         out.push(DerivedPolicyMeta {
             key: "kay_pickup".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
@@ -403,7 +403,7 @@ impl OperatorKit for Kit {
         });
     }
 
-    fn extra_palette_moves(&self, _view: TeamStaticView<'_>, out: &mut Vec<PaletteExtraMove>) {
+    fn extra_palette_moves(&self, _view: TeamStaticView, out: &mut Vec<PaletteExtraMove>) {
         out.push(PaletteExtraMove {
             action: InstructionActionKind::Pickup,
             form_id: "pickup",

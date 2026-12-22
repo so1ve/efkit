@@ -13,7 +13,7 @@ mod tests {
         Elem, ElemResMap, ResolvedRole, RoleIntent, ScenarioMode, SlotLoadoutInput, TargetInput,
     };
     use crate::combat::build::panel::compute_squad_panels;
-    use crate::combat::catalog::global_catalog;
+    use crate::combat::catalog::CATALOG;
     use crate::combat::engine::world::{PreCompiledSquadTemplate, WorldState};
     use crate::combat::equipment::suits::CompiledSuitPassive;
     use crate::combat::equipment::weapons::CompiledWeaponPassive;
@@ -21,7 +21,7 @@ mod tests {
 
     #[test]
     fn test_broken_dmg_bonus_is_additive_in_dmg_bonus_zone() {
-        let cat = global_catalog();
+        let cat = &*CATALOG;
         let op = cat.operator_by_name("庄方宜").unwrap();
         let inputs = vec![SlotLoadoutInput {
             operator_id: op.id.clone(),
@@ -46,8 +46,8 @@ mod tests {
             extra_ult_charge: 0.0,
             extra_arts_intensity: 0.0,
         }];
-        let panels = compute_squad_panels(cat, &inputs);
-        let tmpl = PreCompiledSquadTemplate::build(cat, &inputs, &panels);
+        let panels = compute_squad_panels(&inputs);
+        let tmpl = PreCompiledSquadTemplate::build(&inputs, &panels);
         let mut squad = tmpl.instantiate_with_roles(
             &panels,
             &[

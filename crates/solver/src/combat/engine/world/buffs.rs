@@ -92,16 +92,14 @@ impl WorldState {
             })
     }
 
-    pub fn consume_one_prompt_for_slot(&mut self, slot: u8) -> Option<ComboOpportunityInstance> {
+    pub fn consume_one_prompt_for_slot(&mut self, slot: u8) {
         let now = self.clock.combat_ms;
         if let Some(pos) = self
             .combo_prompts
             .iter()
             .position(|p| p.owner_slot == slot && p.expires_combat_ms > now)
         {
-            Some(self.combo_prompts.remove(pos))
-        } else {
-            None
+            self.combo_prompts.remove(pos);
         }
     }
 

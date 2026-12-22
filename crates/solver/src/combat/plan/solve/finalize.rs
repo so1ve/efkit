@@ -4,7 +4,6 @@ use crate::combat::api::{
     SlotRoleReport, TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::compute_squad_panels;
-use crate::combat::catalog::CombatCatalogIndex;
 use crate::combat::engine::world::{SquadSlotStatic, compile_squad_static};
 use crate::combat::operators::OperatorId;
 use crate::combat::plan::contract::resolve_squad_roles;
@@ -64,7 +63,6 @@ pub(super) fn is_clean_report(rep: &TierSolutionReport) -> bool {
 pub(super) fn tier_objective_score(
     tier: TierKey,
     scenario: ScenarioMode,
-    primary_slot: Option<u8>,
     report: &TierSolutionReport,
 ) -> f64 {
     let mut score = if scenario == ScenarioMode::Timed {
@@ -85,7 +83,6 @@ pub(super) fn tier_objective_score(
                     .any(|o| o.slot == r.slot && o.ult_casts > 0)
         })
     {
-        let _ = primary_slot;
         score *= 0.25;
     }
     let req_margin = tier.safety_margin_ms() as u32;
@@ -147,8 +144,8 @@ pub(super) fn role_reports_for_squad(
         .iter()
         .map(|s| SlotRoleReport {
             slot: s.slot,
-            operator_id: s.operator_id.clone(),
-            operator_name: s.operator_name.clone(),
+            operator_id: s.operator_id.to_string(),
+            operator_name: s.operator_name.to_string(),
             intent: inputs[s.slot as usize].role_intent,
             resolved: s.role,
             badge: s.role_badge.clone(),
@@ -156,13 +153,10 @@ pub(super) fn role_reports_for_squad(
         .collect()
 }
 
-pub(crate) fn replay_combat(
-    catalog: &'static CombatCatalogIndex,
-    req: &CombatReplayRequest,
-) -> CombatReplayResponse {
-    let panels = compute_squad_panels(catalog, &req.squad);
-    let (roles, role_reports, _) = resolve_squad_roles(catalog, &req.squad, &panels);
-    let squad = compile_squad_static(catalog, &req.squad, &panels, &roles);
+pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
+    let panels = compute_squad_panels(&req.squad);
+    let (roles, role_reports, _) = resolve_squad_roles(&req.squad, &panels);
+    let squad = compile_squad_static(&req.squad, &panels, &roles);
     if squad.is_empty() {
         return CombatReplayResponse::err("请至少编入 1 名干员");
     }
@@ -189,7 +183,6 @@ pub(crate) fn replay_combat(
         .unwrap_or(0) as u8;
 
     let report = build_tier_solution_report(TierReportInput {
-        catalog,
         tier: TierKey::Standard,
         squad: &squad,
         incumbent_inputs: &req.squad,
@@ -206,7 +199,6 @@ pub(crate) fn replay_combat(
 
     let comparison = req.benchmark_program.as_ref().map(|bench_prog| {
         let bench_report = build_tier_solution_report(TierReportInput {
-            catalog,
             tier: TierKey::Standard,
             squad: &squad,
             incumbent_inputs: &req.squad,

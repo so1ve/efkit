@@ -145,7 +145,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView<'_>) -> DefaultRoleClass {
+    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         if self.is_wisd_stance {
             DefaultRoleClass::PrimaryCore
         } else {
@@ -564,7 +564,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn derived_policies(&self, _view: TeamStaticView<'_>, out: &mut Vec<DerivedPolicyMeta>) {
+    fn derived_policies(&self, _view: TeamStaticView, out: &mut Vec<DerivedPolicyMeta>) {
         if self.is_wisd_stance {
             out.push(DerivedPolicyMeta {
                 key: "arcane_prison_detonate".to_string(),
@@ -576,7 +576,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn extra_palette_moves(&self, _view: TeamStaticView<'_>, out: &mut Vec<PaletteExtraMove>) {
+    fn extra_palette_moves(&self, _view: TeamStaticView, out: &mut Vec<PaletteExtraMove>) {
         out.push(PaletteExtraMove {
             action: InstructionActionKind::UltimateP2,
             form_id: "ult_p2",

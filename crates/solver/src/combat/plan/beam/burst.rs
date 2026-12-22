@@ -17,7 +17,7 @@ use super::state::{
     build_policy_map, charge_borrow_cost_damage, compute_charge_profile_bucket,
     make_inflight_probes, make_program_instruction, merge_probed_inflight_moves,
     preferred_steps_bonus, prune_pareto_trajectories, squad_supports_plunge,
-    squad_zero_sp_cancel_forms, steady_state_effective_elapsed_sec_world,
+    squad_zero_sp_cancel_forms,
 };
 
 fn burst_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
@@ -74,15 +74,7 @@ fn score_burst_sim(
 
     let obj = match ctx.scenario {
         ScenarioMode::Timed => eff_dmg,
-        ScenarioMode::HotBurst => eff_dmg / raw_sec,
-        ScenarioMode::Sustained => {
-            let eff_sec = steady_state_effective_elapsed_sec_world(
-                &sim.world,
-                ctx.scenario,
-                ctx.calib.sp_regen_milli_per_sec,
-            );
-            eff_dmg / eff_sec
-        }
+        ScenarioMode::HotBurst | ScenarioMode::Sustained => eff_dmg / raw_sec,
     };
     (obj, req_effs)
 }
@@ -860,7 +852,7 @@ pub fn polish_program_burst_on_squad(
     for (idx, inst) in existing_program[..first_burst].iter().enumerate() {
         let slot_idx = squad
             .iter()
-            .position(|s| inst.matches_operator(&s.operator_id, &s.operator_name))
+            .position(|s| inst.matches_operator(s.operator_id, s.operator_name))
             .or_else(|| squad.iter().position(|s| s.slot == inst.slot))
             .unwrap_or(0);
         if !stepper.step_instruction(idx, inst, false, &mut empty_cues, &mut scratch)

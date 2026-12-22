@@ -93,7 +93,7 @@ impl OperatorKit for Kit {
         false
     }
 
-    fn default_role_class(&self, _view: TeamStaticView<'_>) -> DefaultRoleClass {
+    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PrimaryCore
     }
 

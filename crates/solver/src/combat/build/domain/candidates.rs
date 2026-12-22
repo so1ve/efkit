@@ -2,7 +2,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::combat::api::{AttrKey, Elem, GearScope, ResolvedRole, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::{CompiledSlotPanel, compute_single_slot_panel};
-use crate::combat::catalog::{CatalogEquip, CatalogOperator, CombatCatalogIndex, EquipStatKind};
+use crate::combat::catalog::{CATALOG, CatalogEquip, CatalogOperator, EquipStatKind};
 use crate::combat::engine::world::SlotDamageSensitivity;
 use crate::combat::equipment::suits::SuitProcKind;
 use crate::combat::equipment::weapons::CompiledWeaponPassive;
@@ -42,7 +42,8 @@ pub struct ExactPieceVector {
     pub dims: [f64; EQUIP_VEC_DIMS],
 }
 
-pub fn count_charge_pieces(catalog: &CombatCatalogIndex, equip_ids: &[String; 4]) -> u8 {
+pub fn count_charge_pieces(equip_ids: &[String; 4]) -> u8 {
+    let catalog = &*CATALOG;
     let mut cnt = 0u8;
     for eid in equip_ids {
         if let Some(eq) = catalog.equip_by_id(eid)
@@ -303,13 +304,13 @@ fn pareto_prune_vectors<T: Copy>(
 /// Returns ALL mathematically Pareto-undominated pieces across the 20 stat axes for `part`
 /// (within `suit_filter = Some(sid)`, or across all 200 T4 gold equips when `suit_filter = None`).
 fn pareto_pieces_for_part(
-    catalog: &'static CombatCatalogIndex,
     op: &'static CatalogOperator,
     part: usize,
     forge_idx: usize,
     locked_id: Option<&str>,
     suit_filter: Option<&str>,
 ) -> Vec<usize> {
+    let catalog = &*CATALOG;
     if let Some(lid) = locked_id
         && let Some(&idx) = catalog.equip_idx_by_id.get(lid)
     {
@@ -369,7 +370,6 @@ pub struct EquipTupleQuery<'a> {
 }
 
 pub fn enumerate_compact_equip_tuples_for_suit(
-    catalog: &'static CombatCatalogIndex,
     query: &EquipTupleQuery<'_>,
     all_piece_vecs: &[[f64; EQUIP_VEC_DIMS]],
 ) -> Vec<([u16; 4], [f64; EQUIP_VEC_DIMS])> {
@@ -382,49 +382,20 @@ pub fn enumerate_compact_equip_tuples_for_suit(
     };
 
     let off_parts = [
-        pareto_pieces_for_part(catalog, query.op, 0, query.forge_idx, locked_opt(0), None),
-        pareto_pieces_for_part(catalog, query.op, 1, query.forge_idx, locked_opt(1), None),
-        pareto_pieces_for_part(catalog, query.op, 2, query.forge_idx, locked_opt(2), None),
-        pareto_pieces_for_part(catalog, query.op, 2, query.forge_idx, locked_opt(3), None),
+        pareto_pieces_for_part(query.op, 0, query.forge_idx, locked_opt(0), None),
+        pareto_pieces_for_part(query.op, 1, query.forge_idx, locked_opt(1), None),
+        pareto_pieces_for_part(query.op, 2, query.forge_idx, locked_opt(2), None),
+        pareto_pieces_for_part(query.op, 2, query.forge_idx, locked_opt(3), None),
     ];
     let suit_parts = query.target_suit_id.map(|sid| {
         [
-            pareto_pieces_for_part(
-                catalog,
-                query.op,
-                0,
-                query.forge_idx,
-                locked_opt(0),
-                Some(sid),
-            ),
-            pareto_pieces_for_part(
-                catalog,
-                query.op,
-                1,
-                query.forge_idx,
-                locked_opt(1),
-                Some(sid),
-            ),
-            pareto_pieces_for_part(
-                catalog,
-                query.op,
-                2,
-                query.forge_idx,
-                locked_opt(2),
-                Some(sid),
-            ),
-            pareto_pieces_for_part(
-                catalog,
-                query.op,
-                2,
-                query.forge_idx,
-                locked_opt(3),
-                Some(sid),
-            ),
+            pareto_pieces_for_part(query.op, 0, query.forge_idx, locked_opt(0), Some(sid)),
+            pareto_pieces_for_part(query.op, 1, query.forge_idx, locked_opt(1), Some(sid)),
+            pareto_pieces_for_part(query.op, 2, query.forge_idx, locked_opt(2), Some(sid)),
+            pareto_pieces_for_part(query.op, 2, query.forge_idx, locked_opt(3), Some(sid)),
         ]
     });
     enumerate_compact_equip_tuples_with_precomputed_parts(
-        catalog,
         query.equip_locked,
         &off_parts,
         suit_parts.as_ref(),
@@ -433,12 +404,12 @@ pub fn enumerate_compact_equip_tuples_for_suit(
 }
 
 fn enumerate_compact_equip_tuples_with_precomputed_parts(
-    catalog: &CombatCatalogIndex,
     equip_locked: [bool; 4],
     off_parts: &[Vec<usize>; 4],
     suit_parts: Option<&[Vec<usize>; 4]>,
     all_piece_vecs: &[[f64; EQUIP_VEC_DIMS]],
 ) -> Vec<([u16; 4], [f64; EQUIP_VEC_DIMS])> {
+    let catalog = &*CATALOG;
     let off_b = &off_parts[0];
     let off_h = &off_parts[1];
     let off_a1 = &off_parts[2];
@@ -639,10 +610,8 @@ fn enumerate_compact_equip_tuples_with_precomputed_parts(
 
 /// Enumerates lossless 20D-Pareto `(3 in-suit + 1 off-piece)` tuples for `target_suit_id = Some(sid)`,
 /// or compact Pareto 4-piece scatter tuples for `target_suit_id = None`.
-pub fn enumerate_equip_tuples_for_suit(
-    catalog: &'static CombatCatalogIndex,
-    query: &EquipTupleQuery<'_>,
-) -> Vec<[String; 4]> {
+pub fn enumerate_equip_tuples_for_suit(query: &EquipTupleQuery<'_>) -> Vec<[String; 4]> {
+    let catalog = &*CATALOG;
     let active_attrs = operator_active_attr_mask(query.op, Some(query.op_idx));
     let all_piece_vecs: Vec<[f64; EQUIP_VEC_DIMS]> = catalog
         .raw
@@ -652,7 +621,7 @@ pub fn enumerate_equip_tuples_for_suit(
             compute_exact_piece_vector_with_mask(query.op, active_attrs, eq, query.forge_idx).dims
         })
         .collect();
-    let compact = enumerate_compact_equip_tuples_for_suit(catalog, query, &all_piece_vecs);
+    let compact = enumerate_compact_equip_tuples_for_suit(query, &all_piece_vecs);
     let mut out: Vec<[String; 4]> = compact
         .into_iter()
         .map(|(arr, _)| {
@@ -669,12 +638,12 @@ pub fn enumerate_equip_tuples_for_suit(
 }
 
 pub fn enumerate_weapon_candidates(
-    catalog: &CombatCatalogIndex,
     op: &CatalogOperator,
     slot: &SlotLoadoutInput,
     gear_scope: GearScope,
     include_support_5star: bool,
 ) -> Vec<String> {
+    let catalog = &*CATALOG;
     let mut ids = Vec::new();
     if gear_scope != GearScope::WeaponsAndEquips || slot.weapon_locked {
         if !slot.weapon_id.is_empty() && catalog.raw.weapons.contains_key(&slot.weapon_id) {
@@ -686,24 +655,24 @@ pub fn enumerate_weapon_candidates(
         return ids;
     }
 
-    fn push_wpn(ids: &mut Vec<String>, catalog: &CombatCatalogIndex, op_wpn_type: u8, wid: &str) {
+    let push_wpn = |ids: &mut Vec<String>, wid: &str| {
         if let Some(w) = catalog.raw.weapons.get(wid)
-            && w.weapon_type == op_wpn_type
+            && w.weapon_type == op.weapon_type
             && !ids.iter().any(|x| x == wid)
         {
             ids.push(wid.to_string());
         }
-    }
+    };
 
     // Always put the user's current / default weapon FIRST as the monotonic incumbent baseline!
     if !slot.weapon_id.is_empty() {
-        push_wpn(&mut ids, catalog, op.weapon_type, &slot.weapon_id);
+        push_wpn(&mut ids, &slot.weapon_id);
     }
     for rec in &op.recommended_weapons {
-        push_wpn(&mut ids, catalog, op.weapon_type, rec);
+        push_wpn(&mut ids, rec);
     }
     if !op.default_weapon_id.is_empty() {
-        push_wpn(&mut ids, catalog, op.weapon_type, &op.default_weapon_id);
+        push_wpn(&mut ids, &op.default_weapon_id);
     }
 
     let mut pool: Vec<&str> = catalog
@@ -740,27 +709,27 @@ pub fn enumerate_weapon_candidates(
         .collect();
     pool.sort();
     for wid in pool {
-        push_wpn(&mut ids, catalog, op.weapon_type, wid);
+        push_wpn(&mut ids, wid);
     }
     ids
 }
 
-pub fn candidate_relevant_suits<'a>(
-    catalog: &'a CombatCatalogIndex,
+pub fn candidate_relevant_suits(
     op: &CatalogOperator,
     role: ResolvedRole,
-    locked_suit_id: Option<&'a str>,
-) -> Vec<Option<&'a str>> {
+    locked_suit_id: Option<&str>,
+) -> Vec<Option<&'static str>> {
+    let catalog = &*CATALOG;
     if let Some(lsid) = locked_suit_id {
         if lsid == "scatter" || lsid == "__scatter__" {
             return vec![None];
         }
-        if catalog.raw.suits.contains_key(lsid) {
-            return vec![Some(lsid)];
+        if let Some((canonical_sid, _)) = catalog.raw.suits.get_key_value(lsid) {
+            return vec![Some(canonical_sid.as_str())];
         }
     }
 
-    let mut out: Vec<Option<&'a str>> = Vec::with_capacity(catalog.active_suit_ids.len() + 1);
+    let mut out: Vec<Option<&'static str>> = Vec::with_capacity(catalog.active_suit_ids.len() + 1);
     for sid in &catalog.active_suit_ids {
         let keep = match sid.as_str() {
             "suit_generaltype" => false,
@@ -830,8 +799,8 @@ pub(super) fn add_vecs4(
 }
 
 #[inline]
-pub(super) fn active_suit_of_indices(catalog: &CombatCatalogIndex, idx: [u16; 4]) -> Option<&str> {
-    let eqs = &catalog.raw.t4_equips;
+pub(super) fn active_suit_of_indices(idx: [u16; 4]) -> Option<&'static str> {
+    let eqs = &CATALOG.raw.t4_equips;
     let s0 = eqs[idx[0] as usize].suit_id.as_str();
     let s1 = eqs[idx[1] as usize].suit_id.as_str();
     let s2 = eqs[idx[2] as usize].suit_id.as_str();
@@ -868,7 +837,7 @@ pub(super) fn satisfies_suit_lock_fast(slot: &SlotLoadoutInput, active_suit: Opt
 pub type CompactEquipTuple = ([u16; 4], [f64; EQUIP_VEC_DIMS]);
 
 pub(super) struct SuitTupleBucket {
-    pub(super) suit_id: Option<String>,
+    pub(super) suit_id: Option<&'static str>,
     pub(super) suit_adj: FastSuitAdjust,
     pub(super) tuples: Vec<CompactEquipTuple>,
 }
@@ -876,14 +845,14 @@ pub(super) struct SuitTupleBucket {
 /// Precomputed per-slot equipment universe for fast exact trajectory-informed adaptation
 /// and exact 1-piece / off-piece-shift hill climbing.
 pub struct SlotEquipUniverse {
-    pub op_id: String,
+    pub op_id: &'static str,
     pub op_idx: DiscoveredOpIdx,
     pub is_fully_locked: bool,
     pub has_reachable_stance: bool,
     pub(super) pareto_idx_by_part: [Vec<u16>; 4],
-    pub(super) in_suit_pareto_idx_by_part: FxHashMap<String, [Vec<u16>; 4]>,
+    pub(super) in_suit_pareto_idx_by_part: FxHashMap<&'static str, [Vec<u16>; 4]>,
     pub(super) all_piece_vecs: Vec<[f64; EQUIP_VEC_DIMS]>,
-    pub(super) suit_adj_by_id: FxHashMap<String, FastSuitAdjust>,
+    pub(super) suit_adj_by_id: FxHashMap<&'static str, FastSuitAdjust>,
     pub(super) no_suit_adj: FastSuitAdjust,
     pub(super) compact_by_suit: Vec<SuitTupleBucket>,
     pub baseline_0charge_loadout: SlotLoadoutInput,
@@ -892,13 +861,13 @@ pub struct SlotEquipUniverse {
 
 impl SlotEquipUniverse {
     pub fn build(
-        catalog: &'static CombatCatalogIndex,
         slot: &SlotLoadoutInput,
         role: ResolvedRole,
         gear_scope: GearScope,
         team_auras: &[(usize, TeamPanelAura)],
         force_stance: Option<StanceId>,
     ) -> Option<Self> {
+        let catalog = &*CATALOG;
         let op = catalog.resolve_operator(slot.operator_key())?;
         let op_idx = find_op_idx_by_char_id(&op.id)?;
         let forge_idx = slot.equip_forge.min(3) as usize;
@@ -927,10 +896,10 @@ impl SlotEquipUniverse {
             |indices: &[usize]| -> Vec<u16> { indices.iter().map(|&i| i as u16).collect() };
 
         let raw_parts = [
-            pareto_pieces_for_part(catalog, op, 0, forge_idx, locked_opt(0), None),
-            pareto_pieces_for_part(catalog, op, 1, forge_idx, locked_opt(1), None),
-            pareto_pieces_for_part(catalog, op, 2, forge_idx, locked_opt(2), None),
-            pareto_pieces_for_part(catalog, op, 2, forge_idx, locked_opt(3), None),
+            pareto_pieces_for_part(op, 0, forge_idx, locked_opt(0), None),
+            pareto_pieces_for_part(op, 1, forge_idx, locked_opt(1), None),
+            pareto_pieces_for_part(op, 2, forge_idx, locked_opt(2), None),
+            pareto_pieces_for_part(op, 2, forge_idx, locked_opt(3), None),
         ];
         let pareto_idx_by_part = [
             to_u16(&raw_parts[0]),
@@ -943,15 +912,16 @@ impl SlotEquipUniverse {
         let suits = if is_fully_locked {
             Vec::new()
         } else {
-            candidate_relevant_suits(catalog, op, role, locked_suit)
+            candidate_relevant_suits(op, role, locked_suit)
         };
 
-        let mut in_suit_pareto_idx_by_part: FxHashMap<String, [Vec<u16>; 4]> = FxHashMap::default();
-        let mut suit_adj_by_id: FxHashMap<String, FastSuitAdjust> = FxHashMap::default();
+        let mut in_suit_pareto_idx_by_part: FxHashMap<&'static str, [Vec<u16>; 4]> =
+            FxHashMap::default();
+        let mut suit_adj_by_id: FxHashMap<&'static str, FastSuitAdjust> = FxHashMap::default();
         for sid in catalog.raw.suits.keys() {
-            suit_adj_by_id.insert(sid.clone(), FastSuitAdjust::from_suit(catalog, Some(sid)));
+            suit_adj_by_id.insert(sid.as_str(), FastSuitAdjust::from_suit(Some(sid)));
         }
-        let no_suit_adj = FastSuitAdjust::from_suit(catalog, None);
+        let no_suit_adj = FastSuitAdjust::from_suit(None);
 
         let mut compact_by_suit: Vec<SuitTupleBucket> = Vec::new();
 
@@ -959,10 +929,10 @@ impl SlotEquipUniverse {
             for target_suit in suits {
                 let suit_parts_opt = target_suit.map(|sid| {
                     let sp = [
-                        pareto_pieces_for_part(catalog, op, 0, forge_idx, locked_opt(0), Some(sid)),
-                        pareto_pieces_for_part(catalog, op, 1, forge_idx, locked_opt(1), Some(sid)),
-                        pareto_pieces_for_part(catalog, op, 2, forge_idx, locked_opt(2), Some(sid)),
-                        pareto_pieces_for_part(catalog, op, 2, forge_idx, locked_opt(3), Some(sid)),
+                        pareto_pieces_for_part(op, 0, forge_idx, locked_opt(0), Some(sid)),
+                        pareto_pieces_for_part(op, 1, forge_idx, locked_opt(1), Some(sid)),
+                        pareto_pieces_for_part(op, 2, forge_idx, locked_opt(2), Some(sid)),
+                        pareto_pieces_for_part(op, 2, forge_idx, locked_opt(3), Some(sid)),
                     ];
                     let arr_idx = [
                         to_u16(&sp[0]),
@@ -970,11 +940,10 @@ impl SlotEquipUniverse {
                         to_u16(&sp[2]),
                         to_u16(&sp[3]),
                     ];
-                    in_suit_pareto_idx_by_part.insert(sid.to_string(), arr_idx);
+                    in_suit_pareto_idx_by_part.insert(sid, arr_idx);
                     sp
                 });
                 let tuples = enumerate_compact_equip_tuples_with_precomputed_parts(
-                    catalog,
                     slot.equip_locked,
                     &raw_parts,
                     suit_parts_opt.as_ref(),
@@ -985,11 +954,11 @@ impl SlotEquipUniverse {
                         Some(sid) => suit_adj_by_id
                             .get(sid)
                             .cloned()
-                            .unwrap_or_else(|| FastSuitAdjust::from_suit(catalog, Some(sid))),
+                            .unwrap_or_else(|| FastSuitAdjust::from_suit(Some(sid))),
                         None => no_suit_adj.clone(),
                     };
                     compact_by_suit.push(SuitTupleBucket {
-                        suit_id: target_suit.map(str::to_string),
+                        suit_id: target_suit,
                         suit_adj,
                         tuples,
                     });
@@ -1008,7 +977,7 @@ impl SlotEquipUniverse {
         let dummy_sens = SlotDamageSensitivity::default();
         if !is_fully_locked
             && let Some(fast_base) =
-                FastNoEquipBase::from_slot(catalog, op, slot, &slot.weapon_id, team_auras)
+                FastNoEquipBase::from_slot(op, slot, &slot.weapon_id, team_auras)
         {
             free_0chg_eff = fast_base.pre.ult_charge_eff.max(1.0);
             for bucket in &compact_by_suit {
@@ -1118,7 +1087,7 @@ impl SlotEquipUniverse {
 
         let has_any_piece_lock = is_fully_locked || slot.equip_locked.iter().any(|&b| b);
         if has_any_piece_lock
-            && let Some(inc_p) = compute_single_slot_panel(catalog, slot, team_auras)
+            && let Some(inc_p) = compute_single_slot_panel(slot, team_auras)
             && panel_satisfies_suit_lock(slot, &inc_p)
         {
             if let Some(req_st) = force_stance
@@ -1135,17 +1104,18 @@ impl SlotEquipUniverse {
             }
         }
 
-        let free_0chg = free_0chg_eff.max(1.0).min(max_eff.max(1.0));
+        let max_eff_clamped = max_eff.max(1.0);
+        let free_0chg = free_0chg_eff.clamp(1.0, max_eff_clamped);
         let charge_envelope = SlotChargeEnvelope {
             free_0chg_eff: free_0chg,
-            max_eff: max_eff.max(1.0),
-            max_3pc_eff: max_3pc_eff.max(free_0chg).min(max_eff.max(1.0)),
+            max_eff: max_eff_clamped,
+            max_3pc_eff: max_3pc_eff.clamp(free_0chg, max_eff_clamped),
             mild_slope,
             steep_slope,
         };
 
         Some(Self {
-            op_id: op.id.clone(),
+            op_id: op.id.as_str(),
             op_idx,
             is_fully_locked,
             has_reachable_stance,
@@ -1169,10 +1139,11 @@ mod tests {
         SlotPreGearBase, collect_team_panel_auras, compute_single_slot_panel,
         populate_panel_gear_contributions,
     };
-    use crate::combat::catalog::global_catalog;
+    use crate::combat::catalog::CATALOG;
     use crate::combat::operators::{find_op_idx_by_char_id, query_operator_stances};
 
-    fn pick_suit_loadout(catalog: &CombatCatalogIndex, suit_id: Option<&str>) -> [String; 4] {
+    fn pick_suit_loadout(suit_id: Option<&str>) -> [String; 4] {
+        let catalog = &*CATALOG;
         let find_part = |part: usize, sid: Option<&str>, skip: Option<&str>| -> String {
             catalog.equips_by_part[part]
                 .iter()
@@ -1212,7 +1183,7 @@ mod tests {
 
     #[test]
     fn fast_pre_gear_tuple_eval_matches_full_panel_within_1e9() {
-        let catalog = global_catalog();
+        let catalog = &*CATALOG;
         let test_ops = [
             "lifeng",
             "perlica",
@@ -1256,7 +1227,7 @@ mod tests {
             extra_ult_charge: 0.0,
             extra_arts_intensity: 0.0,
         };
-        let auras = collect_team_panel_auras(catalog, &[gilberta_slot]);
+        let auras = collect_team_panel_auras(&[gilberta_slot]);
         assert!(!auras.is_empty(), "Gilberta team aura should be collected");
 
         for op_key in test_ops {
@@ -1269,7 +1240,7 @@ mod tests {
 
             for potential in [0u8, 5u8] {
                 for suit_opt in test_suits {
-                    let equip_ids = pick_suit_loadout(catalog, suit_opt);
+                    let equip_ids = pick_suit_loadout(suit_opt);
                     let loadout = SlotLoadoutInput {
                         operator_id: op.id.clone(),
                         operator_name: op.name.clone(),
@@ -1298,16 +1269,10 @@ mod tests {
                         extra_arts_intensity: 20.0,
                     };
 
-                    let full = compute_single_slot_panel(catalog, &loadout, &auras)
+                    let full = compute_single_slot_panel(&loadout, &auras)
                         .expect("compute_single_slot_panel must succeed");
-                    let pre = SlotPreGearBase::from_slot(
-                        catalog,
-                        op,
-                        &loadout,
-                        &loadout.weapon_id,
-                        &auras,
-                    )
-                    .expect("SlotPreGearBase::from_slot must succeed");
+                    let pre = SlotPreGearBase::from_slot(op, &loadout, &loadout.weapon_id, &auras)
+                        .expect("SlotPreGearBase::from_slot must succeed");
 
                     let mut sum_v = [0.0_f64; EQUIP_VEC_DIMS];
                     for eid in &equip_ids {
@@ -1431,7 +1396,7 @@ mod tests {
                         }
                     }
                     let mut rep = full.report.clone();
-                    populate_panel_gear_contributions(catalog, &loadout, op_idx, &mut rep);
+                    populate_panel_gear_contributions(&loadout, op_idx, &mut rep);
                     let contrib_crit: f64 = rep
                         .gear_stat_contributions
                         .iter()

@@ -616,7 +616,6 @@ pub(super) fn calibrate_squad_potential(
         ref_dps,
         burst_total_dmg,
         slot_ult_value,
-        sp_regen_milli_per_sec,
         sp_unit_value_per_milli,
     }
 }

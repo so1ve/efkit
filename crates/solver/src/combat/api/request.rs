@@ -5,22 +5,29 @@ use super::{
     ProgramComparisonReport, RoleIntent, ScenarioMode, SlotRoleReport, TierSolutionReport,
 };
 
-fn default_target_count() -> u8 {
-    1
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct TargetInput {
     pub enemy_id: String,
     pub level: u8,
     pub def: f64,
-    #[serde(default)]
     pub poise: f64,
     pub res: ElemResMap,
-    #[serde(default = "default_target_count")]
     pub target_count: u8,
+}
+
+impl Default for TargetInput {
+    fn default() -> Self {
+        Self {
+            enemy_id: String::new(),
+            level: 0,
+            def: 0.0,
+            poise: 0.0,
+            res: ElemResMap::default(),
+            target_count: 1,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -1,6 +1,6 @@
 use crate::combat::api::{Elem, ResolvedRole, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::CompiledSlotPanel;
-use crate::combat::catalog::CombatCatalogIndex;
+use crate::combat::catalog::CATALOG;
 use crate::combat::operators::{
     CompileView, CompiledKitEnum, WorldView, compile_discovered_kit, query_operator_stances,
 };
@@ -9,8 +9,8 @@ use crate::combat::operators::{
 pub struct SquadSlotStatic {
     pub slot: u8,
     pub level: u8,
-    pub operator_name: String,
-    pub operator_id: String,
+    pub operator_name: &'static str,
+    pub operator_id: &'static str,
     pub role: ResolvedRole,
     pub role_badge: Option<String>,
     pub panel: CompiledSlotPanel,
@@ -65,11 +65,11 @@ impl SquadSlotStatic {
 }
 
 pub fn compile_squad_static(
-    catalog: &'static CombatCatalogIndex,
     squad_inputs: &[SlotLoadoutInput],
     panels: &[Option<CompiledSlotPanel>],
     roles: &[(ResolvedRole, Option<String>)],
 ) -> Vec<SquadSlotStatic> {
+    let catalog = &*CATALOG;
     let mut out = Vec::with_capacity(4);
     for (idx, (input, opt_panel)) in squad_inputs.iter().zip(panels.iter()).take(4).enumerate() {
         let Some(panel) = opt_panel.as_ref() else {
@@ -105,8 +105,8 @@ pub fn compile_squad_static(
         out.push(SquadSlotStatic {
             slot: idx as u8,
             level: input.level.clamp(1, 90),
-            operator_name: cat_op.name.clone(),
-            operator_id: cat_op.id.clone(),
+            operator_name: cat_op.name.as_str(),
+            operator_id: cat_op.id.as_str(),
             role,
             role_badge,
             panel: panel.clone(),
@@ -122,8 +122,8 @@ pub fn compile_squad_static(
 pub struct PreCompiledSlotTemplate {
     pub slot: u8,
     pub level: u8,
-    pub operator_name: String,
-    pub operator_id: String,
+    pub operator_name: &'static str,
+    pub operator_id: &'static str,
     pub kits_by_stance: Vec<(StanceId, CompiledKitEnum)>,
     pub plunge_mult: f64,
     pub plunge_elem: Elem,
@@ -148,10 +148,10 @@ pub struct PreCompiledSquadTemplate {
 
 impl PreCompiledSquadTemplate {
     pub fn build(
-        catalog: &'static CombatCatalogIndex,
         squad_inputs: &[SlotLoadoutInput],
         base_panels: &[Option<CompiledSlotPanel>],
     ) -> Self {
+        let catalog = &*CATALOG;
         let slot0_elem = base_panels
             .first()
             .and_then(|p| p.as_ref())
@@ -215,8 +215,8 @@ impl PreCompiledSquadTemplate {
             slots[idx] = Some(PreCompiledSlotTemplate {
                 slot: idx as u8,
                 level: input.level.clamp(1, 90),
-                operator_name: cat_op.name.clone(),
-                operator_id: cat_op.id.clone(),
+                operator_name: cat_op.name.as_str(),
+                operator_id: cat_op.id.as_str(),
                 kits_by_stance,
                 plunge_mult,
                 plunge_elem,
@@ -253,8 +253,8 @@ impl PreCompiledSquadTemplate {
             out.push(SquadSlotStatic {
                 slot: tmpl.slot,
                 level: tmpl.level,
-                operator_name: tmpl.operator_name.clone(),
-                operator_id: tmpl.operator_id.clone(),
+                operator_name: tmpl.operator_name,
+                operator_id: tmpl.operator_id,
                 role,
                 role_badge: badge,
                 panel: panel.clone(),
@@ -304,7 +304,6 @@ impl PreCompiledSquadTemplate {
             let kit = tmpl.kit_for_stance(panel.report.stance_id);
             let tv = TeamStaticView {
                 slot0_elem: self.slot0_elem,
-                _marker: std::marker::PhantomData,
             };
             let mut auto_role = match kit.default_role_class(tv) {
                 DefaultRoleClass::PrimaryCore => ResolvedRole::PrimaryCore,

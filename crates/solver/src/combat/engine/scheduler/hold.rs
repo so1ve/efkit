@@ -205,8 +205,8 @@ impl<'a> SimStepper<'a> {
             cue_records.push(ExecutedCueRecord {
                 press_number: None,
                 resolved_slot: squad[slot_idx].slot,
-                operator_id: squad[slot_idx].operator_id.clone(),
-                operator_name: squad[slot_idx].operator_name.clone(),
+                operator_id: squad[slot_idx].operator_id.to_string(),
+                operator_name: squad[slot_idx].operator_name.to_string(),
                 action_label: label.to_string(),
                 short_label: label.to_string(),
                 form_id: "hold".to_string(),

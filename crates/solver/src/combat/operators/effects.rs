@@ -354,7 +354,6 @@ pub enum WorldEffect {
     ApplyBuff(BuffRequest),
     ApplyStatusEffect {
         kind: StatusEffectKind,
-        dur_combat_ms: u64,
     },
     OpenDamageRecordingPool {
         rate: f64,

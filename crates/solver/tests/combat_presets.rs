@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 use endfield_solver::combat;
 use endfield_solver::combat::api::*;
-use endfield_solver::combat::catalog::{CombatCatalogIndex, global_catalog};
+use endfield_solver::combat::catalog::{CATALOG, CombatCatalogIndex};
 use endfield_solver::combat::operators::OperatorId;
 use serde::{Deserialize, Serialize};
 
@@ -29,14 +29,15 @@ struct RawPresetDef {
     slots: [RawPresetSlot; 4],
 }
 
+static PRESETS: LazyLock<Vec<RawPresetDef>> =
+    LazyLock::new(|| serde_json::from_str(RAW_PRESETS_JSON).expect("parse combat-presets.json"));
+
 fn presets() -> &'static [RawPresetDef] {
-    static PRESETS: OnceLock<Vec<RawPresetDef>> = OnceLock::new();
-    PRESETS
-        .get_or_init(|| serde_json::from_str(RAW_PRESETS_JSON).expect("parse combat-presets.json"))
+    &PRESETS
 }
 
 fn cat() -> &'static CombatCatalogIndex {
-    global_catalog()
+    &CATALOG
 }
 
 fn default_target() -> TargetInput {

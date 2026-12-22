@@ -52,7 +52,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView<'_>) -> DefaultRoleClass {
+    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PureSupport
     }
 
@@ -125,7 +125,6 @@ impl OperatorKit for Kit {
                 if self.has_shelter_talent {
                     fx.emit(WorldEffect::ApplyStatusEffect {
                         kind: StatusEffectKind::Shelter,
-                        dur_combat_ms: 5_000,
                     });
                 }
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
@@ -146,7 +145,6 @@ impl OperatorKit for Kit {
                 if self.has_shelter_talent {
                     fx.emit(WorldEffect::ApplyStatusEffect {
                         kind: StatusEffectKind::Shelter,
-                        dur_combat_ms: 5_000,
                     });
                 }
                 fx.emit(WorldEffect::TriggerHealProc {

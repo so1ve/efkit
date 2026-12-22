@@ -4,7 +4,7 @@ use crate::combat::api::{ResolvedRole, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel,
 };
-use crate::combat::catalog::CombatCatalogIndex;
+use crate::combat::catalog::CATALOG;
 use crate::combat::engine::world::SlotDamageSensitivity;
 use crate::combat::equipment::suits::SuitProcKind;
 use crate::combat::operators::query_operator_stances;
@@ -38,7 +38,6 @@ pub struct HillClimbCtx<'a> {
 /// using real `eval_fn` (`execute_program`) until reaching a strict local fixed point!
 /// Guarantees 0 single-piece swap misses and 0 off-piece-slot placement misses.
 pub fn hill_climb_equips_exact<F>(
-    catalog: &CombatCatalogIndex,
     ctx: &HillClimbCtx<'_>,
     cur_inputs: &mut [SlotLoadoutInput],
     best_score: &mut f64,
@@ -46,6 +45,7 @@ pub fn hill_climb_equips_exact<F>(
 ) where
     F: FnMut(usize, &[SlotLoadoutInput], CompiledSlotPanel) -> Option<f64>,
 {
+    let catalog = &*CATALOG;
     let n_slots = cur_inputs.len().min(4);
     let mut active_mask = ctx.slot_mask;
     // Exact deterministic memoization of `eval_fn` per slot while the other 3 teammates' gear is unchanged!
@@ -77,12 +77,11 @@ pub fn hill_climb_equips_exact<F>(
             }
             let req_eff = ctx.req_charge_effs[slot_idx];
             let force_st = ctx.force_stances[slot_idx];
-            let team_auras = collect_team_panel_auras(catalog, cur_inputs);
-            let Some(op) = catalog.raw.operators.get(&univ.op_id) else {
+            let team_auras = collect_team_panel_auras(cur_inputs);
+            let Some(op) = catalog.raw.operators.get(univ.op_id) else {
                 continue;
             };
             let Some(fast_base) = FastNoEquipBase::from_slot(
-                catalog,
                 op,
                 &cur_inputs[slot_idx],
                 &cur_inputs[slot_idx].weapon_id,
@@ -101,17 +100,16 @@ pub fn hill_climb_equips_exact<F>(
             };
 
             let before_suit_kind = resolve_cur_idx(&cur_inputs[slot_idx].equip_ids)
-                .and_then(|idx| active_suit_of_indices(catalog, idx))
+                .and_then(active_suit_of_indices)
                 .and_then(|sid| univ.suit_adj_by_id.get(sid))
                 .map(|a| a.suit_passive.kind)
                 .unwrap_or(SuitProcKind::None);
 
             // 1. Suit-Preserving Off-Piece Position Shift (`2-Piece Neighborhood`, 15ns fast index pre-screen!)
             if let Some(orig_idx) = resolve_cur_idx(&cur_inputs[slot_idx].equip_ids)
-                && let Some(active_sid) =
-                    active_suit_of_indices(catalog, orig_idx).map(str::to_string)
-                && let Some(in_suit_parts_idx) = univ.in_suit_pareto_idx_by_part.get(&active_sid)
-                && let Some(suit_adj) = univ.suit_adj_by_id.get(&active_sid)
+                && let Some(active_sid) = active_suit_of_indices(orig_idx)
+                && let Some(in_suit_parts_idx) = univ.in_suit_pareto_idx_by_part.get(active_sid)
+                && let Some(suit_adj) = univ.suit_adj_by_id.get(active_sid)
             {
                 let orig_eqs = cur_inputs[slot_idx].equip_ids.clone();
                 let cur_off_pos = (0..4)
@@ -147,8 +145,8 @@ pub fn hill_climb_equips_exact<F>(
                             if trial_idx == orig_idx {
                                 continue;
                             }
-                            let t_suit = active_suit_of_indices(catalog, trial_idx);
-                            if t_suit != Some(active_sid.as_str())
+                            let t_suit = active_suit_of_indices(trial_idx);
+                            if t_suit != Some(active_sid)
                                 || !satisfies_suit_lock_fast(&cur_inputs[slot_idx], t_suit)
                             {
                                 continue;
@@ -208,7 +206,7 @@ pub fn hill_climb_equips_exact<F>(
                         ];
                         cur_inputs[slot_idx].equip_ids = trial;
                         let Some(panel) =
-                            compute_single_slot_panel(catalog, &cur_inputs[slot_idx], &team_auras)
+                            compute_single_slot_panel(&cur_inputs[slot_idx], &team_auras)
                         else {
                             slot_eval_memo[slot_idx].insert(ckey, None);
                             continue;
@@ -259,9 +257,9 @@ pub fn hill_climb_equips_exact<F>(
                 let orig_id = cur_inputs[slot_idx].equip_ids[pos].clone();
                 let mut best_pos_id: Option<String> = None;
 
-                let cur_active_suit = active_suit_of_indices(catalog, cur_idx).map(str::to_string);
+                let cur_active_suit = active_suit_of_indices(cur_idx);
                 let mut cand_pool: Vec<u16> = univ.pareto_idx_by_part[pos].clone();
-                if let Some(ref sid) = cur_active_suit
+                if let Some(sid) = cur_active_suit
                     && let Some(sp) = univ.in_suit_pareto_idx_by_part.get(sid)
                 {
                     for &in_idx in &sp[pos] {
@@ -274,7 +272,9 @@ pub fn hill_climb_equips_exact<F>(
                     if other_pos == pos {
                         continue;
                     }
-                    let other_sid = &catalog.raw.t4_equips[cur_idx[other_pos] as usize].suit_id;
+                    let other_sid = catalog.raw.t4_equips[cur_idx[other_pos] as usize]
+                        .suit_id
+                        .as_str();
                     if !other_sid.is_empty()
                         && let Some(sp) = univ.in_suit_pareto_idx_by_part.get(other_sid)
                     {
@@ -294,7 +294,7 @@ pub fn hill_climb_equips_exact<F>(
                     }
                     let mut trial_idx = cur_idx;
                     trial_idx[pos] = cand_idx;
-                    let t_suit = active_suit_of_indices(catalog, trial_idx);
+                    let t_suit = active_suit_of_indices(trial_idx);
                     if !satisfies_suit_lock_fast(&cur_inputs[slot_idx], t_suit) {
                         continue;
                     }
@@ -339,7 +339,7 @@ pub fn hill_climb_equips_exact<F>(
                     {
                         continue;
                     }
-                    if t_suit != cur_active_suit.as_deref() {
+                    if t_suit != cur_active_suit {
                         suit_change_trials.push(cand_idx);
                     } else {
                         same_suit_trials.push((ev.sens_score, cand_idx));
@@ -365,7 +365,7 @@ pub fn hill_climb_equips_exact<F>(
                     } else {
                         cur_inputs[slot_idx].equip_ids[pos].clone_from(cand_id);
                         let Some(panel) =
-                            compute_single_slot_panel(catalog, &cur_inputs[slot_idx], &team_auras)
+                            compute_single_slot_panel(&cur_inputs[slot_idx], &team_auras)
                         else {
                             slot_eval_memo[slot_idx].insert(ckey, None);
                             continue;
@@ -396,7 +396,7 @@ pub fn hill_climb_equips_exact<F>(
             }
 
             let after_suit_kind = resolve_cur_idx(&cur_inputs[slot_idx].equip_ids)
-                .and_then(|idx| active_suit_of_indices(catalog, idx))
+                .and_then(active_suit_of_indices)
                 .and_then(|sid| univ.suit_adj_by_id.get(sid))
                 .map(|a| a.suit_passive.kind)
                 .unwrap_or(SuitProcKind::None);

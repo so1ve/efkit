@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::combat::api::{
-    CombatSolveRequest, DerivedPolicyMeta, GearScope, ProgramInstruction, ResolvedRole,
-    ScenarioMode, SlotLoadoutInput, SlotRoleReport, TierKey, TierSolutionReport,
+    CombatSolveRequest, DerivedPolicyMeta, GearScope, ProgramInstruction, ScenarioMode,
+    SlotLoadoutInput, SlotRoleReport, TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::{CompiledSlotPanel, compute_squad_panels};
-use crate::combat::catalog::CombatCatalogIndex;
+use crate::combat::catalog::CATALOG;
 use crate::combat::engine::world::{PreCompiledSquadTemplate, SquadSlotStatic};
 use crate::combat::plan::beam::{
     BeamSearchInput, BurstPolishInput, SynthesizedProgram, polish_program_burst_on_squad,
@@ -20,13 +20,21 @@ use crate::combat::report::trace::{TierReportInput, build_tier_solution_report};
 use super::finalize::{ProgStepSig, build_prog_sig, role_reports_for_squad, tier_objective_score};
 use super::loadout_opt::{LoadoutOptOutcome, LoadoutOptRequest, optimize_loadout_for_program};
 
-pub(crate) type TierFinalWinner = (usize, u8, Vec<SlotLoadoutInput>, Vec<ProgramInstruction>);
-pub(crate) type WeaponUpgradePayload = (
-    f64,
-    Box<TierSolutionReport>,
-    Vec<SlotLoadoutInput>,
-    Vec<ProgramInstruction>,
-);
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TierFinalWinner {
+    pub(super) hyp_idx: usize,
+    pub(super) ctrl_slot: u8,
+    pub(super) opt_inputs: Vec<SlotLoadoutInput>,
+    pub(super) program: Vec<ProgramInstruction>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WeaponUpgradePayload {
+    pub(super) obj: f64,
+    pub(super) report: Box<TierSolutionReport>,
+    pub(super) inputs: Vec<SlotLoadoutInput>,
+    pub(super) program: Vec<ProgramInstruction>,
+}
 
 pub(crate) struct PreparedHypothesis {
     pub seed_squad: Vec<SquadSlotStatic>,
@@ -46,10 +54,8 @@ pub(crate) struct SharedSolveEnv {
 }
 
 impl SharedSolveEnv {
-    pub fn build(
-        catalog: &'static CombatCatalogIndex,
-        req: &CombatSolveRequest,
-    ) -> Result<Self, String> {
+    pub fn build(req: &CombatSolveRequest) -> Result<Self, String> {
+        let catalog = &*CATALOG;
         let active_count = req
             .squad
             .iter()
@@ -94,17 +100,17 @@ impl SharedSolveEnv {
                 c
             })
             .collect();
-        let base_panels = compute_squad_panels(catalog, &canon_squad);
+        let base_panels = compute_squad_panels(&canon_squad);
         let (_, base_role_reports, derived_policies) =
-            resolve_squad_roles(catalog, &canon_squad, &base_panels);
-        let squad_template = PreCompiledSquadTemplate::build(catalog, &canon_squad, &base_panels);
+            resolve_squad_roles(&canon_squad, &base_panels);
+        let squad_template = PreCompiledSquadTemplate::build(&canon_squad, &base_panels);
 
         let hypotheses =
-            enumerate_tactical_hypotheses(catalog, &squad_template, &canon_squad, req.gear_scope);
+            enumerate_tactical_hypotheses(&squad_template, &canon_squad, req.gear_scope);
         let prepared_hyps: Vec<PreparedHypothesis> = hypotheses
             .iter()
             .map(|hyp| {
-                let seed_panels = compute_squad_panels(catalog, &hyp.seed_inputs);
+                let seed_panels = compute_squad_panels(&hyp.seed_inputs);
                 let seed_squad = squad_template.instantiate_with_roles(&seed_panels, &hyp.roles);
                 let ctrl_candidates =
                     select_controller_candidates(&seed_squad, req.pinned_main_control.as_deref());
@@ -131,6 +137,34 @@ impl SharedSolveEnv {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FastScreenTask {
+    pub(super) hyp_idx: usize,
+    pub(super) ctrl_slot: u8,
+    pub(super) cushion_milli: u16,
+    pub(super) raw_program: Vec<ProgramInstruction>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeepFinalistTask {
+    pub(super) tier: TierKey,
+    pub(super) hyp_idx: usize,
+    pub(super) ctrl_slot: u8,
+    pub(super) cushion_milli: u16,
+    pub(super) cand_prog: Vec<ProgramInstruction>,
+    pub(super) precomputed_base: Option<LoadoutOptOutcome>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WeaponUpgradeTask {
+    pub(super) tier: TierKey,
+    pub(super) hyp_idx: usize,
+    pub(super) ctrl_slot: u8,
+    pub(super) cushion_milli: u16,
+    pub(super) keep_inputs: Vec<SlotLoadoutInput>,
+    pub(super) keep_prog: Vec<ProgramInstruction>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum SolveShardTask {
     Pinned {
         hyp_idx: usize,
@@ -140,33 +174,42 @@ pub enum SolveShardTask {
         ctrl_slot: u8,
         synth_tier: TierKey,
     },
-    FastScreen {
-        hyp_idx: usize,
-        ctrl_slot: u8,
-        cushion_milli: u16,
-        raw_program: Vec<ProgramInstruction>,
-    },
-    DeepFinalist {
-        tier: TierKey,
-        hyp_idx: usize,
-        ctrl_slot: u8,
-        cushion_milli: u16,
-        cand_prog: Vec<ProgramInstruction>,
-        precomputed_base: Option<LoadoutOptOutcome>,
-    },
-    WeaponUpgrade {
-        tier: TierKey,
-        hyp_idx: usize,
-        ctrl_slot: u8,
-        cushion_milli: u16,
-        keep_inputs: Vec<SlotLoadoutInput>,
-        keep_prog: Vec<ProgramInstruction>,
-    },
+    FastScreen(Box<FastScreenTask>),
+    DeepFinalist(Box<DeepFinalistTask>),
+    WeaponUpgrade(Box<WeaponUpgradeTask>),
     FinalReport {
         tier_idx: usize,
         tier: TierKey,
-        win_opt: Option<TierFinalWinner>,
+        win_opt: Option<Box<TierFinalWinner>>,
     },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FastScreenResult {
+    pub(super) hyp_idx: usize,
+    pub(super) ctrl_slot: u8,
+    pub(super) cushion_milli: u16,
+    pub(super) sig: Vec<ProgStepSig>,
+    pub(super) opt_inputs: Vec<SlotLoadoutInput>,
+    pub(super) clean_prog: Vec<ProgramInstruction>,
+    pub(super) dps: f64,
+    pub(super) cushion_ok: bool,
+    pub(super) sims: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeepFinalistResult {
+    pub(super) tier: TierKey,
+    pub(super) hyp_idx: usize,
+    pub(super) ctrl_slot: u8,
+    pub(super) cushion_milli: u16,
+    pub(super) sig: Vec<ProgStepSig>,
+    pub(super) base_opt: Option<LoadoutOptOutcome>,
+    pub(super) obj: f64,
+    pub(super) report: Box<TierSolutionReport>,
+    pub(super) final_inputs: Vec<SlotLoadoutInput>,
+    pub(super) final_prog: Vec<ProgramInstruction>,
+    pub(super) sims: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -184,33 +227,11 @@ pub enum SolveShardResult {
         synth_tier: TierKey,
         programs: Vec<SynthesizedProgram>,
     },
-    FastScreen {
-        hyp_idx: usize,
-        ctrl_slot: u8,
-        cushion_milli: u16,
-        sig: Vec<ProgStepSig>,
-        opt_inputs: Vec<SlotLoadoutInput>,
-        clean_prog: Vec<ProgramInstruction>,
-        dps: f64,
-        cushion_ok: bool,
-        sims: u32,
-    },
-    DeepFinalist {
-        tier: TierKey,
-        hyp_idx: usize,
-        ctrl_slot: u8,
-        cushion_milli: u16,
-        sig: Vec<ProgStepSig>,
-        base_opt: Option<LoadoutOptOutcome>,
-        obj: f64,
-        report: Box<TierSolutionReport>,
-        final_inputs: Vec<SlotLoadoutInput>,
-        final_prog: Vec<ProgramInstruction>,
-        sims: u32,
-    },
+    FastScreen(Box<FastScreenResult>),
+    DeepFinalist(Box<DeepFinalistResult>),
     WeaponUpgrade {
         tier: TierKey,
-        upgraded: Option<WeaponUpgradePayload>,
+        upgraded: Option<Box<WeaponUpgradePayload>>,
         sims: u32,
     },
     FinalReport {
@@ -219,11 +240,7 @@ pub enum SolveShardResult {
     },
 }
 
-fn exec_pinned_shard(
-    catalog: &'static CombatCatalogIndex,
-    env: &SharedSolveEnv,
-    hyp_idx: usize,
-) -> SolveShardResult {
+fn exec_pinned_shard(env: &SharedSolveEnv, hyp_idx: usize) -> SolveShardResult {
     let req = &env.req;
     let hyp = &env.hypotheses[hyp_idx];
     let prep = &env.prepared_hyps[hyp_idx];
@@ -232,7 +249,6 @@ fn exec_pinned_shard(
     let mut sims = 0u32;
     let (opt_inputs, exact_prog, _, _) = optimize_loadout_for_program(
         &LoadoutOptRequest {
-            catalog,
             squad_template: &env.squad_template,
             hyp,
             gear_scope: req.gear_scope,
@@ -247,13 +263,12 @@ fn exec_pinned_shard(
         },
         &mut sims,
     );
-    let opt_panels = compute_squad_panels(catalog, &opt_inputs);
+    let opt_panels = compute_squad_panels(&opt_inputs);
     let opt_squad = env
         .squad_template
         .instantiate_with_roles(&opt_panels, &hyp.roles);
     let opt_role_reports = role_reports_for_squad(&opt_squad, &opt_inputs);
     let rep = build_tier_solution_report(TierReportInput {
-        catalog,
         tier: TierKey::Standard,
         squad: &opt_squad,
         incumbent_inputs: &req.squad,
@@ -303,7 +318,6 @@ fn exec_beam_shard(
 }
 
 fn exec_fast_screen_shard(
-    catalog: &'static CombatCatalogIndex,
     env: &SharedSolveEnv,
     hyp_idx: usize,
     ctrl_slot: u8,
@@ -315,7 +329,6 @@ fn exec_fast_screen_shard(
     let mut sims = 0u32;
     let (opt_inputs, clean_prog, dps, cushion_ok) = optimize_loadout_for_program(
         &LoadoutOptRequest {
-            catalog,
             squad_template: &env.squad_template,
             hyp,
             gear_scope: env.req.gear_scope,
@@ -330,7 +343,7 @@ fn exec_fast_screen_shard(
         },
         &mut sims,
     );
-    SolveShardResult::FastScreen {
+    SolveShardResult::FastScreen(Box::new(FastScreenResult {
         hyp_idx,
         ctrl_slot,
         cushion_milli,
@@ -340,7 +353,7 @@ fn exec_fast_screen_shard(
         dps,
         cushion_ok,
         sims,
-    }
+    }))
 }
 
 #[derive(Clone, Copy)]
@@ -352,7 +365,6 @@ struct ShardTierKey {
 }
 
 fn exec_deep_finalist_shard(
-    catalog: &'static CombatCatalogIndex,
     env: &SharedSolveEnv,
     key: ShardTierKey,
     cand_prog: &[ProgramInstruction],
@@ -378,7 +390,6 @@ fn exec_deep_finalist_shard(
         None => {
             let res = optimize_loadout_for_program(
                 &LoadoutOptRequest {
-                    catalog,
                     squad_template: &env.squad_template,
                     hyp,
                     gear_scope: base_eq_scope,
@@ -399,18 +410,13 @@ fn exec_deep_finalist_shard(
         }
     };
 
-    let opt_panels = compute_squad_panels(catalog, &opt_inputs);
+    let opt_panels = compute_squad_panels(&opt_inputs);
     let opt_squad = env
         .squad_template
         .instantiate_with_roles(&opt_panels, &hyp.roles);
     let opt_role_reports = role_reports_for_squad(&opt_squad, &opt_inputs);
-    let primary_slot = opt_squad
-        .iter()
-        .find(|s| s.role == ResolvedRole::PrimaryCore)
-        .map(|s| s.slot);
 
     let mut report = build_tier_solution_report(TierReportInput {
-        catalog,
         tier,
         squad: &opt_squad,
         incumbent_inputs: &req.squad,
@@ -424,7 +430,7 @@ fn exec_deep_finalist_shard(
         evaluate_res_curve: false,
         require_primary_ult_closure: true,
     });
-    let mut obj = tier_objective_score(tier, req.scenario, primary_slot, &report);
+    let mut obj = tier_objective_score(tier, req.scenario, &report);
 
     if let Some(polished_prog) = polish_program_burst_on_squad(&BurstPolishInput {
         squad: &opt_squad,
@@ -446,7 +452,6 @@ fn exec_deep_finalist_shard(
         };
         let (pol_inputs, pol_clean, _, _) = optimize_loadout_for_program(
             &LoadoutOptRequest {
-                catalog,
                 squad_template: &env.squad_template,
                 hyp: &warm_hyp,
                 gear_scope: pol_scope,
@@ -461,13 +466,12 @@ fn exec_deep_finalist_shard(
             },
             &mut sims,
         );
-        let pol_panels = compute_squad_panels(catalog, &pol_inputs);
+        let pol_panels = compute_squad_panels(&pol_inputs);
         let pol_squad = env
             .squad_template
             .instantiate_with_roles(&pol_panels, &hyp.roles);
         let pol_roles = role_reports_for_squad(&pol_squad, &pol_inputs);
         let pol_rep = build_tier_solution_report(TierReportInput {
-            catalog,
             tier,
             squad: &pol_squad,
             incumbent_inputs: &req.squad,
@@ -481,7 +485,7 @@ fn exec_deep_finalist_shard(
             evaluate_res_curve: false,
             require_primary_ult_closure: true,
         });
-        let pol_obj = tier_objective_score(tier, req.scenario, primary_slot, &pol_rep);
+        let pol_obj = tier_objective_score(tier, req.scenario, &pol_rep);
         if pol_rep.feasible && pol_obj > obj + 1e-3 {
             opt_inputs = pol_inputs;
             clean_prog = pol_clean;
@@ -490,7 +494,7 @@ fn exec_deep_finalist_shard(
         }
     }
 
-    SolveShardResult::DeepFinalist {
+    SolveShardResult::DeepFinalist(Box::new(DeepFinalistResult {
         tier,
         hyp_idx,
         ctrl_slot,
@@ -502,11 +506,10 @@ fn exec_deep_finalist_shard(
         final_inputs: opt_inputs,
         final_prog: clean_prog,
         sims,
-    }
+    }))
 }
 
 fn exec_weapon_upgrade_shard(
-    catalog: &'static CombatCatalogIndex,
     env: &SharedSolveEnv,
     key: ShardTierKey,
     keep_inputs: &[SlotLoadoutInput],
@@ -526,7 +529,6 @@ fn exec_weapon_upgrade_shard(
     warm_hyp.seed_inputs = keep_inputs.to_vec();
     let (wpn_inputs, wpn_prog, _, _) = optimize_loadout_for_program(
         &LoadoutOptRequest {
-            catalog,
             squad_template: &env.squad_template,
             hyp: &warm_hyp,
             gear_scope: GearScope::WeaponsAndEquips,
@@ -546,17 +548,12 @@ fn exec_weapon_upgrade_shard(
         .zip(keep_inputs.iter())
         .any(|(a, b)| a.weapon_id != b.weapon_id || a.equip_ids != b.equip_ids);
     let upgraded = if any_wpn_diff {
-        let wpn_panels = compute_squad_panels(catalog, &wpn_inputs);
+        let wpn_panels = compute_squad_panels(&wpn_inputs);
         let wpn_squad = env
             .squad_template
             .instantiate_with_roles(&wpn_panels, &hyp.roles);
-        let primary_slot = wpn_squad
-            .iter()
-            .find(|s| s.role == ResolvedRole::PrimaryCore)
-            .map(|s| s.slot);
         let wpn_roles = role_reports_for_squad(&wpn_squad, &wpn_inputs);
         let wpn_rep = build_tier_solution_report(TierReportInput {
-            catalog,
             tier,
             squad: &wpn_squad,
             incumbent_inputs: &req.squad,
@@ -570,8 +567,13 @@ fn exec_weapon_upgrade_shard(
             evaluate_res_curve: false,
             require_primary_ult_closure: true,
         });
-        let wpn_obj = tier_objective_score(tier, req.scenario, primary_slot, &wpn_rep);
-        Some((wpn_obj, Box::new(wpn_rep), wpn_inputs, wpn_prog))
+        let wpn_obj = tier_objective_score(tier, req.scenario, &wpn_rep);
+        Some(Box::new(WeaponUpgradePayload {
+            obj: wpn_obj,
+            report: Box::new(wpn_rep),
+            inputs: wpn_inputs,
+            program: wpn_prog,
+        }))
     } else {
         None
     };
@@ -583,39 +585,36 @@ fn exec_weapon_upgrade_shard(
 }
 
 fn exec_final_report_shard(
-    catalog: &'static CombatCatalogIndex,
     env: &SharedSolveEnv,
     tier_idx: usize,
     tier: TierKey,
-    win_opt: &Option<TierFinalWinner>,
+    win_opt: Option<&TierFinalWinner>,
 ) -> SolveShardResult {
     let req = &env.req;
-    let report = if let Some((win_hyp_idx, win_ctrl, opt_inputs, win_prog)) = win_opt {
-        let hyp = &env.hypotheses[*win_hyp_idx];
-        let opt_panels = compute_squad_panels(catalog, opt_inputs);
+    let report = if let Some(win) = win_opt {
+        let hyp = &env.hypotheses[win.hyp_idx];
+        let opt_panels = compute_squad_panels(&win.opt_inputs);
         let opt_squad = env
             .squad_template
             .instantiate_with_roles(&opt_panels, &hyp.roles);
-        let opt_role_reports = role_reports_for_squad(&opt_squad, opt_inputs);
+        let opt_role_reports = role_reports_for_squad(&opt_squad, &win.opt_inputs);
         build_tier_solution_report(TierReportInput {
-            catalog,
             tier,
             squad: &opt_squad,
             incumbent_inputs: &req.squad,
-            chosen_inputs: opt_inputs,
+            chosen_inputs: &win.opt_inputs,
             role_reports: &opt_role_reports,
             target: &req.target,
             scenario: req.scenario,
             horizon_combat_ms: env.horizon_ms,
-            controller_slot: *win_ctrl,
-            program: win_prog.clone(),
+            controller_slot: win.ctrl_slot,
+            program: win.program.clone(),
             evaluate_res_curve: true,
             require_primary_ult_closure: true,
         })
     } else {
         let sq = env.squad_template.instantiate(&req.squad, &env.base_panels);
         build_tier_solution_report(TierReportInput {
-            catalog,
             tier,
             squad: &sq,
             incumbent_inputs: &req.squad,
@@ -636,73 +635,43 @@ fn exec_final_report_shard(
     }
 }
 
-pub(super) fn execute_solve_shard(
-    catalog: &'static CombatCatalogIndex,
-    env: &SharedSolveEnv,
-    task: &SolveShardTask,
-) -> SolveShardResult {
+pub(super) fn execute_solve_shard(env: &SharedSolveEnv, task: &SolveShardTask) -> SolveShardResult {
     match task {
-        SolveShardTask::Pinned { hyp_idx } => exec_pinned_shard(catalog, env, *hyp_idx),
+        SolveShardTask::Pinned { hyp_idx } => exec_pinned_shard(env, *hyp_idx),
         SolveShardTask::Beam {
             hyp_idx,
             ctrl_slot,
             synth_tier,
         } => exec_beam_shard(env, *hyp_idx, *ctrl_slot, *synth_tier),
-        SolveShardTask::FastScreen {
-            hyp_idx,
-            ctrl_slot,
-            cushion_milli,
-            raw_program,
-        } => exec_fast_screen_shard(
-            catalog,
-            env,
-            *hyp_idx,
-            *ctrl_slot,
-            *cushion_milli,
-            raw_program,
-        ),
-        SolveShardTask::DeepFinalist {
-            tier,
-            hyp_idx,
-            ctrl_slot,
-            cushion_milli,
-            cand_prog,
-            precomputed_base,
-        } => exec_deep_finalist_shard(
-            catalog,
+        SolveShardTask::FastScreen(t) => {
+            exec_fast_screen_shard(env, t.hyp_idx, t.ctrl_slot, t.cushion_milli, &t.raw_program)
+        }
+        SolveShardTask::DeepFinalist(t) => exec_deep_finalist_shard(
             env,
             ShardTierKey {
-                tier: *tier,
-                hyp_idx: *hyp_idx,
-                ctrl_slot: *ctrl_slot,
-                cushion_milli: *cushion_milli,
+                tier: t.tier,
+                hyp_idx: t.hyp_idx,
+                ctrl_slot: t.ctrl_slot,
+                cushion_milli: t.cushion_milli,
             },
-            cand_prog,
-            precomputed_base,
+            &t.cand_prog,
+            &t.precomputed_base,
         ),
-        SolveShardTask::WeaponUpgrade {
-            tier,
-            hyp_idx,
-            ctrl_slot,
-            cushion_milli,
-            keep_inputs,
-            keep_prog,
-        } => exec_weapon_upgrade_shard(
-            catalog,
+        SolveShardTask::WeaponUpgrade(t) => exec_weapon_upgrade_shard(
             env,
             ShardTierKey {
-                tier: *tier,
-                hyp_idx: *hyp_idx,
-                ctrl_slot: *ctrl_slot,
-                cushion_milli: *cushion_milli,
+                tier: t.tier,
+                hyp_idx: t.hyp_idx,
+                ctrl_slot: t.ctrl_slot,
+                cushion_milli: t.cushion_milli,
             },
-            keep_inputs,
-            keep_prog,
+            &t.keep_inputs,
+            &t.keep_prog,
         ),
         SolveShardTask::FinalReport {
             tier_idx,
             tier,
             win_opt,
-        } => exec_final_report_shard(catalog, env, *tier_idx, *tier, win_opt),
+        } => exec_final_report_shard(env, *tier_idx, *tier, win_opt.as_deref()),
     }
 }

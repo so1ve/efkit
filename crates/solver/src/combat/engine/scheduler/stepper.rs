@@ -16,8 +16,6 @@ pub(super) enum EventPayload {
     AttackStageHit {
         chain_gen: u32,
         slot: u8,
-        stage_index: u8,
-        total_stages: u8,
         is_final_strike: bool,
         elem: Elem,
         mult: f64,
@@ -166,13 +164,13 @@ impl<'a> SchedulerCtx<'a> {
         let s_idx = self.controller_stage_idx % count;
         let stage = spec.stages[s_idx as usize];
         let dur = stage.duration_combat_ms.max(120) as u64;
-        let hit_off = (stage.hit_offset_combat_ms.max(50) as u64).min(dur.saturating_sub(10));
+        let hit_off = (stage.hit_offset_combat_ms as u64).clamp(50, dur.saturating_sub(10));
 
         let span_trace_idx = if world.trace.enabled {
             let idx = world.trace.controller_chains.len();
             world.trace.controller_chains.push(ChainStageSpan {
                 slot: ctrl_static.slot,
-                operator_name: ctrl_static.operator_name.clone(),
+                operator_name: ctrl_static.operator_name.to_string(),
                 stage_index: s_idx + 1,
                 total_stages: count,
                 is_final_strike: stage.is_final_strike,
@@ -199,8 +197,6 @@ impl<'a> SchedulerCtx<'a> {
             EventPayload::AttackStageHit {
                 chain_gen: cgen,
                 slot: ctrl_slot as u8,
-                stage_index: s_idx,
-                total_stages: count,
                 is_final_strike: stage.is_final_strike,
                 elem: stage.elem,
                 mult: stage.mult,
@@ -293,8 +289,6 @@ impl<'a> SchedulerCtx<'a> {
                 EventPayload::AttackStageHit {
                     chain_gen,
                     slot,
-                    stage_index,
-                    total_stages,
                     is_final_strike,
                     elem,
                     mult,
@@ -336,7 +330,6 @@ impl<'a> SchedulerCtx<'a> {
                     );
                     hit.extra_dmg_bonus = extra_dmg_bonus;
                     hit.hit_segments = hit_segments.max(1);
-                    let _ = (stage_index, total_stages);
 
                     let mut facts = Vec::new();
                     let dmg = deal_hit_damage(world, slot_idx, self.squad, &hit, false, &mut facts);

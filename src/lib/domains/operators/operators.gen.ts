@@ -259,7 +259,7 @@ for (const meta of Object.values(OPERATOR_META)) {
 }
 
 export function isOperatorId(value: string): value is OperatorId {
-  return Object.prototype.hasOwnProperty.call(OPERATOR_META, value);
+  return Object.hasOwn(OPERATOR_META, value);
 }
 
 export function resolveOperatorId(input: string | null | undefined): OperatorId | null {

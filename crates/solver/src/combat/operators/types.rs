@@ -354,9 +354,8 @@ pub struct StartView {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct TeamStaticView<'a> {
+pub struct TeamStaticView {
     pub slot0_elem: Elem,
-    pub _marker: std::marker::PhantomData<&'a ()>,
 }
 
 #[derive(Clone, Copy, Debug)]

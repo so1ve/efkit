@@ -5,7 +5,7 @@ use crate::combat::api::{
 };
 use crate::combat::build::domain::EQUIP_VEC_DIMS;
 use crate::combat::catalog::{
-    CatalogOperator, CatalogSuit, CatalogWeapon, CombatCatalogIndex, EquipStatKind, SuitStaticBonus,
+    CATALOG, CatalogOperator, CatalogSuit, CatalogWeapon, EquipStatKind, SuitStaticBonus,
 };
 use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::equipment::weapons::{
@@ -296,10 +296,8 @@ pub(super) fn apply_weapon_permanent_stats(
     }
 }
 
-pub(crate) fn resolve_active_suit<'a>(
-    catalog: &'a CombatCatalogIndex,
-    equip_ids: &[String; 4],
-) -> Option<&'a CatalogSuit> {
+pub(crate) fn resolve_active_suit(equip_ids: &[String; 4]) -> Option<&'static CatalogSuit> {
+    let catalog = &*CATALOG;
     let mut suit_counts: [(&str, u8); 4] = [("", 0); 4];
     let mut suit_unique = 0usize;
     for eid in equip_ids {
@@ -494,12 +492,12 @@ impl StatSink for SlotPreGearBase {
 
 impl SlotPreGearBase {
     pub(crate) fn from_slot(
-        catalog: &CombatCatalogIndex,
         op: &CatalogOperator,
         loadout: &SlotLoadoutInput,
         weapon_id: &str,
         team_auras: &[(usize, TeamPanelAura)],
     ) -> Option<Self> {
+        let catalog = &*CATALOG;
         let op_idx = find_op_idx_by_char_id(&op.id)?;
         let lv_idx = (loadout.level.clamp(1, 90) - 1) as usize;
         let base_op_atk = op.base_curves.atk.get(lv_idx).copied().unwrap_or(300.0);
@@ -737,10 +735,8 @@ impl SlotPreGearBase {
     }
 }
 
-pub fn collect_team_panel_auras(
-    catalog: &CombatCatalogIndex,
-    squad: &[SlotLoadoutInput],
-) -> Vec<(usize, TeamPanelAura)> {
+pub fn collect_team_panel_auras(squad: &[SlotLoadoutInput]) -> Vec<(usize, TeamPanelAura)> {
+    let catalog = &*CATALOG;
     let mut auras = Vec::new();
     for (slot_idx, slot) in squad.iter().enumerate() {
         if slot.is_empty_slot() {
@@ -766,31 +762,28 @@ pub fn collect_team_panel_auras(
     auras
 }
 
-pub fn compute_squad_panels(
-    catalog: &CombatCatalogIndex,
-    squad: &[SlotLoadoutInput],
-) -> Vec<Option<CompiledSlotPanel>> {
-    let auras = collect_team_panel_auras(catalog, squad);
+pub fn compute_squad_panels(squad: &[SlotLoadoutInput]) -> Vec<Option<CompiledSlotPanel>> {
+    let auras = collect_team_panel_auras(squad);
     squad
         .iter()
         .map(|slot| {
             if slot.is_empty_slot() {
                 return None;
             }
-            compute_single_slot_panel(catalog, slot, &auras)
+            compute_single_slot_panel(slot, &auras)
         })
         .collect()
 }
 
 pub fn compute_single_slot_panel(
-    catalog: &CombatCatalogIndex,
     loadout: &SlotLoadoutInput,
     team_auras: &[(usize, TeamPanelAura)],
 ) -> Option<CompiledSlotPanel> {
+    let catalog = &*CATALOG;
     let op: &CatalogOperator = catalog.resolve_operator(loadout.operator_key())?;
 
     // Stage 1: Operator base + potentials + weapon permanent stats + team auras + extra stats
-    let mut st = SlotPreGearBase::from_slot(catalog, op, loadout, &loadout.weapon_id, team_auras)?;
+    let mut st = SlotPreGearBase::from_slot(op, loadout, &loadout.weapon_id, team_auras)?;
 
     // Stage 2: 4 T4 Equipment Pieces (+0..+3 forging) + Active 3-Piece Suit via shared StatSink
     let forge_idx = loadout.equip_forge.min(3) as usize;
@@ -805,7 +798,7 @@ pub fn compute_single_slot_panel(
         }
     }
 
-    let active_suit = resolve_active_suit(catalog, &loadout.equip_ids);
+    let active_suit = resolve_active_suit(&loadout.equip_ids);
     let suit_passive = match active_suit {
         Some(suit) => {
             apply_suit_static_bonus(&suit.static_bonus, &mut st);

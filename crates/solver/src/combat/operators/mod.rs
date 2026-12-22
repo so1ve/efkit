@@ -31,7 +31,7 @@ pub(crate) trait OperatorKit: Sized {
         true
     }
 
-    fn default_role_class(&self, _view: TeamStaticView<'_>) -> DefaultRoleClass {
+    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::SubCore
     }
 
@@ -79,9 +79,9 @@ pub(crate) trait OperatorKit: Sized {
     fn hud_badges(&self, _state: &Self::State, _view: WorldView<'_>, _out: &mut Vec<HudBadgeSpec>) {
     }
 
-    fn derived_policies(&self, _view: TeamStaticView<'_>, _out: &mut Vec<DerivedPolicyMeta>) {}
+    fn derived_policies(&self, _view: TeamStaticView, _out: &mut Vec<DerivedPolicyMeta>) {}
 
-    fn extra_palette_moves(&self, _view: TeamStaticView<'_>, _out: &mut Vec<PaletteExtraMove>) {}
+    fn extra_palette_moves(&self, _view: TeamStaticView, _out: &mut Vec<PaletteExtraMove>) {}
 }
 
 include!("registry_gen.rs");

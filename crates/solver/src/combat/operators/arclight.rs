@@ -74,7 +74,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, view: TeamStaticView<'_>) -> DefaultRoleClass {
+    fn default_role_class(&self, view: TeamStaticView) -> DefaultRoleClass {
         if view.slot0_elem == Elem::Pulse {
             DefaultRoleClass::SubCore
         } else {

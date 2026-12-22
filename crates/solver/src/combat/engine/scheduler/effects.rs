@@ -295,11 +295,7 @@ impl<'a> SchedulerCtx<'a> {
                     upsert_buff(world, slot_idx as u8, &req);
                     on_buff_applied_gear_hooks(world, slot_idx as u8, self.squad, &req);
                 }
-                WorldEffect::ApplyStatusEffect {
-                    kind,
-                    dur_combat_ms,
-                } => {
-                    let _ = dur_combat_ms;
+                WorldEffect::ApplyStatusEffect { kind } => {
                     on_status_effect_gear_hooks(world, slot_idx as u8, self.squad, kind);
                 }
 

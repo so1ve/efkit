@@ -4,12 +4,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::combat::api::{
     CombatSolveResponse, DerivedMovePolicyMode, GearScope, InstructionActionKind,
-    ProgramInstruction, ResolvedRole, RoleIntent, ScenarioMode, SlotLoadoutInput, TierKey,
-    TierSolutionReport,
+    ProgramInstruction, RoleIntent, ScenarioMode, SlotLoadoutInput, TierKey, TierSolutionReport,
 };
 use crate::combat::build::domain::count_charge_pieces;
 use crate::combat::build::panel::compute_squad_panels;
-use crate::combat::catalog::CombatCatalogIndex;
 use crate::combat::plan::beam::SynthesizedProgram;
 use crate::combat::plan::contract::TacticalHypothesis;
 use crate::combat::report::trace::{TierReportInput, build_tier_solution_report};
@@ -19,7 +17,10 @@ use super::finalize::{
     tier_charge_cushion, tier_objective_score,
 };
 use super::loadout_opt::{LoadoutOptOutcome, LoadoutOptRequest, optimize_loadout_for_program};
-use super::shard_exec::{SharedSolveEnv, SolveShardResult, SolveShardTask, TierFinalWinner};
+use super::shard_exec::{
+    DeepFinalistResult, DeepFinalistTask, FastScreenResult, FastScreenTask, SharedSolveEnv,
+    SolveShardResult, SolveShardTask, TierFinalWinner, WeaponUpgradePayload, WeaponUpgradeTask,
+};
 
 pub(super) enum SolveSessionStep {
     Pending(Vec<SolveShardTask>),
@@ -35,42 +36,44 @@ enum TierStage {
     CarryOverAndRecord,
 }
 
-type WinningNativeTuple = (
-    f64,
-    TierSolutionReport,
-    usize,
-    u8,
-    Vec<SlotLoadoutInput>,
-    Vec<ProgramInstruction>,
-);
+struct WinningNative {
+    obj: f64,
+    report: TierSolutionReport,
+    hyp_idx: usize,
+    ctrl_slot: u8,
+    inputs: Vec<SlotLoadoutInput>,
+    program: Vec<ProgramInstruction>,
+}
 
-type CachedFinalistOutcome = (
-    f64,
-    TierSolutionReport,
-    usize,
-    u8,
-    Vec<SlotLoadoutInput>,
-    Vec<ProgramInstruction>,
-    u32,
-);
+struct CachedFinalistOutcome {
+    obj: f64,
+    report: TierSolutionReport,
+    hyp_idx: usize,
+    ctrl_slot: u8,
+    inputs: Vec<SlotLoadoutInput>,
+    program: Vec<ProgramInstruction>,
+    sims: u32,
+}
 
-type ScreenedCandidate = (
-    f64,
-    usize,
-    u8,
-    Vec<SlotLoadoutInput>,
-    Vec<ProgramInstruction>,
-);
+struct ScreenedCandidate {
+    rank_val: f64,
+    hyp_idx: usize,
+    ctrl_slot: u8,
+    program: Vec<ProgramInstruction>,
+}
 
-type CarryOverSolution = (
-    usize,
-    u8,
-    Vec<SlotLoadoutInput>,
-    Vec<ProgramInstruction>,
-    f64,
-);
+struct CarryOverSolution {
+    hyp_idx: usize,
+    ctrl_slot: u8,
+    inputs: Vec<SlotLoadoutInput>,
+    program: Vec<ProgramInstruction>,
+    dps: f64,
+}
 
-type TierFinalSpec = (TierKey, Option<TierFinalWinner>);
+struct TierFinalSpec {
+    tier: TierKey,
+    winner: Option<TierFinalWinner>,
+}
 
 pub(super) struct ParallelSolveSession {
     env: Arc<SharedSolveEnv>,
@@ -88,7 +91,7 @@ pub(super) struct ParallelSolveSession {
     cur_screened: Vec<ScreenedCandidate>,
     cur_screen_cursor: usize,
     cur_seen_fin_keys: Vec<ProgSigKey>,
-    cur_best_native: Option<WinningNativeTuple>,
+    cur_best_native: Option<WinningNative>,
     std_winner_pair: Option<(usize, u8)>,
     carry_over_solutions: Vec<CarryOverSolution>,
     tier_final_specs: Vec<TierFinalSpec>,
@@ -189,7 +192,6 @@ impl ParallelSolveSession {
 
     fn find_reusable_zero_chg(
         cache: &FxHashMap<ProgSigKey, LoadoutOptOutcome>,
-        catalog: &'static CombatCatalogIndex,
         hyp: &TacticalHypothesis,
         hyp_idx: usize,
         ctrl_slot: u8,
@@ -216,7 +218,7 @@ impl ParallelSolveSession {
                     let unconstrained_zero_chg =
                         res.0.iter().zip(hyp.universes.iter()).all(|(inp, uopt)| {
                             uopt.as_ref().is_none_or(|u| u.is_fully_locked)
-                                || (count_charge_pieces(catalog, &inp.equip_ids) == 0
+                                || (count_charge_pieces(&inp.equip_ids) == 0
                                     && inp
                                         .equip_ids
                                         .iter()
@@ -229,7 +231,7 @@ impl ParallelSolveSession {
             })
     }
 
-    pub fn start(&mut self, catalog: &'static CombatCatalogIndex) -> SolveSessionStep {
+    pub fn start(&mut self) -> SolveSessionStep {
         let mut tasks = Vec::new();
         if self.env.req.pinned_program.is_some() {
             for hyp_idx in 0..self.env.hypotheses.len() {
@@ -256,18 +258,14 @@ impl ParallelSolveSession {
             return SolveSessionStep::Pending(tasks);
         }
         self.in_initial_preload = false;
-        self.advance(catalog)
+        self.advance()
     }
 
-    pub fn resume(
-        &mut self,
-        catalog: &'static CombatCatalogIndex,
-        results: Vec<SolveShardResult>,
-    ) -> SolveSessionStep {
+    pub fn resume(&mut self, results: Vec<SolveShardResult>) -> SolveSessionStep {
         for res in results {
             self.ingest_shard_result(res);
         }
-        self.advance(catalog)
+        self.advance()
     }
 
     fn ingest_shard_result(&mut self, res: SolveShardResult) {
@@ -291,17 +289,18 @@ impl ParallelSolveSession {
                 self.beam_cand_cache
                     .insert((hyp_idx as u8, ctrl_slot, synth_tier as u8), programs);
             }
-            SolveShardResult::FastScreen {
-                hyp_idx,
-                ctrl_slot,
-                cushion_milli,
-                sig,
-                opt_inputs,
-                clean_prog,
-                dps,
-                cushion_ok,
-                sims,
-            } => {
+            SolveShardResult::FastScreen(r) => {
+                let FastScreenResult {
+                    hyp_idx,
+                    ctrl_slot,
+                    cushion_milli,
+                    sig,
+                    opt_inputs,
+                    clean_prog,
+                    dps,
+                    cushion_ok,
+                    sims,
+                } = *r;
                 self.sims_evaluated += sims;
                 let skey = ProgSigKey {
                     hyp_idx: hyp_idx as u8,
@@ -313,19 +312,20 @@ impl ParallelSolveSession {
                     .entry(skey)
                     .or_insert((opt_inputs, clean_prog, dps, cushion_ok));
             }
-            SolveShardResult::DeepFinalist {
-                tier,
-                hyp_idx,
-                ctrl_slot,
-                cushion_milli,
-                sig,
-                base_opt,
-                obj,
-                report,
-                final_inputs,
-                final_prog,
-                sims,
-            } => {
+            SolveShardResult::DeepFinalist(r) => {
+                let DeepFinalistResult {
+                    tier,
+                    hyp_idx,
+                    ctrl_slot,
+                    cushion_milli,
+                    sig,
+                    base_opt,
+                    obj,
+                    report,
+                    final_inputs,
+                    final_prog,
+                    sims,
+                } = *r;
                 let dkey = ProgSigKey {
                     hyp_idx: hyp_idx as u8,
                     ctrl_slot,
@@ -340,23 +340,29 @@ impl ParallelSolveSession {
                     if self
                         .cur_best_native
                         .as_ref()
-                        .is_none_or(|(prev_sc, _, _, _, _, _)| obj > *prev_sc)
+                        .is_none_or(|prev| obj > prev.obj)
                     {
-                        self.cur_best_native =
-                            Some((obj, *report, hyp_idx, ctrl_slot, final_inputs, final_prog));
+                        self.cur_best_native = Some(WinningNative {
+                            obj,
+                            report: *report,
+                            hyp_idx,
+                            ctrl_slot,
+                            inputs: final_inputs,
+                            program: final_prog,
+                        });
                     }
                 } else {
                     self.deep_fin_cache.insert(
                         (tier as u8, dkey),
-                        (
+                        CachedFinalistOutcome {
                             obj,
-                            *report,
+                            report: *report,
                             hyp_idx,
                             ctrl_slot,
-                            final_inputs,
-                            final_prog,
+                            inputs: final_inputs,
+                            program: final_prog,
                             sims,
-                        ),
+                        },
                     );
                 }
             }
@@ -366,22 +372,24 @@ impl ParallelSolveSession {
                 sims,
             } => {
                 self.sims_evaluated += sims;
-                if let (
-                    Some((wpn_obj, wpn_rep, wpn_inputs, wpn_prog)),
-                    Some((keep_obj, keep_rep, _, _, keep_inputs, keep_prog)),
-                ) = (upgraded, self.cur_best_native.as_mut())
-                {
-                    let keep_clean = is_clean_report(keep_rep);
+                if let (Some(wpn), Some(keep)) = (upgraded, self.cur_best_native.as_mut()) {
+                    let WeaponUpgradePayload {
+                        obj: wpn_obj,
+                        report: wpn_rep,
+                        inputs: wpn_inputs,
+                        program: wpn_prog,
+                    } = *wpn;
+                    let keep_clean = is_clean_report(&keep.report);
                     let wpn_clean = is_clean_report(&wpn_rep);
                     if wpn_rep.feasible
                         && (wpn_clean || !keep_clean)
-                        && wpn_rep.elapsed_dps + 1e-4 >= keep_rep.elapsed_dps
-                        && wpn_obj + 1e-3 >= *keep_obj
+                        && wpn_rep.elapsed_dps + 1e-4 >= keep.report.elapsed_dps
+                        && wpn_obj + 1e-3 >= keep.obj
                     {
-                        *keep_obj = wpn_obj;
-                        *keep_rep = *wpn_rep;
-                        *keep_inputs = wpn_inputs;
-                        *keep_prog = wpn_prog;
+                        keep.obj = wpn_obj;
+                        keep.report = *wpn_rep;
+                        keep.inputs = wpn_inputs;
+                        keep.program = wpn_prog;
                     }
                 }
             }
@@ -448,12 +456,12 @@ impl ParallelSolveSession {
                             sig,
                         };
                         if queued_keys.insert(skey) {
-                            tasks.push(SolveShardTask::FastScreen {
+                            tasks.push(SolveShardTask::FastScreen(Box::new(FastScreenTask {
                                 hyp_idx,
                                 ctrl_slot,
                                 cushion_milli,
                                 raw_program: cand.program,
-                            });
+                            })));
                         }
                     }
                 }
@@ -501,7 +509,6 @@ impl ParallelSolveSession {
 
     fn stage_ensure_fast_screen(
         &mut self,
-        catalog: &'static CombatCatalogIndex,
         tier: TierKey,
         cushion_milli: u16,
     ) -> Option<SolveSessionStep> {
@@ -530,7 +537,6 @@ impl ParallelSolveSession {
                     }
                     if let Some(reused) = Self::find_reusable_zero_chg(
                         &self.fast_screen_cache,
-                        catalog,
                         hyp,
                         hyp_idx,
                         ctrl_slot,
@@ -541,12 +547,12 @@ impl ParallelSolveSession {
                         continue;
                     }
                     if queued.insert(skey) {
-                        fs_tasks.push(SolveShardTask::FastScreen {
+                        fs_tasks.push(SolveShardTask::FastScreen(Box::new(FastScreenTask {
                             hyp_idx,
                             ctrl_slot,
                             cushion_milli,
                             raw_program: cand.program,
-                        });
+                        })));
                     }
                 }
             }
@@ -557,11 +563,10 @@ impl ParallelSolveSession {
 
     fn stage_continue_finalists(
         &mut self,
-        catalog: &'static CombatCatalogIndex,
         tier: TierKey,
         cushion_milli: u16,
     ) -> Option<SolveSessionStep> {
-        let top_screen_val = self.cur_screened.first().map(|x| x.0).unwrap_or(0.0);
+        let top_screen_val = self.cur_screened.first().map(|x| x.rank_val).unwrap_or(0.0);
         let fin_cap = 2;
 
         let mut fin_tasks = Vec::new();
@@ -569,15 +574,18 @@ impl ParallelSolveSession {
             let best_is_clean = self
                 .cur_best_native
                 .as_ref()
-                .is_some_and(|(_, rep, _, _, _, _)| is_clean_report(rep));
+                .is_some_and(|w| is_clean_report(&w.report));
             if self.cur_seen_fin_keys.len() >= 4 {
                 break;
             }
             if self.cur_seen_fin_keys.len() >= fin_cap && best_is_clean {
                 break;
             }
-            let (scr_val, hyp_idx, ctrl_slot, _, ref cand_prog) =
-                self.cur_screened[self.cur_screen_cursor];
+            let cand_entry = &self.cur_screened[self.cur_screen_cursor];
+            let scr_val = cand_entry.rank_val;
+            let hyp_idx = cand_entry.hyp_idx;
+            let ctrl_slot = cand_entry.ctrl_slot;
+            let cand_prog = &cand_entry.program;
             if !self.cur_seen_fin_keys.is_empty()
                 && best_is_clean
                 && scr_val < top_screen_val * 0.96
@@ -603,16 +611,21 @@ impl ParallelSolveSession {
             }
             self.cur_seen_fin_keys.push(dkey.clone());
 
-            if let Some((obj, rep, h_idx, c_slot, f_inps, f_prg, sims)) =
-                self.deep_fin_cache.remove(&(tier as u8, dkey.clone()))
-            {
-                self.sims_evaluated += sims;
+            if let Some(cached) = self.deep_fin_cache.remove(&(tier as u8, dkey.clone())) {
+                self.sims_evaluated += cached.sims;
                 if self
                     .cur_best_native
                     .as_ref()
-                    .is_none_or(|(prev_sc, _, _, _, _, _)| obj > *prev_sc)
+                    .is_none_or(|prev| cached.obj > prev.obj)
                 {
-                    self.cur_best_native = Some((obj, rep, h_idx, c_slot, f_inps, f_prg));
+                    self.cur_best_native = Some(WinningNative {
+                        obj: cached.obj,
+                        report: cached.report,
+                        hyp_idx: cached.hyp_idx,
+                        ctrl_slot: cached.ctrl_slot,
+                        inputs: cached.inputs,
+                        program: cached.program,
+                    });
                 }
                 continue;
             }
@@ -623,7 +636,6 @@ impl ParallelSolveSession {
                 Some(cached.clone())
             } else if let Some(reused) = Self::find_reusable_zero_chg(
                 &self.deep_opt_cache,
-                catalog,
                 hyp,
                 hyp_idx,
                 ctrl_slot,
@@ -636,14 +648,14 @@ impl ParallelSolveSession {
                 None
             };
 
-            fin_tasks.push(SolveShardTask::DeepFinalist {
+            fin_tasks.push(SolveShardTask::DeepFinalist(Box::new(DeepFinalistTask {
                 tier,
                 hyp_idx,
                 ctrl_slot,
                 cushion_milli,
                 cand_prog,
                 precomputed_base,
-            });
+            })));
 
             if self.cur_seen_fin_keys.len() >= fin_cap {
                 break;
@@ -651,7 +663,7 @@ impl ParallelSolveSession {
         }
 
         if !fin_tasks.is_empty() {
-            self.append_lookahead_parallel_tasks(catalog, &mut fin_tasks);
+            self.append_lookahead_parallel_tasks(&mut fin_tasks);
             return Some(SolveSessionStep::Pending(fin_tasks));
         }
         self.tier_stage = TierStage::WeaponUpgrade;
@@ -665,47 +677,39 @@ impl ParallelSolveSession {
     ) -> Option<SolveSessionStep> {
         self.tier_stage = TierStage::CarryOverAndRecord;
         if self.env.req.gear_scope == GearScope::WeaponsAndEquips
-            && let Some((_, _, hyp_idx, ctrl_slot, ref keep_inputs, ref keep_prog)) =
-                self.cur_best_native
+            && let Some(ref best) = self.cur_best_native
         {
             return Some(SolveSessionStep::Pending(vec![
-                SolveShardTask::WeaponUpgrade {
+                SolveShardTask::WeaponUpgrade(Box::new(WeaponUpgradeTask {
                     tier,
-                    hyp_idx,
-                    ctrl_slot,
+                    hyp_idx: best.hyp_idx,
+                    ctrl_slot: best.ctrl_slot,
                     cushion_milli,
-                    keep_inputs: keep_inputs.clone(),
-                    keep_prog: keep_prog.clone(),
-                },
+                    keep_inputs: best.inputs.clone(),
+                    keep_prog: best.program.clone(),
+                })),
             ]));
         }
         None
     }
 
-    fn stage_carry_over_and_record(
-        &mut self,
-        catalog: &'static CombatCatalogIndex,
-        tier: TierKey,
-        cushion: f64,
-    ) {
+    fn stage_carry_over_and_record(&mut self, tier: TierKey, cushion: f64) {
         let req = &self.env.req;
         let horizon_ms = self.env.horizon_ms;
         let squad_template = &self.env.squad_template;
         let hypotheses = &self.env.hypotheses;
 
         let mut best_report = self.cur_best_native.take();
-        for (prev_hyp_idx, prev_ctrl, prev_inputs, prev_prog, prev_dps) in
-            &self.carry_over_solutions
-        {
-            let needs_fallback = best_report.as_ref().is_none_or(|(_, rep, _, _, _, _)| {
-                !rep.feasible || rep.elapsed_dps + 0.5 < *prev_dps
-            });
+        for prev in &self.carry_over_solutions {
+            let needs_fallback = best_report
+                .as_ref()
+                .is_none_or(|cur| !cur.report.feasible || cur.report.elapsed_dps + 0.5 < prev.dps);
             if !needs_fallback {
                 continue;
             }
-            let hyp = &hypotheses[*prev_hyp_idx];
+            let hyp = &hypotheses[prev.hyp_idx];
             let mut warm_prev = hyp.clone();
-            warm_prev.seed_inputs.clone_from(prev_inputs);
+            warm_prev.seed_inputs.clone_from(&prev.inputs);
             let carry_scope = if req.gear_scope == GearScope::LockedOnly {
                 GearScope::LockedOnly
             } else {
@@ -713,15 +717,14 @@ impl ParallelSolveSession {
             };
             let (reopt_inputs, reopt_prog, _, _) = optimize_loadout_for_program(
                 &LoadoutOptRequest {
-                    catalog,
                     squad_template,
                     hyp: &warm_prev,
                     gear_scope: carry_scope,
                     target: &req.target,
                     scenario: req.scenario,
                     horizon_ms,
-                    controller_slot: *prev_ctrl,
-                    raw_program: prev_prog,
+                    controller_slot: prev.ctrl_slot,
+                    raw_program: &prev.program,
                     charge_cushion: cushion,
                     preserve_exact_program: true,
                     deep_polish: true,
@@ -729,15 +732,10 @@ impl ParallelSolveSession {
                 &mut self.sims_evaluated,
             );
             let eval_cand = |inps: Vec<SlotLoadoutInput>, prg: Vec<ProgramInstruction>| {
-                let opt_panels = compute_squad_panels(catalog, &inps);
+                let opt_panels = compute_squad_panels(&inps);
                 let opt_squad = squad_template.instantiate_with_roles(&opt_panels, &hyp.roles);
                 let opt_role_reports = role_reports_for_squad(&opt_squad, &inps);
-                let primary_slot = opt_squad
-                    .iter()
-                    .find(|s| s.role == ResolvedRole::PrimaryCore)
-                    .map(|s| s.slot);
                 let rep = build_tier_solution_report(TierReportInput {
-                    catalog,
                     tier,
                     squad: &opt_squad,
                     incumbent_inputs: &req.squad,
@@ -746,22 +744,22 @@ impl ParallelSolveSession {
                     target: &req.target,
                     scenario: req.scenario,
                     horizon_combat_ms: horizon_ms,
-                    controller_slot: *prev_ctrl,
+                    controller_slot: prev.ctrl_slot,
                     program: prg.clone(),
                     evaluate_res_curve: false,
                     require_primary_ult_closure: true,
                 });
-                let obj = tier_objective_score(tier, req.scenario, primary_slot, &rep);
+                let obj = tier_objective_score(tier, req.scenario, &rep);
                 let clean = is_clean_report(&rep);
                 (obj, clean, rep, inps, prg)
             };
 
             let cand_reopt = eval_cand(reopt_inputs, reopt_prog);
             let (obj, cand_clean, report, chosen_inps, chosen_prg) =
-                if cand_reopt.1 && cand_reopt.2.elapsed_dps + 0.5 >= *prev_dps {
+                if cand_reopt.1 && cand_reopt.2.elapsed_dps + 0.5 >= prev.dps {
                     cand_reopt
                 } else {
-                    let cand_exact = eval_cand(prev_inputs.clone(), prev_prog.clone());
+                    let cand_exact = eval_cand(prev.inputs.clone(), prev.program.clone());
                     if cand_exact.1
                         && (!cand_reopt.1 || cand_exact.2.elapsed_dps > cand_reopt.2.elapsed_dps)
                     {
@@ -771,7 +769,8 @@ impl ParallelSolveSession {
                     }
                 };
 
-            if best_report.as_ref().is_none_or(|(_, cur_rep, _, _, _, _)| {
+            if best_report.as_ref().is_none_or(|cur| {
+                let cur_rep = &cur.report;
                 let cur_clean = is_clean_report(cur_rep);
                 (cand_clean && !cur_clean)
                     || (cand_clean == cur_clean
@@ -779,54 +778,65 @@ impl ParallelSolveSession {
                             || (report.feasible == cur_rep.feasible
                                 && report.elapsed_dps > cur_rep.elapsed_dps + 0.5)))
             }) {
-                best_report = Some((
+                best_report = Some(WinningNative {
                     obj,
                     report,
-                    *prev_hyp_idx,
-                    *prev_ctrl,
-                    chosen_inps,
-                    chosen_prg,
-                ));
+                    hyp_idx: prev.hyp_idx,
+                    ctrl_slot: prev.ctrl_slot,
+                    inputs: chosen_inps,
+                    program: chosen_prg,
+                });
             }
         }
 
-        if let Some((_, winning, win_hyp_idx, win_ctrl, win_inputs, win_prog)) = best_report {
+        if let Some(win) = best_report {
             if tier == TierKey::Standard {
-                self.std_winner_pair = Some((win_hyp_idx, win_ctrl));
+                self.std_winner_pair = Some((win.hyp_idx, win.ctrl_slot));
             }
-            self.carry_over_solutions.push((
-                win_hyp_idx,
-                win_ctrl,
-                win_inputs,
-                win_prog,
-                winning.elapsed_dps,
-            ));
+            self.carry_over_solutions.push(CarryOverSolution {
+                hyp_idx: win.hyp_idx,
+                ctrl_slot: win.ctrl_slot,
+                inputs: win.inputs,
+                program: win.program,
+                dps: win.report.elapsed_dps,
+            });
             let opt_inputs: Vec<SlotLoadoutInput> = req
                 .squad
                 .iter()
                 .enumerate()
                 .map(|(i, base)| {
                     let mut m = base.clone();
-                    if let Some(ch) = winning.squad_loadout.iter().find(|g| g.slot as usize == i) {
+                    if let Some(ch) = win
+                        .report
+                        .squad_loadout
+                        .iter()
+                        .find(|g| g.slot as usize == i)
+                    {
                         m.weapon_id = ch.weapon_id.clone();
                         m.equip_ids = ch.equip_ids.clone();
                     }
                     m
                 })
                 .collect();
-            self.tier_final_specs.push((
+            self.tier_final_specs.push(TierFinalSpec {
                 tier,
-                Some((win_hyp_idx, win_ctrl, opt_inputs, winning.program)),
-            ));
+                winner: Some(TierFinalWinner {
+                    hyp_idx: win.hyp_idx,
+                    ctrl_slot: win.ctrl_slot,
+                    opt_inputs,
+                    program: win.report.program,
+                }),
+            });
         } else {
-            self.tier_final_specs.push((tier, None));
+            self.tier_final_specs
+                .push(TierFinalSpec { tier, winner: None });
         }
 
         self.cur_tier_idx += 1;
         self.tier_stage = TierStage::EnsureBeams;
     }
 
-    fn advance(&mut self, catalog: &'static CombatCatalogIndex) -> SolveSessionStep {
+    fn advance(&mut self) -> SolveSessionStep {
         if self.in_initial_preload
             && let Some(step) = self.run_initial_preload()
         {
@@ -843,10 +853,10 @@ impl ParallelSolveSession {
                     .tier_final_specs
                     .iter()
                     .enumerate()
-                    .map(|(tier_idx, (tier, win_opt))| SolveShardTask::FinalReport {
+                    .map(|(tier_idx, spec)| SolveShardTask::FinalReport {
                         tier_idx,
-                        tier: *tier,
-                        win_opt: win_opt.clone(),
+                        tier: spec.tier,
+                        win_opt: spec.winner.clone().map(Box::new),
                     })
                     .collect();
                 return SolveSessionStep::Pending(tasks);
@@ -863,8 +873,7 @@ impl ParallelSolveSession {
                     }
                 }
                 TierStage::EnsureFastScreen => {
-                    if let Some(step) = self.stage_ensure_fast_screen(catalog, tier, cushion_milli)
-                    {
+                    if let Some(step) = self.stage_ensure_fast_screen(tier, cushion_milli) {
                         return step;
                     }
                 }
@@ -876,8 +885,7 @@ impl ParallelSolveSession {
                     self.tier_stage = TierStage::ContinueFinalists;
                 }
                 TierStage::ContinueFinalists => {
-                    if let Some(step) = self.stage_continue_finalists(catalog, tier, cushion_milli)
-                    {
+                    if let Some(step) = self.stage_continue_finalists(tier, cushion_milli) {
                         return step;
                     }
                 }
@@ -887,7 +895,7 @@ impl ParallelSolveSession {
                     }
                 }
                 TierStage::CarryOverAndRecord => {
-                    self.stage_carry_over_and_record(catalog, tier, cushion);
+                    self.stage_carry_over_and_record(tier, cushion);
                 }
             }
         }
@@ -919,11 +927,10 @@ impl ParallelSolveSession {
                         cushion_milli,
                         sig: build_prog_sig(&cand.program),
                     };
-                    let Some((ad_inputs, ad_prog, ad_dps, _)) =
-                        self.fast_screen_cache.get(&skey).cloned()
-                    else {
+                    let Some((_, ad_prog, ad_dps, _)) = self.fast_screen_cache.get(&skey) else {
                         continue;
                     };
+                    let ad_dps = *ad_dps;
                     let pref_rank_boost = if user_has_prefer && cand.has_preferred_policy {
                         ad_dps * 0.12
                     } else {
@@ -955,34 +962,33 @@ impl ParallelSolveSession {
                         }
                         TierKey::Limit => ad_dps + pref_rank_boost,
                     };
-                    global_screened.push((rank_val, hyp_idx, ctrl_slot, ad_inputs, ad_prog));
+                    global_screened.push(ScreenedCandidate {
+                        rank_val,
+                        hyp_idx,
+                        ctrl_slot,
+                        program: ad_prog.clone(),
+                    });
                 }
             }
         }
-        global_screened.sort_by(|a, b| b.0.total_cmp(&a.0));
+        global_screened.sort_by(|a, b| b.rank_val.total_cmp(&a.rank_val));
         global_screened
     }
 
     /// Fills idle worker slots during a small `DeepFinalist` wave with guaranteed, zero-waste
     /// non-overlapping `FastScreen` and top-`fin_cap` `DeepFinalist` shards from subsequent tiers,
     /// strictly preserving cross-tier 0-charge cache reuse (`sims_evaluated` and outputs 100% unchanged).
-    fn append_lookahead_parallel_tasks(
-        &mut self,
-        catalog: &'static CombatCatalogIndex,
-        tasks: &mut Vec<SolveShardTask>,
-    ) {
+    fn append_lookahead_parallel_tasks(&mut self, tasks: &mut Vec<SolveShardTask>) {
         let mut in_flight_base_sigs: FxHashSet<(u8, u8, Vec<ProgStepSig>)> = FxHashSet::default();
         for t in tasks.iter() {
-            if let SolveShardTask::DeepFinalist {
-                hyp_idx,
-                ctrl_slot,
-                cand_prog,
-                precomputed_base,
-                ..
-            } = t
-                && precomputed_base.is_none()
+            if let SolveShardTask::DeepFinalist(df) = t
+                && df.precomputed_base.is_none()
             {
-                in_flight_base_sigs.insert((*hyp_idx as u8, *ctrl_slot, build_prog_sig(cand_prog)));
+                in_flight_base_sigs.insert((
+                    df.hyp_idx as u8,
+                    df.ctrl_slot,
+                    build_prog_sig(&df.cand_prog),
+                ));
             }
         }
 
@@ -1030,7 +1036,6 @@ impl ParallelSolveSession {
                         }
                         if let Some(reused) = Self::find_reusable_zero_chg(
                             &self.fast_screen_cache,
-                            catalog,
                             hyp,
                             hyp_idx,
                             ctrl_slot,
@@ -1046,12 +1051,12 @@ impl ParallelSolveSession {
                         }
                         if queued_fs.insert(skey) {
                             in_flight_fs_sigs.insert((hyp_idx as u8, ctrl_slot, sig));
-                            tasks.push(SolveShardTask::FastScreen {
+                            tasks.push(SolveShardTask::FastScreen(Box::new(FastScreenTask {
                                 hyp_idx,
                                 ctrl_slot,
                                 cushion_milli: fut_cm,
                                 raw_program: cand.program,
-                            });
+                            })));
                         }
                     }
                 }
@@ -1063,11 +1068,17 @@ impl ParallelSolveSession {
 
             // 2. All FastScreens for `fut_tier` are ready: speculate guaranteed initial finalists (`0..fin_cap` within 96% of top)!
             let screened = self.rank_screened_for_tier(fut_tier);
-            let top_val = screened.first().map(|x| x.0).unwrap_or(0.0);
+            let top_val = screened.first().map(|x| x.rank_val).unwrap_or(0.0);
             let fut_cap = 2;
             let mut seen_fut_keys: Vec<ProgSigKey> = Vec::with_capacity(fut_cap);
 
-            for (scr_val, hyp_idx, ctrl_slot, _, cand_prog) in screened {
+            for ScreenedCandidate {
+                rank_val: scr_val,
+                hyp_idx,
+                ctrl_slot,
+                program: cand_prog,
+            } in screened
+            {
                 if !seen_fut_keys.is_empty() && scr_val < top_val * 0.96 {
                     break;
                 }
@@ -1093,7 +1104,6 @@ impl ParallelSolveSession {
                         Some(cached.clone())
                     } else if let Some(reused) = Self::find_reusable_zero_chg(
                         &self.deep_opt_cache,
-                        catalog,
                         hyp,
                         hyp_idx,
                         ctrl_slot,
@@ -1107,14 +1117,14 @@ impl ParallelSolveSession {
                         None
                     };
 
-                    tasks.push(SolveShardTask::DeepFinalist {
+                    tasks.push(SolveShardTask::DeepFinalist(Box::new(DeepFinalistTask {
                         tier: fut_tier,
                         hyp_idx,
                         ctrl_slot,
                         cushion_milli: fut_cm,
                         cand_prog,
                         precomputed_base,
-                    });
+                    })));
                 }
 
                 if seen_fut_keys.len() >= fut_cap {

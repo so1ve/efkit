@@ -2,10 +2,10 @@ use std::time::Instant;
 
 use endfield_solver::combat;
 use endfield_solver::combat::api::*;
-use endfield_solver::combat::catalog::global_catalog;
+use endfield_solver::combat::catalog::CATALOG;
 
 fn default_equips() -> [String; 4] {
-    let cat = global_catalog();
+    let cat = &*CATALOG;
     [
         cat.raw.t4_equips[cat.equips_by_part[0][0]].id.clone(),
         cat.raw.t4_equips[cat.equips_by_part[1][0]].id.clone(),
@@ -15,7 +15,7 @@ fn default_equips() -> [String; 4] {
 }
 
 fn default_target() -> TargetInput {
-    let cat = global_catalog();
+    let cat = &*CATALOG;
     TargetInput {
         enemy_id: cat.raw.enemies[0].id.clone(),
         level: 90,
@@ -27,7 +27,7 @@ fn default_target() -> TargetInput {
 }
 
 fn mk_op(name: &str, role: RoleIntent) -> SlotLoadoutInput {
-    let cat = global_catalog();
+    let cat = &*CATALOG;
     let op = cat.operator_by_name(name).unwrap();
     SlotLoadoutInput {
         operator_id: op.id.clone(),
@@ -67,7 +67,7 @@ fn count_single_piece_misses(
     scenario: ScenarioMode,
     target: &TargetInput,
 ) -> usize {
-    let cat = global_catalog();
+    let cat = &*CATALOG;
     let mut misses = 0usize;
     let mut solved_sq = base_inputs.to_vec();
     for gc in &tier.squad_loadout {

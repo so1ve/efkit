@@ -1,6 +1,6 @@
 use crate::combat::api::{Elem, ResolvedRole, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::{CompiledSlotPanel, SlotPreGearBase};
-use crate::combat::catalog::{CatalogOperator, CombatCatalogIndex, SuitStaticBonus};
+use crate::combat::catalog::{CATALOG, CatalogOperator, SuitStaticBonus};
 use crate::combat::engine::world::SlotDamageSensitivity;
 use crate::combat::equipment::suits::{CompiledSuitPassive, SuitProcKind};
 use crate::combat::operators::{TeamPanelAura, query_operator_stances};
@@ -144,13 +144,12 @@ pub(super) struct FastNoEquipBase {
 
 impl FastNoEquipBase {
     pub(super) fn from_slot(
-        catalog: &CombatCatalogIndex,
         op: &CatalogOperator,
         base_slot: &SlotLoadoutInput,
         weapon_id: &str,
         team_auras: &[(usize, TeamPanelAura)],
     ) -> Option<Self> {
-        let pre = SlotPreGearBase::from_slot(catalog, op, base_slot, weapon_id, team_auras)?;
+        let pre = SlotPreGearBase::from_slot(op, base_slot, weapon_id, team_auras)?;
         Some(Self { pre })
     }
 }
@@ -162,11 +161,11 @@ pub(super) struct FastSuitAdjust {
 }
 
 impl FastSuitAdjust {
-    pub(super) fn from_suit(catalog: &CombatCatalogIndex, suit_id: Option<&str>) -> Self {
+    pub(super) fn from_suit(suit_id: Option<&str>) -> Self {
         let Some(sid) = suit_id else {
             return Self::default();
         };
-        let Some(suit) = catalog.raw.suits.get(sid) else {
+        let Some(suit) = CATALOG.raw.suits.get(sid) else {
             return Self::default();
         };
         Self {
@@ -288,22 +287,18 @@ impl SlotEquipUniverse {
     /// the real trajectory's `SlotDamageSensitivity` + extreme Will/Wisd corners (zero allocations!).
     pub fn shortlist_feasible_tuples_by_sensitivity(
         &self,
-        catalog: &CombatCatalogIndex,
         query: &ShortlistQuery<'_>,
     ) -> Vec<[String; 4]> {
         if self.is_fully_locked || self.compact_by_suit.is_empty() {
             return vec![query.base_slot.equip_ids.clone()];
         }
-        let Some(op) = catalog.raw.operators.get(&self.op_id) else {
+        let catalog = &*CATALOG;
+        let Some(op) = catalog.raw.operators.get(self.op_id) else {
             return vec![query.base_slot.equip_ids.clone()];
         };
-        let Some(fast_base) = FastNoEquipBase::from_slot(
-            catalog,
-            op,
-            query.base_slot,
-            query.weapon_id,
-            query.team_auras,
-        ) else {
+        let Some(fast_base) =
+            FastNoEquipBase::from_slot(op, query.base_slot, query.weapon_id, query.team_auras)
+        else {
             return vec![query.base_slot.equip_ids.clone()];
         };
         let has_multi_stance = query_operator_stances(self.op_idx).len() > 1;

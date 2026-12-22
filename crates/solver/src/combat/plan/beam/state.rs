@@ -7,9 +7,7 @@ use crate::combat::api::{
     TargetInput, TierKey,
 };
 use crate::combat::engine::scheduler::SimStepper;
-use crate::combat::engine::world::{
-    COLD_START_SP_MILLI, NATURAL_SP_PER_COMBAT_MS, SquadSlotStatic, WorldState,
-};
+use crate::combat::engine::world::{NATURAL_SP_PER_COMBAT_MS, SquadSlotStatic, WorldState};
 use crate::combat::operators::{MoveBlock, MoveList, MoveTacticalRole, StartView};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -52,7 +50,6 @@ pub(super) struct SquadPotentialCalibration {
     pub ref_dps: f64,
     pub burst_total_dmg: f64,
     pub slot_ult_value: [f64; 4],
-    pub sp_regen_milli_per_sec: f64,
     pub sp_unit_value_per_milli: f64,
 }
 
@@ -161,8 +158,8 @@ pub(super) fn make_program_instruction(
     let s = &squad[raw.slot_idx as usize];
     ProgramInstruction {
         slot: s.slot,
-        operator_id: s.operator_id.clone(),
-        operator_name: s.operator_name.clone(),
+        operator_id: s.operator_id.to_string(),
+        operator_name: s.operator_name.to_string(),
         action: raw.action,
         form_id: raw.form_id.map(str::to_string),
         cue: raw.cue,
@@ -608,15 +605,6 @@ pub(super) fn compute_charge_profile_bucket(
     code
 }
 
-pub(super) fn steady_state_effective_elapsed_sec_world(
-    world: &WorldState,
-    _scenario: ScenarioMode,
-    _sp_regen_milli_per_sec: f64,
-) -> f64 {
-    let _ = COLD_START_SP_MILLI;
-    (world.clock.elapsed_ms.max(1000) as f64) / 1000.0
-}
-
 /// Retains top overall trajectories, the top winner of each distinct Ult synchronization count
 /// (`1 Ult`, `2 Ults`, `3 Ults`, `4 Ults`), AND the top winner of each charge-requirement profile!
 pub(super) fn prune_pareto_trajectories(
@@ -791,8 +779,8 @@ pub(super) fn finalize_synthesized_programs(
         out.push(SynthesizedProgram {
             program: vec![ProgramInstruction {
                 slot: s0.slot,
-                operator_id: s0.operator_id.clone(),
-                operator_name: s0.operator_name.clone(),
+                operator_id: s0.operator_id.to_string(),
+                operator_name: s0.operator_name.to_string(),
                 action: if scenario == ScenarioMode::HotBurst {
                     InstructionActionKind::Ultimate
                 } else {

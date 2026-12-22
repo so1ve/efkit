@@ -12,33 +12,25 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::combat::api::{CombatSolveRequest, CombatSolveResponse};
-use crate::combat::catalog::CombatCatalogIndex;
 
 use self::session::{ParallelSolveSession, SolveSessionStep};
 use self::shard_exec::{SharedSolveEnv, execute_solve_shard};
 
 #[cfg(not(target_arch = "wasm32"))]
 fn execute_shards_native_parallel(
-    catalog: &'static CombatCatalogIndex,
     env: &SharedSolveEnv,
     tasks: &[SolveShardTask],
 ) -> Vec<SolveShardResult> {
     let n_tasks = tasks.len();
     if n_tasks <= 1 {
-        return tasks
-            .iter()
-            .map(|t| execute_solve_shard(catalog, env, t))
-            .collect();
+        return tasks.iter().map(|t| execute_solve_shard(env, t)).collect();
     }
     let max_threads = std::thread::available_parallelism()
         .map(|n| n.get().clamp(1, 8))
         .unwrap_or(4)
         .min(n_tasks);
     if max_threads <= 1 {
-        return tasks
-            .iter()
-            .map(|t| execute_solve_shard(catalog, env, t))
-            .collect();
+        return tasks.iter().map(|t| execute_solve_shard(env, t)).collect();
     }
     let next_idx = std::sync::atomic::AtomicUsize::new(0);
     let results: Vec<std::sync::Mutex<Option<SolveShardResult>>> =
@@ -51,7 +43,7 @@ fn execute_shards_native_parallel(
                     if i >= n_tasks {
                         break;
                     }
-                    let out = execute_solve_shard(catalog, env, &tasks[i]);
+                    let out = execute_solve_shard(env, &tasks[i]);
                     *results[i].lock().unwrap() = Some(out);
                 }
             });
@@ -64,22 +56,17 @@ fn execute_shards_native_parallel(
 }
 
 #[cfg(target_arch = "wasm32")]
-fn solve_combat_serial(
-    catalog: &'static CombatCatalogIndex,
-    req: &CombatSolveRequest,
-) -> CombatSolveResponse {
-    let env = match SharedSolveEnv::build(catalog, req) {
+fn solve_combat_serial(req: &CombatSolveRequest) -> CombatSolveResponse {
+    let env = match SharedSolveEnv::build(req) {
         Ok(e) => Arc::new(e),
         Err(msg) => return CombatSolveResponse::err(msg),
     };
     let mut session = ParallelSolveSession::new(Arc::clone(&env));
-    let mut step = session.start(catalog);
+    let mut step = session.start();
     while let SolveSessionStep::Pending(tasks) = step {
-        let results: Vec<SolveShardResult> = tasks
-            .iter()
-            .map(|t| execute_solve_shard(catalog, &env, t))
-            .collect();
-        step = session.resume(catalog, results);
+        let results: Vec<SolveShardResult> =
+            tasks.iter().map(|t| execute_solve_shard(&env, t)).collect();
+        step = session.resume(results);
     }
     match step {
         SolveSessionStep::Done(resp) => *resp,
@@ -87,25 +74,22 @@ fn solve_combat_serial(
     }
 }
 
-pub(crate) fn solve_combat(
-    catalog: &'static CombatCatalogIndex,
-    req: &CombatSolveRequest,
-) -> CombatSolveResponse {
+pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
     #[cfg(target_arch = "wasm32")]
     {
-        solve_combat_serial(catalog, req)
+        solve_combat_serial(req)
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let env = match SharedSolveEnv::build(catalog, req) {
+        let env = match SharedSolveEnv::build(req) {
             Ok(e) => Arc::new(e),
             Err(msg) => return CombatSolveResponse::err(msg),
         };
         let mut session = ParallelSolveSession::new(Arc::clone(&env));
-        let mut step = session.start(catalog);
+        let mut step = session.start();
         while let SolveSessionStep::Pending(tasks) = step {
-            let results = execute_shards_native_parallel(catalog, &env, &tasks);
-            step = session.resume(catalog, results);
+            let results = execute_shards_native_parallel(&env, &tasks);
+            step = session.resume(results);
         }
         match step {
             SolveSessionStep::Done(resp) => *resp,
@@ -163,12 +147,8 @@ thread_local! {
     static COORDINATOR_SESSION: RefCell<Option<(u32, ParallelSolveSession)>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn session_start(
-    catalog: &'static CombatCatalogIndex,
-    session_id: u32,
-    req: &CombatSolveRequest,
-) -> CoordinatorStepWire {
-    let env = match SharedSolveEnv::build(catalog, req) {
+pub(crate) fn session_start(session_id: u32, req: &CombatSolveRequest) -> CoordinatorStepWire {
+    let env = match SharedSolveEnv::build(req) {
         Ok(e) => Arc::new(e),
         Err(msg) => return CoordinatorStepWire::err(msg),
     };
@@ -176,7 +156,7 @@ pub(crate) fn session_start(
         *cell.borrow_mut() = Some((session_id, Arc::clone(&env)));
     });
     let mut session = ParallelSolveSession::new(env);
-    let step = session.start(catalog);
+    let step = session.start();
     let wire = CoordinatorStepWire::from_step(step);
     COORDINATOR_SESSION.with(|cell| {
         *cell.borrow_mut() = if wire.done {
@@ -189,7 +169,6 @@ pub(crate) fn session_start(
 }
 
 pub(crate) fn session_resume(
-    catalog: &'static CombatCatalogIndex,
     session_id: u32,
     results: Vec<SolveShardResult>,
 ) -> CoordinatorStepWire {
@@ -201,7 +180,7 @@ pub(crate) fn session_resume(
         if active_id != session_id {
             return CoordinatorStepWire::err("求解会话 ID 已过期");
         }
-        let step = session.resume(catalog, results);
+        let step = session.resume(results);
         let wire = CoordinatorStepWire::from_step(step);
         if wire.done {
             *borrow = None;
@@ -210,11 +189,7 @@ pub(crate) fn session_resume(
     })
 }
 
-pub(crate) fn seed_worker_env(
-    catalog: &'static CombatCatalogIndex,
-    session_id: u32,
-    req: &CombatSolveRequest,
-) -> Result<(), String> {
+pub(crate) fn seed_worker_env(session_id: u32, req: &CombatSolveRequest) -> Result<(), String> {
     let already_seeded = WORKER_SOLVE_ENV.with(|cell| {
         cell.borrow()
             .as_ref()
@@ -223,7 +198,7 @@ pub(crate) fn seed_worker_env(
     if already_seeded {
         return Ok(());
     }
-    let env = Arc::new(SharedSolveEnv::build(catalog, req)?);
+    let env = Arc::new(SharedSolveEnv::build(req)?);
     WORKER_SOLVE_ENV.with(|cell| {
         *cell.borrow_mut() = Some((session_id, env));
     });
@@ -231,7 +206,6 @@ pub(crate) fn seed_worker_env(
 }
 
 pub(crate) fn exec_worker_shard(
-    catalog: &'static CombatCatalogIndex,
     session_id: u32,
     task: &SolveShardTask,
 ) -> Result<SolveShardResult, String> {
@@ -243,20 +217,20 @@ pub(crate) fn exec_worker_shard(
     let Some(env) = env else {
         return Err(format!("Worker 未缓存会话 {session_id} 的求解上下文"));
     };
-    Ok(execute_solve_shard(catalog, &env, task))
+    Ok(execute_solve_shard(&env, task))
 }
 
 #[cfg(test)]
 mod tests {
     use crate::combat::api::{ResolvedRole, RoleIntent, SlotLoadoutInput};
     use crate::combat::build::panel::compute_squad_panels;
-    use crate::combat::catalog::global_catalog;
+    use crate::combat::catalog::CATALOG;
     use crate::combat::engine::world::PreCompiledSquadTemplate;
     use crate::combat::plan::contract::select_controller_candidates;
 
     #[test]
     fn test_select_controller_candidates_prefers_cores_over_support() {
-        let cat = global_catalog();
+        let cat = &*CATALOG;
         let mk_input = |name: &str| {
             let o = cat.operator_by_name(name).unwrap();
             SlotLoadoutInput {
@@ -293,8 +267,8 @@ mod tests {
             mk_input("诀"),
             mk_input("梨诺"),
         ];
-        let panels = compute_squad_panels(cat, &inputs);
-        let tmpl = PreCompiledSquadTemplate::build(cat, &inputs, &panels);
+        let panels = compute_squad_panels(&inputs);
+        let tmpl = PreCompiledSquadTemplate::build(&inputs, &panels);
         let squad = tmpl.instantiate_with_roles(
             &panels,
             &[

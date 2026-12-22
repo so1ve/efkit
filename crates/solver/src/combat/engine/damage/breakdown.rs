@@ -41,7 +41,7 @@ pub(super) fn record_hit_trace(
         elapsed_ms: ctx.elapsed_now,
         combat_ms: ctx.now,
         slot: ctx.slot_static.slot,
-        operator_name: ctx.slot_static.operator_name.clone(),
+        operator_name: ctx.slot_static.operator_name.to_string(),
         program_index: prog_idx,
         label: ctx.hit.label.to_owned_string(),
         element: ctx.hit.elem,
@@ -63,7 +63,7 @@ pub(super) fn record_hit_trace(
         } else {
             bucket.follow_up += ctx.total_expected;
             if bucket.follow_up_operator.is_none() {
-                bucket.follow_up_operator = Some(ctx.slot_static.operator_name.clone());
+                bucket.follow_up_operator = Some(ctx.slot_static.operator_name.to_string());
             }
         }
 
@@ -131,7 +131,7 @@ pub(super) fn record_fixed_true_damage_trace(
         elapsed_ms: elapsed_now,
         combat_ms: now,
         slot: slot_static.slot,
-        operator_name: slot_static.operator_name.clone(),
+        operator_name: slot_static.operator_name.to_string(),
         program_index: prog_idx,
         label: label.to_string(),
         element: slot_static.panel.report.element,
@@ -151,7 +151,7 @@ pub(super) fn record_fixed_true_damage_trace(
         } else {
             bucket.follow_up += amount;
             if bucket.follow_up_operator.is_none() {
-                bucket.follow_up_operator = Some(slot_static.operator_name.clone());
+                bucket.follow_up_operator = Some(slot_static.operator_name.to_string());
             }
         }
     }

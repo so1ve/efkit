@@ -42,7 +42,6 @@ pub struct Kit {
     combo_usp_2: f64,
     combo_usp_3: f64,
     ult_cd_ms: u64,
-    ult_open_mult: f64,
     ult_dur_ms: u64,
 }
 
@@ -138,12 +137,11 @@ impl OperatorKit for Kit {
             combo_usp_2: bb_val(&cbb, "usp_2_display", 30.0),
             combo_usp_3: bb_val(&cbb, "usp_3_display", 35.0),
             ult_cd_ms: view.ult_cd_ms(),
-            ult_open_mult: bb_val(&ubb, "atk_scale", 0.0),
             ult_dur_ms: (bb_val(&ubb, "duration", 15.0) * 1000.0).round() as u64,
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView<'_>) -> DefaultRoleClass {
+    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::PrimaryCore
     }
 
@@ -254,7 +252,6 @@ impl OperatorKit for Kit {
         ult.can_off_field = false;
         ult.cue_hint = "";
         out.push(ult);
-        let _ = self.ult_open_mult;
     }
 
     fn resolve_cue(

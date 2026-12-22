@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -24,34 +24,38 @@ pub enum BbModOp {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct BattleConst {
     pub atk_rate_of_main: f64,
     pub atk_rate_of_sub: f64,
-    #[serde(rename = "efficiencyOfDEF", default = "default_def_eff")]
+    #[serde(rename = "efficiencyOfDEF")]
     pub efficiency_of_def: f64,
-    #[serde(rename = "efficiencyOfSTR", default = "default_str_eff")]
+    #[serde(rename = "efficiencyOfSTR")]
     pub efficiency_of_str: f64,
-    #[serde(rename = "efficiencyOfAGI", default = "default_milli_eff")]
+    #[serde(rename = "efficiencyOfAGI")]
     pub efficiency_of_agi: f64,
-    #[serde(rename = "efficiencyOfWISD", default = "default_milli_eff")]
+    #[serde(rename = "efficiencyOfWISD")]
     pub efficiency_of_wisd: f64,
-    #[serde(rename = "recoverEfficiencyOfWILL", default = "default_milli_eff")]
+    #[serde(rename = "recoverEfficiencyOfWILL")]
     pub recover_efficiency_of_will: f64,
     pub max_resistance: f64,
     pub equip_enhance_ratios: Vec<f64>,
 }
 
-fn default_def_eff() -> f64 {
-    0.01
-}
-
-fn default_str_eff() -> f64 {
-    5.0
-}
-
-fn default_milli_eff() -> f64 {
-    0.001
+impl Default for BattleConst {
+    fn default() -> Self {
+        Self {
+            atk_rate_of_main: 0.0,
+            atk_rate_of_sub: 0.0,
+            efficiency_of_def: 0.01,
+            efficiency_of_str: 5.0,
+            efficiency_of_agi: 0.001,
+            efficiency_of_wisd: 0.001,
+            recover_efficiency_of_will: 0.001,
+            max_resistance: 0.0,
+            equip_enhance_ratios: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -89,6 +93,8 @@ pub struct CatalogSkillEntry {
     pub trigger_hint: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub deals_phys: bool,
     #[serde(default)]
     pub sp_cost: f64,
     #[serde(default)]
@@ -329,7 +335,7 @@ impl CatalogOperator {
         if mult <= 0.0 {
             mult = 3.2;
         }
-        let is_phys = self.skills.attack.desc.contains("物理伤害");
+        let is_phys = self.skills.attack.deals_phys;
         (mult, poise, atb, segments, plunge_mult, is_phys)
     }
 }
@@ -633,10 +639,8 @@ impl CombatCatalogIndex {
             .map_err(|e| format!("combat-catalog.json 解析失败: {e}"))?;
 
         for op in raw.operators.values_mut() {
-            op.battle_deals_phys =
-                op.element == Elem::Physical || op.skills.battle.desc.contains("物理伤害");
-            op.ult_deals_phys =
-                op.element == Elem::Physical || op.skills.ultimate.desc.contains("物理伤害");
+            op.battle_deals_phys = op.element == Elem::Physical || op.skills.battle.deals_phys;
+            op.ult_deals_phys = op.element == Elem::Physical || op.skills.ultimate.deals_phys;
         }
 
         let mut op_id_by_name = FxHashMap::default();
@@ -751,16 +755,10 @@ impl CombatCatalogIndex {
     }
 }
 
-static GLOBAL_CATALOG: OnceLock<CombatCatalogIndex> = OnceLock::new();
-
-pub fn global_catalog() -> &'static CombatCatalogIndex {
-    GLOBAL_CATALOG.get_or_init(|| {
-        CombatCatalogIndex::from_raw_json(include_str!(
-            "../../../../src/lib/data/combat-catalog.json"
-        ))
+pub static CATALOG: LazyLock<CombatCatalogIndex> = LazyLock::new(|| {
+    CombatCatalogIndex::from_raw_json(include_str!("../../../../src/lib/data/combat-catalog.json"))
         .unwrap()
-    })
-}
+});
 
 pub fn bb_val(bb: &FxHashMap<String, f64>, key: &str, default: f64) -> f64 {
     bb.get(key).copied().unwrap_or(default)

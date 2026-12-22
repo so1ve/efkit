@@ -442,11 +442,11 @@ impl CompiledWeaponPassive {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::combat::catalog::global_catalog;
+    use crate::combat::catalog::CATALOG;
 
     #[test]
     fn all_catalog_weapons_have_explicit_passive_static_policy() {
-        let cat = global_catalog();
+        let cat = &*CATALOG;
         assert!(
             !cat.raw.weapons.is_empty(),
             "combat-catalog.json must contain weapons"

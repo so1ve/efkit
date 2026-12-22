@@ -74,7 +74,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView<'_>) -> DefaultRoleClass {
+    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
         DefaultRoleClass::SubCore
     }
 
@@ -316,7 +316,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn derived_policies(&self, _view: TeamStaticView<'_>, out: &mut Vec<DerivedPolicyMeta>) {
+    fn derived_policies(&self, _view: TeamStaticView, out: &mut Vec<DerivedPolicyMeta>) {
         out.push(DerivedPolicyMeta {
             key: "fluorite_early_bomb".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),

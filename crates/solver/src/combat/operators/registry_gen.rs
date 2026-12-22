@@ -706,7 +706,7 @@ impl CompiledKitEnum {
         }
     }
 
-    pub(crate) fn default_role_class(&self, view: TeamStaticView<'_>) -> DefaultRoleClass {
+    pub(crate) fn default_role_class(&self, view: TeamStaticView) -> DefaultRoleClass {
         match self {
             Self::Endministrator(k) => k.default_role_class(view),
             Self::Perlica(k) => k.default_role_class(view),
@@ -1405,7 +1405,7 @@ impl CompiledKitEnum {
         }
     }
 
-    pub(crate) fn derived_policies(&self, view: TeamStaticView<'_>, out: &mut Vec<DerivedPolicyMeta>) {
+    pub(crate) fn derived_policies(&self, view: TeamStaticView, out: &mut Vec<DerivedPolicyMeta>) {
         match self {
             Self::Endministrator(k) => k.derived_policies(view, out),
             Self::Perlica(k) => k.derived_policies(view, out),
@@ -1446,7 +1446,7 @@ impl CompiledKitEnum {
         }
     }
 
-    pub(crate) fn extra_palette_moves(&self, view: TeamStaticView<'_>, out: &mut Vec<PaletteExtraMove>) {
+    pub(crate) fn extra_palette_moves(&self, view: TeamStaticView, out: &mut Vec<PaletteExtraMove>) {
         match self {
             Self::Endministrator(k) => k.extra_palette_moves(view, out),
             Self::Perlica(k) => k.extra_palette_moves(view, out),

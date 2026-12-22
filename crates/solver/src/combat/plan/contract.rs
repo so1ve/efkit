@@ -8,7 +8,7 @@ use crate::combat::build::domain::{SlotEquipUniverse, score_panel_damage_proxy};
 use crate::combat::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel,
 };
-use crate::combat::catalog::CombatCatalogIndex;
+use crate::combat::catalog::CATALOG;
 use crate::combat::engine::world::{
     PreCompiledSquadTemplate, SquadSlotStatic, compile_squad_static,
 };
@@ -33,11 +33,11 @@ pub struct TacticalHypothesis {
 /// Zero adhoc cross-element or slot-index bans: unlocked dual-stance or dual-core candidates
 /// compete fairly under real simulation in `solve_combat`.
 pub fn enumerate_tactical_hypotheses(
-    catalog: &'static CombatCatalogIndex,
     squad_template: &PreCompiledSquadTemplate,
     raw_inputs: &[SlotLoadoutInput],
     gear_scope: GearScope,
 ) -> Vec<TacticalHypothesis> {
+    let catalog = &*CATALOG;
     #[derive(Clone)]
     struct SlotStanceOption {
         stance_id: StanceId,
@@ -45,7 +45,7 @@ pub fn enumerate_tactical_hypotheses(
         universe: Arc<SlotEquipUniverse>,
     }
 
-    let team_auras = collect_team_panel_auras(catalog, raw_inputs);
+    let team_auras = collect_team_panel_auras(raw_inputs);
     let mut slot_options: [Vec<SlotStanceOption>; 4] =
         [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
 
@@ -63,7 +63,7 @@ pub fn enumerate_tactical_hypotheses(
             continue;
         }
 
-        let base_panel = compute_single_slot_panel(catalog, inp, &team_auras);
+        let base_panel = compute_single_slot_panel(inp, &team_auras);
         let inp_weapon_kind = base_panel
             .as_ref()
             .map(|p| p.weapon_passive.kind)
@@ -72,7 +72,6 @@ pub fn enumerate_tactical_hypotheses(
         for &(sid, ref kit) in &tmpl.kits_by_stance {
             let tv = TeamStaticView {
                 slot0_elem: squad_template.slot0_elem,
-                _marker: std::marker::PhantomData,
             };
             let mut def_role = match kit.default_role_class(tv) {
                 DefaultRoleClass::PrimaryCore => ResolvedRole::PrimaryCore,
@@ -102,14 +101,9 @@ pub fn enumerate_tactical_hypotheses(
                 }
             }
 
-            let Some(univ) = SlotEquipUniverse::build(
-                catalog,
-                inp,
-                candidate_role,
-                gear_scope,
-                &team_auras,
-                Some(sid),
-            ) else {
+            let Some(univ) =
+                SlotEquipUniverse::build(inp, candidate_role, gear_scope, &team_auras, Some(sid))
+            else {
                 continue;
             };
 
@@ -126,14 +120,8 @@ pub fn enumerate_tactical_hypotheses(
         }
 
         if slot_options[idx].is_empty()
-            && let Some(univ) = SlotEquipUniverse::build(
-                catalog,
-                inp,
-                ResolvedRole::SubCore,
-                gear_scope,
-                &team_auras,
-                None,
-            )
+            && let Some(univ) =
+                SlotEquipUniverse::build(inp, ResolvedRole::SubCore, gear_scope, &team_auras, None)
         {
             slot_options[idx].push(SlotStanceOption {
                 stance_id: StanceId::Default,
@@ -277,9 +265,7 @@ pub fn enumerate_tactical_hypotheses(
                 {
                     continue;
                 }
-                if let Some(panel) =
-                    compute_single_slot_panel(catalog, &seed_inputs[idx], &team_auras)
-                {
+                if let Some(panel) = compute_single_slot_panel(&seed_inputs[idx], &team_auras) {
                     let tier = u8::from(base_roles[idx] == ResolvedRole::SubCore);
                     let sc = score_panel_damage_proxy(&panel, ResolvedRole::PrimaryCore);
                     sub_scores.push((idx, tier, sc));
@@ -364,10 +350,10 @@ pub type ResolvedSquadRoles = (
 );
 
 pub fn resolve_squad_roles(
-    catalog: &'static CombatCatalogIndex,
     inputs: &[SlotLoadoutInput],
     panels: &[Option<CompiledSlotPanel>],
 ) -> ResolvedSquadRoles {
+    let catalog = &*CATALOG;
     let slot0_elem = panels
         .first()
         .and_then(|p| p.as_ref())
@@ -397,10 +383,7 @@ pub fn resolve_squad_roles(
                 will: panel.report.will_val,
             },
         );
-        let tv = TeamStaticView {
-            slot0_elem,
-            _marker: std::marker::PhantomData,
-        };
+        let tv = TeamStaticView { slot0_elem };
         kit.derived_policies(tv, &mut derived_policies);
 
         let mut auto_role = match kit.default_role_class(tv) {
@@ -524,12 +507,11 @@ pub fn resolve_squad_roles(
 }
 
 pub fn build_squad_palettes(
-    catalog: &'static CombatCatalogIndex,
     inputs: &[SlotLoadoutInput],
     panels: &[Option<CompiledSlotPanel>],
     roles: &[(ResolvedRole, Option<String>)],
 ) -> Vec<OperatorPaletteReport> {
-    let squad = compile_squad_static(catalog, inputs, panels, roles);
+    let squad = compile_squad_static(inputs, panels, roles);
     if squad.is_empty() {
         return Vec::new();
     }
@@ -561,10 +543,7 @@ pub fn build_squad_palettes(
 
     let mut out = Vec::with_capacity(squad.len());
     for (i, s) in squad.iter().enumerate() {
-        let tv = TeamStaticView {
-            slot0_elem,
-            _marker: std::marker::PhantomData,
-        };
+        let tv = TeamStaticView { slot0_elem };
 
         let mut moves = vec![
             PaletteMoveSpecReport {
@@ -612,8 +591,8 @@ pub fn build_squad_palettes(
 
         out.push(OperatorPaletteReport {
             slot: s.slot,
-            operator_id: s.operator_id.clone(),
-            operator_name: s.operator_name.clone(),
+            operator_id: s.operator_id.to_string(),
+            operator_name: s.operator_name.to_string(),
             moves,
             has_damage_pool: slot_has_pool.get(i).copied().unwrap_or(false),
             has_plunge_field: slot_has_plunge.get(i).copied().unwrap_or(false),

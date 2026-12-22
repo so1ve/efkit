@@ -124,7 +124,7 @@ impl WorldState {
             {
                 prompts.push(HudPromptSpec {
                     slot: s.slot,
-                    operator_name: s.operator_name.clone(),
+                    operator_name: s.operator_name.to_string(),
                     remain_sec: ((p.expires_combat_ms - now) as f64) / 1000.0,
                     reason: p.reason.to_string(),
                 });
@@ -148,8 +148,8 @@ impl WorldState {
             if let Some((rem, tot, ref lbl)) = slot_ult_timer {
                 ult_windows.push(HudUltWindowSpec {
                     slot: s.slot,
-                    operator_id: s.operator_id.clone(),
-                    operator_name: s.operator_name.clone(),
+                    operator_id: s.operator_id.to_string(),
+                    operator_name: s.operator_name.to_string(),
                     label: lbl.clone(),
                     remain_sec: rem,
                     total_sec: tot,

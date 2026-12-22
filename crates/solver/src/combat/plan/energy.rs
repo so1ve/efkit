@@ -33,7 +33,7 @@ pub fn compute_slot_charge_reports(
             .iter()
             .filter(|inst| {
                 inst.action == InstructionActionKind::Ultimate
-                    && (inst.matches_operator(&s.operator_id, &s.operator_name)
+                    && (inst.matches_operator(s.operator_id, s.operator_name)
                         || inst.slot == s.slot)
             })
             .count();
@@ -47,8 +47,8 @@ pub fn compute_slot_charge_reports(
         {
             reports.push(SlotChargeReport {
                 slot: s.slot,
-                operator_id: s.operator_id.clone(),
-                operator_name: s.operator_name.clone(),
+                operator_id: s.operator_id.to_string(),
+                operator_name: s.operator_name.to_string(),
                 status: ChargeStatusKind::Surplus,
                 label: "满能起手无需充能".to_string(),
                 actual_eff,
@@ -112,8 +112,8 @@ pub fn compute_slot_charge_reports(
 
             reports.push(SlotChargeReport {
                 slot: s.slot,
-                operator_id: s.operator_id.clone(),
-                operator_name: s.operator_name.clone(),
+                operator_id: s.operator_id.to_string(),
+                operator_name: s.operator_name.to_string(),
                 status,
                 label,
                 actual_eff,
@@ -157,8 +157,8 @@ pub fn compute_slot_charge_reports(
             };
             reports.push(SlotChargeReport {
                 slot: s.slot,
-                operator_id: s.operator_id.clone(),
-                operator_name: s.operator_name.clone(),
+                operator_id: s.operator_id.to_string(),
+                operator_name: s.operator_name.to_string(),
                 status,
                 label,
                 actual_eff,
@@ -177,8 +177,8 @@ pub fn compute_slot_charge_reports(
             let acc = &sw.spend_acc;
             reports.push(SlotChargeReport {
                 slot: s.slot,
-                operator_id: s.operator_id.clone(),
-                operator_name: s.operator_name.clone(),
+                operator_id: s.operator_id.to_string(),
+                operator_name: s.operator_name.to_string(),
                 status: ChargeStatusKind::NoTarget,
                 label: "本轴不开终结技".to_string(),
                 actual_eff,

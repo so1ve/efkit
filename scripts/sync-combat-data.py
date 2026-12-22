@@ -447,6 +447,7 @@ def main():
                 "rawDesc": clean_rich_text(raw_desc),
                 "triggerHint": first_line if slot_key == "combo" else "",
                 "tags": extract_tags(raw_desc),
+                "dealsPhys": "<@ba.pd>" in raw_desc,
                 "spCost": primary_sp_cost,
                 "ultCost": primary_ult_cost,
                 "cd": primary_cd,

@@ -155,7 +155,7 @@ function generateTs() {
   lines.push("}");
   lines.push("");
   lines.push("export function isOperatorId(value: string): value is OperatorId {");
-  lines.push("  return Object.prototype.hasOwnProperty.call(OPERATOR_META, value);");
+  lines.push("  return Object.hasOwn(OPERATOR_META, value);");
   lines.push("}");
   lines.push("");
   lines.push("export function resolveOperatorId(input: string | null | undefined): OperatorId | null {");
@@ -383,7 +383,7 @@ function generateRust() {
   lines.push("    }");
   lines.push("");
   lines.push(
-    "    pub(crate) fn default_role_class(&self, view: TeamStaticView<'_>) -> DefaultRoleClass {"
+    "    pub(crate) fn default_role_class(&self, view: TeamStaticView) -> DefaultRoleClass {"
   );
   lines.push("        match self {");
   for (const op of operators) {
@@ -498,7 +498,7 @@ function generateRust() {
   lines.push("    }");
   lines.push("");
   lines.push(
-    "    pub(crate) fn derived_policies(&self, view: TeamStaticView<'_>, out: &mut Vec<DerivedPolicyMeta>) {"
+    "    pub(crate) fn derived_policies(&self, view: TeamStaticView, out: &mut Vec<DerivedPolicyMeta>) {"
   );
   lines.push("        match self {");
   for (const op of operators) {
@@ -508,7 +508,7 @@ function generateRust() {
   lines.push("    }");
   lines.push("");
   lines.push(
-    "    pub(crate) fn extra_palette_moves(&self, view: TeamStaticView<'_>, out: &mut Vec<PaletteExtraMove>) {"
+    "    pub(crate) fn extra_palette_moves(&self, view: TeamStaticView, out: &mut Vec<PaletteExtraMove>) {"
   );
   lines.push("        match self {");
   for (const op of operators) {

@@ -11,7 +11,7 @@ use crate::combat::build::domain::{
 use crate::combat::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel, compute_squad_panels,
 };
-use crate::combat::catalog::CombatCatalogIndex;
+use crate::combat::catalog::CATALOG;
 use crate::combat::engine::scheduler::{SimStepper, SimulationResult, execute_program};
 use crate::combat::engine::world::{
     PreCompiledSquadTemplate, SlotDamageSensitivity, SquadSlotStatic, WorldState,
@@ -28,7 +28,6 @@ use crate::combat::plan::energy::compute_slot_charge_reports;
 pub(super) type LoadoutOptOutcome = (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64, bool);
 
 pub(super) struct LoadoutOptRequest<'a> {
-    pub catalog: &'static CombatCatalogIndex,
     pub squad_template: &'a PreCompiledSquadTemplate,
     pub hyp: &'a TacticalHypothesis,
     pub gear_scope: GearScope,
@@ -86,7 +85,6 @@ fn slot_support_scaling_stat(s: &SquadSlotStatic) -> i32 {
 /// active non-duplicate team-aura 3pc sets, valid 3pc sets, and trimming unneeded charge pieces,
 /// without EVER overriding any real `>= 0.1` DPS gain!
 fn squad_micro_tie_bonus(
-    catalog: &'static CombatCatalogIndex,
     sq: &[SquadSlotStatic],
     inputs: &[SlotLoadoutInput],
     sim: &SimulationResult,
@@ -111,7 +109,7 @@ fn squad_micro_tie_bonus(
         }
         let cp = inputs
             .get(s.slot as usize)
-            .map(|inp| count_charge_pieces(catalog, &inp.equip_ids))
+            .map(|inp| count_charge_pieces(&inp.equip_ids))
             .unwrap_or(0);
         bonus -= (cp as f64) * 0.003;
         if s.role == ResolvedRole::PureSupport {
@@ -160,7 +158,7 @@ fn scheduled_ults_for(sq: &[SquadSlotStatic], prog: &[ProgramInstruction]) -> [u
         prog.iter()
             .filter(|inst| {
                 inst.action == InstructionActionKind::Ultimate
-                    && (inst.matches_operator(&s.operator_id, &s.operator_name)
+                    && (inst.matches_operator(s.operator_id, s.operator_name)
                         || inst.slot == s.slot)
             })
             .count() as u32
@@ -225,7 +223,7 @@ fn score_real_sim(
     } else {
         1.0
     };
-    Some(base_metric * blocked_pen + squad_micro_tie_bonus(req.catalog, sq, inputs, sim))
+    Some(base_metric * blocked_pen + squad_micro_tie_bonus(sq, inputs, sim))
 }
 
 struct LoadoutOptCtx<'a> {
@@ -267,8 +265,8 @@ impl<'a> LoadoutOptCtx<'a> {
             return;
         }
         let per_suit_cap = if self.req.deep_polish { 2 } else { 1 };
-        let fixed_auras_ascent = collect_team_panel_auras(self.req.catalog, &self.best_inputs);
-        let init_ascent_panels = compute_squad_panels(self.req.catalog, &self.best_inputs);
+        let fixed_auras_ascent = collect_team_panel_auras(&self.best_inputs);
+        let init_ascent_panels = compute_squad_panels(&self.best_inputs);
         let mut ascent_sq = self
             .req
             .squad_template
@@ -286,21 +284,18 @@ impl<'a> LoadoutOptCtx<'a> {
                 if univ.is_fully_locked {
                     continue;
                 }
-                let cand_tuples = univ.shortlist_feasible_tuples_by_sensitivity(
-                    self.req.catalog,
-                    &ShortlistQuery {
-                        base_slot: &self.best_inputs[slot_idx],
-                        weapon_id: &self.best_inputs[slot_idx].weapon_id,
-                        req_eff: self.req_charge_effs[slot_idx],
-                        role: self.req.hyp.roles[slot_idx],
-                        sens: &self.slot_sens[slot_idx],
-                        anomaly_procs: self.slot_anom[slot_idx],
-                        team_total_damage: self.probe_team_dmg,
-                        team_auras: &fixed_auras_ascent,
-                        force_stance: self.force_stances[slot_idx],
-                        per_suit_cap,
-                    },
-                );
+                let cand_tuples = univ.shortlist_feasible_tuples_by_sensitivity(&ShortlistQuery {
+                    base_slot: &self.best_inputs[slot_idx],
+                    weapon_id: &self.best_inputs[slot_idx].weapon_id,
+                    req_eff: self.req_charge_effs[slot_idx],
+                    role: self.req.hyp.roles[slot_idx],
+                    sens: &self.slot_sens[slot_idx],
+                    anomaly_procs: self.slot_anom[slot_idx],
+                    team_total_damage: self.probe_team_dmg,
+                    team_auras: &fixed_auras_ascent,
+                    force_stance: self.force_stances[slot_idx],
+                    per_suit_cap,
+                });
 
                 let orig_eqs = self.best_inputs[slot_idx].equip_ids.clone();
                 ascent_rejected[slot_idx].insert(orig_eqs.clone());
@@ -311,11 +306,9 @@ impl<'a> LoadoutOptCtx<'a> {
                         continue;
                     }
                     self.best_inputs[slot_idx].equip_ids = eqs.clone();
-                    let Some(slot_panel) = compute_single_slot_panel(
-                        self.req.catalog,
-                        &self.best_inputs[slot_idx],
-                        &fixed_auras_ascent,
-                    ) else {
+                    let Some(slot_panel) =
+                        compute_single_slot_panel(&self.best_inputs[slot_idx], &fixed_auras_ascent)
+                    else {
                         ascent_rejected[slot_idx].insert(eqs);
                         continue;
                     };
@@ -370,12 +363,10 @@ impl<'a> LoadoutOptCtx<'a> {
                     pass_improved = true;
                 } else {
                     self.best_inputs[slot_idx].equip_ids = orig_eqs;
-                    if let Some(orig_p) = compute_single_slot_panel(
-                        self.req.catalog,
-                        &self.best_inputs[slot_idx],
-                        &fixed_auras_ascent,
-                    ) && let Some(entry) =
-                        ascent_sq.iter_mut().find(|s| s.slot as usize == slot_idx)
+                    if let Some(orig_p) =
+                        compute_single_slot_panel(&self.best_inputs[slot_idx], &fixed_auras_ascent)
+                        && let Some(entry) =
+                            ascent_sq.iter_mut().find(|s| s.slot as usize == slot_idx)
                     {
                         self.req
                             .squad_template
@@ -390,8 +381,8 @@ impl<'a> LoadoutOptCtx<'a> {
     }
 
     fn run_hill_climb_with_mask(&mut self, slot_mask: u8) {
-        let fixed_auras = collect_team_panel_auras(self.req.catalog, &self.best_inputs);
-        let hc_panels = compute_squad_panels(self.req.catalog, &self.best_inputs);
+        let fixed_auras = collect_team_panel_auras(&self.best_inputs);
+        let hc_panels = compute_squad_panels(&self.best_inputs);
         let mut working_sq = self
             .req
             .squad_template
@@ -423,7 +414,6 @@ impl<'a> LoadoutOptCtx<'a> {
         let sims_counter = &mut *self.sims_counter;
 
         hill_climb_equips_exact(
-            req.catalog,
             &HillClimbCtx {
                 universes: &univ_refs,
                 roles: &req.hyp.roles,
@@ -447,7 +437,7 @@ impl<'a> LoadoutOptCtx<'a> {
                                 cached_eqs[si].clone_from(&trial_inputs[si].equip_ids);
                             }
                         } else if let Some(p) =
-                            compute_single_slot_panel(req.catalog, &trial_inputs[si], &fixed_auras)
+                            compute_single_slot_panel(&trial_inputs[si], &fixed_auras)
                         {
                             req.squad_template.update_slot_entry_panel(entry, si, p);
                             cached_eqs[si].clone_from(&trial_inputs[si].equip_ids);
@@ -484,7 +474,7 @@ impl<'a> LoadoutOptCtx<'a> {
 
         // Refresh sensitivities before weapon search
         {
-            let panels = compute_squad_panels(self.req.catalog, &self.best_inputs);
+            let panels = compute_squad_panels(&self.best_inputs);
             let sq = self
                 .req
                 .squad_template
@@ -510,15 +500,11 @@ impl<'a> LoadoutOptCtx<'a> {
             let Some(univ) = self.req.hyp.universes[slot_idx].as_deref() else {
                 continue;
             };
-            let Some(cat_op) = self
-                .req
-                .catalog
-                .resolve_operator(self.best_inputs[slot_idx].operator_key())
+            let Some(cat_op) = CATALOG.resolve_operator(self.best_inputs[slot_idx].operator_key())
             else {
                 continue;
             };
             let w_cands = enumerate_weapon_candidates(
-                self.req.catalog,
                 cat_op,
                 &self.best_inputs[slot_idx],
                 self.req.gear_scope,
@@ -528,7 +514,7 @@ impl<'a> LoadoutOptCtx<'a> {
                 continue;
             }
 
-            let auras = collect_team_panel_auras(self.req.catalog, &self.best_inputs);
+            let auras = collect_team_panel_auras(&self.best_inputs);
             let orig_wid = self.best_inputs[slot_idx].weapon_id.clone();
             let orig_eqs = self.best_inputs[slot_idx].equip_ids.clone();
             let mut best_wpn_choice: Option<(String, [String; 4])> = None;
@@ -537,9 +523,8 @@ impl<'a> LoadoutOptCtx<'a> {
                 if wid == orig_wid {
                     continue;
                 }
-                let mut adapted_eqs = univ.shortlist_feasible_tuples_by_sensitivity(
-                    self.req.catalog,
-                    &ShortlistQuery {
+                let mut adapted_eqs =
+                    univ.shortlist_feasible_tuples_by_sensitivity(&ShortlistQuery {
                         base_slot: &self.best_inputs[slot_idx],
                         weapon_id: &wid,
                         req_eff: self.req_charge_effs[slot_idx],
@@ -550,8 +535,7 @@ impl<'a> LoadoutOptCtx<'a> {
                         team_auras: &auras,
                         force_stance: self.force_stances[slot_idx],
                         per_suit_cap: 1,
-                    },
-                );
+                    });
                 adapted_eqs.truncate(1);
                 if adapted_eqs.is_empty() {
                     adapted_eqs.push(orig_eqs.clone());
@@ -560,11 +544,8 @@ impl<'a> LoadoutOptCtx<'a> {
                 self.best_inputs[slot_idx].weapon_id.clone_from(&wid);
                 for eqs in adapted_eqs {
                     self.best_inputs[slot_idx].equip_ids = eqs.clone();
-                    if let Some(p) = compute_single_slot_panel(
-                        self.req.catalog,
-                        &self.best_inputs[slot_idx],
-                        &auras,
-                    ) {
+                    if let Some(p) = compute_single_slot_panel(&self.best_inputs[slot_idx], &auras)
+                    {
                         if !panel_satisfies_suit_lock(&self.best_inputs[slot_idx], &p) {
                             continue;
                         }
@@ -574,7 +555,7 @@ impl<'a> LoadoutOptCtx<'a> {
                             continue;
                         }
                     }
-                    let panels = compute_squad_panels(self.req.catalog, &self.best_inputs);
+                    let panels = compute_squad_panels(&self.best_inputs);
                     let sq = self
                         .req
                         .squad_template
@@ -620,7 +601,7 @@ impl<'a> LoadoutOptCtx<'a> {
     }
 
     fn finalize_and_validate(self) -> LoadoutOptOutcome {
-        let fin_panels = compute_squad_panels(self.req.catalog, &self.best_inputs);
+        let fin_panels = compute_squad_panels(&self.best_inputs);
         let fin_sq = self
             .req
             .squad_template
@@ -688,7 +669,7 @@ pub(super) fn optimize_loadout_for_program(
     let n_slots = best_inputs.len().min(4);
 
     if req.gear_scope == GearScope::LockedOnly {
-        let panels = compute_squad_panels(req.catalog, &best_inputs);
+        let panels = compute_squad_panels(&best_inputs);
         let sq = req
             .squad_template
             .instantiate_with_roles(&panels, &req.hyp.roles);
@@ -722,7 +703,7 @@ pub(super) fn optimize_loadout_for_program(
 
     // 1. Virtual-charge probe on realistic 0-charge 3pc baseline to extract exact per-slot
     //    `required_eff` and full-trajectory hit sensitivity Jacobian (`SlotDamageSensitivity`)!
-    let base_panels = compute_squad_panels(req.catalog, &best_inputs);
+    let base_panels = compute_squad_panels(&best_inputs);
     let base_sq = req
         .squad_template
         .instantiate_with_roles(&base_panels, &req.hyp.roles);
@@ -775,7 +756,7 @@ pub(super) fn optimize_loadout_for_program(
     // Pre-seed each unlocked slot with its top sensitivity-ranked charge-feasible 3+1 tuple
     // (skipped when `warm_wpn_only`, where `hyp.seed_inputs` is already the converged `KeepWeapons` winner!)
     if !warm_wpn_only {
-        let team_auras = collect_team_panel_auras(req.catalog, &best_inputs);
+        let team_auras = collect_team_panel_auras(&best_inputs);
         for slot_idx in 0..n_slots {
             let Some(univ) = req.hyp.universes[slot_idx].as_deref() else {
                 continue;
@@ -783,21 +764,18 @@ pub(super) fn optimize_loadout_for_program(
             if univ.is_fully_locked {
                 continue;
             }
-            let shortlist = univ.shortlist_feasible_tuples_by_sensitivity(
-                req.catalog,
-                &ShortlistQuery {
-                    base_slot: &best_inputs[slot_idx],
-                    weapon_id: &best_inputs[slot_idx].weapon_id,
-                    req_eff: req_charge_effs[slot_idx],
-                    role: req.hyp.roles[slot_idx],
-                    sens: &slot_sens[slot_idx],
-                    anomaly_procs: slot_anom[slot_idx],
-                    team_total_damage: probe_team_dmg,
-                    team_auras: &team_auras,
-                    force_stance: force_stances[slot_idx],
-                    per_suit_cap: 1,
-                },
-            );
+            let shortlist = univ.shortlist_feasible_tuples_by_sensitivity(&ShortlistQuery {
+                base_slot: &best_inputs[slot_idx],
+                weapon_id: &best_inputs[slot_idx].weapon_id,
+                req_eff: req_charge_effs[slot_idx],
+                role: req.hyp.roles[slot_idx],
+                sens: &slot_sens[slot_idx],
+                anomaly_procs: slot_anom[slot_idx],
+                team_total_damage: probe_team_dmg,
+                team_auras: &team_auras,
+                force_stance: force_stances[slot_idx],
+                per_suit_cap: 1,
+            });
             if let Some(first_eq) = shortlist.first() {
                 best_inputs[slot_idx].equip_ids.clone_from(first_eq);
             }
@@ -805,7 +783,7 @@ pub(super) fn optimize_loadout_for_program(
     }
 
     // Establish sanitized active program on the charge-adapted squad
-    let init_panels = compute_squad_panels(req.catalog, &best_inputs);
+    let init_panels = compute_squad_panels(&best_inputs);
     let init_sq = req
         .squad_template
         .instantiate_with_roles(&init_panels, &req.hyp.roles);

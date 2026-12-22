@@ -10,18 +10,20 @@ pub enum Category {
     Grow,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum MfgKind {
+    #[default]
     OpExp,
     WpExp,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ObjectiveMode {
+    #[default]
     Lexicographic,
     Weighted,
 }
@@ -70,7 +72,7 @@ pub struct OperatorInput {
     pub clue_tier: u8,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct FacilityLevels {
     pub center: u8,
@@ -80,7 +82,7 @@ pub struct FacilityLevels {
     pub guest: u8,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct GrowAllocation {
     pub crystal: u8,
@@ -156,6 +158,7 @@ pub struct RoomLock {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(default)]
 pub struct SolveInput {
     pub operators: Vec<OperatorInput>,
     pub levels: FacilityLevels,
@@ -163,20 +166,30 @@ pub struct SolveInput {
     pub grow: GrowAllocation,
     pub priority: Vec<Category>,
     pub objective: ObjectiveMode,
-    #[serde(default)]
     pub weights: ObjectiveWeights,
     pub assist: bool,
-    #[serde(default)]
     pub clue_policy: CluePolicy,
-    #[serde(default)]
     pub locks: Vec<RoomLock>,
-    #[serde(default = "default_max_nodes")]
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub max_nodes: u64,
 }
 
-fn default_max_nodes() -> u64 {
-    2_000_000
+impl Default for SolveInput {
+    fn default() -> Self {
+        Self {
+            operators: Vec::new(),
+            levels: FacilityLevels::default(),
+            mfg: [MfgKind::OpExp; 2],
+            grow: GrowAllocation::default(),
+            priority: Vec::new(),
+            objective: ObjectiveMode::Lexicographic,
+            weights: ObjectiveWeights::default(),
+            assist: false,
+            clue_policy: CluePolicy::default(),
+            locks: Vec::new(),
+            max_nodes: 2_000_000,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

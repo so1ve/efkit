@@ -2,7 +2,7 @@ use crate::combat::api::{
     ChargeStatusKind, Elem, InstructionActionKind, OperatorMasteryPriorityReport,
     ProgramInstruction, ScenarioMode, SkillMasteryEntryReport, SlotLoadoutInput, TargetInput,
 };
-use crate::combat::catalog::{CatalogOperator, CombatCatalogIndex, SkillSlotKey};
+use crate::combat::catalog::{CATALOG, CatalogOperator, SkillSlotKey};
 use crate::combat::engine::scheduler::{SimulationResult, execute_program};
 use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::operators::{CompileView, MoveList, StartView, compile_discovered_kit};
@@ -31,13 +31,12 @@ const SKILL_META: [(SkillSlotKey, &str, &str, u8); 4] = [
 ];
 
 fn recompile_slot_with_skills(
-    catalog: &'static CombatCatalogIndex,
     base_slot: &SquadSlotStatic,
     elite: u8,
     potential: u8,
     skill_levels: [u8; 4],
 ) -> SquadSlotStatic {
-    let Some(cat_op) = catalog.resolve_operator(&base_slot.operator_id) else {
+    let Some(cat_op) = CATALOG.resolve_operator(base_slot.operator_id) else {
         return base_slot.clone();
     };
     let kit = compile_discovered_kit(
@@ -220,7 +219,6 @@ fn sim_slot_damage(sim: &SimulationResult, dense_idx: usize) -> f64 {
 }
 
 pub struct MasteryPriorityCtx<'a> {
-    pub catalog: &'static CombatCatalogIndex,
     pub squad: &'a [SquadSlotStatic],
     pub chosen_inputs: &'a [SlotLoadoutInput],
     pub base_sim: &'a SimulationResult,
@@ -235,7 +233,6 @@ pub fn compute_squad_mastery_priorities(
     ctx: &MasteryPriorityCtx<'_>,
 ) -> Vec<OperatorMasteryPriorityReport> {
     let MasteryPriorityCtx {
-        catalog,
         squad,
         chosen_inputs,
         base_sim,
@@ -245,6 +242,7 @@ pub fn compute_squad_mastery_priorities(
         controller_slot,
         program,
     } = *ctx;
+    let catalog = &*CATALOG;
     if squad.is_empty() {
         return Vec::new();
     }
@@ -267,13 +265,7 @@ pub fn compute_squad_mastery_priorities(
             .iter()
             .map(|s| {
                 let inp = &chosen_inputs[s.slot as usize];
-                recompile_slot_with_skills(
-                    catalog,
-                    s,
-                    inp.elite.max(4),
-                    inp.potential,
-                    [12, 12, 12, 12],
-                )
+                recompile_slot_with_skills(s, inp.elite.max(4), inp.potential, [12, 12, 12, 12])
             })
             .collect()
     };
@@ -312,7 +304,7 @@ pub fn compute_squad_mastery_priorities(
         let saved_slot = m3_squad[dense_idx].clone();
         let f_slot = saved_slot.slot;
         let inp = &chosen_inputs[f_slot as usize];
-        let Some(cat_op) = catalog.resolve_operator(&saved_slot.operator_id) else {
+        let Some(cat_op) = catalog.resolve_operator(saved_slot.operator_id) else {
             continue;
         };
 
@@ -329,13 +321,8 @@ pub fn compute_squad_mastery_priorities(
         let ref_pers_dmg = sim_slot_damage(ref_sim, dense_idx);
 
         let is_wisd_dominant = saved_slot.panel.report.wisd_val >= saved_slot.panel.report.will_val;
-        let all9_slot = recompile_slot_with_skills(
-            catalog,
-            &saved_slot,
-            inp.elite.max(4),
-            inp.potential,
-            [9, 9, 9, 9],
-        );
+        let all9_slot =
+            recompile_slot_with_skills(&saved_slot, inp.elite.max(4), inp.potential, [9, 9, 9, 9]);
         let eff_combo_9 = compiled_combo_base_cd_sec(&all9_slot, slot0_elem)
             .unwrap_or_else(|| {
                 let d =
@@ -385,7 +372,6 @@ pub fn compute_squad_mastery_priorities(
             all9_extra_wait =
                 tight_waits * (eff_combo_9 - eff_combo_12).max(0.0) * (1.0 - orig_cdr).max(0.1);
             let mut aligned_all9 = recompile_slot_with_skills(
-                catalog,
                 &saved_slot,
                 inp.elite.max(4),
                 inp.potential,
@@ -449,7 +435,6 @@ pub fn compute_squad_mastery_priorities(
             let mut test_levels = [12u8, 12, 12, 12];
             test_levels[sk_i] = 9;
             m3_squad[dense_idx] = recompile_slot_with_skills(
-                catalog,
                 &saved_slot,
                 inp.elite.max(4),
                 inp.potential,
@@ -489,7 +474,6 @@ pub fn compute_squad_mastery_priorities(
 
                 // Re-run with Lv.9 combo blackboard values & aligned prompt CD so fixed-timestamp prompts do not falsely delete Ultimates
                 let mut aligned_slot = recompile_slot_with_skills(
-                    catalog,
                     &saved_slot,
                     inp.elite.max(4),
                     inp.potential,
@@ -647,8 +631,8 @@ pub fn compute_squad_mastery_priorities(
 
         reports.push(OperatorMasteryPriorityReport {
             slot: f_slot,
-            operator_id: saved_slot.operator_id.clone(),
-            operator_name: saved_slot.operator_name.clone(),
+            operator_id: saved_slot.operator_id.to_string(),
+            operator_name: saved_slot.operator_name.to_string(),
             expression,
             full_m3_team_gain_pct,
             skills: [e0, e1, e2, e3],

@@ -7,17 +7,15 @@ use crate::combat::build::domain::{
     score_panel_with_sensitivity,
 };
 use crate::combat::build::panel::{collect_team_panel_auras, compute_squad_panels};
-use crate::combat::catalog::CombatCatalogIndex;
+use crate::combat::catalog::CATALOG;
 use crate::combat::engine::scheduler::execute_program;
 use crate::combat::engine::world::compile_squad_static;
 use crate::combat::operators::find_op_idx_by_char_id;
 use crate::combat::plan::contract::resolve_squad_roles;
 use crate::combat::plan::energy::compute_slot_charge_reports;
 
-pub fn compute_theorycraft_tables(
-    catalog: &'static CombatCatalogIndex,
-    req: &CombatTablesRequest,
-) -> CombatTablesResponse {
+pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResponse {
+    let catalog = &*CATALOG;
     if req.squad.is_empty() {
         return CombatTablesResponse::err("队伍不能为空");
     }
@@ -35,9 +33,9 @@ pub fn compute_theorycraft_tables(
     };
 
     // Baseline evaluation on current squad & program
-    let base_panels = compute_squad_panels(catalog, &req.squad);
-    let (base_roles, _, _) = resolve_squad_roles(catalog, &req.squad, &base_panels);
-    let base_squad = compile_squad_static(catalog, &req.squad, &base_panels, &base_roles);
+    let base_panels = compute_squad_panels(&req.squad);
+    let (base_roles, _, _) = resolve_squad_roles(&req.squad, &base_panels);
+    let base_squad = compile_squad_static(&req.squad, &base_panels, &base_roles);
     if base_squad.is_empty() {
         return CombatTablesResponse::err("队伍中没有有效干员");
     }
@@ -80,9 +78,9 @@ pub fn compute_theorycraft_tables(
 
     let eval_variant =
         |mod_squad_in: &[crate::combat::api::SlotLoadoutInput]| -> (f64, f64, f64, f64, f64) {
-            let panels = compute_squad_panels(catalog, mod_squad_in);
-            let (roles, _, _) = resolve_squad_roles(catalog, mod_squad_in, &panels);
-            let sq = compile_squad_static(catalog, mod_squad_in, &panels, &roles);
+            let panels = compute_squad_panels(mod_squad_in);
+            let (roles, _, _) = resolve_squad_roles(mod_squad_in, &panels);
+            let sq = compile_squad_static(mod_squad_in, &panels, &roles);
             let Some(fs) = sq.get(focus_static_pos) else {
                 return (0.0, 1.0, 100.0, 0.0, 0.0);
             };
@@ -131,33 +129,29 @@ pub fn compute_theorycraft_tables(
         incumbent_equips: &focus_in.equip_ids,
         target_suit_id,
     };
-    charge_pool.extend(enumerate_equip_tuples_for_suit(
-        catalog,
-        &mk_query(cur_suit_id.as_deref()),
-    ));
+    charge_pool.extend(enumerate_equip_tuples_for_suit(&mk_query(
+        cur_suit_id.as_deref(),
+    )));
     // Also include `suit_usp02` (长息) and scatter (`None`) so high charge piece tiers are always populated
     if cur_suit_id.as_deref() != Some("suit_usp02") {
-        charge_pool.extend(enumerate_equip_tuples_for_suit(
-            catalog,
-            &mk_query(Some("suit_usp02")),
-        ));
+        charge_pool.extend(enumerate_equip_tuples_for_suit(&mk_query(Some(
+            "suit_usp02",
+        ))));
     }
-    charge_pool.extend(enumerate_equip_tuples_for_suit(catalog, &mk_query(None)));
+    charge_pool.extend(enumerate_equip_tuples_for_suit(&mk_query(None)));
 
-    let team_auras = collect_team_panel_auras(catalog, &req.squad);
+    let team_auras = collect_team_panel_auras(&req.squad);
     let focus_sens = base_sim.world.slots[focus_static_pos].stats.sensitivity;
     let focus_anom = base_sim.world.slots[focus_static_pos].stats.anomaly_procs;
     let base_total_dmg = base_sim.world.total_damage.max(1.0);
     let mut best_by_cp: [Option<([String; 4], f64)>; 5] = [None, None, None, None, None];
     let mut scratch_slot = focus_in.clone();
     for eqs in charge_pool {
-        let cp = (count_charge_pieces(catalog, &eqs) as usize).min(4);
+        let cp = (count_charge_pieces(&eqs) as usize).min(4);
         scratch_slot.equip_ids = eqs.clone();
-        if let Some(p) = crate::combat::build::panel::compute_single_slot_panel(
-            catalog,
-            &scratch_slot,
-            &team_auras,
-        ) {
+        if let Some(p) =
+            crate::combat::build::panel::compute_single_slot_panel(&scratch_slot, &team_auras)
+        {
             let same_suit_bonus = if p.report.active_suit_id == cur_suit_id {
                 1.02
             } else {
@@ -192,7 +186,7 @@ pub fn compute_theorycraft_tables(
         };
         mod_squad[focus_idx].equip_ids = eqs.clone();
         let (patk, eff, _, pers, tdps) = eval_variant(&mod_squad);
-        let panels_tmp = compute_squad_panels(catalog, &mod_squad);
+        let panels_tmp = compute_squad_panels(&mod_squad);
         let suit_name = panels_tmp[focus_idx]
             .as_ref()
             .and_then(|p| p.report.active_suit_name.clone())
@@ -334,28 +328,23 @@ pub fn compute_theorycraft_tables(
     suit_targets.push(None);
 
     for target_sid in suit_targets {
-        let tuples = enumerate_equip_tuples_for_suit(
-            catalog,
-            &EquipTupleQuery {
-                op: cat_op,
-                op_idx,
-                forge_idx,
-                equip_locked: [false; 4],
-                incumbent_equips: &focus_in.equip_ids,
-                target_suit_id: target_sid,
-            },
-        );
+        let tuples = enumerate_equip_tuples_for_suit(&EquipTupleQuery {
+            op: cat_op,
+            op_idx,
+            forge_idx,
+            equip_locked: [false; 4],
+            incumbent_equips: &focus_in.equip_ids,
+            target_suit_id: target_sid,
+        });
         // Rank feasible tuples for `target_sid` by exact trajectory sensitivity, then pick
         // the true team-DPS winner among the top-3 finalists via real `execute_program`!
         let mut ranked_eqs: Vec<(bool, f64, f64, [String; 4])> = Vec::new();
         for eqs in tuples {
             scratch_slot = focus_in.clone();
             scratch_slot.equip_ids = eqs.clone();
-            let Some(p) = crate::combat::build::panel::compute_single_slot_panel(
-                catalog,
-                &scratch_slot,
-                &team_auras,
-            ) else {
+            let Some(p) =
+                crate::combat::build::panel::compute_single_slot_panel(&scratch_slot, &team_auras)
+            else {
                 continue;
             };
             let activates_target = match target_sid {
@@ -424,7 +413,7 @@ pub fn compute_theorycraft_tables(
             }
             None => ("scatter".to_string(), "散搭极品 (无套装)".to_string()),
         };
-        let cp = count_charge_pieces(catalog, &chosen_eq);
+        let cp = count_charge_pieces(&chosen_eq);
         let summary = if cp > 0 {
             format!("含 {cp} 件充能部位")
         } else {
