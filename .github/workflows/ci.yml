@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   rust-test:
-    name: Rust Tests
+    name: Rust Lint, Bindings & Tests
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -25,11 +25,22 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: rust-native
+
+      - name: Check Rust formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --features ts-export -- -D warnings
+
+      - name: Check TypeScript bindings drift
+        run: EFKIT_CHECK_TS_BINDINGS=1 cargo test -p endfield_solver --features ts-export --test export_ts_bindings
 
       - name: Run Rust tests
         run: cargo test -p endfield_solver --release
@@ -52,8 +63,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Check operator consistency
-        run: npm run check:operators
+      - name: Check operator codegen and consistency
+        run: node scripts/codegen-operators.mjs --check && npm run check:operators
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -70,8 +81,14 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.130
 
+      - name: Install Binaryen (wasm-opt)
+        run: sudo apt-get update && sudo apt-get install -y binaryen
+
       - name: Build WASM
         run: npm run build:wasm
+
+      - name: Typecheck SvelteKit
+        run: npm run typecheck
 
       - name: Run TypeScript tests
         run: npm run test:ts
