@@ -1,4 +1,10 @@
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
+import {
+  formatBuffKey,
+  formatCueActionLabel,
+  formatUltP2Label,
+} from "#lib/i18n/combat-keys";
+import { formatBuffCoverageValue } from "#lib/i18n/combat-reports";
 import { clamp } from "#lib/utils/math";
 import type { BuffCoverageSpan, HudEnemySnap, TierSolutionReport } from "../api.gen";
 import { getCombatOperator, SP_NATURAL_REGEN_PER_SEC } from "../catalog";
@@ -100,8 +106,11 @@ export function projectEnemySnapshot(
 ): StepEnemySnapshot {
   if (!enemy) return EMPTY_ENEMY_VISUAL;
   const vulnLabels = activeBuffs
-    .filter((b) => b.category === "vuln" || b.category === "fragile")
-    .map((b) => `${b.label}${b.valueLabel ? ` ${b.valueLabel}` : ""}`);
+    .filter((b) => b.category === "vuln")
+    .map((b) => {
+      const val = formatBuffCoverageValue(b);
+      return `${formatBuffKey(b.buffKey)}${val ? ` ${val}` : ""}`;
+    });
   return {
     inflictElement: enemy.inflictElem && enemy.inflictElem !== "Physical" ? enemy.inflictElem : null,
     inflictStacks: enemy.inflictStacks,
@@ -131,7 +140,10 @@ export function projectStepHudSnapshot(
   dtFromKfSec: number,
 ): StepHudSnapshot {
   const mechanisms = (kf?.medallions ?? []).map((m) => ({ ...m }));
-  const hudBuffChips = activeBuffs.slice(0, 7).map((b) => `${b.label}${b.valueLabel ? ` ${b.valueLabel}` : ""}`);
+  const hudBuffChips = activeBuffs.slice(0, 7).map((b) => {
+    const val = formatBuffCoverageValue(b);
+    return `${formatBuffKey(b.buffKey)}${val ? ` ${val}` : ""}`;
+  });
   const activeUltDurations: StepHudSnapshot["activeUltDurations"] = {};
   if (kf && kf.ultWindows.length > 0) {
     for (const uw of kf.ultWindows) {
@@ -149,7 +161,7 @@ export function projectStepHudSnapshot(
       const opId = squad[b.ownerSlot]?.operatorId;
       if (opId && !activeUltDurations[opId]) {
         activeUltDurations[opId] = {
-          label: b.label,
+          label: formatBuffKey(b.buffKey),
           remainSec: Math.max(0, (b.endElapsedMs - timeMs) / 1000),
           totalSec: Math.max(1, (b.endElapsedMs - b.startElapsedMs) / 1000),
         };
@@ -166,15 +178,18 @@ export function projectStepHudSnapshot(
     const opId = member.operatorId;
     battleReadyByOp[opId] = sk.battleReady;
     const baseBattleName = getCombatOperator(opId)?.skills.battle.name;
-    if (sk.battleLabel && baseBattleName && sk.battleLabel !== baseBattleName) {
-      battleSkillOverride[opId] = sk.battleLabel;
+    if (sk.battleActionKey && sk.battleActionKey !== "battle") {
+      const resolvedLabel = formatCueActionLabel(opId, "battle", sk.battleActionKey).actionLabel;
+      if (!baseBattleName || resolvedLabel !== baseBattleName) {
+        battleSkillOverride[opId] = resolvedLabel;
+      }
     }
     if (sk.p2Active) {
       ultP2BySlot[sk.slot] = {
         slot: sk.slot, operatorId: opId,
         active: true, ready: sk.p2Ready, progressHits: sk.p2ProgressHits,
         remainSec: Math.max(0, sk.p2RemainSec - dtFromKfSec),
-        totalSec: Math.max(1, sk.p2TotalSec), label: sk.ultP2Label,
+        totalSec: Math.max(1, sk.p2TotalSec), label: formatUltP2Label(sk.ultP2Key),
       };
     }
   }

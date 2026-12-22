@@ -1,4 +1,5 @@
 import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+import { formatAuditIssue } from "#lib/i18n/combat-reports";
 import { ELEMENT_LABELS, formatSpBars } from "../catalog";
 import type {
   SquadSynergyFacts,
@@ -72,12 +73,13 @@ export function buildSynergyDiagnostics(
 
   const seenIssueTitles = new Set<string>();
   for (const issue of facts.nonInfoIssues) {
-    if (seenIssueTitles.has(issue.title)) continue;
-    seenIssueTitles.add(issue.title);
+    const formatted = formatAuditIssue(issue);
+    if (seenIssueTitles.has(formatted.title)) continue;
+    seenIssueTitles.add(formatted.title);
     diagnostics.push({
       severity: "warn",
-      title: issue.title,
-      detail: issue.detail,
+      title: formatted.title,
+      detail: formatted.detail,
     });
     if (diagnostics.length >= 6) break;
   }

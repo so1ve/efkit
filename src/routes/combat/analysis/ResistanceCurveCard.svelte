@@ -14,6 +14,7 @@
     resistanceToGrade,
   } from "#lib/domains/combat/catalog";
   import type { CombatElement } from "#lib/domains/combat/types";
+  import { RESISTANCE_GRADE_LABELS } from "#lib/i18n/combat-core";
   import { getEnemyPicture } from "#lib/utils/assets/enemies";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
@@ -142,7 +143,7 @@
       <div class="rcc-curve-grid tabular-nums">
         {#each solution.resistanceCurve as r (r.grade)}
           <div class="ef-subcard rcc-curve-cell">
-            <div class="rcc-curve-lbl">{r.grade} ({r.resValue > 0 ? `+${r.resValue}` : r.resValue})</div>
+            <div class="rcc-curve-lbl">{RESISTANCE_GRADE_LABELS[r.grade]} ({r.resValue > 0 ? `+${r.resValue}` : r.resValue})</div>
             <div class="rcc-curve-val font-display-num">{formatWan(r.elapsedDps)}/s</div>
           </div>
         {/each}

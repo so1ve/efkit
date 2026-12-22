@@ -8,6 +8,8 @@
   } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
+  import { TIER_LABELS } from "#lib/i18n/combat-core";
+  import { formatAuditIssue } from "#lib/i18n/combat-reports";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import RotationStepLedger from "./RotationStepLedger.svelte";
@@ -70,7 +72,7 @@
               <div class="aud-kpi-sub">耗时 {comparison.manualElapsedSec.toFixed(1)}s ({comparison.manualPresses}键)</div>
             </div>
             <div class="ef-subcard aud-kpi">
-              <div class="aud-kpi-lbl">推荐轴 ({benchmark.tierLabel})</div>
+              <div class="aud-kpi-lbl">推荐轴 ({TIER_LABELS[benchmark.tier]})</div>
               <div class="aud-kpi-val font-display-num">{formatWan(comparison.benchmarkElapsedDps)}/s</div>
               <div class="aud-kpi-sub">耗时 {comparison.benchmarkElapsedSec.toFixed(1)}s ({comparison.benchmarkPresses}键)</div>
             </div>
@@ -108,6 +110,7 @@
       {#if actionableIssues.length > 0}
         <div class="aud-issues">
           {#each actionableIssues as iss, iIdx (`iss-${iIdx}`)}
+            {const fmt = $derived(formatAuditIssue(iss))}
             <div class={["ef-banner aud-issue", iss.severity === "error" ? "ef-banner--danger" : iss.severity === "warn" ? "ef-banner--warn" : ""]}>
               <div class="aud-issue-main">
                 {#if iss.severity === "error"}
@@ -120,15 +123,15 @@
                 <div class="aud-issue-body">
                   <div class="aud-issue-title">
                     {#if iss.pressNumber != null}<span class="aud-press font-display-num">#{iss.pressNumber}</span>{/if}
-                    {#if iss.operatorName}<OperatorAvatar name={iss.operatorName} size="xs" />{/if}
-                    <span>{iss.title}</span>
+                    {#if iss.operatorId}<OperatorAvatar name={iss.operatorId} size="xs" />{/if}
+                    <span>{fmt.title}</span>
                   </div>
-                  <p class="aud-issue-detail">{iss.detail}</p>
-                  {#if iss.suggestion}<p class="aud-issue-tip">建议：{iss.suggestion}</p>{/if}
+                  <p class="aud-issue-detail">{fmt.detail}</p>
+                  {#if fmt.suggestion}<p class="aud-issue-tip">建议：{fmt.suggestion}</p>{/if}
                 </div>
               </div>
               {#if iss.programIndex != null}
-                <button type="button" class="aud-loc-btn" onclick={() => (ui.selectedStepIndex = iss.programIndex)}>定位步骤</button>
+                <button type="button" class="aud-loc-btn" onclick={() => (ui.selectedStepIndex = iss.programIndex ?? null)}>定位步骤</button>
               {/if}
             </div>
           {/each}

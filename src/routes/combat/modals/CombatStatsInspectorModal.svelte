@@ -17,6 +17,7 @@
   } from "#lib/domains/combat/catalog";
   import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import { operatorAtlasHref } from "#lib/routes";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { ELITE_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
@@ -106,7 +107,7 @@
               {PROFESSION_LABELS[op.profession] ? `${PROFESSION_LABELS[op.profession]} / ` : ""}
               {WEAPON_TYPE_LABEL[op.weaponType] ?? "武器"}
             </small>
-            {#if panel?.activeStance}<span class="ef-badge">{panel.activeStance}</span>{/if}
+            {#if panel?.stanceBadge}<span class="ef-badge">{ROLE_BADGE_LABELS[panel.stanceBadge]}</span>{/if}
           </div>
           <div class="csi-id-sub tabular-nums">
             <span>{ZH_ELITE[resolved.elite] ?? ELITE_LABELS[resolved.elite]} Lv.{resolved.level}</span>

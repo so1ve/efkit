@@ -157,7 +157,7 @@ function tryParseJsonProgram(
     for (const item of arr) {
       if (!item || typeof item !== "object") continue;
       const rec = item as Partial<ProgramInstruction>;
-      const resolvedId = resolveOperatorId(rec.operatorId || rec.operatorName);
+      const resolvedId = resolveOperatorId(rec.operatorId);
       if (!resolvedId || typeof rec.action !== "string" || !VALID_ACTIONS.has(rec.action)) {
         continue;
       }
@@ -173,7 +173,6 @@ function tryParseJsonProgram(
       program.push({
         slot: slotIdx,
         operatorId: resolvedId,
-        operatorName: OPERATOR_META[resolvedId].name,
         action: rec.action as InstructionActionKind,
         formId: cleanFormId,
         cue: rec.cue ?? "on_ready",
@@ -340,7 +339,6 @@ export function parseRotationText(
         program.push({
           slot: slotIdx,
           operatorId: atom.operatorId,
-          operatorName: OPERATOR_META[atom.operatorId].name,
           action: atom.action,
           formId: atom.formId,
           cue: atom.action === "hold" ? "immediate" : "on_ready",

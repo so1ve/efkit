@@ -1,5 +1,6 @@
 import type { CombatTablesResponse, TierSolutionReport } from "#lib/domains/combat/api.gen";
-import { RESOLVED_ROLE_LABELS } from "#lib/domains/combat/catalog";
+import { RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS, SKILL_SLOT_LABELS, TIER_LABELS } from "#lib/i18n/combat-core";
+import { formatChargeStatus, formatMasteryExpression, formatSkillMasteryNote, formatWeaponDisplayName } from "#lib/i18n/combat-reports";
 import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
 import { OPERATOR_META, resolveOperatorName } from "#lib/domains/operators/operators.gen";
 import { EMPTY_CELL, formatWan } from "#lib/utils/format";
@@ -13,7 +14,7 @@ export function buildTheorycraftMarkdown(opts: {
   const { focusSlot, squad, solution, tables } = opts;
   const focusName = OPERATOR_META[focusSlot.operatorId].name;
   const lines: string[] = [
-    `## ${focusName} 拉表数据 (${solution.tierLabel} / 实机秒伤 ${formatWan(solution.elapsedDps)}/s)`,
+    `## ${focusName} 拉表数据 (${TIER_LABELS[solution.tier]} / 实机秒伤 ${formatWan(solution.elapsedDps)}/s)`,
     "",
     "### 全队充能阈值",
     "| 干员 | 定位 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 所需充能 | 当前充能 | 状态 |",
@@ -27,7 +28,7 @@ export function buildTheorycraftMarkdown(opts: {
     const spText = ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL;
     const reqText = ch.status === "no_target" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`;
     lines.push(
-      `| ${OPERATOR_META[squad[i].operatorId].name} | ${rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]} | ${Math.round(ch.ultCost)} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${ch.label} |`,
+      `| ${OPERATOR_META[squad[i].operatorId].name} | ${rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]} | ${Math.round(ch.ultCost)} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${formatChargeStatus(ch)} |`,
     );
   }
 
@@ -39,11 +40,11 @@ export function buildTheorycraftMarkdown(opts: {
     lines.push("| --- | --- | ---: | --- |");
     for (const m of solution.masteryBySlot) {
       const topNotes = m.skills
-        .filter((s) => s.priorityTier === 1)
-        .map((s) => `${s.slotLabel}: ${s.highlightNote}`)
+        .filter((s) => s.rank === 1)
+        .map((s) => `${SKILL_SLOT_LABELS[s.skillSlot]}: ${formatSkillMasteryNote(s)}`)
         .join("; ");
       lines.push(
-        `| ${resolveOperatorName(m.operatorId)} | ${m.expression} | +${m.fullM3TeamGainPct.toFixed(1)}% | ${topNotes || "常规提升"} |`,
+        `| ${resolveOperatorName(m.operatorId)} | ${formatMasteryExpression(m.tierGroups)} | +${m.fullM3TeamGainPct.toFixed(1)}% | ${topNotes || "常规提升"} |`,
       );
     }
     lines.push("");
@@ -59,7 +60,7 @@ export function buildTheorycraftMarkdown(opts: {
       const t5 = w.tiers[5] ?? t0;
       if (!t0 || !t5) continue;
       lines.push(
-        `| ${w.weaponName} (${w.rarity}★) | ${formatWan(t0.teamElapsedDps)}/s | ${t0.relTeamPct.toFixed(1)}% | ${formatWan(t5.teamElapsedDps)}/s | ${t5.relTeamPct.toFixed(1)}% | ${Math.round(t0.panelAtk)} | ${(t0.ultChargeEff * 100).toFixed(1)}% |`,
+        `| ${formatWeaponDisplayName(w.weaponId)} (${w.rarity}★) | ${formatWan(t0.teamElapsedDps)}/s | ${t0.relTeamPct.toFixed(1)}% | ${formatWan(t5.teamElapsedDps)}/s | ${t5.relTeamPct.toFixed(1)}% | ${Math.round(t0.panelAtk)} | ${(t0.ultChargeEff * 100).toFixed(1)}% |`,
       );
     }
   }

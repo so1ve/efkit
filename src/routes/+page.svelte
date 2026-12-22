@@ -17,6 +17,7 @@
   } from "@lucide/svelte";
   import type { Component } from "svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { formatMfgPairSummary } from "#lib/i18n/dijiang";
   import { ROUTE_BY_ID, type ToolRouteId } from "#lib/routes";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import Switch from "#lib/components/ui/Switch.svelte";
@@ -46,11 +47,7 @@
     combatStore.state.squad.map((s) => OPERATOR_META[s.operatorId].name),
   );
 
-  const mfgSummary = $derived.by(() => {
-    const [m1, m2] = dijiangStore.config.mfg;
-    if (m1 === m2) return m1 === "op_exp" ? "双干员经验" : "双武器经验";
-    return "干员经验 + 武器经验";
-  });
+  const mfgSummary = $derived(formatMfgPairSummary(dijiangStore.config.mfg));
 
   interface HubCardSpec {
     id: ToolRouteId;

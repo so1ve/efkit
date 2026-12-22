@@ -2,7 +2,8 @@
   import { AlertTriangle, CheckCircle2 } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
-  import { RESOLVED_ROLE_LABELS } from "#lib/domains/combat/catalog";
+  import { RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
+  import { formatChargeStatus } from "#lib/i18n/combat-reports";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { EMPTY_CELL } from "#lib/utils/format";
@@ -35,11 +36,11 @@
             <div class="ctt-op-id">
               <OperatorAvatar name={slot.operatorId} size="xs" />
               <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-              <span class="ctt-role">{rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+              <span class="ctt-role">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
             </div>
             <div class="ctt-mstat">
               {#if ch.status === "no_target"}
-                <span class="ctt-muted">{ch.label} ({(ch.actualEff * 100).toFixed(1)}%)</span>
+                <span class="ctt-muted">{formatChargeStatus(ch)} ({(ch.actualEff * 100).toFixed(1)}%)</span>
               {:else}
                 <span class="ctt-mreq">
                   需 <strong class="font-display-num">{(ch.requiredEff * 100).toFixed(1)}%</strong>
@@ -89,7 +90,7 @@
                 <div class="ctt-op-id">
                   <OperatorAvatar name={slot.operatorId} size="xs" />
                   <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-                  <span class="ctt-role">{rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+                  <span class="ctt-role">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
                 </div>
               </td>
               <td class="r ctt-semi">{Math.round(ch.ultCost)}</td>
@@ -101,7 +102,9 @@
               <td class="r ctt-big font-display-num">{(ch.actualEff * 100).toFixed(1)}%</td>
               <td class="r">
                 {#if ch.status === "no_target"}
-                  <span class="ctt-muted">{ch.label}</span>
+                  <span class="ctt-muted">{formatChargeStatus(ch)}</span>
+                {:else if ch.status === "hot_start_full"}
+                  <span class="ctt-status is-ok"><CheckCircle2 size={14} /><span>{formatChargeStatus(ch)}</span></span>
                 {:else if ch.status === "deficit"}
                   <span class="ctt-status is-danger"><AlertTriangle size={14} /><span>缺 {Math.abs(ch.marginPctPoints).toFixed(1)}%</span></span>
                 {:else if ch.status === "tight"}

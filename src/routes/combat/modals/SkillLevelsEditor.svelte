@@ -4,6 +4,8 @@
   import type { OperatorMasteryPriorityReport } from "#lib/domains/combat/api.gen";
   import { getCombatOperator } from "#lib/domains/combat/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { MASTERY_TIER_SHORT_LABELS } from "#lib/i18n/combat-core";
+  import { formatMasteryExpression } from "#lib/i18n/combat-reports";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
 
@@ -41,7 +43,7 @@
           class="ef-badge"
           title="Lv.9 -> 全专三总提升: 全队秒伤 +{masteryReport.fullM3TeamGainPct.toFixed(1)}%"
         >
-          优先级 <strong>{masteryReport.expression}</strong>
+          优先级 <strong>{formatMasteryExpression(masteryReport.tierGroups)}</strong>
         </span>
       {/if}
     </div>
@@ -68,8 +70,8 @@
       {const skEntry = $derived(op?.skills[spec.key])}
       {const mastery = $derived(masteryReport?.skills[spec.idx])}
       <div class="sle-card">
-        {#if mastery && mastery.priorityTier > 0}
-          <span class={["sle-tier", `is-t${mastery.priorityTier}`]}>{mastery.tierLabel}</span>
+        {#if mastery && mastery.rank > 0}
+          <span class={["sle-tier", `is-t${mastery.rank}`]}>{MASTERY_TIER_SHORT_LABELS[mastery.tier]}</span>
         {/if}
         <div class="sle-top">
           <span class={["sle-ring", spec.ring]}>

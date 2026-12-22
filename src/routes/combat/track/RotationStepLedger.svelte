@@ -3,6 +3,8 @@
   import type { CueInstructionReport } from "#lib/domains/combat/api.gen";
   import { formatSpBars, SECTION_KIND_LABELS } from "#lib/domains/combat/catalog";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
+  import { formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-keys";
+  import { formatCoverageWarning, formatMoveBlockReason } from "#lib/i18n/combat-reports";
   import { EMPTY_CELL, formatWan } from "#lib/utils/format";
 
   let {
@@ -20,13 +22,15 @@
   <div class="ef-resp-cards rsl-mobile tabular-nums">
     {#each cues as c (`m-cue-${c.programIndex}`)}
       {const isSel = $derived(selectedStepIndex === c.programIndex)}
+      {const actLabel = $derived(formatCueActionLabel(c.operatorId, c.action, c.actionKey, c.variantKey).actionLabel)}
+      {const hintText = $derived(formatCueHint(c.cueHintKey, c.cueHintSec))}
       <button type="button" class={["rsl-mcard", isSel && "is-sel"]} onclick={() => onSelectStep(c.programIndex)}>
         <div class="rsl-mtop">
           <div class="rsl-mid">
             <span class="rsl-no font-display-num">{c.pressNumber != null ? `#${c.pressNumber}` : "等"}</span>
             <span class="rsl-t font-display-num">{(c.pressElapsedMs / 1000).toFixed(2)}s</span>
             <OperatorAvatar name={c.operatorId} size="xs" />
-            <span class="ef-trunc rsl-act">{resolveOperatorName(c.operatorId)} {c.actionLabel}</span>
+            <span class="ef-trunc rsl-act">{resolveOperatorName(c.operatorId)} {actLabel}</span>
           </div>
           <div class="rsl-dmg">
             <strong>{c.totalDamage > 0 ? formatWan(c.totalDamage) : EMPTY_CELL}</strong>
@@ -36,11 +40,11 @@
         <div class="rsl-msub">
           <span class="ef-trunc rsl-note">
             {#if c.blockedReason}
-              <strong class="is-danger">{c.blockedReason}</strong>
+              <strong class="is-danger">{formatMoveBlockReason(c.blockedReason)}</strong>
             {:else if c.coverageWarning}
-              <strong class="is-warn">{c.coverageWarning}</strong>
+              <strong class="is-warn">{formatCoverageWarning(c.coverageWarning, c.operatorId)}</strong>
             {:else}
-              {[c.cueBadge, c.isOffField ? "脱手" : ""].filter(Boolean).join(" / ") || EMPTY_CELL}
+              {[hintText, c.isOffField ? "脱手" : ""].filter(Boolean).join(" / ") || EMPTY_CELL}
             {/if}
             {(c.blockedReason || c.coverageWarning) && c.isOffField ? " / 脱手" : ""}
           </span>
@@ -68,6 +72,8 @@
       <tbody>
         {#each cues as c (`d-cue-${c.programIndex}`)}
           {const isSel = $derived(selectedStepIndex === c.programIndex)}
+          {const actLabel = $derived(formatCueActionLabel(c.operatorId, c.action, c.actionKey, c.variantKey).actionLabel)}
+          {const hintText = $derived(formatCueHint(c.cueHintKey, c.cueHintSec))}
           <tr class={["rsl-tr", isSel && "is-cur"]} onclick={() => onSelectStep(c.programIndex)}>
             <td class="rsl-no-td font-display-num">{c.pressNumber != null ? `#${c.pressNumber}` : "等"}</td>
             <td class="rsl-muted">{SECTION_KIND_LABELS[c.section]}</td>
@@ -76,17 +82,17 @@
             <td>
               <div class="rsl-op-cell">
                 <OperatorAvatar name={c.operatorId} size="xs" />
-                <strong>{resolveOperatorName(c.operatorId)} {c.actionLabel}</strong>
+                <strong>{resolveOperatorName(c.operatorId)} {actLabel}</strong>
                 {#if c.isOffField}<span class="ef-badge">脱手</span>{/if}
               </div>
             </td>
             <td class="rsl-note-td">
               {#if c.blockedReason}
-                <strong class="is-danger">{c.blockedReason}</strong>
+                <strong class="is-danger">{formatMoveBlockReason(c.blockedReason)}</strong>
               {:else if c.coverageWarning}
-                <strong class="is-warn">{c.coverageWarning}</strong>
+                <strong class="is-warn">{formatCoverageWarning(c.coverageWarning, c.operatorId)}</strong>
               {:else}
-                {c.cueBadge || EMPTY_CELL}
+                {hintText || EMPTY_CELL}
               {/if}
             </td>
             <td class="r rsl-sec">{formatSpBars(c.spBefore)} → {formatSpBars(c.spAfter)}</td>

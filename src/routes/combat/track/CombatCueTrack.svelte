@@ -3,6 +3,8 @@
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import type { CueInstructionReport, DerivedMovePolicyMode } from "#lib/domains/combat/api.gen";
   import { DERIVED_POLICY_MODE_LABELS } from "#lib/domains/combat/catalog";
+  import { formatDerivedPolicyMeta } from "#lib/i18n/combat-core";
+  import { formatInfeasibleReason } from "#lib/i18n/combat-reports";
   import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
   import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
   import { useCombatUi } from "../context";
@@ -74,17 +76,18 @@
         </div>
         <div class="cct-pol-grid">
           {#each store.derivedPolicyMetas as meta (meta.key)}
+            {const copy = $derived(formatDerivedPolicyMeta(meta))}
             <div class="cct-pol-card">
               <div class="cct-pol-title">
                 <OperatorAvatar name={meta.operatorId} size="xs" />
-                <strong>{meta.title}</strong>
+                <strong>{copy.title}</strong>
               </div>
-              <p>{meta.detail}</p>
+              <p>{copy.detail}</p>
               <SegmentedControl
                 value={store.state.derivedPolicies[meta.key] ?? "auto"}
                 options={POLICY_OPTIONS}
                 fullWidth
-                ariaLabel={meta.title}
+                ariaLabel={copy.title}
                 onchange={(m) => store.setDerivedPolicy(meta.key, m)}
               />
             </div>
@@ -112,7 +115,7 @@
     {:else if store.isSolving || !store.catalogReady}
       <div class="ef-empty" data-testid="combat-cue-track-skeleton">正在求解排轴与配装...</div>
     {:else}
-      <div class="ef-empty">{solution?.infeasibleReason ?? store.solveError ?? "暂无可用排轴"}</div>
+      <div class="ef-empty">{(solution?.infeasibleReason ? formatInfeasibleReason(solution.infeasibleReason) : null) ?? store.solveError ?? "暂无可用排轴"}</div>
     {/if}
   </div>
 </div>

@@ -23,10 +23,32 @@ import {
   sanitizeCombatState,
 } from "#lib/domains/combat/state";
 import { resolveCueStatusIcon } from "#lib/domains/combat/status-icons";
-import { ALL_OPERATOR_IDS, OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
+import { ALL_OPERATOR_IDS, OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { createDefaultProfileRoster } from "#lib/domains/roster/profile";
+import {
+  COMBO_TRIGGER_LABELS,
+  formatCombatError,
+  formatDerivedPolicyMeta,
+  ROLE_BADGE_LABELS,
+} from "#lib/i18n/combat-core";
+import {
+  BADGE_KEY_LABELS,
+  BUFF_KEY_LABELS,
+  CUE_HINT_LABELS,
+  formatCueActionLabel,
+  formatGearStatLabel,
+  formatHitKey,
+} from "#lib/i18n/combat-keys";
+import {
+  formatAuditIssue,
+  formatComparisonNote,
+  formatEnemyBadge,
+  formatInfeasibleReason,
+  formatMasteryExpression,
+  formatMoveBlockReason,
+} from "#lib/i18n/combat-reports";
 
-describe("combat catalog, presets, nullable override loadout, and structured icons", () => {
+describe("combat catalog, presets, nullable override loadout, structured icons, and i18n", () => {
   it("loads all 36 operators and interpolates ranked weapon skill descriptions", () => {
     const catalog = getCombatCatalog();
     expect(Object.keys(catalog.operators).length).toBe(36);
@@ -78,7 +100,6 @@ describe("combat catalog, presets, nullable override loadout, and structured ico
     const solverChoice = {
       slot: 0,
       operatorId: slot0.operatorId,
-      operatorName: OPERATOR_META[slot0.operatorId].name,
       weaponId: "wpn_sword_0006",
       equipIds: [
         "item_equip_t4_suit_atk02_body_01",
@@ -147,5 +168,29 @@ describe("combat catalog, presets, nullable override loadout, and structured ico
     expect(resolveCueStatusIcon("Fire", "burn")).toBeTruthy();
     expect(resolveCueStatusIcon("Cryst", "freeze")).toBeTruthy();
     expect(resolveCueStatusIcon("Pulse", "")).toBeTruthy();
+  });
+
+  it("renders clean idiomatic Chinese labels across combat i18n dictionaries and formatters", () => {
+    expect(Object.keys(COMBO_TRIGGER_LABELS)).toHaveLength(38);
+    expect(Object.keys(CUE_HINT_LABELS).length).toBeGreaterThanOrEqual(140);
+    expect(Object.keys(BUFF_KEY_LABELS).length).toBeGreaterThanOrEqual(109);
+    expect(Object.keys(BADGE_KEY_LABELS).length).toBeGreaterThanOrEqual(27);
+
+    expect(ROLE_BADGE_LABELS.jet_sub_core).toBe("J.E.T.副C");
+    expect(ROLE_BADGE_LABELS.arcane_wisd).toBe("阵诀 智");
+    expect(formatCombatError({ code: "empty_squad" })).toContain("干员");
+    expect(formatDerivedPolicyMeta({ key: "si_ink_soul", operatorId: OPERATOR_ID.si }).title).toContain("起墨");
+    expect(formatCueActionLabel(OPERATOR_ID.si, "battle", "si_ink_open", "si_ink_open").shortLabel).toBe("起墨");
+    expect(formatCueActionLabel(OPERATOR_ID.arcane, "battle", "arcane_detonate", "arcane_detonate").shortLabel).toBe("引爆");
+    expect(formatGearStatLabel("attr_str", "str", "agi")).toBe("力量 (主能力)");
+    expect(formatHitKey("reaction_crush")).toBe("猛击反应");
+    expect(formatEnemyBadge({ kind: "inflict", elem: "Cryst", stacks: 3 })).toBe("寒冷x3");
+    expect(formatMoveBlockReason({ kind: "insufficient_sp", required: 100 })).toContain("1格");
+    expect(formatMasteryExpression([["ultimate"], ["battle", "combo"]])).toBe("终结 > 战技 = 连携");
+    expect(formatInfeasibleReason({ kind: "primary_missing_ult" })).toContain("终结技");
+    expect(formatComparisonNote({ kind: "dps_even" })).toContain("持平");
+    expect(
+      formatAuditIssue({ code: "healthy_clean", severity: "info" }).title,
+    ).toContain("合法");
   });
 });

@@ -3,6 +3,19 @@ import {
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
+import { COMBO_TRIGGER_LABELS } from "#lib/i18n/combat-core";
+import {
+  formatBadgeLabel,
+  formatBadgeValue,
+  formatBuffKey,
+  formatCueActionLabel,
+  formatCueHint,
+} from "#lib/i18n/combat-keys";
+import {
+  formatEnemyBadge,
+  formatMoveBlockReason,
+  formatPhaseTitle,
+} from "#lib/i18n/combat-reports";
 import type {
   ChainStageSpan,
   CueInstructionReport,
@@ -28,7 +41,7 @@ export interface PlaybackRoundZone {
   axis: "charge" | "burst";
 }
 
-export interface PlaybackChainStage extends Omit<ChainStageSpan, "operatorName"> {
+export interface PlaybackChainStage extends Omit<ChainStageSpan, "operatorId"> {
   operatorId: OperatorId;
 }
 
@@ -83,12 +96,10 @@ function resolveReportOperatorId(
   squad: readonly SquadSlotLike[],
   slot: number,
   rawId?: string | null,
-  rawName?: string | null,
 ): OperatorId {
   return (
     resolveOperatorId(rawId) ??
     squad[slot]?.operatorId ??
-    resolveOperatorId(rawName) ??
     squad[0]?.operatorId ??
     OPERATOR_ID.endministrator
   );
@@ -105,27 +116,29 @@ export function cueToSimulatedStep(
       ? Math.max(0.6, cinematicSec)
       : 0.45;
   const endSec = Math.max(startSec + minDur, cue.releaseElapsedMs / 1000);
-  const followUpOperatorId = cue.followUpOperator
-    ? (resolveOperatorId(cue.followUpOperator) ?? undefined)
+  const operatorId = resolveReportOperatorId(squad, cue.slot, cue.operatorId);
+  const followUpOperatorId = cue.followUpOperatorId
+    ? (resolveOperatorId(cue.followUpOperatorId) ?? undefined)
     : undefined;
+  const { actionLabel, shortLabel } = formatCueActionLabel(
+    operatorId,
+    cue.action,
+    cue.actionKey,
+    cue.variantKey,
+  );
 
   return {
     index: cue.programIndex,
     programIndex: cue.programIndex,
     slot: cue.slot,
-    operatorId: resolveReportOperatorId(
-      squad,
-      cue.slot,
-      cue.operatorId,
-      cue.operatorName,
-    ),
+    operatorId,
     action: cue.action,
     formId: cue.formId || undefined,
     visualTag: cue.visualTag,
     iconKind: cue.iconKind,
     elemHint: cue.elemHint,
-    actionLabel: cue.actionLabel,
-    shortLabel: cue.shortLabel,
+    actionLabel,
+    shortLabel,
     timeStart: startSec,
     timeEnd: endSec,
     cinematicSec,
@@ -142,10 +155,12 @@ export function cueToSimulatedStep(
     ultPctAfter: cue.ultPctAfter,
     section: cue.section,
     loopRound: cue.loopRound,
-    cueBadge: cue.cueBadge,
-    enemyBadges: cue.enemyBadges,
-    coveredBuffs: cue.coveredBuffs,
-    blockedReason: cue.blockedReason,
+    cueBadge: formatCueHint(cue.cueHintKey, cue.cueHintSec),
+    enemyBadges: cue.enemyBadges.map(formatEnemyBadge),
+    coveredBuffs: cue.coveredBuffs.map(formatBuffKey),
+    ...(cue.blockedReason
+      ? { blockedReason: formatMoveBlockReason(cue.blockedReason) }
+      : {}),
   };
 }
 
@@ -163,16 +178,16 @@ function normalizeHudKeyframe(
     comboCdRemainSec: kf.comboCdRemainSec,
     prompts: kf.prompts.map((p) => ({
       slot: p.slot,
-      operatorId: resolveReportOperatorId(squad, p.slot, undefined, p.operatorName),
+      operatorId: resolveReportOperatorId(squad, p.slot, p.operatorId),
       remainSec: p.remainSec,
-      reason: p.reason,
+      reason: COMBO_TRIGGER_LABELS[p.trigger],
     })),
     medallions: kf.medallions.map((m) => ({
       slot: m.slot,
-      operatorId: resolveReportOperatorId(squad, m.slot, undefined, m.operatorName),
+      operatorId: resolveReportOperatorId(squad, m.slot, m.operatorId),
       element: m.element,
-      label: m.label,
-      valueText: m.valueText,
+      label: formatBadgeLabel(m.badgeKey),
+      valueText: formatBadgeValue(m),
       iconSlot: m.iconSlot,
       ...(m.stacks !== undefined ? { stacks: m.stacks } : {}),
       ...(m.maxStacks !== undefined ? { maxStacks: m.maxStacks } : {}),
@@ -181,8 +196,8 @@ function normalizeHudKeyframe(
     })),
     ultWindows: kf.ultWindows.map((uw) => ({
       slot: uw.slot,
-      operatorId: resolveReportOperatorId(squad, uw.slot, uw.operatorId, uw.operatorName),
-      label: uw.label,
+      operatorId: resolveReportOperatorId(squad, uw.slot, uw.operatorId),
+      label: formatBadgeLabel(uw.badgeKey),
       remainSec: uw.remainSec,
       totalSec: uw.totalSec,
     })),
@@ -211,9 +226,9 @@ export function buildPlaybackWindow(
   const endSec = Math.max(0.5, solution.elapsedMs / 1000);
   const steps = solution.cues.map((cue) => cueToSimulatedStep(cue, squad));
   const chains: PlaybackChainStage[] = solution.multiLane.controllerChains.map(
-    ({ operatorName, ...rest }) => ({
-      ...rest,
-      operatorId: resolveReportOperatorId(squad, rest.slot, undefined, operatorName),
+    (chain) => ({
+      ...chain,
+      operatorId: resolveReportOperatorId(squad, chain.slot, chain.operatorId),
     }),
   );
   const keyframes = solution.multiLane.hudKeyframes.map((kf) =>
@@ -221,7 +236,7 @@ export function buildPlaybackWindow(
   );
   const rounds: PlaybackRoundZone[] = solution.sections.map((s) => ({
     roundKey: s.key,
-    label: s.title,
+    label: formatPhaseTitle(s),
     startTime: s.startElapsedMs / 1000,
     endTime: Math.max(s.startElapsedMs / 1000 + 0.1, s.endElapsedMs / 1000),
     axis: s.kind === "burst_payoff" ? "burst" : "charge",
@@ -230,7 +245,6 @@ export function buildPlaybackWindow(
     squad,
     solution.mainControlSlot,
     solution.mainControlOperatorId,
-    solution.mainControlOperator,
   );
 
   return {

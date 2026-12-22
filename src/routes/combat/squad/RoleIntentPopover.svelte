@@ -2,7 +2,7 @@
   import { ChevronDown, Lock, Sparkles } from "@lucide/svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import type { ResolvedRole, RoleIntent, SlotRoleReport } from "#lib/domains/combat/api.gen";
-  import { RESOLVED_ROLE_LABELS, ROLE_INTENT_LABELS } from "#lib/domains/combat/catalog";
+  import { RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS, ROLE_INTENT_LABELS } from "#lib/i18n/combat-core";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
 
   const MANUAL_ROLES: readonly Exclude<RoleIntent, "auto">[] = [
@@ -33,7 +33,7 @@
   );
   const titleText = $derived(
     isAuto
-      ? `自动识别定位: ${RESOLVED_ROLE_LABELS[resolvedRole]}${roleReport?.badge ? ` (${roleReport.badge})` : ""}`
+      ? `自动识别定位: ${RESOLVED_ROLE_LABELS[resolvedRole]}${roleReport?.badge ? ` (${ROLE_BADGE_LABELS[roleReport.badge]})` : ""}`
       : `已手动指定定位: ${ROLE_INTENT_LABELS[roleIntent]}`,
   );
 </script>

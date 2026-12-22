@@ -88,6 +88,7 @@ import {
 } from "#lib/domains/combat/combat-worker-client";
 import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
+import { formatCombatError } from "#lib/i18n/combat-core";
 import { rosterStore } from "./roster.svelte";
 
 class CombatStore {
@@ -250,10 +251,7 @@ class CombatStore {
     if (pinned && this.workingSquad.some((s) => s.operatorId === pinned)) {
       return pinned;
     }
-    const solOp = resolveOperatorId(
-      this.activeSolution?.mainControlOperatorId ??
-        this.activeSolution?.mainControlOperator,
-    );
+    const solOp = resolveOperatorId(this.activeSolution?.mainControlOperatorId);
     if (solOp && this.workingSquad.some((s) => s.operatorId === solOp)) {
       return solOp;
     }
@@ -377,7 +375,7 @@ class CombatStore {
       this.solveResponse = outcome.response;
       this.solveStats = outcome.stats;
       if (!outcome.response.ok) {
-        this.solveError = outcome.response.error ?? "战斗排轴求解失败";
+        this.solveError = formatCombatError(outcome.response.error, "战斗排轴求解失败");
       }
       // Keep activeTier valid if the selected tier is absent
       const tiers = outcome.response.tiers;
@@ -418,7 +416,7 @@ class CombatStore {
       this.isReplaying = false;
       this.customReplay = res;
       if (!res.ok && res.error) {
-        this.solveError = res.error;
+        this.solveError = formatCombatError(res.error, "自定义排轴仿真失败");
       } else {
         this.solveError = null;
       }
@@ -457,7 +455,7 @@ class CombatStore {
       this.isOptimizingCustomGear = false;
       const pinned = outcome.response.pinnedSolution;
       if (!outcome.response.ok || !pinned) {
-        toast.error(outcome.response.error ?? "当前轴自动配装失败");
+        toast.error(formatCombatError(outcome.response.error, "当前轴自动配装失败"));
         return;
       }
       this.customOptimizedGear = {

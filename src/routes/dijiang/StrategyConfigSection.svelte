@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ArrowDown, ArrowUp, Lock } from "@lucide/svelte";
-  import { CATEGORY_LABELS } from "#lib/domains/dijiang/catalog";
   import type { Category } from "#lib/domains/dijiang/types";
+  import { DIJIANG_CATEGORY_LABELS } from "#lib/i18n/dijiang";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import CollapsibleSection from "#lib/components/ui/CollapsibleSection.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
@@ -46,10 +46,10 @@
   <div class="st-prio-list">
     {#each config.priority as cat, idx (cat)}
       <div class="st-prio-row">
-        <span class="st-prio-lbl"><i style:background={CAT_COLOR[cat]}></i>{idx + 1}. {CATEGORY_LABELS[cat]}</span>
+        <span class="st-prio-lbl"><i style:background={CAT_COLOR[cat]}></i>{idx + 1}. {DIJIANG_CATEGORY_LABELS[cat]}</span>
         <div class="st-prio-btns">
-          <button type="button" class="ef-btn ef-btn--xs ef-btn--icon ef-btn--ghost" aria-label="上移 {CATEGORY_LABELS[cat]}" disabled={idx === 0} onclick={() => movePriority(idx, -1)}><ArrowUp size={12} /></button>
-          <button type="button" class="ef-btn ef-btn--xs ef-btn--icon ef-btn--ghost" aria-label="下移 {CATEGORY_LABELS[cat]}" disabled={idx === config.priority.length - 1} onclick={() => movePriority(idx, 1)}><ArrowDown size={12} /></button>
+          <button type="button" class="ef-btn ef-btn--xs ef-btn--icon ef-btn--ghost" aria-label="上移 {DIJIANG_CATEGORY_LABELS[cat]}" disabled={idx === 0} onclick={() => movePriority(idx, -1)}><ArrowUp size={12} /></button>
+          <button type="button" class="ef-btn ef-btn--xs ef-btn--icon ef-btn--ghost" aria-label="下移 {DIJIANG_CATEGORY_LABELS[cat]}" disabled={idx === config.priority.length - 1} onclick={() => movePriority(idx, 1)}><ArrowDown size={12} /></button>
         </div>
       </div>
     {/each}
@@ -68,7 +68,7 @@
         <div class="st-w-grid">
           {#each (["clue", "op_exp", "wp_exp", "grow"] as const) as cat (cat)}
             <label class="st-w-box">
-              <span>{CATEGORY_LABELS[cat]}</span>
+              <span>{DIJIANG_CATEGORY_LABELS[cat]}</span>
               <input
                 type="number"
                 min={0}

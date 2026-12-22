@@ -7,6 +7,7 @@
   } from "#lib/domains/combat/api.gen";
   import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
+  import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
   import { formatWan } from "#lib/utils/format";
   import CueGapPill from "./CueGapPill.svelte";
@@ -37,7 +38,7 @@
 
   const stanceByOp = $derived.by(() => {
     const map = new Map<string, string | null>();
-    for (const p of panels) map.set(p.operatorId, p.activeStance);
+    for (const p of panels) map.set(p.operatorId, p.stanceBadge ? ROLE_BADGE_LABELS[p.stanceBadge] : null);
     return map;
   });
 </script>

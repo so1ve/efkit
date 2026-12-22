@@ -10,6 +10,7 @@
  *      (outside generated registries and test modules).
  *   5. Asserts zero Chinese text heuristic matching (.includes/.contains) in Dijiang domain/tests.
  *   6. Asserts zero middle-dot characters (U+00B7) across src/, crates/, and scripts/.
+ *   7. Asserts zero Chinese (CJK U+4E00..U+9FFF) string literals in crates/solver/src/ production code.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -233,6 +234,153 @@ for (const file of allCheckedFiles) {
   }
 }
 
+// 7. Permanent 0-Chinese Rust production guard across crates/solver/src/
+const CJK_RE = /[\u4e00-\u9fff]/;
+
+function findRustProdCjkStrings(source) {
+  const prod = source.split("#[cfg(test)]")[0];
+  const hits = [];
+  const len = prod.length;
+  let i = 0;
+  let line = 1;
+
+  while (i < len) {
+    const ch = prod[i];
+    if (ch === "\n") {
+      line += 1;
+      i += 1;
+      continue;
+    }
+    // Line comment
+    if (ch === "/" && prod[i + 1] === "/") {
+      i += 2;
+      while (i < len && prod[i] !== "\n") i += 1;
+      continue;
+    }
+    // Nested block comment
+    if (ch === "/" && prod[i + 1] === "*") {
+      let depth = 1;
+      i += 2;
+      while (i < len && depth > 0) {
+        if (prod[i] === "\n") {
+          line += 1;
+          i += 1;
+        } else if (prod[i] === "/" && prod[i + 1] === "*") {
+          depth += 1;
+          i += 2;
+        } else if (prod[i] === "*" && prod[i + 1] === "/") {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      continue;
+    }
+    // Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
+    const prev = i > 0 ? prod[i - 1] : "";
+    const isRawPrefix =
+      !/[A-Za-z0-9_]/.test(prev) &&
+      (ch === "r" || ((ch === "b" || ch === "c") && prod[i + 1] === "r"));
+    if (isRawPrefix) {
+      let j = ch === "r" ? i + 1 : i + 2;
+      let hashes = 0;
+      while (j < len && prod[j] === "#") {
+        hashes += 1;
+        j += 1;
+      }
+      if (prod[j] === '"') {
+        const startLine = line;
+        const startIdx = j + 1;
+        j += 1;
+        while (j < len) {
+          if (prod[j] === "\n") {
+            line += 1;
+            j += 1;
+            continue;
+          }
+          if (prod[j] === '"') {
+            let h = 0;
+            while (h < hashes && prod[j + 1 + h] === "#") h += 1;
+            if (h === hashes) {
+              const literal = prod.slice(startIdx, j);
+              if (CJK_RE.test(literal)) {
+                hits.push({ line: startLine, literal });
+              }
+              i = j + 1 + hashes;
+              j = -1;
+              break;
+            }
+          }
+          j += 1;
+        }
+        if (j === -1) continue;
+        i = len;
+        continue;
+      }
+    }
+    // Char literal (avoid misinterpreting '"' or '\"' as string start)
+    if (ch === "'") {
+      if (prod[i + 1] === "\\") {
+        i += 2;
+        if (i < len && prod[i] !== "\n") i += 1;
+        while (i < len && prod[i] !== "'" && prod[i] !== "\n") i += 1;
+        if (i < len && prod[i] === "'") i += 1;
+        continue;
+      }
+      if (i + 2 < len && prod[i + 2] === "'" && prod[i + 1] !== "\n") {
+        if (CJK_RE.test(prod[i + 1])) {
+          hits.push({ line, literal: prod[i + 1] });
+        }
+        i += 3;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    // Regular string literal "..."
+    if (ch === '"') {
+      const startLine = line;
+      const startIdx = i + 1;
+      i += 1;
+      while (i < len) {
+        if (prod[i] === "\\") {
+          if (prod[i + 1] === "\n") line += 1;
+          i += 2;
+          continue;
+        }
+        if (prod[i] === "\n") {
+          line += 1;
+          i += 1;
+          continue;
+        }
+        if (prod[i] === '"') {
+          const literal = prod.slice(startIdx, i);
+          if (CJK_RE.test(literal)) {
+            hits.push({ line: startLine, literal });
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    i += 1;
+  }
+  return hits;
+}
+
+const allSolverRsFiles = walkFiles(path.join(ROOT, "crates/solver/src"), [".rs"]);
+for (const file of allSolverRsFiles) {
+  const rel = path.relative(ROOT, file);
+  const content = fs.readFileSync(file, "utf8");
+  for (const hit of findRustProdCjkStrings(content)) {
+    const snippet = hit.literal.length > 40 ? `${hit.literal.slice(0, 40)}...` : hit.literal;
+    fail(`${rel}:${hit.line} contains forbidden Chinese string literal in Rust production code: ${JSON.stringify(snippet)}`);
+  }
+}
+
 if (errors.length > 0) {
   console.error(`Operator consistency check FAILED (${errors.length} issue(s)):`);
   for (const e of errors) {
@@ -242,5 +390,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `Operator consistency check PASSED: 36 operators, 35 dijiang ops, 87 weapons (${essenceWpnIds.size} essence), 36 canonical <slug>.rs kits, 0 U+00B7.`
+  `Operator consistency check PASSED: 36 operators, 35 dijiang ops, 87 weapons (${essenceWpnIds.size} essence), 36 canonical <slug>.rs kits, 0 U+00B7, 0 Rust prod CJK strings.`
 );

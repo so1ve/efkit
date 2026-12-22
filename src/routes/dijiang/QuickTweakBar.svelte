@@ -1,6 +1,8 @@
 <script lang="ts">
   import { LoaderCircle, Lock, RotateCcw, Target } from "@lucide/svelte";
   import type { CluePolicy, ClueSnipeMode, DijiangSolveOutput } from "#lib/domains/dijiang/types";
+  import type { OperatorId } from "#lib/domains/operators/operators.gen";
+  import { formatDijiangRoom } from "#lib/i18n/dijiang";
   import HelpTip from "#lib/components/ui/HelpTip.svelte";
 
   let {
@@ -29,7 +31,7 @@
     if (!b?.center || !c?.center) return { changedRooms: 0, changedSlots: 0 };
     let changedRooms = 0;
     let changedSlots = 0;
-    const diffPair = (a1: string[], b1: string[], h1: number, a2: string[], b2: string[], h2: number) => {
+    const diffPair = (a1: readonly OperatorId[], b1: readonly OperatorId[], h1: number, a2: readonly OperatorId[], b2: readonly OperatorId[], h2: number) => {
       const sA = new Set(a1);
       const sB = new Set(b1);
       let slots = 0;
@@ -109,7 +111,7 @@
           class={["ef-btn ef-btn--sm", keepOtherRooms && "ef-btn--dark"]}
           onclick={() => onToggleKeepOtherRooms(!keepOtherRooms)}
         >
-          <Lock size={12} />只动会客室
+          <Lock size={12} />只动{formatDijiangRoom("reception")}
         </button>
         <button type="button" class="ef-btn ef-btn--sm" onclick={onClearSnipe}>
           <RotateCcw size={12} />恢复日常

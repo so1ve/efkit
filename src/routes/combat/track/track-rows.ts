@@ -1,4 +1,5 @@
 import type { CueInstructionReport, CueSectionReport, TierKey } from "#lib/domains/combat/api.gen";
+import { formatPhaseTitle } from "#lib/i18n/combat-reports";
 
 export interface TrackRow {
   key: string;
@@ -99,7 +100,7 @@ export function buildTrackRows(
       if (isBurst) burstNo += 1;
       rows.push({
         key: sec.key,
-        title: isBurst && totalBursts > 1 ? `第 ${burstNo} 轮爆发` : sec.title,
+        title: isBurst && totalBursts > 1 ? `第 ${burstNo} 轮爆发` : formatPhaseTitle(sec),
         rowKind: isBurst ? "burst" : "opener",
         isBurst,
         startElapsedMs: sec.startElapsedMs,

@@ -9,6 +9,7 @@
     Sparkles,
   } from "@lucide/svelte";
   import type { SlotRoleReport } from "#lib/domains/combat/api.gen";
+  import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref } from "#lib/routes";
   import { efDraggable } from "#lib/utils/dnd.svelte";
@@ -67,7 +68,7 @@
       </span>
     {/if}
     {#if roleReport?.badge}
-      <span class="ef-trunc sch-role-badge">{roleReport.badge}</span>
+      <span class="ef-trunc sch-role-badge">{ROLE_BADGE_LABELS[roleReport.badge]}</span>
     {/if}
   </div>
 

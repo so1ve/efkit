@@ -250,7 +250,6 @@ export async function computeAtlasBaseStatsAsync(
   const resp = client.computeCombatPanelsSync([
     {
       operatorId: op.id,
-      operatorName: op.name,
       level: lv,
       elite: el,
       potential: 0,

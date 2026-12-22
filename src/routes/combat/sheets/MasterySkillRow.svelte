@@ -5,6 +5,8 @@
   import type { CombatCatalogOperator } from "#lib/domains/combat/catalog";
   import { formatSkillLevel } from "#lib/domains/planner/constants";
   import { getSkillPicture } from "#lib/utils/assets/skills";
+  import { MASTERY_TIER_SHORT_LABELS, SKILL_SLOT_LABELS } from "#lib/i18n/combat-core";
+  import { formatSkillMasteryNote } from "#lib/i18n/combat-reports";
   import { EMPTY_CELL } from "#lib/utils/format";
 
   let {
@@ -23,21 +25,19 @@
     onUpgradeM3: () => void;
   } = $props();
 
-  const iconPath = $derived.by(() => {
-    if (!operator) return "";
-    if (skill.slotKey === "attack" || skill.slotKey === "battle" || skill.slotKey === "combo" || skill.slotKey === "ultimate") {
-      return operator.skills[skill.slotKey].icon;
-    }
-    return operator.skills.battle.icon;
-  });
+  const iconPath = $derived(operator ? operator.skills[skill.skillSlot].icon : "");
   const iconPic = $derived(getSkillPicture(iconPath));
+  const slotLabel = $derived(SKILL_SLOT_LABELS[skill.skillSlot]);
+  const skillName = $derived(operator ? operator.skills[skill.skillSlot].name : slotLabel);
+  const tierLabel = $derived(MASTERY_TIER_SHORT_LABELS[skill.tier]);
+  const highlightNote = $derived(formatSkillMasteryNote(skill));
   const barWidth = $derived(
     skill.teamDpsGainPct > 0.02
       ? clamp((skill.teamDpsGainPct / Math.max(1, maxSkillGain)) * 100, 5, 100)
       : 0,
   );
   const usageText = $derived(
-    skill.casts === 0 ? "未施放" : skill.slotKey === "attack" ? `${skill.casts} 套` : `${skill.casts} 次`,
+    skill.casts === 0 ? "未施放" : skill.skillSlot === "attack" ? `${skill.casts} 套` : `${skill.casts} 次`,
   );
 </script>
 
@@ -45,12 +45,12 @@
   <div class="ef-subcard">
     <div class="msr-top">
       <div class="msr-id">
-        <span class={["msr-ring", `slot-${skill.slotKey}`]}>
+        <span class={["msr-ring", `slot-${skill.skillSlot}`]}>
           {#if iconPic}<EnhancedImg picture={iconPic} alt="" class="msr-ic" />{/if}
         </span>
         <div>
-          <strong>{skill.skillName}</strong>
-          <span class="msr-meta">{skill.slotLabel} / {usageText}</span>
+          <strong>{skillName}</strong>
+          <span class="msr-meta">{slotLabel} / {usageText}</span>
         </div>
       </div>
       {#if currentLevel >= 12}
@@ -61,13 +61,13 @@
         </button>
       {/if}
     </div>
-    {#if skill.highlightNote}
-      <div class="msr-note">{skill.tierLabel}: {skill.highlightNote}</div>
+    {#if highlightNote}
+      <div class="msr-note">{tierLabel}: {highlightNote}</div>
     {/if}
     <div class="msr-bar-row">
       <div class="msr-track">
         {#if barWidth > 0}
-          <div class={["msr-fill", skill.priorityTier === 1 && "is-top"]} style:width="{barWidth}%"></div>
+          <div class={["msr-fill", skill.rank === 1 && "is-top"]} style:width="{barWidth}%"></div>
         {/if}
       </div>
       <span class="msr-val font-display-num">
@@ -79,26 +79,26 @@
   <tr>
     <td>
       <div class="msr-id">
-        <span class={["msr-ring", `slot-${skill.slotKey}`]}>
+        <span class={["msr-ring", `slot-${skill.skillSlot}`]}>
           {#if iconPic}<EnhancedImg picture={iconPic} alt="" class="msr-ic" />{/if}
         </span>
         <div>
-          <strong>{skill.skillName}</strong>
-          <span class="msr-meta">{skill.slotLabel}</span>
+          <strong>{skillName}</strong>
+          <span class="msr-meta">{slotLabel}</span>
         </div>
       </div>
     </td>
     <td class="nowrap">
-      <span class={["msr-tier", `t-${skill.priorityTier}`]}>{skill.tierLabel}</span>
+      <span class={["msr-tier", `t-${skill.rank}`]}>{tierLabel}</span>
     </td>
     <td class="r msr-sec">{usageText}</td>
-    <td class="msr-note-d">{skill.highlightNote || EMPTY_CELL}</td>
+    <td class="msr-note-d">{highlightNote || EMPTY_CELL}</td>
     <td class="r msr-semi">{skill.personalGainPct > 0.04 ? `+${skill.personalGainPct.toFixed(1)}%` : EMPTY_CELL}</td>
     <td>
       <div class="msr-bar-row is-desk">
         <div class="msr-track">
           {#if barWidth > 0}
-            <div class={["msr-fill", skill.priorityTier === 1 && "is-top"]} style:width="{barWidth}%"></div>
+            <div class={["msr-fill", skill.rank === 1 && "is-top"]} style:width="{barWidth}%"></div>
           {/if}
         </div>
         <span class="msr-val-d font-display-num">

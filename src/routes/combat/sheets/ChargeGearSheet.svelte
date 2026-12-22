@@ -8,6 +8,7 @@
   import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { efDraggable } from "#lib/utils/dnd.svelte";
+  import { formatChargePiecesLabel, formatEquipNames, formatSuitDisplayName } from "#lib/i18n/combat-reports";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import CombatChargeCalculator from "./CombatChargeCalculator.svelte";
@@ -35,26 +36,33 @@
   const subLabel = $derived(focusOp ? ATTR_LABELS[focusOp.subAttr] : "副能力");
   const forge = $derived(focusSlot.equipForge ?? 3);
 
+  function rowDisplay(row: ChargeGearTierRowReport) {
+    const suitName = formatSuitDisplayName(row.suitId);
+    const tierLabel = formatChargePiecesLabel(row.chargePieces);
+    return { suitName, tierLabel, title: `${suitName} (${tierLabel})`, equipNames: formatEquipNames(row.equipIds) };
+  }
+
   function applyRow(row: ChargeGearTierRowReport) {
-    store.applyTableEquips(activeSlotIdx, row.equipIds, `${row.suitName} (${row.tierLabel})`);
+    store.applyTableEquips(activeSlotIdx, row.equipIds, rowDisplay(row).title);
   }
 </script>
 
 <div class="cgs-grid">
   <div class="cgs-main">
     <div class="ef-resp-cards tabular-nums">
-      {#each rows as row, rIdx (`m-tier-${row.tierLabel}-${rIdx}`)}
+      {#each rows as row, rIdx (`m-tier-${row.chargePieces}-${rIdx}`)}
+        {const meta = $derived(rowDisplay(row))}
         <div class={["ef-subcard", row.isCurrent && "is-cur"]}>
           <div class="cgs-mtop">
             <div class="cgs-mleft">
               <div class="cgs-mtitle">
-                <strong>{row.suitName} ({row.tierLabel})</strong>
+                <strong>{meta.title}</strong>
                 {#if row.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
               </div>
               <div class="cgs-mstrip">
                 <EquipThumbStrip equipIds={row.equipIds} {forge} {mainLabel} {subLabel} size="sm" />
               </div>
-              <div class="ef-trunc cgs-mnames">{row.equipNames.join(" / ")}</div>
+              <div class="ef-trunc cgs-mnames">{meta.equipNames.join(" / ")}</div>
             </div>
             {#if row.isCurrent}
               <span class="cgs-using">使用中</span>
@@ -102,28 +110,29 @@
           </tr>
         </thead>
         <tbody>
-          {#each rows as row, rIdx (`${row.tierLabel}-${rIdx}`)}
+          {#each rows as row, rIdx (`${row.chargePieces}-${rIdx}`)}
+            {const meta = $derived(rowDisplay(row))}
             <tr
               class={row.isCurrent ? "is-cur" : ""}
               {@attach efDraggable({
                 payload: {
                   channel: "combat-suit",
-                  suitId: `tier-${rIdx}`,
-                  suitName: `${row.suitName} (${row.tierLabel})`,
+                  suitId: row.suitId ?? `tier-${rIdx}`,
+                  suitName: meta.title,
                   equipIds: [...row.equipIds],
                 },
-                ghost: { kind: "pill", badge: "配装", label: `${row.suitName} (${row.tierLabel})` },
+                ghost: { kind: "pill", badge: "配装", label: meta.title },
               })}
             >
               <td>
                 <div class="cgs-row-head">
                   <DragGrip title="拖动此配装方案到干员标签即可换上并锁定" />
-                  <strong>{row.suitName} ({row.tierLabel})</strong>
+                  <strong>{meta.title}</strong>
                   {#if row.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
                 </div>
                 <div class="cgs-row-sub">
                   <EquipThumbStrip equipIds={row.equipIds} {forge} {mainLabel} {subLabel} size="sm" />
-                  <span class="cgs-names">{row.equipNames.join(" / ")}</span>
+                  <span class="cgs-names">{meta.equipNames.join(" / ")}</span>
                 </div>
               </td>
               <td class="r font-display-num cgs-strong">{(row.ultChargeEff * 100).toFixed(1)}%</td>

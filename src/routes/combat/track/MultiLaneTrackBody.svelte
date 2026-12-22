@@ -3,7 +3,10 @@
   import { Package } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import { formatBuffKey, formatCueActionLabel, formatHitKey } from "#lib/i18n/combat-keys";
+  import { formatBuffCoverageValue } from "#lib/i18n/combat-reports";
   import type {
+    BuffCategory,
     BuffCoverageSpan,
     CueInstructionReport,
     InstructionActionKind,
@@ -57,9 +60,9 @@
   const totalSec = $derived(totalMs / 1000);
   const pctOfMs = (ms: number) => clamp((ms / totalMs) * 100, 0, 100);
 
-  function buffAccent(label: string, elem?: string | null) {
-    if (/笔意|记录|真伤/.test(label)) return { stroke: "#0284c7", fill: "rgba(2,132,199,0.16)" };
-    if (/脆弱|减抗|破防|失衡|导电|腐蚀/.test(label)) return { stroke: "#d97706", fill: "rgba(217,119,6,0.16)" };
+  function buffAccent(cat: BuffCategory | undefined, elem?: string | null) {
+    if (cat === "pool") return { stroke: "#0284c7", fill: "rgba(2,132,199,0.16)" };
+    if (cat === "vuln" || cat === "shred") return { stroke: "#d97706", fill: "rgba(217,119,6,0.16)" };
     if (elem && elem !== "Physical" && elem in ELEMENT_COLORS) {
       const hex = ELEMENT_COLORS[elem as keyof typeof ELEMENT_COLORS];
       return { stroke: hex, fill: `color-mix(in srgb, ${hex} 18%, transparent)` };
@@ -131,26 +134,27 @@
             {/if}
           {/each}
           {#each slotHits as hit, hIdx (`hit-${slotIdx}-${hIdx}`)}
-            <span class={["mlt-hit", hit.isReaction && "is-react"]} style:left="{pctOfMs(hit.elapsedMs)}%" title="{hit.label} {formatWan(hit.damage)}"></span>
+            <span class={["mlt-hit", hit.isReaction && "is-react"]} style:left="{pctOfMs(hit.elapsedMs)}%" title="{formatHitKey(hit.hitKey, hit.operatorId)} {formatWan(hit.damage)}"></span>
           {/each}
           {#each opSpans as sp, aIdx (`sp-${slotIdx}-${aIdx}`)}
             {const cue = $derived(sp.programIndex != null ? cueByIdx.get(sp.programIndex) : undefined)}
             {const l = $derived(pctOfMs(sp.startElapsedMs))}
             {const w = $derived(Math.max(0.8, pctOfMs(sp.endElapsedMs) - l))}
             {const isBar = $derived(sp.action === "ultimate" || sp.action === "ultimate_p2" || (!sp.isOffField && sp.endCombatMs - sp.startCombatMs >= 1450))}
+            {const spLabels = $derived(formatCueActionLabel(slot.operatorId, sp.action, sp.actionKey, cue?.variantKey))}
             {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(slot.operatorId, sp.action, cue?.formId, cue?.iconKind, cue?.visualTag)))}
             <button
               type="button"
               class={["mlt-act", actionColor(sp.action), isBar && "is-bar", sp.programIndex === selectedStepIndex && "is-sel"]}
               style:left="{l}%"
               style:width={isBar ? `${Math.max(w, 2.2)}%` : undefined}
-              title="{sp.pressNumber ? `#${sp.pressNumber} ` : ""}{opLabel} {sp.label} @ {(sp.startElapsedMs / 1000).toFixed(2)}s"
+              title="{sp.pressNumber ? `#${sp.pressNumber} ` : ""}{opLabel} {spLabels.actionLabel} @ {(sp.startElapsedMs / 1000).toFixed(2)}s"
               onmouseenter={() => { if (sp.programIndex != null) onHoverIdx(sp.programIndex); }}
               onmouseleave={() => onHoverIdx(null)}
               onclick={(e) => { e.stopPropagation(); if (sp.programIndex != null) onSelectStep(sp.programIndex); }}
             >
               {#if sp.action === "pickup"}<Package size={11} />{:else}<EnhancedImg picture={iconPic} alt="" class="mlt-act-ic" />{/if}
-              {#if isBar && w > 4}<span class="ef-trunc">{sp.pressNumber ? `#${sp.pressNumber} ` : ""}{cue?.shortLabel ?? sp.label}</span>{/if}
+              {#if isBar && w > 4}<span class="ef-trunc">{sp.pressNumber ? `#${sp.pressNumber} ` : ""}{spLabels.shortLabel}</span>{/if}
             </button>
           {/each}
           {#if cursorSec != null}
@@ -163,7 +167,7 @@
     {#if groupedBuffLanes.length > 0}
       <div class="mlt-buffs">
         {#each groupedBuffLanes as [label, spans] (label)}
-          {const accent = $derived(buffAccent(label, spans[0]?.element))}
+          {const accent = $derived(buffAccent(spans[0]?.category, spans[0]?.element))}
           <div class="mlt-row">
             <div class="mlt-lbl mlt-lbl--sm">
               <span class="mlt-dot" style:background={accent.stroke}></span>
@@ -171,8 +175,9 @@
             </div>
             <div class="mlt-track mlt-track--h5" role="presentation" onclick={(e) => handleTrackClick(e.clientX)}>
               {#each spans as sp, sIdx (`bf-${label}-${sIdx}`)}
-                <span class="mlt-bf-span" style:left="{pctOfMs(sp.startElapsedMs)}%" style:width="{Math.max(1, pctOfMs(sp.endElapsedMs) - pctOfMs(sp.startElapsedMs))}%" style:border-color={accent.stroke} style:background={accent.fill} title="{sp.label} {sp.valueLabel}">
-                  {sp.valueLabel}
+                {const valText = $derived(formatBuffCoverageValue(sp))}
+                <span class="mlt-bf-span" style:left="{pctOfMs(sp.startElapsedMs)}%" style:width="{Math.max(1, pctOfMs(sp.endElapsedMs) - pctOfMs(sp.startElapsedMs))}%" style:border-color={accent.stroke} style:background={accent.fill} title="{formatBuffKey(sp.buffKey)} {valText}">
+                  {valText}
                 </span>
               {/each}
               {#if cursorSec != null}

@@ -1,8 +1,4 @@
-import {
-  OPERATOR_META,
-  resolveOperatorId,
-  type OperatorId,
-} from "#lib/domains/operators/operators.gen";
+import { isOperatorId, type OperatorId } from "#lib/domains/operators/operators.gen";
 import { clamp, clampInt } from "#lib/utils/math";
 import type {
   AssistResult,
@@ -15,12 +11,11 @@ import type {
   ClueSnipeMode,
   FacilityLevels,
   GrowAllocation,
-  ManualRoomAssignment,
   MfgKind,
   ObjectiveMode,
   ObjectiveWeights,
   OperatorMoodCurve,
-  RoomLock,
+  RoomKey,
   RoomResult,
   SolveOutput,
 } from "./api.gen";
@@ -35,7 +30,7 @@ export interface RosterSolverEntry {
 }
 
 export interface DijiangRoomLock {
-  room_key: string;
+  room_key: RoomKey;
   hour: number | null;
   locked_a: OperatorId[];
   locked_b: OperatorId[];
@@ -48,19 +43,19 @@ export interface DijiangAssistResult {
 }
 
 export interface DijiangManualAssignment {
-  room_key: string;
+  room_key: RoomKey;
   hour: number;
   a: OperatorId[];
   b: OperatorId[];
   assist: DijiangAssistResult | null;
 }
 
-export interface DijiangMoodCurve extends Omit<OperatorMoodCurve, "operator_name"> {
-  operatorId: OperatorId;
+export interface DijiangMoodCurve extends Omit<OperatorMoodCurve, "operator_id"> {
+  operator_id: OperatorId;
 }
 
-export interface DijiangClueBooster extends Omit<ClueBoosterInfo, "operator_name"> {
-  operatorId: OperatorId;
+export interface DijiangClueBooster extends Omit<ClueBoosterInfo, "operator_id"> {
+  operator_id: OperatorId;
 }
 
 export interface DijiangClueDistribution
@@ -104,71 +99,42 @@ export interface DijiangConfig {
 }
 
 const VALID_CATEGORIES = new Set<Category>(["clue", "op_exp", "wp_exp", "grow"]);
-const VALID_ROOM_KEYS = new Set(["center", "guest", "mfg1", "mfg2", "grow"]);
+const VALID_ROOM_KEYS = new Set<RoomKey>([
+  "control_center",
+  "reception",
+  "manufacture1",
+  "manufacture2",
+  "growth_chamber",
+]);
 
-function resolveIdList(rawList: readonly string[]): OperatorId[] {
+function filterOperatorIds(rawList: readonly string[]): OperatorId[] {
   const out: OperatorId[] = [];
-  for (const raw of rawList) {
-    const id = resolveOperatorId(raw);
-    if (id) out.push(id);
+  for (const id of rawList) {
+    if (isOperatorId(id)) out.push(id);
   }
   return out;
 }
 
-function normalizeMoodCurves(
-  curves: readonly OperatorMoodCurve[],
-): DijiangMoodCurve[] {
+function narrowMoodCurves(curves: readonly OperatorMoodCurve[]): DijiangMoodCurve[] {
   const out: DijiangMoodCurve[] = [];
-  for (const { operator_name, ...rest } of curves) {
-    const operatorId = resolveOperatorId(operator_name);
-    if (operatorId) {
-      out.push({ ...rest, operatorId });
+  for (const curve of curves) {
+    if (isOperatorId(curve.operator_id)) {
+      out.push({ ...curve, operator_id: curve.operator_id });
     }
   }
   return out;
 }
 
-function normalizeAssist(assist: AssistResult | null): DijiangAssistResult | null {
+function narrowAssist(assist: AssistResult | null): DijiangAssistResult | null {
   if (!assist) return null;
   return {
     points: assist.points,
     shift: assist.shift,
-    cycle: assist.cycle.map((day) => resolveIdList(day)),
+    cycle: assist.cycle.map((day) => filterOperatorIds(day)),
   };
 }
 
-/** Rust Dijiang FFI boundary: converts canonical `OperatorId` locks to solver name strings. */
-export function toSolverRoomLocks(locks: readonly DijiangRoomLock[]): RoomLock[] {
-  return locks.map((lock) => ({
-    room_key: lock.room_key,
-    hour: lock.hour,
-    locked_a: lock.locked_a.map((id) => OPERATOR_META[id].name),
-    locked_b: lock.locked_b.map((id) => OPERATOR_META[id].name),
-  }));
-}
-
-/** Rust Dijiang FFI boundary: converts canonical `OperatorId` assignments to solver name strings. */
-export function toSolverManualAssignments(
-  assignments: readonly DijiangManualAssignment[],
-): ManualRoomAssignment[] {
-  return assignments.map((asgn) => ({
-    room_key: asgn.room_key,
-    hour: asgn.hour,
-    a: asgn.a.map((id) => OPERATOR_META[id].name),
-    b: asgn.b.map((id) => OPERATOR_META[id].name),
-    assist: asgn.assist
-      ? {
-          points: asgn.assist.points,
-          shift: asgn.assist.shift,
-          cycle: asgn.assist.cycle.map((day) =>
-            day.map((id) => OPERATOR_META[id].name),
-          ),
-        }
-      : null,
-  }));
-}
-
-/** Rust Dijiang FFI boundary: normalizes solver output operator names ONCE into canonical `OperatorId`. */
+/** Rust Dijiang WASM boundary: narrows JSON `string` operator IDs to `OperatorId`. */
 export function normalizeDijiangSolveOutput(
   raw: SolveOutput,
   elapsedMs?: number,
@@ -176,28 +142,27 @@ export function normalizeDijiangSolveOutput(
   const center: DijiangCenterResult | null = raw.center
     ? {
         ...raw.center,
-        a: resolveIdList(raw.center.a),
-        b: resolveIdList(raw.center.b),
-        mood_curves: normalizeMoodCurves(raw.center.mood_curves),
+        a: filterOperatorIds(raw.center.a),
+        b: filterOperatorIds(raw.center.b),
+        mood_curves: narrowMoodCurves(raw.center.mood_curves),
       }
     : null;
 
   const rooms: DijiangRoomResult[] = raw.rooms.map((room) => ({
     ...room,
-    a: resolveIdList(room.a),
-    b: resolveIdList(room.b),
-    assist: normalizeAssist(room.assist),
-    mood_curves: normalizeMoodCurves(room.mood_curves),
+    a: filterOperatorIds(room.a),
+    b: filterOperatorIds(room.b),
+    assist: narrowAssist(room.assist),
+    mood_curves: narrowMoodCurves(room.mood_curves),
   }));
 
   const clue_distribution: DijiangClueDistribution | null = raw.clue_distribution
     ? {
         ...raw.clue_distribution,
-        active_boosters: raw.clue_distribution.active_boosters.flatMap(
-          ({ operator_name, ...rest }) => {
-            const operatorId = resolveOperatorId(operator_name);
-            return operatorId ? [{ ...rest, operatorId }] : [];
-          },
+        active_boosters: raw.clue_distribution.active_boosters.flatMap((booster) =>
+          isOperatorId(booster.operator_id)
+            ? [{ ...booster, operator_id: booster.operator_id }]
+            : [],
         ),
       }
     : null;
@@ -313,23 +278,21 @@ function sanitizeLocks(raw: unknown): DijiangRoomLock[] {
   for (const item of raw) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
-    if (typeof rec.room_key !== "string" || !VALID_ROOM_KEYS.has(rec.room_key)) continue;
+    if (typeof rec.room_key !== "string" || !VALID_ROOM_KEYS.has(rec.room_key as RoomKey)) {
+      continue;
+    }
     const hour =
       typeof rec.hour === "number" && Number.isFinite(rec.hour)
-        ? clampInt(rec.hour, 1, 24, 12)
+        ? clampInt(rec.hour, 1, 23, 12)
         : null;
     const lockedA = Array.isArray(rec.locked_a)
-      ? resolveIdList(
-          rec.locked_a.filter((x): x is string => typeof x === "string" && x.length > 0),
-        )
+      ? rec.locked_a.filter((x): x is OperatorId => typeof x === "string" && isOperatorId(x))
       : [];
     const lockedB = Array.isArray(rec.locked_b)
-      ? resolveIdList(
-          rec.locked_b.filter((x): x is string => typeof x === "string" && x.length > 0),
-        )
+      ? rec.locked_b.filter((x): x is OperatorId => typeof x === "string" && isOperatorId(x))
       : [];
     out.push({
-      room_key: rec.room_key,
+      room_key: rec.room_key as RoomKey,
       hour,
       locked_a: lockedA,
       locked_b: lockedB,

@@ -8,7 +8,6 @@ import type {
 import { getCombatPresetById } from "#lib/domains/combat/presets";
 import { createDefaultCombatState } from "#lib/domains/combat/state";
 import type { CombatPlannerState, OperatorCombatLoadout } from "#lib/domains/combat/types";
-import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
 
 export function stateForPreset(presetId: string): CombatPlannerState {
   const preset = getCombatPresetById(presetId);
@@ -49,15 +48,14 @@ export function makeEmptyEnemySnap(overrides: Partial<HudEnemySnap> = {}): HudEn
 
 export function makeCueReport(
   overrides: Partial<CueInstructionReport> &
-    Pick<CueInstructionReport, "programIndex" | "slot" | "operatorId" | "operatorName" | "action">,
+    Pick<CueInstructionReport, "programIndex" | "slot" | "operatorId" | "action">,
 ): CueInstructionReport {
   return {
     pressNumber: overrides.programIndex + 1,
     formId: "",
-    actionLabel: overrides.action === "battle" ? "战技" : overrides.action === "combo" ? "连携" : "终结",
-    shortLabel: overrides.action === "battle" ? "战技" : overrides.action === "combo" ? "连携" : "终结",
+    actionKey: overrides.action,
     iconKind: overrides.action,
-    cueBadge: "就绪",
+    cueHintKey: overrides.action === "combo" ? "on_prompt" : overrides.action === "ultimate" ? "burst_window" : "spend_1_sp",
     visualTag: overrides.action,
     section: "charge_loop",
     loopRound: 0,
@@ -71,7 +69,7 @@ export function makeCueReport(
     spBefore: 200,
     spAfter: 100,
     spCost: 100,
-    spDeltaNote: "-100",
+    spDelta: 0,
     ultPctAfter: [50, 50, 50, 50],
     directDamage: 20_000,
     reactionDamage: 0,
@@ -112,35 +110,29 @@ export function makeSyntheticSolution(
 ): TierSolutionReport {
   return {
     tier: "standard",
-    tierLabel: "进阶标准",
     feasible: true,
-    cycleBadge: "24.0s 循环",
-    timingNote: "合成测试轴",
+    cycleKind: "multi_charge_burst",
     mainControlSlot: 0,
     mainControlOperatorId: squad[0].operatorId,
-    mainControlOperator: OPERATOR_META[squad[0].operatorId].name,
     resolvedRoles: squad.map((s, slot) => ({
       slot,
       operatorId: s.operatorId,
-      operatorName: OPERATOR_META[s.operatorId].name,
       intent: "auto",
       resolved: slot === 0 ? "primary_core" : slot === 1 ? "sub_core" : "pure_support",
-      badge: slot === 0 ? "主C" : slot === 1 ? "副C" : "辅助",
+      comboTrigger: "arts_inflict_applied",
     })),
     squadLoadout: [],
     panels: [],
     chargeBySlot: squad.map((s, slot) => ({
       slot,
       operatorId: s.operatorId,
-      operatorName: OPERATOR_META[s.operatorId].name,
       status: "surplus",
-      label: "充能充裕",
       actualEff: 1.25,
       requiredEff: 1.1,
       marginPctPoints: 15,
       ultCost: 80,
       ultCasts: 1,
-      limitingCastLabel: "第1次终结",
+      limitingCast: { kind: "nth_cast", cast_number: 1 },
       baseFromBattle: 20,
       baseFromCombo: 25,
       baseFromSpConvert: 30,
@@ -168,7 +160,6 @@ export function makeSyntheticSolution(
       {
         key: "charge_loop",
         kind: "charge_loop",
-        title: "充能循环 ×2",
         repeatCount: 2,
         hasTailVariation: false,
         startElapsedMs: 0,
@@ -182,7 +173,6 @@ export function makeSyntheticSolution(
       {
         key: "burst_payoff",
         kind: "burst_payoff",
-        title: "爆发收尾",
         repeatCount: 1,
         hasTailVariation: false,
         startElapsedMs: 12_000,
@@ -208,7 +198,6 @@ export function makeSyntheticSolution(
     byOperator: squad.map((s, slot) => ({
       slot,
       operatorId: s.operatorId,
-      operatorName: OPERATOR_META[s.operatorId].name,
       element: "Cryst",
       directDamage: slot === 0 ? 300_000 : 100_000,
       reactionDamage: slot === 1 ? 60_000 : 0,

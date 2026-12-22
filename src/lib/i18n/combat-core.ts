@@ -1,0 +1,385 @@
+import {
+  OPERATOR_META,
+  resolveOperatorId,
+  type OperatorId,
+} from "#lib/domains/operators/operators.gen";
+import type {
+  AttrKey,
+  BuffCategory,
+  BuffStatKind,
+  CombatError,
+  CombatErrorCode,
+  ComboTriggerKind,
+  DerivedMovePolicyMode,
+  DerivedPolicyMeta,
+  DummyTriggerKind,
+  Elem,
+  InstructionActionKind,
+  MasteryTier,
+  ResolvedRole,
+  ResistanceGrade,
+  RoleBadgeKey,
+  RoleIntent,
+  ScenarioMode,
+  SectionKind,
+  SkillSlotKey,
+  StanceId,
+  TargetStateReq,
+  TierKey,
+} from "#lib/domains/combat/api.gen";
+
+export function opName(id: OperatorId): string {
+  return OPERATOR_META[id].name;
+}
+
+export function resolveOperatorName(rawId?: string | null): string {
+  if (!rawId) return "";
+  const id = resolveOperatorId(rawId);
+  return id ? OPERATOR_META[id].name : rawId;
+}
+
+export const ELEM_LABELS: Record<Elem, string> = {
+  Physical: "物理",
+  Fire: "灼热",
+  Pulse: "电磁",
+  Cryst: "寒冷",
+  Natural: "自然",
+};
+
+export const ATTR_KEY_LABELS: Record<AttrKey, string> = {
+  str: "力量",
+  agi: "敏捷",
+  wisd: "智识",
+  will: "意志",
+};
+
+export const SKILL_SLOT_LABELS: Record<SkillSlotKey, string> = {
+  attack: "普攻",
+  battle: "战技",
+  combo: "连携",
+  ultimate: "终结",
+};
+
+export const SKILL_SLOT_FULL_LABELS: Record<SkillSlotKey, string> = {
+  attack: "普通攻击",
+  battle: "战技",
+  combo: "连携技",
+  ultimate: "终结技",
+};
+
+export const SKILL_SLOT_INDEX: Record<SkillSlotKey, 0 | 1 | 2 | 3> = {
+  attack: 0,
+  battle: 1,
+  combo: 2,
+  ultimate: 3,
+};
+
+export const ACTION_KIND_SHORT_LABELS: Record<InstructionActionKind, string> = {
+  battle: "战技",
+  combo: "连携",
+  ultimate: "终结",
+  ultimate_p2: "二段",
+  plunge: "下落",
+  pickup: "拾取",
+  hold: "停手",
+};
+
+export const ACTION_KIND_FULL_LABELS: Record<InstructionActionKind, string> = {
+  battle: "战技",
+  combo: "连携技",
+  ultimate: "终结技",
+  ultimate_p2: "二段终结技",
+  plunge: "下落攻击",
+  pickup: "场地拾取",
+  hold: "战术停手",
+};
+
+export const TIER_LABELS: Record<TierKey, string> = {
+  easy: "省心循环",
+  standard: "进阶标准",
+  limit: "极限上限",
+};
+
+export const PROGRAM_SECTION_LABELS: Record<SectionKind, string> = {
+  opener: "起手铺垫",
+  charge_loop: "充能循环",
+  charge_tail: "末轮微调",
+  burst_payoff: "爆发收尾",
+};
+
+export const SCENARIO_LABELS: Record<ScenarioMode, string> = {
+  sustained: "常态循环",
+  hot_burst: "满能爆发",
+  timed: "限时挑战",
+};
+
+export const ROLE_INTENT_LABELS: Record<RoleIntent, string> = {
+  auto: "自动识别",
+  primary_core: "主C",
+  sub_core: "副C",
+  pure_support: "辅助",
+};
+
+export const RESOLVED_ROLE_LABELS: Record<ResolvedRole, string> = {
+  primary_core: "主C",
+  sub_core: "副C",
+  pure_support: "辅助",
+};
+
+export const ROLE_BADGE_LABELS: Record<RoleBadgeKey, string> = {
+  jet_sub_core: "J.E.T.副C",
+  arcane_wisd: "阵诀 智",
+  arcane_will: "阵诀 意",
+};
+
+export const STANCE_LABELS: Record<StanceId, string> = {
+  default: "默认姿态",
+  wisd_dominant: "阵诀 智",
+  will_dominant: "阵诀 意",
+};
+
+export const RESISTANCE_GRADE_LABELS: Record<ResistanceGrade, string> = {
+  weakness: "弱点",
+  d: "D级",
+  c: "C级",
+  b: "B级",
+  a: "A级",
+  s: "S级",
+};
+
+export const RESISTANCE_GRADE_SHORT_LABELS: Record<ResistanceGrade, string> = {
+  weakness: "弱点",
+  d: "D",
+  c: "C",
+  b: "B",
+  a: "A",
+  s: "S",
+};
+
+export const MASTERY_TIER_LABELS: Record<MasteryTier, string> = {
+  primary: "首专",
+  secondary: "次专",
+  optional: "选专",
+  defer: "可暂缓",
+};
+
+export const MASTERY_TIER_SHORT_LABELS: Record<MasteryTier, string> = {
+  primary: "首专",
+  secondary: "次专",
+  optional: "选专",
+  defer: "可缓",
+};
+
+export const BUFF_CATEGORY_LABELS: Record<BuffCategory, string> = {
+  buff: "增伤/攻刃",
+  vuln: "脆弱/易伤",
+  amp: "属性增幅",
+  shred: "抗性削减",
+  pool: "伤害记录池",
+  field: "领域场地",
+};
+
+export const BUFF_STAT_LABELS: Record<BuffStatKind, string> = {
+  atk_pct: "攻击力加成",
+  dmg_bonus: "伤害加成",
+  amp: "属性增幅",
+  dmg_reduction: "受到伤害减免",
+  vuln: "脆弱/易伤",
+  res_shred: "抗性削减",
+  crit_rate: "暴击率",
+  crit_dmg: "暴击伤害",
+  arts_intensity: "源石技艺强度",
+  all_attr_pct: "全属性加成",
+  conduct_omni: "全属性导电",
+  crush_scale: "猛击倍率强化",
+  damage_pool: "固定真伤记录池",
+  field: "场地领域激活",
+};
+
+export const COMBAT_ERROR_LABELS: Record<CombatErrorCode, string> = {
+  invalid_input: "排轴输入参数无效",
+  empty_squad: "请至少编入 1 名有效干员",
+  unknown_operator: "未找到指定干员数据",
+  empty_focus_slot: "当前聚焦槽位为空",
+  no_feasible_solution: "当前约束下未找到可行排轴方案",
+};
+
+export function formatCombatError(
+  err: CombatError | null | undefined,
+  fallback = "战斗排轴计算失败",
+): string {
+  if (!err) return fallback;
+  if (err.code === "unknown_operator" && err.operatorId) {
+    return `未找到干员 ${resolveOperatorName(err.operatorId)}`;
+  }
+  const base = COMBAT_ERROR_LABELS[err.code] ?? fallback;
+  return err.detail ? `${base}: ${err.detail}` : base;
+}
+
+export const COMBO_TRIGGER_LABELS: Record<ComboTriggerKind, string> = {
+  final_strike: "主控干员造成重击后",
+  final_strike_clean_target: "主控重击命中无破防且无法术附着的目标后",
+  final_strike_frozen_target: "主控重击命中冻结状态目标后",
+  final_strike_pulse_inflict: "主控重击或处决命中电磁附着目标后",
+  final_strike_pulse_inflict_or_conduct: "主控重击命中电磁附着或导电目标后",
+  final_strike_phys_vuln_or_fracture: "主控重击命中物理脆弱或碎甲目标后",
+  final_strike_deplete_crystal: "支援晶体的生命回复次数耗尽后",
+  final_strike_thunder_body: "主控重击命中目标并触发雷躯时",
+  ally_combo_hit: "队内其他干员的连携技造成伤害时",
+  target_staggered: "敌人失衡或触发失衡节点时",
+  target_armor_break: "敌人进入破防状态时",
+  target_max_armor_break: "敌人达到4层破防时",
+  target_three_armor_break: "敌人达到3层及以上破防时",
+  armor_break_consumed: "敌人被猛击或碎甲消耗破防层数后",
+  target_break_and_arts_inflict: "敌人同时处于破防和法术附着状态时",
+  target_frozen: "敌人进入冻结状态时",
+  target_burning_or_corrupt: "敌人进入燃烧或腐蚀状态时",
+  target_controlled_in_zone: "黏附守备单元的敌人进入击飞、倒地、冻结或定身时",
+  target_cryst_or_natural_two_stacks: "敌人达到2层及以上寒冷或自然附着时",
+  target_cryst_three_stacks: "敌人达到3层及以上寒冷附着时",
+  arts_inflict_applied: "敌人被施加法术附着时",
+  natural_or_two_arts_inflict: "敌人被施加自然附着或达到2层法术附着时",
+  arts_inflict_or_break_on_focus: "聚焦目标进入物理异常或法术附着状态时",
+  arts_inflict_on_focus: "聚焦目标被施加法术附着时",
+  phys_anomaly_on_focus: "聚焦目标进入物理异常状态时",
+  arts_anomaly_applied: "敌人被施加法术异常时",
+  arts_inflict_or_anomaly_or_crystal_consumed: "附近目标的法术异常或源石结晶被消耗时",
+  conduct_applied_or_consumed: "敌人进入导电或导电被消耗后",
+  fire_inflict_consumed: "敌人的灼热附着被消耗或吸收后",
+  cryst_or_fire_inflict_consumed: "敌人的寒冷或灼热附着被消耗或吸收后",
+  cryst_inflict_or_spell_burst: "敌人被施加寒冷附着或受到法术爆发伤害时",
+  natural_inflict_or_spell_burst_with_weapon: "持有武器且敌人被施加自然附着或受到法术爆发伤害时",
+  arts_anomaly_or_consume_while_singing: "演唱姿态期间，敌人被施加或消耗法术异常时",
+  revelation_eight_stacks: "自身启示叠满8层时",
+  reactive_enemy_charge: "敌人开始蓄力，或主控受击后生命值低于40%时",
+  reactive_ally_hit: "主控干员受到攻击后",
+  reactive_enemy_attack: "主控干员受到敌人攻击后",
+  reactive_ally_low_hp: "主控干员受击后生命值低于60%时",
+};
+
+export const REACTIVE_COMBO_TRIGGERS: ReadonlySet<ComboTriggerKind> = new Set([
+  "reactive_enemy_charge",
+  "reactive_ally_hit",
+  "reactive_enemy_attack",
+  "reactive_ally_low_hp",
+]);
+
+export const FINAL_STRIKE_COMBO_TRIGGERS: ReadonlySet<ComboTriggerKind> = new Set([
+  "final_strike",
+  "final_strike_clean_target",
+  "final_strike_frozen_target",
+  "final_strike_pulse_inflict",
+  "final_strike_pulse_inflict_or_conduct",
+  "final_strike_phys_vuln_or_fracture",
+  "final_strike_deplete_crystal",
+  "final_strike_thunder_body",
+]);
+
+export function isReactiveComboTrigger(trigger: ComboTriggerKind): boolean {
+  return REACTIVE_COMBO_TRIGGERS.has(trigger);
+}
+
+export function isFinalStrikeComboTrigger(trigger: ComboTriggerKind): boolean {
+  return FINAL_STRIKE_COMBO_TRIGGERS.has(trigger);
+}
+
+export const DUMMY_TRIGGER_LABELS: Record<DummyTriggerKind, string> = {
+  enemy_charge: "敌人开始蓄力或主控低血受击",
+  ally_hit: "主控干员受到攻击",
+  enemy_attack: "敌人发动攻击命中主控",
+  ally_low_hp: "主控干员受击后生命值低于60%",
+};
+
+export const TARGET_STATE_LABELS: Record<TargetStateReq, string> = {
+  arts_inflict: "法术附着",
+  armor_break: "破防",
+  cryst_inflict: "寒冷附着",
+  cryst_or_natural_inflict: "寒冷或自然附着",
+  max_stacks: "满4层附着或破防",
+  staggered: "失衡状态",
+  frozen: "冻结状态",
+  burning_or_corrupt: "燃烧或腐蚀状态",
+  break_and_arts_inflict: "同时处于破防与法术附着",
+  controlled: "击飞、倒地、冻结或定身控制状态",
+};
+
+export const DERIVED_POLICY_MODE_LABELS: Record<DerivedMovePolicyMode, string> = {
+  auto: "自动权衡",
+  prefer: "偏好编入",
+  once_per_round: "每轮限1次",
+  forbid: "不使用",
+};
+
+interface DerivedPolicyTemplate {
+  titleSuffix: string;
+  detail: string;
+}
+
+const DERIVED_POLICY_TEMPLATES: Record<string, DerivedPolicyTemplate> = {
+  arcane_prison_detonate: {
+    titleSuffix: "阵诀 智战技提前引爆囹圄",
+    detail: "应龙四式 4s 囹圄存续期内施放摧玉网格提前引爆并返还 0.3 格技力。",
+  },
+  camille_hunt: {
+    titleSuffix: "大招后衔接0技力追猎",
+    detail: "施放猩红坠雨后在 15s 窗口内施放免费派生追猎，恢复 0.4 格技力并叠血涌层数。",
+  },
+  fluorite_early_bomb: {
+    titleSuffix: "大招提前引爆黏附炸弹",
+    detail: "小惊喜倒计时结束前施放巅峰闹剧提前引爆，获得 +30% 爆炸伤害并立即施加自然附着。",
+  },
+  kay_pickup: {
+    titleSuffix: "走位拾取武器与蜜饼点心",
+    detail: "主控顺路拾取场地上投出的武器与失衡/大招点心，叠热切天性全队法伤并恢复技力。",
+  },
+  liino_toggle: {
+    titleSuffix: "姿态中止与重开补能",
+    detail: "穿插 0 技力姿态中止与 0.25 格闪耀焦点，低成本触发全队技力转充能、曜夜的首演或应龙叠层。",
+  },
+  mifu_battle_chain: {
+    titleSuffix: "清波三艺完整衔接追形与开天",
+    detail: "施放断云返还 0.5 格技力后自动衔接追形（猛击）与开天（3层破防终结）。",
+  },
+  mifu_combo_chain: {
+    titleSuffix: "拳出无悔后直连追形与开天",
+    detail: "连携技拳出无悔挂物理脆弱并直入二段窗口后，衔接追形猛击与开天终结。",
+  },
+  mifu_ult_chain: {
+    titleSuffix: "绝心大招后衔接追形与开天",
+    detail: "终结技绝心施加破防并开启二段窗口后，在爆发期内衔接追形与开天。",
+  },
+  mimino_unit_detonate: {
+    titleSuffix: "区域肃清主动回收单元",
+    detail: "无受控触发时可花费 0.5 格技力施放区域肃清立即造成破防并获得 7% 物理增幅。",
+  },
+  rossi_combo_p2: {
+    titleSuffix: "燎影时刻衔接二段连携",
+    detail: "施放一段连携后在 4.5s 窗口内衔接二段，消耗法术附着额外叠加 2 层破防并提升暴击暴伤。",
+  },
+  si_ink_soul: {
+    titleSuffix: "起墨拉魂与收笔提前结算",
+    detail: "笔意期间可穿插 0.15 格起墨与 0 技力收笔提前引爆池内固定真伤，否则在 20s 到期时自然结算。",
+  },
+  tangtang_plunge: {
+    titleSuffix: "水阵内主控下落引爆巨浪",
+    detail: "古老图形 4s 存活期内由主控穿插下落攻击，将自然巨浪替换为 700% 强化巨浪并免费卷起水龙卷挂寒冷附着与法术脆弱。",
+  },
+};
+
+export function formatDerivedPolicyMeta(meta: DerivedPolicyMeta): {
+  title: string;
+  detail: string;
+} {
+  const actor = resolveOperatorName(meta.operatorId);
+  const tpl = DERIVED_POLICY_TEMPLATES[meta.key];
+  if (tpl) {
+    return {
+      title: actor ? `${actor} ${tpl.titleSuffix}` : tpl.titleSuffix,
+      detail: tpl.detail,
+    };
+  }
+  return {
+    title: actor ? `${actor} 派生策略` : "派生策略",
+    detail: "控制该干员专属派生动作在自动排轴中的编入策略。",
+  };
+}

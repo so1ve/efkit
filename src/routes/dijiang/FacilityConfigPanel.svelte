@@ -5,6 +5,7 @@
   import { getShipCatalog } from "#lib/domains/dijiang/catalog";
   import type { DijiangConfig, MfgKind } from "#lib/domains/dijiang/types";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
+  import { formatDijiangGoal, formatDijiangRoom } from "#lib/i18n/dijiang";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { clamp } from "#lib/utils/math";
@@ -16,9 +17,11 @@
   const plannerSummary = $derived(ui.plannerSummary);
 
   const MFG_OPTIONS = [
-    { value: "op_exp" as MfgKind, label: "干员经验" },
-    { value: "wp_exp" as MfgKind, label: "武器经验" },
+    { value: "op_exp" as MfgKind, label: formatDijiangGoal("op_exp") },
+    { value: "wp_exp" as MfgKind, label: formatDijiangGoal("wp_exp") },
   ] as const;
+
+  const GROW_KEYS = ["crystal", "fungus", "mineral"] as const;
 
   const shipCatalog = getShipCatalog();
   const config = $derived(dijiangStore.config);
@@ -78,7 +81,7 @@
     </div>
     <div class="dj-av-strip">
       {#each previewOperators as op (op.id)}
-        <OperatorAvatar name={op.name} size="sm" />
+        <OperatorAvatar name={op.id} size="sm" />
       {/each}
       {#if ownedOperators.length > 6}
         <span class="dj-muted tabular-nums">+{ownedOperators.length - 6}</span>
@@ -90,7 +93,7 @@
   <section data-tour="facilities" class="dj-cfg-sec">
     <strong>舱室等级与配方</strong>
     <div class="dj-lv-row">
-      <span>总控中枢</span>
+      <span>{formatDijiangRoom("control_center")}</span>
       <div class="dj-lv-group">
         {#each [1, 2, 3, 4, 5] as lv (lv)}
           <button type="button" class={["dj-lv-btn tabular-nums", config.levels.center === lv && "is-active"]} onclick={() => updateCenter(lv)}>{lv}</button>
@@ -98,7 +101,7 @@
       </div>
     </div>
     <div class="dj-lv-row">
-      <span>会客室</span>
+      <span>{formatDijiangRoom("reception")}</span>
       <div class="dj-lv-group">
         {#each [0, 1, 2, 3] as lv (lv)}
           <button type="button" class={["dj-lv-btn tabular-nums", config.levels.guest === lv && "is-active"]} disabled={lv > maxGuestLv} onclick={() => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, guest: lv } }))}>
@@ -123,8 +126,8 @@
       </div>
     </div>
     <div class="dj-mfg-row">
-      <SegmentedControl size="sm" fullWidth value={config.mfg[0]} options={MFG_OPTIONS} ariaLabel="制造舱1配方" onchange={(v) => dijiangStore.updateConfig((p) => ({ ...p, mfg: [v, p.mfg[1]] }))} />
-      <SegmentedControl size="sm" fullWidth value={config.mfg[1]} options={MFG_OPTIONS} ariaLabel="制造舱2配方" onchange={(v) => dijiangStore.updateConfig((p) => ({ ...p, mfg: [p.mfg[0], v] }))} />
+      <SegmentedControl size="sm" fullWidth value={config.mfg[0]} options={MFG_OPTIONS} ariaLabel="{formatDijiangRoom('manufacture1')}配方" onchange={(v) => dijiangStore.updateConfig((p) => ({ ...p, mfg: [v, p.mfg[1]] }))} />
+      <SegmentedControl size="sm" fullWidth value={config.mfg[1]} options={MFG_OPTIONS} ariaLabel="{formatDijiangRoom('manufacture2')}配方" onchange={(v) => dijiangStore.updateConfig((p) => ({ ...p, mfg: [p.mfg[0], v] }))} />
     </div>
     {#if plannerSummary?.recommendedMfg}
       <button type="button" class="ef-btn ef-btn--xs" onclick={() => dijiangStore.applyRecommendedMfg(plannerSummary.recommendedMfg!)}>
@@ -133,7 +136,7 @@
     {/if}
 
     <div class="dj-lv-row">
-      <span class="tabular-nums">培养舱（{usedPlots}/{maxPlots}）</span>
+      <span class="tabular-nums">{formatDijiangRoom("growth_chamber")}（{usedPlots}/{maxPlots}）</span>
       <div class="dj-lv-group">
         {#each [0, 1, 2, 3] as lv (lv)}
           <button type="button" class={["dj-lv-btn tabular-nums", config.levels.grow === lv && "is-active"]} disabled={lv > maxGrowLv} onclick={() => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, grow: lv }, grow: clampGrow(p.grow, lv * 3) }))}>
@@ -144,9 +147,9 @@
     </div>
     {#if maxPlots > 0}
       <div class="dj-grow-grid">
-        {#each [["crystal", "晶植"], ["fungus", "菌类"], ["mineral", "矿物"]] as const as [k, lbl] (k)}
+        {#each GROW_KEYS as k (k)}
           <label class="dj-grow-box">
-            <span>{lbl}</span>
+            <span>{formatDijiangGoal(k)}</span>
             <input
               type="number"
               min={0}

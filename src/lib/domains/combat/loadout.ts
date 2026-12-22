@@ -1,4 +1,4 @@
-import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
+import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import { clamp, clampInt } from "#lib/utils/math";
 import { getCombatOperator, getEquipsByPart, isCombatCatalogLoaded, type AttrKey, type CombatT4Equip } from "./catalog";
 import type {
@@ -153,7 +153,7 @@ export function createSlotUserInput(
 function buildResolvedCore(
   slot: SlotUserInput,
   solverChoice?: SlotGearChoice | null,
-): Omit<SlotLoadoutInput, "operatorId" | "operatorName"> & { operatorId: OperatorId } {
+): SlotLoadoutInput & { operatorId: OperatorId } {
   const { weaponOverride, suitOverride, equipOverrides, ...rest } = slot;
   const fbWeapon = createNeutralWeaponId(slot.operatorId);
   const fbEquips = suitOverride && suitOverride !== "__scatter__"
@@ -171,11 +171,7 @@ function buildResolvedCore(
 }
 
 function buildSlotLoadoutInput(slot: SlotUserInput, solverChoice?: SlotGearChoice | null): SlotLoadoutInput {
-  const core = buildResolvedCore(slot, solverChoice);
-  return {
-    ...core,
-    operatorName: OPERATOR_META[slot.operatorId].name,
-  };
+  return buildResolvedCore(slot, solverChoice);
 }
 
 export const toSolverSlotInput = (slot: SlotUserInput): SlotLoadoutInput => buildSlotLoadoutInput(slot);
@@ -183,10 +179,7 @@ export const toSolverSlotInput = (slot: SlotUserInput): SlotLoadoutInput => buil
 export function toPlainSlotLoadoutInput(s: ResolvedSlotLoadout | SlotLoadoutInput): SlotLoadoutInput {
   if ("userInput" in s) {
     const { weaponSource: _w, suitSource: _s, equipSources: _e, userInput: _u, ...rest } = s;
-    return {
-      ...rest,
-      operatorName: OPERATOR_META[s.operatorId].name,
-    };
+    return rest;
   }
   return s;
 }

@@ -6,8 +6,9 @@ import {
   type OperatorSlug,
 } from "#lib/domains/operators/operators.gen";
 import { compareOperatorsDefault } from "#lib/domains/operators/sort";
+import { formatDijiangGoal } from "#lib/i18n/dijiang";
 import { EMPTY_CELL } from "#lib/utils/format";
-import type { Category } from "./types";
+import type { Category, RoomKey } from "./types";
 
 export interface CatalogSkill {
   skillId: string;
@@ -39,23 +40,6 @@ export interface CatalogOperator {
   portrait: string;
   skills: CatalogSkill[];
 }
-
-export const CLUE_LABELS: readonly string[] = [
-  "线索 1 联盟工团",
-  "线索 2 环塔商会",
-  "线索 3 宏山科学院",
-  "线索 4 铁誓军",
-  "线索 5 寂语修会",
-  "线索 6 众生长地",
-  "线索 7 塞什卡",
-];
-
-export const CATEGORY_LABELS: Record<Category, string> = {
-  clue: "线索",
-  op_exp: "干员经验",
-  wp_exp: "武器经验",
-  grow: "培养",
-};
 
 interface RawShipSkillEffect {
   type?: number;
@@ -198,9 +182,9 @@ export function maxSkillNodesFor(op: CatalogOperator, elite: number): string[] {
 }
 
 function growTypeLabel(growType: 0 | 1 | 2 | 3): string {
-  if (growType === 2) return "晶植";
-  if (growType === 1) return "菌类";
-  if (growType === 3) return "矿物";
+  if (growType === 2) return formatDijiangGoal("crystal");
+  if (growType === 1) return formatDijiangGoal("fungus");
+  if (growType === 3) return formatDijiangGoal("mineral");
   return "";
 }
 
@@ -212,7 +196,12 @@ export function operatorTagSummary(op: CatalogOperator): string[] {
     if (s.roomType === 0 && s.effectKey === "MoodRecoveryAll") {
       label = "中枢恢复";
     } else if (s.roomType === 1 && s.effectKey === "ManufactureEfficiencyUp") {
-      label = s.expType === 1 ? "干员经验" : s.expType === 2 ? "武器经验" : "";
+      label =
+        s.expType === 1
+          ? formatDijiangGoal("op_exp")
+          : s.expType === 2
+            ? formatDijiangGoal("wp_exp")
+            : "";
     } else if (s.roomType === 1 && s.effectKey === "RoomMoodConsumeDown") {
       label = "制造减耗";
     } else if (s.roomType === 2 && s.effectKey === "GrowSpeedUp") {
@@ -240,10 +229,10 @@ export function operatorTagSummary(op: CatalogOperator): string[] {
  */
 export function operatorRoomTag(
   op: CatalogOperator,
-  roomKey: string,
+  roomKey: RoomKey,
   roomCategory?: Category,
 ): string {
-  if (roomKey === "center") {
+  if (roomKey === "control_center") {
     let bestRec = 0;
     for (const s of op.skills) {
       if (s.roomType === 0 && s.effectKey === "MoodRecoveryAll") {
@@ -254,7 +243,7 @@ export function operatorRoomTag(
     return "中枢轮值";
   }
 
-  if (roomKey === "guest") {
+  if (roomKey === "reception") {
     let hasEff = false;
     let hasDown = false;
     let clueNo = 0;
@@ -273,7 +262,7 @@ export function operatorRoomTag(
     return "辅助位";
   }
 
-  if (roomKey === "mfg1" || roomKey === "mfg2") {
+  if (roomKey === "manufacture1" || roomKey === "manufacture2") {
     let hasMatchEff = false;
     let hasDown = false;
     for (const s of op.skills) {
@@ -286,12 +275,16 @@ export function operatorRoomTag(
       }
     }
     if (hasMatchEff && hasDown) return "效率+减耗";
-    if (hasMatchEff) return roomCategory === "wp_exp" ? "武器经验" : "干员经验";
+    if (hasMatchEff) {
+      return roomCategory === "wp_exp"
+        ? formatDijiangGoal("wp_exp")
+        : formatDijiangGoal("op_exp");
+    }
     if (hasDown) return "制造减耗";
     return "辅助位";
   }
 
-  if (roomKey === "grow") {
+  if (roomKey === "growth_chamber") {
     let kind = "";
     let hasDown = false;
     for (const s of op.skills) {

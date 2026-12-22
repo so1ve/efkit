@@ -3,6 +3,7 @@ import type { CatalogOperator } from "#lib/domains/dijiang/catalog";
 import type {
   DijiangRoomLock,
   DijiangSolveOutput,
+  RoomKey,
 } from "#lib/domains/dijiang/types";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import type { PlannerSummary } from "#lib/domains/planner/summary";
@@ -19,19 +20,19 @@ export interface DijiangUiContext {
   openRoster: () => void;
   openMobileConfig: () => void;
   toggleOperatorLock: (
-    roomKey: DijiangRoomLock["room_key"],
+    roomKey: RoomKey,
     shift: "A" | "B",
     operatorId: OperatorId,
   ) => void;
-  toggleHourLock: (roomKey: DijiangRoomLock["room_key"], hour: number) => void;
-  changeHour: (roomKey: string, nextHour: number) => void;
+  toggleHourLock: (roomKey: RoomKey, hour: number) => void;
+  changeHour: (roomKey: RoomKey, nextHour: number) => void;
   swapOperator: (
-    roomKey: string,
+    roomKey: RoomKey,
     shift: "A" | "B",
     oldOperatorId: OperatorId,
     newOperatorId: OperatorId,
   ) => void;
-  inspectRoomCurve: (roomKey: string) => void;
+  inspectRoomCurve: (roomKey: RoomKey) => void;
   maxedAll: () => void;
 }
 

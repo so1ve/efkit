@@ -4,6 +4,8 @@ import {
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
+import { resolveOperatorName, TIER_LABELS } from "#lib/i18n/combat-core";
+import { formatCycleBadge } from "#lib/i18n/combat-reports";
 import type {
   ProgramInstruction,
   ScenarioMode,
@@ -15,8 +17,7 @@ interface SquadMemberLike {
 }
 
 function instructionDisplayName(inst: ProgramInstruction): string {
-  const id = resolveOperatorId(inst.operatorId);
-  return id ? OPERATOR_META[id].name : inst.operatorName;
+  return resolveOperatorName(inst.operatorId);
 }
 
 export function formatInstructionToken(inst: ProgramInstruction): string {
@@ -114,7 +115,8 @@ export function formatSolutionBlueprint(
     mainControlId,
     scenario,
   );
-  const metaLine = `# 挡位: ${solution.tierLabel} | ${solution.cycleBadge} | 综合DPS: ${Math.round(solution.elapsedDps)}`;
+  const cycleBadge = formatCycleBadge(solution.cycleKind, solution.chargeRepeatCount, solution.elapsedMs, solution.combatMs);
+  const metaLine = `# 挡位: ${TIER_LABELS[solution.tier]} | ${cycleBadge} | 综合DPS: ${Math.round(solution.elapsedDps)}`;
   return `${blueprint}\n${metaLine}`;
 }
 

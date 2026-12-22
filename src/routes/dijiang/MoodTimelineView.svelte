@@ -4,8 +4,11 @@
     DijiangCenterResult,
     DijiangMoodCurve,
     DijiangRoomResult,
+    MoodState,
+    RoomKey,
   } from "#lib/domains/dijiang/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { formatDijiangRoom, formatMoodState } from "#lib/i18n/dijiang";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
 
   let {
@@ -16,32 +19,57 @@
   }: {
     center: DijiangCenterResult;
     rooms: DijiangRoomResult[];
-    selectedRoomKey: string;
-    onSelectRoomKey: (key: string) => void;
+    selectedRoomKey: RoomKey;
+    onSelectRoomKey: (key: RoomKey) => void;
   } = $props();
 
   const LINE_COLORS = ["#0284c7", "#0d9488", "#4f46e5", "#d97706", "#dc2626", "#9333ea"];
   let hoverHour = $state<number | null>(null);
 
-  function sampleAt(curve: DijiangMoodCurve, t: number): number {
+  function sampleAt(curve: DijiangMoodCurve, t: number): { mood: number; state: MoodState } {
     const pts = curve.keyframes;
-    if (!pts.length) return 1;
-    if (t <= pts[0].t) return pts[0].mood;
-    if (t >= pts[pts.length - 1].t) return pts[pts.length - 1].mood;
+    if (!pts.length) return { mood: 1, state: "working" };
+    if (t <= pts[0].t) return { mood: pts[0].mood, state: pts[0].state };
+    if (t >= pts[pts.length - 1].t) {
+      const last = pts[pts.length - 1];
+      return { mood: last.mood, state: last.state };
+    }
     for (let i = 1; i < pts.length; i++) {
       if (t <= pts[i].t) {
         const p0 = pts[i - 1];
         const p1 = pts[i];
         const dt = p1.t - p0.t;
-        return dt < 1e-6 ? p1.mood : p0.mood + (p1.mood - p0.mood) * ((t - p0.t) / dt);
+        const mood = dt < 1e-6 ? p1.mood : p0.mood + (p1.mood - p0.mood) * ((t - p0.t) / dt);
+        const state: MoodState =
+          Math.abs(t - p0.t) < 1e-3
+            ? p0.state
+            : p1.state === "assist" && Math.abs(t - p1.t) > 0.15
+              ? p0.state
+              : p1.state;
+        return { mood, state };
       }
     }
-    return pts[pts.length - 1].mood;
+    const last = pts[pts.length - 1];
+    return { mood: last.mood, state: last.state };
   }
 
   const roomTabs = $derived([
-    { key: "center", label: "总控中枢", hour: center.hour, a: center.a, b: center.b, curves: center.mood_curves },
-    ...rooms.map((r) => ({ key: r.room_key, label: r.label, hour: r.hour, a: r.a, b: r.b, curves: r.mood_curves })),
+    {
+      key: "control_center" as RoomKey,
+      label: formatDijiangRoom("control_center"),
+      hour: center.hour,
+      a: center.a,
+      b: center.b,
+      curves: center.mood_curves,
+    },
+    ...rooms.map((r) => ({
+      key: r.room_key,
+      label: formatDijiangRoom(r.room_key),
+      hour: r.hour,
+      a: r.a,
+      b: r.b,
+      curves: r.mood_curves,
+    })),
   ]);
   const active = $derived(roomTabs.find((t) => t.key === selectedRoomKey) ?? roomTabs[0]);
 
@@ -126,22 +154,37 @@
           <text x={xOf(hr)} y={height - 10} text-anchor="middle" font-size="10" fill="var(--ink-muted)">{hr}h</text>
         {/each}
         <line x1={xOf(active.hour)} y1={padT} x2={xOf(active.hour)} y2={height - padB} stroke="var(--accent)" stroke-dasharray="4 3" stroke-width="1.5" />
-        {#each active.curves as curve, idx (curve.operatorId)}
+        {#each active.curves as curve, idx (curve.operator_id)}
           <path d={buildPath(curve)} fill="none" stroke={LINE_COLORS[idx % LINE_COLORS.length]} stroke-width="2" />
         {/each}
         {#if hoverHour !== null}
           <line x1={xOf(hoverHour)} y1={padT} x2={xOf(hoverHour)} y2={height - padB} stroke="var(--ink-muted)" stroke-width="1" />
+          {#each active.curves as curve, idx (curve.operator_id)}
+            {const pt = $derived(sampleAt(curve, hoverHour))}
+            <circle cx={xOf(hoverHour)} cy={yOf(pt.mood)} r="3.5" fill={LINE_COLORS[idx % LINE_COLORS.length]}>
+              <title>{OPERATOR_META[curve.operator_id].name} {hoverHour.toFixed(2)}h {Math.round(pt.mood * 100)}% {formatMoodState(pt.state)}</title>
+            </circle>
+          {/each}
         {/if}
       </svg>
 
       <div class="mt-curve-legend">
-        {#each active.curves as curve, idx (curve.operatorId)}
-          {const val = $derived(hoverHour !== null ? sampleAt(curve, hoverHour) : curve.min_mood)}
-          <div class="mt-curve-chip tabular-nums">
+        {#each active.curves as curve, idx (curve.operator_id)}
+          {const pt = $derived(hoverHour !== null ? sampleAt(curve, hoverHour) : null)}
+          <div
+            class="mt-curve-chip tabular-nums"
+            title={pt ? `${OPERATOR_META[curve.operator_id].name} ${formatMoodState(pt.state)}` : curve.burned_out ? formatMoodState("burnout") : undefined}
+          >
             <span class="mt-line-dot" style:background={LINE_COLORS[idx % LINE_COLORS.length]}></span>
-            <OperatorAvatar name={curve.operatorId} size="xs" />
-            <span>{OPERATOR_META[curve.operatorId].name}</span>
-            <span class="mt-muted">{hoverHour !== null ? `${hoverHour.toFixed(2)}h: ${Math.round(val * 100)}%` : `最低 ${Math.round(val * 100)}%`}</span>
+            <OperatorAvatar name={curve.operator_id} size="xs" />
+            <span>{OPERATOR_META[curve.operator_id].name}</span>
+            <span class="mt-muted">
+              {#if pt && hoverHour !== null}
+                {hoverHour.toFixed(2)}h: {Math.round(pt.mood * 100)}% {formatMoodState(pt.state)}
+              {:else}
+                最低 {Math.round(curve.min_mood * 100)}%{curve.burned_out ? ` (${formatMoodState("burnout")})` : ""}
+              {/if}
+            </span>
           </div>
         {/each}
       </div>
@@ -162,7 +205,7 @@
   }
   .mt-gantt-row:hover { background: var(--surface-subtle); }
   .mt-gantt-row.is-sel { border-color: var(--accent); background: var(--accent-bg); }
-  .mt-room-lbl { width: 4rem; flex-shrink: 0; font-size: 0.75rem; font-weight: 500; }
+  .mt-room-lbl { width: 4.5rem; flex-shrink: 0; font-size: 0.75rem; font-weight: 500; }
   .mt-track { display: flex; flex: 1; height: 1.75rem; border-radius: 4px; border: 1px solid var(--border); overflow: hidden; background: var(--surface-subtle); }
   .mt-seg { display: flex; align-items: center; justify-content: center; gap: 0.25rem; padding: 0 0.25rem; font-size: 0.6875rem; font-weight: 500; overflow: hidden; }
   .mt-seg--a { background: color-mix(in srgb, var(--shift-a) 22%, transparent); border-right: 1px solid var(--shift-a); }

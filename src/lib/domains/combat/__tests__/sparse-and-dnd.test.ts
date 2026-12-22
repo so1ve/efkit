@@ -22,7 +22,7 @@ import {
   patchProgramInstruction,
 } from "#lib/domains/combat/timeline-editor";
 import type { CombatPlannerState } from "#lib/domains/combat/types";
-import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
+import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import {
   makeCueReport,
   makeEmptyEnemySnap,
@@ -33,29 +33,23 @@ import {
 
 describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)", () => {
   it("filters palette moves by main-control gating and supports derived move round-trip", () => {
-    const siName = OPERATOR_META[OPERATOR_ID.si].name;
-    const liinoName = OPERATOR_META[OPERATOR_ID.liino].name;
-    const camilleName = OPERATOR_META[OPERATOR_ID.camille].name;
-    const argentName = OPERATOR_META[OPERATOR_ID.argent_flow].name;
-
     const siPalette: OperatorPaletteReport = {
       slot: 0,
       operatorId: OPERATOR_ID.si,
-      operatorName: siName,
       hasDamagePool: true,
       hasPlungeField: false,
       moves: [
-        { action: "battle", formId: "si_ink_open", label: "开墨战技", needsMainControl: false },
-        { action: "battle", formId: "si_ink_close", label: "收墨战技", needsMainControl: false },
-        { action: "plunge", label: "下落攻击", needsMainControl: true },
+        { action: "battle", formId: "si_ink_open", variantKey: "si_ink_open", cueHintKey: "open_ink_soul", needsMainControl: false },
+        { action: "battle", formId: "si_ink_close", variantKey: "si_ink_close", cueHintKey: "early_settle_pool", needsMainControl: false },
+        { action: "plunge", variantKey: "plunge", cueHintKey: "plunge_in_field", needsMainControl: true },
       ],
     };
     const mainMoves = buildOperatorPaletteMoves(true, siPalette);
     const offFieldMoves = buildOperatorPaletteMoves(false, siPalette);
     expect(mainMoves.some((m) => m.action === "plunge")).toBe(true);
     expect(offFieldMoves.some((m) => m.action === "plunge")).toBe(false);
-    expect(mainMoves.some((m) => m.formId === "si_ink_open")).toBe(true);
-    expect(mainMoves.some((m) => m.formId === "si_ink_close")).toBe(true);
+    expect(mainMoves.some((m) => m.formId === "si_ink_open" && m.label === "起墨")).toBe(true);
+    expect(mainMoves.some((m) => m.formId === "si_ink_close" && m.label === "收笔")).toBe(true);
 
     const derivedInputs = [
       createSlotUserInput(OPERATOR_ID.si),
@@ -65,11 +59,11 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     ] as const;
     const derivedResolved = resolveSquadLoadout(derivedInputs, null);
     const sampleDerived: ProgramInstruction[] = [
-      { slot: 0, operatorId: OPERATOR_ID.si, operatorName: siName, action: "battle", formId: "si_ink_open", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
-      { slot: 0, operatorId: OPERATOR_ID.si, operatorName: siName, action: "battle", formId: "si_ink_close", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
-      { slot: 1, operatorId: OPERATOR_ID.liino, operatorName: liinoName, action: "battle", formId: "liino_cancel", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
-      { slot: 2, operatorId: OPERATOR_ID.camille, operatorName: camilleName, action: "battle", formId: "camille_hunt", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
-      { slot: 3, operatorId: OPERATOR_ID.argent_flow, operatorName: argentName, action: "battle", formId: "argent_flow_benting", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
+      { slot: 0, operatorId: OPERATOR_ID.si, action: "battle", formId: "si_ink_open", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
+      { slot: 0, operatorId: OPERATOR_ID.si, action: "battle", formId: "si_ink_close", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
+      { slot: 1, operatorId: OPERATOR_ID.liino, action: "battle", formId: "liino_cancel", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
+      { slot: 2, operatorId: OPERATOR_ID.camille, action: "battle", formId: "camille_hunt", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
+      { slot: 3, operatorId: OPERATOR_ID.argent_flow, action: "battle", formId: "argent_flow_benting", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
     ];
     const bp = formatProgramBlueprint(sampleDerived, derivedResolved, OPERATOR_ID.si, "sustained");
     const reparsed = parseRotationText(bp, derivedResolved, OPERATOR_ID.si);
@@ -100,11 +94,9 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     const ice = stateForPreset("cryst_si_last_rite");
     const resolved = resolveSquadLoadout(ice.squad, null);
     const [op0, op1] = resolved;
-    const op0Name = OPERATOR_META[op0.operatorId].name;
-    const op1Name = OPERATOR_META[op1.operatorId].name;
     const baseProgram: ProgramInstruction[] = [
-      { slot: 0, operatorId: op0.operatorId, operatorName: op0Name, action: "battle", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
-      { slot: 1, operatorId: op1.operatorId, operatorName: op1Name, action: "combo", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
+      { slot: 0, operatorId: op0.operatorId, action: "battle", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
+      { slot: 1, operatorId: op1.operatorId, action: "combo", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
     ];
 
     const dropped = applyCueTrackDrop(
@@ -157,8 +149,6 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     const ice = stateForPreset("cryst_si_last_rite");
     const resolved = resolveSquadLoadout(ice.squad, null);
     const [op0, op1] = resolved;
-    const op0Name = OPERATOR_META[op0.operatorId].name;
-    const op1Name = OPERATOR_META[op1.operatorId].name;
 
     const synthetic = makeSyntheticSolution(resolved, {
       elapsedMs: 12_000,
@@ -168,7 +158,6 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
           programIndex: 0,
           slot: 0,
           operatorId: op0.operatorId,
-          operatorName: op0Name,
           action: "battle",
           pressElapsedMs: 2500,
           releaseElapsedMs: 3500,
@@ -183,7 +172,6 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
           programIndex: 1,
           slot: 1,
           operatorId: op1.operatorId,
-          operatorName: op1Name,
           action: "ultimate",
           section: "burst_payoff",
           pressElapsedMs: 6500,
@@ -204,7 +192,7 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
         controllerChains: [
           {
             slot: 0,
-            operatorName: op0Name,
+            operatorId: op0.operatorId,
             stageIndex: 1,
             totalStages: 4,
             isFinalStrike: false,
@@ -217,7 +205,7 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
           },
           {
             slot: 0,
-            operatorName: op0Name,
+            operatorId: op0.operatorId,
             stageIndex: 2,
             totalStages: 4,
             isFinalStrike: false,
@@ -236,27 +224,29 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
             elapsedMs: 3100,
             combatMs: 3100,
             slot: 0,
-            operatorName: op0Name,
+            operatorId: op0.operatorId,
             programIndex: 0,
-            label: "战技命中",
+            hitKey: "battle",
             element: "Cryst",
             damage: 45_000,
             isAnchorHit: true,
+            isFinalStrike: false,
             isReaction: false,
             isFixedTrueDmg: false,
-            activeCoverages: ["寒冷脆弱"],
+            activeCoverages: ["last_rite_cryst_vuln"],
             missedCoverages: [],
           },
         ],
         buffSpans: [
           {
             key: "vuln",
-            label: "寒冷脆弱",
+            buffKey: "last_rite_cryst_vuln",
             category: "vuln",
             scope: "enemy",
+            stat: "vuln",
             ownerSlot: 1,
             element: "Cryst",
-            valueLabel: "+20%",
+            value: 0.2,
             startElapsedMs: 2500,
             endElapsedMs: 10_000,
             startCombatMs: 2500,
@@ -282,6 +272,7 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     expect(win.endSec).toBe(12);
     expect(win.steps).toHaveLength(2);
     expect(win.rounds).toHaveLength(2);
+    expect(win.rounds[0].label).toBe("充能循环 x2");
 
     // During chain 1 (gap before step 0)
     const earlyFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorId, 0.5);
@@ -294,6 +285,7 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     expect(stepFrame.activeStep?.programIndex).toBe(0);
     expect(stepFrame.liveSp).toBeGreaterThanOrEqual(0);
     expect(stepFrame.liveSp).toBeLessThanOrEqual(300);
+    expect(stepFrame.enemyVisual.vulnLabels).toEqual(["噬冬寒冷脆弱 +20%"]);
 
     // During gap chain 2 (between step 0 and step 1)
     const gapFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorId, 4.6);
@@ -301,6 +293,5 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     expect(gapFrame.activeBeat?.segmentNumber).toBe(2);
     expect(gapFrame.enemyVisual.isFrozen).toBe(true);
     expect(gapFrame.enemyVisual.inflictStacks).toBe(3);
-    expect(gapFrame.liveCumulativeDamage).toBeGreaterThan(0);
   });
 });

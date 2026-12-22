@@ -1,16 +1,17 @@
 import {
-  OPERATOR_ID,
   ALL_OPERATOR_IDS,
+  OPERATOR_ID,
   OPERATOR_META,
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
-import { clamp } from "#lib/utils/math";
-import type { HoldKind, InstructionActionKind } from "../api.gen";
 import {
-  getCombatCatalog,
-  isCombatCatalogLoaded,
-} from "../catalog";
+  ACTION_KEY_LABELS,
+  VARIANT_KEY_LABELS,
+} from "#lib/i18n/combat-keys";
+import { clamp } from "#lib/utils/math";
+import type { HoldKind, InstructionActionKind, SkillSlotKey } from "../api.gen";
+import { getCombatCatalog, isCombatCatalogLoaded } from "../catalog";
 
 export const OPERATOR_ALIASES: Record<string, OperatorId> = {
   "42": OPERATOR_ID.laevatain,
@@ -28,75 +29,90 @@ export interface SkillKeywordRule {
   formId?: string;
 }
 
-export const EXPLICIT_SKILL_KEYWORDS: readonly SkillKeywordRule[] = [
-  { keyword: "破晦诀明", operatorId: OPERATOR_ID.arcane, action: "ultimate_p2" },
-  { keyword: "诀明", operatorId: OPERATOR_ID.arcane, action: "ultimate_p2" },
-  { keyword: "破晦", operatorId: OPERATOR_ID.arcane, action: "ultimate" },
-  { keyword: "应龙", operatorId: OPERATOR_ID.arcane, action: "combo" },
-  { keyword: "拉球", operatorId: OPERATOR_ID.arcane, action: "combo" },
-  { keyword: "摧玉网格 引爆", operatorId: OPERATOR_ID.arcane, action: "battle", formId: "arcane_detonate" },
-  { keyword: "摧玉", operatorId: OPERATOR_ID.arcane, action: "battle" },
-  { keyword: "河山", operatorId: OPERATOR_ID.si, action: "battle" },
-  { keyword: "起墨", operatorId: OPERATOR_ID.si, action: "battle", formId: "si_ink_open" },
-  { keyword: "收笔结算", operatorId: OPERATOR_ID.si, action: "battle", formId: "si_ink_close" },
-  { keyword: "收笔引爆", operatorId: OPERATOR_ID.si, action: "battle", formId: "si_ink_close" },
-  { keyword: "收笔", operatorId: OPERATOR_ID.si, action: "battle", formId: "si_ink_close" },
-  { keyword: "成竹", operatorId: OPERATOR_ID.si, action: "combo" },
-  { keyword: "墨龙", operatorId: OPERATOR_ID.si, action: "combo" },
-  { keyword: "谁都不许", operatorId: OPERATOR_ID.si, action: "ultimate" },
-  { keyword: "流华", operatorId: OPERATOR_ID.si, action: "ultimate" },
-  { keyword: "塞什", operatorId: OPERATOR_ID.last_rite, action: "battle" },
-  { keyword: "噬冬", operatorId: OPERATOR_ID.last_rite, action: "combo" },
-  { keyword: "临终", operatorId: OPERATOR_ID.last_rite, action: "ultimate" },
-  { keyword: "安魂", operatorId: OPERATOR_ID.last_rite, action: "ultimate" },
-  { keyword: "踏潮", operatorId: OPERATOR_ID.tangtang, action: "battle" },
-  { keyword: "河水", operatorId: OPERATOR_ID.tangtang, action: "combo" },
-  { keyword: "涡流", operatorId: OPERATOR_ID.tangtang, action: "combo" },
-  { keyword: "大当家", operatorId: OPERATOR_ID.tangtang, action: "ultimate" },
-  { keyword: "惊霆诀 免费", operatorId: OPERATOR_ID.zhuang_fangyi, action: "battle" },
-  { keyword: "惊霆诀 天理合真", operatorId: OPERATOR_ID.zhuang_fangyi, action: "battle" },
-  { keyword: "惊霆", operatorId: OPERATOR_ID.zhuang_fangyi, action: "battle" },
-  { keyword: "万钧", operatorId: OPERATOR_ID.zhuang_fangyi, action: "ultimate" },
-  { keyword: "破茧", operatorId: OPERATOR_ID.zhuang_fangyi, action: "ultimate" },
-  { keyword: "闪链", operatorId: OPERATOR_ID.perlica, action: "combo" },
-  { keyword: "鸣雷", operatorId: OPERATOR_ID.arclight, action: "combo" },
-  { keyword: "轰雷", operatorId: OPERATOR_ID.arclight, action: "ultimate" },
-  { keyword: "焚灭 满熔火", operatorId: OPERATOR_ID.laevatain, action: "battle" },
-  { keyword: "焚灭 强化", operatorId: OPERATOR_ID.laevatain, action: "battle" },
-  { keyword: "焚灭", operatorId: OPERATOR_ID.laevatain, action: "battle" },
-  { keyword: "沸腾", operatorId: OPERATOR_ID.laevatain, action: "combo" },
-  { keyword: "黄昏", operatorId: OPERATOR_ID.laevatain, action: "ultimate" },
-  { keyword: "衔火", operatorId: OPERATOR_ID.camille, action: "battle" },
-  { keyword: "血影追猎", operatorId: OPERATOR_ID.camille, action: "battle", formId: "camille_hunt" },
-  { keyword: "追猎", operatorId: OPERATOR_ID.camille, action: "battle", formId: "camille_hunt" },
-  { keyword: "猩红", operatorId: OPERATOR_ID.camille, action: "ultimate" },
-  { keyword: "冰冰弹", operatorId: OPERATOR_ID.yvonne, action: "battle" },
-  { keyword: "冷冻射手", operatorId: OPERATOR_ID.yvonne, action: "ultimate" },
-  { keyword: "风矢", operatorId: OPERATOR_ID.typhoeus, action: "battle" },
-  { keyword: "野棘", operatorId: OPERATOR_ID.typhoeus, action: "combo" },
-  { keyword: "冰山", operatorId: OPERATOR_ID.typhoeus, action: "ultimate" },
-  { keyword: "开关闪耀", operatorId: OPERATOR_ID.liino, action: "battle", formId: "liino_cancel" },
-  { keyword: "姿态中止", operatorId: OPERATOR_ID.liino, action: "battle", formId: "liino_cancel" },
-  { keyword: "停唱", operatorId: OPERATOR_ID.liino, action: "battle", formId: "liino_cancel" },
-  { keyword: "闪耀焦点", operatorId: OPERATOR_ID.liino, action: "battle" },
-  { keyword: "抗敌突击战术 区域肃清", operatorId: OPERATOR_ID.mimino, action: "battle", formId: "mimino_cancel" },
-  { keyword: "抗敌突击战术 区域标记", operatorId: OPERATOR_ID.mimino, action: "battle" },
-  { keyword: "区域肃清", operatorId: OPERATOR_ID.mimino, action: "battle", formId: "mimino_cancel" },
-  { keyword: "区域标记", operatorId: OPERATOR_ID.mimino, action: "battle" },
-  { keyword: "清波三艺 断云", operatorId: OPERATOR_ID.mifu, action: "battle" },
-  { keyword: "清波三艺 追形", operatorId: OPERATOR_ID.mifu, action: "battle", formId: "mifu_s2" },
-  { keyword: "清波三艺 开天", operatorId: OPERATOR_ID.mifu, action: "battle", formId: "mifu_s3" },
-  { keyword: "断云", operatorId: OPERATOR_ID.mifu, action: "battle" },
-  { keyword: "追形", operatorId: OPERATOR_ID.mifu, action: "battle", formId: "mifu_s2" },
-  { keyword: "开天", operatorId: OPERATOR_ID.mifu, action: "battle", formId: "mifu_s3" },
-  { keyword: "燎影时刻 二段", operatorId: OPERATOR_ID.rossi, action: "combo", formId: "rossi_combo_p2" },
-  { keyword: "终结追猎", operatorId: OPERATOR_ID.rossi, action: "combo", formId: "rossi_combo_p2" },
-  { keyword: "奔霆", operatorId: OPERATOR_ID.argent_flow, action: "battle", formId: "argent_flow_benting" },
-  { keyword: "顺路拾武捡点心", operatorId: OPERATOR_ID.kay, action: "pickup" },
-  { keyword: "构成序列", operatorId: OPERATOR_ID.endministrator, action: "battle" },
-  { keyword: "锁闭序列", operatorId: OPERATOR_ID.endministrator, action: "combo" },
-  { keyword: "轰击序列", operatorId: OPERATOR_ID.endministrator, action: "ultimate" },
+interface OperatorVariantSpec {
+  operatorId: OperatorId;
+  action: InstructionActionKind;
+  skillSlot: SkillSlotKey;
+  variantKey: string;
+  formId?: string;
+}
+
+const OPERATOR_VARIANT_SPECS: readonly OperatorVariantSpec[] = [
+  { operatorId: OPERATOR_ID.arcane, action: "battle", skillSlot: "battle", variantKey: "arcane_detonate", formId: "arcane_detonate" },
+  { operatorId: OPERATOR_ID.arcane, action: "ultimate_p2", skillSlot: "ultimate", variantKey: "arcane_ult_p2" },
+  { operatorId: OPERATOR_ID.argent_flow, action: "battle", skillSlot: "battle", variantKey: "argent_flow_benting", formId: "argent_flow_benting" },
+  { operatorId: OPERATOR_ID.camille, action: "battle", skillSlot: "battle", variantKey: "camille_hunt", formId: "camille_hunt" },
+  { operatorId: OPERATOR_ID.kay, action: "pickup", skillSlot: "battle", variantKey: "kay_pickup" },
+  { operatorId: OPERATOR_ID.liino, action: "battle", skillSlot: "battle", variantKey: "liino_cancel", formId: "liino_cancel" },
+  { operatorId: OPERATOR_ID.mifu, action: "battle", skillSlot: "battle", variantKey: "mifu_s2", formId: "mifu_s2" },
+  { operatorId: OPERATOR_ID.mifu, action: "battle", skillSlot: "battle", variantKey: "mifu_s3", formId: "mifu_s3" },
+  { operatorId: OPERATOR_ID.mimino, action: "battle", skillSlot: "battle", variantKey: "mimino_cancel", formId: "mimino_cancel" },
+  { operatorId: OPERATOR_ID.rossi, action: "combo", skillSlot: "combo", variantKey: "rossi_combo_p2", formId: "rossi_combo_p2" },
+  { operatorId: OPERATOR_ID.si, action: "battle", skillSlot: "battle", variantKey: "si_ink_open", formId: "si_ink_open" },
+  { operatorId: OPERATOR_ID.si, action: "battle", skillSlot: "battle", variantKey: "si_ink_close", formId: "si_ink_close" },
 ];
+
+/**
+ * Compact community shorthand aliases that are not verbatim official skill names in `combat-ui.json`.
+ */
+const COMMUNITY_SKILL_ALIASES: Readonly<
+  Partial<
+    Record<
+      OperatorId,
+      readonly {
+        keyword: string;
+        action: InstructionActionKind;
+        formId?: string;
+      }[]
+    >
+  >
+> = {
+  [OPERATOR_ID.arcane]: [
+    { keyword: "诀明", action: "ultimate_p2" },
+    { keyword: "拉球", action: "combo" },
+  ],
+  [OPERATOR_ID.si]: [
+    { keyword: "收笔结算", action: "battle", formId: "si_ink_close" },
+    { keyword: "收笔引爆", action: "battle", formId: "si_ink_close" },
+    { keyword: "墨龙", action: "combo" },
+    { keyword: "流华", action: "ultimate" },
+  ],
+  [OPERATOR_ID.last_rite]: [
+    { keyword: "安魂", action: "ultimate" },
+  ],
+  [OPERATOR_ID.tangtang]: [
+    { keyword: "涡流", action: "combo" },
+  ],
+  [OPERATOR_ID.zhuang_fangyi]: [
+    { keyword: "破茧", action: "ultimate" },
+  ],
+  [OPERATOR_ID.perlica]: [
+    { keyword: "闪链", action: "combo" },
+  ],
+  [OPERATOR_ID.laevatain]: [
+    { keyword: "黄昏", action: "ultimate" },
+  ],
+  [OPERATOR_ID.camille]: [
+    { keyword: "血影追猎", action: "battle", formId: "camille_hunt" },
+    { keyword: "衔火", action: "battle" },
+  ],
+  [OPERATOR_ID.yvonne]: [
+    { keyword: "冰冰弹", action: "battle" },
+  ],
+  [OPERATOR_ID.liino]: [
+    { keyword: "开关闪耀", action: "battle", formId: "liino_cancel" },
+    { keyword: "停唱", action: "battle", formId: "liino_cancel" },
+  ],
+  [OPERATOR_ID.mifu]: [
+    { keyword: "断云", action: "battle" },
+  ],
+  [OPERATOR_ID.mimino]: [
+    { keyword: "区域标记", action: "battle" },
+  ],
+  [OPERATOR_ID.rossi]: [
+    { keyword: "终结追猎", action: "combo", formId: "rossi_combo_p2" },
+  ],
+};
 
 const OPERATOR_NAME_ENTRIES: ReadonlyArray<{ id: OperatorId; name: string }> =
   ALL_OPERATOR_IDS.map((id) => ({ id, name: OPERATOR_META[id].name })).sort(
@@ -106,39 +122,111 @@ const OPERATOR_NAME_ENTRIES: ReadonlyArray<{ id: OperatorId; name: string }> =
 let cachedSkillRules: readonly SkillKeywordRule[] | null = null;
 let cachedMultiPartKeywords: readonly string[] | null = null;
 
+function pushUniqueRule(
+  rules: SkillKeywordRule[],
+  seen: Set<string>,
+  rule: SkillKeywordRule,
+): void {
+  const kw = rule.keyword.trim();
+  if (kw.length < 2) return;
+  const dedup = `${kw}::${rule.operatorId}::${rule.action}::${rule.formId ?? ""}`;
+  if (seen.has(dedup)) return;
+  seen.add(dedup);
+  rules.push({ ...rule, keyword: kw });
+}
+
 export function getCatalogSkillRules(): readonly SkillKeywordRule[] {
   if (cachedSkillRules) return cachedSkillRules;
-  const rules: SkillKeywordRule[] = [...EXPLICIT_SKILL_KEYWORDS];
-  if (!isCombatCatalogLoaded()) {
-    return rules.sort((a, b) => b.keyword.length - a.keyword.length);
+  const rules: SkillKeywordRule[] = [];
+  const seen = new Set<string>();
+
+  for (const [opId, aliases] of Object.entries(COMMUNITY_SKILL_ALIASES) as Array<
+    [OperatorId, readonly { keyword: string; action: InstructionActionKind; formId?: string }[]]
+  >) {
+    for (const a of aliases) {
+      pushUniqueRule(rules, seen, {
+        keyword: a.keyword,
+        operatorId: opId,
+        action: a.action,
+        formId: a.formId,
+      });
+    }
   }
-  const catalog = getCombatCatalog();
-  for (const op of Object.values(catalog.operators)) {
-    const addSlot = (
-      entry: (typeof op.skills)["battle"],
-      action: InstructionActionKind,
-    ) => {
-      if (entry.name.length >= 2) {
-        rules.push({ keyword: entry.name, operatorId: op.id, action });
-      }
-      for (const df of entry.dualForms ?? []) {
-        if (df.name.length >= 2) {
-          rules.push({ keyword: df.name, operatorId: op.id, action });
+
+  const catalog = isCombatCatalogLoaded() ? getCombatCatalog() : null;
+  for (const spec of OPERATOR_VARIANT_SPECS) {
+    const varLabel = VARIANT_KEY_LABELS[spec.variantKey];
+    const actLabel = ACTION_KEY_LABELS[spec.variantKey];
+    const baseName = catalog?.operators[spec.operatorId]?.skills[spec.skillSlot].name;
+    if (actLabel) {
+      pushUniqueRule(rules, seen, {
+        keyword: actLabel,
+        operatorId: spec.operatorId,
+        action: spec.action,
+        formId: spec.formId,
+      });
+    }
+    if (varLabel && varLabel !== "二段" && varLabel !== "拾取" && varLabel !== "中止" && varLabel !== "引爆") {
+      pushUniqueRule(rules, seen, {
+        keyword: varLabel,
+        operatorId: spec.operatorId,
+        action: spec.action,
+        formId: spec.formId,
+      });
+    }
+    if (baseName && varLabel) {
+      pushUniqueRule(rules, seen, {
+        keyword: `${baseName} ${varLabel}`,
+        operatorId: spec.operatorId,
+        action: spec.action,
+        formId: spec.formId,
+      });
+    }
+    if (baseName && actLabel && !actLabel.startsWith(baseName)) {
+      pushUniqueRule(rules, seen, {
+        keyword: `${baseName} ${actLabel}`,
+        operatorId: spec.operatorId,
+        action: spec.action,
+        formId: spec.formId,
+      });
+    }
+  }
+
+  if (catalog) {
+    for (const op of Object.values(catalog.operators)) {
+      const addSlot = (
+        entry: (typeof op.skills)["battle"],
+        action: InstructionActionKind,
+      ) => {
+        pushUniqueRule(rules, seen, {
+          keyword: entry.name,
+          operatorId: op.id,
+          action,
+        });
+        for (const df of entry.dualForms ?? []) {
+          pushUniqueRule(rules, seen, {
+            keyword: df.name,
+            operatorId: op.id,
+            action,
+          });
         }
-      }
-    };
-    addSlot(op.skills.battle, "battle");
-    addSlot(op.skills.combo, "combo");
-    addSlot(op.skills.ultimate, "ultimate");
+      };
+      addSlot(op.skills.battle, "battle");
+      addSlot(op.skills.combo, "combo");
+      addSlot(op.skills.ultimate, "ultimate");
+    }
   }
+
   rules.sort((a, b) => b.keyword.length - a.keyword.length);
-  cachedSkillRules = rules;
-  cachedMultiPartKeywords = [
-    ...new Set(
-      rules.map((r) => r.keyword).filter((k) => /[\s,，]/.test(k)),
-    ),
-  ].sort((a, b) => b.length - a.length);
-  return cachedSkillRules;
+  if (catalog) {
+    cachedSkillRules = rules;
+    cachedMultiPartKeywords = [
+      ...new Set(
+        rules.map((r) => r.keyword).filter((k) => /[\s,，]/.test(k)),
+      ),
+    ].sort((a, b) => b.length - a.length);
+  }
+  return rules;
 }
 
 const SPACE_SENTINEL = "\uE000";
@@ -153,7 +241,6 @@ export function shieldMultiPartSkillKeywords(input: string): string {
       (a, b) => b.length - a.length,
     );
 
-  // Preserve compound arcane detonation phrase without hardcoding target status nouns
   let out = input.replace(
     /摧玉网格\s+引爆[^\s|,，;；/、>]*/g,
     (match) => match.replace(/\s+/g, SPACE_SENTINEL),
@@ -187,7 +274,7 @@ export const ACTION_SUFFIX_PATTERNS: ReadonlyArray<{
 }> = [
   { pattern: /^(二段终结技|二段终结|二段大招|二段大|二段|P2|p2)$/i, match: { action: "ultimate_p2" } },
   { pattern: /^(终结技|终结|大招|开大|大|ult|ULT|R|U)$/, match: { action: "ultimate" } },
-  { pattern: /^(二段连携|燎影时刻\s*二段|终结追猎)$/, match: { action: "combo", formId: "rossi_combo_p2" } },
+  { pattern: /^(二段连携|二段连|燎影时刻\s*二段|终结追猎)$/, match: { action: "combo", formId: "rossi_combo_p2" } },
   { pattern: /^(连携技|连携|连|combo|Q|C)$/i, match: { action: "combo" } },
   { pattern: /^(开关战技|开关|穿插开关|姿态中止|中止|停唱|切姿态)$/, match: { action: "battle", formId: "liino_cancel" } },
   { pattern: /^(起墨)$/, match: { action: "battle", formId: "si_ink_open" } },

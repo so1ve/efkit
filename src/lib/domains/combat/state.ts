@@ -82,7 +82,6 @@ function buildExecBase(
     target: { ...state.target, targetCount: sanitizeTargetCount(state.target.targetCount) },
     scenario: state.scenario, timedSeconds: state.timedSeconds,
     mainControlOperatorId: id,
-    mainControlOperator: OPERATOR_META[id].name,
     program: opts.program,
   };
 }
@@ -152,7 +151,6 @@ function sanitizeProgram(raw: unknown, squad: readonly SlotUserInput[]): Program
     out.push({
       slot: slot >= 0 ? slot : clampInt(r.slot, 0, 3, 0),
       operatorId: opId,
-      operatorName: OPERATOR_META[opId].name,
       action: r.action as InstructionActionKind, ...(formId ? { formId } : {}),
       cue: inSet(CUES, r.cue, "on_ready"), cueValue: clampInt(r.cueValue, 0, 12, 0),
       ...(holdKind ? { holdKind } : {}), ...(typeof r.holdMs === "number" ? { holdMs: clampInt(r.holdMs, 100, 20000, 1500) } : {}),

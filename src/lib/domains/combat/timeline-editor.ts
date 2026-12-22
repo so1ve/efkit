@@ -3,6 +3,7 @@ import {
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
+import { formatPaletteMoveLabel } from "#lib/i18n/combat-keys";
 import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
 import type {
   CueConditionKind,
@@ -34,7 +35,7 @@ export function buildOperatorPaletteMoves(
       .map((m) => ({
         action: m.action,
         ...(m.formId ? { formId: m.formId } : {}),
-        label: m.label,
+        label: formatPaletteMoveLabel(m.action, m.variantKey),
       }));
   }
 
@@ -63,16 +64,14 @@ function resolveSlotByOperatorId(
   };
 }
 
-/** Rust `ProgramInstruction` FFI builder — populates `operatorName` ONLY at the FFI boundary. */
 function makeProgramInstruction(
   slot: number,
   operatorId: OperatorId,
-  fields: Omit<ProgramInstruction, "slot" | "operatorId" | "operatorName">,
+  fields: Omit<ProgramInstruction, "slot" | "operatorId">,
 ): ProgramInstruction {
   return {
     slot,
     operatorId,
-    operatorName: OPERATOR_META[operatorId].name,
     ...fields,
   };
 }
@@ -245,7 +244,6 @@ export function patchProgramInstruction(
     ...patch,
     slot: targetOp.slot,
     operatorId: targetOp.operatorId,
-    operatorName: OPERATOR_META[targetOp.operatorId].name,
   };
   return list;
 }

@@ -2,6 +2,7 @@
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
   import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
+  import { formatCycleBadge } from "#lib/i18n/combat-reports";
   import { useCombatUi } from "../context";
   import CombatPlaybackBar from "./CombatPlaybackBar.svelte";
   import CombatStageCanvas from "./CombatStageCanvas.svelte";
@@ -63,7 +64,7 @@
 
 <ResponsiveModal
   bind:open={ui.showStageModal}
-  title="实机轴演示{solution ? ` (${solution.cycleBadge})` : ''}"
+  title="实机轴演示{solution ? ` (${formatCycleBadge(solution.cycleKind, solution.chargeRepeatCount, solution.elapsedMs, solution.combatMs)})` : ''}"
   maxWidth="54rem"
   onClose={() => playback.stop()}
 >

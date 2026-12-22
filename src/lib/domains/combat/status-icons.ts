@@ -1,3 +1,4 @@
+import { formatAttachmentKey, formatFieldKey } from "#lib/i18n/combat-keys";
 import { getSkillImageUrl, getStatusImageUrl } from "#lib/utils/assets/urls";
 import type { Elem } from "./api.gen";
 import { getCombatOperator } from "./catalog";
@@ -204,7 +205,7 @@ export function resolveEnemyOfficialStatusTiles(
   for (const att of enemy.attachments) {
     tiles.push({
       icon: resolveOwnerSkillIcon(att.ownerSlot, "combo", squad),
-      label: att.label,
+      label: formatAttachmentKey(att.key),
       accent: resolveMarkerAccent(att.ownerSlot, att.visualTag, squad),
     });
   }
@@ -214,7 +215,7 @@ export function resolveEnemyOfficialStatusTiles(
       field.remainSec > 0.01 ? ` (${field.remainSec.toFixed(1)}s)` : "";
     tiles.push({
       icon: resolveOwnerSkillIcon(field.ownerSlot, "ultimate", squad),
-      label: `${field.label}${rem}`,
+      label: `${formatFieldKey(field.key)}${rem}`,
       accent: resolveMarkerAccent(field.ownerSlot, field.visualTag, squad),
     });
   }
@@ -268,7 +269,7 @@ const ELEM_HINT_ICONS: Record<Elem, string> = {
 export function resolveCueStatusIcon(
   elemHint?: Elem,
   visualTag?: string,
-  _cueBadge?: string,
+  _cueHintKey?: string,
 ): string | null {
   const tag = visualTag?.trim().toLowerCase() ?? "";
   if (tag && tag !== "inflict" && VISUAL_TAG_ICONS[tag]) {

@@ -2,12 +2,13 @@ import type {
   DijiangManualAssignment,
   DijiangRoomLock,
   DijiangSolveOutput,
+  RoomKey,
 } from "#lib/domains/dijiang/types";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 
 export function toggleOperatorLockInList(
   locks: readonly DijiangRoomLock[],
-  roomKey: DijiangRoomLock["room_key"],
+  roomKey: RoomKey,
   shift: "A" | "B",
   operatorId: OperatorId,
 ): DijiangRoomLock[] {
@@ -47,7 +48,7 @@ export function toggleOperatorLockInList(
 
 export function toggleHourLockInList(
   locks: readonly DijiangRoomLock[],
-  roomKey: DijiangRoomLock["room_key"],
+  roomKey: RoomKey,
   hour: number,
 ): DijiangRoomLock[] {
   const existing = locks.find((l) => l.room_key === roomKey);
@@ -65,7 +66,7 @@ export function buildManualAssignments(
   if (!result?.center) return [];
   return [
     {
-      room_key: "center",
+      room_key: "control_center",
       hour: result.center.hour,
       a: [...result.center.a],
       b: [...result.center.b],
@@ -83,7 +84,7 @@ export function buildManualAssignments(
 
 export function swapOperatorInAssignments(
   assignments: DijiangManualAssignment[],
-  roomKey: string,
+  roomKey: RoomKey,
   shift: "A" | "B",
   oldOperatorId: OperatorId,
   newOperatorId: OperatorId,

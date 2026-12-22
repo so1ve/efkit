@@ -18,6 +18,9 @@
     SECTION_KIND_LABELS,
   } from "#lib/domains/combat/catalog";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
+  import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
+  import { formatBuffKey, formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-keys";
+  import { formatCoverageWarning, formatEnemyBadge, formatMoveBlockReason, formatSpDeltaNote } from "#lib/i18n/combat-reports";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
@@ -62,10 +65,17 @@
       : undefined,
   );
 
-  const activeStance = $derived(
-    cue && solution
-      ? (solution.panels.find((p) => p.operatorId === cue.operatorId)?.activeStance ?? null)
-      : null,
+  const activeStance = $derived.by(() => {
+    if (!cue || !solution) return null;
+    const badge = solution.panels.find((p) => p.operatorId === cue.operatorId)?.stanceBadge;
+    return badge ? ROLE_BADGE_LABELS[badge] : null;
+  });
+  const cueActionLabels = $derived(
+    cue ? formatCueActionLabel(cue.operatorId, cue.action, cue.actionKey, cue.variantKey) : null,
+  );
+  const cueHintText = $derived(cue ? formatCueHint(cue.cueHintKey, cue.cueHintSec) : "");
+  const spDeltaText = $derived(
+    cue ? formatSpDeltaNote(cue.spDelta, cue.spCost, Boolean(cue.blockedReason)) : "",
   );
 
   const triggerRuleText = $derived.by(() => {
@@ -107,12 +117,12 @@
           <button type="button" class="csi-op-btn" onclick={() => ui.openInspector(cue.slot)}>
             <OperatorAvatar name={cue.operatorId} size="xs" />
             <EnhancedImg picture={skillPicture} alt="" class="csi-sk-ic" />
-            <span class="csi-title">{cueOperatorLabel} {cue.actionLabel}</span>
+            <span class="csi-title">{cueOperatorLabel} {cueActionLabels?.actionLabel ?? ""}</span>
           </button>
         {:else}
           <span class="csi-op-btn is-static">
             <OperatorAvatar name={cue.operatorId} size="xs" />
-            <span class="csi-title">{cueOperatorLabel} {cue.actionLabel}</span>
+            <span class="csi-title">{cueOperatorLabel} {cueActionLabels?.actionLabel ?? ""}</span>
           </span>
         {/if}
         <span class="ef-badge">{SECTION_KIND_LABELS[cue.section]}</span>
@@ -132,17 +142,17 @@
     </div>
 
     {#if cue.blockedReason}
-      <div class="csi-alert is-danger"><AlertCircle size={14} /><span>无法施放：{cue.blockedReason}</span></div>
+      <div class="csi-alert is-danger"><AlertCircle size={14} /><span>无法施放：{formatMoveBlockReason(cue.blockedReason)}</span></div>
     {/if}
     {#if cue.coverageWarning}
-      <div class="csi-alert is-warn"><AlertTriangle size={14} /><span>增益中断：{cue.coverageWarning}</span></div>
+      <div class="csi-alert is-warn"><AlertTriangle size={14} /><span>增益中断：{formatCoverageWarning(cue.coverageWarning, cue.operatorId)}</span></div>
     {/if}
 
     <div class="csi-telemetry tabular-nums">
       <div class="csi-tel-items">
         <span>操作时间 <strong class="font-display-num">{(cue.pressElapsedMs / 1000).toFixed(2)}s - {(cue.releaseElapsedMs / 1000).toFixed(2)}s</strong></span>
         <span>停表时间 <strong class="font-display-num">{(cue.pressCombatMs / 1000).toFixed(2)}s</strong>{#if cue.cinematicMs > 0} <small>(播片时停 {(cue.cinematicMs / 1000).toFixed(2)}s)</small>{/if}</span>
-        <span>技力 {formatSpBars(cue.spBefore)} → <strong>{formatSpBars(cue.spAfter)}</strong>{#if cue.spDeltaNote} <small>({cue.spDeltaNote})</small>{/if}</span>
+        <span>技力 {formatSpBars(cue.spBefore)} → <strong>{formatSpBars(cue.spAfter)}</strong>{#if spDeltaText} <small>({spDeltaText})</small>{/if}</span>
         {#if cue.totalDamage > 0}
           <span>本步伤害 <strong class="font-display-num csi-dmg">{formatWan(cue.totalDamage)}</strong></span>
         {/if}
@@ -160,9 +170,9 @@
     <div class="csi-tags-row">
       <div class="csi-badges">
         {#if triggerRuleText}<span class="csi-tag is-ok"><em>触发条件</em>{triggerRuleText}</span>{/if}
-        {#if cue.cueBadge}<span class="csi-tag"><em>本步作用</em>{cue.cueBadge}</span>{/if}
-        {#each cue.enemyBadges as b, bIdx (`eb-${bIdx}`)}<span class="ef-badge">{b}</span>{/each}
-        {#each cue.coveredBuffs as bf, bfIdx (`cb-${bfIdx}`)}<span class="csi-tag is-accent">{bf}</span>{/each}
+        {#if cueHintText}<span class="csi-tag"><em>本步作用</em>{cueHintText}</span>{/if}
+        {#each cue.enemyBadges as b, bIdx (`eb-${bIdx}`)}<span class="ef-badge">{formatEnemyBadge(b)}</span>{/each}
+        {#each cue.coveredBuffs as bf, bfIdx (`cb-${bfIdx}`)}<span class="csi-tag is-accent">{formatBuffKey(bf)}</span>{/each}
         {#if cue.slackMs > 0 && cue.slackMs < 9000}<span class="csi-slack">覆盖余量 {cue.slackMs}ms</span>{/if}
       </div>
 
@@ -201,8 +211,8 @@
       {/if}
     </div>
 
-    {#if cue.primaryBreakdown}<StepDamageBreakdown breakdown={cue.primaryBreakdown} />{/if}
-    {#if cue.reactionBreakdown}<StepDamageBreakdown breakdown={cue.reactionBreakdown} />{/if}
+    {#if cue.primaryBreakdown}<StepDamageBreakdown breakdown={cue.primaryBreakdown} operatorId={cue.operatorId} />{/if}
+    {#if cue.reactionBreakdown}<StepDamageBreakdown breakdown={cue.reactionBreakdown} operatorId={cue.operatorId} />{/if}
   </section>
 {/if}
 

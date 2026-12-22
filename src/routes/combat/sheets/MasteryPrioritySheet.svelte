@@ -9,9 +9,18 @@
   } from "#lib/domains/combat/api.gen";
   import {
     getCombatOperator,
-    RESOLVED_ROLE_LABELS,
     type CombatCatalogOperator,
   } from "#lib/domains/combat/catalog";
+  import {
+    RESOLVED_ROLE_LABELS,
+    ROLE_BADGE_LABELS,
+    SKILL_SLOT_INDEX,
+    SKILL_SLOT_LABELS,
+  } from "#lib/i18n/combat-core";
+  import {
+    formatMasteryExpression,
+    formatSkillMasteryNote,
+  } from "#lib/i18n/combat-reports";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { getSkillPicture } from "#lib/utils/assets/skills";
@@ -43,8 +52,8 @@
   const sortedFocusSkills = $derived.by(() => {
     if (!focusReport) return [];
     return [...focusReport.skills].sort((a, b) => {
-      const ta = a.priorityTier === 0 ? 99 : a.priorityTier;
-      const tb = b.priorityTier === 0 ? 99 : b.priorityTier;
+      const ta = a.rank === 0 ? 99 : a.rank;
+      const tb = b.rank === 0 ? 99 : b.rank;
       if (ta !== tb) return ta - tb;
       return b.teamDpsGainPct - a.teamDpsGainPct;
     });
@@ -57,7 +66,7 @@
   function getTiers(report: OperatorMasteryPriorityReport): SkillMasteryEntryReport[][] {
     const out: SkillMasteryEntryReport[][] = [];
     for (const t of [1, 2, 3]) {
-      const group = report.skills.filter((s) => s.priorityTier === t);
+      const group = report.skills.filter((s) => s.rank === t);
       if (group.length > 0) out.push(group);
     }
     return out;
@@ -74,9 +83,9 @@
   function upgradeSkillToM3(sk: SkillMasteryEntryReport) {
     if (!focusSlot) return;
     const next: [number, number, number, number] = [...focusSlot.skillLevels];
-    next[sk.skillIndex] = 12;
+    next[SKILL_SLOT_INDEX[sk.skillSlot]] = 12;
     store.updateSlot(activeSlotIdx, { skillLevels: next }, true);
-    toast.success(`已将「${OPERATOR_META[focusSlot.operatorId].name}」${sk.slotLabel}升至专三`);
+    toast.success(`已将「${OPERATOR_META[focusSlot.operatorId].name}」${SKILL_SLOT_LABELS[sk.skillSlot]}升至专三`);
   }
 </script>
 
@@ -85,25 +94,27 @@
   {const op = $derived(getCombatOperator(rep.operatorId))}
   <div class="mps-chain">
     {#if tiers.length === 0}
-      <span class="mps-muted">{rep.expression}</span>
+      <span class="mps-muted">{formatMasteryExpression(rep.tierGroups)}</span>
     {:else}
       {#each tiers as group, gIdx (gIdx)}
         {#if gIdx > 0}
           <span aria-label="高于" class="mps-gt font-display-num">&gt;</span>
         {/if}
-        {#each group as entry, eIdx (entry.slotKey)}
-          {const iconPic = $derived(getSkillPicture(skillIconForKey(op, entry.slotKey)))}
+        {#each group as entry, eIdx (entry.skillSlot)}
+          {const iconPic = $derived(getSkillPicture(skillIconForKey(op, entry.skillSlot)))}
+          {const slotLabel = $derived(SKILL_SLOT_LABELS[entry.skillSlot])}
+          {const skName = $derived(op ? op.skills[entry.skillSlot].name : slotLabel)}
           {#if eIdx > 0}
             <span aria-label="同优先级" title="同优先级，无严格先后顺序" class="mps-eq font-display-num">=</span>
           {/if}
           <span
-            title="{entry.slotLabel} ({entry.skillName}): 全队 +{entry.teamDpsGainPct.toFixed(1)}% / {entry.highlightNote}"
+            title="{slotLabel} ({skName}): 全队 +{entry.teamDpsGainPct.toFixed(1)}% / {formatSkillMasteryNote(entry)}"
             class={["mps-pill", gIdx === 0 && "is-top"]}
           >
-            <span class={["mps-ring", `slot-${entry.slotKey}`]}>
+            <span class={["mps-ring", `slot-${entry.skillSlot}`]}>
               {#if iconPic}<EnhancedImg picture={iconPic} alt="" class="mps-ring-ic" />{/if}
             </span>
-            <span>{entry.slotLabel}</span>
+            <span>{slotLabel}</span>
           </span>
         {/each}
       {/each}
@@ -117,19 +128,19 @@
       {const rep = $derived(masteryList.find((m) => m.slot === idx))}
       {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
       {#if rep}
-        {const skipped = $derived(rep.skills.filter((s) => s.priorityTier === 0))}
+        {const skipped = $derived(rep.skills.filter((s) => s.rank === 0))}
         <button type="button" class={["ef-subcard mps-mcard", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
           <div class="mps-mtop">
             <div class="mps-op-id">
               <OperatorAvatar name={slot.operatorId} size="xs" />
               <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-              <span class="mps-role">{rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+              <span class="mps-role">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
             </div>
             <span class="mps-gain font-display-num">+{rep.fullM3TeamGainPct.toFixed(1)}%</span>
           </div>
           {@render priorityChain(rep)}
           {#if skipped.length > 0}
-            <div class="mps-skip">可缓: {skipped.map((s) => s.slotLabel).join(" / ")}</div>
+            <div class="mps-skip">可缓: {skipped.map((s) => SKILL_SLOT_LABELS[s.skillSlot]).join(" / ")}</div>
           {/if}
         </button>
       {/if}
@@ -151,17 +162,17 @@
           {const rep = $derived(masteryList.find((m) => m.slot === idx))}
           {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
           {#if rep}
-            {const skipped = $derived(rep.skills.filter((s) => s.priorityTier === 0))}
+            {const skipped = $derived(rep.skills.filter((s) => s.rank === 0))}
             <tr class={["mps-row", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
               <td class="nowrap">
                 <div class="mps-op-id">
                   <OperatorAvatar name={slot.operatorId} size="xs" />
                   <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-                  <span class="mps-role">{rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+                  <span class="mps-role">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
                 </div>
               </td>
               <td>{@render priorityChain(rep)}</td>
-              <td class="mps-muted-sm">{skipped.length > 0 ? skipped.map((s) => s.slotLabel).join(" / ") : "四技能均有效"}</td>
+              <td class="mps-muted-sm">{skipped.length > 0 ? skipped.map((s) => SKILL_SLOT_LABELS[s.skillSlot]).join(" / ") : "四技能均有效"}</td>
               <td class="r mps-gain-lg font-display-num">+{rep.fullM3TeamGainPct.toFixed(1)}%</td>
             </tr>
           {/if}
@@ -172,11 +183,11 @@
 
   {#if focusReport && focusSlot}
     <div class="ef-resp-cards tabular-nums">
-      {#each sortedFocusSkills as sk (`m-sk-${sk.slotKey}`)}
+      {#each sortedFocusSkills as sk (`m-sk-${sk.skillSlot}`)}
         <MasterySkillRow
           skill={sk}
           operator={focusOp}
-          currentLevel={focusSlot.skillLevels[sk.skillIndex] ?? 12}
+          currentLevel={focusSlot.skillLevels[SKILL_SLOT_INDEX[sk.skillSlot]] ?? 12}
           {maxSkillGain}
           variant="card"
           onUpgradeM3={() => upgradeSkillToM3(sk)}
@@ -198,11 +209,11 @@
           </tr>
         </thead>
         <tbody>
-          {#each sortedFocusSkills as sk (sk.slotKey)}
+          {#each sortedFocusSkills as sk (sk.skillSlot)}
             <MasterySkillRow
               skill={sk}
               operator={focusOp}
-              currentLevel={focusSlot.skillLevels[sk.skillIndex] ?? 12}
+              currentLevel={focusSlot.skillLevels[SKILL_SLOT_INDEX[sk.skillSlot]] ?? 12}
               {maxSkillGain}
               variant="row"
               onUpgradeM3={() => upgradeSkillToM3(sk)}

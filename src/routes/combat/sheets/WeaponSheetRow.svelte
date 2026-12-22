@@ -9,6 +9,7 @@
   import { formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { efDraggable } from "#lib/utils/dnd.svelte";
+  import { formatWeaponDisplayName, formatWeaponSkillSummary } from "#lib/i18n/combat-reports";
   import { formatWan, rarityColorVar } from "#lib/utils/format";
   import DeltaBarCell from "./DeltaBarCell.svelte";
   import PotentialSelectCell from "./PotentialSelectCell.svelte";
@@ -44,6 +45,8 @@
 
   const wMeta = $derived(isCombatCatalogLoaded() ? getCombatCatalog().weapons[row.weaponId] : undefined);
   const wPic = $derived(getWeaponPicture(wMeta?.icon));
+  const weaponName = $derived(wMeta?.name ?? formatWeaponDisplayName(row.weaponId));
+  const skillSummary = $derived(formatWeaponSkillSummary(row.weaponId));
   const pct = $derived(metricBasis === "personal" ? activeTier.relPersonalPct : activeTier.relTeamPct);
   const minPct = $derived(metricBasis === "personal" ? (minTier?.relPersonalPct ?? pct) : (minTier?.relTeamPct ?? pct));
   const maxPct = $derived(metricBasis === "personal" ? (maxTier?.relPersonalPct ?? pct) : (maxTier?.relTeamPct ?? pct));
@@ -55,22 +58,22 @@
     payload: {
       channel: "combat-weapon",
       weaponId: row.weaponId,
-      weaponName: row.weaponName,
+      weaponName: weaponName,
       weaponType,
       weaponRanks: [...activeTier.weaponRanks],
     },
-    ghost: { kind: "pill", badge: "武器", label: `${row.weaponName} ${formatWeaponPotentialLabel(pot)}` },
+    ghost: { kind: "pill", badge: "武器", label: `${weaponName} ${formatWeaponPotentialLabel(pot)}` },
   })}
 >
   <td>
     <div class="wsr-cell">
       <DragGrip title="拖动武器到上方干员标签即可换上" />
       {#if wPic}
-        <EnhancedImg picture={wPic} alt={row.weaponName} class="wsr-icon" />
+        <EnhancedImg picture={wPic} alt={weaponName} class="wsr-icon" />
       {/if}
       <div class="wsr-meta">
         <div class="wsr-name-row">
-          <strong>{row.weaponName}</strong>
+          <strong>{weaponName}</strong>
           <span class="wsr-rarity" style:color={rarityColorVar(row.rarity)}>{row.rarity}★</span>
           {#if row.isSignature}
             <span class="wsr-badge is-sig">首推</span>
@@ -81,15 +84,15 @@
             <span class="wsr-badge is-ink">当前武器</span>
           {/if}
         </div>
-        {#if row.skillSummary}
-          <div class="wsr-sum">{row.skillSummary}</div>
+        {#if skillSummary}
+          <div class="wsr-sum">{skillSummary}</div>
         {/if}
       </div>
     </div>
   </td>
   <td class="c nowrap">
     <PotentialSelectCell
-      weaponName={row.weaponName}
+      weaponName={weaponName}
       value={pot}
       isOverridden={isRowOverridden}
       onchange={onChangePot}

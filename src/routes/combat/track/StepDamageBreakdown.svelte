@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { DamageBreakdownReport } from "#lib/domains/combat/api.gen";
+  import { formatHitKey } from "#lib/i18n/combat-keys";
+  import { formatBaseAtkFormula, formatModifierSource } from "#lib/i18n/combat-reports";
   import { formatWan } from "#lib/utils/format";
 
-  let { breakdown }: { breakdown: DamageBreakdownReport } = $props();
+  let { breakdown, operatorId }: { breakdown: DamageBreakdownReport; operatorId?: string } = $props();
 
   let open = $state(false);
   const hasSources = $derived(
@@ -16,11 +18,11 @@
 <div class="sdb-root tabular-nums">
   <div class="sdb-line">
     <div class="sdb-expr">
-      <strong>{breakdown.hitLabel}</strong>
+      <strong>{formatHitKey(breakdown.hitKey, operatorId)}</strong>
       {#if breakdown.isFixedTrueDmg}
-        <span>{breakdown.atkFormulaNote}</span>
+        <span>固定真实伤害（无视防御与抗性）</span>
       {:else}
-        <span>实战攻 <b>{Math.round(breakdown.runtimeAtk).toLocaleString()}</b></span>
+        <span title={formatBaseAtkFormula(breakdown)}>实战攻 <b>{Math.round(breakdown.runtimeAtk).toLocaleString()}</b></span>
         <em>x</em><span>倍率 <b>{(breakdown.skillMultiplier * 100).toFixed(0)}%</b></span>
         {#if breakdown.artsIntensityMult > 1.001}
           <em>x</em><span>技艺 <b>{breakdown.artsIntensityMult.toFixed(2)}</b></span>
@@ -51,16 +53,16 @@
   {#if open && hasSources}
     <div class="sdb-src">
       {#if breakdown.dmgBonusSources.length > 0}
-        <div>增伤：{breakdown.dmgBonusSources.join(" + ")}</div>
+        <div>增伤：{breakdown.dmgBonusSources.map(formatModifierSource).join(" + ")}</div>
       {/if}
       {#if breakdown.ampSources.length > 0}
-        <div>增幅：{breakdown.ampSources.join(" + ")}</div>
+        <div>增幅：{breakdown.ampSources.map(formatModifierSource).join(" + ")}</div>
       {/if}
       {#if breakdown.vulnSources.length > 0}
-        <div>脆弱：{breakdown.vulnSources.join(" + ")}</div>
+        <div>脆弱：{breakdown.vulnSources.map(formatModifierSource).join(" + ")}</div>
       {/if}
       {#if breakdown.resSources.length > 0}
-        <div>减抗：{breakdown.resSources.join(" + ")}</div>
+        <div>减抗：{breakdown.resSources.map(formatModifierSource).join(" + ")}</div>
       {/if}
     </div>
   {/if}

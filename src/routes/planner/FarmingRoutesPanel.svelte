@@ -4,6 +4,7 @@
   import { matchBossIdsInText } from "#lib/components/game/enemy-avatar";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import { getEssenceCatalog, termName } from "#lib/domains/essence/catalog";
+  import { formatDijiangGoal } from "#lib/i18n/dijiang";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
@@ -23,9 +24,9 @@
     activeQueueWeaponIds.filter((id) => !essenceGradSet.has(id)).length,
   );
   const growKinds = $derived([
-    { label: "晶植", key: "crystal" as const, plots: dijiangStore.config.grow.crystal },
-    { label: "菌类", key: "fungus" as const, plots: dijiangStore.config.grow.fungus },
-    { label: "矿物", key: "mineral" as const, plots: dijiangStore.config.grow.mineral },
+    { label: formatDijiangGoal("crystal"), key: "crystal" as const, plots: dijiangStore.config.grow.crystal },
+    { label: formatDijiangGoal("fungus"), key: "fungus" as const, plots: dijiangStore.config.grow.fungus },
+    { label: formatDijiangGoal("mineral"), key: "mineral" as const, plots: dijiangStore.config.grow.mineral },
   ]);
 </script>
 

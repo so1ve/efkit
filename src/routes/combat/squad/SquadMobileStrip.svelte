@@ -11,6 +11,7 @@
   } from "#lib/domains/combat/catalog";
   import { countSlotOverrides } from "#lib/domains/combat/loadout";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
@@ -63,8 +64,8 @@
       )}
       {const hasManualLock = $derived(countSlotOverrides(slot.userInput) > 0)}
       {const roleText = $derived(
-        panel?.activeStance ||
-          roleRep?.badge ||
+        (panel?.stanceBadge ? ROLE_BADGE_LABELS[panel.stanceBadge] : null) ||
+          (roleRep?.badge ? ROLE_BADGE_LABELS[roleRep.badge] : null) ||
           RESOLVED_ROLE_LABELS[roleRep?.resolved ?? "sub_core"],
       )}
       <button

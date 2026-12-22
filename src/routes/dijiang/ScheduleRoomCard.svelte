@@ -8,13 +8,13 @@
     Plus,
     Unlock,
   } from "@lucide/svelte";
-  import type { Category, DijiangRoomLock } from "#lib/domains/dijiang/types";
+  import type { Category, RoomKey } from "#lib/domains/dijiang/types";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { useDijiangUi } from "./context";
   import ScheduleOperatorSlot from "./ScheduleOperatorSlot.svelte";
 
   export interface ScheduleRoomCardData {
-    roomKey: DijiangRoomLock["room_key"];
+    roomKey: RoomKey;
     label: string;
     category: Category | "center";
     hour: number;

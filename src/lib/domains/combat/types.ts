@@ -40,7 +40,7 @@ export interface SlotUserInput {
   extraUltCharge: number;
   extraArtsIntensity: number;
 }
-export interface ResolvedSlotLoadout extends Omit<SlotLoadoutInput, "operatorId" | "operatorName"> {
+export interface ResolvedSlotLoadout extends Omit<SlotLoadoutInput, "operatorId"> {
   operatorId: OperatorId;
   weaponSource: GearOverrideSource;
   suitSource: GearOverrideSource;

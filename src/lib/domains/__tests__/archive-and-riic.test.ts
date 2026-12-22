@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 import { buildEfkitArchive, parseImportedArchive } from "#lib/domains/archive";
 import { createDefaultCombatState } from "#lib/domains/combat/state";
 import { parseRiicWebImport } from "#lib/domains/dijiang/riic-import";
-import { defaultDijiangConfig } from "#lib/domains/dijiang/types";
+import { defaultDijiangConfig, sanitizeDijiangConfig } from "#lib/domains/dijiang/types";
+import {
+  formatDijiangError,
+  formatDijiangGoal,
+  formatDijiangNote,
+  formatDijiangRoom,
+  formatGrowOutputName,
+  formatMoodState,
+} from "#lib/i18n/dijiang";
 import { defaultEssenceState } from "#lib/domains/essence/catalog";
 import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import { createGoalForOperator, defaultPlannerState } from "#lib/domains/planner/goal";
@@ -24,6 +32,14 @@ describe("archive export/import & RIIC-Web import adapter", () => {
         ...defaultDijiangConfig(),
         assist: true,
         mfg: ["op_exp", "op_exp"] as ["op_exp", "op_exp"],
+        locks: [
+          {
+            room_key: "reception" as const,
+            hour: 12,
+            locked_a: [OPERATOR_ID.laevatain],
+            locked_b: [],
+          },
+        ],
       },
       planner: { ...defaultPlannerState(), goals: [goal], dailySanity: 240 },
       essence: {
@@ -48,6 +64,14 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     expect(parsed.snapshot.inventory).toEqual(snapshot.inventory);
     expect(parsed.snapshot.dijiang.assist).toBe(true);
     expect(parsed.snapshot.dijiang.mfg).toEqual(["op_exp", "op_exp"]);
+    expect(parsed.snapshot.dijiang.locks).toEqual([
+      {
+        room_key: "reception",
+        hour: 12,
+        locked_a: [OPERATOR_ID.laevatain],
+        locked_b: [],
+      },
+    ]);
     expect(parsed.snapshot.planner.goals.length).toBe(1);
     expect(parsed.snapshot.planner.goals[0].operatorId).toBe(OPERATOR_ID.laevatain);
     expect(parsed.snapshot.essence.mode).toBe("raw");
@@ -83,5 +107,38 @@ describe("archive export/import & RIIC-Web import adapter", () => {
       essence: defaultEssenceState(),
       combat: createDefaultCombatState(),
     })).toThrow();
+  });
+
+  it("validates structured RoomKey locks and formats Dijiang i18n labels/diagnostics", () => {
+    const cfg = sanitizeDijiangConfig({
+      locks: [
+        { room_key: "control_center", hour: 10, locked_a: [OPERATOR_ID.laevatain], locked_b: ["invalid_id"] },
+        { room_key: "center", hour: 12, locked_a: [OPERATOR_ID.perlica], locked_b: [] },
+      ],
+    });
+    expect(cfg.locks).toEqual([
+      { room_key: "control_center", hour: 10, locked_a: [OPERATOR_ID.laevatain], locked_b: [] },
+    ]);
+
+    expect(formatDijiangRoom("control_center")).toBe("总控中枢");
+    expect(formatDijiangRoom("reception")).toBe("会客室");
+    expect(formatDijiangRoom("manufacture1")).toBe("制造舱 Ⅰ");
+    expect(formatDijiangGoal("crystal")).toBe("晶植");
+    expect(formatGrowOutputName("crystal", "gold")).toBe("金色晶植");
+    expect(formatMoodState("burnout")).toBe("心情耗尽");
+    expect(
+      formatDijiangError({
+        code: "duplicate_locked_operator",
+        room: "reception",
+        operator_id: OPERATOR_ID.laevatain,
+      }),
+    ).toContain(OPERATOR_META[OPERATOR_ID.laevatain].name);
+    expect(
+      formatDijiangNote({
+        code: "room_exceeds_slots",
+        room: "manufacture1",
+        limit: 3,
+      }),
+    ).toContain("制造舱 Ⅰ");
   });
 });

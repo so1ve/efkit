@@ -1,12 +1,12 @@
 <script lang="ts">
   import { AlertCircle, ShieldCheck } from "@lucide/svelte";
-  import { CLUE_LABELS } from "#lib/domains/dijiang/catalog";
   import type {
     ClueBalanceMode,
     CluePolicy,
     DijiangClueDistribution,
   } from "#lib/domains/dijiang/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { DIJIANG_CLUE_LABELS, formatDijiangRoom } from "#lib/i18n/dijiang";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
 
   let {
@@ -78,7 +78,7 @@
   </section>
 
   {#if !distribution}
-    <div class="ef-empty">当前会客室未开启或尚未求解。</div>
+    <div class="ef-empty">当前{formatDijiangRoom("reception")}未开启或尚未求解。</div>
   {:else}
     <section class="ef-panel ef-panel--clip">
       <div class="ef-panel-head">
@@ -97,7 +97,7 @@
         {#each distribution.per_clue as val, idx (idx)}
           {const share = $derived(distribution.total_daily > 1e-6 ? (val / distribution.total_daily) * 100 : 0)}
           <div class="cd-bar-row">
-            <span class="cd-bar-label">{CLUE_LABELS[idx] ?? `线索 ${idx + 1}`}</span>
+            <span class="cd-bar-label">{DIJIANG_CLUE_LABELS[idx] ?? `线索 ${idx + 1}`}</span>
             <div class="cd-bar-track">
               <div
                 class={["cd-bar-fill", idx === 6 && distribution.clue7_boosted && "is-c7"]}
@@ -110,11 +110,11 @@
       </div>
       {#if distribution.active_boosters.length > 0}
         <div class="cd-ops">
-          {#each distribution.active_boosters as op (`${op.operatorId}-${op.shift}`)}
+          {#each distribution.active_boosters as op (`${op.operator_id}-${op.shift}`)}
             <div class="cd-op-chip">
-              <OperatorAvatar name={op.operatorId} size="xs" />
-              <span>{OPERATOR_META[op.operatorId].name}</span>
-              <span class="cd-muted">{op.shift}班 线索{op.clue_index + 1}</span>
+              <OperatorAvatar name={op.operator_id} size="xs" />
+              <span>{OPERATOR_META[op.operator_id].name}</span>
+              <span class="cd-muted">{op.shift}班 线索{op.clue_index}</span>
             </div>
           {/each}
         </div>

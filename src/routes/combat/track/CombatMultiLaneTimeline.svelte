@@ -1,6 +1,8 @@
 <script lang="ts">
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
-  import type { BuffCoverageSpan, CueInstructionReport } from "#lib/domains/combat/api.gen";
+  import type { BuffCategory, BuffCoverageSpan, CueInstructionReport } from "#lib/domains/combat/api.gen";
+  import { formatBuffKey, formatCueActionLabel } from "#lib/i18n/combat-keys";
+  import { formatPhaseTitle } from "#lib/i18n/combat-reports";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
@@ -58,7 +60,7 @@
         if (isBurst) burstNo += 1;
         out.push({
           key: sec.key,
-          title: isBurst && totalBursts > 1 ? `第 ${burstNo} 轮爆发` : sec.title,
+          title: isBurst && totalBursts > 1 ? `第 ${burstNo} 轮爆发` : formatPhaseTitle(sec),
           isBurst,
           startMs: sec.startElapsedMs,
           endMs: sec.endElapsedMs,
@@ -79,10 +81,10 @@
     return list;
   });
 
-  function buffScore(label: string, cat: string) {
-    if (/笔意|记录|真伤/.test(label)) return 100;
-    if (/脆弱|减抗|无视|破防|碎甲|失衡|导电|腐蚀/.test(label)) return 85;
-    if (/增幅|铁誓|连击|全队/.test(label) || cat === "amp") return 70;
+  function buffScore(cat: BuffCategory | undefined) {
+    if (cat === "pool") return 100;
+    if (cat === "vuln" || cat === "shred") return 85;
+    if (cat === "amp" || cat === "field") return 70;
     return 45;
   }
 
@@ -91,12 +93,13 @@
     const byLabel = new Map<string, BuffCoverageSpan[]>();
     for (const sp of ml.buffSpans) {
       if (sp.endElapsedMs <= sp.startElapsedMs + 80) continue;
-      const arr = byLabel.get(sp.label);
+      const label = formatBuffKey(sp.buffKey);
+      const arr = byLabel.get(label);
       if (arr) arr.push(sp);
-      else byLabel.set(sp.label, [sp]);
+      else byLabel.set(label, [sp]);
     }
     return [...byLabel.entries()]
-      .sort((a, b) => buffScore(b[0], b[1][0]?.category ?? "") - buffScore(a[0], a[1][0]?.category ?? ""))
+      .sort((a, b) => buffScore(b[1][0]?.category) - buffScore(a[1][0]?.category))
       .slice(0, 8);
   });
 
@@ -133,7 +136,7 @@
         {#if inspectedCue}
           <span class="cml-insp tabular-nums">
             <strong class="font-display-num">{inspectedCue.pressNumber != null ? `#${inspectedCue.pressNumber}` : "停手"}</strong>
-            <span>{resolveOperatorName(inspectedCue.operatorId)} {inspectedCue.actionLabel}</span>
+            <span>{resolveOperatorName(inspectedCue.operatorId)} {formatCueActionLabel(inspectedCue.operatorId, inspectedCue.action, inspectedCue.actionKey, inspectedCue.variantKey).actionLabel}</span>
             <small>{(inspectedCue.pressElapsedMs / 1000).toFixed(2)}s{inspectedCue.totalDamage > 0 ? ` / ${formatWan(inspectedCue.totalDamage)}` : ""}</small>
           </span>
         {/if}

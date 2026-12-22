@@ -6,6 +6,7 @@
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { efDraggable } from "#lib/utils/dnd.svelte";
+  import { formatSuitDisplayName } from "#lib/i18n/combat-reports";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import DeltaBarCell from "./DeltaBarCell.svelte";
@@ -30,27 +31,34 @@
   );
   const forge = $derived(focusSlot.equipForge ?? 3);
 
+  function suitMeta(s: SuitTableRowReport) {
+    const suitName = formatSuitDisplayName(s.suitId, "散搭极品 (无套装)");
+    const equipSummary = s.chargePieces > 0 ? `含 ${s.chargePieces} 件充能部位` : "全直伤输出部位";
+    return { suitName, equipSummary };
+  }
+
   function applySuit(s: SuitTableRowReport) {
-    store.applyTableEquips(activeSlotIdx, s.equipIds, s.suitName);
+    store.applyTableEquips(activeSlotIdx, s.equipIds, suitMeta(s).suitName);
   }
 </script>
 
 <div class="scs-root">
   <div class="ef-resp-cards tabular-nums">
-    {#each rows as s, idx (`m-suit-${s.suitId}-${idx}`)}
+    {#each rows as s, idx (`m-suit-${s.suitId ?? "scatter"}-${idx}`)}
       {const pct = $derived(metricBasis === "personal" ? s.relPersonalPct : s.relTeamPct)}
       {const suitPic = $derived(getEquipPicture(resolveSuitIcon(s.suitId)))}
+      {const meta = $derived(suitMeta(s))}
       <div class={["ef-subcard", s.isCurrent && "is-cur"]}>
         <div class="scs-mtop">
           <div class="scs-mleft">
             <div class="scs-title">
-              <EnhancedImg picture={suitPic} alt={s.suitName} class="scs-sicon" />
-              <strong>{s.suitName}</strong>
+              <EnhancedImg picture={suitPic} alt={meta.suitName} class="scs-sicon" />
+              <strong>{meta.suitName}</strong>
               {#if s.isCurrent}<span class="ef-badge ef-badge--dark">当前</span>{/if}
             </div>
             <div class="scs-strip">
               <EquipThumbStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
-              <span class="ef-trunc scs-sum">{s.equipSummary}</span>
+              <span class="ef-trunc scs-sum">{meta.equipSummary}</span>
             </div>
           </div>
           {#if s.isCurrent}
@@ -94,26 +102,27 @@
         </tr>
       </thead>
       <tbody>
-        {#each rows as s, idx (`${s.suitId}-${idx}`)}
+        {#each rows as s, idx (`${s.suitId ?? "scatter"}-${idx}`)}
           {const pct = $derived(metricBasis === "personal" ? s.relPersonalPct : s.relTeamPct)}
           {const suitPic = $derived(getEquipPicture(resolveSuitIcon(s.suitId)))}
+          {const meta = $derived(suitMeta(s))}
           <tr
             class={s.isCurrent ? "is-cur" : ""}
             {@attach efDraggable({
-              payload: { channel: "combat-suit", suitId: s.suitId, suitName: s.suitName, equipIds: [...s.equipIds] },
-              ghost: { kind: "pill", badge: "套装", label: s.suitName },
+              payload: { channel: "combat-suit", suitId: s.suitId ?? "scatter", suitName: meta.suitName, equipIds: [...s.equipIds] },
+              ghost: { kind: "pill", badge: "套装", label: meta.suitName },
             })}
           >
             <td>
               <div class="scs-title">
                 <DragGrip title="拖动此套装搭配到干员标签即可换上并锁定" />
-                <EnhancedImg picture={suitPic} alt={s.suitName} class="scs-sicon" />
-                <strong>{s.suitName}</strong>
+                <EnhancedImg picture={suitPic} alt={meta.suitName} class="scs-sicon" />
+                <strong>{meta.suitName}</strong>
                 {#if s.isCurrent}<span class="ef-badge ef-badge--dark">当前</span>{/if}
               </div>
               <div class="scs-strip">
                 <EquipThumbStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
-                <span class="scs-dsum">{s.equipSummary}</span>
+                <span class="scs-dsum">{meta.equipSummary}</span>
               </div>
             </td>
             <td class="r scs-sec">{Math.round(s.panelAtk).toLocaleString()}</td>

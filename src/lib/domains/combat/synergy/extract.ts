@@ -3,10 +3,24 @@ import {
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
+import {
+  COMBO_TRIGGER_LABELS,
+  isFinalStrikeComboTrigger,
+  isReactiveComboTrigger,
+  RESOLVED_ROLE_LABELS,
+  ROLE_BADGE_LABELS,
+} from "#lib/i18n/combat-core";
+import {
+  formatBuffKey,
+  formatCueActionLabel,
+} from "#lib/i18n/combat-keys";
+import { formatBuffCoverageValue } from "#lib/i18n/combat-reports";
 import type {
   BuffCoverageSpan,
+  ComboTriggerKind,
   CueInstructionReport,
   OperatorPanelReport,
+  SlotRoleReport,
   TierSolutionReport,
 } from "../api.gen";
 import {
@@ -26,7 +40,7 @@ import type {
 
 interface PromptOpening {
   slot: number;
-  reason: string;
+  trigger: ComboTriggerKind;
   openedElapsedMs: number;
   controllerSlot: number;
 }
@@ -42,19 +56,6 @@ function resolveSlotOperatorId(
     squad[0]?.operatorId ??
     OPERATOR_ID.endministrator
   );
-}
-
-function cleanTriggerHint(raw: string): string {
-  const cleaned = raw
-    .replace(/\{trigger_hp_ratio:0%\}/g, "阈值")
-    .replace(/\{count:0\}/g, "指定")
-    .replace(/\{[^{}]+\}/g, "")
-    .trim();
-  return cleaned || "满足队伍附着、异常或破防前置条件后触发。";
-}
-
-function isReactiveHitHint(hint: string): boolean {
-  return hint.includes("受到攻击") || hint.includes("敌人开始蓄力");
 }
 
 function mergeIntervalsMs(intervals: Array<[number, number]>): number {
@@ -89,7 +90,12 @@ function shortActionLabel(cue: CueInstructionReport): string {
     case "plunge":
       return "下落";
     default:
-      return cue.shortLabel || cue.actionLabel;
+      return formatCueActionLabel(
+        cue.operatorId,
+        cue.action,
+        cue.actionKey,
+        cue.variantKey,
+      ).shortLabel;
   }
 }
 
@@ -108,7 +114,10 @@ function isTeamSynergyBuffSpan(
 
 function extractPromptOpenings(solution: TierSolutionReport): PromptOpening[] {
   const openings: PromptOpening[] = [];
-  const prevBySlot = new Map<number, { remainSec: number; reason: string }>();
+  const prevBySlot = new Map<
+    number,
+    { remainSec: number; trigger: ComboTriggerKind }
+  >();
 
   for (const kf of solution.multiLane.hudKeyframes) {
     const curSlots = new Set<number>();
@@ -117,17 +126,17 @@ function extractPromptOpenings(solution: TierSolutionReport): PromptOpening[] {
       const prev = prevBySlot.get(p.slot);
       const isFresh =
         !prev ||
-        prev.reason !== p.reason ||
+        prev.trigger !== p.trigger ||
         p.remainSec > prev.remainSec + 0.18;
       if (isFresh) {
         openings.push({
           slot: p.slot,
-          reason: p.reason,
+          trigger: p.trigger,
           openedElapsedMs: kf.elapsedMs,
           controllerSlot: kf.controllerSlot,
         });
       }
-      prevBySlot.set(p.slot, { remainSec: p.remainSec, reason: p.reason });
+      prevBySlot.set(p.slot, { remainSec: p.remainSec, trigger: p.trigger });
     }
     for (const slot of [...prevBySlot.keys()]) {
       if (!curSlots.has(slot)) {
@@ -144,6 +153,7 @@ function resolveTriggerSource(
   opening: PromptOpening | undefined,
   squad: readonly OperatorCombatLoadout[],
   solution: TierSolutionReport,
+  roleBySlot: ReadonlyMap<number, SlotRoleReport>,
   panelBySlot: ReadonlyMap<number, OperatorPanelReport>,
 ): {
   fromSlot: number;
@@ -152,12 +162,19 @@ function resolveTriggerSource(
   reason: string;
   hasRuntimePromptReason: boolean;
 } {
-  const hasRuntimePromptReason = Boolean(opening?.reason);
-  const comboOpId = resolveSlotOperatorId(squad, comboCue.slot, comboCue.operatorId);
+  const hasRuntimePromptReason = Boolean(opening);
+  const comboOpId = resolveSlotOperatorId(
+    squad,
+    comboCue.slot,
+    comboCue.operatorId,
+  );
+  const trigger = opening?.trigger ?? roleBySlot.get(comboCue.slot)?.comboTrigger;
   const catOp = getCombatOperator(comboOpId);
-  const activeStance = panelBySlot.get(comboCue.slot)?.activeStance;
-  const fallbackTrigger = resolveInterpolatedTriggerHint(catOp, undefined, activeStance);
-  const reason = opening?.reason || fallbackTrigger;
+  const stanceBadge = panelBySlot.get(comboCue.slot)?.stanceBadge;
+  const activeStanceLabel = stanceBadge ? ROLE_BADGE_LABELS[stanceBadge] : null;
+  const reason = trigger
+    ? COMBO_TRIGGER_LABELS[trigger]
+    : resolveInterpolatedTriggerHint(catOp, undefined, activeStanceLabel);
   const openMs = opening?.openedElapsedMs ?? comboCue.pressElapsedMs;
   const ctrlSlot = opening?.controllerSlot ?? solution.mainControlSlot;
   const ctrlOpId = resolveSlotOperatorId(
@@ -166,11 +183,7 @@ function resolveTriggerSource(
     solution.mainControlOperatorId,
   );
 
-  if (
-    reason.includes("重击") ||
-    reason.includes("处决") ||
-    reason.includes("终结一击")
-  ) {
+  if (trigger && isFinalStrikeComboTrigger(trigger)) {
     return {
       fromSlot: ctrlSlot,
       fromOperatorId: ctrlOpId,
@@ -180,7 +193,7 @@ function resolveTriggerSource(
     };
   }
 
-  if (reason.includes("连携") && !reason.includes("触发")) {
+  if (trigger === "ally_combo_hit") {
     const priorCombo = [...solution.cues]
       .reverse()
       .find(
@@ -193,7 +206,11 @@ function resolveTriggerSource(
     if (priorCombo) {
       return {
         fromSlot: priorCombo.slot,
-        fromOperatorId: resolveSlotOperatorId(squad, priorCombo.slot, priorCombo.operatorId),
+        fromOperatorId: resolveSlotOperatorId(
+          squad,
+          priorCombo.slot,
+          priorCombo.operatorId,
+        ),
         sourceAction: "连携",
         reason,
         hasRuntimePromptReason,
@@ -216,10 +233,10 @@ function resolveTriggerSource(
         : undefined;
     return {
       fromSlot: chosen.slot,
-      fromOperatorId: resolveSlotOperatorId(squad, chosen.slot),
+      fromOperatorId: resolveSlotOperatorId(squad, chosen.slot, chosen.operatorId),
       sourceAction: matchedCue
         ? shortActionLabel(matchedCue)
-        : chosen.label.includes("重击")
+        : chosen.isFinalStrike
           ? "重击"
           : "技能命中",
       reason,
@@ -241,7 +258,11 @@ function resolveTriggerSource(
         : priorCues[priorCues.length - 1];
     return {
       fromSlot: chosen.slot,
-      fromOperatorId: resolveSlotOperatorId(squad, chosen.slot, chosen.operatorId),
+      fromOperatorId: resolveSlotOperatorId(
+        squad,
+        chosen.slot,
+        chosen.operatorId,
+      ),
       sourceAction: shortActionLabel(chosen),
       reason,
       hasRuntimePromptReason,
@@ -261,6 +282,7 @@ function buildTriggerEdges(
   squad: readonly OperatorCombatLoadout[],
   solution: TierSolutionReport,
   openings: readonly PromptOpening[],
+  roleBySlot: ReadonlyMap<number, SlotRoleReport>,
   panelBySlot: ReadonlyMap<number, OperatorPanelReport>,
 ): SynergyTriggerEdge[] {
   const edgeMap = new Map<
@@ -273,13 +295,23 @@ function buildTriggerEdges(
     let matchedOpening: PromptOpening | undefined;
     for (let i = openings.length - 1; i >= 0; i -= 1) {
       const cand = openings[i];
-      if (cand.slot === cue.slot && cand.openedElapsedMs <= cue.pressElapsedMs + 40) {
+      if (
+        cand.slot === cue.slot &&
+        cand.openedElapsedMs <= cue.pressElapsedMs + 40
+      ) {
         matchedOpening = cand;
         break;
       }
     }
 
-    const src = resolveTriggerSource(cue, matchedOpening, squad, solution, panelBySlot);
+    const src = resolveTriggerSource(
+      cue,
+      matchedOpening,
+      squad,
+      solution,
+      roleBySlot,
+      panelBySlot,
+    );
     const toOperatorId = resolveSlotOperatorId(squad, cue.slot, cue.operatorId);
     const key = `${src.fromSlot}->${cue.slot}::${src.sourceAction}`;
     const existing = edgeMap.get(key);
@@ -334,20 +366,22 @@ function extractBuffCoverage(
 
   for (const sp of solution.multiLane.buffSpans) {
     if (!isTeamSynergyBuffSpan(sp, idleSlots)) continue;
-    const groupKey = `${sp.ownerSlot ?? "team"}::${sp.label}::${sp.category}`;
+    const label = formatBuffKey(sp.buffKey);
+    const valueLabel = formatBuffCoverageValue(sp);
+    const groupKey = `${sp.ownerSlot ?? "team"}::${sp.buffKey}::${sp.category}`;
     const existing = buffGroupMap.get(groupKey);
     if (existing) {
       existing.intervals.push([sp.startCombatMs, sp.endCombatMs]);
-      if (sp.valueLabel && sp.valueLabel.length > existing.valueLabel.length) {
-        existing.valueLabel = sp.valueLabel;
+      if (valueLabel.length > existing.valueLabel.length) {
+        existing.valueLabel = valueLabel;
       }
     } else {
       buffGroupMap.set(groupKey, {
-        label: sp.label,
+        label,
         category: sp.category,
         ownerSlot: sp.ownerSlot,
         element: sp.element,
-        valueLabel: sp.valueLabel,
+        valueLabel,
         intervals: [[sp.startCombatMs, sp.endCombatMs]],
       });
     }
@@ -397,19 +431,19 @@ export function extractSquadSynergyFacts(
     }
   });
 
-  const edges = buildTriggerEdges(squad, solution, openings, panelBySlot);
-
-  const roleBySlot = new Map<number, string>();
+  const roleBySlot = new Map<number, SlotRoleReport>();
   for (const r of solution.resolvedRoles) {
-    roleBySlot.set(
-      r.slot,
-      r.resolved === "primary_core"
-        ? "主C"
-        : r.resolved === "sub_core"
-          ? "副C"
-          : "辅助",
-    );
+    roleBySlot.set(r.slot, r);
   }
+
+  const edges = buildTriggerEdges(
+    squad,
+    solution,
+    openings,
+    roleBySlot,
+    panelBySlot,
+  );
+
   const contribBySlot = new Map(
     solution.byOperator.map((row) => [row.slot, row] as const),
   );
@@ -434,10 +468,17 @@ export function extractSquadSynergyFacts(
     const catOp = getCombatOperator(s.operatorId);
     const contrib = contribBySlot.get(slot);
     const panel = panelBySlot.get(slot);
-    const hint = catOp
-      ? resolveInterpolatedTriggerHint(catOp, undefined, panel?.activeStance)
-      : cleanTriggerHint("");
-    const reactiveOnly = isReactiveHitHint(hint);
+    const roleReport = roleBySlot.get(slot);
+    const stanceLabel = panel?.stanceBadge
+      ? ROLE_BADGE_LABELS[panel.stanceBadge]
+      : null;
+    const comboTrigger = roleReport?.comboTrigger;
+    const hint = comboTrigger
+      ? COMBO_TRIGGER_LABELS[comboTrigger]
+      : resolveInterpolatedTriggerHint(catOp, undefined, stanceLabel);
+    const reactiveOnly = comboTrigger
+      ? isReactiveComboTrigger(comboTrigger)
+      : false;
     const isMain = slot === solution.mainControlSlot;
 
     const battleCasts = contrib?.battleCasts ?? 0;
@@ -514,8 +555,8 @@ export function extractSquadSynergyFacts(
       slot,
       operatorId: s.operatorId,
       element: catOp?.element ?? "Physical",
-      roleLabel: roleBySlot.get(slot) ?? "成员",
-      activeStance: panel?.activeStance ?? null,
+      roleLabel: roleReport ? RESOLVED_ROLE_LABELS[roleReport.resolved] : "成员",
+      activeStance: stanceLabel,
       slot0CdReduceSec: panel?.slot0CdReduceSec ?? 0,
       battleCasts,
       comboCasts,

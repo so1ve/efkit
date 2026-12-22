@@ -3,8 +3,10 @@
     DijiangCenterResult,
     DijiangRoomLock,
     DijiangRoomResult,
+    RoomKey,
   } from "#lib/domains/dijiang/types";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
+  import { formatDijiangRoom } from "#lib/i18n/dijiang";
   import { useDijiangUi } from "./context";
   import ScheduleRoomCard, { type ScheduleRoomCardData } from "./ScheduleRoomCard.svelte";
 
@@ -20,8 +22,8 @@
 
   const allCards = $derived<ScheduleRoomCardData[]>([
     {
-      roomKey: "center",
-      label: "总控中枢",
+      roomKey: "control_center",
+      label: formatDijiangRoom("control_center"),
       category: "center",
       hour: center.hour,
       a: center.a,
@@ -31,7 +33,7 @@
     },
     ...rooms.map((r) => ({
       roomKey: r.room_key,
-      label: r.label,
+      label: formatDijiangRoom(r.room_key),
       category: r.category,
       hour: r.hour,
       a: r.a,
@@ -41,13 +43,16 @@
     })),
   ]);
 
-  function lockFor(roomKey: string): DijiangRoomLock | undefined {
+  function lockFor(roomKey: RoomKey): DijiangRoomLock | undefined {
     return ui.locks.find((x) => x.room_key === roomKey);
   }
 
-  function changedSet(roomKey: string, shift: "A" | "B", members: readonly OperatorId[]): Set<OperatorId> {
+  function changedSet(roomKey: RoomKey, shift: "A" | "B", members: readonly OperatorId[]): Set<OperatorId> {
     if (!ui.baseline?.center) return new Set();
-    const baseRoom = roomKey === "center" ? ui.baseline.center : ui.baseline.rooms.find((x) => x.room_key === roomKey);
+    const baseRoom =
+      roomKey === "control_center"
+        ? ui.baseline.center
+        : ui.baseline.rooms.find((x) => x.room_key === roomKey);
     if (!baseRoom) return new Set();
     const baseSet = new Set(shift === "A" ? baseRoom.a : baseRoom.b);
     return new Set(members.filter((id) => !baseSet.has(id)));

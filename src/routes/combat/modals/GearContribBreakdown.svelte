@@ -13,6 +13,7 @@
   } from "#lib/domains/combat/catalog";
   import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
+  import { formatGearStatLabel } from "#lib/i18n/combat-keys";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { formatAttrMod, rarityColorVar } from "#lib/utils/format";
@@ -106,7 +107,7 @@
       {#each visibleAgg as row (row.key)}
         {const total = $derived(scope === "equips_only" ? row.equipVal + row.suitVal : row.equipVal + row.suitVal + row.weaponVal)}
         <div class="gcb-tbl-row tabular-nums">
-          <span class="gcb-bold">{row.label}</span>
+          <span class="gcb-bold">{formatGearStatLabel(row.key, panel?.mainAttr ?? op.mainAttr, panel?.subAttr ?? op.subAttr)}</span>
           <strong class="font-display-num gcb-ok">{fmtAgg(total, row.isPercent)}</strong>
         </div>
       {/each}

@@ -8,8 +8,6 @@ import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
 import {
   defaultDijiangConfig,
   sanitizeDijiangConfig,
-  toSolverManualAssignments,
-  toSolverRoomLocks,
   type DijiangConfig,
   type DijiangManualAssignment,
   type DijiangRoomLock,
@@ -22,6 +20,11 @@ import {
 } from "#lib/domains/dijiang/types";
 import type { DijiangWorkerApi } from "#lib/domains/dijiang/dijiang.worker";
 import DijiangWorker from "#lib/domains/dijiang/dijiang.worker?worker";
+import {
+  formatDijiangError,
+  formatDijiangGoal,
+  formatMfgPairSummary,
+} from "#lib/i18n/dijiang";
 import { profileRosterToSolverEntries, type ProfileRosterMap } from "#lib/domains/roster/profile";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 import { rosterStore } from "./roster.svelte";
@@ -30,14 +33,14 @@ function buildKeepOtherLocks(base: DijiangSolveOutput | null): DijiangRoomLock[]
   if (!base?.center) return [];
   const locks: DijiangRoomLock[] = [
     {
-      room_key: "center",
+      room_key: "control_center",
       hour: base.center.hour,
       locked_a: [...base.center.a],
       locked_b: [...base.center.b],
     },
   ];
   for (const r of base.rooms) {
-    if (r.room_key === "guest") continue;
+    if (r.room_key === "reception") continue;
     locks.push({
       room_key: r.room_key,
       hour: r.hour,
@@ -204,7 +207,7 @@ class DijiangStore {
       weights: cfg.weights,
       assist: cfg.assist,
       clue_policy: cfg.cluePolicy,
-      locks: toSolverRoomLocks(overrideLocks ?? cfg.locks),
+      locks: overrideLocks ?? cfg.locks,
       max_nodes: 2_000_000,
     };
 
@@ -215,7 +218,9 @@ class DijiangStore {
       this.workerBusy = false;
       this.solving = false;
       if (!output.ok) {
-        this.lastError = output.error ?? "未找到可行排班方案";
+        this.lastError = output.error
+          ? formatDijiangError(output.error)
+          : "未找到可行排班方案";
         toast.error(this.lastError);
         return;
       }
@@ -233,11 +238,10 @@ class DijiangStore {
     }
   }
 
-  async runManualEvaluate(rawAssignments: DijiangManualAssignment[]): Promise<void> {
+  async runManualEvaluate(assignments: DijiangManualAssignment[]): Promise<void> {
     const shipCatalog = await ensureShipCatalog();
     const cfg = snapshotClone(this.persisted.current);
     const roster = snapshotClone(rosterStore.roster);
-    const assignments = toSolverManualAssignments(rawAssignments);
     const ops: OperatorRosterInput[] = profileRosterToSolverEntries(roster, shipCatalog).map(
       (entry) => ({
         id: entry.id,
@@ -271,7 +275,9 @@ class DijiangStore {
       const output = await rpc.evaluate(payload);
       if (seq !== this.reqSeq) return;
       if (!output.ok) {
-        this.lastError = output.error ?? "手动排班方案不合法";
+        this.lastError = output.error
+          ? formatDijiangError(output.error)
+          : "手动排班方案不合法";
         toast.error(this.lastError);
         return;
       }
@@ -316,13 +322,7 @@ class DijiangStore {
       ...cur,
       mfg: [...nextMfg] as [MfgKind, MfgKind],
     }));
-    const label =
-      nextMfg[0] === nextMfg[1]
-        ? nextMfg[0] === "op_exp"
-          ? "双干员经验"
-          : "双武器经验"
-        : "干员经验 + 武器经验";
-    toast.success(`已将制造舱切换为「${label}」并重算排班`);
+    toast.success(`已将制造舱切换为「${formatMfgPairSummary(nextMfg)}」并重算排班`);
     void this.runSolve(nextCfg);
   }
 
@@ -337,7 +337,7 @@ class DijiangStore {
       return { ...cur, levels: nextLevels, grow: { ...nextGrow } };
     });
     toast.success(
-      `已按缺口调整培养舱为「晶植 ${nextGrow.crystal} / 菌类 ${nextGrow.fungus} / 矿物 ${nextGrow.mineral}」`,
+      `已按缺口调整培养舱为「${formatDijiangGoal("crystal")} ${nextGrow.crystal} / ${formatDijiangGoal("fungus")} ${nextGrow.fungus} / ${formatDijiangGoal("mineral")} ${nextGrow.mineral}」`,
     );
     void this.runSolve(nextCfg);
   }

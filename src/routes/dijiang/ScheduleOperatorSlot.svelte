@@ -8,7 +8,7 @@
     operatorRoomTag,
     operatorTagSummary,
   } from "#lib/domains/dijiang/catalog";
-  import type { Category, DijiangRoomLock } from "#lib/domains/dijiang/types";
+  import type { Category, RoomKey } from "#lib/domains/dijiang/types";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref } from "#lib/routes";
   import {
@@ -28,7 +28,7 @@
     locked,
     changed,
   }: {
-    roomKey: DijiangRoomLock["room_key"];
+    roomKey: RoomKey;
     roomLabel: string;
     category: Category | "center";
     shift: "A" | "B";

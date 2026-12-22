@@ -5,11 +5,13 @@
     maxSkillNodesFor,
     operatorTagSummary,
     type CatalogOperator,
+    type CatalogSkill,
   } from "#lib/domains/dijiang/catalog";
   import type { RosterSolverEntry } from "#lib/domains/dijiang/types";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
   import { ELITE_MAX_LEVEL, ELITE_MIN_LEVEL } from "#lib/domains/planner/constants";
   import { profileRosterToSolverEntries } from "#lib/domains/roster/profile";
+  import { formatDijiangRoom } from "#lib/i18n/dijiang";
   import { promptImportArchive } from "#lib/stores/archive-actions";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
@@ -23,25 +25,42 @@
 
   let { open = $bindable(false) }: { open: boolean } = $props();
 
+  type RoomFilterKey = "all" | "control_center" | "reception" | "manufacture" | "growth_chamber";
+
   const RARITY_CHIPS: readonly FilterChipOption<string>[] = [
     { key: "all", label: "全星级" },
     { key: "6", label: "6★" },
     { key: "5", label: "5★" },
     { key: "4", label: "4★" },
   ];
-  const ROOM_CHIPS: readonly FilterChipOption<string>[] = [
+  const ROOM_CHIPS: readonly FilterChipOption<RoomFilterKey>[] = [
     { key: "all", label: "全舱室" },
-    { key: "总控中枢", label: "总控中枢" },
-    { key: "会客室", label: "会客室" },
-    { key: "制造舱", label: "制造舱" },
-    { key: "培养舱", label: "培养舱" },
+    { key: "control_center", label: formatDijiangRoom("control_center") },
+    { key: "reception", label: formatDijiangRoom("reception") },
+    { key: "manufacture", label: "制造舱" },
+    { key: "growth_chamber", label: formatDijiangRoom("growth_chamber") },
   ];
+
+  function matchesRoomFilter(skill: CatalogSkill, filter: RoomFilterKey): boolean {
+    switch (filter) {
+      case "all":
+        return true;
+      case "control_center":
+        return skill.roomType === 0;
+      case "manufacture":
+        return skill.roomType === 1;
+      case "growth_chamber":
+        return skill.roomType === 2;
+      case "reception":
+        return skill.roomType === 3 || skill.roomType === 5;
+    }
+  }
 
   const shipCatalog = [...getShipCatalog()].sort(compareOperatorsFeaturedFirst);
 
   let query = $state("");
   let rarityFilter = $state("all");
-  let roomFilter = $state("all");
+  let roomFilter = $state<RoomFilterKey>("all");
   let onlyOwned = $state(false);
 
   const solverEntries = $derived(profileRosterToSolverEntries(rosterStore.roster, shipCatalog));
@@ -52,7 +71,7 @@
     return shipCatalog.filter((op) => {
       if (onlyOwned && !ownedMap.has(op.id)) return false;
       if (rarityFilter !== "all" && String(op.rarity) !== rarityFilter) return false;
-      if (roomFilter !== "all" && !op.skills.some((s) => s.roomName === roomFilter)) return false;
+      if (roomFilter !== "all" && !op.skills.some((s) => matchesRoomFilter(s, roomFilter))) return false;
       if (!q) return true;
       return `${op.name} ${op.enName} ${op.profession} ${op.skills.map((s) => `${s.name} ${s.desc} ${s.roomName}`).join(" ")}`
         .toLowerCase()

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { TableProperties } from "@lucide/svelte";
   import type { OperatorPanelReport, SlotChargeReport } from "#lib/domains/combat/api.gen";
+  import { formatChargeStatus } from "#lib/i18n/combat-reports";
   import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { EMPTY_CELL } from "#lib/utils/format";
@@ -72,7 +73,9 @@
         {:else if !chargeReport}
           <span class="is-muted">{EMPTY_CELL}</span>
         {:else if chargeReport.status === "no_target"}
-          <span class="is-muted">{chargeReport.label}</span>
+          <span class="is-muted">{formatChargeStatus(chargeReport)}</span>
+        {:else if chargeReport.status === "hot_start_full"}
+          <span class="is-ok">{formatChargeStatus(chargeReport)}</span>
         {:else if chargeReport.status === "deficit"}
           <span class="is-danger">
             需 {(chargeReport.requiredEff * 100).toFixed(1)}% (缺 {Math.abs(chargeReport.marginPctPoints).toFixed(1)}%)

@@ -3,6 +3,7 @@
   import type { PotentialLadderRowReport } from "#lib/domains/combat/api.gen";
   import { weaponRanksFromRefine } from "#lib/domains/combat/loadout";
   import type { SlotUserInput } from "#lib/domains/combat/types";
+  import { formatPotentialLadderLabel, formatPotentialLadderNote } from "#lib/i18n/combat-reports";
   import { EMPTY_CELL, formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import DeltaBarCell from "./DeltaBarCell.svelte";
@@ -36,12 +37,14 @@
 
 <div class="pls-root">
   <div class="ef-resp-cards tabular-nums">
-    {#each rows as p (`m-pot-${p.label}`)}
+    {#each rows as p (`m-pot-${p.potential}-${p.refine}`)}
       {const relPct = $derived(metricBasis === "personal" ? p.relFromP0r1PersonalPct : p.relFromP0r1TeamPct)}
+      {const pLabel = $derived(formatPotentialLadderLabel(p.potential, p.refine))}
+      {const pNote = $derived(formatPotentialLadderNote(p.potential, p.refine))}
       <div class={["ef-subcard", p.isCurrent && "is-cur"]}>
         <div class="pls-mtop">
           <div class="pls-mleft">
-            <span class="pls-label font-display-num">{p.label}</span>
+            <span class="pls-label font-display-num">{pLabel}</span>
             {#if p.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
             {#if Math.abs(p.stepGainPct) > 0.02}
               <span class={["pls-step", p.stepGainPct > 0 && "is-pos"]}>
@@ -56,7 +59,7 @@
           {/if}
         </div>
 
-        {#if p.note}<div class="pls-mnote">{p.note}</div>{/if}
+        {#if pNote}<div class="pls-mnote">{pNote}</div>{/if}
 
         <div class="pls-bar">
           <DeltaBarCell pct={relPct} {maxBar} size="sm" tone={p.isCurrent ? "accent" : "default"} />
@@ -86,14 +89,16 @@
         </tr>
       </thead>
       <tbody>
-        {#each rows as p (p.label)}
+        {#each rows as p (`${p.potential}-${p.refine}`)}
           {const relPct = $derived(metricBasis === "personal" ? p.relFromP0r1PersonalPct : p.relFromP0r1TeamPct)}
+          {const pLabel = $derived(formatPotentialLadderLabel(p.potential, p.refine))}
+          {const pNote = $derived(formatPotentialLadderNote(p.potential, p.refine))}
           <tr class={p.isCurrent ? "is-cur" : ""}>
             <td class="nowrap">
-              <span class="pls-label font-display-num">{p.label}</span>
+              <span class="pls-label font-display-num">{pLabel}</span>
               {#if p.isCurrent}<span class="ef-badge ef-badge--solid-accent pls-cur-gap">当前</span>{/if}
             </td>
-            <td class="pls-dnote">{p.note}</td>
+            <td class="pls-dnote">{pNote}</td>
             <td class="r nowrap pls-sec">
               <span>{Math.round(p.effectiveUltCost)}能</span>
               <span class="pls-sep">/</span>

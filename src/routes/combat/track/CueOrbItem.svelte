@@ -10,6 +10,8 @@
   } from "#lib/domains/combat/catalog";
   import { resolveCueStatusIcon } from "#lib/domains/combat/status-icons";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
+  import { formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-keys";
+  import { formatCoverageWarning, formatMoveBlockReason } from "#lib/i18n/combat-reports";
   import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { getStatusPicture } from "#lib/utils/assets/status";
@@ -49,8 +51,18 @@
       ),
     ),
   );
+  const labels = $derived(
+    formatCueActionLabel(cue.operatorId, cue.action, cue.actionKey, cue.variantKey),
+  );
+  const cueHintText = $derived(formatCueHint(cue.cueHintKey, cue.cueHintSec));
+  const blockedText = $derived(
+    cue.blockedReason ? formatMoveBlockReason(cue.blockedReason) : null,
+  );
+  const coverageWarnText = $derived(
+    cue.coverageWarning ? formatCoverageWarning(cue.coverageWarning, cue.operatorId) : null,
+  );
   const statusIconUrl = $derived(
-    resolveCueStatusIcon(cue.elemHint, cue.visualTag, cue.cueBadge),
+    resolveCueStatusIcon(cue.elemHint, cue.visualTag, cue.cueHintKey),
   );
   const statusPicture = $derived(getStatusPicture(statusIconUrl));
   const comboHint = $derived(
@@ -107,7 +119,7 @@
   <button
     type="button"
     class={["coi-orb", ringClass, selected && "is-sel"]}
-    title="{opLabel} {cue.actionLabel} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){comboHint ? ` | 触发：${comboHint}` : ""}{cue.cueBadge ? ` | 作用：${cue.cueBadge}` : ""}"
+    title="{opLabel} {labels.actionLabel} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){comboHint ? ` | 触发：${comboHint}` : ""}{cueHintText ? ` | 作用：${cueHintText}` : ""}"
     {@attach efDraggable({
       payload: () => ({
         channel: "combat-step",
@@ -125,7 +137,7 @@
     {:else if cue.action === "pickup"}
       <Package size={18} />
     {:else}
-      <EnhancedImg picture={skillPicture} alt={cue.actionLabel} class="coi-sk-img" />
+      <EnhancedImg picture={skillPicture} alt={labels.actionLabel} class="coi-sk-img" />
     {/if}
 
     {#if cue.action !== "hold"}
@@ -142,19 +154,19 @@
   </button>
 
   <span class="ef-trunc coi-lbl">
-    {cue.action === "hold" ? cue.actionLabel : `${opLabel}${cue.shortLabel || "战技"}`}
+    {cue.action === "hold" ? labels.actionLabel : `${opLabel}${labels.shortLabel || "战技"}`}
   </span>
 
-  {#if cue.blockedReason}
-    <span class="ef-trunc coi-note is-danger">{cue.blockedReason}</span>
-  {:else if cue.coverageWarning}
-    <span class="ef-trunc coi-note is-warn">{cue.coverageWarning}</span>
-  {:else if cue.cueBadge}
+  {#if blockedText}
+    <span class="ef-trunc coi-note is-danger">{blockedText}</span>
+  {:else if coverageWarnText}
+    <span class="ef-trunc coi-note is-warn">{coverageWarnText}</span>
+  {:else if cueHintText}
     <span class="coi-note">
       {#if statusIconUrl}
         <EnhancedImg picture={statusPicture} fallbackSrc={statusIconUrl} alt="" class="coi-note-ic" />
       {/if}
-      <span class="ef-trunc">{cue.cueBadge}</span>
+      <span class="ef-trunc">{cueHintText}</span>
     </span>
   {/if}
 </div>

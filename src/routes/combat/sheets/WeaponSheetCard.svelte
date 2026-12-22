@@ -6,6 +6,7 @@
   } from "#lib/domains/combat/api.gen";
   import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
+  import { formatWeaponDisplayName, formatWeaponSkillSummary } from "#lib/i18n/combat-reports";
   import { formatWan, rarityColorVar } from "#lib/utils/format";
   import DeltaBarCell from "./DeltaBarCell.svelte";
   import PotentialSelectCell from "./PotentialSelectCell.svelte";
@@ -37,6 +38,8 @@
 
   const wMeta = $derived(isCombatCatalogLoaded() ? getCombatCatalog().weapons[row.weaponId] : undefined);
   const wPic = $derived(getWeaponPicture(wMeta?.icon));
+  const weaponName = $derived(wMeta?.name ?? formatWeaponDisplayName(row.weaponId));
+  const skillSummary = $derived(formatWeaponSkillSummary(row.weaponId));
   const pct = $derived(metricBasis === "personal" ? activeTier.relPersonalPct : activeTier.relTeamPct);
   const maxPct = $derived(metricBasis === "personal" ? (maxTier?.relPersonalPct ?? pct) : (maxTier?.relTeamPct ?? pct));
 </script>
@@ -45,11 +48,11 @@
   <div class="wsc-top">
     <div class="wsc-id">
       {#if wPic}
-        <EnhancedImg picture={wPic} alt={row.weaponName} class="wsc-icon" />
+        <EnhancedImg picture={wPic} alt={weaponName} class="wsc-icon" />
       {/if}
       <div class="wsc-meta">
         <div class="wsc-name-row">
-          <strong>{row.weaponName}</strong>
+          <strong>{weaponName}</strong>
           <span class="wsc-rarity" style:color={rarityColorVar(row.rarity)}>{row.rarity}★</span>
           {#if row.isSignature}
             <span class="ef-badge ef-badge--solid-accent">首推</span>
@@ -60,15 +63,15 @@
             <span class="ef-badge ef-badge--dark">当前</span>
           {/if}
         </div>
-        {#if row.skillSummary}
-          <div class="ef-trunc wsc-sum">{row.skillSummary}</div>
+        {#if skillSummary}
+          <div class="ef-trunc wsc-sum">{skillSummary}</div>
         {/if}
       </div>
     </div>
 
     <div class="wsc-acts">
       <PotentialSelectCell
-        weaponName={row.weaponName}
+        weaponName={weaponName}
         value={pot}
         isOverridden={isRowOverridden}
         onchange={onChangePot}

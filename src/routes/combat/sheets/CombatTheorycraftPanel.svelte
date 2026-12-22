@@ -2,6 +2,7 @@
   import { clamp } from "#lib/utils/math";
   import { Loader2 } from "@lucide/svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { formatCombatError } from "#lib/i18n/combat-core";
   import { useCombatUi } from "../context";
   import ChargeGearSheet from "./ChargeGearSheet.svelte";
   import ChargeThresholdTable from "./ChargeThresholdTable.svelte";
@@ -113,7 +114,7 @@
         </div>
       {:else if tables && !tables.ok}
         <div class="ef-banner ef-banner--danger tcp-error" role="alert">
-          {tables.error || "计算拉表失败"}
+          {formatCombatError(tables.error, "计算拉表失败")}
         </div>
       {:else if tables && hasTablesForSlot}
         {#key activeSlotIdx}

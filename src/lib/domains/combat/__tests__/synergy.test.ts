@@ -4,7 +4,6 @@ import { analyzeSquadSynergy } from "#lib/domains/combat/synergy/analyze";
 import { extractSquadSynergyFacts } from "#lib/domains/combat/synergy/extract";
 import { scoreSquadSynergy, SYNERGY_SCORE_MODEL } from "#lib/domains/combat/synergy/score";
 import type { SquadSynergyFacts } from "#lib/domains/combat/synergy/types";
-import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import {
   makeCueReport,
   makeHudKeyframe,
@@ -155,10 +154,6 @@ describe("declarative squad synergy scoring model", () => {
     const st = stateForPreset("cryst_si_last_rite");
     const squad = resolveSquadLoadout(st.squad, null);
     const [op0, op1, op2, op3] = squad;
-    const op0Name = OPERATOR_META[op0.operatorId].name;
-    const op1Name = OPERATOR_META[op1.operatorId].name;
-    const op2Name = OPERATOR_META[op2.operatorId].name;
-    const op3Name = OPERATOR_META[op3.operatorId].name;
 
     const solution = makeSyntheticSolution(squad, {
       cues: [
@@ -166,7 +161,6 @@ describe("declarative squad synergy scoring model", () => {
           programIndex: 0,
           slot: 0,
           operatorId: op0.operatorId,
-          operatorName: op0Name,
           action: "battle",
           pressElapsedMs: 1000,
           releaseElapsedMs: 1900,
@@ -175,7 +169,6 @@ describe("declarative squad synergy scoring model", () => {
           programIndex: 1,
           slot: 1,
           operatorId: op1.operatorId,
-          operatorName: op1Name,
           action: "combo",
           pressElapsedMs: 2100,
           releaseElapsedMs: 2900,
@@ -184,18 +177,17 @@ describe("declarative squad synergy scoring model", () => {
           programIndex: 2,
           slot: 2,
           operatorId: op2.operatorId,
-          operatorName: op2Name,
           action: "combo",
           pressElapsedMs: 3600,
           releaseElapsedMs: 4400,
         }),
       ],
       byOperator: [
-        { slot: 0, operatorId: op0.operatorId, operatorName: op0Name, element: "Cryst", directDamage: 280_000, reactionDamage: 40_000, trueDamage: 0, totalDamage: 320_000, sharePct: 53.3, attackChains: 5, battleCasts: 3, comboCasts: 1, ultCasts: 1 },
-        { slot: 1, operatorId: op1.operatorId, operatorName: op1Name, element: "Cryst", directDamage: 140_000, reactionDamage: 60_000, trueDamage: 0, totalDamage: 200_000, sharePct: 33.3, attackChains: 0, battleCasts: 2, comboCasts: 2, ultCasts: 1 },
-        { slot: 2, operatorId: op2.operatorId, operatorName: op2Name, element: "Cryst", directDamage: 80_000, reactionDamage: 0, trueDamage: 0, totalDamage: 80_000, sharePct: 13.4, attackChains: 0, battleCasts: 1, comboCasts: 1, ultCasts: 1 },
+        { slot: 0, operatorId: op0.operatorId, element: "Cryst", directDamage: 280_000, reactionDamage: 40_000, trueDamage: 0, totalDamage: 320_000, sharePct: 53.3, attackChains: 5, battleCasts: 3, comboCasts: 1, ultCasts: 1 },
+        { slot: 1, operatorId: op1.operatorId, element: "Cryst", directDamage: 140_000, reactionDamage: 60_000, trueDamage: 0, totalDamage: 200_000, sharePct: 33.3, attackChains: 0, battleCasts: 2, comboCasts: 2, ultCasts: 1 },
+        { slot: 2, operatorId: op2.operatorId, element: "Cryst", directDamage: 80_000, reactionDamage: 0, trueDamage: 0, totalDamage: 80_000, sharePct: 13.4, attackChains: 0, battleCasts: 1, comboCasts: 1, ultCasts: 1 },
         // Slot 3 completely idle (0 battle / 0 combo / 0 ult)
-        { slot: 3, operatorId: op3.operatorId, operatorName: op3Name, element: "Cryst", directDamage: 0, reactionDamage: 0, trueDamage: 0, totalDamage: 0, sharePct: 0, attackChains: 0, battleCasts: 0, comboCasts: 0, ultCasts: 0 },
+        { slot: 3, operatorId: op3.operatorId, element: "Cryst", directDamage: 0, reactionDamage: 0, trueDamage: 0, totalDamage: 0, sharePct: 0, attackChains: 0, battleCasts: 0, comboCasts: 0, ultCasts: 0 },
       ],
       multiLane: {
         totalElapsedMs: 20_000,
@@ -208,12 +200,13 @@ describe("declarative squad synergy scoring model", () => {
             elapsedMs: 1800,
             combatMs: 1800,
             slot: 0,
-            operatorName: op0Name,
+            operatorId: op0.operatorId,
             programIndex: 0,
-            label: "战技命中",
+            hitKey: "battle",
             element: "Cryst",
             damage: 30_000,
             isAnchorHit: true,
+            isFinalStrike: false,
             isReaction: false,
             isFixedTrueDmg: false,
             activeCoverages: [],
@@ -223,12 +216,13 @@ describe("declarative squad synergy scoring model", () => {
             elapsedMs: 3300,
             combatMs: 3300,
             slot: 1,
-            operatorName: op1Name,
+            operatorId: op1.operatorId,
             programIndex: 1,
-            label: "连携命中",
+            hitKey: "combo",
             element: "Cryst",
             damage: 25_000,
             isAnchorHit: false,
+            isFinalStrike: false,
             isReaction: true,
             isFixedTrueDmg: false,
             activeCoverages: [],
@@ -238,12 +232,13 @@ describe("declarative squad synergy scoring model", () => {
         buffSpans: [
           {
             key: "team_amp",
-            label: "寒冷增幅",
+            buffKey: "si_ult_cryst_amp",
             category: "amp",
             scope: "team",
+            stat: "amp",
             ownerSlot: 1,
             element: "Cryst",
-            valueLabel: "+24%",
+            value: 0.24,
             startElapsedMs: 2000,
             endElapsedMs: 14_000,
             startCombatMs: 2000,
@@ -251,12 +246,13 @@ describe("declarative squad synergy scoring model", () => {
           },
           {
             key: "enemy_vuln",
-            label: "寒冷脆弱",
+            buffKey: "last_rite_cryst_vuln",
             category: "vuln",
             scope: "enemy",
+            stat: "vuln",
             ownerSlot: 2,
             element: "Cryst",
-            valueLabel: "+18%",
+            value: 0.18,
             startElapsedMs: 3500,
             endElapsedMs: 12_500,
             startCombatMs: 3500,
@@ -265,12 +261,13 @@ describe("declarative squad synergy scoring model", () => {
           // Self buff must be filtered out of team synergy coverage
           {
             key: "self_only",
-            label: "个人暴击",
+            buffKey: "rossi_combo2_crit",
             category: "buff",
             scope: "self",
+            stat: "crit_rate",
             ownerSlot: 0,
             element: "Cryst",
-            valueLabel: "+15%",
+            value: 0.15,
             startElapsedMs: 0,
             endElapsedMs: 18_000,
             startCombatMs: 0,
@@ -279,12 +276,13 @@ describe("declarative squad synergy scoring model", () => {
           // Buff owned by an idle slot must be filtered out
           {
             key: "idle_owner_buff",
-            label: "挂机光环",
+            buffKey: "arcane_wisd_ult_amp",
             category: "amp",
             scope: "team",
+            stat: "amp",
             ownerSlot: 3,
             element: "Cryst",
-            valueLabel: "+10%",
+            value: 0.1,
             startElapsedMs: 0,
             endElapsedMs: 18_000,
             startCombatMs: 0,
@@ -294,12 +292,12 @@ describe("declarative squad synergy scoring model", () => {
         hudKeyframes: [
           makeHudKeyframe(1900, {
             prompts: [
-              { slot: 1, operatorName: op1Name, remainSec: 4, reason: "寒冷附着触发" },
+              { slot: 1, operatorId: op1.operatorId, remainSec: 4, trigger: "cryst_inflict_or_spell_burst" },
             ],
           }),
           makeHudKeyframe(3400, {
             prompts: [
-              { slot: 2, operatorName: op2Name, remainSec: 4, reason: "冻结碎冰触发" },
+              { slot: 2, operatorId: op2.operatorId, remainSec: 4, trigger: "target_frozen" },
             ],
           }),
         ],
@@ -308,7 +306,7 @@ describe("declarative squad synergy scoring model", () => {
 
     const facts = extractSquadSynergyFacts(squad, solution);
     expect(facts.activeNonIdleSlots).toBe(3);
-    expect(facts.buffCoverage.map((b) => b.label)).toEqual(["寒冷增幅", "寒冷脆弱"]);
+    expect(facts.buffCoverage.map((b) => b.label)).toEqual(["流华寒冷增幅", "噬冬寒冷脆弱"]);
     expect(facts.edges).toHaveLength(2);
     expect(facts.edges.some((e) => e.fromSlot === 0 && e.toSlot === 1 && !e.isSelfTrigger)).toBe(true);
     expect(facts.edges.some((e) => e.fromSlot === 1 && e.toSlot === 2 && !e.isSelfTrigger)).toBe(true);
@@ -318,5 +316,38 @@ describe("declarative squad synergy scoring model", () => {
     expect(report.dimensionScores).toHaveLength(4);
     expect(report.penalties.some((p) => p.label === "挂机占格")).toBe(true);
     expect(report.diagnostics.length).toBeGreaterThan(0);
+  });
+
+  it("classifies reactive combo triggers structurally from SlotRoleReport.comboTrigger", () => {
+    const st = stateForPreset("cryst_si_last_rite");
+    const squad = resolveSquadLoadout(st.squad, null);
+    const solution = makeSyntheticSolution(squad, {
+      resolvedRoles: squad.map((s, slot) => ({
+        slot,
+        operatorId: s.operatorId,
+        intent: "auto",
+        resolved: slot === 0 ? "primary_core" : "pure_support",
+        comboTrigger: slot === 2 ? "reactive_ally_hit" : "final_strike",
+      })),
+      byOperator: squad.map((s, slot) => ({
+        slot,
+        operatorId: s.operatorId,
+        element: "Cryst",
+        directDamage: 100_000,
+        reactionDamage: 0,
+        trueDamage: 0,
+        totalDamage: 100_000,
+        sharePct: 25,
+        attackChains: slot === 0 ? 4 : 0,
+        battleCasts: 2,
+        comboCasts: slot === 2 ? 0 : 1,
+        ultCasts: 1,
+      })),
+    });
+
+    const facts = extractSquadSynergyFacts(squad, solution);
+    expect(facts.eligibleComboSlots).toBe(3);
+    expect(facts.operatorLoops[2].comboStatus).toBe("reactive_hit");
+    expect(facts.unmetTriggers.some((u) => u.slot === 2 && u.kind === "reactive_hit")).toBe(true);
   });
 });

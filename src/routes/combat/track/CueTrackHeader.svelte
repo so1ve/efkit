@@ -13,6 +13,7 @@
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import type { TierKey } from "#lib/domains/combat/api.gen";
   import { TIER_LABELS } from "#lib/domains/combat/catalog";
+  import { formatCycleBadge } from "#lib/i18n/combat-reports";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
 
@@ -140,7 +141,7 @@
         <RotateCcw size={11} /><span>恢复自动排轴</span>
       </button>
     {:else if solution}
-      <span class="ef-badge">{solution.cycleBadge}</span>
+      <span class="ef-badge">{formatCycleBadge(solution.cycleKind, solution.chargeRepeatCount, solution.elapsedMs, solution.combatMs)}</span>
       <span class="cth-meta-txt">
         主控 <strong>{store.mainControlName}</strong> / {solution.buttonPressCount} 键
         {#if solution.tightestSlackMs > 0 && solution.tightestSlackMs < 9000} / 余量 {solution.tightestSlackMs}ms{/if}
