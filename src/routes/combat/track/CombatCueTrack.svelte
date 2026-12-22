@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fade } from "svelte/transition";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import type { CueInstructionReport, DerivedMovePolicyMode } from "#lib/domains/combat/api.gen";
@@ -61,8 +62,10 @@
 </script>
 
 <div class="cct-root">
-  <div class="cct-progress" aria-hidden="true">
-    {#if showSolvingBar}<div class="ef-progress-bar cct-prog-fill"></div>{/if}
+  <div class={["cct-progress", showSolvingBar && "is-active"]} aria-hidden="true">
+    {#if showSolvingBar}
+      <div class="ef-progress-bar cct-prog-fill" transition:fade={{ duration: 160 }}></div>
+    {/if}
   </div>
 
   <CueTrackHeader bind:showPolicyPopover />
@@ -122,8 +125,9 @@
 
 <style>
   .cct-root { position: relative; overflow: hidden; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); box-shadow: var(--shadow-xs); }
-  .cct-progress { height: 2px; width: 100%; overflow: hidden; background: var(--border-subtle); }
-  .cct-prog-fill { height: 100%; width: 50%; background: var(--accent-bright); }
+  .cct-progress { height: 2px; width: 100%; overflow: hidden; background: transparent; transition: background-color 0.16s ease; }
+  .cct-progress.is-active { background: color-mix(in srgb, var(--border) 55%, transparent); }
+  .cct-prog-fill { background: linear-gradient(90deg, transparent 0%, var(--accent-bright) 30%, var(--accent-bright) 85%, transparent 100%); }
   .cct-body { padding: 0 0.75rem 0.75rem; }
   @media (min-width: 640px) { .cct-body { padding: 0 1rem 0.875rem; } }
   .cct-drawer { margin-top: 0.625rem; border-radius: 6px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-subtle) 65%, transparent); padding: 0.625rem; }
