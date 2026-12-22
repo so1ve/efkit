@@ -25,7 +25,7 @@ import {
   type OperatorId,
   type OperatorSlug,
 } from "./operators.gen";
-import { compareOperatorsDefault } from "./sort";
+import { compareOperatorsFeaturedFirst } from "./sort";
 
 export interface AtlasBaseStats {
   hp: number;
@@ -207,7 +207,7 @@ export function getAtlasCatalog(): AtlasCatalog {
 
 export function getAllAtlasOperatorIds(): OperatorId[] {
   return [...ALL_OPERATOR_IDS].sort((a, b) =>
-    compareOperatorsDefault(OPERATOR_META[a], OPERATOR_META[b]),
+    compareOperatorsFeaturedFirst(OPERATOR_META[a], OPERATOR_META[b]),
   );
 }
 

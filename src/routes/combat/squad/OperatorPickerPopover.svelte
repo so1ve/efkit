@@ -1,30 +1,14 @@
 <script lang="ts">
   import { ChevronDown } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-  import type { FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
-  import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
+  import OperatorPicker from "#lib/components/game/OperatorPicker.svelte";
   import {
     ELEMENT_COLORS,
     ELEMENT_LABELS,
-    getCombatCatalog,
     getCombatOperator,
   } from "#lib/domains/combat/catalog";
-  import type { CombatElement } from "#lib/domains/combat/types";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
-  import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
-  import { efDraggable } from "#lib/utils/dnd.svelte";
   import { rarityColorVar } from "#lib/utils/format";
-
-  type ElemFilter = "ALL" | CombatElement;
-
-  const ELEMENT_CHIPS: readonly FilterChipOption<ElemFilter>[] = [
-    { key: "ALL", label: "全部" },
-    { key: "Physical", label: "物理", color: ELEMENT_COLORS.Physical },
-    { key: "Fire", label: "灼热", color: ELEMENT_COLORS.Fire },
-    { key: "Pulse", label: "电磁", color: ELEMENT_COLORS.Pulse },
-    { key: "Cryst", label: "寒冷", color: ELEMENT_COLORS.Cryst },
-    { key: "Natural", label: "自然", color: ELEMENT_COLORS.Natural },
-  ];
 
   let {
     operatorId,
@@ -36,50 +20,15 @@
     onSelect: (nextOperatorId: OperatorId) => void;
   } = $props();
 
-  let open = $state(false);
-  let query = $state("");
-  let elemFilter = $state<ElemFilter>("ALL");
-
   const currentOp = $derived(getCombatOperator(operatorId));
-  const allOps = $derived(
-    Object.values(getCombatCatalog().operators).sort(compareOperatorsFeaturedFirst),
-  );
-  const filteredOps = $derived.by(() => {
-    const q = query.trim().toLowerCase();
-    return allOps.filter((o) => {
-      if (elemFilter !== "ALL" && o.element !== elemFilter) return false;
-      if (
-        q &&
-        !o.name.toLowerCase().includes(q) &&
-        !o.enName.toLowerCase().includes(q) &&
-        !o.slug.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  });
 </script>
 
 <div class="opp-wrap">
-  <SearchablePicker
-    bind:open
-    bind:query
-    bind:filter={elemFilter}
+  <OperatorPicker
+    selectedId={operatorId}
     title="切换干员（当前: {currentOp?.name ?? ''}）"
-    placeholder="搜索干员名称..."
-    emptyText="未找到匹配干员"
-    items={filteredOps}
-    getKey={(o) => o.id}
-    getLabel={(o) => o.name}
-    filterChips={ELEMENT_CHIPS}
-    selectedKey={operatorId}
-    panelClass="opp-popover"
-    onSelect={(o) => {
-      onSelect(o.id);
-      open = false;
-      query = "";
-    }}
+    draggableChannel="combat-operator"
+    {onSelect}
   >
     {#snippet trigger({ props })}
       <button
@@ -106,29 +55,12 @@
       </button>
     {/snippet}
 
-    {#snippet item({ item: o, active })}
-      {const inOther = $derived(!active && squadOperatorIds.includes(o.id))}
-      <div
-        class={["opp-row", active && "is-cur"]}
-        {@attach efDraggable({
-          payload: { channel: "combat-operator", operatorId: o.id },
-          ghost: { kind: "pill", badge: ELEMENT_LABELS[o.element], label: o.name },
-        })}
-      >
-        <OperatorAvatar name={o.id} size="sm" />
-        <span class="ef-trunc opp-row-name">{o.name}</span>
-        <span class="opp-row-elem" style:color={ELEMENT_COLORS[o.element]}>
-          {ELEMENT_LABELS[o.element]}
-        </span>
-        <span class="opp-row-rar tabular-nums" style:color={rarityColorVar(o.rarity)}>
-          {o.rarity}★
-        </span>
-        {#if inOther}
-          <span class="ef-badge">互换</span>
-        {/if}
-      </div>
+    {#snippet trailing({ op, active })}
+      {#if !active && squadOperatorIds.includes(op.id)}
+        <span class="ef-badge">互换</span>
+      {/if}
     {/snippet}
-  </SearchablePicker>
+  </OperatorPicker>
 </div>
 
 <style>
@@ -153,21 +85,4 @@
   .opp-name { font-size: 0.75rem; font-weight: 700; }
   .opp-rar { font-size: 0.6875rem; font-weight: 600; flex-shrink: 0; }
   .opp-elem { font-size: 0.625rem; font-weight: 600; flex-shrink: 0; }
-  :global(.opp-popover) { width: 20rem; max-height: 24rem; }
-  .opp-row {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    width: 100%;
-    border-radius: 4px;
-    padding: 0.35rem 0.45rem;
-    font-size: 0.75rem;
-    color: var(--ink);
-    cursor: grab;
-  }
-  .opp-row:hover { background: var(--surface-subtle); }
-  .opp-row.is-cur { background: var(--accent-bg); font-weight: 700; }
-  .opp-row-name { flex: 1; font-weight: 600; }
-  .opp-row-elem { font-size: 0.6875rem; font-weight: 600; }
-  .opp-row-rar { font-size: 0.6875rem; font-weight: 600; }
 </style>

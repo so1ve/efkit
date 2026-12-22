@@ -1,23 +1,17 @@
 <script lang="ts">
   import { Check, Layers, LayoutGrid, Plus, RotateCcw } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
-  import { getPlannerOperators } from "#lib/domains/planner/catalog";
   import type { GoalPresetId } from "#lib/domains/planner/constants";
   import { defaultPlannerState } from "#lib/domains/planner/goal";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
-  import type { FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
-  import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
+  import OperatorPicker from "#lib/components/game/OperatorPicker.svelte";
+  import SquadPresetBrowser from "#lib/components/game/SquadPresetBrowser.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import Switch from "#lib/components/ui/Switch.svelte";
-  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-  import SquadPresetBrowser from "#lib/components/game/SquadPresetBrowser.svelte";
-  import { rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import { GOAL_PRESETS } from "./planner-presets";
-
-  type RarityFilter = "all" | "6" | "5" | "4";
 
   let {
     activeGoalCount,
@@ -39,30 +33,11 @@
     { value: 320, label: "320 碎石" },
   ] as const;
 
-  const RARITY_CHIPS: readonly FilterChipOption<RarityFilter>[] = [
-    { key: "all", label: "全部" },
-    { key: "6", label: "6★" },
-    { key: "5", label: "5★" },
-    { key: "4", label: "4★" },
-  ];
-
   let pickerOpen = $state(false);
   let squadBrowserOpen = $state(false);
   let squadTriggerEl = $state<HTMLButtonElement | null>(null);
-  let search = $state("");
-  let rarityFilter = $state<RarityFilter>("all");
 
-  const operators = $derived(getPlannerOperators());
   const existingIds = $derived(plannerStore.plannedOperatorIds);
-
-  const filteredOperators = $derived.by(() => {
-    const q = search.trim().toLowerCase();
-    return operators.filter((op) => {
-      if (rarityFilter !== "all" && String(op.rarity) !== rarityFilter) return false;
-      if (!q) return true;
-      return `${op.name} ${op.enName} ${WEAPON_TYPE_LABEL[op.weaponType] ?? ""}`.toLowerCase().includes(q);
-    });
-  });
 
   function togglePick(operatorId: OperatorId) {
     if (existingIds.has(operatorId)) plannerStore.toggleOperator(operatorId);
@@ -124,21 +99,14 @@
         <LayoutGrid size={13} /><span>按配队导入</span>
       </button>
 
-      <SearchablePicker
+      <OperatorPicker
         bind:open={pickerOpen}
-        bind:query={search}
-        bind:filter={rarityFilter}
+        selectedIds={existingIds}
         title="添加养成目标干员"
-        placeholder="搜索干员或武器类型..."
-        emptyText="未找到匹配干员"
-        items={filteredOperators}
-        getKey={(op) => op.id}
-        getLabel={(op) => op.name}
-        filterChips={RARITY_CHIPS}
         showDesktopHeader={true}
+        closeOnSelect={false}
         align="end"
-        panelClass="pt-op-popover"
-        onSelect={(op) => togglePick(op.id)}
+        onSelect={togglePick}
       >
         {#snippet trigger({ props })}
           <button {...props} type="button" class={["ef-btn ef-btn--sm", pickerOpen ? "ef-btn--primary" : "ef-btn--dark"]}>
@@ -146,19 +114,9 @@
           </button>
         {/snippet}
 
-        {#snippet item({ item: op })}
+        {#snippet trailing({ op })}
           {const inList = $derived(existingIds.has(op.id))}
-          <div class={["pt-op-row", inList && "is-in"]}>
-            <OperatorAvatar name={op.id} size="sm" />
-            <div class="pt-op-meta">
-              <div class="pt-op-name">
-                <span class="ef-trunc">{op.name}</span>
-                <span class="tabular-nums" style:color={rarityColorVar(op.rarity)}>{op.rarity}★</span>
-              </div>
-              <div class="pt-op-sub">{WEAPON_TYPE_LABEL[op.weaponType] ?? "武器"}</div>
-            </div>
-            <span class={["ef-badge", inList && "ef-badge--dark"]}>{inList ? "已选" : "加入"}</span>
-          </div>
+          <span class={["ef-badge", inList && "ef-badge--dark"]}>{inList ? "已选" : "加入"}</span>
         {/snippet}
 
         {#snippet footer()}
@@ -178,7 +136,7 @@
             </div>
           </div>
         {/snippet}
-      </SearchablePicker>
+      </OperatorPicker>
     </div>
   </div>
 
@@ -235,13 +193,6 @@
   .pt-set-label { font-weight: 600; color: var(--ink-secondary); font-size: 0.6875rem; }
   .pt-num { width: 3.75rem; text-align: right; font-weight: 600; }
   .pt-base-toggle { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.6875rem; font-weight: 500; color: var(--ink-secondary); cursor: pointer; }
-  :global(.pt-op-popover) { width: min(24rem, calc(100vw - 1.5rem)); max-height: min(460px, 76vh); }
-  .pt-op-row { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.375rem 0.5rem; border-radius: 4px; font-size: 0.75rem; color: var(--ink); }
-  .pt-op-row:hover { background: var(--surface-subtle); }
-  .pt-op-row.is-in { background: var(--accent-bg); }
-  .pt-op-meta { flex: 1; min-width: 0; }
-  .pt-op-name { display: flex; align-items: center; gap: 0.35rem; font-weight: 600; }
-  .pt-op-sub { font-size: 0.65rem; color: var(--ink-muted); }
   .pt-preset-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; width: 100%; }
   .pt-foot-label { font-size: 0.65rem; font-weight: 600; color: var(--ink-muted); }
   .pt-preset-btns { display: flex; flex-wrap: wrap; gap: 0.25rem; }
