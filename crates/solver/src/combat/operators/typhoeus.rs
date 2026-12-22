@@ -4,7 +4,7 @@ use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
     CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
     LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -326,6 +326,7 @@ impl OperatorKit for Kit {
                         enh_rate: rate,
                         extra_levels: 0,
                         from_battle: true,
+                        scope: TargetScope::Single,
                     });
                 }
                 if free_fifth {

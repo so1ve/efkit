@@ -4,7 +4,7 @@ use crate::combat::operators::{
     AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
     DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
     LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TeamStaticView,
-    WorldEffect, WorldView, standard_attack_chain,
+    TargetScope, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -179,6 +179,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: Elem::Pulse,
                         from_battle: true,
+                        scope: TargetScope::Single,
                     });
                 }
                 state.lances = 0;

@@ -4,7 +4,7 @@ use crate::combat::operators::{
     AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
     DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
     LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter,
-    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -203,6 +203,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Fire,
                     from_battle: true,
+                    scope: TargetScope::Aoe,
                 });
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                     "camille_fire_vuln",
@@ -268,6 +269,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Fire,
                     from_battle: false,
+                    scope: TargetScope::Aoe,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Fire,

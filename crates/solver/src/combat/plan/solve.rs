@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::combat::api::{
     AttrKey, AuditSeverity, ChargeStatusKind, CombatReplayV2Request, CombatReplayV2Response,
     CombatSolveV2Request, CombatSolveV2Response, CueConditionKind, DerivedPolicyMeta, GearScope,
-    InstructionActionKind, ProgramInstruction, ResolvedRole, ScenarioMode, SlotLoadoutInput,
+    HoldKind, InstructionActionKind, ProgramInstruction, ResolvedRole, ScenarioMode, SlotLoadoutInput,
     SlotRoleReport, StanceId, TierKey, TierSolutionReport,
 };
 use crate::combat::build::domain::{
@@ -47,13 +47,14 @@ struct ProgSigKey {
         Option<String>,
         CueConditionKind,
         u8,
+        Option<HoldKind>,
     )>,
 }
 
 fn tier_charge_cushion(tier: TierKey) -> f64 {
     match tier {
-        TierKey::Easy => 0.04,
-        TierKey::Standard => 0.005,
+        TierKey::Easy => 0.09,
+        TierKey::Standard => 0.04,
         TierKey::Limit => 0.0,
     }
 }
@@ -66,9 +67,10 @@ fn build_prog_sig(
     Option<String>,
     CueConditionKind,
     u8,
+    Option<HoldKind>,
 )> {
     prog.iter()
-        .map(|p| (p.slot, p.action, p.form_id.clone(), p.cue, p.cue_value))
+        .map(|p| (p.slot, p.action, p.form_id.clone(), p.cue, p.cue_value, p.hold_kind))
         .collect()
 }
 
@@ -201,7 +203,7 @@ fn optimize_loadout_for_program(
     preserve_exact_program: bool,
     deep_polish: bool,
     sims_counter: &mut u32,
-) -> (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64) {
+) -> (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64, bool) {
     let mut best_inputs = hyp.seed_inputs.clone();
     let n_slots = best_inputs.len().min(4);
 
@@ -234,7 +236,7 @@ fn optimize_loadout_for_program(
         };
         let dps =
             sim.world.total_damage / ((sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0);
-        return (best_inputs, prog, dps);
+        return (best_inputs, prog, dps, !sim.any_blocked);
     }
 
     // 1. Virtual-charge probe on realistic 0-charge 3pc baseline to extract exact per-slot
@@ -902,17 +904,23 @@ fn optimize_loadout_for_program(
             active_prog,
         );
         active_prog = clean_p;
-        let _ = sched_ults;
         let dps = clean_s.world.total_damage
             / ((clean_s.world.clock.elapsed_ms.max(500) as f64) / 1000.0);
-        return (best_inputs, active_prog, dps);
+        return (best_inputs, active_prog, dps * 0.25, false);
     }
     sched_ults = scheduled_ults_for(&fin_sq, &active_prog);
-    let _ = sched_ults;
-    let fin_dps =
+    let fin_valid =
+        score_real_sim(&best_inputs, &fin_sq, &active_prog, &fin_sim, &sched_ults).is_some();
+    let raw_dps =
         fin_sim.world.total_damage / ((fin_sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0);
+    let fin_dps = if fin_valid || preserve_exact_program {
+        raw_dps
+    } else {
+        raw_dps * 0.25
+    };
+    let prog_unmodified = active_prog.len() == raw_program.len();
 
-    (best_inputs, active_prog, fin_dps)
+    (best_inputs, active_prog, fin_dps, fin_valid && prog_unmodified)
 }
 
 fn tier_objective_score(
@@ -945,7 +953,7 @@ fn tier_objective_score(
     let req_margin = tier.safety_margin_ms() as u32;
     if report.tightest_slack_ms < req_margin {
         let shortfall = (req_margin - report.tightest_slack_ms) as f64;
-        score *= (1.0 - (shortfall / 2500.0).min(0.20)).max(0.80);
+        score *= (1.0 - (shortfall / 3500.0).min(0.12)).max(0.88);
     }
     let dropped_warns = report
         .cues
@@ -971,25 +979,22 @@ fn tier_objective_score(
             let cushion = tier_charge_cushion(TierKey::Easy);
             for cr in &report.charge_by_slot {
                 if cr.required_eff > 1.0005 && cr.actual_eff + 1e-4 < cr.required_eff + cushion {
-                    score *= 0.90;
+                    score *= 0.88;
                 }
             }
             if report.has_tail_variation {
-                score *= 0.84;
+                score *= 0.975;
             }
-            if scenario == ScenarioMode::Sustained && report.charge_repeat_count < 2 {
-                score *= 0.82;
-            }
-            score -= (report.button_press_count as f64) * 140.0;
+            score -= (report.button_press_count as f64) * 35.0;
         }
         TierKey::Standard => {
             let cushion = tier_charge_cushion(TierKey::Standard);
             for cr in &report.charge_by_slot {
                 if cr.required_eff > 1.0005 && cr.actual_eff + 1e-4 < cr.required_eff + cushion {
-                    score *= 0.98;
+                    score *= 0.94;
                 }
             }
-            score -= (report.button_press_count as f64) * 18.0;
+            score -= (report.button_press_count as f64) * 12.0;
         }
         TierKey::Limit => {}
     }
@@ -1019,6 +1024,7 @@ type ProgSigTuple = (
     Option<String>,
     CueConditionKind,
     u8,
+    Option<HoldKind>,
 );
 
 pub struct PreparedHypothesis {
@@ -1139,7 +1145,7 @@ pub enum SolveShardTask {
         ctrl_slot: u8,
         cushion_milli: u16,
         cand_prog: Vec<ProgramInstruction>,
-        precomputed_base: Option<(Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)>,
+        precomputed_base: Option<(Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64, bool)>,
     },
     WeaponUpgrade {
         tier: TierKey,
@@ -1179,6 +1185,7 @@ pub enum SolveShardResult {
         opt_inputs: Vec<SlotLoadoutInput>,
         clean_prog: Vec<ProgramInstruction>,
         dps: f64,
+        cushion_ok: bool,
         sims: u32,
     },
     DeepFinalist {
@@ -1187,7 +1194,7 @@ pub enum SolveShardResult {
         ctrl_slot: u8,
         cushion_milli: u16,
         sig: Vec<ProgSigTuple>,
-        base_opt: Option<(Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)>,
+        base_opt: Option<(Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64, bool)>,
         obj: f64,
         report: Box<TierSolutionReport>,
         final_inputs: Vec<SlotLoadoutInput>,
@@ -1226,7 +1233,7 @@ pub fn execute_solve_shard(
             let ctrl = prep.ctrl_candidates.first().copied().unwrap_or(0);
             let pinned_prog = req.pinned_program.as_deref().unwrap_or(&[]);
             let mut sims = 0u32;
-            let (opt_inputs, exact_prog, _) = optimize_loadout_for_program(
+            let (opt_inputs, exact_prog, _, _) = optimize_loadout_for_program(
                 catalog,
                 squad_template,
                 hyp,
@@ -1300,7 +1307,7 @@ pub fn execute_solve_shard(
             let hyp = &env.hypotheses[*hyp_idx];
             let cushion = (*cushion_milli as f64) / 1000.0;
             let mut sims = 0u32;
-            let (opt_inputs, clean_prog, dps) = optimize_loadout_for_program(
+            let (opt_inputs, clean_prog, dps, cushion_ok) = optimize_loadout_for_program(
                 catalog,
                 squad_template,
                 hyp,
@@ -1323,6 +1330,7 @@ pub fn execute_solve_shard(
                 opt_inputs,
                 clean_prog,
                 dps,
+                cushion_ok,
                 sims,
             }
         }
@@ -1343,7 +1351,7 @@ pub fn execute_solve_shard(
                 GearScope::KeepWeapons
             };
             let (base_opt, mut opt_inputs, mut clean_prog) = match precomputed_base {
-                Some((inps, prg, _)) => (None, inps.clone(), prg.clone()),
+                Some((inps, prg, _, _)) => (None, inps.clone(), prg.clone()),
                 None => {
                     let res = optimize_loadout_for_program(
                         catalog,
@@ -1409,7 +1417,7 @@ pub fn execute_solve_shard(
                 } else {
                     GearScope::KeepWeapons
                 };
-                let (pol_inputs, pol_clean, _) = optimize_loadout_for_program(
+                let (pol_inputs, pol_clean, _, _) = optimize_loadout_for_program(
                     catalog,
                     squad_template,
                     &warm_hyp,
@@ -1478,7 +1486,7 @@ pub fn execute_solve_shard(
             let mut sims = 0u32;
             let mut warm_hyp = hyp.clone();
             warm_hyp.seed_inputs.clone_from(keep_inputs);
-            let (wpn_inputs, wpn_prog, _) = optimize_loadout_for_program(
+            let (wpn_inputs, wpn_prog, _, _) = optimize_loadout_for_program(
                 catalog,
                 squad_template,
                 &warm_hyp,
@@ -1621,8 +1629,8 @@ pub struct ParallelSolveSession {
     pinned_results: Vec<(usize, bool, f64, TierSolutionReport)>,
     pinned_solution: Option<TierSolutionReport>,
     beam_cand_cache: FxHashMap<(u8, u8, u8), Vec<SynthesizedProgram>>,
-    fast_screen_cache: FxHashMap<ProgSigKey, (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)>,
-    deep_opt_cache: FxHashMap<ProgSigKey, (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)>,
+    fast_screen_cache: FxHashMap<ProgSigKey, (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64, bool)>,
+    deep_opt_cache: FxHashMap<ProgSigKey, (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64, bool)>,
     deep_fin_cache: FxHashMap<(u8, ProgSigKey), CachedFinalistOutcome>,
     in_initial_preload: bool,
     preload_fast_screen_done: bool,
@@ -1688,6 +1696,21 @@ impl ParallelSolveSession {
         let synth_tier = self.synth_tier_for(tier, hyp_idx, ctrl_slot);
         let bkey = (hyp_idx as u8, ctrl_slot, synth_tier as u8);
         let mut candidates = self.beam_cand_cache.get(&bkey).cloned().unwrap_or_default();
+        if tier == TierKey::Easy {
+            // Also include clean non-cancel candidates from Standard's beam so Easy preserves >= 90-95%
+            // real DPS under its +9% charge cushion and >= 1.0s slack margin whenever pure 1-round
+            // templates are suboptimal for a squad.
+            let std_st = self.synth_tier_for(TierKey::Standard, hyp_idx, ctrl_slot);
+            if let Some(std_cands) =
+                self.beam_cand_cache.get(&(hyp_idx as u8, ctrl_slot, std_st as u8))
+            {
+                for c in std_cands {
+                    if !c.has_zero_sp_cancel || c.has_preferred_policy {
+                        candidates.push(c.clone());
+                    }
+                }
+            }
+        }
         if tier == TierKey::Limit
             && prep.has_zsp_cancel
             && synth_tier == TierKey::Limit
@@ -1696,7 +1719,7 @@ impl ParallelSolveSession {
         {
             candidates.extend(std_cands.iter().cloned());
         }
-        if tier == TierKey::Limit
+        if matches!(tier, TierKey::Standard | TierKey::Limit)
             && self.env.req.scenario == ScenarioMode::Sustained
             && let Some(easy_cands) =
                 self.beam_cand_cache.get(&(hyp_idx as u8, ctrl_slot, TierKey::Easy as u8))
@@ -1707,16 +1730,17 @@ impl ParallelSolveSession {
     }
 
     fn find_reusable_zero_chg(
-        cache: &FxHashMap<ProgSigKey, (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)>,
+        cache: &FxHashMap<ProgSigKey, (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64, bool)>,
         catalog: &CombatCatalogIndex,
         hyp: &TacticalHypothesis,
         hyp_idx: usize,
         ctrl_slot: u8,
         cushion_milli: u16,
         sig: &[ProgSigTuple],
-    ) -> Option<(Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64)> {
-        [5u16, 40u16]
+    ) -> Option<(Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64, bool)> {
+        ALL_TIERS
             .into_iter()
+            .map(|t| (tier_charge_cushion(t) * 1000.0).round() as u16)
             .filter(|&prev_cm| prev_cm > cushion_milli)
             .find_map(|prev_cm| {
                 let prev_key = ProgSigKey {
@@ -1726,6 +1750,11 @@ impl ParallelSolveSession {
                     sig: sig.to_vec(),
                 };
                 cache.get(&prev_key).and_then(|res| {
+                    // NEVER reuse a higher-cushion cache entry if it failed cushion feasibility
+                    // or dropped steps during dry-run sanitization!
+                    if !res.3 {
+                        return None;
+                    }
                     let unconstrained_zero_chg = res
                         .0
                         .iter()
@@ -1809,6 +1838,7 @@ impl ParallelSolveSession {
                     opt_inputs,
                     clean_prog,
                     dps,
+                    cushion_ok,
                     sims,
                 } => {
                     self.sims_evaluated += sims;
@@ -1820,7 +1850,7 @@ impl ParallelSolveSession {
                     };
                     self.fast_screen_cache
                         .entry(skey)
-                        .or_insert((opt_inputs, clean_prog, dps));
+                        .or_insert((opt_inputs, clean_prog, dps, cushion_ok));
                 }
                 SolveShardResult::DeepFinalist {
                     tier,
@@ -1955,7 +1985,7 @@ impl ParallelSolveSession {
                         for &ctrl_slot in &prep.ctrl_candidates {
                             let cands = self.candidates_for(tier, hyp_idx, ctrl_slot);
                             for cand in cands {
-                                if tier == TierKey::Standard
+                                if tier != TierKey::Limit
                                     && cand.has_zero_sp_cancel
                                     && !cand.has_preferred_policy
                                 {
@@ -2056,7 +2086,7 @@ impl ParallelSolveSession {
                         for &ctrl_slot in &prep.ctrl_candidates {
                             let cands = self.candidates_for(tier, hyp_idx, ctrl_slot);
                             for cand in cands {
-                                if tier == TierKey::Standard
+                                if tier != TierKey::Limit
                                     && cand.has_zero_sp_cancel
                                     && !cand.has_preferred_policy
                                 {
@@ -2109,7 +2139,7 @@ impl ParallelSolveSession {
                 }
                 TierStage::ContinueFinalists => {
                     let top_screen_val = self.cur_screened.first().map(|x| x.0).unwrap_or(0.0);
-                    let fin_cap = if tier == TierKey::Easy { 1 } else { 2 };
+                    let fin_cap = 2;
 
                     let mut fin_tasks = Vec::new();
                     while self.cur_screen_cursor < self.cur_screened.len() {
@@ -2255,7 +2285,7 @@ impl ParallelSolveSession {
                         } else {
                             GearScope::KeepWeapons
                         };
-                        let (reopt_inputs, reopt_prog, _) = optimize_loadout_for_program(
+                        let (reopt_inputs, reopt_prog, _, _) = optimize_loadout_for_program(
                             catalog,
                             squad_template,
                             &warm_prev,
@@ -2418,7 +2448,7 @@ impl ParallelSolveSession {
             for &ctrl_slot in &prep.ctrl_candidates {
                 let cands = self.candidates_for(tier, hyp_idx, ctrl_slot);
                 for cand in cands {
-                    if tier == TierKey::Standard
+                    if tier != TierKey::Limit
                         && cand.has_zero_sp_cancel
                         && !cand.has_preferred_policy
                     {
@@ -2430,7 +2460,7 @@ impl ParallelSolveSession {
                         cushion_milli,
                         sig: build_prog_sig(&cand.program),
                     };
-                    let Some((ad_inputs, ad_prog, ad_dps)) =
+                    let Some((ad_inputs, ad_prog, ad_dps, _)) =
                         self.fast_screen_cache.get(&skey).cloned()
                     else {
                         continue;
@@ -2443,8 +2473,8 @@ impl ParallelSolveSession {
                     let rank_val = match tier {
                         TierKey::Easy => {
                             (ad_dps + pref_rank_boost)
-                                * if cand.has_tail_variation { 0.85 } else { 1.0 }
-                                - (ad_prog.len() as f64) * 120.0
+                                * if cand.has_tail_variation { 0.975 } else { 1.0 }
+                                - (ad_prog.len() as f64) * 35.0
                         }
                         TierKey::Standard => {
                             let explicit_sub_ults: f64 = req
@@ -2464,7 +2494,7 @@ impl ParallelSolveSession {
                                 })
                                 .sum();
                             ad_dps + pref_rank_boost + explicit_sub_ults
-                                - (ad_prog.len() as f64) * 15.0
+                                - (ad_prog.len() as f64) * 12.0
                         }
                         TierKey::Limit => ad_dps + pref_rank_boost,
                     };
@@ -2525,7 +2555,7 @@ impl ParallelSolveSession {
                     }
                     let cands = self.candidates_for(fut_tier, hyp_idx, ctrl_slot);
                     for cand in cands {
-                        if fut_tier == TierKey::Standard
+                        if fut_tier != TierKey::Limit
                             && cand.has_zero_sp_cancel
                             && !cand.has_preferred_policy
                         {
@@ -2577,7 +2607,7 @@ impl ParallelSolveSession {
             // 2. All FastScreens for `fut_tier` are ready: speculate guaranteed initial finalists (`0..fin_cap` within 96% of top)!
             let screened = self.rank_screened_for_tier(fut_tier);
             let top_val = screened.first().map(|x| x.0).unwrap_or(0.0);
-            let fut_cap = if fut_tier == TierKey::Easy { 1 } else { 2 };
+            let fut_cap = 2;
             let mut seen_fut_keys: Vec<ProgSigKey> = Vec::with_capacity(fut_cap);
 
             for (scr_val, hyp_idx, ctrl_slot, _, cand_prog) in screened {

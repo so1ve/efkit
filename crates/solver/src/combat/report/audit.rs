@@ -1,5 +1,6 @@
 use crate::combat::api::{
-    AuditIssueReport, AuditSeverity, BuffCoverageSpan, ChargeStatusKind, CueInstructionReport,
+    AuditIssueReport, AuditSeverity, BuffCoverageSpan, ChainStageSpan, ChargeStatusKind,
+    CueInstructionReport,
     HitTickReport, InstructionActionKind, OperatorDiffRow, ProgramComparisonReport, SectionKind,
     SlotChargeReport, TierKey, TierSolutionReport,
 };
@@ -9,6 +10,7 @@ pub fn audit_coverage_and_slack(
     tier: TierKey,
     cues: &mut [CueInstructionReport],
     hits: &mut [HitTickReport],
+    controller_chains: &[ChainStageSpan],
     buff_spans: &[BuffCoverageSpan],
     charge_reports: &[SlotChargeReport],
     sp_overflow_total: f64,
@@ -121,11 +123,23 @@ pub fn audit_coverage_and_slack(
                 // current burst window already expired before this anchor button was pressed (unless `sp`
                 // already covered an earlier anchor hit in the burst window, e.g. 2nd 天理合真 late in 20s 奔霆)!
                 let already_covered_earlier_anchor = h_is_anchor
-                    && hits[..h_idx].iter().any(|eh| {
+                    && (hits[..h_idx].iter().any(|eh| {
                         eh.is_anchor_hit
                             && eh.combat_ms >= sp.start_combat_ms
                             && eh.combat_ms < sp.end_combat_ms
-                    });
+                    }) || controller_chains.iter().any(|cc| {
+                        cc.is_enhanced_form
+                            && cc.damage > 0.0
+                            && cc.hit_combat_ms >= sp.start_combat_ms
+                            && cc.hit_combat_ms < sp.end_combat_ms
+                            && cc.hit_combat_ms < h_combat_ms
+                    }));
+                // If a non-pool buff already delivered full coverage to an earlier anchor hit in the same
+                // burst (e.g., 1st enhanced skill inside a 15-25s takeover form), do not flag a later
+                // repeated anchor hit when that shorter team buff naturally runs out.
+                if already_covered_earlier_anchor && sp.category != "pool" {
+                    continue;
+                }
                 let expired_in_burst_before_press = h_is_anchor
                     && !already_covered_earlier_anchor
                     && cue.section == SectionKind::BurstPayoff
@@ -182,22 +196,37 @@ pub fn audit_coverage_and_slack(
             && slack < tier.safety_margin_ms() as u32
         {
             let warn = format!(
-                "增益覆盖剩余仅 {}ms，低于{}安全余量 {}ms",
+                "增益覆盖剩余 {}ms，低于{}建议余量 {}ms",
                 slack,
                 tier.zh_label(),
                 tier.safety_margin_ms()
             );
-            cue.coverage_warning = Some(warn.clone());
-            issues.push(AuditIssueReport {
-                severity: AuditSeverity::Warn,
-                category: "时间偏紧".to_string(),
-                program_index: Some(cue.program_index),
-                press_number: cue.press_number,
-                operator_name: Some(cue.operator_name.clone()),
-                title: format!("{} 覆盖余量偏紧 ({}ms)", cue.action_label, slack),
-                detail: warn,
-                suggestion: "实战容错偏低，若延迟按键可能丢失尾刀增益，可切换省心循环".to_string(),
-            });
+            // Hard Warn only when genuinely edge-clipping (< 150ms); wider tier cushions
+            // (Standard 400ms / Easy 1000ms) guide solver scoring smoothly and report Info if tight.
+            if slack < 150 {
+                cue.coverage_warning = Some(warn.clone());
+                issues.push(AuditIssueReport {
+                    severity: AuditSeverity::Warn,
+                    category: "时间偏紧".to_string(),
+                    program_index: Some(cue.program_index),
+                    press_number: cue.press_number,
+                    operator_name: Some(cue.operator_name.clone()),
+                    title: format!("{} 覆盖余量偏紧 ({}ms)", cue.action_label, slack),
+                    detail: warn,
+                    suggestion: "实战容错偏低，若延迟按键可能丢失尾刀增益，可切换省心循环".to_string(),
+                });
+            } else {
+                issues.push(AuditIssueReport {
+                    severity: AuditSeverity::Info,
+                    category: "余量提示".to_string(),
+                    program_index: Some(cue.program_index),
+                    press_number: cue.press_number,
+                    operator_name: Some(cue.operator_name.clone()),
+                    title: format!("{} 覆盖余量 {}ms", cue.action_label, slack),
+                    detail: warn,
+                    suggestion: "当前窗口仍可稳定覆盖，注意按提示及时衔接即可".to_string(),
+                });
+            }
         }
     }
 

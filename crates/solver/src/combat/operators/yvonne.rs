@@ -4,7 +4,7 @@ use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, CompileView,
     CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind,
     LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -261,6 +261,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ConsumeArtsInfliction {
                         filter: None,
                         emit_consume_fact: true,
+                        scope: TargetScope::Single,
                     });
                     if state.shooter_expires_ms <= view.combat_ms {
                         state.instant_heavy_armed = true;
@@ -271,6 +272,7 @@ impl OperatorKit for Kit {
                         enh_rate: 1.0,
                         extra_levels: 0,
                         from_battle: true,
+                        scope: TargetScope::Single,
                     });
                     let mult =
                         self.battle_consume_base_mult + (layers as f64) * self.battle_per_layer_mult;
@@ -293,6 +295,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: Elem::Cryst,
                         from_battle: true,
+                        scope: TargetScope::Single,
                     });
                     let mut hit = HitOrder::new(
                         Elem::Cryst,
@@ -313,6 +316,7 @@ impl OperatorKit for Kit {
                         enh_rate: 1.0,
                         extra_levels: 0,
                         from_battle: false,
+                        scope: TargetScope::Aoe,
                     });
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.combo_usp * 1000.0).round() as i64,

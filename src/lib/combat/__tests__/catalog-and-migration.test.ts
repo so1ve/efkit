@@ -8,6 +8,7 @@ import { createDefaultProfileRoster } from "../../profile";
 import {
   ACTIVE_T4_SUITS,
   ALL_OPERATOR_IDS,
+  areTierSolutionsIdentical,
   buildCombatSolveV2Request,
   COMBAT_CATALOG,
   COMBAT_SQUAD_PRESETS,
@@ -15,6 +16,8 @@ import {
   createDefaultCombatState,
   createOperatorLoadout,
   FEATURED_SQUAD_PRESETS,
+  formatProgramBlueprint,
+  getTierAvailability,
   interpolateGameDesc,
   OPERATOR_ID,
   OPERATOR_META,
@@ -22,7 +25,9 @@ import {
   parseRotationText,
   resolveOperatorId,
   sanitizeCombatState,
+  sanitizeTargetCount,
   syncLoadoutFromRoster,
+  type TierSolutionReport,
 } from "../index";
 import { stateForPreset } from "./test-helpers";
 
@@ -485,4 +490,115 @@ describe("catalog, panels, and migrations", () => {
     ]);
   });
 
+
+
+  it("evaluates strict tier equivalence, 同标准 disabling, targetCount clamping, and end_takeover IO", () => {
+    const mkTier = (
+      tier: "easy" | "standard" | "limit",
+      overrides?: Partial<TierSolutionReport>
+    ): TierSolutionReport =>
+      ({
+        tier,
+        mainControlOperator: "庄方宜",
+        program: [
+          {
+            id: "p1",
+            slot: 0,
+            operatorId: OPERATOR_ID.zhuang_fangyi,
+            operatorName: "庄方宜",
+            action: "ultimate",
+            cue: "on_ready",
+            cueValue: 0,
+            section: "burst_payoff",
+            loopRound: 0,
+          },
+          {
+            id: "p2",
+            slot: 0,
+            operatorId: OPERATOR_ID.zhuang_fangyi,
+            operatorName: "庄方宜",
+            action: "hold",
+            cue: "immediate",
+            cueValue: 0,
+            holdKind: "end_takeover",
+            section: "burst_payoff",
+            loopRound: 0,
+          },
+        ],
+        squadLoadout: [
+          {
+            slot: 0,
+            operatorId: OPERATOR_ID.zhuang_fangyi,
+            operatorName: "庄方宜",
+            weaponId: "wpn_funnel_0017",
+            equipIds: ["eq1", "eq2", "eq3", "eq4"],
+            changedWeapon: false,
+            changedEquips: false,
+          },
+        ],
+        ...overrides,
+      }) as TierSolutionReport;
+
+    const std = mkTier("standard");
+    const sameEasy = mkTier("easy");
+    const sameLim = mkTier("limit");
+    const diffGearEasy = mkTier("easy", {
+      squadLoadout: [
+        {
+          slot: 0,
+          operatorId: OPERATOR_ID.zhuang_fangyi,
+          operatorName: "庄方宜",
+          weaponId: "wpn_funnel_0017",
+          equipIds: ["eq1", "eq2", "eq3", "eq_charge_alt"],
+          changedWeapon: false,
+          changedEquips: true,
+        },
+      ],
+    });
+    const diffStepLim = mkTier("limit", {
+      program: std.program.slice(0, 1),
+    });
+
+    // Identical buttons + identical gear => identical
+    expect(areTierSolutionsIdentical(sameEasy, std)).toBe(true);
+    // Identical buttons + different equip piece => NOT identical!
+    expect(areTierSolutionsIdentical(diffGearEasy, std)).toBe(false);
+    // Different steps => NOT identical
+    expect(areTierSolutionsIdentical(diffStepLim, std)).toBe(false);
+
+    // All 3 identical -> only standard enabled
+    const allSame = getTierAvailability([sameEasy, std, sameLim]);
+    expect(allSame.standard.disabled).toBe(false);
+    expect(allSame.easy.disabled).toBe(true);
+    expect(allSame.easy.sameAsStandard).toBe(true);
+    expect(allSame.easy.tooltip).toContain("高容错");
+    expect(allSame.limit.disabled).toBe(true);
+    expect(allSame.limit.sameAsStandard).toBe(true);
+    expect(allSame.limit.tooltip).toContain("上限");
+
+    // All 3 distinct (easy differs only in gear, limit differs in steps) -> all 3 enabled
+    const allDiff = getTierAvailability([diffGearEasy, std, diffStepLim]);
+    expect(allDiff.easy.disabled).toBe(false);
+    expect(allDiff.standard.disabled).toBe(false);
+    expect(allDiff.limit.disabled).toBe(false);
+
+    // targetCount sanitization & default
+    expect(sanitizeTargetCount(undefined)).toBe(1);
+    expect(sanitizeTargetCount(0)).toBe(1);
+    expect(sanitizeTargetCount(2)).toBe(2);
+    expect(sanitizeTargetCount(4)).toBe(4);
+    expect(sanitizeTargetCount(9)).toBe(1);
+    expect(createDefaultCombatState().target.targetCount).toBe(1);
+    expect(sanitizeCombatState({ target: { targetCount: 3 } }).target.targetCount).toBe(3);
+    expect(sanitizeCombatState({ target: { targetCount: 99 } }).target.targetCount).toBe(1);
+
+    // end_takeover rotation-io round-trip
+    const squad = stateForPreset("pulse_zhuangfy_conduct").squad;
+    const text = formatProgramBlueprint(std.program, squad, "庄方宜", "sustained");
+    expect(text).toContain("提前切出");
+    const parsed = parseRotationText(text, squad);
+    expect(parsed.unparsedTokens).toEqual([]);
+    expect(parsed.program[1]?.action).toBe("hold");
+    expect(parsed.program[1]?.holdKind).toBe("end_takeover");
+  });
 });

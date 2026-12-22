@@ -18,7 +18,7 @@ use crate::combat::engine::world::{
 use crate::combat::operators::{
     BuffKind, BuffRequest, CombatFact, EffectEmitter, ElemFilter, EnergySourceTag, FieldKind,
     HitOrder, HitSkillKind, InlineCues, LocalCueEnum, MoveBlock, MoveDescriptor, MoveList,
-    TargetEntityKind, WorldEffect,
+    TargetEntityKind, TargetScope, WorldEffect,
 };
 
 #[derive(Clone, Debug)]
@@ -431,19 +431,25 @@ impl<'a> SchedulerCtx<'a> {
                         pending_facts,
                     );
                 }
-                WorldEffect::ApplyArtsInfliction { elem, from_battle } => {
+                WorldEffect::ApplyArtsInfliction {
+                    elem,
+                    from_battle,
+                    scope,
+                } => {
                     apply_arts_infliction(
                         world,
                         slot_idx,
                         self.squad,
                         elem,
                         from_battle,
+                        scope,
                         pending_facts,
                     );
                 }
                 WorldEffect::ConsumeArtsInfliction {
                     filter,
                     emit_consume_fact,
+                    scope,
                 } => {
                     consume_arts_infliction(
                         world,
@@ -452,6 +458,7 @@ impl<'a> SchedulerCtx<'a> {
                         filter,
                         0,
                         emit_consume_fact,
+                        scope,
                         pending_facts,
                     );
                 }
@@ -467,6 +474,7 @@ impl<'a> SchedulerCtx<'a> {
                         filter,
                         max_stacks,
                         emit_consume_fact,
+                        TargetScope::Single,
                         pending_facts,
                     );
                 }
@@ -476,6 +484,7 @@ impl<'a> SchedulerCtx<'a> {
                     enh_rate,
                     extra_levels,
                     from_battle,
+                    scope,
                 } => {
                     trigger_forced_arts_anomaly(
                         world,
@@ -486,6 +495,7 @@ impl<'a> SchedulerCtx<'a> {
                         enh_rate,
                         extra_levels,
                         from_battle,
+                        scope,
                         pending_facts,
                     );
                 }
@@ -1474,6 +1484,7 @@ pub struct SimStepper<'a> {
     pub total_ergonomics_cost: u32,
     pub button_press_count: u32,
     pub any_blocked: bool,
+    pub last_instruction_was_takeover_ult: bool,
 }
 
 impl<'a> SimStepper<'a> {
@@ -1519,6 +1530,7 @@ impl<'a> SimStepper<'a> {
             total_ergonomics_cost: 0,
             button_press_count: 0,
             any_blocked: false,
+            last_instruction_was_takeover_ult: false,
         }
     }
 
@@ -1737,6 +1749,7 @@ impl<'a> SimStepper<'a> {
 
         // Semantic Hold Node
         if inst.action == InstructionActionKind::Hold {
+            self.last_instruction_was_takeover_ult = false;
             let start_el = self.world.clock.elapsed_ms;
             let start_cb = self.world.clock.combat_ms;
             let sp_before = (self.world.sp_milli as f64) / 1000.0;
@@ -1749,6 +1762,11 @@ impl<'a> SimStepper<'a> {
                 HoldKind::CustomDuration => {
                     let dur = inst.hold_ms.unwrap_or(1000).clamp(100, 15_000) as u64;
                     ("主控持续平A", dur)
+                }
+                HoldKind::EndTakeover => {
+                    // Explicitly exit an active forced-controller takeover window early to cycle sooner.
+                    self.world.forced_controller = None;
+                    ("提前切出", 0u64)
                 }
             };
             let cap_ms = horizon_combat_ms
@@ -1777,10 +1795,11 @@ impl<'a> SimStepper<'a> {
                                     .all(|p| p.expires_combat_ms <= world.clock.combat_ms))
                     }
                     HoldKind::CustomDuration => false,
+                    HoldKind::EndTakeover => true,
                 }
             };
 
-            let mut satisfied = matches!(hk, HoldKind::CustomDuration);
+            let mut satisfied = matches!(hk, HoldKind::CustomDuration | HoldKind::EndTakeover);
             let immediate_no_pool = matches!(hk, HoldKind::PoolSettle) && !had_active_pool;
             while !immediate_no_pool && self.world.clock.combat_ms < cap_ms {
                 if check_hold_done(&self.world, self.ctx.pools_settled_completed) {
@@ -1816,6 +1835,7 @@ impl<'a> SimStepper<'a> {
                             HoldKind::MaxStacks => "等待超时，目标未能叠满4层状态",
                             HoldKind::PoolSettle => "等待超时，真伤池未能在窗口内结算",
                             HoldKind::CustomDuration => "等待超时",
+                            HoldKind::EndTakeover => "提前切出",
                         }
                         .to_string(),
                     )
@@ -1831,7 +1851,9 @@ impl<'a> SimStepper<'a> {
                     short_label: label.to_string(),
                     form_id: "hold".to_string(),
                     icon_kind: "hold".to_string(),
-                    cue_badge: if satisfied {
+                    cue_badge: if matches!(hk, HoldKind::EndTakeover) {
+                        "切出循环".to_string()
+                    } else if satisfied {
                         format!(
                             "{:.1}s",
                             (self.world.clock.combat_ms - start_cb) as f64 / 1000.0
@@ -2125,6 +2147,8 @@ impl<'a> SimStepper<'a> {
             Ok(mv) => {
                 self.button_press_count += 1;
                 self.total_ergonomics_cost += mv.ergonomics_cost as u32;
+                self.last_instruction_was_takeover_ult =
+                    mv.action == InstructionActionKind::Ultimate && !mv.can_off_field;
                 let press_el = self.world.clock.elapsed_ms;
                 let press_cb = self.world.clock.combat_ms;
                 let sp_before = (self.world.sp_milli as f64) / 1000.0;
@@ -2372,6 +2396,8 @@ impl<'a> SimStepper<'a> {
                     for sw in &self.world.slots {
                         needed_until = needed_until.max(sw.actor_busy_until_ms);
                     }
+                    // Drain remaining forced-controller takeover unless an explicit `HoldKind::EndTakeover`
+                    // cleared `world.forced_controller` to exit early and start the next rotation sooner.
                     if let Some((_, until)) = self.world.forced_controller
                         && until > now
                     {

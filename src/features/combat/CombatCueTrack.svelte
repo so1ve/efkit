@@ -22,6 +22,7 @@
   import {
     DERIVED_POLICY_MODE_LABELS,
     getCombatOperator,
+    getTierAvailability,
     instructionVisualKind,
     resolveCueSkillIcon,
     resolveInterpolatedTriggerHint,
@@ -137,6 +138,7 @@
     Object.values(derivedPolicyValues).filter((m) => m && m !== "auto").length
   );
   const displayHero = $derived(heroSolution !== undefined ? heroSolution : activeSolution);
+  const tierAvailability = $derived(getTierAvailability(tiers));
   const showSolvingBar = $derived(isSolving || isPendingSolve);
 
   function buildTrackRows(sections: readonly CueSectionReport[]) {
@@ -289,11 +291,24 @@
       <div class="cct-tiers" role="tablist" aria-label="排轴难度档位">
         {#each (["easy", "standard", "limit"] as const) as tierKey (tierKey)}
           {const tierSol = $derived(tiers.find((t) => t.tier === tierKey))}
-          {const active = $derived(!isCustom && activeTier === tierKey)}
-          <button type="button" role="tab" aria-selected={active} class={["cct-tier-btn", active && "is-active"]} onclick={() => onSelectTier(tierKey)}>
+          {const avail = $derived(tierAvailability[tierKey])}
+          {const isDisabled = $derived(!isPendingSolve && Boolean(avail?.disabled))}
+          {const active = $derived(!isCustom && !isDisabled && activeTier === tierKey)}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={active}
+            disabled={isDisabled}
+            aria-disabled={isDisabled || undefined}
+            title={isDisabled ? avail?.tooltip : undefined}
+            class={["cct-tier-btn", active && "is-active", isDisabled && "is-same"]}
+            onclick={() => { if (!isDisabled) onSelectTier(tierKey); }}
+          >
             <span>{TIER_LABELS[tierKey]}</span>
             {#if isPendingSolve}
               <span class="cct-skel-xs"></span>
+            {:else if isDisabled && avail?.sameAsStandard}
+              <small class="cct-tier-same">同标准</small>
             {:else if tierSol}
               <small class="tabular-nums"><b class="font-display-num">{formatWan(tierSol.elapsedDps)}/s</b> {tierSol.buttonPressCount}键</small>
             {/if}
@@ -567,9 +582,13 @@
   @media (min-width: 640px) { .cct-hero-r { flex-direction: row; align-items: center; } }
   .cct-tiers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 2px; }
   .cct-tier-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: transparent; padding: 0.3rem 0.6rem; font-size: 0.75rem; font-weight: 500; color: var(--ink-secondary); white-space: nowrap; }
+  .cct-tier-btn:not(:disabled):not(.is-active):hover { color: var(--ink); }
+  .cct-tier-btn:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 1px; }
   .cct-tier-btn.is-active { background: var(--surface); font-weight: 700; color: var(--ink); box-shadow: var(--shadow-xs); }
+  .cct-tier-btn.is-same, .cct-tier-btn:disabled { cursor: not-allowed; color: var(--ink-muted); opacity: 0.56; }
   .cct-tier-btn small { font-size: 0.625rem; color: var(--ink-muted); }
   .cct-tier-btn b { font-size: 0.72rem; color: var(--ink); }
+  .cct-tier-same { font-weight: 500; color: var(--ink-muted); }
   .cct-play-btn {
     display: inline-flex; height: 2.4rem; flex-shrink: 0; align-items: center; justify-content: center; gap: 0.375rem;
     border: 0; border-radius: 6px; background: var(--accent-bright); color: var(--accent-ink);

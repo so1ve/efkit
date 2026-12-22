@@ -34,7 +34,7 @@ export type InstructionActionKind =
   | "pickup"
   | "hold";
 
-export type HoldKind = "max_stacks" | "pool_settle" | "custom_duration";
+export type HoldKind = "max_stacks" | "pool_settle" | "custom_duration" | "end_takeover";
 
 export type CueConditionKind =
   | "on_ready"
@@ -83,12 +83,15 @@ export interface DerivedPolicyEntry {
   mode: DerivedMovePolicyMode;
 }
 
+export type TargetCount = 1 | 2 | 3 | 4;
+
 export interface EnemyTargetConfig {
   enemyId: string;
   level: number;
   def: number;
   poise?: number;
   res: Record<CombatElement, number>;
+  targetCount?: TargetCount;
 }
 
 export interface SlotLoadoutState {

@@ -250,6 +250,7 @@ pub fn build_tier_solution_report(
         tier,
         &mut cues,
         &mut hits,
+        &sim.world.trace.controller_chains,
         &buff_spans,
         &charge_by_slot,
         sp_overflow,

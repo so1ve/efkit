@@ -3,7 +3,7 @@ use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, CombatFact, CompileView, CompiledSkillLabels,
     DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec,
-    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect,
+    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect,
     WorldView, standard_attack_chain,
 };
 
@@ -172,6 +172,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ConsumeArtsInfliction {
                         filter: Some(Elem::Cryst),
                         emit_consume_fact: true,
+                        scope: TargetScope::Single,
                     });
                     fx.emit(WorldEffect::RecoverSkillSp {
                         sp_milli: (self.layer_atbs[idx] * 1000.0).round() as i64,
@@ -189,6 +190,7 @@ impl OperatorKit for Kit {
                         enh_rate: 1.0,
                         extra_levels: 0,
                         from_battle: true,
+                        scope: TargetScope::Single,
                     });
                 }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
@@ -220,6 +222,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Cryst,
                     from_battle: false,
+                    scope: TargetScope::Aoe,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Cryst,

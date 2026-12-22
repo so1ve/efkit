@@ -4,7 +4,7 @@ use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
     CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
     KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
-    PaletteExtraMove, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView,
+    PaletteExtraMove, ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView,
     standard_attack_chain,
 };
 
@@ -248,6 +248,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Natural,
                     from_battle: true,
+                    scope: TargetScope::Aoe,
                 });
                 if w_cnt >= 3 {
                     fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
@@ -256,6 +257,7 @@ impl OperatorKit for Kit {
                         enh_rate: 1.0,
                         extra_levels: 0,
                         from_battle: true,
+                        scope: TargetScope::Aoe,
                     });
                 }
                 let mult = self.battle_base_mult + self.battle_per_weapon_mult * (w_cnt as f64);
@@ -276,6 +278,7 @@ impl OperatorKit for Kit {
                     enh_rate: 1.0,
                     extra_levels: 0,
                     from_battle: false,
+                    scope: TargetScope::Single,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Natural,
@@ -298,6 +301,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Natural,
                     from_battle: false,
+                    scope: TargetScope::Aoe,
                 });
                 let mut hit = HitOrder::new(
                     Elem::Natural,

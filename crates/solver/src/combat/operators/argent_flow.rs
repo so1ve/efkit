@@ -4,7 +4,7 @@ use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
     CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
     LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -253,6 +253,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ConsumeArtsInfliction {
                         filter: Some(Elem::Pulse),
                         emit_consume_fact: true,
+                        scope: TargetScope::Single,
                     });
                     if self.potential >= 3 {
                         fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
@@ -279,6 +280,7 @@ impl OperatorKit for Kit {
                     enh_rate: 1.0,
                     extra_levels: consumed_pulse,
                     from_battle: true,
+                    scope: TargetScope::Single,
                 });
                 if consumed_pulse > 0 {
                     fx.emit(WorldEffect::ApplyPhysAnomaly {
@@ -301,6 +303,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Pulse,
                     from_battle: false,
+                    scope: TargetScope::Single,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Pulse,
@@ -319,6 +322,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Pulse,
                     from_battle: false,
+                    scope: TargetScope::Single,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Pulse,

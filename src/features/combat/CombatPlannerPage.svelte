@@ -24,6 +24,7 @@
     ELEMENT_COLORS,
     formatSpBars,
     getCombatOperator,
+    getTierAvailability,
     insertProgramInstruction,
     moveProgramInstruction,
     patchProgramInstruction,
@@ -44,6 +45,7 @@
     type ProgressionSource,
     type ProgramInstruction,
     type ScenarioMode,
+    type TargetCount,
     type SlotGearChoice,
     type SlotLoadoutState,
     type TierKey,
@@ -172,10 +174,24 @@
   const solveResponse = $derived(isRosterChangedPending ? null : (solvedEntry?.response ?? null));
   const tiers = $derived(solveResponse?.tiers ?? []);
 
+  const tierAvailability = $derived(getTierAvailability(tiers));
+
+  const effectiveActiveTier = $derived<TierKey>(
+    tierAvailability[cs.activeTier]?.disabled ? "standard" : cs.activeTier
+  );
+
+  $effect(() => {
+    if (isExactSolveMatch && !isCustom && tiers.length > 0 && tierAvailability[cs.activeTier]?.disabled) {
+      account.replaceCombatStateSilent((prev) =>
+        prev.activeTier === "standard" ? prev : { ...prev, activeTier: "standard" }
+      );
+    }
+  });
+
   const recommendedSolution = $derived.by(() => {
     if (tiers.length === 0) return null;
     return (
-      tiers.find((t) => t.tier === cs.activeTier) ??
+      tiers.find((t) => t.tier === effectiveActiveTier) ??
       tiers.find((t) => t.tier === "standard") ??
       tiers[0]
     );
@@ -395,6 +411,19 @@
         },
       }),
       { label: `切换靶场首领「${found.name}」` }
+    );
+  }
+
+  function handleChangeTargetCount(targetCount: TargetCount) {
+    account.setCombatState(
+      (prev) => ({
+        ...prev,
+        target: {
+          ...prev.target,
+          targetCount,
+        },
+      }),
+      { label: `切换敌方目标数为 ${targetCount}` }
     );
   }
 
@@ -717,6 +746,7 @@
     onChangeTimedSeconds={handleChangeTimedSeconds}
     onChangePinnedMainControl={handleChangePinnedMainControl}
     onSelectEnemy={handleSelectEnemy}
+    onChangeTargetCount={handleChangeTargetCount}
     onResetOverridesToAuto={handleResetOverridesToAuto}
   />
 
@@ -1010,7 +1040,7 @@
   <!-- 3. Primary Stage: Cue Track + Live Stage Player + Multi-Lane Timeline -->
   <CombatCueTrack
     {tiers}
-    activeTier={cs.activeTier}
+    activeTier={effectiveActiveTier}
     {activeSolution}
     heroSolution={toolbarSolution}
     synergyScore={synergyReport

@@ -557,6 +557,7 @@ exports[`catalog, panels, and migrations > losslessly migrates legacy v1..v8 sav
       "Physical": 10,
       "Pulse": 0,
     },
+    "targetCount": 1,
   },
   "timedSeconds": 45,
   "version": 9,

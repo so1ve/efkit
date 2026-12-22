@@ -31,7 +31,9 @@ import type {
   SectionKind,
   SlotGearChoice,
   SlotLoadoutState,
+  TargetCount,
   TierKey,
+  TierSolutionReport,
 } from "./types";
 
 export interface CombatPlannerState {
@@ -543,7 +545,10 @@ export function buildCombatSolveV2Request(
 
   return {
     squad: workingSquad,
-    target: state.target,
+    target: {
+      ...state.target,
+      targetCount: sanitizeTargetCount(state.target.targetCount),
+    },
     scenario: state.scenario,
     timedSeconds: state.timedSeconds,
     gearScope: state.gearScope,
@@ -693,10 +698,17 @@ export function createDefaultCombatState(
       def: defaultEnemy.def,
       poise: defaultEnemy.poise,
       res: { ...defaultEnemy.res },
+      targetCount: 1,
     },
     derivedPolicies: {},
     customProgram: null,
   };
+}
+
+export function sanitizeTargetCount(raw: unknown): TargetCount {
+  const n = Math.round(Number(raw));
+  if (n === 2 || n === 3 || n === 4) return n;
+  return 1;
 }
 
 function migrateLegacyRole(rawRole: unknown): RoleIntent {
@@ -1172,6 +1184,7 @@ export function sanitizeCombatState(
       def: Math.max(0, Math.min(2000, Number(rawTarget.def ?? enemy.def))),
       poise: Number(rawTarget.poise ?? enemy.poise),
       res,
+      targetCount: sanitizeTargetCount(rawTarget.targetCount),
     },
     derivedPolicies,
     customProgram,
@@ -1196,4 +1209,90 @@ export function saveCombatState(state: CombatPlannerState): void {
   } catch {
     // ignore storage errors
   }
+}
+
+export interface TierAvailabilityInfo {
+  disabled: boolean;
+  sameAsStandard: boolean;
+  tooltip?: string;
+}
+
+/**
+ * Strict equivalence check between two solved tiers:
+ * identical main control operator + identical instruction sequence
+ * (`slot / action / formId / cue / cueValue / holdKind / holdMs`)
+ * + identical weapon & 4-piece equip loadout across every slot.
+ * If buttons match but any gear differs (e.g., extra charge piece for cushion), returns `false`.
+ */
+export function areTierSolutionsIdentical(
+  a: TierSolutionReport | null | undefined,
+  b: TierSolutionReport | null | undefined
+): boolean {
+  if (!a || !b) return false;
+  if (a.mainControlOperator !== b.mainControlOperator) return false;
+  if (a.program.length !== b.program.length) return false;
+  for (let i = 0; i < a.program.length; i++) {
+    const pa = a.program[i]!;
+    const pb = b.program[i]!;
+    if (
+      pa.slot !== pb.slot ||
+      pa.action !== pb.action ||
+      (pa.formId ?? "") !== (pb.formId ?? "") ||
+      pa.cue !== pb.cue ||
+      pa.cueValue !== pb.cueValue ||
+      (pa.holdKind ?? "") !== (pb.holdKind ?? "") ||
+      (pa.holdMs ?? 0) !== (pb.holdMs ?? 0)
+    ) {
+      return false;
+    }
+  }
+  if (a.squadLoadout.length !== b.squadLoadout.length) return false;
+  for (let i = 0; i < a.squadLoadout.length; i++) {
+    const ga = a.squadLoadout[i]!;
+    const gb = b.squadLoadout[i]!;
+    if (
+      ga.slot !== gb.slot ||
+      ga.weaponId !== gb.weaponId ||
+      ga.equipIds.length !== gb.equipIds.length
+    ) {
+      return false;
+    }
+    for (let k = 0; k < ga.equipIds.length; k++) {
+      if (ga.equipIds[k] !== gb.equipIds[k]) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Anchors redundant-tier disabling on `standard` (`进阶标准`):
+ * - `limit` === `standard` -> disable `limit` ("同标准")
+ * - `easy` === `standard` -> disable `easy` ("同标准")
+ * - all 3 identical -> keep only `standard` enabled, disable both sides ("同标准")
+ */
+export function getTierAvailability(
+  tiers: readonly TierSolutionReport[]
+): Record<TierKey, TierAvailabilityInfo> {
+  const std = tiers.find((t) => t.tier === "standard");
+  const easy = tiers.find((t) => t.tier === "easy");
+  const lim = tiers.find((t) => t.tier === "limit");
+  const easySame = Boolean(std && easy && areTierSolutionsIdentical(easy, std));
+  const limitSame = Boolean(std && lim && areTierSolutionsIdentical(lim, std));
+  return {
+    easy: easySame
+      ? {
+          disabled: true,
+          sameAsStandard: true,
+          tooltip: "标准轴本身已满足高容错要求",
+        }
+      : { disabled: false, sameAsStandard: false },
+    standard: { disabled: false, sameAsStandard: false },
+    limit: limitSame
+      ? {
+          disabled: true,
+          sameAsStandard: true,
+          tooltip: "标准轴已达当前配置上限，无需额外微操",
+        }
+      : { disabled: false, sameAsStandard: false },
+  };
 }

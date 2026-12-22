@@ -134,8 +134,8 @@ impl TierKey {
 
     pub const fn safety_margin_ms(self) -> u64 {
         match self {
-            TierKey::Easy => 300,
-            TierKey::Standard => 150,
+            TierKey::Easy => 1000,
+            TierKey::Standard => 400,
             TierKey::Limit => 0,
         }
     }
@@ -205,6 +205,10 @@ impl ElemResMap {
     }
 }
 
+fn default_target_count() -> u8 {
+    1
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetInput {
@@ -214,6 +218,8 @@ pub struct TargetInput {
     #[serde(default)]
     pub poise: f64,
     pub res: ElemResMap,
+    #[serde(default = "default_target_count")]
+    pub target_count: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -413,6 +419,7 @@ pub enum HoldKind {
     MaxStacks,
     PoolSettle,
     CustomDuration,
+    EndTakeover,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]

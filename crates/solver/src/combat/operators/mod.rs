@@ -42,6 +42,13 @@ pub enum HitSkillKind {
     Other,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TargetScope {
+    #[default]
+    Single,
+    Aoe,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArtsAnomalyKind {
     Burning,
@@ -545,6 +552,7 @@ pub struct WorldView<'a> {
     pub runtime_will: i32,
     pub runtime_crit_rate: f64,
     pub runtime_arts_intensity: f64,
+    pub target_count: u8,
     pub target_inflict_elem: Option<Elem>,
     pub target_inflict_stacks: u8,
     pub target_last_arts_elem: Option<Elem>,
@@ -554,6 +562,10 @@ pub struct WorldView<'a> {
     pub target_conduct_level: u8,
     pub target_frozen: bool,
     pub target_corrupt: bool,
+    pub extra_inflict_elem: Option<Elem>,
+    pub extra_inflict_stacks: u8,
+    pub extra_burning: bool,
+    pub extra_corrupt: bool,
     pub target_fracture: bool,
     pub target_immobilized: bool,
     pub target_slowed: bool,
@@ -571,6 +583,37 @@ impl<'a> WorldView<'a> {
     #[inline]
     pub const fn is_controlled(&self) -> bool {
         self.my_slot == self.controller_slot
+    }
+
+    #[inline]
+    pub const fn extra_target_count(&self) -> u8 {
+        self.target_count.saturating_sub(1)
+    }
+
+    /// Total arts infliction stacks matching `elem` across the primary target and extra targets.
+    #[inline]
+    pub const fn total_inflict_stacks_matching(&self, elem: Elem) -> u8 {
+        let primary = match self.target_inflict_elem {
+            Some(e) if e as u8 == elem as u8 => self.target_inflict_stacks,
+            _ => 0,
+        };
+        let extra_per = match self.extra_inflict_elem {
+            Some(e) if e as u8 == elem as u8 => self.extra_inflict_stacks,
+            _ => 0,
+        };
+        primary.saturating_add(extra_per.saturating_mul(self.extra_target_count()))
+    }
+
+    /// Number of targets currently afflicted with Burning or Corrupt (`0..=target_count`).
+    #[inline]
+    pub const fn burning_or_corrupt_target_count(&self) -> u8 {
+        let primary: u8 = if self.target_burning || self.target_corrupt { 1 } else { 0 };
+        let extra = if self.extra_burning || self.extra_corrupt {
+            self.extra_target_count()
+        } else {
+            0
+        };
+        primary.saturating_add(extra)
     }
 
     #[inline]
@@ -1067,10 +1110,12 @@ pub enum WorldEffect {
     ApplyArtsInfliction {
         elem: Elem,
         from_battle: bool,
+        scope: TargetScope,
     },
     ConsumeArtsInfliction {
         filter: Option<Elem>,
         emit_consume_fact: bool,
+        scope: TargetScope,
     },
     ConsumeArtsInflictionStacks {
         filter: Option<Elem>,
@@ -1083,6 +1128,7 @@ pub enum WorldEffect {
         enh_rate: f64,
         extra_levels: u8,
         from_battle: bool,
+        scope: TargetScope,
     },
     ConsumeArtsAnomalies {
         burning: bool,

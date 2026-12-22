@@ -4,7 +4,7 @@ use crate::combat::operators::{
     AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
     DefaultRoleClass, ElemFilter, EnergySourceTag, FieldKind, HitOrder, HitSkillKind,
     KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -234,6 +234,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Cryst,
                     from_battle: true,
+                    scope: TargetScope::Aoe,
                 });
                 let mut hit = HitOrder::new(
                     Elem::Cryst,
@@ -351,6 +352,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: Elem::Cryst,
                         from_battle: false,
+                        scope: TargetScope::Single,
                     });
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Cryst,

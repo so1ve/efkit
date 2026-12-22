@@ -18,6 +18,7 @@
     type GearScope,
     type ProgressionSource,
     type ScenarioMode,
+    type TargetCount,
     type TierSolutionReport,
   } from "#lib/combat";
   import type { OperatorProfileEntry } from "#lib/profile";
@@ -51,6 +52,22 @@
     { value: "timed", label: SCENARIO_MODE_LABELS.timed },
   ];
 
+  const TARGET_COUNT_TIP = "仅统计主目标秒伤；多目标仅影响范围附着、连携回能与多目标天赋层数";
+
+  const TARGET_COUNT_OPTIONS: readonly { value: string; label: string; title: string }[] = [
+    { value: "1", label: "1", title: `1目标（单目标首领）。${TARGET_COUNT_TIP}` },
+    { value: "2", label: "2", title: `2目标。${TARGET_COUNT_TIP}` },
+    { value: "3", label: "3", title: `3目标。${TARGET_COUNT_TIP}` },
+    { value: "4", label: "4", title: `4目标。${TARGET_COUNT_TIP}` },
+  ];
+
+  const TARGET_COUNT_MOBILE_OPTIONS: readonly { value: string; label: string; title: string }[] = [
+    { value: "1", label: "1目标", title: TARGET_COUNT_TIP },
+    { value: "2", label: "2目标", title: TARGET_COUNT_TIP },
+    { value: "3", label: "3目标", title: TARGET_COUNT_TIP },
+    { value: "4", label: "4目标", title: TARGET_COUNT_TIP },
+  ];
+
   let {
     combatState,
     roster,
@@ -66,6 +83,7 @@
     onChangeTimedSeconds,
     onChangePinnedMainControl,
     onSelectEnemy,
+    onChangeTargetCount,
     onResetOverridesToAuto,
   }: {
     combatState: CombatPlannerState;
@@ -82,6 +100,7 @@
     onChangeTimedSeconds: (seconds: number) => void;
     onChangePinnedMainControl: (pinned: string | null) => void;
     onSelectEnemy: (enemyId: string) => void;
+    onChangeTargetCount: (count: TargetCount) => void;
     onResetOverridesToAuto: () => void;
   } = $props();
 
@@ -103,6 +122,7 @@
   }));
 
   const isPinned = $derived(combatState.pinnedMainControl !== null);
+  const targetCount = $derived<TargetCount>(combatState.target.targetCount ?? 1);
 
   function commitTimedDraft() {
     const parsed = Number(timedDraft);
@@ -192,7 +212,7 @@
         {:else}
           <Sliders size={12} />
         {/if}
-        <span>{SCENARIO_MODE_LABELS[combatState.scenario]}</span>
+        <span>{SCENARIO_MODE_LABELS[combatState.scenario]}{targetCount > 1 ? ` ${targetCount}目标` : ""}</span>
         <span class={["cpt-chev", showMobileConfig && "is-open"]}><ChevronDown size={12} /></span>
       </button>
     </div>
@@ -317,6 +337,21 @@
           </ResponsivePopover>
         </div>
       </div>
+
+      <div class="cpt-mob-field">
+        <span class="cpt-field-lbl">
+          <span>目标数</span>
+          <small class="cpt-field-hint">仅计主目标秒伤</small>
+        </span>
+        <SegmentedControl
+          value={String(targetCount)}
+          options={TARGET_COUNT_MOBILE_OPTIONS}
+          size="md"
+          fullWidth
+          ariaLabel="敌方目标数量（仅统计主目标秒伤）"
+          onchange={(v) => onChangeTargetCount(Number(v) as TargetCount)}
+        />
+      </div>
     </div>
   {/if}
 
@@ -373,6 +408,13 @@
         surface="raised"
         class="cpt-enemy-sel"
         onchange={onSelectEnemy}
+      />
+      <span class="cpt-lbl cpt-lbl--sub" title={TARGET_COUNT_TIP}>目标数</span>
+      <SegmentedControl
+        value={String(targetCount)}
+        options={TARGET_COUNT_OPTIONS}
+        ariaLabel="敌方目标数量（仅统计主目标秒伤）"
+        onchange={(v) => onChangeTargetCount(Number(v) as TargetCount)}
       />
     </div>
     <span class="cpt-div" aria-hidden="true"></span>
@@ -465,6 +507,7 @@
   .cpt-mob-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
   .cpt-field-lbl { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary); }
   .cpt-field-lbl.is-auto { color: var(--auto); }
+  .cpt-field-hint { margin-left: auto; font-size: 0.625rem; font-weight: 500; color: var(--ink-muted); }
   .cpt-scenario-row { display: flex; align-items: center; gap: 0.375rem; }
   .cpt-flex-1 { min-width: 0; flex: 1; }
   .cpt-mob-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
@@ -495,6 +538,7 @@
   .cpt-group { display: inline-flex; align-items: center; gap: 0.375rem; }
   .cpt-lbl { display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px; font-size: 0.6875rem; font-weight: 500; color: var(--ink-muted); }
   .cpt-lbl.is-auto { font-weight: 600; color: var(--auto); }
+  .cpt-lbl--sub { margin-left: 0.25rem; }
   .cpt-div { height: 0.875rem; width: 1px; background: var(--border); }
   :global(.cpt-enemy-sel) { max-width: 10.5rem; }
   .cpt-err {

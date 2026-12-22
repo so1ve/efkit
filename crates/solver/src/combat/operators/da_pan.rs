@@ -11,6 +11,7 @@ use crate::combat::operators::{
 pub struct State {
     pub prep_charges: u8,
     pub prep_expires_ms: u64,
+    pub p5_single_break_cd_until_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,8 +30,10 @@ pub struct Kit {
     combo_mult: f64,
     combo_crush_multi: f64,
     combo_usp: f64,
+    potential: u8,
     crush_dmg_per_stack: f64,
     prep_max_charges: u8,
+    prep_dur_ms: u64,
     ult_cd_ms: u64,
     ult_mult: f64,
 }
@@ -53,13 +56,19 @@ impl OperatorKit for Kit {
             .and_then(|t| t.get("dmg_up"))
             .copied()
             .unwrap_or(0.0);
-        let prep_stacks = view
+        let base_prep_stacks = view
             .op
             .talent_bb(1, view.elite)
             .and_then(|t| t.get("talent_1_stack"))
             .copied()
             .unwrap_or(0.0)
             .round() as u8;
+        let prep_stacks = if base_prep_stacks > 0 && view.potential >= 2 {
+            base_prep_stacks + 1
+        } else {
+            base_prep_stacks
+        };
+        let prep_dur_ms = if view.potential >= 2 { 30_000 } else { 20_000 };
 
         Self {
             skills: view.skill_labels(),
@@ -76,8 +85,10 @@ impl OperatorKit for Kit {
             combo_mult: bb_val(&cbb, "atk_scale", 6.5),
             combo_crush_multi: bb_val(&cbb, "crush_multi", 1.2),
             combo_usp: bb_val(&cbb, "usp", 10.0),
+            potential: view.potential,
             crush_dmg_per_stack: crush_step,
             prep_max_charges: prep_stacks,
+            prep_dur_ms,
             ult_cd_ms: view.ult_cd_ms(),
             ult_mult: bb_val(&ubb, "atk_scale_loop", 0.5) * 6.0 + bb_val(&ubb, "atk_scale_end", 4.0),
         }
@@ -172,6 +183,19 @@ impl OperatorKit for Kit {
                     from_battle: true,
                     crush_mult_scale: 1.0,
                 });
+                // Potential 5 (猛火收汁): hitting ONLY a single enemy grants +1 extra Break (45s CD).
+                if self.potential >= 5
+                    && view.target_count == 1
+                    && view.combat_ms >= state.p5_single_break_cd_until_ms
+                {
+                    state.p5_single_break_cd_until_ms = view.combat_ms + 45_000;
+                    fx.emit(WorldEffect::ApplyPhysAnomaly {
+                        kind: PhysAnomalyKind::Break,
+                        applied_cc: false,
+                        from_battle: true,
+                        crush_mult_scale: 1.0,
+                    });
+                }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
                     self.battle_mult,
@@ -207,8 +231,15 @@ impl OperatorKit for Kit {
             }
             Cue::UltStirFry => {
                 if self.prep_max_charges > 0 {
-                    state.prep_charges = self.prep_max_charges;
-                    state.prep_expires_ms = view.combat_ms + 20_000;
+                    // Talent (尝尝咸淡): Ult final hit grants 1 stack of 备料 per enemy hit (capped at max).
+                    let gained = view.target_count.max(1);
+                    let cur = if state.prep_expires_ms > view.combat_ms {
+                        state.prep_charges
+                    } else {
+                        0
+                    };
+                    state.prep_charges = cur.saturating_add(gained).min(self.prep_max_charges);
+                    state.prep_expires_ms = view.combat_ms + self.prep_dur_ms;
                 }
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
@@ -280,7 +311,7 @@ impl OperatorKit for Kit {
                 stacks: Some(state.prep_charges),
                 max_stacks: Some(self.prep_max_charges.max(1)),
                 remain_sec: Some(rem),
-                total_sec: Some(20.0),
+                total_sec: Some(self.prep_dur_ms as f64 / 1000.0),
             });
         }
     }

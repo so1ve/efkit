@@ -95,6 +95,9 @@
         <h2 class="anl-title">靶场首领与抗性配置</h2>
       </div>
       <div class="anl-meta tabular-nums">
+        {#if (combatState.target.targetCount ?? 1) > 1}
+          <span class="anl-tc-pill">{combatState.target.targetCount}目标（仅计主目标）</span>
+        {/if}
         <span>生命 {formatWan(enemyMaxHp)}</span>
         <span>防御 {combatState.target.def}</span>
       </div>
@@ -289,6 +292,15 @@
     color: var(--ink-muted);
   }
   .anl-meta span { white-space: nowrap; }
+  .anl-tc-pill {
+    border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border));
+    background: var(--accent-bg);
+    padding: 0 0.375rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    color: var(--ink);
+  }
   .anl-controls {
     margin-top: 0.625rem;
     display: flex;

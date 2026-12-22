@@ -4,7 +4,7 @@ use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffKind, BuffRequest, CombatFact,
     CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
     HitSkillKind, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -319,6 +319,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: Elem::Pulse,
                         from_battle: true,
+                        scope: TargetScope::Single,
                     });
                 }
 
@@ -344,6 +345,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ConsumeArtsInfliction {
                         filter: Some(Elem::Pulse),
                         emit_consume_fact: true,
+                        scope: TargetScope::Single,
                     });
                 }
                 fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
@@ -352,6 +354,7 @@ impl OperatorKit for Kit {
                     enh_rate: 1.0,
                     extra_levels: 0,
                     from_battle: false,
+                    scope: TargetScope::Single,
                 });
                 let mut hit = HitOrder::new(
                     Elem::Pulse,
@@ -408,6 +411,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem: Elem::Pulse,
                     from_battle: false,
+                    scope: TargetScope::Single,
                 });
                 fx.emit(WorldEffect::OpenComboOpportunity {
                     reason: "雷体终结一击挂电",

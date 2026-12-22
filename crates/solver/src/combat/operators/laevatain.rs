@@ -4,7 +4,7 @@ use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, CompileView,
     CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind,
     LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -42,6 +42,8 @@ pub struct Kit {
     combo_cd_ms: u64,
     combo_mult: f64,
     combo_usp: f64,
+    combo_usp_2: f64,
+    combo_usp_3: f64,
     ult_cd_ms: u64,
     ult_open_mult: f64,
     ult_dur_ms: u64,
@@ -150,6 +152,8 @@ impl OperatorKit for Kit {
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "atk_scale", 5.4),
             combo_usp: bb_val(&cbb, "usp_1_display", 25.0),
+            combo_usp_2: bb_val(&cbb, "usp_2_display", 30.0),
+            combo_usp_3: bb_val(&cbb, "usp_3_display", 35.0),
             ult_cd_ms: view.ult_cd_ms(),
             ult_open_mult: bb_val(&ubb, "atk_scale", 0.0),
             ult_dur_ms: (bb_val(&ubb, "duration", 15.0) * 1000.0).round() as u64,
@@ -210,8 +214,7 @@ impl OperatorKit for Kit {
         out.push(battle);
 
         let can_combo = view.active_combo_prompt.is_some()
-            || view.target_burning
-            || view.target_corrupt;
+            || view.burning_or_corrupt_target_count() > 0;
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
             Some(MoveBlock::Cooldown {
                 remain_combat_ms: view.my_combo_cd_remain_ms,
@@ -306,6 +309,7 @@ impl OperatorKit for Kit {
                         enh_rate: self.burn_extra_scaling,
                         extra_levels: 0,
                         from_battle: true,
+                        scope: TargetScope::Aoe,
                     });
                     base_m
                         + if in_ult {
@@ -362,8 +366,14 @@ impl OperatorKit for Kit {
                     hit.ignore_res = self.ignore_fire_res;
                 }
                 fx.emit(WorldEffect::DealHit(hit));
+                let hit_targets = view.burning_or_corrupt_target_count().max(1);
+                let combo_energy = match hit_targets {
+                    1 => self.combo_usp,
+                    2 => self.combo_usp_2,
+                    _ => self.combo_usp_3,
+                };
                 fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (self.combo_usp * 1000.0).round() as i64,
+                    amount_milli: (combo_energy * 1000.0).round() as i64,
                     flat: false,
                     source: EnergySourceTag::Combo,
                 });
@@ -380,8 +390,8 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::AbsorbFire => {
-                if view.target_inflict_elem == Some(Elem::Fire) && view.target_inflict_stacks > 0 {
-                    let gained = view.target_inflict_stacks;
+                let gained = view.total_inflict_stacks_matching(Elem::Fire);
+                if gained > 0 {
                     state.molten = (state.molten + gained).min(4);
                     if state.molten >= 4 {
                         state.ignore_fire_expires_ms = view.combat_ms + 20_000;
@@ -389,6 +399,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ConsumeArtsInfliction {
                         filter: Some(Elem::Fire),
                         emit_consume_fact: true,
+                        scope: TargetScope::Aoe,
                     });
                 }
             }
@@ -410,20 +421,22 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: Elem::Fire,
                         from_battle: false,
+                        scope: TargetScope::Aoe,
                     });
                     fx.schedule_passive_expiry_cue(0, Cue::AbsorbFire);
-                } else if view.target_inflict_elem == Some(Elem::Fire)
-                    && view.target_inflict_stacks > 0
-                {
-                    let gained = view.target_inflict_stacks;
-                    state.molten = (state.molten + gained).min(4);
-                    if state.molten >= 4 {
-                        state.ignore_fire_expires_ms = view.combat_ms + 20_000;
+                } else {
+                    let gained = view.total_inflict_stacks_matching(Elem::Fire);
+                    if gained > 0 {
+                        state.molten = (state.molten + gained).min(4);
+                        if state.molten >= 4 {
+                            state.ignore_fire_expires_ms = view.combat_ms + 20_000;
+                        }
+                        fx.emit(WorldEffect::ConsumeArtsInfliction {
+                            filter: Some(Elem::Fire),
+                            emit_consume_fact: true,
+                            scope: TargetScope::Aoe,
+                        });
                     }
-                    fx.emit(WorldEffect::ConsumeArtsInfliction {
-                        filter: Some(Elem::Fire),
-                        emit_consume_fact: true,
-                    });
                 }
             }
             CombatFact::ArtsAnomalyApplied {

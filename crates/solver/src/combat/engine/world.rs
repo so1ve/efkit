@@ -515,6 +515,7 @@ pub struct ActiveFieldInstance {
 
 #[derive(Clone, Debug)]
 pub struct TargetWorldState {
+    pub target_count: u8,
     pub level: u8,
     pub def: f64,
     pub base_res: [f64; 5],
@@ -540,6 +541,12 @@ pub struct TargetWorldState {
     pub slowed_until_ms: u64,
     pub entities_mask: u8,
     pub damage_pools: Vec<DamagePoolInstance>,
+    pub extra_inflict_elem: Option<Elem>,
+    pub extra_inflict_stacks: u8,
+    pub extra_burning_until_ms: u64,
+    pub extra_conduct_until_ms: u64,
+    pub extra_frozen_until_ms: u64,
+    pub extra_corrupt_until_ms: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -680,6 +687,7 @@ impl WorldState {
             active_fields: Vec::new(),
             sp_coupons: Vec::new(),
             target: TargetWorldState {
+                target_count: target_in.target_count.clamp(1, 4),
                 level: target_in.level.max(1),
                 def: target_in.def.max(0.0),
                 base_res: target_in.res.to_array(),
@@ -705,6 +713,12 @@ impl WorldState {
                 slowed_until_ms: 0,
                 entities_mask: 0,
                 damage_pools: Vec::new(),
+                extra_inflict_elem: None,
+                extra_inflict_stacks: 0,
+                extra_burning_until_ms: 0,
+                extra_conduct_until_ms: 0,
+                extra_frozen_until_ms: 0,
+                extra_corrupt_until_ms: 0,
             },
             total_damage: 0.0,
             burst_damage: 0.0,
@@ -1133,6 +1147,7 @@ impl WorldState {
             runtime_will: will,
             runtime_crit_rate: self.runtime_crit_rate(slot_idx, squad),
             runtime_arts_intensity: self.runtime_arts_intensity(slot_idx, squad),
+            target_count: self.target.target_count,
             target_inflict_elem: if self.target.inflict_stacks > 0 {
                 self.target.inflict_elem
             } else {
@@ -1150,6 +1165,18 @@ impl WorldState {
             },
             target_frozen: self.target.frozen_until_ms > now,
             target_corrupt: self.target.corrupt_until_ms > now,
+            extra_inflict_elem: if self.target.target_count > 1 && self.target.extra_inflict_stacks > 0 {
+                self.target.extra_inflict_elem
+            } else {
+                None
+            },
+            extra_inflict_stacks: if self.target.target_count > 1 {
+                self.target.extra_inflict_stacks
+            } else {
+                0
+            },
+            extra_burning: self.target.target_count > 1 && self.target.extra_burning_until_ms > now,
+            extra_corrupt: self.target.target_count > 1 && self.target.extra_corrupt_until_ms > now,
             target_fracture: self.target.fracture_until_ms > now,
             target_immobilized: self.target.immobilized_until_ms > now,
             target_slowed: self.target.slowed_until_ms > now,

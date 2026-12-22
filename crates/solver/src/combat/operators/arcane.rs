@@ -7,7 +7,7 @@ use crate::combat::operators::{
     CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, FieldKind, HitOrder,
     HitSkillKind, KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId,
     OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StanceCondition, StanceSpec, StartView,
-    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -375,6 +375,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: copy_elem,
                         from_battle: false,
+                        scope: TargetScope::Single,
                     });
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Natural,
@@ -604,6 +605,7 @@ impl Kit {
             fx.emit(WorldEffect::ConsumeArtsInfliction {
                 filter: None,
                 emit_consume_fact: true,
+                scope: TargetScope::Aoe,
             });
             fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                 kind: ArtsAnomalyKind::Corrupt,
@@ -611,6 +613,7 @@ impl Kit {
                 enh_rate: self.corrupt_rate_mult,
                 extra_levels: 0,
                 from_battle,
+                scope: TargetScope::Aoe,
             });
             fx.emit(WorldEffect::OpenComboOpportunity {
                 reason: if self.is_wisd_stance {
@@ -626,6 +629,7 @@ impl Kit {
             fx.emit(WorldEffect::ApplyArtsInfliction {
                 elem: Elem::Natural,
                 from_battle,
+                scope: TargetScope::Aoe,
             });
         }
     }

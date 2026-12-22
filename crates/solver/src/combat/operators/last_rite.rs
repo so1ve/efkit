@@ -4,7 +4,7 @@ use crate::combat::operators::{
     AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
     DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
     LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -228,6 +228,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ConsumeArtsInfliction {
                     filter: Some(Elem::Cryst),
                     emit_consume_fact: true,
+                    scope: TargetScope::Single,
                 });
                 if self.vuln_per_layer > 0.0 {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
@@ -286,6 +287,7 @@ impl OperatorKit for Kit {
             fx.emit(WorldEffect::ApplyArtsInfliction {
                 elem: Elem::Cryst,
                 from_battle: false,
+                scope: TargetScope::Single,
             });
             let poise = if self.potential >= 1 { 5.0 } else { 0.0 };
             fx.emit(WorldEffect::DealHit(HitOrder::new(

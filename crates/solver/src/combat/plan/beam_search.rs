@@ -111,6 +111,7 @@ fn squad_zero_sp_cancel_forms(squad: &[SquadSlotStatic]) -> [&'static str; 4] {
         def: 100.0,
         poise: 280.0,
         res: Default::default(),
+        target_count: 1,
     };
     let st = SimStepper::new(squad, &dummy_target, ScenarioMode::Sustained, None, 0, false, 1);
     let mut scratch = MoveList {
@@ -265,6 +266,7 @@ fn estimate_controller_sp_per_sec(squad: &[SquadSlotStatic], ctrl_slot: u8) -> f
             def: 500.0,
             poise: 100.0,
             res: Default::default(),
+            target_count: 1,
         },
         ScenarioMode::Sustained,
         idx as u8,
@@ -401,6 +403,79 @@ fn steady_state_effective_elapsed_sec(
 /// Fast deterministic base rollout policy `\pi_0` for completing a burst state in ~40 microseconds.
 /// Uses ZERO operator-specific heuristics: drains unlocked payoffs, remaining allowed Ultimates,
 /// active Combos, unlocked derived Battles, and high-value window Battles, then calls `finish()`.
+/// Detects slots whose Ultimate is an on-field takeover (`can_off_field == false`)
+/// purely from operator move metadata (zero hardcoded operator IDs or names).
+fn detect_takeover_ult_slots(stepper: &SimStepper<'_>, n_slots: usize) -> [bool; 4] {
+    let mut out = [false; 4];
+    let mut list = MoveList {
+        items: Vec::with_capacity(8),
+    };
+    for i in 0..n_slots.min(4) {
+        stepper.describe_slot_moves(i, false, &mut list);
+        out[i] = list
+            .items
+            .iter()
+            .any(|m| m.action == InstructionActionKind::Ultimate && !m.can_off_field);
+    }
+    out
+}
+
+/// Returns `Some((fc_slot, until_combat_ms))` when a forced-controller takeover window
+/// is active OR its takeover Ultimate cue is currently in flight.
+fn active_takeover_window(
+    stepper: &SimStepper<'_>,
+    last_step: Option<&RawActionStep>,
+    takeover_ult_slots: &[bool; 4],
+) -> Option<(u8, u64)> {
+    let now = stepper.world.clock.combat_ms;
+    if let Some((fc, until)) = stepper.world.forced_controller
+        && until > now
+    {
+        return Some((fc, until));
+    }
+    if stepper.has_pending_active_cues()
+        && let Some(last) = last_step
+        && last.action == InstructionActionKind::Ultimate
+        && takeover_ult_slots
+            .get(last.slot_idx as usize)
+            .copied()
+            .unwrap_or(false)
+    {
+        return Some((last.slot_idx, now.saturating_add(10_000)));
+    }
+    None
+}
+
+/// Checks if any other allowed slot currently has a ready off-field Ultimate (`can_off_field == true`)
+/// so pre-takeover setup finishes casting ally Ults before entering a forced-controller takeover.
+fn has_ready_off_field_ally_ult(
+    stepper: &SimStepper<'_>,
+    allowed_ult_mask: u8,
+    exclude_slot: usize,
+    n_slots: usize,
+    calib: &SquadPotentialCalibration,
+    scratch: &mut MoveList,
+) -> bool {
+    let min_ult_val = calib.burst_total_dmg * 0.03;
+    for other in 0..n_slots.min(4) {
+        if other == exclude_slot || (allowed_ult_mask & (1u8 << other)) == 0 {
+            continue;
+        }
+        if calib.slot_ult_value[other] <= min_ult_val {
+            continue;
+        }
+        stepper.describe_slot_moves(other, false, scratch);
+        if scratch.items.iter().any(|m| {
+            m.action == InstructionActionKind::Ultimate
+                && m.can_off_field
+                && (m.block.is_none() || matches!(m.block, Some(MoveBlock::ActorBusy { .. })))
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
 fn rollout_burst_completion<'a>(
     mut stepper: SimStepper<'a>,
     allowed_ult_mask: u8,
@@ -418,6 +493,7 @@ fn rollout_burst_completion<'a>(
     };
     let squad = stepper.squad();
     let n_slots = squad.len().min(4);
+    let takeover_ult_slots = detect_takeover_ult_slots(&stepper, n_slots);
 
     for step_iter in 0..12 {
         if let Some(h) = stepper.world.clock.combat_ms.checked_add(0)
@@ -438,7 +514,9 @@ fn rollout_burst_completion<'a>(
             }
         };
 
-        let in_special_window = stepper.world.forced_controller.is_some()
+        let active_takeover =
+            active_takeover_window(&stepper, roll_steps.last(), &takeover_ult_slots);
+        let in_special_window = active_takeover.is_some()
             || !stepper.world.target.damage_pools.is_empty()
             || stepper.world.active_fields_mask() != 0;
 
@@ -551,16 +629,23 @@ fn rollout_burst_completion<'a>(
                         _ => {}
                     },
                     InstructionActionKind::Ultimate => {
+                        if active_takeover.is_some_and(|(fc, _)| slot_idx as u8 != fc) {
+                            // Never cast off-field ally Ultimates mid-takeover; they fire in pre-takeover setup.
+                            continue;
+                        }
                         if (allowed_ult_mask & (1u8 << slot_idx)) != 0
                             && (mv.block.is_none()
                                 || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })))
                         {
-                            // Fire support & field-opening Ults ahead of non-expiring Combos so
-                            // team buffs & matrices/water-fields wrap subsequent Combos & Plunges!
-                            let role_prio = match squad[slot_idx].role {
-                                ResolvedRole::PureSupport => 2,
-                                ResolvedRole::PrimaryCore => 3,
-                                ResolvedRole::SubCore => 3,
+                            // Pre-takeover setup: cast all off-field Ults (prio 2/3), Combos (4), and
+                            // low-cost pool preps (5) before entering a forced-controller takeover Ult (6)!
+                            let role_prio = if !mv.can_off_field {
+                                6
+                            } else {
+                                match squad[slot_idx].role {
+                                    ResolvedRole::PureSupport => 2,
+                                    ResolvedRole::PrimaryCore | ResolvedRole::SubCore => 3,
+                                }
                             };
                             consider(
                                 role_prio,
@@ -581,15 +666,31 @@ fn rollout_burst_completion<'a>(
                         }
                     }
                     InstructionActionKind::Combo => {
+                        if let Some((fc, _)) = active_takeover
+                            && slot_idx as u8 != fc
+                            && !is_pref
+                        {
+                            // Inside default takeover rollout, stay in the takeover carry's clean self-loop.
+                            continue;
+                        }
                         if mv.block.is_none()
                             || matches!(mv.block, Some(MoveBlock::ActorBusy { .. }))
                         {
+                            let is_fc_self =
+                                active_takeover.is_some_and(|(fc, _)| slot_idx as u8 == fc);
                             let urgent_prompt = stepper
                                 .world
                                 .active_prompt_for_slot(slot_idx as u8)
                                 .is_some_and(|p| p.remain_combat_ms <= 1_800);
+                            let prio = if is_fc_self {
+                                2
+                            } else if urgent_prompt {
+                                1
+                            } else {
+                                4
+                            };
                             consider(
-                                if urgent_prompt { 1 } else { 4 },
+                                prio,
                                 RawActionStep {
                                     slot_idx: slot_idx as u8,
                                     action: InstructionActionKind::Combo,
@@ -607,7 +708,17 @@ fn rollout_burst_completion<'a>(
                         }
                     }
                     InstructionActionKind::Battle => {
+                        if active_takeover.is_some_and(|(fc, _)| slot_idx as u8 != fc)
+                            && !mv.waits_for_inflight_damage
+                            && !is_pref
+                        {
+                            // Inside an active takeover window, do not fire off-field ally Battle skills
+                            // (except pool-closing finishers like 收笔 or explicit user-preferred moves).
+                            continue;
+                        }
                         let is_derived_payoff = form_opt.is_some();
+                        let is_fc_slot =
+                            active_takeover.is_some_and(|(fc, _)| slot_idx as u8 == fc);
                         let low_cost_pool_prep = is_derived_payoff
                             && mv.sp_cost_milli > 0
                             && mv.sp_cost_milli <= 25_000
@@ -618,14 +729,14 @@ fn rollout_burst_completion<'a>(
                                 || (low_cost_pool_prep
                                     && matches!(mv.block, Some(MoveBlock::InsufficientSp { .. }))))
                         {
-                            // Pool/window finishers (`waits_for_inflight_damage`, e.g. 收笔) MUST fire
-                            // AFTER all Ultimates, Combos, Plunges, and UltimateP2s have been pressed;
-                            // low-cost pool preparers (`起墨`, 0.15 SP) fire in `rollout` once all Ultimates
-                            // and Combos are pressed (`prio = 5`), right before `收笔` (`prio = 9`)!
+                            // Pool/window finishers (`waits_for_inflight_damage`) fire last (`prio = 9`);
+                            // low-cost pool preparers fire before takeover Ult (`prio = 4`).
                             let prio = if mv.waits_for_inflight_damage {
                                 9
                             } else if is_pref {
                                 1
+                            } else if is_fc_slot {
+                                3
                             } else if low_cost_pool_prep {
                                 if tier_allows_pool_weave { 5 } else { 99 }
                             } else {
@@ -651,35 +762,25 @@ fn rollout_burst_completion<'a>(
                             }
                         } else if in_special_window
                             && mv.sp_cost_milli > 0
-                            && step_iter < 8
+                            && step_iter < if active_takeover.is_some() { 10 } else { 8 }
                         {
-                            // Inside an active forced-controller takeover window (e.g. 黄昏 / 天理合真),
-                            // ONLY spend SP on the takeover carry's enhanced Battle skill (and allow waiting
-                            // for enhanced attack chains to generate the remaining SP inside the 15-25s window!),
-                            // so off-field allies never drain the takeover carry's SP!
-                            let active_fc = stepper.world.forced_controller.and_then(|(fc, until)| {
-                                (until > stepper.world.clock.combat_ms).then_some((fc, until))
-                            });
-                            if let Some((fc, _)) = active_fc
+                            if let Some((fc, _)) = active_takeover
                                 && slot_idx as u8 != fc
                             {
                                 continue;
                             }
-                            let is_fc_slot =
-                                active_fc.is_some_and(|(fc, _)| slot_idx as u8 == fc);
-                            let can_fire_or_wait = if is_fc_slot {
+                            let can_fire_or_wait = if let Some((_, until)) = active_takeover {
                                 matches!(
                                     mv.block,
                                     None
                                         | Some(MoveBlock::ActorBusy { .. })
                                         | Some(MoveBlock::InsufficientSp { .. })
-                                ) && active_fc.unwrap().1
-                                    > stepper.world.clock.combat_ms.saturating_add(3_200)
+                                ) && until > stepper.world.clock.combat_ms.saturating_add(3_200)
                             } else {
                                 mv.block.is_none() && stepper.world.sp_milli >= mv.sp_cost_milli
                             };
                             if can_fire_or_wait {
-                                let prio = if is_fc_slot { 5 } else { 7 };
+                                let prio = if is_fc_slot { 3 } else { 7 };
                                 consider(
                                     prio,
                                     RawActionStep {
@@ -915,6 +1016,7 @@ struct BurstBeamNode<'a> {
     rollout_score: f64,
     terminal_dmg: f64,
     last_zero_sp_ms: [u64; 4],
+    ally_takeover_combo_mask: u8,
 }
 
 #[derive(Clone)]
@@ -1037,24 +1139,69 @@ fn run_rollout_burst_beam<'a>(
                 return;
             }
         }
+        let push_finished = |sim_st: &SimStepper<'a>,
+                             traj_steps: Vec<RawActionStep>,
+                             sim: SimulationResult,
+                             out: &mut Vec<CompletedTrajectory>| {
+            if sim.any_blocked {
+                return;
+            }
+            let (eval_score, req_effs) = score_sim(sim_st, &traj_steps, &sim);
+            let bucket = compute_charge_profile_bucket(&req_effs, envelopes, n_slots);
+            let ult_cnt = sim
+                .world
+                .slots
+                .iter()
+                .filter(|s| s.stats.ult_casts > 0)
+                .count() as u8;
+            out.push(CompletedTrajectory {
+                steps: traj_steps,
+                eval_score,
+                charge_profile_bucket: bucket,
+                ult_cast_count: ult_cnt,
+            });
+        };
+
         let term = st.clone().finish(Vec::new(), Vec::new());
-        if term.any_blocked {
-            return;
+        let term_elapsed_ms = term.world.clock.elapsed_ms;
+        push_finished(st, steps.to_vec(), term, out);
+
+        // Early-exit evaluation branch: when a forced-controller takeover has > 2.5s left after
+        // executing post-takeover actions (and especially once core team amps expire), explicitly
+        // evaluate cutting out of takeover early and cycling into the next rotation on true DPS!
+        if scenario == ScenarioMode::Sustained
+            && !st.last_instruction_was_takeover_ult
+            && let Some((fc, until)) = st.world.forced_controller
+            && until > st.world.clock.combat_ms.saturating_add(2_500)
+        {
+            let end_step = RawActionStep {
+                slot_idx: fc,
+                action: InstructionActionKind::Hold,
+                form_id: None,
+                cue: CueConditionKind::Immediate,
+                cue_value: 0,
+                hold_kind: Some(crate::combat::api::HoldKind::EndTakeover),
+                hold_ms: None,
+                press_combat_ms: st.world.clock.combat_ms,
+                section: SectionKind::BurstPayoff,
+                is_preferred_policy: false,
+            };
+            let mut early_st = st.clone();
+            let prog_idx = steps.len();
+            let inst = make_program_instruction(prog_idx, squad, &end_step, 0);
+            let mut tmp_cues = Vec::new();
+            let mut tmp_mv = MoveList { items: Vec::new() };
+            if early_st.step_instruction(prog_idx, &inst, false, &mut tmp_cues, &mut tmp_mv)
+                && !early_st.any_blocked
+            {
+                let early_term = early_st.clone().finish(Vec::new(), Vec::new());
+                if early_term.world.clock.elapsed_ms.saturating_add(2_000) <= term_elapsed_ms {
+                    let mut early_steps = steps.to_vec();
+                    early_steps.push(end_step);
+                    push_finished(&early_st, early_steps, early_term, out);
+                }
+            }
         }
-        let (eval_score, req_effs) = score_sim(st, steps, &term);
-        let bucket = compute_charge_profile_bucket(&req_effs, envelopes, n_slots);
-        let ult_cnt = term
-            .world
-            .slots
-            .iter()
-            .filter(|s| s.stats.ult_casts > 0)
-            .count() as u8;
-        out.push(CompletedTrajectory {
-            steps: steps.to_vec(),
-            eval_score,
-            charge_profile_bucket: bucket,
-            ult_cast_count: ult_cnt,
-        });
     };
 
     let record_rollout_sim = |st: &SimStepper<'a>,
@@ -1109,15 +1256,21 @@ fn run_rollout_burst_beam<'a>(
     record_rollout_sim(&entry_stepper, init_full, &init_roll, &mut completed);
     record_terminal(&entry_stepper, &prefix_steps, &mut completed);
 
+    let takeover_ult_slots = detect_takeover_ult_slots(&entry_stepper, n_slots);
+
     let mut beam = vec![BurstBeamNode {
         stepper: entry_stepper,
         steps: prefix_steps,
         rollout_score: init_sc,
         terminal_dmg: init_roll.world.total_damage,
         last_zero_sp_ms: [0; 4],
+        ally_takeover_combo_mask: 0,
     }];
 
     let mut move_scratch = MoveList {
+        items: Vec::with_capacity(8),
+    };
+    let mut ult_check_scratch = MoveList {
         items: Vec::with_capacity(8),
     };
     let mut probe_list = MoveList {
@@ -1128,7 +1281,12 @@ fn run_rollout_burst_beam<'a>(
     };
     let mut empty_cues = Vec::new();
 
-    for depth in 0..max_burst_steps {
+    let eff_max_burst_steps = if takeover_ult_slots.iter().any(|&b| b) {
+        max_burst_steps.saturating_add(2)
+    } else {
+        max_burst_steps
+    };
+    for depth in 0..eff_max_burst_steps {
         if beam.is_empty() {
             break;
         }
@@ -1140,6 +1298,8 @@ fn run_rollout_burst_beam<'a>(
             cur_st.flush_now();
 
             let (mut probe_380, mut probe_950) = make_inflight_probes(&cur_st);
+            let active_takeover =
+                active_takeover_window(&cur_st, node.steps.last(), &takeover_ult_slots);
 
             let mut cand_steps: Vec<(RawActionStep, bool, u16)> = Vec::with_capacity(12);
             for slot_idx in 0..n_slots {
@@ -1212,7 +1372,7 @@ fn run_rollout_burst_beam<'a>(
                         && form_opt.is_some()
                         && mv.sp_cost_milli > 0
                         && mv.sp_cost_milli <= 25_000;
-                    if is_low_cost_pool_prep && tier == TierKey::Easy {
+                    if is_low_cost_pool_prep && tier == TierKey::Easy && !is_pref {
                         continue;
                     }
 
@@ -1250,6 +1410,24 @@ fn run_rollout_burst_beam<'a>(
 
                     match mv.action {
                         InstructionActionKind::Ultimate => {
+                            // Never interrupt an active forced-controller takeover with off-field ally Ults.
+                            if active_takeover.is_some_and(|(fc, _)| slot_idx as u8 != fc) {
+                                continue;
+                            }
+                            // Pre-takeover setup: cast ready off-field ally Ults BEFORE entering
+                            // a forced-controller takeover Ultimate (`!mv.can_off_field`).
+                            if !mv.can_off_field
+                                && has_ready_off_field_ally_ult(
+                                    &cur_st,
+                                    allowed_ult_mask,
+                                    slot_idx,
+                                    n_slots,
+                                    calib,
+                                    &mut ult_check_scratch,
+                                )
+                            {
+                                continue;
+                            }
                             if (allowed_ult_mask & (1u8 << slot_idx)) != 0
                                 && (mv.block.is_none()
                                     || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })))
@@ -1297,6 +1475,11 @@ fn run_rollout_burst_beam<'a>(
                             _ => {}
                         },
                         InstructionActionKind::Plunge | InstructionActionKind::Pickup => {
+                            if active_takeover.is_some_and(|(fc, _)| slot_idx as u8 != fc)
+                                && !is_pref
+                            {
+                                continue;
+                            }
                             if mv.block.is_none()
                                 || matches!(mv.block, Some(MoveBlock::ActorBusy { .. }))
                                 || cur_st.has_pending_active_cues()
@@ -1309,76 +1492,87 @@ fn run_rollout_burst_beam<'a>(
                                 );
                             }
                         }
-                        InstructionActionKind::Combo => match mv.block {
-                            None | Some(MoveBlock::ActorBusy { .. }) => {
-                                push_unique(
-                                    mk_bstep(
-                                        InstructionActionKind::Combo,
-                                        CueConditionKind::OnReady,
-                                        0,
-                                    ),
-                                    false,
-                                    mv.ergonomics_cost,
-                                    &mut cand_steps,
-                                );
-                            }
-                            Some(MoveBlock::Cooldown {
-                                remain_combat_ms, ..
-                            }) if remain_combat_ms <= 2_500
-                                && cur_st.world.active_prompt_for_slot(slot_idx as u8).is_some() =>
+                        InstructionActionKind::Combo => {
+                            if let Some((fc, _)) = active_takeover
+                                && slot_idx as u8 != fc
                             {
-                                push_unique(
-                                    mk_bstep(
-                                        InstructionActionKind::Combo,
-                                        CueConditionKind::OnReady,
-                                        0,
-                                    ),
-                                    false,
-                                    mv.ergonomics_cost,
-                                    &mut cand_steps,
-                                );
+                                // Inside an active takeover window, only allow at most one immediate,
+                                // non-disruptive off-field reaction-sustaining Combo per non-support ally
+                                // (never wait for prompts/CDs or spam filler ally Combos).
+                                let already_used =
+                                    (node.ally_takeover_combo_mask & (1u8 << slot_idx)) != 0;
+                                if !is_pref
+                                    && (already_used
+                                        || !mv.can_off_field
+                                        || !mv.preserves_controller_chain
+                                        || mv.consumes_team_reaction_for_self
+                                        || squad[slot_idx].role == ResolvedRole::PureSupport
+                                        || mv.block.is_some())
+                                {
+                                    continue;
+                                }
                             }
-                            Some(MoveBlock::MissingComboPrompt {
-                                unlock_by_final_strikes,
-                                ..
-                            }) if unlock_by_final_strikes > 0
-                                && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_000 =>
-                            {
-                                push_unique(
-                                    mk_bstep(
-                                        InstructionActionKind::Combo,
-                                        CueConditionKind::AfterFinalStrike,
-                                        unlock_by_final_strikes.min(2),
-                                    ),
-                                    false,
-                                    mv.ergonomics_cost,
-                                    &mut cand_steps,
-                                );
+                            match mv.block {
+                                None | Some(MoveBlock::ActorBusy { .. }) => {
+                                    push_unique(
+                                        mk_bstep(
+                                            InstructionActionKind::Combo,
+                                            CueConditionKind::OnReady,
+                                            0,
+                                        ),
+                                        false,
+                                        mv.ergonomics_cost,
+                                        &mut cand_steps,
+                                    );
+                                }
+                                Some(MoveBlock::Cooldown {
+                                    remain_combat_ms, ..
+                                }) if remain_combat_ms <= 2_500
+                                    && cur_st.world.active_prompt_for_slot(slot_idx as u8).is_some() =>
+                                {
+                                    push_unique(
+                                        mk_bstep(
+                                            InstructionActionKind::Combo,
+                                            CueConditionKind::OnReady,
+                                            0,
+                                        ),
+                                        false,
+                                        mv.ergonomics_cost,
+                                        &mut cand_steps,
+                                    );
+                                }
+                                Some(MoveBlock::MissingComboPrompt {
+                                    unlock_by_final_strikes,
+                                    ..
+                                }) if unlock_by_final_strikes > 0
+                                    && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_000 =>
+                                {
+                                    push_unique(
+                                        mk_bstep(
+                                            InstructionActionKind::Combo,
+                                            CueConditionKind::AfterFinalStrike,
+                                            unlock_by_final_strikes.min(2),
+                                        ),
+                                        false,
+                                        mv.ergonomics_cost,
+                                        &mut cand_steps,
+                                    );
+                                }
+                                _ => {}
                             }
-                            _ => {}
-                        },
+                        }
                         InstructionActionKind::Battle => {
-                            let active_fc = cur_st.world.forced_controller.and_then(|(fc, until)| {
-                                (until > cur_st.world.clock.combat_ms).then_some((fc, until))
-                            });
-                            let in_flight_takeover_ult = active_fc.is_none()
-                                && cur_st.has_pending_active_cues()
-                                && node.steps.last().is_some_and(|last| {
-                                    last.action == InstructionActionKind::Ultimate
-                                        && squad[last.slot_idx as usize].role
-                                            == ResolvedRole::PrimaryCore
-                                });
                             // Inside (or immediately after pressing) a forced-controller takeover Ultimate,
-                            // do not spend SP on off-field allies' 100-SP base Battle skills!
-                            if mv.sp_cost_milli >= 50_000
-                                && (active_fc.is_some_and(|(fc, _)| slot_idx as u8 != fc)
-                                    || (in_flight_takeover_ult
-                                        && squad[slot_idx].role != ResolvedRole::PrimaryCore))
+                            // isolate Battle actions to the takeover carry (except pool-closing finishers
+                            // or explicit user-preferred derived moves).
+                            if active_takeover.is_some_and(|(fc, _)| slot_idx as u8 != fc)
+                                && !mv.waits_for_inflight_damage
+                                && !is_pref
                             {
                                 continue;
                             }
                             let is_fc_slot =
-                                active_fc.is_some_and(|(fc, _)| slot_idx as u8 == fc);
+                                active_takeover.is_some_and(|(fc, _)| slot_idx as u8 == fc);
                             let sp_wait_ok = match mv.block {
                                 None | Some(MoveBlock::ActorBusy { .. }) => true,
                                 Some(MoveBlock::Cooldown {
@@ -1386,7 +1580,7 @@ fn run_rollout_burst_beam<'a>(
                                 }) => remain_combat_ms <= 2_500,
                                 Some(MoveBlock::InsufficientSp { required_milli }) => {
                                     let max_sp_wait = if is_fc_slot || is_low_cost_pool_prep {
-                                        80_000
+                                        95_000
                                     } else if depth == 0 {
                                         60_000
                                     } else if depth <= 2 {
@@ -1413,6 +1607,48 @@ fn run_rollout_burst_beam<'a>(
                         }
                         InstructionActionKind::Hold => {}
                     }
+                }
+            }
+
+            // Pure on-field advance branch during an active forced-controller takeover window:
+            // offered when the takeover carry has no immediately unblocked Battle/Combo to press
+            // (and at most once in the burst), letting the carry finish enhanced attack chains / SP
+            // regen without forcing filler ally presses.
+            if let Some((fc, until)) = active_takeover
+                && until > cur_st.world.clock.combat_ms.saturating_add(2_200)
+            {
+                let burst_holds = node
+                    .steps
+                    .iter()
+                    .filter(|s| {
+                        s.section == SectionKind::BurstPayoff
+                            && s.action == InstructionActionKind::Hold
+                    })
+                    .count();
+                let fc_has_immediate = cand_steps.iter().any(|(s, _, _)| {
+                    s.slot_idx == fc
+                        && matches!(
+                            s.action,
+                            InstructionActionKind::Battle | InstructionActionKind::Combo
+                        )
+                });
+                if burst_holds == 0 && !fc_has_immediate {
+                    cand_steps.push((
+                        RawActionStep {
+                            slot_idx: fc,
+                            action: InstructionActionKind::Hold,
+                            form_id: None,
+                            cue: CueConditionKind::Immediate,
+                            cue_value: 0,
+                            hold_kind: Some(crate::combat::api::HoldKind::CustomDuration),
+                            hold_ms: Some(2_500),
+                            press_combat_ms: cur_st.world.clock.combat_ms,
+                            section: SectionKind::BurstPayoff,
+                            is_preferred_policy: false,
+                        },
+                        false,
+                        0,
+                    ));
                 }
             }
 
@@ -1480,6 +1716,14 @@ fn run_rollout_burst_beam<'a>(
                     next_zsp[child_steps.last().unwrap().slot_idx as usize] =
                         child_st.world.clock.combat_ms;
                 }
+                let mut next_ally_tc_mask = node.ally_takeover_combo_mask;
+                if let Some((fc, _)) = active_takeover
+                    && let Some(last) = child_steps.last()
+                    && last.action == InstructionActionKind::Combo
+                    && last.slot_idx != fc
+                {
+                    next_ally_tc_mask |= 1u8 << last.slot_idx;
+                }
 
                 let cand_node = BurstBeamNode {
                     stepper: child_st,
@@ -1487,6 +1731,7 @@ fn run_rollout_burst_beam<'a>(
                     rollout_score: roll_score,
                     terminal_dmg: roll.world.total_damage,
                     last_zero_sp_ms: next_zsp,
+                    ally_takeover_combo_mask: next_ally_tc_mask,
                 };
 
                 if let Some(&(existing_idx, _)) = seen_states.get(&sig) {
@@ -2046,18 +2291,23 @@ fn search_easy_repeating_trajectories<'a>(
                     ) {
                         continue;
                     }
-                    if mv.action == InstructionActionKind::Battle
-                        && ((mv.sp_cost_milli == 0 && mv.ergonomics_cost >= 18)
-                            || (mv.sp_cost_milli > 0 && mv.sp_cost_milli <= 25_000))
-                    {
-                        continue;
-                    }
-
                     let form_opt = if matches!(mv.form_id, "" | "battle" | "combo") {
                         None
                     } else {
                         Some(mv.form_id)
                     };
+                    let is_pref = mv.derived_policy_key.is_some_and(|pk| {
+                        policy_map.get(pk) == Some(&DerivedMovePolicyMode::Prefer)
+                    });
+                    if mv.action == InstructionActionKind::Battle
+                        && ((mv.sp_cost_milli == 0 && mv.ergonomics_cost >= 18)
+                            || (!is_pref
+                                && form_opt.is_some()
+                                && mv.sp_cost_milli > 0
+                                && mv.sp_cost_milli <= 25_000))
+                    {
+                        continue;
+                    }
                     // Keep 1-round template cleanly bounded to 1 cycle of the round-opening base Battle skill
                     if depth > 1
                         && opener_base_battle == Some(slot_idx as u8)
@@ -3301,7 +3551,7 @@ fn finalize_synthesized_programs(
     zsp_forms: &[&'static str; 4],
 ) -> Vec<SynthesizedProgram> {
     let mut out = Vec::with_capacity(trajectories.len().max(1));
-    let mut seen_sigs: FxHashSet<Vec<(u8, InstructionActionKind, Option<String>, CueConditionKind, u8)>> =
+    let mut seen_sigs: FxHashSet<Vec<(u8, InstructionActionKind, Option<String>, CueConditionKind, u8, Option<crate::combat::api::HoldKind>)>> =
         FxHashSet::default();
 
     for traj in trajectories {
@@ -3316,7 +3566,7 @@ fn finalize_synthesized_programs(
         let (prog, repeat_cnt, has_var) = format_raw_steps_into_program(squad, scenario, &traj.steps);
         let sig: Vec<_> = prog
             .iter()
-            .map(|p| (p.slot, p.action, p.form_id.clone(), p.cue, p.cue_value))
+            .map(|p| (p.slot, p.action, p.form_id.clone(), p.cue, p.cue_value, p.hold_kind))
             .collect();
         if seen_sigs.insert(sig) {
             out.push(SynthesizedProgram {

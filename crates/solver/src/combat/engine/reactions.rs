@@ -5,7 +5,7 @@ use crate::combat::equipment::suits::SuitProcKind;
 use crate::combat::equipment::weapons::WeaponProcKind;
 use crate::combat::operators::{
     ArtsAnomalyKind, BuffKind, BuffRequest, BuffStackMode, CombatFact, ElemFilter, HitOrder,
-    HitSkillKind, PhysAnomalyKind, StatusEffectKind, TargetEntityKind,
+    HitSkillKind, PhysAnomalyKind, StatusEffectKind, TargetEntityKind, TargetScope,
 };
 
 #[inline]
@@ -827,6 +827,64 @@ fn trigger_weapon_on_arts_inflict_consumed(
     }
 }
 
+#[inline]
+fn mirror_extra_forced_anomaly(
+    world: &mut WorldState,
+    kind: ArtsAnomalyKind,
+    dur_ms: u64,
+    scope: TargetScope,
+) {
+    if world.target.target_count <= 1 || scope != TargetScope::Aoe {
+        return;
+    }
+    let now = world.clock.combat_ms;
+    match kind {
+        ArtsAnomalyKind::Burning => {
+            world.target.extra_burning_until_ms =
+                world.target.extra_burning_until_ms.max(now + dur_ms);
+        }
+        ArtsAnomalyKind::Conduct => {
+            world.target.extra_conduct_until_ms =
+                world.target.extra_conduct_until_ms.max(now + dur_ms);
+        }
+        ArtsAnomalyKind::Frozen => {
+            world.target.extra_frozen_until_ms =
+                world.target.extra_frozen_until_ms.max(now + dur_ms.max(6_000));
+        }
+        ArtsAnomalyKind::Corrupt => {
+            world.target.extra_corrupt_until_ms =
+                world.target.extra_corrupt_until_ms.max(now + dur_ms);
+        }
+        ArtsAnomalyKind::NaturalBurst => {}
+    }
+}
+
+#[inline]
+fn mirror_extra_arts_infliction(world: &mut WorldState, elem: Elem, scope: TargetScope) {
+    if world.target.target_count <= 1 || scope != TargetScope::Aoe {
+        return;
+    }
+    if world.target.extra_inflict_stacks == 0 || world.target.extra_inflict_elem.is_none() {
+        world.target.extra_inflict_elem = Some(elem);
+        world.target.extra_inflict_stacks = 1;
+        return;
+    }
+    if world.target.extra_inflict_elem == Some(elem) {
+        world.target.extra_inflict_stacks = (world.target.extra_inflict_stacks + 1).min(4);
+        return;
+    }
+    // Cross-element Arts Anomaly on extra targets (status-only mirror; no extra damage/facts)
+    world.target.extra_inflict_elem = None;
+    world.target.extra_inflict_stacks = 0;
+    let (anom_kind, dur_ms) = match elem {
+        Elem::Fire => (ArtsAnomalyKind::Burning, 10_000),
+        Elem::Pulse => (ArtsAnomalyKind::Conduct, 10_000),
+        Elem::Cryst => (ArtsAnomalyKind::Frozen, 6_000),
+        _ => (ArtsAnomalyKind::Corrupt, 12_000),
+    };
+    mirror_extra_forced_anomaly(world, anom_kind, dur_ms, TargetScope::Aoe);
+}
+
 pub fn trigger_forced_arts_anomaly(
     world: &mut WorldState,
     slot_idx: usize,
@@ -836,8 +894,10 @@ pub fn trigger_forced_arts_anomaly(
     enh_rate: f64,
     extra_levels: u8,
     from_battle: bool,
+    scope: TargetScope,
     pending_facts: &mut Vec<CombatFact>,
 ) -> f64 {
+    mirror_extra_forced_anomaly(world, kind, dur_ms, scope);
     let now = world.clock.combat_ms;
     let slot_u8 = slot_idx as u8;
     let s = &squad[slot_idx];
@@ -1099,8 +1159,10 @@ pub fn apply_arts_infliction(
     squad: &[SquadSlotStatic],
     elem: Elem,
     from_battle: bool,
+    scope: TargetScope,
     pending_facts: &mut Vec<CombatFact>,
 ) -> f64 {
+    mirror_extra_arts_infliction(world, elem, scope);
     let now = world.clock.combat_ms;
     let slot_u8 = slot_idx as u8;
     let s = &squad[slot_idx];
@@ -1226,6 +1288,7 @@ pub fn apply_arts_infliction(
         1.0,
         consumed.saturating_sub(1),
         from_battle,
+        TargetScope::Single,
         pending_facts,
     )
 }
@@ -1237,34 +1300,56 @@ pub fn consume_arts_infliction(
     filter: Option<Elem>,
     max_stacks: u8,
     emit_consume_fact: bool,
+    scope: TargetScope,
     pending_facts: &mut Vec<CombatFact>,
 ) {
-    if world.target.inflict_stacks == 0 {
-        return;
-    }
-    let Some(cur_elem) = world.target.inflict_elem else {
-        return;
-    };
-    if let Some(f) = filter
-        && f != cur_elem
+    let mut extra_consumed = 0u8;
+    let mut extra_elem_consumed: Option<Elem> = None;
+    if world.target.target_count > 1
+        && scope == TargetScope::Aoe
+        && world.target.extra_inflict_stacks > 0
+        && let Some(e_elem) = world.target.extra_inflict_elem
+        && filter.is_none_or(|f| f == e_elem)
     {
+        extra_consumed = world
+            .target
+            .extra_inflict_stacks
+            .saturating_mul(world.target.target_count.saturating_sub(1));
+        extra_elem_consumed = Some(e_elem);
+        world.target.extra_inflict_stacks = 0;
+        world.target.extra_inflict_elem = None;
+    }
+
+    let mut primary_consumed = 0u8;
+    let mut primary_elem_consumed: Option<Elem> = None;
+    if world.target.inflict_stacks > 0
+        && let Some(cur_elem) = world.target.inflict_elem
+        && filter.is_none_or(|f| f == cur_elem)
+    {
+        primary_consumed = if max_stacks == 0 || max_stacks >= world.target.inflict_stacks {
+            let c = world.target.inflict_stacks;
+            world.target.inflict_stacks = 0;
+            world.target.inflict_elem = None;
+            c
+        } else {
+            world.target.inflict_stacks -= max_stacks;
+            max_stacks
+        };
+        primary_elem_consumed = Some(cur_elem);
+    }
+
+    let total_consumed = primary_consumed.saturating_add(extra_consumed);
+    if total_consumed == 0 {
         return;
     }
-    let consumed = if max_stacks == 0 || max_stacks >= world.target.inflict_stacks {
-        let c = world.target.inflict_stacks;
-        world.target.inflict_stacks = 0;
-        world.target.inflict_elem = None;
-        c
-    } else {
-        world.target.inflict_stacks -= max_stacks;
-        max_stacks
-    };
     trigger_weapon_on_arts_inflict_consumed(world, slot_idx, squad);
-    if emit_consume_fact && consumed > 0 {
+    if emit_consume_fact
+        && let Some(elem) = primary_elem_consumed.or(extra_elem_consumed)
+    {
         pending_facts.push(CombatFact::ArtsInflictionConsumed {
             source_slot: slot_idx as u8,
-            elem: cur_elem,
-            consumed_stacks: consumed,
+            elem,
+            consumed_stacks: total_consumed.min(4),
         });
     }
 }

@@ -129,6 +129,7 @@ export const HOLD_KIND_LABELS: Record<HoldKind, string> = {
   max_stacks: "等满层附着/破防",
   pool_settle: "等笔意真伤结算",
   custom_duration: "自定义停手等待",
+  end_takeover: "提前切出循环",
 };
 
 export const INSTRUCTION_ACTION_LABELS: Record<InstructionActionKind, string> =

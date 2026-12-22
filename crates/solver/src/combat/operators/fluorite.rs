@@ -3,7 +3,7 @@ use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder,
     HitSkillKind, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -187,6 +187,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: Elem::Natural,
                         from_battle: true,
+                        scope: TargetScope::Aoe,
                     });
                     let mut hit = HitOrder::new(
                         Elem::Natural,
@@ -224,6 +225,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: Elem::Natural,
                         from_battle: true,
+                        scope: TargetScope::Aoe,
                     });
                     let mut hit = HitOrder::new(
                         Elem::Natural,
@@ -245,6 +247,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     elem,
                     from_battle: false,
+                    scope: TargetScope::Single,
                 });
                 let mut hit = HitOrder::new(
                     Elem::Natural,
@@ -273,6 +276,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: Elem::Natural,
                         from_battle: false,
+                        scope: TargetScope::Aoe,
                     });
                 }
                 if let Some(elem @ (Elem::Cryst | Elem::Natural)) = view.target_inflict_elem
@@ -281,6 +285,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem,
                         from_battle: false,
+                        scope: TargetScope::Single,
                     });
                 }
                 let mut hit = HitOrder::new(

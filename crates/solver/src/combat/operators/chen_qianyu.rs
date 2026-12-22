@@ -159,7 +159,7 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleUppercut => {
-                self.stack_slash(state, view.combat_ms, false, fx);
+                self.stack_slash(state, view.combat_ms, view.target_count, false, fx);
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
                     applied_cc: true,
@@ -177,7 +177,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::DealHit(hit));
             }
             Cue::ComboRiver => {
-                self.stack_slash(state, view.combat_ms, false, fx);
+                self.stack_slash(state, view.combat_ms, view.target_count, false, fx);
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
                     applied_cc: true,
@@ -200,7 +200,7 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltFlurry => {
-                self.stack_slash(state, view.combat_ms, true, fx);
+                self.stack_slash(state, view.combat_ms, view.target_count, true, fx);
                 let mut hit = HitOrder::new(
                     Elem::Physical,
                     self.ult_flurry_mult,
@@ -279,18 +279,20 @@ impl Kit {
         &self,
         state: &mut State,
         now_ms: u64,
+        hit_targets: u8,
         force_max: bool,
         fx: &mut ScopedEffectEmitter<'_, Cue>,
     ) {
         if self.slash_atk_per_stack <= 0.0 {
             return;
         }
+        let add = hit_targets.max(1);
         state.slash_stacks = if force_max {
             5
         } else if state.slash_expires_ms > now_ms {
-            (state.slash_stacks + 1).min(5)
+            state.slash_stacks.saturating_add(add).min(5)
         } else {
-            1
+            add.min(5)
         };
         state.slash_expires_ms = now_ms + 10_000;
         fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(

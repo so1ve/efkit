@@ -311,6 +311,7 @@ function unshieldToken(tok: string): string {
 export function formatInstructionToken(inst: ProgramInstruction): string {
   if (inst.action === "hold") {
     if (inst.holdKind === "pool_settle") return "等笔意结算";
+    if (inst.holdKind === "end_takeover") return "提前切出";
     if (inst.holdKind === "max_stacks") return "等满层";
     const sec = ((inst.holdMs ?? 1500) / 1000).toFixed(1);
     return `停手${sec}s`;
@@ -520,6 +521,15 @@ function parseSingleToken(
         operatorName: defaultControlOp,
         action: "hold",
         holdKind: "pool_settle",
+      },
+    ];
+  }
+  if (/^(提前切出|提前切出循环|切出循环|切出接管)$/.test(tok)) {
+    return [
+      {
+        operatorName: defaultControlOp,
+        action: "hold",
+        holdKind: "end_takeover",
       },
     ];
   }

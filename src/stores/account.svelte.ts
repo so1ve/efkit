@@ -199,6 +199,18 @@ class AccountStore {
     );
   }
 
+  replaceCombatStateSilent(
+    updater: (prev: CombatPlannerState) => CombatPlannerState
+  ) {
+    const cur = this.getPlainSnapshot();
+    const nextCombat = updater(cur.combatState);
+    if (nextCombat === cur.combatState) return;
+    this.history = {
+      ...this.history,
+      present: { ...cur, combatState: nextCombat },
+    };
+  }
+
   updateRoster(
     nextRoster: Record<string, OperatorProfileEntry>,
     meta?: MutationMeta

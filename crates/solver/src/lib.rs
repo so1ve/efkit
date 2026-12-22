@@ -568,6 +568,7 @@ mod tests {
             def: 100.0,
             poise: 300.0,
             res: ElemResMap::default(),
+            target_count: 1,
         };
 
         let solve_req = CombatSolveV2Request {
@@ -845,6 +846,7 @@ mod tests {
             def: 100.0,
             poise: 300.0,
             res: ElemResMap::default(),
+            target_count: 1,
         };
 
         // 1. Fire + Off-meta J.E.T. 小刻 (`wpn_lance_0011`) + PureSupport 狼卫 (must NOT steal Fire stacks!)
@@ -991,6 +993,7 @@ mod tests {
             def: 100.0,
             poise: 300.0,
             res: ElemResMap::default(),
+            target_count: 1,
         };
 
         // 1. Sparse 3-operator squad with empty slot 02 (`[祀, "", 别礼, 汤汤]`): must not panic and must preserve slots 0, 2, 3!
@@ -1483,6 +1486,7 @@ mod tests {
             def: 100.0,
             poise: 300.0,
             res: ElemResMap::default(),
+            target_count: 1,
         };
 
         // Helper: exhaustively verify 0 single-piece swap misses across ALL 200 T4 gold equips
@@ -1527,11 +1531,11 @@ mod tests {
                             program: tier.program.clone(),
                             benchmark_program: None,
                         });
-                        // Match Standard tier's 0.5% charge cushion (`tier_charge_cushion(Standard) == 0.005`)
+                        // Match Standard tier's 4.0% charge cushion (`tier_charge_cushion(Standard) == 0.04`)
                         let meets_std_cushion = |r: &TierSolutionReport| -> bool {
                             r.charge_by_slot.iter().all(|c| {
                                 let req = if c.required_eff > 1.0005 {
-                                    c.required_eff + 0.005
+                                    c.required_eff + 0.04
                                 } else {
                                     1.0
                                 };
@@ -1805,6 +1809,7 @@ mod tests {
             def: 100.0,
             poise: 300.0,
             res: ElemResMap::default(),
+            target_count: 1,
         };
 
         let cases = [
@@ -1916,6 +1921,7 @@ mod tests {
             def: 0.0,
             poise: 300.0,
             res: ElemResMap::default(),
+            target_count: 1,
         };
         let hit = combat::operators::HitOrder::new(
             Elem::Pulse,
@@ -2030,6 +2036,7 @@ mod tests {
             def: 100.0,
             poise: 300.0,
             res: ElemResMap::default(),
+            target_count: 1,
         };
         let mut w = combat::engine::world::WorldState::new(
             &squad,
@@ -2045,7 +2052,7 @@ mod tests {
         w.target.inflict_elem = Some(Elem::Pulse);
         w.target.inflict_stacks = 2;
         combat::engine::reactions::consume_arts_infliction(
-            &mut w, 0, &squad, None, 0, true, &mut facts,
+            &mut w, 0, &squad, None, 0, true, combat::operators::TargetScope::Single, &mut facts,
         );
         assert_eq!(w.slots[0].suit_rt.stacks.count(w.clock.combat_ms), 0);
 
@@ -2065,6 +2072,7 @@ mod tests {
             &squad,
             Elem::Natural,
             false,
+            combat::operators::TargetScope::Single,
             &mut facts,
         );
         assert_eq!(w.target.corrupt_level, 2);
@@ -2087,6 +2095,7 @@ mod tests {
             1.0,
             2,
             false,
+            combat::operators::TargetScope::Single,
             &mut facts,
         );
         assert_eq!(w.target.conduct_level, 3);
