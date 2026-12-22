@@ -1,0 +1,302 @@
+import { OPERATOR_ID, OPERATOR_META, resolveOperatorId } from "#lib/domains/operators/operators.gen";
+import { clamp, clampInt } from "#lib/utils/math";
+import { getCombatCatalog, getEquipById, isCombatCatalogLoaded, ROLE_INTENT_LABELS, type CombatCatalog } from "./catalog";
+import { clearAllSlotOverrides, createSlotUserInput, toPlainSlotLoadoutInput, toSolverSlotInput, weaponRanksFromRefine } from "./loadout";
+import { getCombatPresets, isCombatPresetsLoaded } from "./presets";
+import type {
+  CombatPlannerState, CombatReplayRequest, CombatRosterEntry, CombatSolveRequest,
+  CombatTablesRequest, CueConditionKind, DerivedMovePolicyMode, EnemyTargetConfig,
+  GearScope, HoldKind, InstructionActionKind, ProgramInstruction, ProgressionSource,
+  RoleIntent, ScenarioMode, SectionKind, SlotLoadoutInput, SlotUserInput,
+  TargetCount, TierKey, TierSolutionReport,
+} from "./types";
+
+const DEFAULT_PRESET_ID = "cryst_si_last_rite";
+const ROLES = new Set<RoleIntent>(["auto", "primary_core", "sub_core", "pure_support"]);
+const SCENARIOS = new Set<ScenarioMode>(["sustained", "hot_burst", "timed"]);
+const TIERS = new Set<TierKey>(["easy", "standard", "limit"]);
+const SOURCES = new Set<ProgressionSource>(["roster", "benchmark_01", "benchmark_56", "custom"]);
+const SCOPES = new Set<GearScope>(["keep_weapons", "weapons_and_equips", "locked_only"]);
+const POLICIES = new Set<DerivedMovePolicyMode>(["auto", "prefer", "once_per_round", "forbid"]);
+const ACTIONS = new Set<InstructionActionKind>(["battle", "combo", "ultimate", "ultimate_p2", "plunge", "pickup", "hold"]);
+const CUES = new Set<CueConditionKind>(["on_ready", "after_final_strike", "at_inflict_stacks", "at_break_stacks", "inside_field", "after_p2_open", "immediate"]);
+const HOLDS = new Set<HoldKind>(["max_stacks", "pool_settle", "custom_duration", "end_takeover"]);
+const SECTIONS = new Set<SectionKind>(["opener", "charge_loop", "charge_tail", "burst_payoff"]);
+
+const inSet = <T extends string>(set: ReadonlySet<T>, v: unknown, fb: T): T => (typeof v === "string" && set.has(v as T) ? (v as T) : fb);
+const finiteOr = (v: unknown, fb: number) => (typeof v === "number" && Number.isFinite(v) ? v : fb);
+const optStr = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+export function sanitizeTargetCount(raw: unknown): TargetCount {
+  const n = Math.round(Number(raw));
+  return n === 2 || n === 3 || n === 4 ? n : 1;
+}
+
+export function resolveTargetForEnemy(enemyId?: string, prev?: Partial<EnemyTargetConfig>): EnemyTargetConfig {
+  const enemies = isCombatCatalogLoaded() ? getCombatCatalog().enemies : undefined;
+  const e = enemies ? (enemies.find((x) => x.id === enemyId) ?? enemies[0]) : undefined;
+  return {
+    enemyId: e?.id ?? (enemyId || "dummy_standard"),
+    level: clampInt(prev?.level, 1, 90, 90),
+    def: e?.def ?? 100, poise: e?.poise ?? 280,
+    res: e ? { ...e.res } : { Physical: 0, Fire: 0, Pulse: 0, Cryst: 0, Natural: 0 },
+    targetCount: sanitizeTargetCount(prev?.targetCount),
+  };
+}
+
+export const defaultTargetConfig = (): EnemyTargetConfig => resolveTargetForEnemy();
+
+export function applyProgressionSourceToSquad(
+  squad: CombatPlannerState["squad"],
+  source: ProgressionSource,
+  roster?: Readonly<Record<string, CombatRosterEntry>>,
+): CombatPlannerState["squad"] {
+  if (source === "custom") return squad.map((s) => ({ ...s })) as CombatPlannerState["squad"];
+  if (source === "roster") {
+    return squad.map((slot) => {
+      const r = roster?.[slot.operatorId] ?? roster?.[slot.operatorName];
+      if (!r?.owned) return { ...slot };
+      return {
+        ...slot, elite: clampInt(r.elite, 0, 4, slot.elite), level: clampInt(r.level, 1, 90, slot.level),
+        skillLevels: [0, 1, 2, 3].map((k) => clampInt(r.skills[k], 1, 12, slot.skillLevels[k])) as [number, number, number, number],
+        weaponLevel: clampInt(r.weaponLevel, 1, 90, slot.weaponLevel),
+      };
+    }) as CombatPlannerState["squad"];
+  }
+  const is56 = source === "benchmark_56";
+  return squad.map((slot) => ({
+    ...slot, elite: 4, level: 90, potential: (is56 ? 5 : 0) as 0 | 1 | 2 | 3 | 4 | 5,
+    skillLevels: [12, 12, 12, 12], weaponLevel: 90, weaponRanks: weaponRanksFromRefine(is56 ? 6 : 1), equipForge: 3,
+  })) as CombatPlannerState["squad"];
+}
+
+function buildExecBase(
+  state: CombatPlannerState,
+  opts: { squad: readonly SlotLoadoutInput[]; mainControlOperatorId?: string; mainControlOperator?: string; program: ProgramInstruction[] },
+) {
+  const id = resolveOperatorId(opts.mainControlOperatorId ?? state.pinnedMainControl) ?? resolveOperatorId(opts.mainControlOperator);
+  return {
+    squad: opts.squad.map(toPlainSlotLoadoutInput),
+    target: { ...state.target, targetCount: sanitizeTargetCount(state.target.targetCount) },
+    scenario: state.scenario, timedSeconds: state.timedSeconds,
+    mainControlOperatorId: id ?? opts.squad[0]?.operatorId ?? "",
+    mainControlOperator: id ? OPERATOR_META[id].name : (opts.squad[0]?.operatorName ?? ""),
+    program: opts.program,
+  };
+}
+
+export function buildCombatSolveRequest(
+  state: CombatPlannerState,
+  roster?: Readonly<Record<string, CombatRosterEntry>>,
+  options?: { pinCurrentProgram?: boolean },
+): CombatSolveRequest {
+  const workingSquad = applyProgressionSourceToSquad(state.squad, state.progressionSource, roster);
+  return {
+    squad: workingSquad.map(toSolverSlotInput),
+    target: { ...state.target, targetCount: sanitizeTargetCount(state.target.targetCount) },
+    scenario: state.scenario, timedSeconds: state.timedSeconds, gearScope: state.gearScope,
+    pinnedMainControl: state.pinnedMainControl,
+    derivedPolicies: Object.entries(state.derivedPolicies).filter(([, m]) => m && m !== "auto").map(([key, mode]) => ({ key, mode })),
+    ...(options?.pinCurrentProgram && state.customProgram ? { pinnedProgram: state.customProgram } : {}),
+  };
+}
+
+export function buildCombatReplayRequest(
+  state: CombatPlannerState,
+  opts: { squad: readonly SlotLoadoutInput[]; mainControlOperatorId?: string; mainControlOperator?: string; program: ProgramInstruction[]; benchmarkProgram?: ProgramInstruction[] },
+): CombatReplayRequest {
+  return { ...buildExecBase(state, opts), ...(opts.benchmarkProgram ? { benchmarkProgram: opts.benchmarkProgram } : {}) };
+}
+
+export function buildCombatTablesRequest(
+  state: CombatPlannerState,
+  opts: { squad: readonly SlotLoadoutInput[]; mainControlOperatorId?: string; mainControlOperator?: string; focusSlot: number; program: ProgramInstruction[] },
+): CombatTablesRequest {
+  return { ...buildExecBase(state, opts), focusSlot: clampInt(opts.focusSlot, 0, 3, 0) };
+}
+
+export function createDefaultCombatState(roster?: Readonly<Record<string, CombatRosterEntry>>): CombatPlannerState {
+  const preset = isCombatPresetsLoaded() ? getCombatPresets()[0] : undefined;
+  const squad: CombatPlannerState["squad"] = preset
+    ? preset.buildSquad(roster)
+    : [createSlotUserInput(OPERATOR_ID.si), createSlotUserInput(OPERATOR_ID.last_rite), createSlotUserInput(OPERATOR_ID.tangtang), createSlotUserInput(OPERATOR_ID.arcane)];
+  return {
+    version: 10, presetId: preset?.id ?? DEFAULT_PRESET_ID, scenario: "sustained", timedSeconds: 45,
+    activeTier: "standard", progressionSource: "benchmark_01", gearScope: "keep_weapons",
+    pinnedMainControl: preset ? preset.pinnedMainControl : OPERATOR_ID.si,
+    squad, target: defaultTargetConfig(), derivedPolicies: {}, customProgram: null,
+  };
+}
+
+function validateOverrides(wOv: string | null, sOv: string | null, eqOv: readonly (string | null)[], catalog: CombatCatalog | null) {
+  return {
+    weaponOverride: wOv && (!catalog || Boolean(catalog.weapons[wOv])) ? wOv : null,
+    suitOverride: sOv && (!catalog || Boolean(catalog.suits[sOv]) || sOv === "__scatter__") ? sOv : null,
+    equipOverrides: [0, 1, 2, 3].map((k) => (eqOv[k] && (!catalog || Boolean(getEquipById(eqOv[k]!))) ? eqOv[k]! : null)) as [string | null, string | null, string | null, string | null],
+  };
+}
+
+function sanitizeProgram(raw: unknown, squad: readonly SlotUserInput[]): ProgramInstruction[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: ProgramInstruction[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    if (typeof r.action !== "string" || !ACTIONS.has(r.action as InstructionActionKind)) continue;
+    const opId = resolveOperatorId(optStr(r.operatorId) ?? optStr(r.operatorName));
+    const opName = opId ? OPERATOR_META[opId].name : (optStr(r.operatorName) ?? squad[0].operatorName);
+    const slot = squad.findIndex((s) => (opId && s.operatorId === opId) || s.operatorName === opName);
+    const formId = optStr(r.formId) ?? undefined;
+    const holdKind = typeof r.holdKind === "string" && HOLDS.has(r.holdKind as HoldKind) ? (r.holdKind as HoldKind) : undefined;
+    out.push({
+      slot: slot >= 0 ? slot : clampInt(r.slot, 0, 3, 0), operatorId: opId ?? "", operatorName: opName,
+      action: r.action as InstructionActionKind, ...(formId ? { formId } : {}),
+      cue: inSet(CUES, r.cue, "on_ready"), cueValue: clampInt(r.cueValue, 0, 12, 0),
+      ...(holdKind ? { holdKind } : {}), ...(typeof r.holdMs === "number" ? { holdMs: clampInt(r.holdMs, 100, 20000, 1500) } : {}),
+      section: inSet(SECTIONS, r.section, "charge_loop"), loopRound: clampInt(r.loopRound, 0, 99, 0),
+    });
+  }
+  return out.length > 0 ? out : null;
+}
+
+export function sanitizeCombatState(raw: unknown, roster?: Readonly<Record<string, CombatRosterEntry>>): CombatPlannerState {
+  const fb = createDefaultCombatState(roster);
+  if (!raw || typeof raw !== "object") return fb;
+  const rec = raw as Record<string, unknown>;
+  if (rec.version !== undefined && rec.version !== 10) return fb;
+
+  const catalog = isCombatCatalogLoaded() ? getCombatCatalog() : null;
+  const rawSquad = Array.isArray(rec.squad) && rec.squad.length === 4 ? rec.squad : null;
+  const squad = (
+    rawSquad
+      ? rawSquad.map((entry, idx) => {
+          if (!entry || typeof entry !== "object") return fb.squad[idx];
+          const s = entry as Record<string, unknown>;
+          const opId = resolveOperatorId(optStr(s.operatorId) ?? optStr(s.operatorName));
+          if (!opId) return fb.squad[idx];
+          const skills = Array.isArray(s.skillLevels) ? s.skillLevels : [12, 12, 12, 12];
+          const ranks = Array.isArray(s.weaponRanks) ? s.weaponRanks : [9, 9, 4];
+          const eqOv = Array.isArray(s.equipOverrides) ? s.equipOverrides : [];
+          return {
+            operatorId: opId, operatorName: OPERATOR_META[opId].name,
+            level: clampInt(s.level, 1, 90, 90), elite: clampInt(s.elite, 0, 4, 4),
+            potential: clampInt(s.potential, 0, 5, 0) as 0 | 1 | 2 | 3 | 4 | 5,
+            skillLevels: [0, 1, 2, 3].map((k) => clampInt(skills[k], 1, 12, 12)) as [number, number, number, number],
+            weaponLevel: clampInt(s.weaponLevel, 1, 90, 90),
+            weaponRanks: [0, 1, 2].map((k) => clampInt(ranks[k], 1, 9, k === 2 ? 4 : 9)) as [number, number, number],
+            equipForge: clampInt(s.equipForge, 0, 3, 3) as 0 | 1 | 2 | 3,
+            roleIntent: inSet(ROLES, s.roleIntent, "auto"),
+            ...validateOverrides(optStr(s.weaponOverride), optStr(s.suitOverride), [0, 1, 2, 3].map((k) => optStr(eqOv[k])), catalog),
+            extraAtkPct: finiteOr(s.extraAtkPct, 0), extraElemDmg: finiteOr(s.extraElemDmg, 0),
+            extraCritRate: finiteOr(s.extraCritRate, 0), extraCritDmg: finiteOr(s.extraCritDmg, 0),
+            extraUltCharge: finiteOr(s.extraUltCharge, 0), extraArtsIntensity: finiteOr(s.extraArtsIntensity, 0),
+          };
+        })
+      : fb.squad
+  ) as CombatPlannerState["squad"];
+
+  const pinId = resolveOperatorId(optStr(rec.pinnedMainControl));
+  const rawTarget = (rec.target as Record<string, unknown> | undefined) ?? {};
+  const bt = resolveTargetForEnemy(optStr(rawTarget.enemyId) ?? fb.target.enemyId);
+  const rr = (rawTarget.res as Record<string, unknown> | undefined) ?? {};
+  const cRes = (v: unknown, d: number) => clamp(finiteOr(v, d), -80, 90);
+  const derivedPolicies: Record<string, DerivedMovePolicyMode> = {};
+  if (rec.derivedPolicies && typeof rec.derivedPolicies === "object") {
+    for (const [k, v] of Object.entries(rec.derivedPolicies as Record<string, unknown>)) {
+      if (POLICIES.has(v as DerivedMovePolicyMode)) derivedPolicies[k] = v as DerivedMovePolicyMode;
+    }
+  }
+  return {
+    version: 10, presetId: optStr(rec.presetId) ?? fb.presetId,
+    scenario: inSet(SCENARIOS, rec.scenario, "sustained"), timedSeconds: clampInt(rec.timedSeconds, 3, 300, 45),
+    activeTier: inSet(TIERS, rec.activeTier, "standard"), progressionSource: inSet(SOURCES, rec.progressionSource, "benchmark_01"),
+    gearScope: inSet(SCOPES, rec.gearScope, "keep_weapons"),
+    pinnedMainControl: pinId && squad.some((s) => s.operatorId === pinId) ? pinId : null,
+    squad,
+    target: {
+      enemyId: bt.enemyId, level: clampInt(rawTarget.level, 1, 90, 90),
+      def: clamp(finiteOr(rawTarget.def, bt.def), 0, 2000), poise: clamp(finiteOr(rawTarget.poise, bt.poise), 0, 10000),
+      res: { Physical: cRes(rr.Physical, bt.res.Physical), Fire: cRes(rr.Fire, bt.res.Fire), Pulse: cRes(rr.Pulse, bt.res.Pulse), Cryst: cRes(rr.Cryst, bt.res.Cryst), Natural: cRes(rr.Natural, bt.res.Natural) },
+      targetCount: sanitizeTargetCount(rawTarget.targetCount),
+    },
+    derivedPolicies, customProgram: sanitizeProgram(rec.customProgram, squad),
+  };
+}
+
+export function hydrateCombatStateWithCatalog(state: CombatPlannerState, _roster?: Readonly<Record<string, CombatRosterEntry>>): CombatPlannerState {
+  if (!isCombatCatalogLoaded()) return state;
+  const catalog = getCombatCatalog();
+  let changed = false;
+  const squad = state.squad.map((slot) => {
+    const next = validateOverrides(slot.weaponOverride, slot.suitOverride, slot.equipOverrides, catalog);
+    if (next.weaponOverride !== slot.weaponOverride || next.suitOverride !== slot.suitOverride || next.equipOverrides.some((v, i) => v !== slot.equipOverrides[i])) {
+      changed = true;
+      return { ...slot, ...next };
+    }
+    return slot;
+  }) as CombatPlannerState["squad"];
+  const enemyExists = catalog.enemies.some((e) => e.id === state.target.enemyId);
+  const target = enemyExists ? state.target : resolveTargetForEnemy(catalog.enemies[0]?.id, state.target);
+  if (!enemyExists) changed = true;
+  const presetId = !state.presetId && isCombatPresetsLoaded() ? (getCombatPresets()[0]?.id ?? DEFAULT_PRESET_ID) : state.presetId;
+  if (presetId !== state.presetId) changed = true;
+  return changed ? { ...state, presetId, squad, target } : state;
+}
+
+export interface CombatOverrideSummary { count: number; items: string[]; }
+
+export function summarizeCombatOverrides(state: CombatPlannerState): CombatOverrideSummary {
+  const items: string[] = [];
+  if (state.pinnedMainControl) items.push(`主控锁定: ${OPERATOR_META[state.pinnedMainControl].name}`);
+  const suits = isCombatCatalogLoaded() ? getCombatCatalog().suits : null;
+  for (const slot of state.squad) {
+    if (slot.roleIntent !== "auto") items.push(`${slot.operatorName}定位: ${ROLE_INTENT_LABELS[slot.roleIntent]}`);
+    if (state.gearScope === "weapons_and_equips" && slot.weaponOverride !== null) items.push(`${slot.operatorName}武器已锁`);
+    if (state.gearScope !== "locked_only") {
+      if (slot.suitOverride !== null) items.push(`${slot.operatorName}套装锁定: ${suits?.[slot.suitOverride]?.name ?? slot.suitOverride}`);
+      const lockedCnt = slot.equipOverrides.filter((x) => x !== null).length;
+      if (lockedCnt > 0) items.push(`${slot.operatorName}金装锁定${lockedCnt}件`);
+    }
+  }
+  const activePolicies = Object.values(state.derivedPolicies).filter((m) => m && m !== "auto").length;
+  if (activePolicies > 0) items.push(`高级派生约束${activePolicies}项`);
+  if (state.customProgram !== null) items.push("自定义轴");
+  return { count: items.length, items };
+}
+
+export function resetCombatOverridesToAuto(state: CombatPlannerState): CombatPlannerState {
+  return {
+    ...state, pinnedMainControl: null,
+    squad: state.squad.map(clearAllSlotOverrides) as CombatPlannerState["squad"],
+    derivedPolicies: {}, customProgram: null,
+  };
+}
+
+export interface TierAvailabilityInfo { disabled: boolean; sameAsStandard: boolean; tooltip?: string; }
+
+export function areTierSolutionsIdentical(a: TierSolutionReport | null | undefined, b: TierSolutionReport | null | undefined): boolean {
+  if (!a || !b || a.mainControlOperatorId !== b.mainControlOperatorId) return false;
+  if (a.program.length !== b.program.length || a.squadLoadout.length !== b.squadLoadout.length) return false;
+  for (let i = 0; i < a.program.length; i++) {
+    const pa = a.program[i]!, pb = b.program[i]!;
+    if (pa.slot !== pb.slot || pa.action !== pb.action || (pa.formId ?? "") !== (pb.formId ?? "") ||
+      pa.cue !== pb.cue || pa.cueValue !== pb.cueValue || (pa.holdKind ?? "") !== (pb.holdKind ?? "") || (pa.holdMs ?? 0) !== (pb.holdMs ?? 0)) return false;
+  }
+  for (let i = 0; i < a.squadLoadout.length; i++) {
+    const ga = a.squadLoadout[i]!, gb = b.squadLoadout[i]!;
+    if (ga.slot !== gb.slot || ga.weaponId !== gb.weaponId) return false;
+    for (let k = 0; k < 4; k++) if (ga.equipIds[k] !== gb.equipIds[k]) return false;
+  }
+  return true;
+}
+
+export function getTierAvailability(tiers: readonly TierSolutionReport[]): Record<TierKey, TierAvailabilityInfo> {
+  const std = tiers.find((t) => t.tier === "standard");
+  const easySame = areTierSolutionsIdentical(tiers.find((t) => t.tier === "easy"), std);
+  const limitSame = areTierSolutionsIdentical(tiers.find((t) => t.tier === "limit"), std);
+  return {
+    easy: easySame ? { disabled: true, sameAsStandard: true, tooltip: "标准轴本身已满足高容错要求" } : { disabled: false, sameAsStandard: false },
+    standard: { disabled: false, sameAsStandard: false },
+    limit: limitSame ? { disabled: true, sameAsStandard: true, tooltip: "标准轴已达当前配置上限，无需额外微操" } : { disabled: false, sameAsStandard: false },
+  };
+}

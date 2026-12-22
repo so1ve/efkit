@@ -1,0 +1,114 @@
+export type AppRouteId =
+  | "home"
+  | "combat"
+  | "planner"
+  | "essence"
+  | "dijiang"
+  | "operators"
+  | "roster"
+  | "inventory";
+
+export type ToolRouteId = Exclude<AppRouteId, "home">;
+
+export interface RouteMeta {
+  readonly id: ToolRouteId;
+  readonly href: string;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly group: "tools" | "data";
+  readonly title: string;
+  readonly description: string;
+  readonly hasTour: boolean;
+}
+
+export const ROUTES: readonly RouteMeta[] = [
+  {
+    id: "combat",
+    href: "/combat",
+    label: "连携排轴",
+    shortLabel: "排轴",
+    group: "tools",
+    title: "连携排轴与伤害计算 | efkit",
+    description: "三档自动排轴、装备与充能优化、多轨时间轴与实机播放",
+    hasTour: true,
+  },
+  {
+    id: "planner",
+    href: "/planner",
+    label: "养成规划",
+    shortLabel: "养成",
+    group: "tools",
+    title: "养成规划 | efkit",
+    description: "干员与武器升级材料计算、仓库扣减与副本刷取路线",
+    hasTour: true,
+  },
+  {
+    id: "essence",
+    href: "/essence",
+    label: "基质联刷",
+    shortLabel: "基质",
+    group: "tools",
+    title: "武器基质联刷 | efkit",
+    description: "重度能量淤积点预刻写求解与掉落无瑕基质防误拆速查",
+    hasTour: true,
+  },
+  {
+    id: "dijiang",
+    href: "/dijiang",
+    label: "帝江号排班",
+    shortLabel: "排班",
+    group: "tools",
+    title: "帝江号排班 | efkit",
+    description: "全舱室两班制稳态排班、24h 心情曲线与线索精准调班",
+    hasTour: true,
+  },
+  {
+    id: "operators",
+    href: "/operators",
+    label: "干员图鉴",
+    shortLabel: "图鉴",
+    group: "data",
+    title: "干员图鉴 | efkit",
+    description: "36 名干员技能倍率、连携触发条件、潜能与推荐配队",
+    hasTour: true,
+  },
+  {
+    id: "roster",
+    href: "/roster",
+    label: "干员名册",
+    shortLabel: "名册",
+    group: "data",
+    title: "干员名册 | efkit",
+    description: "维护全员持有状态、精阶、技能与武器练度，支持截图识别",
+    hasTour: true,
+  },
+  {
+    id: "inventory",
+    href: "/inventory",
+    label: "材料仓库",
+    shortLabel: "仓库",
+    group: "data",
+    title: "材料仓库 | efkit",
+    description: "记录背包养成材料与货币库存，实时联动养成缺口",
+    hasTour: true,
+  },
+] as const;
+
+export const ROUTE_BY_ID: Record<ToolRouteId, RouteMeta> = Object.fromEntries(
+  ROUTES.map((r) => [r.id, r]),
+) as Record<ToolRouteId, RouteMeta>;
+
+export const TOOL_ROUTES = ROUTES.filter((r) => r.group === "tools");
+export const DATA_ROUTES = ROUTES.filter((r) => r.group === "data");
+
+export function resolveRouteId(svelteRouteId: string | null | undefined): AppRouteId {
+  if (!svelteRouteId || svelteRouteId === "/") return "home";
+  if (svelteRouteId.startsWith("/combat")) return "combat";
+  if (svelteRouteId.startsWith("/planner")) return "planner";
+  if (svelteRouteId.startsWith("/essence")) return "essence";
+  if (svelteRouteId.startsWith("/dijiang")) return "dijiang";
+  if (svelteRouteId.startsWith("/operators")) return "operators";
+  if (svelteRouteId.startsWith("/roster")) return "roster";
+  if (svelteRouteId.startsWith("/inventory")) return "inventory";
+  return "home";
+}

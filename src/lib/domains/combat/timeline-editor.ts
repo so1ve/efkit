@@ -1,0 +1,302 @@
+import { OPERATOR_META, resolveOperatorId } from "#lib/domains/operators/operators.gen";
+import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
+import type {
+  CueConditionKind,
+  HoldKind,
+  InstructionActionKind,
+  OperatorPaletteReport,
+  ProgramInstruction,
+  ScenarioMode,
+  SectionKind,
+} from "./types";
+
+export interface PaletteMoveOption {
+  action: InstructionActionKind;
+  formId?: string;
+  label: string;
+}
+
+interface SquadSlotRef {
+  readonly operatorId?: string;
+  readonly operatorName: string;
+}
+
+export function buildOperatorPaletteMoves(
+  isMainControl: boolean,
+  paletteReport?: OperatorPaletteReport,
+): PaletteMoveOption[] {
+  if (paletteReport && paletteReport.moves.length > 0) {
+    return paletteReport.moves
+      .filter((m) => !m.needsMainControl || isMainControl)
+      .map((m) => ({
+        action: m.action,
+        ...(m.formId ? { formId: m.formId } : {}),
+        label: m.label,
+      }));
+  }
+
+  return [
+    { action: "battle", label: "战技" },
+    { action: "combo", label: "连携" },
+    { action: "ultimate", label: "终结" },
+  ];
+}
+
+export interface CueDropTarget {
+  anchorProgramIndex: number;
+  position: "before" | "after";
+  section: SectionKind;
+  loopRound: number;
+}
+
+function resolveSlotIndex(
+  squad: readonly SquadSlotRef[],
+  operatorIdOrName: string,
+): { slot: number; operatorId: string; operatorName: string } {
+  const resolvedId = resolveOperatorId(operatorIdOrName);
+  const canonicalName = resolvedId ? OPERATOR_META[resolvedId].name : operatorIdOrName;
+  const idx = squad.findIndex(
+    (s) => (resolvedId && s.operatorId === resolvedId) || s.operatorName === canonicalName,
+  );
+  return {
+    slot: Math.max(0, idx),
+    operatorId: resolvedId ?? "",
+    operatorName: canonicalName,
+  };
+}
+
+export function insertProgramInstruction(
+  program: readonly ProgramInstruction[],
+  squad: readonly SquadSlotRef[],
+  opts: {
+    operatorName: string;
+    action: InstructionActionKind;
+    formId?: string;
+    cue?: CueConditionKind;
+    cueValue?: number;
+    holdKind?: HoldKind;
+    holdMs?: number;
+    afterProgramIndex: number | null;
+    scenario: ScenarioMode;
+  },
+): {
+  program: ProgramInstruction[];
+  label: string;
+  nextSelectedIndex: number;
+} {
+  const list = program.map((x) => ({ ...x }));
+  let insertAt = list.length;
+  let section: SectionKind =
+    opts.scenario === "hot_burst" ||
+    opts.action === "ultimate" ||
+    opts.action === "ultimate_p2"
+      ? "burst_payoff"
+      : "charge_loop";
+  let loopRound = 0;
+
+  if (
+    opts.afterProgramIndex != null &&
+    opts.afterProgramIndex >= 0 &&
+    opts.afterProgramIndex < list.length
+  ) {
+    const anchor = list[opts.afterProgramIndex];
+    section = anchor.section;
+    loopRound = anchor.loopRound;
+    insertAt = opts.afterProgramIndex + 1;
+  } else if (list.length > 0) {
+    const tail = list[list.length - 1];
+    section = tail.section;
+    loopRound = tail.loopRound;
+  }
+
+  const targetOp = resolveSlotIndex(squad, opts.operatorName);
+  const inst: ProgramInstruction = {
+    slot: targetOp.slot,
+    operatorId: targetOp.operatorId,
+    operatorName: targetOp.operatorName,
+    action: opts.action,
+    ...(opts.formId ? { formId: opts.formId } : {}),
+    cue: opts.cue ?? (opts.action === "hold" ? "immediate" : "on_ready"),
+    cueValue: opts.cueValue ?? 0,
+    ...(opts.holdKind ? { holdKind: opts.holdKind } : {}),
+    ...(opts.holdMs !== undefined ? { holdMs: opts.holdMs } : {}),
+    section,
+    loopRound,
+  };
+
+  list.splice(insertAt, 0, inst);
+  return {
+    program: list,
+    label:
+      opts.action === "hold"
+        ? "插入战术停手等待"
+        : `插入「${targetOp.operatorName}」动作`,
+    nextSelectedIndex: insertAt,
+  };
+}
+
+export function applyCueTrackDrop(
+  program: readonly ProgramInstruction[],
+  squad: readonly SquadSlotRef[],
+  mainControlOp: string,
+  payload: CombatStepDragPayload,
+  target: CueDropTarget,
+): {
+  program: ProgramInstruction[];
+  label: string;
+  nextSelectedIndex: number;
+} | null {
+  const list = program.map((x) => ({ ...x }));
+
+  if (payload.mode === "new") {
+    const opRef = payload.action === "hold" ? mainControlOp : payload.operatorName;
+    const targetOp = resolveSlotIndex(squad, opRef);
+    let insertAt = list.length;
+    if (target.anchorProgramIndex >= 0 && target.anchorProgramIndex < list.length) {
+      insertAt =
+        target.position === "before"
+          ? target.anchorProgramIndex
+          : target.anchorProgramIndex + 1;
+    }
+    const inst: ProgramInstruction = {
+      slot: targetOp.slot,
+      operatorId: targetOp.operatorId,
+      operatorName: targetOp.operatorName,
+      action: payload.action,
+      ...(payload.formId ? { formId: payload.formId } : {}),
+      cue: payload.action === "hold" ? "immediate" : "on_ready",
+      cueValue: 0,
+      ...(payload.action === "hold"
+        ? {
+            holdKind:
+              payload.waitSeconds === 0
+                ? ("pool_settle" as const)
+                : ("custom_duration" as const),
+            holdMs: Math.round((payload.waitSeconds || 1.5) * 1000),
+          }
+        : {}),
+      section: target.section,
+      loopRound: target.loopRound,
+    };
+    list.splice(insertAt, 0, inst);
+    return {
+      program: list,
+      label: `拖入「${targetOp.operatorName}」动作`,
+      nextSelectedIndex: insertAt,
+    };
+  }
+
+  const fromIdx = payload.fromIndex;
+  if (fromIdx < 0 || fromIdx >= list.length) return null;
+  if (fromIdx === target.anchorProgramIndex) return null;
+
+  const [moved] = list.splice(fromIdx, 1);
+  let insertAt = list.length;
+  if (target.anchorProgramIndex >= 0) {
+    let adj = target.anchorProgramIndex;
+    if (fromIdx < target.anchorProgramIndex) {
+      adj -= 1;
+    }
+    insertAt =
+      target.position === "before"
+        ? Math.max(0, adj)
+        : Math.min(list.length, adj + 1);
+  }
+  const updated: ProgramInstruction = {
+    ...moved,
+    section: target.section,
+    loopRound: target.loopRound,
+  };
+  list.splice(insertAt, 0, updated);
+  return {
+    program: list,
+    label: `调整「${moved.operatorName}」按键顺序`,
+    nextSelectedIndex: insertAt,
+  };
+}
+
+export function patchProgramInstruction(
+  program: readonly ProgramInstruction[],
+  squad: readonly SquadSlotRef[],
+  programIndex: number,
+  patch: Partial<ProgramInstruction>,
+): ProgramInstruction[] | null {
+  if (programIndex < 0 || programIndex >= program.length) return null;
+  const list = program.map((x) => ({ ...x }));
+  const cur = list[programIndex];
+  const nextOp = patch.operatorId || patch.operatorName || cur.operatorId || cur.operatorName;
+  const targetOp = resolveSlotIndex(squad, nextOp);
+  list[programIndex] = {
+    ...cur,
+    ...patch,
+    operatorId: targetOp.operatorId || cur.operatorId,
+    operatorName: targetOp.operatorName,
+    slot: targetOp.slot,
+  };
+  return list;
+}
+
+export function moveProgramInstruction(
+  program: readonly ProgramInstruction[],
+  programIndex: number,
+  delta: -1 | 1,
+): { program: ProgramInstruction[]; nextSelectedIndex: number } | null {
+  const targetIdx = programIndex + delta;
+  if (
+    programIndex < 0 ||
+    programIndex >= program.length ||
+    targetIdx < 0 ||
+    targetIdx >= program.length
+  ) {
+    return null;
+  }
+  const list = program.map((x) => ({ ...x }));
+  const neighbor = list[targetIdx];
+  const moved: ProgramInstruction = {
+    ...list[programIndex],
+    section: neighbor.section,
+    loopRound: neighbor.loopRound,
+  };
+  list.splice(programIndex, 1);
+  list.splice(targetIdx, 0, moved);
+  return {
+    program: list,
+    nextSelectedIndex: targetIdx,
+  };
+}
+
+export function duplicateProgramInstruction(
+  program: readonly ProgramInstruction[],
+  programIndex: number,
+): { program: ProgramInstruction[]; nextSelectedIndex: number } | null {
+  if (programIndex < 0 || programIndex >= program.length) return null;
+  const list = program.map((x) => ({ ...x }));
+  list.splice(programIndex + 1, 0, { ...list[programIndex] });
+  return {
+    program: list,
+    nextSelectedIndex: programIndex + 1,
+  };
+}
+
+export function deleteProgramInstruction(
+  program: readonly ProgramInstruction[],
+  programIndex: number,
+  prevSelected: number | null,
+): { program: ProgramInstruction[]; nextSelectedIndex: number | null } | null {
+  if (programIndex < 0 || programIndex >= program.length) return null;
+  const list = program.map((x) => ({ ...x }));
+  list.splice(programIndex, 1);
+  let nextSelectedIndex = prevSelected;
+  if (prevSelected != null) {
+    if (list.length === 0) nextSelectedIndex = null;
+    else if (prevSelected === programIndex) {
+      nextSelectedIndex = Math.min(programIndex, list.length - 1);
+    } else if (prevSelected > programIndex) {
+      nextSelectedIndex = prevSelected - 1;
+    }
+  }
+  return {
+    program: list,
+    nextSelectedIndex,
+  };
+}

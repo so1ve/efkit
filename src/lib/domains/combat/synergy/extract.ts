@@ -1,0 +1,607 @@
+import type {
+  BuffCoverageSpan,
+  CueInstructionReport,
+  OperatorPanelReport,
+  TierSolutionReport,
+} from "../api.gen";
+import {
+  getCombatOperator,
+  resolveInterpolatedTriggerHint,
+  SP_NATURAL_REGEN_PER_SEC,
+} from "../catalog";
+import type { CombatElement, OperatorCombatLoadout } from "../types";
+import type {
+  SquadSynergyFacts,
+  SynergyBuffCoverageItem,
+  SynergyOperatorLoopItem,
+  SynergyTriggerEdge,
+  SynergyUnmetTrigger,
+} from "./types";
+
+interface PromptOpening {
+  slot: number;
+  operatorName: string;
+  reason: string;
+  openedElapsedMs: number;
+  controllerSlot: number;
+}
+
+function cleanTriggerHint(raw: string): string {
+  const cleaned = raw
+    .replace(/\{trigger_hp_ratio:0%\}/g, "阈值")
+    .replace(/\{count:0\}/g, "指定")
+    .replace(/\{[^{}]+\}/g, "")
+    .trim();
+  return cleaned || "满足队伍附着、异常或破防前置条件后触发。";
+}
+
+function isReactiveHitHint(hint: string): boolean {
+  return hint.includes("受到攻击") || hint.includes("敌人开始蓄力");
+}
+
+function mergeIntervalsMs(intervals: Array<[number, number]>): number {
+  if (intervals.length === 0) return 0;
+  const sorted = [...intervals].sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  let curStart = sorted[0][0];
+  let curEnd = sorted[0][1];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const [s, e] = sorted[i];
+    if (s <= curEnd) {
+      curEnd = Math.max(curEnd, e);
+    } else {
+      total += Math.max(0, curEnd - curStart);
+      curStart = s;
+      curEnd = e;
+    }
+  }
+  total += Math.max(0, curEnd - curStart);
+  return total;
+}
+
+function shortActionLabel(cue: CueInstructionReport): string {
+  switch (cue.action) {
+    case "battle":
+      return "战技";
+    case "combo":
+      return "连携";
+    case "ultimate":
+    case "ultimate_p2":
+      return "终结";
+    case "plunge":
+      return "下落";
+    default:
+      return cue.shortLabel || cue.actionLabel;
+  }
+}
+
+/**
+ * Keeps only genuine team-facing or enemy-debuff synergy spans from active slots.
+ */
+function isTeamSynergyBuffSpan(
+  sp: BuffCoverageSpan,
+  idleSlots: ReadonlySet<number>,
+): boolean {
+  if (sp.ownerSlot != null && idleSlots.has(sp.ownerSlot)) {
+    return false;
+  }
+  return sp.scope === "team" || sp.scope === "enemy";
+}
+
+function extractPromptOpenings(solution: TierSolutionReport): PromptOpening[] {
+  const openings: PromptOpening[] = [];
+  const prevBySlot = new Map<number, { remainSec: number; reason: string }>();
+
+  for (const kf of solution.multiLane.hudKeyframes) {
+    const curSlots = new Set<number>();
+    for (const p of kf.prompts) {
+      curSlots.add(p.slot);
+      const prev = prevBySlot.get(p.slot);
+      const isFresh =
+        !prev ||
+        prev.reason !== p.reason ||
+        p.remainSec > prev.remainSec + 0.18;
+      if (isFresh) {
+        openings.push({
+          slot: p.slot,
+          operatorName: p.operatorName,
+          reason: p.reason,
+          openedElapsedMs: kf.elapsedMs,
+          controllerSlot: kf.controllerSlot,
+        });
+      }
+      prevBySlot.set(p.slot, { remainSec: p.remainSec, reason: p.reason });
+    }
+    for (const slot of [...prevBySlot.keys()]) {
+      if (!curSlots.has(slot)) {
+        prevBySlot.delete(slot);
+      }
+    }
+  }
+
+  return openings;
+}
+
+function resolveTriggerSource(
+  comboCue: CueInstructionReport,
+  opening: PromptOpening | undefined,
+  squad: readonly OperatorCombatLoadout[],
+  solution: TierSolutionReport,
+): {
+  fromSlot: number;
+  fromName: string;
+  sourceAction: string;
+  reason: string;
+  hasRuntimePromptReason: boolean;
+} {
+  const hasRuntimePromptReason = Boolean(opening?.reason);
+  const catOp = getCombatOperator(comboCue.operatorId || comboCue.operatorName);
+  const activeStance = solution.panels.find(
+    (p) => p.operatorName === comboCue.operatorName,
+  )?.activeStance;
+  const fallbackTrigger = resolveInterpolatedTriggerHint(catOp, undefined, activeStance);
+  const reason = opening?.reason || fallbackTrigger;
+  const openMs = opening?.openedElapsedMs ?? comboCue.pressElapsedMs;
+  const ctrlSlot = opening?.controllerSlot ?? solution.mainControlSlot;
+  const ctrlName =
+    squad[ctrlSlot]?.operatorName || solution.mainControlOperator;
+
+  if (
+    reason.includes("重击") ||
+    reason.includes("处决") ||
+    reason.includes("终结一击")
+  ) {
+    return {
+      fromSlot: ctrlSlot,
+      fromName: ctrlName,
+      sourceAction: "重击",
+      reason,
+      hasRuntimePromptReason,
+    };
+  }
+
+  if (reason.includes("连携") && !reason.includes("触发")) {
+    const priorCombo = [...solution.cues]
+      .reverse()
+      .find(
+        (c) =>
+          c.programIndex < comboCue.programIndex &&
+          c.action === "combo" &&
+          c.slot !== comboCue.slot &&
+          !c.blockedReason,
+      );
+    if (priorCombo) {
+      return {
+        fromSlot: priorCombo.slot,
+        fromName: priorCombo.operatorName,
+        sourceAction: "连携",
+        reason,
+        hasRuntimePromptReason,
+      };
+    }
+  }
+
+  const hitsNear = solution.multiLane.hits.filter(
+    (h) => h.elapsedMs <= openMs + 40 && openMs - h.elapsedMs <= 550,
+  );
+  if (hitsNear.length > 0) {
+    const nonSelfHits = hitsNear.filter((h) => h.slot !== comboCue.slot);
+    const chosen =
+      nonSelfHits.length > 0
+        ? nonSelfHits[nonSelfHits.length - 1]
+        : hitsNear[hitsNear.length - 1];
+    const matchedCue =
+      chosen.programIndex != null
+        ? solution.cues.find((c) => c.programIndex === chosen.programIndex)
+        : undefined;
+    return {
+      fromSlot: chosen.slot,
+      fromName: chosen.operatorName,
+      sourceAction: matchedCue
+        ? shortActionLabel(matchedCue)
+        : chosen.label.includes("重击")
+          ? "重击"
+          : "技能命中",
+      reason,
+      hasRuntimePromptReason,
+    };
+  }
+
+  const priorCues = solution.cues.filter(
+    (c) =>
+      c.programIndex < comboCue.programIndex &&
+      !c.blockedReason &&
+      comboCue.pressElapsedMs - c.pressElapsedMs <= 4500,
+  );
+  if (priorCues.length > 0) {
+    const nonSelf = priorCues.filter((c) => c.slot !== comboCue.slot);
+    const chosen =
+      nonSelf.length > 0
+        ? nonSelf[nonSelf.length - 1]
+        : priorCues[priorCues.length - 1];
+    return {
+      fromSlot: chosen.slot,
+      fromName: chosen.operatorName,
+      sourceAction: shortActionLabel(chosen),
+      reason,
+      hasRuntimePromptReason,
+    };
+  }
+
+  return {
+    fromSlot: comboCue.slot,
+    fromName: comboCue.operatorName,
+    sourceAction: "自触发",
+    reason,
+    hasRuntimePromptReason,
+  };
+}
+
+function buildTriggerEdges(
+  squad: readonly OperatorCombatLoadout[],
+  solution: TierSolutionReport,
+  openings: readonly PromptOpening[],
+): SynergyTriggerEdge[] {
+  const edgeMap = new Map<
+    string,
+    SynergyTriggerEdge & { hasRuntimePromptReason: boolean }
+  >();
+
+  for (const cue of solution.cues) {
+    if (cue.action !== "combo" || cue.blockedReason) continue;
+    let matchedOpening: PromptOpening | undefined;
+    for (let i = openings.length - 1; i >= 0; i -= 1) {
+      const cand = openings[i];
+      if (cand.slot === cue.slot && cand.openedElapsedMs <= cue.pressElapsedMs + 40) {
+        matchedOpening = cand;
+        break;
+      }
+    }
+
+    const src = resolveTriggerSource(cue, matchedOpening, squad, solution);
+    const key = `${src.fromSlot}->${cue.slot}::${src.sourceAction}`;
+    const existing = edgeMap.get(key);
+    if (existing) {
+      existing.castCount += 1;
+      if (!existing.hasRuntimePromptReason && src.hasRuntimePromptReason) {
+        existing.reason = src.reason;
+        existing.hasRuntimePromptReason = true;
+      }
+    } else {
+      edgeMap.set(key, {
+        fromSlot: src.fromSlot,
+        fromName: src.fromName,
+        toSlot: cue.slot,
+        toName: cue.operatorName,
+        reason: src.reason,
+        sourceAction: src.sourceAction,
+        castCount: 1,
+        isSelfTrigger: src.fromSlot === cue.slot,
+        hasRuntimePromptReason: src.hasRuntimePromptReason,
+      });
+    }
+  }
+
+  return [...edgeMap.values()]
+    .map(({ hasRuntimePromptReason: _omit, ...edge }) => edge)
+    .sort(
+      (a, b) =>
+        b.castCount - a.castCount ||
+        a.fromSlot - b.fromSlot ||
+        a.toSlot - b.toSlot,
+    );
+}
+
+function extractBuffCoverage(
+  squad: readonly OperatorCombatLoadout[],
+  solution: TierSolutionReport,
+  idleSlots: ReadonlySet<number>,
+  combatMs: number,
+): SynergyBuffCoverageItem[] {
+  const buffGroupMap = new Map<
+    string,
+    {
+      label: string;
+      category: string;
+      ownerSlot: number | null;
+      element: CombatElement | null;
+      valueLabel: string;
+      intervals: Array<[number, number]>;
+    }
+  >();
+
+  for (const sp of solution.multiLane.buffSpans) {
+    if (!isTeamSynergyBuffSpan(sp, idleSlots)) continue;
+    const groupKey = `${sp.ownerSlot ?? "team"}::${sp.label}::${sp.category}`;
+    const existing = buffGroupMap.get(groupKey);
+    if (existing) {
+      existing.intervals.push([sp.startCombatMs, sp.endCombatMs]);
+      if (sp.valueLabel && sp.valueLabel.length > existing.valueLabel.length) {
+        existing.valueLabel = sp.valueLabel;
+      }
+    } else {
+      buffGroupMap.set(groupKey, {
+        label: sp.label,
+        category: sp.category,
+        ownerSlot: sp.ownerSlot,
+        element: sp.element,
+        valueLabel: sp.valueLabel,
+        intervals: [[sp.startCombatMs, sp.endCombatMs]],
+      });
+    }
+  }
+
+  return [...buffGroupMap.entries()]
+    .map(([key, g]) => {
+      const coveredMs = mergeIntervalsMs(g.intervals);
+      const uptimePct = Math.min(100, (coveredMs / combatMs) * 100);
+      return {
+        key,
+        label: g.label,
+        category: g.category,
+        ownerSlot: g.ownerSlot,
+        ownerName:
+          g.ownerSlot != null ? (squad[g.ownerSlot]?.operatorName ?? null) : null,
+        element: g.element,
+        valueLabel: g.valueLabel,
+        uptimePct,
+      };
+    })
+    .filter((b) => b.uptimePct >= 1)
+    .sort((a, b) => b.uptimePct - a.uptimePct);
+}
+
+/**
+ * Extracts pure objective synergy facts from a simulated solution and squad loadout.
+ */
+export function extractSquadSynergyFacts(
+  squad: readonly OperatorCombatLoadout[],
+  solution: TierSolutionReport,
+): SquadSynergyFacts {
+  const openings = extractPromptOpenings(solution);
+  const openingCountBySlot = new Map<number, number>();
+  for (const op of openings) {
+    openingCountBySlot.set(op.slot, (openingCountBySlot.get(op.slot) ?? 0) + 1);
+  }
+
+  const edges = buildTriggerEdges(squad, solution, openings);
+
+  const panelBySlot = new Map<number, OperatorPanelReport>();
+  for (const p of solution.panels) {
+    const idx = squad.findIndex((s) => s.operatorName === p.operatorName);
+    if (idx >= 0) panelBySlot.set(idx, p);
+  }
+  const roleBySlot = new Map<number, string>();
+  for (const r of solution.resolvedRoles) {
+    roleBySlot.set(
+      r.slot,
+      r.resolved === "primary_core"
+        ? "主C"
+        : r.resolved === "sub_core"
+          ? "副C"
+          : "辅助",
+    );
+  }
+  const contribBySlot = new Map(
+    solution.byOperator.map((row) => [row.slot, row] as const),
+  );
+
+  const unmetTriggers: SynergyUnmetTrigger[] = [];
+  const operatorLoops: SynergyOperatorLoopItem[] = [];
+  const idleSlots = new Set<number>();
+
+  let totalSlots = 0;
+  let activeNonIdleSlots = 0;
+  let eligibleComboSlots = 0;
+  let triggeredEligibleSlots = 0;
+  let slotsWithUlt = 0;
+  let totalUlts = 0;
+  let totalComboCasts = 0;
+  let totalSkillCastsAll = 0;
+
+  for (let slot = 0; slot < squad.length; slot += 1) {
+    const s = squad[slot];
+    if (!s.operatorName) continue;
+    totalSlots += 1;
+
+    const catOp = getCombatOperator(s.operatorId || s.operatorName);
+    const contrib = contribBySlot.get(slot);
+    const panel = panelBySlot.get(slot);
+    const hint = catOp
+      ? resolveInterpolatedTriggerHint(catOp, undefined, panel?.activeStance)
+      : cleanTriggerHint("");
+    const reactiveOnly = isReactiveHitHint(hint);
+    const isMain = slot === solution.mainControlSlot;
+
+    const battleCasts = contrib?.battleCasts ?? 0;
+    const comboCasts = contrib?.comboCasts ?? 0;
+    const ultCasts = contrib?.ultCasts ?? 0;
+    const totalSkillCasts = battleCasts + comboCasts + ultCasts;
+    const isIdle = totalSkillCasts === 0 && !isMain;
+
+    totalSkillCastsAll += totalSkillCasts;
+    totalComboCasts += comboCasts;
+    if (ultCasts > 0) slotsWithUlt += 1;
+    totalUlts += ultCasts;
+
+    if (isIdle) {
+      idleSlots.add(slot);
+    } else {
+      activeNonIdleSlots += 1;
+    }
+
+    if (!reactiveOnly) {
+      eligibleComboSlots += 1;
+      if (comboCasts > 0) triggeredEligibleSlots += 1;
+    }
+
+    let comboStatus: SynergyOperatorLoopItem["comboStatus"] = "active";
+    if (isIdle) {
+      comboStatus = "idle";
+      unmetTriggers.push({
+        slot,
+        operatorName: s.operatorName,
+        kind: "idle_slot",
+        reason: `整轮 0 战技 / 0 连携 / 0 终结（未参与循环）。连携条件：${hint}`,
+      });
+    } else if (comboCasts === 0) {
+      if (reactiveOnly) {
+        comboStatus = "reactive_hit";
+        unmetTriggers.push({
+          slot,
+          operatorName: s.operatorName,
+          kind: "reactive_hit",
+          reason: `${hint}（标准测伤木桩不主动攻击，默认 0 次触发）`,
+        });
+      } else {
+        comboStatus = "unmet";
+        const openedCount = openingCountBySlot.get(slot) ?? 0;
+        unmetTriggers.push({
+          slot,
+          operatorName: s.operatorName,
+          kind: openedCount > 0 ? "unused_prompt" : "missing_prereq",
+          reason:
+            openedCount > 0
+              ? `轴内曾亮起 ${openedCount} 次连携窗口，但受当前排轴节奏或收益权衡未编入`
+              : hint,
+        });
+      }
+    }
+
+    const triggeredBy = [
+      ...new Set(
+        edges
+          .filter((e) => e.toSlot === slot)
+          .map((e) => (e.isSelfTrigger ? "自触发" : e.fromName)),
+      ),
+    ];
+    const triggersOthers = [
+      ...new Set(
+        edges
+          .filter((e) => e.fromSlot === slot && !e.isSelfTrigger)
+          .map((e) => e.toName),
+      ),
+    ];
+
+    operatorLoops.push({
+      slot,
+      operatorName: s.operatorName,
+      element: catOp?.element ?? "Physical",
+      roleLabel: roleBySlot.get(slot) ?? "成员",
+      activeStance: panel?.activeStance ?? null,
+      slot0CdReduceSec: panel?.slot0CdReduceSec ?? 0,
+      battleCasts,
+      comboCasts,
+      ultCasts,
+      comboStatus,
+      triggerHint: hint,
+      triggeredBy,
+      triggersOthers,
+    });
+  }
+
+  const combatMs = Math.max(1, solution.combatMs);
+  const buffCoverage = extractBuffCoverage(squad, solution, idleSlots, combatMs);
+
+  const crossPairs = new Set<string>();
+  let crossTeamComboCasts = 0;
+  for (const e of edges) {
+    if (!e.isSelfTrigger) {
+      crossPairs.add(`${e.fromSlot}->${e.toSlot}`);
+      crossTeamComboCasts += e.castCount;
+    }
+  }
+
+  const contributingSlots = new Set<number>();
+  for (const b of buffCoverage) {
+    if (b.ownerSlot != null) contributingSlots.add(b.ownerSlot);
+  }
+  for (const e of edges) {
+    if (!e.isSelfTrigger) {
+      contributingSlots.add(e.fromSlot);
+      contributingSlots.add(e.toSlot);
+    }
+  }
+  for (const loop of operatorLoops) {
+    if (loop.comboStatus !== "idle") {
+      const dmgShare = contribBySlot.get(loop.slot)?.sharePct ?? 0;
+      if (dmgShare >= 25) contributingSlots.add(loop.slot);
+    }
+  }
+
+  const uptimeWeightedBuffs = buffCoverage.reduce(
+    (acc, b) => acc + Math.min(1, b.uptimePct / 50),
+    0,
+  );
+  const reactionAndTrueShare =
+    solution.totalDamage > 0
+      ? solution.byOperator.reduce(
+          (acc, r) => acc + r.reactionDamage + r.trueDamage,
+          0,
+        ) / solution.totalDamage
+      : 0;
+
+  const battleInflictElemSet = new Set<CombatElement>();
+  for (const s of squad) {
+    const catOp = getCombatOperator(s.operatorId || s.operatorName);
+    if (!catOp) continue;
+    for (const tag of catOp.skills.battle.tags) {
+      if (tag === "fireinflict") battleInflictElemSet.add("Fire");
+      if (tag === "crystinflict") battleInflictElemSet.add("Cryst");
+      if (tag === "pulseinflict") battleInflictElemSet.add("Pulse");
+      if (tag === "naturalinflict") battleInflictElemSet.add("Natural");
+    }
+  }
+  const battleInflictElems = [...battleInflictElemSet];
+
+  const durSec = combatMs / 1000;
+  const naturalRegen = durSec * SP_NATURAL_REGEN_PER_SEC;
+  const activeSpRecovery = Math.max(0, solution.spRecoveredTotal - naturalRegen);
+  const castsPer10s = totalSkillCastsAll / Math.max(1, durSec / 10);
+
+  const deficitChargeRows = solution.chargeBySlot.filter(
+    (c) => c.status === "deficit",
+  );
+  const chargeTights = solution.chargeBySlot.filter(
+    (c) => c.status === "tight",
+  ).length;
+  const activeUnmetCount = unmetTriggers.filter(
+    (u) => u.kind === "missing_prereq" || u.kind === "unused_prompt",
+  ).length;
+  const errorIssueCount = solution.issues.filter(
+    (i) => i.severity === "error",
+  ).length;
+  const nonInfoIssues = solution.issues.filter((i) => i.severity !== "info");
+
+  return {
+    edges,
+    unmetTriggers,
+    buffCoverage,
+    operatorLoops,
+    activeNonIdleSlots,
+    totalSlots,
+    eligibleComboSlots,
+    triggeredEligibleSlots,
+    activeUnmetCount,
+    distinctCrossPairs: crossPairs.size,
+    crossTeamComboCasts,
+    totalComboCasts,
+    uptimeWeightedBuffs,
+    contributingSlotCount: contributingSlots.size,
+    reactionAndTrueShare,
+    errorIssueCount,
+    battleInflictElems,
+    battleInflictElemCount: battleInflictElems.length,
+    activeSpRecovery,
+    spConsumed: solution.spConsumedTotal,
+    spOverflow: solution.spOverflowTotal,
+    castsPer10s,
+    slotsWithUlt,
+    totalUlts,
+    chargeDeficits: deficitChargeRows.length,
+    chargeTights,
+    deficitChargeRows,
+    slot0OperatorName: squad[0]?.operatorName || null,
+    nonInfoIssues,
+  };
+}

@@ -1,7 +1,0 @@
-// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
-
-exports[`replay, blueprint round-trip, and theorycraft tables > produces 3 parallel tiers, dual-clock timings, multi-slash coverage, and clean cue track on ice team > sample-flawed-ice-rotation 1`] = `
-"# 外部排轴示例（测试受阻定位与增益中断检查）
-充能第 1 轮: 祀战技 > 别礼连携 > 汤汤战技 > 祀连携 > 诀战技
-爆发轴: 别礼终结 > 祀终结 > 诀终结 > 汤汤终结 > 祀下落 > 诀二段"
-`;
