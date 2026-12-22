@@ -131,7 +131,7 @@
   <div class="wss-bar">
     <div class="wss-bar-left">
       <span class="wss-lbl">对比潜能</span>
-      <div role="group" aria-label="武器拉表统一对比潜能" class="wss-group no-scrollbar">
+      <div role="group" aria-label="武器拉表统一对比潜能" class="wss-group">
         {#each GLOBAL_WPN_POT_OPTIONS as opt (opt.value)}
           {const active = $derived(globalPotMode === opt.value && !hasRowOverrides)}
           <button
@@ -387,14 +387,16 @@
   .wss-group {
     display: flex;
     max-width: 100%;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
-    overflow-x: auto;
     border-radius: 4px;
     border: 1px solid var(--border);
     background: var(--surface);
     padding: 2px;
+  }
+  @media (min-width: 640px) {
+    .wss-group { flex-wrap: nowrap; }
   }
   .wss-pot-btn {
     height: 1.5rem;

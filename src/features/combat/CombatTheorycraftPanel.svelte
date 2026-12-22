@@ -14,6 +14,7 @@
     CombatWeaponDragPayload,
     EfkitDragPayload,
   } from "#lib/dnd";
+  import { combatWasm } from "#stores/combat-wasm.svelte";
   import {
     dragState,
     efDraggable,
@@ -92,8 +93,25 @@
     metricBasis = isCarryRole ? "personal" : "team";
   });
 
-  const tablesResponse = $derived(
-    computeCombatTablesSync({
+  $effect(() => {
+    combatWasm.ensureReady();
+  });
+
+  const tablesResponse = $derived.by(() => {
+    if (!combatWasm.ready) {
+      return {
+        ok: false,
+        error: combatWasm.error ?? undefined,
+        focusOperatorId: "",
+        focusOperator: "",
+        requiredChargeEff: 1.0,
+        chargeRows: [],
+        weaponRows: [],
+        suitRows: [],
+        potentialRows: [],
+      };
+    }
+    return computeCombatTablesSync({
       squad: [...effectiveSquad],
       target: combatState.target,
       scenario: combatState.scenario,
@@ -101,8 +119,8 @@
       mainControlOperator: solution.mainControlOperator,
       focusSlot: activeSlotIdx,
       program: solution.program,
-    })
-  );
+    });
+  });
 
   const focusPanel = $derived(solution.panels[activeSlotIdx] ?? null);
   const focusCharge = $derived(solution.chargeBySlot[activeSlotIdx]);
@@ -387,7 +405,6 @@
         <SegmentedControl
           value={subTab}
           options={SUB_TAB_OPTIONS}
-          fullWidth
           ariaLabel="切换拉表维度"
           onchange={(v) => (subTab = v)}
         />
@@ -395,7 +412,6 @@
           <SegmentedControl
             value={metricBasis}
             options={BASIS_OPTIONS}
-            fullWidth
             ariaLabel="拉表对比口径"
             onchange={(v) => (metricBasis = v)}
           />
@@ -411,6 +427,12 @@
         {onSelectFocusSlot}
         {onChangeSlot}
       />
+    {:else if !combatWasm.ready && !combatWasm.error}
+      <div class="tcp-state">正在加载计算引擎...</div>
+    {:else if combatWasm.error || !tablesResponse.ok}
+      <div class="tcp-state is-error" role="alert">
+        {tablesResponse.error || combatWasm.error || "计算拉表失败"}
+      </div>
     {:else if subTab === "charge_tiers" && focusSlot}
       <ChargeTiersSheet
         rows={tablesResponse.chargeRows}
@@ -626,7 +648,26 @@
     .tcp-tab-num { display: inline; }
   }
   .tcp-sub-controls { display: flex; flex-direction: column; gap: 0.375rem; }
+  .tcp-sub-controls :global(.seg-root) { display: flex; width: 100%; }
+  .tcp-sub-controls :global(.seg-item) { flex: 1; min-width: 0; }
   @media (min-width: 640px) {
     .tcp-sub-controls { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+    .tcp-sub-controls :global(.seg-root) { display: inline-flex; width: auto; }
+    .tcp-sub-controls :global(.seg-item) { flex: 0 0 auto; }
+  }
+  .tcp-state {
+    margin-top: 0.75rem;
+    padding: 1.5rem 1rem;
+    border-radius: 4px;
+    border: 1px dashed var(--border);
+    text-align: center;
+    font-size: 0.75rem;
+    color: var(--ink-muted);
+  }
+  .tcp-state.is-error {
+    border-style: solid;
+    border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+    background: var(--danger-bg);
+    color: var(--danger);
   }
 </style>

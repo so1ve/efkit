@@ -57,6 +57,7 @@
   import { resolveOperatorPortraitUrl } from "#lib/game-data";
   import { account } from "#stores/account.svelte";
   import { createCombatSolverController } from "#stores/combat-solver.svelte";
+  import { combatWasm } from "#stores/combat-wasm.svelte";
   import { formatWan, OperatorAvatar, rarityColorVar } from "#ui/index";
   import CombatAnalyticsPanel from "./CombatAnalyticsPanel.svelte";
   import CombatCueTrack from "./CombatCueTrack.svelte";
@@ -121,7 +122,23 @@
     applyProgressionSourceToSquad(cs.squad, cs.progressionSource, roster)
   );
 
-  const syncPanelsRes = $derived(computeCombatPanelsSync(workingSquad));
+  $effect(() => {
+    combatWasm.ensureReady();
+  });
+
+  const syncPanelsRes = $derived.by(() => {
+    if (!combatWasm.ready) {
+      return {
+        ok: false,
+        error: combatWasm.error ?? undefined,
+        panels: workingSquad.map(() => null),
+        derivedPolicies: [],
+        resolvedRoles: [],
+        paletteBySlot: [],
+      };
+    }
+    return computeCombatPanelsSync(workingSquad);
+  });
 
   const solveRequest = $derived(buildCombatSolveV2Request(cs, roster));
   const currentSquadSignature = $derived(
@@ -194,7 +211,7 @@
   });
 
   const customReplay = $derived.by(() => {
-    if (!isCustom || !cs.customProgram) return null;
+    if (!combatWasm.ready || !isCustom || !cs.customProgram) return null;
     const mainCtrl =
       cs.pinnedMainControl ??
       recommendedSolution?.mainControlOperator ??

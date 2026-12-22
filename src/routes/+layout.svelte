@@ -29,6 +29,7 @@
   import { OPERATOR_META, resolveOperatorId } from "#lib/operators.gen";
   import type { TourPage } from "#lib/tour";
   import { account } from "#stores/account.svelte";
+  import { combatWasm } from "#stores/combat-wasm.svelte";
   import { dijiangSolver } from "#stores/dijiang-solver.svelte";
   import { ResponsivePopover } from "#ui/index";
 
@@ -129,6 +130,10 @@
 
   $effect(() => {
     dijiangSolver.ensureInitialSolve(account.config);
+  });
+
+  $effect(() => {
+    combatWasm.ensureReady();
   });
 
   $effect(() => {
