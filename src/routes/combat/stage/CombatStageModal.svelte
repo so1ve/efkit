@@ -25,8 +25,6 @@
     getSolution: () => solution,
     getSquad: () => store.resolvedSquad,
     getMainControlOperatorId: () => mainControlOperatorId,
-    getEnemyId: () => enemyId,
-    getEnemyLevel: () => enemyLevel,
     getSelectedStepIndex: () => ui.selectedStepIndex,
     onSelectStepIndex: (idx) => (ui.selectedStepIndex = idx),
   });

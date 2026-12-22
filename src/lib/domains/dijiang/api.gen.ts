@@ -44,7 +44,7 @@ snipe_mode: ClueSnipeMode, };
 
 export type ClueSnipeMode = "zero_loss" | "light" | "strong";
 
-export type EvaluateInput = { operators: Array<OperatorInput>, levels: FacilityLevels, mfg: [MfgKind, MfgKind], grow: GrowAllocation, priority: Array<Category>, assist: boolean, clue_policy: CluePolicy, assignments: Array<ManualRoomAssignment>, };
+export type EvaluateInput = { operators: Array<OperatorRosterInput>, levels: FacilityLevels, mfg: [MfgKind, MfgKind], grow: GrowAllocation, priority: Array<Category>, assist: boolean, clue_policy: CluePolicy, assignments: Array<ManualRoomAssignment>, };
 
 export type FacilityLevels = { center: number, mfg1: number, mfg2: number, grow: number, guest: number, };
 
@@ -70,28 +70,6 @@ export type ObjectiveMode = "lexicographic" | "weighted";
 
 export type ObjectiveWeights = { clue: number, op_exp: number, wp_exp: number, grow: number, };
 
-export type OperatorInput = { id: string, name: string, elite: number, 
-/**
- * Control center ship-wide mood recovery rate (e.g. 0.12, 0.16)
- */
-center_recovery: number, 
-/**
- * Manufacturing cabin bonuses
- */
-mfg_op_exp: number, mfg_wp_exp: number, mfg_mood_down: number, 
-/**
- * Growth cabin bonuses
- */
-grow_crystal: number, grow_fungus: number, grow_mineral: number, grow_mood_down: number, 
-/**
- * Reception room bonuses
- */
-guest_efficiency: number, guest_mood_down: number, 
-/**
- * Clue probability skill: clue_index in 1..=7, tier in 1..=2 (1=α, 2=β), 0 if none
- */
-clue_index: number, clue_tier: number, };
-
 export type OperatorMoodCurve = { operator_name: string, shift: string, start_mood: number, min_mood: number, end_mood: number, leave_hour: number | null, assist_hour: number | null, burned_out: boolean, 
 /**
  * Hourly samples t = 0, 1, ..., 24 for quick plotting
@@ -101,6 +79,12 @@ hourly: Array<number>,
  * Exact piecewise-linear event keyframes across [0, 24]
  */
 keyframes: Array<MoodPoint>, };
+
+export type OperatorRosterInput = { id: string, owned: boolean, elite: number, 
+/**
+ * Optional explicit subset of active spaceship skill IDs (when omitted, all skills unlocked at `elite` apply).
+ */
+active_skill_ids?: Array<string>, };
 
 export type ProductionSummary = { op_exp_daily: number, op_exp_sanity: number, wp_exp_daily: number, wp_exp_sanity: number, total_exp_sanity: number, clue_daily: number, grow_items: Array<GrowOutputItem>, };
 
@@ -112,7 +96,7 @@ room_key: string, hour: number | null, locked_a: Array<string>, locked_b: Array<
 
 export type RoomResult = { room_key: string, label: string, category: Category, level: number, slots: number, hour: number, a: Array<string>, b: Array<string>, bonus_a: number, bonus_b: number, drain_a: number, drain_b: number, stable_a: boolean, stable_b: boolean, daily_eq_hours: number, avg_by_kind: Array<[string, number]>, converged: boolean, cycle_len: number, sim_days: number, assist: AssistResult | null, mood_curves: Array<OperatorMoodCurve>, };
 
-export type SolveInput = { operators: Array<OperatorInput>, levels: FacilityLevels, mfg: [MfgKind, MfgKind], grow: GrowAllocation, priority: Array<Category>, objective: ObjectiveMode, weights: ObjectiveWeights, assist: boolean, clue_policy: CluePolicy, locks: Array<RoomLock>, max_nodes: number, };
+export type SolveInput = { operators: Array<OperatorRosterInput>, levels: FacilityLevels, mfg: [MfgKind, MfgKind], grow: GrowAllocation, priority: Array<Category>, objective: ObjectiveMode, weights: ObjectiveWeights, assist: boolean, clue_policy: CluePolicy, locks: Array<RoomLock>, max_nodes: number, };
 
 export type SolveOutput = { ok: boolean, error: string | null, nodes_visited: number, centers_evaluated: number, search_complete: boolean, verified: boolean, verification_notes: Array<string>, center: CenterResult | null, rooms: Array<RoomResult>, clue_distribution: ClueDistribution | null, production: ProductionSummary, };
 

@@ -4,6 +4,7 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::combat::api::{AttrKey, Elem, ElemResMap};
+use crate::combat::operators::OperatorId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -62,12 +63,6 @@ impl Default for BattleConst {
 pub struct CatalogSubSkill {
     pub id: String,
     #[serde(default)]
-    pub icon: Option<String>,
-    #[serde(default)]
-    pub cost_type: i32,
-    #[serde(default)]
-    pub cost_value: f64,
-    #[serde(default)]
     pub cds: Vec<f64>,
     #[serde(default)]
     pub levels: Vec<FxHashMap<String, f64>>,
@@ -75,23 +70,8 @@ pub struct CatalogSubSkill {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CatalogDualForm {
-    pub name: String,
-    pub desc: String,
-    #[serde(default)]
-    pub tags: Vec<String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct CatalogSkillEntry {
     pub name: String,
-    pub icon: String,
-    pub desc: String,
-    #[serde(default)]
-    pub trigger_hint: String,
-    #[serde(default)]
-    pub tags: Vec<String>,
     #[serde(default)]
     pub deals_phys: bool,
     #[serde(default)]
@@ -102,20 +82,14 @@ pub struct CatalogSkillEntry {
     pub cd: f64,
     #[serde(default)]
     pub sub_skills: Vec<CatalogSubSkill>,
-    #[serde(default)]
-    pub dual_forms: Vec<CatalogDualForm>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogTalentTier {
-    pub name: String,
     #[serde(default)]
     pub level: u8,
     pub break_stage: u8,
-    pub desc: String,
-    #[serde(default)]
-    pub tags: Vec<String>,
     #[serde(default)]
     pub bb: FxHashMap<String, f64>,
 }
@@ -141,7 +115,6 @@ pub struct CatalogPotentialBbMod {
 pub struct CatalogPotentialTier {
     pub level: u8,
     pub name: String,
-    pub desc: String,
     #[serde(default)]
     pub attr_mods: Vec<CatalogAttrMod>,
     #[serde(default)]
@@ -190,10 +163,6 @@ pub struct CatalogOperator {
     #[serde(default)]
     pub slug: String,
     pub name: String,
-    #[serde(default)]
-    pub en_name: String,
-    #[serde(default)]
-    pub portrait: String,
     pub rarity: u8,
     pub element: Elem,
     pub profession: u8,
@@ -344,11 +313,6 @@ impl CatalogOperator {
 pub struct CatalogWeaponSkill {
     pub id: String,
     pub name: String,
-    pub desc: String,
-    #[serde(default)]
-    pub raw_desc: String,
-    #[serde(default)]
-    pub tags: Vec<String>,
     pub ranks: Vec<FxHashMap<String, f64>>,
 }
 
@@ -359,7 +323,6 @@ pub struct CatalogWeapon {
     pub name: String,
     pub rarity: u8,
     pub weapon_type: u8,
-    pub icon: String,
     pub base_atk: Vec<f64>,
     pub skills: Vec<CatalogWeaponSkill>,
 }
@@ -566,10 +529,6 @@ pub struct CatalogSuit {
     pub id: String,
     pub name: String,
     pub equip_count: u8,
-    pub skill_id: String,
-    pub desc: String,
-    #[serde(default)]
-    pub tags: Vec<String>,
     #[serde(default)]
     pub bb: FxHashMap<String, f64>,
     #[serde(skip)]
@@ -591,8 +550,6 @@ pub struct CatalogEquip {
     pub part: u8,
     pub suit_id: String,
     #[serde(default)]
-    pub min_wear_lv: u8,
-    #[serde(default)]
     pub base_def: i32,
     pub mods: Vec<CatalogEquipMod>,
     #[serde(skip)]
@@ -604,7 +561,6 @@ pub struct CatalogEquip {
 pub struct CatalogEnemy {
     pub id: String,
     pub name: String,
-    pub tier: String,
     pub def: f64,
     pub poise: f64,
     pub break_atb: f64,
@@ -626,7 +582,6 @@ pub struct RawCombatCatalog {
 
 pub struct CombatCatalogIndex {
     pub raw: RawCombatCatalog,
-    pub op_id_by_name: FxHashMap<String, String>,
     pub equip_idx_by_id: FxHashMap<String, usize>,
     pub equips_by_part: [Vec<usize>; 3],
     pub active_suit_ids: Vec<String>,
@@ -635,36 +590,11 @@ pub struct CombatCatalogIndex {
 impl CombatCatalogIndex {
     pub fn from_raw_json(raw_json: &str) -> Result<Self, String> {
         let mut raw: RawCombatCatalog = serde_json::from_str(raw_json)
-            .map_err(|e| format!("combat-catalog.json 解析失败: {e}"))?;
+            .map_err(|e| format!("combat-solver.json 解析失败: {e}"))?;
 
         for op in raw.operators.values_mut() {
             op.battle_deals_phys = op.element == Elem::Physical || op.skills.battle.deals_phys;
             op.ult_deals_phys = op.element == Elem::Physical || op.skills.ultimate.deals_phys;
-        }
-
-        let mut op_id_by_name = FxHashMap::default();
-        for (key, op) in &raw.operators {
-            op_id_by_name.insert(op.name.clone(), key.clone());
-            op_id_by_name.insert(op.id.clone(), key.clone());
-            op_id_by_name.insert(op.id.to_ascii_lowercase(), key.clone());
-            if !op.slug.is_empty() {
-                op_id_by_name.insert(op.slug.clone(), key.clone());
-                op_id_by_name.insert(op.slug.to_ascii_lowercase(), key.clone());
-            }
-            if !op.en_name.is_empty() {
-                op_id_by_name.insert(op.en_name.clone(), key.clone());
-                op_id_by_name.insert(op.en_name.to_ascii_lowercase(), key.clone());
-            }
-        }
-        if raw.operators.contains_key("chr_9000_endmin") {
-            op_id_by_name.insert(
-                "chr_0002_endminm".to_string(),
-                "chr_9000_endmin".to_string(),
-            );
-            op_id_by_name.insert(
-                "chr_0003_endminf".to_string(),
-                "chr_9000_endmin".to_string(),
-            );
         }
 
         let mut equip_idx_by_id = FxHashMap::default();
@@ -702,7 +632,6 @@ impl CombatCatalogIndex {
 
         Ok(Self {
             raw,
-            op_id_by_name,
             equip_idx_by_id,
             equips_by_part,
             active_suit_ids,
@@ -718,18 +647,8 @@ impl CombatCatalogIndex {
         if let Some(op) = self.raw.operators.get(trimmed) {
             return Some(op);
         }
-        if let Some(mapped) = self.op_id_by_name.get(trimmed)
-            && let Some(op) = self.raw.operators.get(mapped)
-        {
-            return Some(op);
-        }
-        let lower = trimmed.to_ascii_lowercase();
-        if let Some(mapped) = self.op_id_by_name.get(&lower)
-            && let Some(op) = self.raw.operators.get(mapped)
-        {
-            return Some(op);
-        }
-        None
+        OperatorId::from_id_or_alias(trimmed)
+            .and_then(|op_id| self.raw.operators.get(op_id.as_char_id()))
     }
 
     #[inline]
@@ -769,8 +688,7 @@ impl CombatCatalogIndex {
 }
 
 pub static CATALOG: LazyLock<CombatCatalogIndex> = LazyLock::new(|| {
-    CombatCatalogIndex::from_raw_json(include_str!("../../../../src/lib/data/combat-catalog.json"))
-        .unwrap()
+    CombatCatalogIndex::from_raw_json(include_str!("../../data/combat-solver.json")).unwrap()
 });
 
 pub fn bb_val(bb: &FxHashMap<String, f64>, key: &str, default: f64) -> f64 {

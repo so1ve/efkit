@@ -215,7 +215,7 @@ export function interpolatePlaybackFrame(
   squad: readonly OperatorCombatLoadout[],
   mainControlOperatorId: OperatorId,
   rawTimeSec: number,
-  targetMaxHp = 1_500_000,
+  targetMaxHp?: number,
 ): PlaybackFrameSnapshot {
   const timeSec = clamp(rawTimeSec, window.startSec, window.endSec);
   const timeMs = timeSec * 1000;
@@ -247,7 +247,8 @@ export function interpolatePlaybackFrame(
     liveUltPctByOp[slot.operatorId] = kf ? clamp(((kf.ultEnergy[idx] ?? 0) / Math.max(1, kf.ultMax[idx] ?? 100)) * 100, 0, 100) : 0;
   });
 
-  const metrics = computeLiveCombatMetrics(solution, timeSec, timeMs, targetMaxHp);
+  const effectiveMaxHp = targetMaxHp ?? (solution.enemyHp > 0 ? solution.enemyHp : 1_500_000);
+  const metrics = computeLiveCombatMetrics(solution, timeSec, timeMs, effectiveMaxHp);
   let activeCueIdx = -1;
   for (let i = 0; i < window.steps.length; i += 1) {
     if (timeSec >= window.steps[i].timeStart && timeSec <= window.steps[i].timeEnd) activeCueIdx = i;

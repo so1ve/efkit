@@ -6,11 +6,11 @@ pub(super) use self::center::enumerate_centers;
 pub(super) use self::room::generate_room_candidates;
 
 use super::super::physics::{RoomSpec, Timeline};
-use super::super::types::{CluePolicy, OperatorInput};
+use super::super::types::{CluePolicy, ResolvedOperator};
 use super::ParsedLock;
 
 pub(super) struct RoomCandidateQuery<'a> {
-    pub ops: &'a [OperatorInput],
+    pub ops: &'a [ResolvedOperator],
     pub spec: &'a RoomSpec,
     pub timeline: &'a Timeline,
     pub center_used: u64,

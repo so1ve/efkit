@@ -47,12 +47,27 @@ pub enum ClueSnipeMode {
     Strong,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub struct OperatorInput {
+pub struct OperatorRosterInput {
+    pub id: String,
+    #[serde(default = "default_true")]
+    pub owned: bool,
+    pub elite: u8,
+    /// Optional explicit subset of active spaceship skill IDs (when omitted, all skills unlocked at `elite` apply).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub active_skill_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ResolvedOperator {
     pub id: String,
     pub name: String,
-    pub elite: u8,
     /// Control center ship-wide mood recovery rate (e.g. 0.12, 0.16)
     pub center_recovery: f64,
     /// Manufacturing cabin bonuses
@@ -160,7 +175,7 @@ pub struct RoomLock {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct SolveInput {
-    pub operators: Vec<OperatorInput>,
+    pub operators: Vec<OperatorRosterInput>,
     pub levels: FacilityLevels,
     pub mfg: [MfgKind; 2],
     pub grow: GrowAllocation,
@@ -207,7 +222,7 @@ pub struct ManualRoomAssignment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct EvaluateInput {
-    pub operators: Vec<OperatorInput>,
+    pub operators: Vec<OperatorRosterInput>,
     pub levels: FacilityLevels,
     pub mfg: [MfgKind; 2],
     pub grow: GrowAllocation,

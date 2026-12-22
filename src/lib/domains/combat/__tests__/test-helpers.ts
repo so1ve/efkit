@@ -154,6 +154,7 @@ export function makeSyntheticSolution(
     elapsedDps: 30_000,
     combatDps: 33_333,
     burstElapsedDps: 60_000,
+    enemyHp: 1_500_000,
     hpCutPct: 40,
     spConsumedTotal: 600,
     spRecoveredTotal: 340,

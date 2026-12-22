@@ -180,7 +180,7 @@
       </div>
       <div class="gcb-wpn-atk tabular-nums">
         <small>基础攻击力</small>
-        <strong class="font-display-num">+{weapon.baseAtk[clampInt(resolved.weaponLevel - 1, 0, 89, 89)] ?? 0}</strong>
+        <strong class="font-display-num">{panel ? `+${panel.baseWeaponAtk}` : "--"}</strong>
       </div>
     </div>
     <div class="gcb-wpn-skills">
@@ -191,7 +191,7 @@
             <span><em class="ef-badge">{WPN_TAGS[sIdx] ?? `词条${sIdx + 1}`}</em> {sk.name}</span>
             <strong class="font-display-num">Lv.{rank}</strong>
           </div>
-          <p>{interpolateGameDesc(sk.rawDesc, sk.ranks[rank - 1], sk.desc)}</p>
+          <p>{interpolateGameDesc(sk.rawDesc, sk.ranks[rank - 1])}</p>
         </div>
       {/each}
     </div>

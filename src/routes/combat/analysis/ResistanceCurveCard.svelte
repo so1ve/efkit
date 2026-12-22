@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { clamp, clampInt } from "#lib/utils/math";
+  import { clamp } from "#lib/utils/math";
   import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
   import LevelInput from "#lib/components/game/LevelInput.svelte";
   import { resolveEnemyAvatar } from "#lib/components/game/enemy-avatar";
@@ -37,11 +37,7 @@
   const selectedEnemy = $derived(
     enemies.find((e) => e.id === target.enemyId) ?? enemies[0] ?? null,
   );
-  const enemyMaxHp = $derived.by(() => {
-    if (!selectedEnemy || selectedEnemy.hpByLevel.length === 0) return 1_500_000;
-    const lvIdx = clampInt(target.level - 1, 0, selectedEnemy.hpByLevel.length - 1, 0);
-    return selectedEnemy.hpByLevel[lvIdx] ?? 1_500_000;
-  });
+  const enemyMaxHp = $derived(solution.enemyHp > 0 ? solution.enemyHp : 1_500_000);
 
   function applyUniformGrade(resVal: number) {
     store.patchTarget({

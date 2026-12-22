@@ -1,5 +1,6 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::super::catalog::DIJIANG_CATALOG;
 use super::super::physics::{
     AssistPlanInternal, EPS, RoomKind, RoomSchedule, RoomSpec, SimOutcome, Timeline,
     assist_to_result, build_assist_plan, build_production_summary, build_room_specs,
@@ -8,15 +9,15 @@ use super::super::physics::{
     trace_facility_mood_curves,
 };
 use super::super::types::{
-    Category, CenterResult, ClueDistribution, CluePolicy, EvaluateInput, OperatorInput, RoomResult,
-    SolveInput, SolveOutput,
+    Category, CenterResult, ClueDistribution, CluePolicy, EvaluateInput, ResolvedOperator,
+    RoomResult, SolveInput, SolveOutput,
 };
-use super::BestSolution;
 use super::search::SearchProgress;
+use super::{BestSolution, build_op_index_map, lookup_op_idx};
 
 type RoomPickEntry = (u64, u64, u8, Option<AssistPlanInternal>);
 
-fn mask_to_names(ops: &[OperatorInput], mut m: u64) -> Vec<String> {
+fn mask_to_names(ops: &[ResolvedOperator], mut m: u64) -> Vec<String> {
     let mut out = Vec::new();
     while m != 0 {
         let idx = m.trailing_zeros() as usize;
@@ -37,13 +38,12 @@ fn mask_to_indices(mut m: u64) -> Vec<usize> {
 }
 
 pub(super) fn finalize_solution(
+    ops: &[ResolvedOperator],
     input: &SolveInput,
     specs: &[RoomSpec],
     sol: BestSolution,
     progress: &SearchProgress,
 ) -> SolveOutput {
-    let ops = &input.operators;
-
     // 1. Collect all explicitly assigned operators
     let mut used = sol.center.used;
     let mut pick_map: FxHashMap<usize, RoomPickEntry> = FxHashMap::default();
@@ -121,7 +121,7 @@ pub(super) fn finalize_solution(
 }
 
 fn fill_guest_room_slots(
-    ops: &[OperatorInput],
+    ops: &[ResolvedOperator],
     specs: &[RoomSpec],
     clue_policy: &CluePolicy,
     pick_map: &mut FxHashMap<usize, RoomPickEntry>,
@@ -250,7 +250,7 @@ fn fill_center_slots(
 }
 
 fn build_center_result(
-    ops: &[OperatorInput],
+    ops: &[ResolvedOperator],
     center_a: u64,
     center_b: u64,
     timeline: &Timeline,
@@ -271,7 +271,7 @@ fn build_center_result(
 }
 
 fn build_verified_room_result(
-    ops: &[OperatorInput],
+    ops: &[ResolvedOperator],
     spec: &RoomSpec,
     schedule: RoomSchedule<'_>,
     timeline: &Timeline,
@@ -396,16 +396,12 @@ fn verify_concrete_output(center: &CenterResult, rooms: &[RoomResult]) -> (bool,
 
 /// Evaluate a manually edited schedule (live re-simulation when user tweaks hours or swaps operators).
 pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
-    if input.operators.len() > 64 {
+    let ops = DIJIANG_CATALOG.resolve_roster(&input.operators);
+    if ops.len() > 64 {
         return SolveOutput::err("干员数量超过求解器上限 64");
     }
 
-    let name_to_idx: FxHashMap<&str, usize> = input
-        .operators
-        .iter()
-        .enumerate()
-        .map(|(i, o)| (o.name.as_str(), i))
-        .collect();
+    let name_to_idx = build_op_index_map(&ops);
 
     let Some(center_asgn) = input.assignments.iter().find(|a| a.room_key == "center") else {
         return SolveOutput::err("缺少总控中枢排班配置");
@@ -417,7 +413,7 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
     let names_to_mask = |names: &[String]| -> Result<u64, String> {
         let mut mask = 0u64;
         for name in names {
-            let Some(&idx) = name_to_idx.get(name.as_str()) else {
+            let Some(idx) = lookup_op_idx(&name_to_idx, name) else {
                 return Err(format!("干员「{}」不在当前名册中", name));
             };
             mask |= 1u64 << idx;
@@ -439,7 +435,7 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
         while m != 0 {
             let i = m.trailing_zeros() as usize;
             m &= m - 1;
-            s += input.operators[i].center_recovery;
+            s += ops[i].center_recovery;
         }
         s
     };
@@ -474,7 +470,7 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
             (0, 0, 12, None)
         };
         let (rr, maybe_clue) = build_verified_room_result(
-            &input.operators,
+            &ops,
             spec,
             RoomSchedule {
                 crew_a,
@@ -491,7 +487,7 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
         room_results.push(rr);
     }
 
-    let center_result = build_center_result(&input.operators, c_mask_a, c_mask_b, &timeline);
+    let center_result = build_center_result(&ops, c_mask_a, c_mask_b, &timeline);
     let (verified, verification_notes) = verify_concrete_output(&center_result, &room_results);
     let production = build_production_summary(&room_results, input.levels, input.grow);
 

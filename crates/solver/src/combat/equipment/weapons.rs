@@ -462,7 +462,7 @@ mod tests {
         let cat = &*CATALOG;
         assert!(
             !cat.raw.weapons.is_empty(),
-            "combat-catalog.json must contain weapons"
+            "combat-solver.json must contain weapons"
         );
         for (wid, wpn) in &cat.raw.weapons {
             let passive = wpn

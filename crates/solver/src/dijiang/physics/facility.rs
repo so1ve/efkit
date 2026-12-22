@@ -1,6 +1,6 @@
 use rustc_hash::FxHashMap;
 
-use super::super::types::{AssistResult, Category, OperatorInput};
+use super::super::types::{AssistResult, Category, ResolvedOperator};
 use super::{ASSIST_MOOD, COST_BASE, EPS, HEAD, RoomKind, RoomSpec, Timeline};
 
 const MAX_SIM_DAYS: usize = 600;
@@ -23,7 +23,7 @@ pub(crate) struct RoomSchedule<'a> {
 }
 
 #[inline]
-pub(crate) fn op_bonus_for_room(op: &OperatorInput, spec: &RoomSpec, kind_idx: usize) -> f64 {
+pub(crate) fn op_bonus_for_room(op: &ResolvedOperator, spec: &RoomSpec, kind_idx: usize) -> f64 {
     match spec.kind {
         RoomKind::Guest => op.guest_efficiency,
         RoomKind::Mfg1 | RoomKind::Mfg2 => match spec.category {
@@ -41,7 +41,7 @@ pub(crate) fn op_bonus_for_room(op: &OperatorInput, spec: &RoomSpec, kind_idx: u
 }
 
 #[inline]
-pub(crate) fn op_mood_down_for_room(op: &OperatorInput, spec: &RoomSpec) -> f64 {
+pub(crate) fn op_mood_down_for_room(op: &ResolvedOperator, spec: &RoomSpec) -> f64 {
     match spec.kind {
         RoomKind::Guest => op.guest_mood_down,
         RoomKind::Mfg1 | RoomKind::Mfg2 => op.mfg_mood_down,
@@ -50,7 +50,7 @@ pub(crate) fn op_mood_down_for_room(op: &OperatorInput, spec: &RoomSpec) -> f64 
 }
 
 pub(crate) fn crew_stats_mask(
-    ops: &[OperatorInput],
+    ops: &[ResolvedOperator],
     mask: u64,
     fill_count: u8,
     spec: &RoomSpec,
@@ -181,7 +181,7 @@ pub(crate) fn shift_assist_avg_mood(
     }
 }
 
-pub(crate) fn assist_to_result(ops: &[OperatorInput], ap: &AssistPlanInternal) -> AssistResult {
+pub(crate) fn assist_to_result(ops: &[ResolvedOperator], ap: &AssistPlanInternal) -> AssistResult {
     let cycle = ap
         .cycle
         .iter()
@@ -239,7 +239,7 @@ struct SimCrew {
 }
 
 impl SimCrew {
-    fn from_masks(ops: &[OperatorInput], spec: &RoomSpec, crew_a: u64, crew_b: u64) -> Self {
+    fn from_masks(ops: &[ResolvedOperator], spec: &RoomSpec, crew_a: u64, crew_b: u64) -> Self {
         let mut ids = [0usize; 6];
         let mut is_a = [false; 6];
         let mut k = 0usize;
@@ -416,7 +416,7 @@ fn build_drift_fallback(
 
 /// Exact multi-day facility simulation matching Endfield game physics.
 pub(crate) fn simulate_facility(
-    ops: &[OperatorInput],
+    ops: &[ResolvedOperator],
     spec: &RoomSpec,
     schedule: RoomSchedule<'_>,
     timeline: &Timeline,

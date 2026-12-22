@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Sync exact Arknights: Endfield operator, skill, talent, weapon, material,
+Sync exact Arknights: Endfield operator, skill, talent, weapon curves, material,
 growth-cabin, and protocol-space dungeon data from official TableCfg into
-src/lib/data/planner-catalog.json, and download missing item/weapon PNG icons.
+src/lib/data/planner-catalog.json, referencing shared weapon identities in
+src/lib/data/weapons-meta.json.
 """
 import concurrent.futures
-import json
 import pathlib
 import urllib.request
 
@@ -15,6 +15,7 @@ from _tablecfg import (
     TABLE_VERSION,
     build_operator_identities,
     load_table,
+    load_weapons_meta,
     make_translator,
     write_json_clean,
 )
@@ -47,12 +48,10 @@ def download_png(icon_id: str, dest: pathlib.Path) -> bool:
 
 
 def main():
-    print("Fetching TableCfg tables...")
     tables_to_fetch = [
         "CharacterTable",
         "CharGrowthTable",
         "CharLevelUpTable",
-        "CharWpnRecommendTable",
         "WeaponBasicTable",
         "WeaponUpgradeTemplateTable",
         "WeaponBreakThroughTemplateTable",
@@ -67,7 +66,6 @@ def main():
     chars = tables["CharacterTable"]
     cg_all = tables["CharGrowthTable"]
     clu = tables["CharLevelUpTable"]
-    wpn_rec = tables["CharWpnRecommendTable"]
     wpn_basic = tables["WeaponBasicTable"]
     wpn_lv_tpl = tables["WeaponUpgradeTemplateTable"]
     wpn_brk_tpl = tables["WeaponBreakThroughTemplateTable"]
@@ -75,6 +73,8 @@ def main():
     item_tbl = tables["ItemTable"]
     zh = tables["I18nTextTable_CN"]
 
+    weapons_meta = load_weapons_meta()
+    op_weapons_meta = weapons_meta["operatorWeapons"]
     tr = make_translator(zh)
 
     # 1. CharLevelUpTable: index 1..89 gives exp & gold to advance from lv -> lv+1
@@ -217,12 +217,10 @@ def main():
     SKILL_TYPE_LABELS = {0: "普攻", 1: "战技", 3: "连携", 2: "终结"}
 
     operators_out = {}
-    used_weapons = set()
 
     for cid in known_char_ids:
         cg = cg_all[cid]
-        c_info = chars.get(cid, {})
-        op_name = tr(c_info.get("name")) or tr(cg.get("name"))
+        ident = identities[cid]
 
         # Breaks E1..E4
         breaks = {}
@@ -333,28 +331,17 @@ def main():
                 }
             )
 
-        rec_entry = wpn_rec.get(cid, {})
-        rec_ids = []
-        for k in ("weaponIds1", "weaponIds2", "weaponIds3"):
-            for wid in rec_entry.get(k, []) or []:
-                if wid in wpn_basic and wid not in rec_ids:
-                    rec_ids.append(wid)
-                    used_weapons.add(wid)
-        def_wpn = cg.get("defaultWeaponId", "")
-        if def_wpn in wpn_basic:
-            used_weapons.add(def_wpn)
-
-        ident = identities[cid]
+        wpn_prefs = op_weapons_meta.get(cid, {})
         operators_out[cid] = {
             "id": cid,
             "slug": ident["slug"],
-            "name": op_name,
+            "name": ident["name"],
             "enName": ident["enName"],
             "portrait": ident["portrait"],
-            "rarity": int(c_info.get("rarity") or cg.get("rarity") or 5),
-            "weaponType": int(c_info.get("weaponType") or cg.get("weaponType") or 1),
-            "recommendedWeapons": rec_ids,
-            "defaultWeaponId": def_wpn,
+            "rarity": ident["rarity"],
+            "weaponType": ident["weaponType"],
+            "recommendedWeapons": wpn_prefs.get("recommended", []),
+            "defaultWeaponId": wpn_prefs.get("default", ""),
             "breaks": breaks,
             "equipBreaks": equip_breaks,
             "skills": skills_out,
@@ -363,22 +350,15 @@ def main():
             "baseSkills": base_skills,
         }
 
-    # 5. Weapons (all non-story 4★/5★/6★ + any recommended/default weapon)
+    # 5. Weapons (template refs only; shared identity fields live in weapons-meta.json)
     used_lv_tpls = set()
     used_brk_tpls = set()
     weapons_out = {}
     weapon_icons_to_dl = {}
 
-    for wid, w in sorted(wpn_basic.items()):
-        rarity = int(w.get("rarity", 3))
-        if w.get("isStoryWeapon") and wid not in used_weapons:
-            continue
-        if rarity < 4 and wid not in used_weapons:
-            continue
+    for wid in sorted(weapons_meta["weapons"].keys()):
+        w = wpn_basic[wid]
         it = item_tbl.get(wid, {})
-        wname = tr(it.get("name")) or tr(w.get("engName")) or wid
-        if not wname or wname == wid:
-            continue
         icon_id = it.get("iconId") or wid
         weapon_icons_to_dl[wid] = icon_id
         lt = w["levelTemplateId"]
@@ -386,11 +366,6 @@ def main():
         used_lv_tpls.add(lt)
         used_brk_tpls.add(bt)
         weapons_out[wid] = {
-            "id": wid,
-            "name": wname,
-            "rarity": rarity,
-            "weaponType": int(w.get("weaponType", 1)),
-            "icon": f"/images/weapons/{wid}.png",
             "levelTemplate": lt,
             "breakTemplate": bt,
         }
@@ -398,7 +373,6 @@ def main():
     weapon_level_curves = {}
     for lt in sorted(used_lv_tpls):
         rows = sorted(wpn_lv_tpl[lt]["list"], key=lambda r: int(r["weaponLv"]))
-        # lv 1..89 cost to go lv -> lv+1
         curve = []
         for r in rows:
             lv = int(r["weaponLv"])
@@ -427,7 +401,7 @@ def main():
             stages[str(slv)] = {"gold": gold, "items": reqs}
         weapon_break_templates[bt] = stages
 
-    # 6. Items dictionary + download icons
+    # 6. Items dictionary + ensure icons exist
     items_out = {}
     item_icons_to_dl = {}
     for iid in sorted(used_items):
@@ -463,7 +437,6 @@ def main():
             entry["sourceHint"] = BOSS_SOURCES[iid]
         items_out[iid] = entry
 
-    print(f"Downloading {len(item_icons_to_dl)} item icons & {len(weapon_icons_to_dl)} weapon icons...")
     dl_tasks = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
         for iid, icon_id in item_icons_to_dl.items():
@@ -471,7 +444,6 @@ def main():
         for wid, icon_id in weapon_icons_to_dl.items():
             dl_tasks.append(pool.submit(download_png, icon_id, WEAPONS_DIR / f"{wid}.png"))
         results = [t.result() for t in dl_tasks]
-    print(f"Icons ready: {sum(results)} / {len(results)}")
 
     catalog = {
         "version": TABLE_VERSION,
@@ -484,8 +456,9 @@ def main():
     }
     write_json_clean(OUT_JSON, catalog)
     print(
-        f"Wrote {OUT_JSON} ({OUT_JSON.stat().st_size / 1024:.1f} KB) | "
-        f"{len(operators_out)} operators, {len(weapons_out)} weapons, {len(items_out)} items"
+        f"Wrote {OUT_JSON.name} ({OUT_JSON.stat().st_size / 1024:.1f} KB) | "
+        f"{len(operators_out)} operators, {len(weapons_out)} weapons, {len(items_out)} items, "
+        f"icons {sum(results)}/{len(results)}"
     )
 
 

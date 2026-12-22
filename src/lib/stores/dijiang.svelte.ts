@@ -4,7 +4,7 @@ import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { createBirpc, type BirpcReturn } from "birpc";
 import { PersistedState, useDebounce } from "runed";
 import { toast } from "svelte-sonner";
-import { ensureShipCatalog, resolveOperatorForSolver } from "#lib/domains/dijiang/catalog";
+import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
 import {
   defaultDijiangConfig,
   sanitizeDijiangConfig,
@@ -17,7 +17,7 @@ import {
   type EvaluateInput,
   type GrowAllocation,
   type MfgKind,
-  type OperatorInput,
+  type OperatorRosterInput,
   type SolveInput,
 } from "#lib/domains/dijiang/types";
 import type { DijiangWorkerApi } from "#lib/domains/dijiang/dijiang.worker";
@@ -170,9 +170,14 @@ class DijiangStore {
       : snapshotClone(this.persisted.current);
     const roster = snapshotClone(rosterStore.roster);
     const solverEntries = profileRosterToSolverEntries(roster, shipCatalog);
-    const ops = solverEntries
-      .map((entry) => resolveOperatorForSolver(entry))
-      .filter((x): x is OperatorInput => x !== null);
+    const ops: OperatorRosterInput[] = solverEntries.map((entry) => ({
+      id: entry.id,
+      owned: true,
+      elite: entry.elite,
+      ...(entry.latestSpaceshipSkillNodes
+        ? { active_skill_ids: entry.latestSpaceshipSkillNodes }
+        : {}),
+    }));
 
     if (!ops.length) {
       this.lastError = "当前可用干员为空，请先在干员名册勾选已持有干员";
@@ -233,9 +238,16 @@ class DijiangStore {
     const cfg = snapshotClone(this.persisted.current);
     const roster = snapshotClone(rosterStore.roster);
     const assignments = toSolverManualAssignments(rawAssignments);
-    const ops = profileRosterToSolverEntries(roster, shipCatalog)
-      .map((entry) => resolveOperatorForSolver(entry))
-      .filter((x): x is OperatorInput => x !== null);
+    const ops: OperatorRosterInput[] = profileRosterToSolverEntries(roster, shipCatalog).map(
+      (entry) => ({
+        id: entry.id,
+        owned: true,
+        elite: entry.elite,
+        ...(entry.latestSpaceshipSkillNodes
+          ? { active_skill_ids: entry.latestSpaceshipSkillNodes }
+          : {}),
+      }),
+    );
 
     const rpc = this.ensureClient(false);
     if (!rpc) return;

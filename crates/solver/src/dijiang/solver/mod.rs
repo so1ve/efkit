@@ -4,9 +4,12 @@ mod search;
 
 use rustc_hash::FxHashMap;
 
+use crate::combat::operators::OperatorId;
+
+use super::catalog::DIJIANG_CATALOG;
 use super::physics::{AssistPlanInternal, RoomSpec, Timeline, build_room_specs};
 use super::types::{
-    Category, CluePolicy, ClueSnipeMode, FacilityLevels, OperatorInput, RoomLock, SolveInput,
+    Category, CluePolicy, ClueSnipeMode, FacilityLevels, ResolvedOperator, RoomLock, SolveInput,
     SolveOutput,
 };
 use candidates::{RoomCandidateQuery, enumerate_centers, generate_room_candidates};
@@ -117,11 +120,11 @@ pub(super) fn effective_clue_speed_tol(policy: &CluePolicy) -> f64 {
     }
 }
 
-fn validate_solve_input(input: &SolveInput) -> Result<(), &'static str> {
-    if input.operators.is_empty() {
+fn validate_solve_input(ops: &[ResolvedOperator], input: &SolveInput) -> Result<(), &'static str> {
+    if ops.is_empty() {
         return Err("干员名单为空，请先选择干员或一键全精四");
     }
-    if input.operators.len() > 64 {
+    if ops.len() > 64 {
         return Err("干员数量超过求解器上限 64");
     }
     if !(1..=5).contains(&input.levels.center) {
@@ -133,16 +136,29 @@ fn validate_solve_input(input: &SolveInput) -> Result<(), &'static str> {
     Ok(())
 }
 
+pub(super) fn build_op_index_map(ops: &[ResolvedOperator]) -> FxHashMap<&str, usize> {
+    let mut map = FxHashMap::default();
+    for (i, o) in ops.iter().enumerate() {
+        map.insert(o.name.as_str(), i);
+        map.insert(o.id.as_str(), i);
+    }
+    map
+}
+
+pub(super) fn lookup_op_idx(map: &FxHashMap<&str, usize>, raw: &str) -> Option<usize> {
+    let trimmed = raw.trim();
+    if let Some(&idx) = map.get(trimmed) {
+        return Some(idx);
+    }
+    OperatorId::from_id_or_alias(trimmed).and_then(|op| map.get(op.as_char_id()).copied())
+}
+
 fn parse_locks(
-    ops: &[OperatorInput],
+    ops: &[ResolvedOperator],
     locks: &[RoomLock],
     levels: FacilityLevels,
 ) -> Result<(FxHashMap<String, ParsedLock>, u64), String> {
-    let name_to_idx: FxHashMap<&str, usize> = ops
-        .iter()
-        .enumerate()
-        .map(|(i, o)| (o.name.as_str(), i))
-        .collect();
+    let name_to_idx = build_op_index_map(ops);
     let mut map: FxHashMap<String, ParsedLock> = FxHashMap::default();
     let mut global_locked = 0u64;
 
@@ -173,7 +189,7 @@ fn parse_locks(
         let mut lock_a = 0u64;
         let mut lock_b = 0u64;
         for name in &l.locked_a {
-            let Some(&idx) = name_to_idx.get(name.as_str()) else {
+            let Some(idx) = lookup_op_idx(&name_to_idx, name) else {
                 continue;
             };
             let bit = 1u64 << idx;
@@ -184,7 +200,7 @@ fn parse_locks(
             global_locked |= bit;
         }
         for name in &l.locked_b {
-            let Some(&idx) = name_to_idx.get(name.as_str()) else {
+            let Some(idx) = lookup_op_idx(&name_to_idx, name) else {
                 continue;
             };
             let bit = 1u64 << idx;
@@ -237,6 +253,7 @@ fn build_step_groups(specs: &[RoomSpec], priority: &[Category; 4]) -> Vec<StepGr
 }
 
 fn build_center_spec_candidates(
+    ops: &[ResolvedOperator],
     input: &SolveInput,
     specs: &[RoomSpec],
     step_groups: &[StepGroup],
@@ -250,7 +267,7 @@ fn build_center_spec_candidates(
         let other_locked = global_locked & !(lock.lock_a | lock.lock_b);
         let is_paired = step_groups.iter().any(|g| g.rooms.contains_pair_member(si));
         let query = RoomCandidateQuery {
-            ops: &input.operators,
+            ops,
             spec,
             timeline: &center.timeline,
             center_used: center.used,
@@ -270,11 +287,12 @@ fn build_center_spec_candidates(
 }
 
 pub fn solve(input: &SolveInput) -> SolveOutput {
-    if let Err(msg) = validate_solve_input(input) {
+    let ops = DIJIANG_CATALOG.resolve_roster(&input.operators);
+    if let Err(msg) = validate_solve_input(&ops, input) {
         return SolveOutput::err(msg);
     }
 
-    let (locks, global_locked) = match parse_locks(&input.operators, &input.locks, input.levels) {
+    let (locks, global_locked) = match parse_locks(&ops, &input.locks, input.levels) {
         Ok(v) => v,
         Err(e) => return SolveOutput::err(e),
     };
@@ -283,14 +301,14 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
     let priority = normalize_priority(&input.priority);
     let step_groups = build_step_groups(&specs, &priority);
 
-    let centers = enumerate_centers(input, &locks, global_locked);
+    let centers = enumerate_centers(&ops, input, &locks, global_locked);
     if centers.is_empty() {
         return SolveOutput::err("找不到满足锁定约束的总控中枢排班方案");
     }
 
     let eff_clue_tol = effective_clue_speed_tol(&input.clue_policy);
     let strong_snipe = is_strong_snipe(&input.clue_policy);
-    let n_ops = input.operators.len() as u32;
+    let n_ops = ops.len() as u32;
     let center_slots_total = (input.levels.center.min(3) as u32) * 2;
     let max_assist = if input.assist { 2usize } else { 0usize };
 
@@ -310,6 +328,7 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
         progress.centers_evaluated += 1;
 
         let Some(spec_cands) = build_center_spec_candidates(
+            &ops,
             input,
             &specs,
             &step_groups,
@@ -349,5 +368,5 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
         return SolveOutput::err("未能找到可行排班方案，请检查干员数量或锁定约束");
     };
 
-    finalize_solution(input, &specs, sol, &progress)
+    finalize_solution(&ops, input, &specs, sol, &progress)
 }

@@ -1,0 +1,188 @@
+{
+  "operators": [
+    {
+      "charId": "chr_9000_endmin",
+      "slug": "endministrator",
+      "enName": "Endministrator",
+      "aliases": [
+        "chr_0002_endminm",
+        "chr_0003_endminf"
+      ]
+    },
+    {
+      "charId": "chr_0004_pelica",
+      "slug": "perlica",
+      "enName": "Perlica"
+    },
+    {
+      "charId": "chr_0005_chen",
+      "slug": "chen_qianyu",
+      "enName": "Chen Qianyu"
+    },
+    {
+      "charId": "chr_0006_wolfgd",
+      "slug": "wulfgard",
+      "enName": "Wulfgard"
+    },
+    {
+      "charId": "chr_0007_ikut",
+      "slug": "arclight",
+      "enName": "Arclight"
+    },
+    {
+      "charId": "chr_0009_azrila",
+      "slug": "ember",
+      "enName": "Ember"
+    },
+    {
+      "charId": "chr_0011_seraph",
+      "slug": "xaihi",
+      "enName": "Xaihi"
+    },
+    {
+      "charId": "chr_0012_avywen",
+      "slug": "avywenna",
+      "enName": "Avywenna"
+    },
+    {
+      "charId": "chr_0013_aglina",
+      "slug": "gilberta",
+      "enName": "Gilberta"
+    },
+    {
+      "charId": "chr_0014_aurora",
+      "slug": "snowshine",
+      "enName": "Snowshine"
+    },
+    {
+      "charId": "chr_0015_lifeng",
+      "slug": "lifeng",
+      "enName": "Lifeng"
+    },
+    {
+      "charId": "chr_0016_laevat",
+      "slug": "laevatain",
+      "enName": "Laevatain"
+    },
+    {
+      "charId": "chr_0017_yvonne",
+      "slug": "yvonne",
+      "enName": "Yvonne"
+    },
+    {
+      "charId": "chr_0018_dapan",
+      "slug": "da_pan",
+      "enName": "Da Pan"
+    },
+    {
+      "charId": "chr_0019_karin",
+      "slug": "akekuri",
+      "enName": "Akekuri"
+    },
+    {
+      "charId": "chr_0020_meurs",
+      "slug": "catcher",
+      "enName": "Catcher"
+    },
+    {
+      "charId": "chr_0021_whiten",
+      "slug": "estella",
+      "enName": "Estella"
+    },
+    {
+      "charId": "chr_0022_bounda",
+      "slug": "fluorite",
+      "enName": "Fluorite"
+    },
+    {
+      "charId": "chr_0023_antal",
+      "slug": "antal",
+      "enName": "Antal"
+    },
+    {
+      "charId": "chr_0024_deepfin",
+      "slug": "alesh",
+      "enName": "Alesh"
+    },
+    {
+      "charId": "chr_0025_ardelia",
+      "slug": "ardelia",
+      "enName": "Ardelia"
+    },
+    {
+      "charId": "chr_0026_lastrite",
+      "slug": "last_rite",
+      "enName": "Last Rite"
+    },
+    {
+      "charId": "chr_0027_tangtang",
+      "slug": "tangtang",
+      "enName": "Tangtang"
+    },
+    {
+      "charId": "chr_0028_wulfa",
+      "slug": "rossi",
+      "enName": "Rossi"
+    },
+    {
+      "charId": "chr_0029_pograni",
+      "slug": "pogranichnik",
+      "enName": "Pogranichnik"
+    },
+    {
+      "charId": "chr_0030_zhuangfy",
+      "slug": "zhuang_fangyi",
+      "enName": "Zhuang Fangyi"
+    },
+    {
+      "charId": "chr_0031_mifu",
+      "slug": "mifu",
+      "enName": "Mifu"
+    },
+    {
+      "charId": "chr_0032_lizhiyan",
+      "slug": "arcane",
+      "enName": "Arcane"
+    },
+    {
+      "charId": "chr_0033_camille",
+      "slug": "camille",
+      "enName": "Camille"
+    },
+    {
+      "charId": "chr_0034_typhoea",
+      "slug": "typhoeus",
+      "enName": "Typhoeus"
+    },
+    {
+      "charId": "chr_0035_liino",
+      "slug": "liino",
+      "enName": "Liino"
+    },
+    {
+      "charId": "chr_0036_jsspsi",
+      "slug": "si",
+      "enName": "Si"
+    },
+    {
+      "charId": "chr_0037_minghe",
+      "slug": "argent_flow",
+      "enName": "Argent Flow"
+    },
+    {
+      "charId": "chr_0038_purrche",
+      "slug": "purrchena",
+      "enName": "Purrchena"
+    },
+    {
+      "charId": "chr_0039_mimino",
+      "slug": "mimino",
+      "enName": "Mimino"
+    },
+    {
+      "charId": "chr_0040_sweetpie",
+      "slug": "kay",
+      "enName": "Kay"
+    }
+  ]
+}

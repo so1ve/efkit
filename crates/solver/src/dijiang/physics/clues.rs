@@ -1,5 +1,5 @@
 use super::super::types::{
-    ClueBalanceMode, ClueBoosterInfo, ClueDistribution, CluePolicy, OperatorInput,
+    ClueBalanceMode, ClueBoosterInfo, ClueDistribution, CluePolicy, ResolvedOperator,
 };
 use super::facility::{
     RoomSchedule, crew_stats_mask, shift_assist_avg_mood, shift_work_upper_bound,
@@ -18,7 +18,7 @@ pub(crate) fn resolve_clue_weights(policy: &CluePolicy) -> [f64; 7] {
 /// Evaluate exact Clue 1..=7 daily distribution & balance metrics for Reception Room.
 /// Game rule: "进驻即生效，同类不可叠加" (base weight 1.0 per clue; α = +0.5, β = +1.0, max per clue within shift).
 pub(crate) fn evaluate_clue_distribution(
-    ops: &[OperatorInput],
+    ops: &[ResolvedOperator],
     spec: &RoomSpec,
     schedule: RoomSchedule<'_>,
     daily_eq_hours_total: f64,
@@ -85,7 +85,7 @@ pub(crate) fn evaluate_clue_distribution(
     (dist, policy_score)
 }
 
-fn shift_clue_weights(ops: &[OperatorInput], mask: u64) -> ([f64; 7], bool) {
+fn shift_clue_weights(ops: &[ResolvedOperator], mask: u64) -> ([f64; 7], bool) {
     let mut w = [1.0f64; 7];
     let mut clue7_boosted = false;
     let mut m = mask;
@@ -108,7 +108,7 @@ fn shift_clue_weights(ops: &[OperatorInput], mask: u64) -> ([f64; 7], bool) {
 }
 
 fn collect_active_boosters(
-    ops: &[OperatorInput],
+    ops: &[ResolvedOperator],
     crew_a: u64,
     crew_b: u64,
 ) -> Vec<ClueBoosterInfo> {

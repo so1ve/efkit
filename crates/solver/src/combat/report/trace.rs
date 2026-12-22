@@ -466,6 +466,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         elapsed_dps,
         combat_dps,
         burst_elapsed_dps,
+        enemy_hp,
         hp_cut_pct,
         sp_consumed_total: (sim.world.sp_consumed_total_milli as f64) / 1000.0,
         sp_recovered_total: (sim.world.sp_recovered_total_milli as f64) / 1000.0,

@@ -36,18 +36,18 @@
       {const inList = $derived(essenceSelectedSet.has(w.weaponId))}
       <div class="ef-subcard ars-wpn-card">
         <div class="ars-wpn-top">
-          <div class="ars-wpn-box" style:border-bottom-color={rarityColorVar(w.combatWeapon.rarity)}>
+          <div class="ars-wpn-box" style:border-bottom-color={rarityColorVar(w.weapon.rarity)}>
             <EnhancedImg
-              picture={getWeaponPicture(w.combatWeapon.icon)}
-              alt={w.combatWeapon.name}
+              picture={getWeaponPicture(w.weapon.icon)}
+              alt={w.weapon.name}
               class="ars-wpn-img"
             />
           </div>
           <div class="ars-wpn-meta">
             <div class="ars-wpn-name-row">
-              <strong class="ef-trunc">{w.combatWeapon.name}</strong>
-              <span class="ars-wpn-r tabular-nums" style:color={rarityColorVar(w.combatWeapon.rarity)}>
-                {w.combatWeapon.rarity}★
+              <strong class="ef-trunc">{w.weapon.name}</strong>
+              <span class="ars-wpn-r tabular-nums" style:color={rarityColorVar(w.weapon.rarity)}>
+                {w.weapon.rarity}★
               </span>
               {#if w.isSignature}
                 <span class="ef-badge ef-badge--solid-accent">专武</span>

@@ -1,5 +1,4 @@
 import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
-import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
 import type { OperatorCombatLoadout } from "#lib/domains/combat/types";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import {
@@ -42,8 +41,6 @@ export function createCombatPlayback(opts: {
   getSolution: () => TierSolutionReport | null;
   getSquad: () => readonly OperatorCombatLoadout[];
   getMainControlOperatorId: () => OperatorId;
-  getEnemyId: () => string;
-  getEnemyLevel: () => number;
   getSelectedStepIndex: () => number | null;
   onSelectStepIndex: (idx: number | null) => void;
 }): CombatPlaybackController {
@@ -57,12 +54,8 @@ export function createCombatPlayback(opts: {
   let prevActiveStep: number | null = null;
 
   const targetMaxHp = $derived.by(() => {
-    if (!isCombatCatalogLoaded()) return 1_500_000;
-    const enemies = getCombatCatalog().enemies;
-    const en = enemies.find((e) => e.id === opts.getEnemyId()) ?? enemies[0];
-    if (!en || en.hpByLevel.length === 0) return 1_500_000;
-    const lvIdx = clamp(Math.round(opts.getEnemyLevel()) - 1, 0, en.hpByLevel.length - 1);
-    return en.hpByLevel[lvIdx] ?? 1_500_000;
+    const hp = opts.getSolution()?.enemyHp ?? 0;
+    return hp > 0 ? hp : 1_500_000;
   });
 
   const playbackWindow = $derived(

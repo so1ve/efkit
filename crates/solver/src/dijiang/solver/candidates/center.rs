@@ -1,12 +1,14 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::super::physics::{EPS, Timeline};
-use super::super::super::types::{CluePolicy, GrowAllocation, MfgKind, OperatorInput, SolveInput};
+use super::super::super::types::{
+    CluePolicy, GrowAllocation, MfgKind, ResolvedOperator, SolveInput,
+};
 use super::super::{CenterCandidate, ParsedLock};
 use super::enumerate_subsets;
 
 fn center_opportunity_cost(
-    op: &OperatorInput,
+    op: &ResolvedOperator,
     mfg: [MfgKind; 2],
     grow: GrowAllocation,
     clue_policy: &CluePolicy,
@@ -44,11 +46,11 @@ fn center_opportunity_cost(
 }
 
 pub(in super::super) fn enumerate_centers(
+    ops: &[ResolvedOperator],
     input: &SolveInput,
     locks: &FxHashMap<String, ParsedLock>,
     global_locked: u64,
 ) -> Vec<CenterCandidate> {
-    let ops = &input.operators;
     let slots = input.levels.center.min(3) as usize;
     let c_lock = locks.get("center").cloned().unwrap_or_default();
     let other_locked = global_locked & !(c_lock.lock_a | c_lock.lock_b);
@@ -80,7 +82,7 @@ pub(in super::super) fn enumerate_centers(
 }
 
 fn collect_centers_by_key(
-    ops: &[OperatorInput],
+    ops: &[ResolvedOperator],
     op_costs: &[f64],
     c_lock: &ParsedLock,
     subs_a: &[u64],

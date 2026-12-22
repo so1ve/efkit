@@ -25,7 +25,7 @@
     plannedGoal?: UpgradeGoal;
   } = $props();
 
-  const combatOp = $derived(entry.combatOp);
+  const op = $derived(entry.op);
   const isOwned = $derived(Boolean(rosterEntry?.owned));
   const resolvedGoal = $derived(
     plannedGoal ? resolveGoalWithRoster(plannedGoal, rosterEntry) : null,
@@ -39,27 +39,27 @@
   <div class="ah-top">
     <div class="ah-id">
       <div class="ah-portrait">
-        <OperatorAvatar name={combatOp.id} size="xl" />
-        <span class="ah-rbar" aria-hidden="true" style:background={rarityColorVar(combatOp.rarity)}></span>
+        <OperatorAvatar name={op.id} size="xl" />
+        <span class="ah-rbar" aria-hidden="true" style:background={rarityColorVar(op.rarity)}></span>
       </div>
       <div class="ah-meta">
         <div class="ah-name-line">
-          <h2>{combatOp.name}</h2>
-          <span class="ah-en">{combatOp.enName}</span>
-          <span class="ah-rarity tabular-nums" style:color={rarityColorVar(combatOp.rarity)}>
-            {combatOp.rarity}★
+          <h2>{op.name}</h2>
+          <span class="ah-en">{op.enName}</span>
+          <span class="ah-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>
+            {op.rarity}★
           </span>
         </div>
         <div class="ah-tags">
-          <span class="ef-badge" style:color={ELEMENT_COLORS[combatOp.element]}>
-            {ELEMENT_LABELS[combatOp.element]}
+          <span class="ef-badge" style:color={ELEMENT_COLORS[op.element]}>
+            {ELEMENT_LABELS[op.element]}
           </span>
           {#if entry.professionLabel}
             <span class="ef-badge">{entry.professionLabel}</span>
           {/if}
-          <span class="ef-badge">{WEAPON_TYPE_LABEL[combatOp.weaponType] ?? "武器"}</span>
+          <span class="ef-badge">{WEAPON_TYPE_LABEL[op.weaponType] ?? "武器"}</span>
           <span class="ef-badge">
-            主 {ATTR_LABELS[combatOp.mainAttr]} / 副 {ATTR_LABELS[combatOp.subAttr]}
+            主 {ATTR_LABELS[op.mainAttr]} / 副 {ATTR_LABELS[op.subAttr]}
           </span>
           <span class={["ef-badge", isOwned && "ef-badge--ok"]}>
             {isOwned && rosterEntry
@@ -71,13 +71,13 @@
     </div>
 
     <div data-tour="atlas-links" class="ah-links">
-      <a href={combatOperatorHref(combatOp.id)} class="ef-btn ef-btn--primary">
+      <a href={combatOperatorHref(op.id)} class="ef-btn ef-btn--primary">
         <Swords size={14} /><span>进入排轴</span>
       </a>
       <button
         type="button"
         class={["ef-btn", Boolean(plannedGoal) && "is-planned"]}
-        onclick={() => plannerStore.toggleOperator(combatOp.id)}
+        onclick={() => plannerStore.toggleOperator(op.id)}
       >
         {#if plannedGoal}
           <Check size={14} /><span>已在养成</span>
@@ -90,7 +90,7 @@
           <span>查看规划</span><ArrowRight size={12} />
         </a>
       {/if}
-      <a href={rosterSearchHref(combatOp.id)} class="ef-btn">
+      <a href={rosterSearchHref(op.id)} class="ef-btn">
         去名册编辑
       </a>
     </div>

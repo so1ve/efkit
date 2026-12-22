@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Generate dual-end (TypeScript + Rust) canonical operator registries from
- * src/lib/data/ship-data.json and src/lib/data/combat-catalog.json.
+ * scripts/operator-identity.json, src/lib/data/ship-data.json, and crates/solver/data/combat-solver.json.
  *
  * Outputs:
  *   - src/lib/domains/operators/operators.gen.ts
@@ -19,13 +19,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const checkOnly = process.argv.includes("--check");
 
+const IDENTITY_PATH = path.join(ROOT, "scripts/operator-identity.json");
 const SHIP_PATH = path.join(ROOT, "src/lib/data/ship-data.json");
-const COMBAT_PATH = path.join(ROOT, "src/lib/data/combat-catalog.json");
+const COMBAT_SOLVER_PATH = path.join(ROOT, "crates/solver/data/combat-solver.json");
 const TS_OUT = path.join(ROOT, "src/lib/domains/operators/operators.gen.ts");
 const RS_OUT = path.join(ROOT, "crates/solver/src/combat/operators/registry_gen.rs");
 
+const identity = JSON.parse(fs.readFileSync(IDENTITY_PATH, "utf8"));
 const ship = JSON.parse(fs.readFileSync(SHIP_PATH, "utf8"));
-const combat = JSON.parse(fs.readFileSync(COMBAT_PATH, "utf8"));
+const combat = JSON.parse(fs.readFileSync(COMBAT_SOLVER_PATH, "utf8"));
 
 function toPascalCase(slug) {
   return slug
@@ -49,34 +51,36 @@ function sortCharIds(ids) {
   });
 }
 
+const identityById = new Map(identity.operators.map((op) => [op.charId, op]));
 const shipById = new Map(ship.operators.map((op) => [op.charId, op]));
 const orderedIds = sortCharIds(Object.keys(combat.operators));
 
-if (orderedIds.length !== shipById.size) {
+if (orderedIds.length !== shipById.size || orderedIds.length !== identityById.size) {
   throw new Error(
-    `Operator count mismatch: combat-catalog=${orderedIds.length} vs ship-data=${shipById.size}`
+    `Operator count mismatch: combat-solver=${orderedIds.length} vs ship-data=${shipById.size} vs identity=${identityById.size}`
   );
 }
 
 const operators = orderedIds.map((id, index) => {
   const c = combat.operators[id];
   const s = shipById.get(id);
-  if (!c || !s) {
-    throw new Error(`Missing operator ${id} in combat-catalog or ship-data`);
+  const ident = identityById.get(id);
+  if (!c || !s || !ident) {
+    throw new Error(`Missing operator ${id} in combat-solver, ship-data, or operator-identity`);
   }
-  const slug = c.slug || s.slug;
+  const slug = ident.slug;
   if (!slug || !/^[a-z][a-z0-9_]*$/.test(slug)) {
     throw new Error(`Invalid slug ${JSON.stringify(slug)} for ${id}`);
   }
-  const aliases = Array.isArray(s.aliases) ? s.aliases : [];
+  const aliases = Array.isArray(ident.aliases) ? ident.aliases : [];
   return {
     index,
     id,
     slug,
     pascal: toPascalCase(slug),
     name: c.name,
-    enName: c.enName || s.enName || slug,
-    portrait: c.portrait || s.portrait,
+    enName: ident.enName || s.enName || slug,
+    portrait: s.portrait,
     rarity: Number(c.rarity),
     element: String(c.element),
     profession: Number(c.profession),

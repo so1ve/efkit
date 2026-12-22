@@ -397,6 +397,7 @@ pub struct TierSolutionReport {
     pub elapsed_dps: f64,
     pub combat_dps: f64,
     pub burst_elapsed_dps: f64,
+    pub enemy_hp: f64,
     pub hp_cut_pct: f64,
     pub sp_consumed_total: f64,
     pub sp_recovered_total: f64,

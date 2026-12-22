@@ -1,4 +1,5 @@
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
+import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
 import { loadJsonModule } from "#lib/utils/json";
 export interface EssenceTerm {
   id: string;
@@ -69,13 +70,42 @@ let cachedTermsByType: EssenceTermsByType | null = null;
 let cachedWeapons: EssenceWeapon[] | null = null;
 let loadPromise: Promise<EssenceCatalog> | null = null;
 
+interface RawEssenceWeapon {
+  terms: [string, string, string];
+  specialtySkill: string;
+}
+
+interface RawEssenceCatalog extends Omit<EssenceCatalog, "weapons"> {
+  weapons: Record<string, RawEssenceWeapon>;
+}
+
 export async function ensureEssenceCatalog(): Promise<EssenceCatalog> {
   if (cachedCatalog) return cachedCatalog;
   if (!loadPromise) {
-    loadPromise = loadJsonModule<EssenceCatalog>(() => import("#lib/data/essence-catalog.json"))
-      .then((raw) => {
-        const termsList = Object.values(raw.terms);
-        cachedCatalog = raw;
+    loadPromise = Promise.all([
+      loadJsonModule<RawEssenceCatalog>(() => import("#lib/data/essence-catalog.json")),
+      ensureWeaponsMeta(),
+    ])
+      .then(([raw, weaponsMeta]) => {
+        const weapons: Record<string, EssenceWeapon> = {};
+        for (const [wid, rawW] of Object.entries(raw.weapons)) {
+          const meta = weaponsMeta.weapons[wid];
+          if (!meta) continue;
+          weapons[wid] = {
+            id: meta.id,
+            name: meta.name,
+            rarity: meta.rarity,
+            weaponType: meta.weaponType,
+            icon: meta.icon,
+            terms: rawW.terms,
+            specialtySkill: rawW.specialtySkill,
+            signatureFor: meta.signatureFor,
+            recommendedFor: meta.recommendedFor,
+          };
+        }
+        const hydrated: EssenceCatalog = { ...raw, weapons };
+        const termsList = Object.values(hydrated.terms);
+        cachedCatalog = hydrated;
         cachedTermsByType = {
           prim: termsList
             .filter((t) => t.termType === 0)
@@ -87,14 +117,14 @@ export async function ensureEssenceCatalog(): Promise<EssenceCatalog> {
             .filter((t) => t.termType === 2)
             .sort((a, b) => a.sortOrder - b.sortOrder),
         };
-        cachedWeapons = Object.values(raw.weapons).sort(
+        cachedWeapons = Object.values(hydrated.weapons).sort(
           (a, b) =>
             b.rarity - a.rarity ||
             b.signatureFor.length - a.signatureFor.length ||
             a.weaponType - b.weaponType ||
             a.name.localeCompare(b.name, "zh-CN"),
         );
-        return raw;
+        return hydrated;
       })
       .catch((err: unknown) => {
         loadPromise = null;

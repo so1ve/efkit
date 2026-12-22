@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { browser } from "$app/env";
   import { Building2 } from "@lucide/svelte";
   import type { AttrKey } from "#lib/domains/combat/api.gen";
   import { ATTR_LABELS } from "#lib/domains/combat/catalog";
   import {
-    computeAtlasBaseStats,
+    computeAtlasBaseStatsAsync,
+    getAtlasMilestoneStats,
+    type AtlasBaseStats,
     type OperatorAtlasEntry,
   } from "#lib/domains/operators/atlas";
   import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
@@ -26,7 +29,7 @@
   let customLevel = $state(90);
   let talentTierIdx = $state<0 | 1>(1);
 
-  const combatOp = $derived(entry.combatOp);
+  const op = $derived(entry.op);
   const shipOp = $derived(entry.shipOp);
   const isOwned = $derived(Boolean(rosterEntry?.owned));
   const effectiveMode = $derived(statMode === "roster" && !isOwned ? "lv90" : statMode);
@@ -49,7 +52,28 @@
           ? 90
           : customLevel,
   );
-  const baseStats = $derived(computeAtlasBaseStats(combatOp, previewLevel, previewElite));
+  const milestoneStats = $derived(getAtlasMilestoneStats(op, previewLevel, previewElite));
+  let asyncCustomStats = $state<AtlasBaseStats | null>(null);
+
+  $effect(() => {
+    const targetOp = op;
+    const lv = previewLevel;
+    const el = previewElite;
+    if (getAtlasMilestoneStats(targetOp, lv, el)) {
+      asyncCustomStats = null;
+      return;
+    }
+    if (!browser) return;
+    let cancelled = false;
+    void computeAtlasBaseStatsAsync(targetOp, lv, el).then((stats) => {
+      if (!cancelled) asyncCustomStats = stats;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  const baseStats = $derived(milestoneStats ?? asyncCustomStats ?? op.milestones.lv90E4);
   const attrItems = $derived([
     { key: "str" as AttrKey, val: baseStats.str },
     { key: "agi" as AttrKey, val: baseStats.agi },
@@ -73,7 +97,7 @@
         level={previewLevel}
         showMilestones={false}
         inline
-        ariaLabelPrefix="{combatOp.name} 属性预览"
+        ariaLabelPrefix="{op.name} 属性预览"
         onchange={(nextElite, nextLv) => {
           statMode = "custom";
           customElite = nextElite;
@@ -93,8 +117,8 @@
       <div class="asc-stat-v font-display-num">{baseStats.atk.toLocaleString()}</div>
     </div>
     {#each attrItems as item (item.key)}
-      {const isMain = $derived(item.key === combatOp.mainAttr)}
-      {const isSub = $derived(item.key === combatOp.subAttr)}
+      {const isMain = $derived(item.key === op.mainAttr)}
+      {const isSub = $derived(item.key === op.subAttr)}
       <div class={["asc-stat tabular-nums", isMain && "is-main"]}>
         <div class="asc-stat-k">
           <span>{ATTR_LABELS[item.key]}</span>
@@ -118,7 +142,7 @@
       />
     </div>
     <div class="asc-stack">
-      {#each combatOp.talents as tiers, idx (idx)}
+      {#each op.talents as tiers, idx (idx)}
         {const chosen = $derived(tiers[Math.min(talentTierIdx, tiers.length - 1)] ?? tiers[0])}
         {#if chosen}
           <div class="ef-subcard">
@@ -139,7 +163,7 @@
       <span class="ef-sec-meta">1潜 - 5潜</span>
     </div>
     <div class="asc-pot-list">
-      {#each combatOp.potentials ?? [] as p (p.level)}
+      {#each op.potentials ?? [] as p (p.level)}
         <div class="asc-pot-row">
           <div class="asc-sub-top">
             <span class="ef-badge ef-badge--dark font-display-num">{p.level}潜</span>

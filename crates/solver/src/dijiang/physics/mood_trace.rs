@@ -1,4 +1,4 @@
-use super::super::types::{MoodPoint, OperatorInput, OperatorMoodCurve};
+use super::super::types::{MoodPoint, OperatorMoodCurve, ResolvedOperator};
 use super::facility::{RoomSchedule, SimOutcome, assist_budget, crew_stats_mask};
 use super::{ASSIST_MOOD, COST_BASE, EPS, RoomSpec, Timeline};
 
@@ -13,7 +13,7 @@ struct OperatorCurveParams<'a> {
 
 /// Generate exact 24h mood curves (keyframes + 25 hourly points) for a facility in steady state.
 pub(crate) fn trace_facility_mood_curves(
-    ops: &[OperatorInput],
+    ops: &[ResolvedOperator],
     spec: &RoomSpec,
     schedule: RoomSchedule<'_>,
     timeline: &Timeline,
@@ -53,7 +53,7 @@ pub(crate) fn trace_facility_mood_curves(
 
 /// Generate exact 24h mood curves for Control Center operators (base drain COST_BASE, no mood-down skills).
 pub(crate) fn trace_center_mood_curves(
-    ops: &[OperatorInput],
+    ops: &[ResolvedOperator],
     a_indices: &[usize],
     b_indices: &[usize],
     h_center: u8,

@@ -14,12 +14,21 @@ import urllib.request
 from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = ROOT / "scripts"
 DATA_DIR = ROOT / "src" / "lib" / "data"
+SOLVER_DATA_DIR = ROOT / "crates" / "solver" / "data"
 ASSETS_IMAGES_DIR = ROOT / "src" / "lib" / "assets" / "images"
+
+OPERATOR_IDENTITY_JSON = SCRIPTS_DIR / "operator-identity.json"
+WEAPONS_META_JSON = DATA_DIR / "weapons-meta.json"
 SHIP_JSON = DATA_DIR / "ship-data.json"
 PLANNER_JSON = DATA_DIR / "planner-catalog.json"
 ESSENCE_JSON = DATA_DIR / "essence-catalog.json"
-COMBAT_JSON = DATA_DIR / "combat-catalog.json"
+COMBAT_UI_JSON = DATA_DIR / "combat-ui.json"
+ATLAS_DETAILS_JSON = DATA_DIR / "atlas-details.json"
+
+COMBAT_SOLVER_JSON = SOLVER_DATA_DIR / "combat-solver.json"
+DIJIANG_SOLVER_JSON = SOLVER_DATA_DIR / "dijiang-solver.json"
 
 CACHE_DIR = pathlib.Path(os.environ.get("EFKIT_TABLECFG_CACHE", "/tmp/efkit_tablecfg"))
 TABLE_VERSION = os.environ.get("EFKIT_TABLE_VERSION", "1.7.2@12641590-7")
@@ -76,13 +85,15 @@ def load_table(name: str, *, use_cache: bool = True) -> Any:
     return json.loads(raw.decode("utf-8"))
 
 
-def make_translator(zh_table: dict[str, str]):
+def make_translator(i18n_table: dict[str, str]):
     def tr(obj: Any) -> str:
         if isinstance(obj, dict):
             key = str(obj.get("id", ""))
-            raw = zh_table.get(key) or obj.get("text") or ""
+            raw = i18n_table.get(key) or obj.get("text") or ""
+        elif isinstance(obj, str):
+            raw = i18n_table.get(obj, obj)
         else:
-            raw = zh_table.get(str(obj), "")
+            raw = i18n_table.get(str(obj), "")
         return sanitize_no_middot(raw)
 
     return tr
@@ -94,39 +105,58 @@ def canonical_char_id(char_id: str) -> str:
     return char_id
 
 
+def load_operator_manifest() -> list[dict[str, Any]]:
+    raw = json.loads(OPERATOR_IDENTITY_JSON.read_text("utf-8"))
+    ops = raw.get("operators")
+    if not isinstance(ops, list) or not ops:
+        raise ValueError(f"Invalid operator manifest: {OPERATOR_IDENTITY_JSON}")
+    return ops
+
+
 def build_operator_identities(
     char_table: dict[str, Any] | None = None,
     zh_table: dict[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """
-    Build the canonical 36 playable operator identity map keyed by official charId.
-    Preserves official sort order (chr_9000_endmin first, then ascending numeric charId).
+    Build the canonical 36 playable operator identity map keyed by official charId
+    solely from scripts/operator-identity.json + TableCfg (NEVER from generated outputs).
+    Preserves canonical sort order (chr_9000_endmin first, then ascending numeric charId).
     """
-    ship = json.loads(SHIP_JSON.read_text("utf-8"))
-    tr = make_translator(zh_table) if zh_table is not None else None
+    manifest = load_operator_manifest()
+    ct = char_table if char_table is not None else load_table("CharacterTable")
+    zh = zh_table if zh_table is not None else load_table("I18nTextTable_CN")
+    tr = make_translator(zh)
 
     raw_by_id: dict[str, dict[str, Any]] = {}
-    for op in ship.get("operators", []):
-        cid = canonical_char_id(op["charId"])
+    for entry in manifest:
+        cid = canonical_char_id(entry["charId"])
         if cid in raw_by_id:
-            continue
-        crow = (char_table or {}).get(cid, {})
-        zh_name = (tr(crow.get("name")) if tr and crow else "") or op.get("name", "")
-        en_name = (tr(crow.get("engName")) if tr and crow else "") or op.get("enName", "")
-        zh_name = sanitize_no_middot(zh_name)
-        en_name = sanitize_no_middot(en_name)
-        slug = eng_name_to_slug(en_name)
-        aliases = list(ENDMIN_ALIASES) if cid == ENDMIN_CANONICAL_ID else []
+            raise ValueError(f"Duplicate charId in operator-identity.json: {cid}")
+        crow = ct.get(cid)
+        if not crow:
+            raise KeyError(f"Operator {cid} from operator-identity.json missing in CharacterTable")
+        zh_name = sanitize_no_middot(tr(crow.get("name")))
+        raw_en = crow.get("engName")
+        en_name = sanitize_no_middot(
+            raw_en if isinstance(raw_en, str) and raw_en.strip() else entry.get("enName", "")
+        )
+        slug = entry["slug"]
+        derived_slug = eng_name_to_slug(en_name)
+        if slug != derived_slug:
+            raise ValueError(
+                f"Slug mismatch for {cid}: manifest={slug!r} vs engName={en_name!r} ({derived_slug!r})"
+            )
+        aliases = list(entry.get("aliases", []))
         raw_by_id[cid] = {
             "id": cid,
             "slug": slug,
             "name": zh_name,
             "enName": en_name,
             "portrait": resolve_portrait_path(cid),
-            "rarity": int(crow.get("rarity") or op.get("rarity") or 5),
-            "element": str(crow.get("charTypeId") or op.get("charType") or "Physical"),
-            "profession": int(crow.get("profession") if "profession" in crow else op.get("profession", 0)),
-            "weaponType": int(crow.get("weaponType") or op.get("weaponType") or 1),
+            "rarity": int(crow["rarity"]),
+            "element": str(crow["charTypeId"]),
+            "profession": int(crow["profession"]),
+            "weaponType": int(crow["weaponType"]),
             "aliases": aliases,
         }
 
@@ -141,6 +171,10 @@ def build_operator_identities(
     if len(slugs) != len(set(slugs)):
         raise ValueError(f"Duplicate operator slugs detected: {slugs}")
     return ordered
+
+
+def load_weapons_meta() -> dict[str, Any]:
+    return json.loads(WEAPONS_META_JSON.read_text("utf-8"))
 
 
 def write_json_clean(path: pathlib.Path, data: Any, *, pretty: bool = False) -> None:

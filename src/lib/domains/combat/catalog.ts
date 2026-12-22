@@ -1,9 +1,11 @@
-import { loadJsonModule } from "#lib/utils/json";
 import {
+  OPERATOR_META,
   resolveOperatorId,
   type OperatorId,
   type OperatorSlug,
 } from "#lib/domains/operators/operators.gen";
+import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
+import { loadJsonModule } from "#lib/utils/json";
 import { clamp } from "#lib/utils/math";
 import type {
   AttrKey,
@@ -169,65 +171,25 @@ export function formatSpBars(spPoints: number, withUnit = true): string {
   return withUnit ? `${numStr}格` : numStr;
 }
 
-export interface CombatSubSkillDescRow {
-  label: string;
-  values: string[];
+export interface CombatSkillSubIcon {
+  index: number;
+  id: string;
+  icon: string;
 }
 
-export interface CombatSubSkill {
-  id: string;
-  name?: string;
-  icon?: string;
-  costType: number;
-  costValue: number;
-  cds: number[];
-  levels: Record<string, number>[];
-  subDescs?: CombatSubSkillDescRow[];
+export interface CombatSkillDualForm {
+  name: string;
+  triggerHint?: string;
 }
 
 export interface CombatSkillEntry {
   name: string;
   icon: string;
-  desc: string;
-  rawDesc?: string;
-  triggerHint: string;
   tags: string[];
   spCost: number;
-  ultCost: number;
-  cd: number;
-  subSkills: CombatSubSkill[];
-  dualForms?: Array<{
-    name: string;
-    desc: string;
-    rawDesc?: string;
-    tags: string[];
-  }>;
-}
-
-export interface CombatTalentTier {
-  name: string;
-  level: number;
-  breakStage: number;
-  desc: string;
-  tags: string[];
-  bb: Record<string, number>;
-}
-
-export interface CombatPotentialBbMod {
-  slot: "attack" | "battle" | "combo" | "ultimate";
-  key: string;
-  op: "add" | "mul" | "set";
-  value: number;
-}
-
-export interface CombatPotentialTier {
-  level: number;
-  name: string;
-  desc: string;
-  attrMods: Array<{ attr: string; value: number }>;
-  ultCostMult?: number;
-  comboCdDelta?: number;
-  bbMods?: CombatPotentialBbMod[];
+  triggerHint: string;
+  dualForms?: CombatSkillDualForm[];
+  subIcons?: CombatSkillSubIcon[];
 }
 
 export interface CombatCatalogOperator {
@@ -244,31 +206,18 @@ export interface CombatCatalogOperator {
   subAttr: AttrKey;
   recommendedWeapons: string[];
   defaultWeaponId: string;
-  attrNodeBonuses: [number, number, number, number];
-  baseCurves: {
-    atk: number[];
-    hp: number[];
-    str: number[];
-    agi: number[];
-    wisd: number[];
-    will: number[];
-  };
   skills: {
     attack: CombatSkillEntry;
     battle: CombatSkillEntry;
     combo: CombatSkillEntry;
     ultimate: CombatSkillEntry;
   };
-  talents: CombatTalentTier[][];
-  potentials?: CombatPotentialTier[];
 }
 
 export interface CombatCatalogWeaponSkill {
   id: string;
   name: string;
-  desc: string;
   rawDesc: string;
-  tags: string[];
   ranks: Record<string, number>[];
 }
 
@@ -278,7 +227,6 @@ export interface CombatCatalogWeapon {
   rarity: number;
   weaponType: number;
   icon: string;
-  baseAtk: number[];
   skills: CombatCatalogWeaponSkill[];
 }
 
@@ -287,10 +235,7 @@ export interface CombatEquipSuit {
   name: string;
   icon?: string;
   equipCount: number;
-  skillId: string;
   desc: string;
-  tags: string[];
-  bb: Record<string, number>;
 }
 
 export interface CombatT4Equip {
@@ -300,7 +245,6 @@ export interface CombatT4Equip {
   /** 0 = 护甲, 1 = 护手, 2 = 配件 */
   part: number;
   suitId: string;
-  minWearLv?: number;
   baseDef?: number;
   mods: Array<{
     attr: string;
@@ -316,20 +260,51 @@ export interface CombatEnemyTemplate {
   poise: number;
   breakAtb: number;
   res: Record<CombatElement, number>;
-  hpByLevel: number[];
 }
 
 export interface CombatCatalog {
   version: string;
-  battleConst: {
-    atkRateOfMain: number;
-    atkRateOfSub: number;
-    efficiencyOfDEF: number;
-    maxResistance: number;
-    equipEnhanceRatios: number[];
-  };
   operators: Record<string, CombatCatalogOperator>;
   weapons: Record<string, CombatCatalogWeapon>;
+  suits: Record<string, CombatEquipSuit>;
+  t4Equips: CombatT4Equip[];
+  enemies: CombatEnemyTemplate[];
+}
+
+interface RawUiSkillEntry {
+  name: string;
+  icon: string;
+  tags?: string[];
+  spCost?: number;
+  triggerHint?: string;
+  dualForms?: CombatSkillDualForm[];
+  subIcons?: CombatSkillSubIcon[];
+}
+
+interface RawUiOperator {
+  element: CombatElement;
+  mainAttr: AttrKey;
+  subAttr: AttrKey;
+  weaponType: number;
+  rarity: number;
+  recommendedWeapons: string[];
+  defaultWeaponId: string;
+  skills: {
+    attack: RawUiSkillEntry;
+    battle: RawUiSkillEntry;
+    combo: RawUiSkillEntry;
+    ultimate: RawUiSkillEntry;
+  };
+}
+
+interface RawUiWeapon {
+  skills: CombatCatalogWeaponSkill[];
+}
+
+interface RawCombatUiJson {
+  version: string;
+  operators: Record<string, RawUiOperator>;
+  weapons: Record<string, RawUiWeapon>;
   suits: Record<string, CombatEquipSuit>;
   t4Equips: CombatT4Equip[];
   enemies: CombatEnemyTemplate[];
@@ -340,6 +315,18 @@ let catalogPromise: Promise<CombatCatalog> | null = null;
 let equipByIdCache: Map<string, CombatT4Equip> | null = null;
 let equipsByPartCache: Record<0 | 1 | 2, CombatT4Equip[]> | null = null;
 let activeT4SuitsCache: readonly CombatEquipSuit[] | null = null;
+
+function hydrateSkill(raw: RawUiSkillEntry): CombatSkillEntry {
+  return {
+    name: raw.name,
+    icon: raw.icon,
+    tags: raw.tags ?? [],
+    spCost: raw.spCost ?? 0,
+    triggerHint: raw.triggerHint ?? "",
+    ...(raw.dualForms ? { dualForms: raw.dualForms } : {}),
+    ...(raw.subIcons ? { subIcons: raw.subIcons } : {}),
+  };
+}
 
 function hydrateCatalogCaches(catalog: CombatCatalog): void {
   catalogCache = catalog;
@@ -362,8 +349,61 @@ function hydrateCatalogCaches(catalog: CombatCatalog): void {
 export async function ensureCombatCatalog(): Promise<CombatCatalog> {
   if (catalogCache) return catalogCache;
   if (!catalogPromise) {
-    catalogPromise = loadJsonModule<CombatCatalog>(() => import("#lib/data/combat-catalog.json"))
-      .then((catalog) => {
+    catalogPromise = Promise.all([
+      loadJsonModule<RawCombatUiJson>(() => import("#lib/data/combat-ui.json")),
+      ensureWeaponsMeta(),
+    ])
+      .then(([raw, weaponsMeta]) => {
+        const operators: Record<string, CombatCatalogOperator> = {};
+        for (const [rawId, rawOp] of Object.entries(raw.operators)) {
+          const id = resolveOperatorId(rawId);
+          if (!id) continue;
+          const meta = OPERATOR_META[id];
+          operators[id] = {
+            id,
+            slug: meta.slug,
+            name: meta.name,
+            enName: meta.enName,
+            portrait: meta.portrait,
+            rarity: rawOp.rarity,
+            element: rawOp.element,
+            profession: meta.profession,
+            weaponType: rawOp.weaponType,
+            mainAttr: rawOp.mainAttr,
+            subAttr: rawOp.subAttr,
+            recommendedWeapons: rawOp.recommendedWeapons,
+            defaultWeaponId: rawOp.defaultWeaponId,
+            skills: {
+              attack: hydrateSkill(rawOp.skills.attack),
+              battle: hydrateSkill(rawOp.skills.battle),
+              combo: hydrateSkill(rawOp.skills.combo),
+              ultimate: hydrateSkill(rawOp.skills.ultimate),
+            },
+          };
+        }
+
+        const weapons: Record<string, CombatCatalogWeapon> = {};
+        for (const [wid, rawW] of Object.entries(raw.weapons)) {
+          const wMeta = weaponsMeta.weapons[wid];
+          if (!wMeta) continue;
+          weapons[wid] = {
+            id: wMeta.id,
+            name: wMeta.name,
+            rarity: wMeta.rarity,
+            weaponType: wMeta.weaponType,
+            icon: wMeta.icon,
+            skills: rawW.skills,
+          };
+        }
+
+        const catalog: CombatCatalog = {
+          version: raw.version,
+          operators,
+          weapons,
+          suits: raw.suits,
+          t4Equips: raw.t4Equips,
+          enemies: raw.enemies,
+        };
         hydrateCatalogCaches(catalog);
         return catalog;
       })
@@ -430,14 +470,17 @@ export function resolveCueSkillIcon(
       : "/images/skills/icon_attack_sword.png";
   }
 
-  const battleSubIcon = (index: number): string =>
-    op.skills.battle.subSkills[index]?.icon ??
-    op.skills.battle.subSkills.find((s) => s.icon)?.icon ??
-    op.skills.battle.icon;
+  const battleSubIcon = (index: number): string => {
+    const subs = op.skills.battle.subIcons ?? [];
+    return (
+      subs.find((s) => s.index === index)?.icon ??
+      subs[0]?.icon ??
+      op.skills.battle.icon
+    );
+  };
 
   const ultSubIcon = (): string =>
-    op.skills.ultimate.subSkills.find((s) => s.icon)?.icon ??
-    op.skills.ultimate.icon;
+    op.skills.ultimate.subIcons?.[0]?.icon ?? op.skills.ultimate.icon;
 
   if (iconKind) {
     switch (iconKind) {
@@ -494,9 +537,7 @@ export function resolveCueSkillIcon(
       if (BATTLE_SUB1_FORM_IDS.has(fid)) {
         return battleSubIcon(1);
       }
-      const matchedSub = op.skills.battle.subSkills.find(
-        (s) => s.id === fid && s.icon,
-      );
+      const matchedSub = op.skills.battle.subIcons?.find((s) => s.id === fid);
       return matchedSub?.icon ?? op.skills.battle.icon;
     }
   }
@@ -616,30 +657,25 @@ export function interpolateGameDesc(
 }
 
 /**
- * Interpolates a combo skill trigger rule using the operator's catalog blackboard values
- * (resolving `{trigger_hp_ratio:0%}`, `{count:0}`, etc.).
+ * Resolves the pre-interpolated combo skill trigger rule (honoring stance dual forms when active).
  */
 export function resolveInterpolatedTriggerHint(
-  op: CombatCatalogOperator | null | undefined,
+  op: Pick<CombatCatalogOperator, "skills"> | null | undefined,
   overrideRawHint?: string,
   activeStance?: string | null,
 ): string {
   if (!op) return "满足队伍附着、异常或破防前置条件后触发。";
   const combo = op.skills.combo;
-  let stanceRaw = "";
+  let stanceHint = "";
   if (activeStance && combo.dualForms?.length) {
     const matched = combo.dualForms.find((f) => f.name === activeStance);
-    const firstLine = (matched?.desc ?? "").split(/\r?\n/)[0]?.trim() ?? "";
-    if (firstLine.includes("发动")) {
-      stanceRaw = firstLine;
+    if (matched?.triggerHint) {
+      stanceHint = matched.triggerHint;
     }
   }
-  const raw = (stanceRaw || overrideRawHint || combo.triggerHint || "").trim();
-  if (!raw) return "满足队伍附着、异常或破防前置条件后触发。";
-  const bb =
-    combo.subSkills[0]?.levels[combo.subSkills[0].levels.length - 1] ??
-    combo.subSkills[0]?.levels[0];
-  const text = interpolateGameDesc(raw, bb, raw).replace(/\s+/g, " ").trim();
+  const text = (stanceHint || overrideRawHint || combo.triggerHint || "")
+    .replace(/\s+/g, " ")
+    .trim();
   return text || "满足队伍附着、异常或破防前置条件后触发。";
 }
 

@@ -48,25 +48,25 @@
 </script>
 
 <svelte:head>
-  <title>{entry ? `${entry.combatOp.name} 干员图鉴 | efkit` : "干员图鉴 | efkit"}</title>
+  <title>{entry ? `${entry.op.name} 干员图鉴 | efkit` : "干员图鉴 | efkit"}</title>
 </svelte:head>
 
 {#if entry}
-  {const combatOp = $derived(entry.combatOp)}
+  {const op = $derived(entry.op)}
 
   <div class="atlas-layout">
     <div data-tour="atlas-directory" class="atlas-mobile-bar">
       <div class="atlas-mob-id">
-        <OperatorAvatar name={combatOp.id} size="sm" />
+        <OperatorAvatar name={op.id} size="sm" />
         <div class="atlas-mob-meta">
           <div class="atlas-mob-line">
-            <span class="ef-trunc atlas-mob-name">{combatOp.name}</span>
-            <span class="atlas-mob-rarity tabular-nums" style:color={rarityColorVar(combatOp.rarity)}>
-              {combatOp.rarity}★
+            <span class="ef-trunc atlas-mob-name">{op.name}</span>
+            <span class="atlas-mob-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>
+              {op.rarity}★
             </span>
           </div>
-          <span class="atlas-mob-elem" style:color={ELEMENT_COLORS[combatOp.element]}>
-            {ELEMENT_LABELS[combatOp.element]}{entry.professionLabel ? ` / ${entry.professionLabel}` : ""}
+          <span class="atlas-mob-elem" style:color={ELEMENT_COLORS[op.element]}>
+            {ELEMENT_LABELS[op.element]}{entry.professionLabel ? ` / ${entry.professionLabel}` : ""}
           </span>
         </div>
       </div>
@@ -80,7 +80,7 @@
       title="选择干员 ({totalOperatorCount})"
       maxHeight="84dvh"
     >
-      <OperatorDirectory selectedOperatorId={combatOp.id} onNavigate={() => (mobilePickerOpen = false)} />
+      <OperatorDirectory selectedOperatorId={op.id} onNavigate={() => (mobilePickerOpen = false)} />
     </BottomSheet>
 
     <aside data-tour="atlas-directory" class="ef-panel atlas-sidebar">
@@ -88,7 +88,7 @@
         <h1>干员图鉴</h1>
         <span class="ef-badge tabular-nums">{totalOperatorCount} 名</span>
       </div>
-      <OperatorDirectory selectedOperatorId={combatOp.id} />
+      <OperatorDirectory selectedOperatorId={op.id} />
     </aside>
 
     <div class="atlas-main">
@@ -118,14 +118,13 @@
           </div>
         </div>
         <div class="atlas-skills-grid">
-          {#each SKILL_SLOTS as slot (`${combatOp.id}-${slot.key}`)}
+          {#each SKILL_SLOTS as slot (`${op.id}-${slot.key}`)}
             <OperatorSkillCard
-              op={combatOp}
               slotKey={slot.key}
               slotLabel={slot.label}
               ringColor={slot.ringColor}
               ringBg={slot.ringBg}
-              skill={combatOp.skills[slot.key]}
+              skill={op.skills[slot.key]}
               {skillLevel}
               defaultTriggerRule={entry.comboTriggerRule}
             />

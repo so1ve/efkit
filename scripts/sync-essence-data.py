@@ -2,18 +2,19 @@
 """
 Sync exact Arknights: Endfield Weapon Essence (武器基质) terms, 3-tag weapon signatures,
 and all 14 Severe Energy Alluvium (重度能量淤积点) drop pools from official TableCfg into
-src/lib/data/essence-catalog.json.
+src/lib/data/essence-catalog.json, referencing shared weapon identities in
+src/lib/data/weapons-meta.json.
 """
 import concurrent.futures
-import json
 import pathlib
 import urllib.request
 
 from _tablecfg import (
     ESSENCE_JSON as OUT_JSON,
-    PLANNER_JSON,
     ROOT,
+    TABLE_VERSION,
     load_table,
+    load_weapons_meta,
     make_translator,
     write_json_clean,
 )
@@ -69,20 +70,8 @@ def main():
     it = tbls["ItemTable"]
     sp = tbls["SkillPatchTable"]
 
-    planner = json.loads(PLANNER_JSON.read_text(encoding="utf-8"))
-
+    weapons_meta = load_weapons_meta()["weapons"]
     tr = make_translator(zh)
-
-    # Reverse operator recommendations per weaponId (canonical charId + Chinese display name)
-    rec_ops_by_wpn: dict[str, list[str]] = {}
-    sig_ops_by_wpn: dict[str, list[str]] = {}
-    for op_key, op in planner["operators"].items():
-        op_id = op.get("id", op_key)
-        recs = op.get("recommendedWeapons", [])
-        for idx, wid in enumerate(recs):
-            rec_ops_by_wpn.setdefault(wid, []).append(op_id)
-            if idx == 0:
-                sig_ops_by_wpn.setdefault(wid, []).append(op_id)
 
     # 1. All 31 GemTable terms
     terms = {}
@@ -95,7 +84,7 @@ def main():
             "sortOrder": int(row["sortOrder"]),
         }
 
-    # 2. Map weapon -> [primTermId, secTermId, skillTermId]
+    # 2. Map weapon -> { terms, specialtySkill } (identity fields live in weapons-meta.json)
     weapons = {}
     for tag_key, obj in g2w.items():
         tag_parts = tag_key.split("+")
@@ -105,9 +94,8 @@ def main():
         if len(term_ids) != 3:
             continue
         for wid in obj.get("list", []):
-            if wid not in planner["weapons"] or wid not in wb:
+            if wid not in weapons_meta or wid not in wb:
                 continue
-            pw = planner["weapons"][wid]
             raw_w = wb[wid]
             sk_list = raw_w.get("weaponSkillList", [])
             spec_name = ""
@@ -116,26 +104,21 @@ def main():
                 if bundle:
                     spec_name = tr(bundle[0].get("skillName", {}))
             weapons[wid] = {
-                "id": wid,
-                "name": pw["name"],
-                "rarity": pw["rarity"],
-                "weaponType": pw["weaponType"],
-                "icon": pw["icon"],
                 "terms": term_ids,
                 "specialtySkill": spec_name,
-                "signatureFor": sig_ops_by_wpn.get(wid, []),
-                "recommendedFor": rec_ops_by_wpn.get(wid, []),
             }
 
-    # 3. Download ticket & essence icons
+    # Deterministic weapon key order
+    weapons = {wid: weapons[wid] for wid in sorted(weapons.keys())}
+
+    # 3. Ensure ticket & essence icons exist
     extra_icons = {
         "item_gem_stable_energy_point_tundra": "item_gem_stable_energy_point_tundra",
         "item_gem_stable_energy_point_wuling": "item_gem_stable_energy_point_wuling",
         "icon_wpngem_00": "icon_wpngem_00",
     }
     for fname, icon_id in extra_icons.items():
-        ok = download_png(icon_id, ITEMS_DIR / f"{fname}.png")
-        print(f"Icon {fname}.png: {'OK' if ok else 'SKIP'}")
+        download_png(icon_id, ITEMS_DIR / f"{fname}.png")
 
     # 4. All 14 Severe Energy Alluvium spots
     spots = []
@@ -145,7 +128,7 @@ def main():
             key=lambda x: int(x.get("worldLevel", 0)),
         )
         m_last = mids[-1] if mids else {}
-        raw_game_name = (zh.get(str((m_last.get("gameName") or {}).get("id", ""))) or "")
+        raw_game_name = zh.get(str((m_last.get("gameName") or {}).get("id", ""))) or ""
         short_name = raw_game_name.split("\u00b7")[-1].strip() if "\u00b7" in raw_game_name else tr(m_last.get("gameName", {}))
         cust_id = g.get("gemCustomItemId", "")
         cust_item = it.get(cust_id, {})
@@ -167,14 +150,17 @@ def main():
         )
 
     out = {
-        "version": planner.get("version", "1.7.2"),
+        "version": TABLE_VERSION,
         "essenceIcon": "/images/items/icon_wpngem_00.png",
         "terms": terms,
         "weapons": weapons,
         "spots": spots,
     }
     write_json_clean(OUT_JSON, out)
-    print(f"Wrote {OUT_JSON} ({len(terms)} terms, {len(weapons)} weapons, {len(spots)} spots)")
+    print(
+        f"Wrote {OUT_JSON.name} ({OUT_JSON.stat().st_size / 1024:.1f} KB) | "
+        f"{len(terms)} terms, {len(weapons)} weapons, {len(spots)} spots"
+    )
 
 
 if __name__ == "__main__":

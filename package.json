@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite dev --host 127.0.0.1 --port 5180",
     "prepare": "svelte-kit sync || echo \"\"",
-    "sync:data": "python3 scripts/sync-data.py --target normalize",
+    "sync:data": "python3 scripts/sync-data.py --target all",
     "codegen": "node scripts/codegen-operators.mjs",
     "check:operators": "node scripts/check-operators.mjs",
     "build:wasm": "cargo build -p endfield_solver --target wasm32-unknown-unknown --release -Z build-std=panic_abort,std && wasm-bindgen --target web --out-dir src/lib/wasm target/wasm32-unknown-unknown/release/endfield_solver.wasm && printf '{\"type\":\"module\",\"module\":\"./endfield_solver.js\",\"main\":\"./endfield_solver.js\"}\\n' > src/lib/wasm/package.json && (command -v wasm-opt >/dev/null 2>&1 && wasm-opt -O3 --enable-simd --enable-threads --enable-bulk-memory --enable-nontrapping-float-to-int --enable-mutable-globals src/lib/wasm/endfield_solver_bg.wasm -o src/lib/wasm/endfield_solver_bg.wasm || true)",

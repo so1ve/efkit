@@ -4,6 +4,7 @@ import {
   type OperatorSlug,
 } from "#lib/domains/operators/operators.gen";
 import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
+import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
 import { loadJsonModule } from "#lib/utils/json";
 
 export interface CatalogItem {
@@ -97,14 +98,41 @@ let cachedCatalog: PlannerCatalog | null = null;
 let cachedOperators: PlannerOperatorCatalog[] | null = null;
 let loadPromise: Promise<PlannerCatalog> | null = null;
 
+interface RawPlannerWeapon {
+  levelTemplate: string;
+  breakTemplate: string;
+}
+
+interface RawPlannerCatalog extends Omit<PlannerCatalog, "weapons"> {
+  weapons: Record<string, RawPlannerWeapon>;
+}
+
 export async function ensurePlannerCatalog(): Promise<PlannerCatalog> {
   if (cachedCatalog) return cachedCatalog;
   if (!loadPromise) {
-    loadPromise = loadJsonModule<PlannerCatalog>(() => import("#lib/data/planner-catalog.json"))
-      .then((raw) => {
-        cachedCatalog = raw;
-        cachedOperators = Object.values(raw.operators).sort(compareOperatorsFeaturedFirst);
-        return raw;
+    loadPromise = Promise.all([
+      loadJsonModule<RawPlannerCatalog>(() => import("#lib/data/planner-catalog.json")),
+      ensureWeaponsMeta(),
+    ])
+      .then(([raw, weaponsMeta]) => {
+        const weapons: Record<string, CatalogWeapon> = {};
+        for (const [wid, rawW] of Object.entries(raw.weapons)) {
+          const meta = weaponsMeta.weapons[wid];
+          if (!meta) continue;
+          weapons[wid] = {
+            id: meta.id,
+            name: meta.name,
+            rarity: meta.rarity,
+            weaponType: meta.weaponType,
+            icon: meta.icon,
+            levelTemplate: rawW.levelTemplate,
+            breakTemplate: rawW.breakTemplate,
+          };
+        }
+        const hydrated: PlannerCatalog = { ...raw, weapons };
+        cachedCatalog = hydrated;
+        cachedOperators = Object.values(hydrated.operators).sort(compareOperatorsFeaturedFirst);
+        return hydrated;
       })
       .catch((err: unknown) => {
         loadPromise = null;

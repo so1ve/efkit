@@ -3,18 +3,15 @@
   import { ChevronDown, ChevronUp, Zap } from "@lucide/svelte";
   import {
     formatSpBars,
-    resolveInterpolatedTriggerHint,
     stripTriggerSentenceFromDesc,
-    type CombatCatalogOperator,
-    type CombatSkillEntry,
   } from "#lib/domains/combat/catalog";
+  import type { AtlasSkillEntry } from "#lib/domains/operators/atlas";
   import { formatSkillLevel } from "#lib/domains/planner/constants";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
 
   let {
-    op,
     slotKey,
     slotLabel,
     ringColor,
@@ -23,12 +20,11 @@
     skillLevel,
     defaultTriggerRule,
   }: {
-    op: CombatCatalogOperator;
     slotKey: "attack" | "battle" | "combo" | "ultimate";
     slotLabel: string;
     ringColor: string;
     ringBg: string;
-    skill: CombatSkillEntry;
+    skill: AtlasSkillEntry;
     skillLevel: number;
     defaultTriggerRule: string;
   } = $props();
@@ -55,7 +51,7 @@
       const firstLine = splitParagraphs(activeDual.desc)[0] ?? "";
       if (firstLine.includes("发动")) return firstLine;
     }
-    return resolveInterpolatedTriggerHint(op, defaultTriggerRule);
+    return (defaultTriggerRule || skill.triggerHint || "").trim() || null;
   });
   const effectParagraphs = $derived(
     splitParagraphs(

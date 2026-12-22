@@ -4,7 +4,7 @@ use super::super::super::physics::{
     EPS, RoomKind, RoomSchedule, RoomSpec, build_assist_plan, evaluate_clue_distribution,
     op_bonus_for_room, shift_work_upper_bound, simulate_facility,
 };
-use super::super::super::types::OperatorInput;
+use super::super::super::types::ResolvedOperator;
 use super::super::{RoomCandidate, effective_clue_speed_tol, is_strong_snipe};
 use super::{RoomCandidateQuery, SigGroup, SigPair};
 
@@ -41,7 +41,7 @@ fn fill_concrete_crews(
     (sim_a, sim_b, actual_fill_a, actual_fill_b)
 }
 
-fn bonus_fingerprint(ops: &[OperatorInput], spec: &RoomSpec, mask: u64) -> u64 {
+fn bonus_fingerprint(ops: &[ResolvedOperator], spec: &RoomSpec, mask: u64) -> u64 {
     let mut vals = [0u16; 3];
     let mut cnt = 0usize;
     let mut m = mask;

@@ -6,12 +6,12 @@ import {
   type OperatorSlug,
 } from "#lib/domains/operators/operators.gen";
 import {
-  ensureCombatCatalog,
-  getCombatCatalog,
-  getCombatOperator,
-  isCombatCatalogLoaded,
-  type CombatElement,
-} from "./catalog";
+  ensureWeaponsMeta,
+  getOperatorWeaponPrefs,
+  getWeaponMeta,
+  isWeaponsMetaLoaded,
+} from "#lib/domains/weapons/catalog";
+import type { CombatElement } from "./catalog";
 import { createSlotUserInput } from "./loadout";
 import type { CombatRosterEntry, RoleIntent, SlotUserInput } from "./types";
 
@@ -129,14 +129,13 @@ function resolvePreviewWeaponId(
   opId: OperatorId,
   overrideWeaponId?: string,
 ): string {
-  if (!isCombatCatalogLoaded()) return overrideWeaponId ?? "";
-  const catalog = getCombatCatalog();
-  if (overrideWeaponId && catalog.weapons[overrideWeaponId]) {
+  if (!isWeaponsMetaLoaded()) return overrideWeaponId ?? "";
+  if (overrideWeaponId && getWeaponMeta(overrideWeaponId)) {
     return overrideWeaponId;
   }
-  const catOp = getCombatOperator(opId);
-  if (!catOp) return "";
-  return catOp.recommendedWeapons[0] ?? catOp.defaultWeaponId ?? "";
+  const prefs = getOperatorWeaponPrefs(opId);
+  if (!prefs) return "";
+  return prefs.recommended[0] ?? prefs.default ?? "";
 }
 
 function buildMemberPreview(
@@ -147,7 +146,7 @@ function buildMemberPreview(
   const opId = OPERATOR_ID[spec.slug];
   const meta = OPERATOR_META[opId];
   const weaponId = resolvePreviewWeaponId(opId, spec.overrideWeaponId);
-  const wpn = isCombatCatalogLoaded() ? getCombatCatalog().weapons[weaponId] : undefined;
+  const wpn = isWeaponsMetaLoaded() ? getWeaponMeta(weaponId) : undefined;
   const isMainControl = pinnedMainId ? opId === pinnedMainId : slotIndex === 0;
   return {
     slotIndex,
@@ -178,7 +177,7 @@ export function buildSquadMemberPreviewsFromIds(
     const id = operatorIds[i];
     const meta = OPERATOR_META[id];
     const weaponId = resolvePreviewWeaponId(id);
-    const wpn = isCombatCatalogLoaded() ? getCombatCatalog().weapons[weaponId] : undefined;
+    const wpn = isWeaponsMetaLoaded() ? getWeaponMeta(weaponId) : undefined;
     const isMain = mainControlOperatorId ? id === mainControlOperatorId : i === 0;
     out.push({
       slotIndex: i,
@@ -257,7 +256,7 @@ export async function ensureCombatPresets(): Promise<readonly CombatSquadPreset[
   if (presetsCache) return presetsCache;
   if (!presetsPromise) {
     presetsPromise = Promise.all([
-      ensureCombatCatalog(),
+      ensureWeaponsMeta(),
       loadJsonModule<readonly RawSquadPresetDef[]>(() => import("#lib/data/combat-presets.json")),
     ])
       .then(([, defs]) => {

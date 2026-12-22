@@ -4,7 +4,7 @@ use super::super::super::physics::{
     ASSIST_MOOD, EPS, RoomKind, RoomSpec, Timeline, crew_stats_mask, fast_clue_score_from_sigs,
     op_bonus_for_room, op_mood_down_for_room, resolve_clue_weights, shift_work_upper_bound,
 };
-use super::super::super::types::OperatorInput;
+use super::super::super::types::ResolvedOperator;
 use super::super::RoomCandidate;
 use super::expand::expand_assist_bucket;
 use super::{CrewMember, RoomCandidateQuery, SigGroup, SigPair, enumerate_subsets};
@@ -101,7 +101,7 @@ fn collect_non_relevant_fillers(query: &RoomCandidateQuery<'_>, forbidden: u64) 
         .collect()
 }
 
-fn clue_sig_of(ops: &[OperatorInput], mask: u64, is_guest: bool) -> u32 {
+fn clue_sig_of(ops: &[ResolvedOperator], mask: u64, is_guest: bool) -> u32 {
     if !is_guest {
         return 0;
     }
@@ -123,7 +123,7 @@ fn clue_sig_of(ops: &[OperatorInput], mask: u64, is_guest: bool) -> u32 {
     sig
 }
 
-fn build_sig_groups(ops: &[OperatorInput], spec: &RoomSpec, subs: &[u64]) -> Vec<SigGroup> {
+fn build_sig_groups(ops: &[ResolvedOperator], spec: &RoomSpec, subs: &[u64]) -> Vec<SigGroup> {
     let slots = spec.slots as usize;
     let is_guest = spec.kind == RoomKind::Guest;
     let mut map: FxHashMap<(i64, i64, u32), usize> = FxHashMap::default();

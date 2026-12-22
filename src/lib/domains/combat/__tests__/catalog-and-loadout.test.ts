@@ -37,7 +37,6 @@ describe("combat catalog, presets, nullable override loadout, and structured ico
     const rank4Desc = interpolateGameDesc(
       sword6.skills[2]?.rawDesc,
       sword6.skills[2]?.ranks[3],
-      sword6.skills[2]?.desc,
     );
     expect(rank4Desc).toContain("25.6%");
     expect(rank4Desc).toContain("120.0%");

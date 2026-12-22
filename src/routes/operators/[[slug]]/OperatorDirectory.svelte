@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { ELEMENT_COLORS, ELEMENT_LABELS, getCombatCatalog } from "#lib/domains/combat/catalog";
+  import { ELEMENT_COLORS, ELEMENT_LABELS } from "#lib/domains/combat/catalog";
   import type { CombatElement } from "#lib/domains/combat/types";
   import { getAllAtlasOperatorIds } from "#lib/domains/operators/atlas";
-  import type { OperatorId } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref } from "#lib/routes";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
@@ -49,12 +49,11 @@
   let ownedFilter = $state<"all" | "owned" | "unowned">("all");
 
   const allIds = $derived(getAllAtlasOperatorIds());
-  const combatOps = $derived(getCombatCatalog().operators);
 
   const filteredIds = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return allIds.filter((id) => {
-      const op = combatOps[id];
+      const op = OPERATOR_META[id];
       if (!op) return false;
       const isOwned = Boolean(rosterStore.roster[id]?.owned);
       if (elemFilter !== "ALL" && op.element !== elemFilter) return false;
@@ -62,7 +61,7 @@
       if (ownedFilter === "owned" && !isOwned) return false;
       if (ownedFilter === "unowned" && isOwned) return false;
       if (!q) return true;
-      const hay = `${op.name} ${op.enName} ${ELEMENT_LABELS[op.element]} ${
+      const hay = `${op.name} ${op.enName} ${ELEMENT_LABELS[op.element as CombatElement]} ${
         WEAPON_TYPE_LABEL[op.weaponType] ?? ""
       }`.toLowerCase();
       return hay.includes(q);
@@ -97,7 +96,7 @@
       <div class="ef-empty">没有匹配的干员</div>
     {:else}
       {#each filteredIds as id (id)}
-        {const op = $derived(combatOps[id]!)}
+        {const op = $derived(OPERATOR_META[id])}
         {const active = $derived(id === selectedOperatorId)}
         {const owned = $derived(Boolean(rosterStore.roster[id]?.owned))}
         <a
@@ -115,7 +114,7 @@
               </span>
             </div>
             <div class="dir-item-sub">
-              <span style:color={ELEMENT_COLORS[op.element]}>{ELEMENT_LABELS[op.element]}</span>
+              <span style:color={ELEMENT_COLORS[op.element as CombatElement]}>{ELEMENT_LABELS[op.element as CombatElement]}</span>
               <span>{WEAPON_TYPE_LABEL[op.weaponType] ?? ""}</span>
             </div>
           </div>

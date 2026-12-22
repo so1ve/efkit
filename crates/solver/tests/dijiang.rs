@@ -1,68 +1,23 @@
 use std::time::Instant;
 
+use endfield_solver::combat::operators::OperatorId;
 use endfield_solver::dijiang::solver::solve;
 use endfield_solver::dijiang::types::*;
 
-fn load_real_operators() -> Vec<OperatorInput> {
-    let raw = include_str!("../../../src/lib/data/ship-data.json");
-    let v: serde_json::Value = serde_json::from_str(raw).unwrap();
-    let mut ops = Vec::new();
-    for o in v["operators"].as_array().unwrap() {
-        let skills = o["shipSkills"].as_array();
-        if skills.map(|a| a.is_empty()).unwrap_or(true) {
-            continue;
-        }
-        let mut op = OperatorInput {
-            id: o["charId"].as_str().unwrap().to_string(),
-            name: o["name"].as_str().unwrap().to_string(),
+fn load_real_operators() -> Vec<OperatorRosterInput> {
+    OperatorId::ALL
+        .iter()
+        .filter(|&&op| op != OperatorId::Endministrator)
+        .map(|&op| OperatorRosterInput {
+            id: op.as_char_id().to_string(),
+            owned: true,
             elite: 4,
-            ..Default::default()
-        };
-        for s in skills.unwrap() {
-            let room_type = s["roomType"].as_u64().unwrap_or(99);
-            let eff = &s["effect"];
-            let key = eff["key"].as_str().unwrap_or("");
-            let desc = s["desc"].as_str().unwrap_or("");
-            let rate = eff["rate"].as_f64().unwrap_or(0.0);
-            match (room_type, key) {
-                (0, "MoodRecoveryAll") => op.center_recovery = op.center_recovery.max(rate),
-                (1, "RoomMoodConsumeDown") => op.mfg_mood_down = op.mfg_mood_down.max(rate),
-                (1, "ManufactureEfficiencyUp") => {
-                    if desc.contains("干员经验") {
-                        op.mfg_op_exp = op.mfg_op_exp.max(rate);
-                    } else if desc.contains("武器经验") {
-                        op.mfg_wp_exp = op.mfg_wp_exp.max(rate);
-                    }
-                }
-                (2, "RoomMoodConsumeDown") => op.grow_mood_down = op.grow_mood_down.max(rate),
-                (2, "GrowSpeedUp") => {
-                    if desc.contains("晶植") {
-                        op.grow_crystal = op.grow_crystal.max(rate);
-                    } else if desc.contains("菌类") {
-                        op.grow_fungus = op.grow_fungus.max(rate);
-                    } else if desc.contains("矿物") {
-                        op.grow_mineral = op.grow_mineral.max(rate);
-                    }
-                }
-                (3 | 5, "ClueEfficiencyUp") => op.guest_efficiency = op.guest_efficiency.max(rate),
-                (3 | 5, "RoomMoodConsumeDown") => op.guest_mood_down = op.guest_mood_down.max(rate),
-                (3 | 5, "ClueProbabilityUp") => {
-                    let c = eff["clueIndex"].as_u64().unwrap_or(0) as u8;
-                    let t = eff["tier"].as_u64().unwrap_or(1) as u8;
-                    if (1..=7).contains(&c) && t > op.clue_tier {
-                        op.clue_index = c;
-                        op.clue_tier = t;
-                    }
-                }
-                _ => {}
-            }
-        }
-        ops.push(op);
-    }
-    ops
+            active_skill_ids: None,
+        })
+        .collect()
 }
 
-fn default_full_input(ops: Vec<OperatorInput>) -> SolveInput {
+fn default_full_input(ops: Vec<OperatorRosterInput>) -> SolveInput {
     SolveInput {
         operators: ops,
         levels: FacilityLevels {
@@ -99,10 +54,10 @@ fn test_full_roster_maxed_and_clue7_avoided() {
     assert_eq!(
         ops.len(),
         35,
-        "Should include all 35 schedulable operators including 小刻 & 米米诺"
+        "Should include all 35 schedulable operators including Kay & Mimino"
     );
-    assert!(ops.iter().any(|o| o.name == "小刻"));
-    assert!(ops.iter().any(|o| o.name == "米米诺"));
+    assert!(ops.iter().any(|o| o.id == OperatorId::Kay.as_char_id()));
+    assert!(ops.iter().any(|o| o.id == OperatorId::Mimino.as_char_id()));
 
     let input = default_full_input(ops);
 
@@ -147,7 +102,7 @@ fn test_full_roster_maxed_and_clue7_avoided() {
     );
     assert!(
         (center.recovery_a - 0.48).abs() < 1e-6 && (center.recovery_b - 0.48).abs() < 1e-6,
-        "With 6 +16% operators including 米米诺, center should reach +48% / +48%"
+        "With 6 +16% operators including Mimino, center should reach +48% / +48%"
     );
     assert_eq!(
         center.hour, 12,
@@ -159,7 +114,6 @@ fn test_full_roster_maxed_and_clue7_avoided() {
         "Clue 7 should NOT be boosted in Balanced16 mode!"
     );
     assert!(out.production.total_exp_sanity > 90.0);
-    // Verify every room has exact 24h mood curves
     for r in &out.rooms {
         assert_eq!(r.mood_curves.len(), r.a.len() + r.b.len());
         for curve in &r.mood_curves {
@@ -202,7 +156,6 @@ fn test_full_roster_with_friend_assist() {
 #[test]
 fn test_clue_snipe_zero_loss_frees_center_ops_and_strong_snipe_boosts_target() {
     let ops = load_real_operators();
-    // 1) Zero-loss snipe for Clues 1 & 2: Center should free 阿列什(1) & 艾维文娜(2) using 卡契尔(+12%)!
     let zero_loss_in = SolveInput {
         clue_policy: CluePolicy {
             mode: ClueBalanceMode::Balanced16,
@@ -228,7 +181,6 @@ fn test_clue_snipe_zero_loss_frees_center_ops_and_strong_snipe_boosts_target() {
         zl_guest.daily_eq_hours,
         zl.production.total_exp_sanity
     );
-    // Zero production loss: still full 95.72 sanity and 95.04 clue eq hours!
     assert!((zl.production.total_exp_sanity - 95.72).abs() < 0.05);
     assert!((zl_guest.daily_eq_hours - 95.04).abs() < 0.05);
     let zl_boosters: Vec<u8> = zl
@@ -245,7 +197,6 @@ fn test_clue_snipe_zero_loss_frees_center_ops_and_strong_snipe_boosts_target() {
         zl_boosters
     );
 
-    // 2) Strong snipe for Clue 4 (余烬): puts 余烬 in Reception Room's long shift and dramatically boosts Clue 4!
     let strong_in = SolveInput {
         clue_policy: CluePolicy {
             mode: ClueBalanceMode::Balanced16,
