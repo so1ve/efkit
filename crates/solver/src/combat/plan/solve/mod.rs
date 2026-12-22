@@ -1,223 +1,520 @@
+mod context;
+mod eval;
 mod finalize;
 mod loadout_opt;
-mod session;
-mod shard_exec;
 
 pub(crate) use self::finalize::replay_combat;
-pub use self::shard_exec::{SolveShardResult, SolveShardTask};
 
-use std::cell::RefCell;
-use std::sync::Arc;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use serde::{Deserialize, Serialize};
+use crate::combat::api::{
+    CombatSolveRequest, CombatSolveResponse, DerivedMovePolicyMode, GearScope,
+    InstructionActionKind, ProgramInstruction, RoleIntent, ScenarioMode, TierKey,
+    TierSolutionReport,
+};
+use crate::combat::build::domain::count_charge_pieces;
+use crate::combat::plan::beam::SynthesizedProgram;
+use crate::combat::plan::contract::TacticalHypothesis;
+use crate::par_map;
 
-use crate::combat::api::{CombatSolveRequest, CombatSolveResponse};
+use self::context::SolveContext;
+use self::eval::{
+    DeepFinalistJob, FastScreenJob, eval_beam_spec, eval_deep_finalist, eval_fast_screen,
+    eval_pinned_hypothesis, try_weapon_upgrade_for_winner,
+};
+use self::finalize::{
+    ALL_TIERS, CarryOverSolution, ProgSigKey, ProgStepSig, WinningNative,
+    apply_carry_over_and_build_spec, build_final_tier_report, build_prog_sig, is_clean_report,
+    tier_charge_cushion,
+};
+use self::loadout_opt::LoadoutOptOutcome;
 
-use self::session::{ParallelSolveSession, SolveSessionStep};
-use self::shard_exec::{SharedSolveEnv, execute_solve_shard};
-
-#[cfg(not(target_arch = "wasm32"))]
-fn execute_shards_native_parallel(
-    env: &SharedSolveEnv,
-    tasks: &[SolveShardTask],
-) -> Vec<SolveShardResult> {
-    let n_tasks = tasks.len();
-    if n_tasks <= 1 {
-        return tasks.iter().map(|t| execute_solve_shard(env, t)).collect();
-    }
-    let max_threads = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(1, 8))
-        .unwrap_or(4)
-        .min(n_tasks);
-    if max_threads <= 1 {
-        return tasks.iter().map(|t| execute_solve_shard(env, t)).collect();
-    }
-    let next_idx = std::sync::atomic::AtomicUsize::new(0);
-    let results: Vec<std::sync::Mutex<Option<SolveShardResult>>> =
-        (0..n_tasks).map(|_| std::sync::Mutex::new(None)).collect();
-    std::thread::scope(|s| {
-        for _ in 0..max_threads {
-            s.spawn(|| {
-                loop {
-                    let i = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if i >= n_tasks {
-                        break;
-                    }
-                    let out = execute_solve_shard(env, &tasks[i]);
-                    *results[i].lock().unwrap() = Some(out);
-                }
-            });
-        }
-    });
-    results
-        .into_iter()
-        .map(|m| m.into_inner().unwrap().expect("shard result missing"))
-        .collect()
+struct ScreenedCandidate {
+    rank_val: f64,
+    hyp_idx: usize,
+    ctrl_slot: u8,
+    program: Vec<ProgramInstruction>,
 }
 
-#[cfg(target_arch = "wasm32")]
-fn solve_combat_serial(req: &CombatSolveRequest) -> CombatSolveResponse {
-    let env = match SharedSolveEnv::build(req) {
-        Ok(e) => Arc::new(e),
-        Err(msg) => return CombatSolveResponse::err(msg),
-    };
-    let mut session = ParallelSolveSession::new(Arc::clone(&env));
-    let mut step = session.start();
-    while let SolveSessionStep::Pending(tasks) = step {
-        let results: Vec<SolveShardResult> =
-            tasks.iter().map(|t| execute_solve_shard(&env, t)).collect();
-        step = session.resume(results);
+struct SolveCacheState {
+    sims_evaluated: u32,
+    beam_cand_cache: FxHashMap<(u8, u8, u8), Vec<SynthesizedProgram>>,
+    fast_screen_cache: FxHashMap<ProgSigKey, LoadoutOptOutcome>,
+    deep_opt_cache: FxHashMap<ProgSigKey, LoadoutOptOutcome>,
+    std_winner_pair: Option<(usize, u8)>,
+    carry_over_solutions: Vec<CarryOverSolution>,
+}
+
+impl SolveCacheState {
+    fn new() -> Self {
+        Self {
+            sims_evaluated: 0,
+            beam_cand_cache: FxHashMap::default(),
+            fast_screen_cache: FxHashMap::default(),
+            deep_opt_cache: FxHashMap::default(),
+            std_winner_pair: None,
+            carry_over_solutions: Vec::new(),
+        }
     }
-    match step {
-        SolveSessionStep::Done(resp) => *resp,
-        SolveSessionStep::Pending(_) => unreachable!(),
+
+    fn synth_tier_for(
+        &self,
+        ctx: &SolveContext<'_>,
+        tier: TierKey,
+        hyp_idx: usize,
+        ctrl_slot: u8,
+    ) -> TierKey {
+        let prep = &ctx.prepared_hyps[hyp_idx];
+        if tier == TierKey::Easy {
+            TierKey::Easy
+        } else if !prep.has_zsp_cancel {
+            TierKey::Limit
+        } else if tier == TierKey::Standard {
+            TierKey::Standard
+        } else if self
+            .std_winner_pair
+            .is_none_or(|w| w == (hyp_idx, ctrl_slot))
+        {
+            TierKey::Limit
+        } else {
+            TierKey::Standard
+        }
     }
+
+    fn candidates_for(
+        &self,
+        ctx: &SolveContext<'_>,
+        tier: TierKey,
+        hyp_idx: usize,
+        ctrl_slot: u8,
+    ) -> Vec<SynthesizedProgram> {
+        let prep = &ctx.prepared_hyps[hyp_idx];
+        let synth_tier = self.synth_tier_for(ctx, tier, hyp_idx, ctrl_slot);
+        let bkey = (hyp_idx as u8, ctrl_slot, synth_tier as u8);
+        let mut candidates = self.beam_cand_cache.get(&bkey).cloned().unwrap_or_default();
+        if tier == TierKey::Easy {
+            // Also include clean non-cancel candidates from Standard's beam so Easy preserves >= 90-95%
+            // real DPS under its +9% charge cushion and >= 1.0s slack margin whenever pure 1-round
+            // templates are suboptimal for a squad.
+            let std_st = self.synth_tier_for(ctx, TierKey::Standard, hyp_idx, ctrl_slot);
+            if let Some(std_cands) =
+                self.beam_cand_cache
+                    .get(&(hyp_idx as u8, ctrl_slot, std_st as u8))
+            {
+                for c in std_cands {
+                    if !c.has_zero_sp_cancel || c.has_preferred_policy {
+                        candidates.push(c.clone());
+                    }
+                }
+            }
+        }
+        if tier == TierKey::Limit
+            && prep.has_zsp_cancel
+            && synth_tier == TierKey::Limit
+            && let Some(std_cands) =
+                self.beam_cand_cache
+                    .get(&(hyp_idx as u8, ctrl_slot, TierKey::Standard as u8))
+        {
+            candidates.extend(std_cands.iter().cloned());
+        }
+        if matches!(tier, TierKey::Standard | TierKey::Limit)
+            && ctx.req.scenario == ScenarioMode::Sustained
+            && let Some(easy_cands) =
+                self.beam_cand_cache
+                    .get(&(hyp_idx as u8, ctrl_slot, TierKey::Easy as u8))
+        {
+            candidates.extend(easy_cands.iter().cloned());
+        }
+        candidates
+    }
+
+    fn ensure_beams_for_tiers(&mut self, ctx: &SolveContext<'_>, tiers: &[TierKey]) {
+        let mut specs = Vec::new();
+        let mut seen: FxHashSet<(u8, u8, u8)> = FxHashSet::default();
+        for &tier in tiers {
+            for (hyp_idx, prep) in ctx.prepared_hyps.iter().enumerate() {
+                for &ctrl_slot in &prep.ctrl_candidates {
+                    let synth_tier = self.synth_tier_for(ctx, tier, hyp_idx, ctrl_slot);
+                    let bkey = (hyp_idx as u8, ctrl_slot, synth_tier as u8);
+                    if !self.beam_cand_cache.contains_key(&bkey) && seen.insert(bkey) {
+                        specs.push((hyp_idx, ctrl_slot, synth_tier));
+                    }
+                }
+            }
+        }
+        if specs.is_empty() {
+            return;
+        }
+        let results = par_map(&specs, |&(hyp_idx, ctrl_slot, synth_tier)| {
+            eval_beam_spec(ctx, hyp_idx, ctrl_slot, synth_tier)
+        });
+        for (bkey, programs) in results {
+            self.beam_cand_cache.insert(bkey, programs);
+        }
+    }
+
+    fn ensure_fast_screen_for_tier(
+        &mut self,
+        ctx: &SolveContext<'_>,
+        tier: TierKey,
+        cushion_milli: u16,
+    ) {
+        let mut jobs = Vec::new();
+        let mut queued: FxHashSet<ProgSigKey> = FxHashSet::default();
+        for (hyp_idx, hyp) in ctx.hypotheses.iter().enumerate() {
+            let prep = &ctx.prepared_hyps[hyp_idx];
+            for &ctrl_slot in &prep.ctrl_candidates {
+                for cand in self.candidates_for(ctx, tier, hyp_idx, ctrl_slot) {
+                    if tier != TierKey::Limit
+                        && cand.has_zero_sp_cancel
+                        && !cand.has_preferred_policy
+                    {
+                        continue;
+                    }
+                    let sig = build_prog_sig(&cand.program);
+                    let skey = ProgSigKey {
+                        hyp_idx: hyp_idx as u8,
+                        ctrl_slot,
+                        cushion_milli,
+                        sig: sig.clone(),
+                    };
+                    if self.fast_screen_cache.contains_key(&skey) {
+                        continue;
+                    }
+                    if let Some(reused) = find_reusable_zero_chg(
+                        &self.fast_screen_cache,
+                        hyp,
+                        hyp_idx,
+                        ctrl_slot,
+                        cushion_milli,
+                        &sig,
+                    ) {
+                        self.fast_screen_cache.insert(skey, reused);
+                        continue;
+                    }
+                    if queued.insert(skey.clone()) {
+                        jobs.push(FastScreenJob {
+                            skey,
+                            raw_program: cand.program,
+                        });
+                    }
+                }
+            }
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        let outcomes = par_map(&jobs, |job| eval_fast_screen(ctx, job));
+        for out in outcomes {
+            self.sims_evaluated += out.sims;
+            self.fast_screen_cache
+                .entry(out.skey)
+                .or_insert(out.loadout);
+        }
+    }
+
+    fn rank_screened_for_tier(
+        &self,
+        ctx: &SolveContext<'_>,
+        tier: TierKey,
+        cushion_milli: u16,
+    ) -> Vec<ScreenedCandidate> {
+        let req = ctx.req;
+        let mut global_screened = Vec::new();
+        let user_has_prefer = req
+            .derived_policies
+            .iter()
+            .any(|dp| dp.mode == DerivedMovePolicyMode::Prefer);
+
+        for (hyp_idx, prep) in ctx.prepared_hyps.iter().enumerate() {
+            for &ctrl_slot in &prep.ctrl_candidates {
+                for cand in self.candidates_for(ctx, tier, hyp_idx, ctrl_slot) {
+                    if tier != TierKey::Limit
+                        && cand.has_zero_sp_cancel
+                        && !cand.has_preferred_policy
+                    {
+                        continue;
+                    }
+                    let skey = ProgSigKey {
+                        hyp_idx: hyp_idx as u8,
+                        ctrl_slot,
+                        cushion_milli,
+                        sig: build_prog_sig(&cand.program),
+                    };
+                    let Some((_, ad_prog, ad_dps, _)) = self.fast_screen_cache.get(&skey) else {
+                        continue;
+                    };
+                    let ad_dps = *ad_dps;
+                    let pref_rank_boost = if user_has_prefer && cand.has_preferred_policy {
+                        ad_dps * 0.12
+                    } else {
+                        0.0
+                    };
+                    let rank_val = match tier {
+                        TierKey::Easy => {
+                            (ad_dps + pref_rank_boost)
+                                * if cand.has_tail_variation { 0.975 } else { 1.0 }
+                                - (ad_prog.len() as f64) * 35.0
+                        }
+                        TierKey::Standard => {
+                            let explicit_sub_ults: f64 = req
+                                .squad
+                                .iter()
+                                .enumerate()
+                                .take(4)
+                                .filter(|(_, inp)| inp.role_intent == RoleIntent::SubCore)
+                                .map(|(si, _)| {
+                                    let has_u = ad_prog.iter().any(|p| {
+                                        p.slot as usize == si
+                                            && p.action == InstructionActionKind::Ultimate
+                                    });
+                                    if has_u { ad_dps * 0.14 } else { 0.0 }
+                                })
+                                .sum();
+                            ad_dps + pref_rank_boost + explicit_sub_ults
+                                - (ad_prog.len() as f64) * 12.0
+                        }
+                        TierKey::Limit => ad_dps + pref_rank_boost,
+                    };
+                    global_screened.push(ScreenedCandidate {
+                        rank_val,
+                        hyp_idx,
+                        ctrl_slot,
+                        program: ad_prog.clone(),
+                    });
+                }
+            }
+        }
+        global_screened.sort_by(|a, b| b.rank_val.total_cmp(&a.rank_val));
+        global_screened
+    }
+
+    fn run_deep_finalists(
+        &mut self,
+        ctx: &SolveContext<'_>,
+        tier: TierKey,
+        cushion_milli: u16,
+        screened: &[ScreenedCandidate],
+    ) -> Option<WinningNative> {
+        let top_screen_val = screened.first().map(|x| x.rank_val).unwrap_or(0.0);
+        let fin_cap = 2;
+        let mut cursor = 0usize;
+        let mut seen_fin_keys: Vec<ProgSigKey> = Vec::with_capacity(4);
+        let mut best_native: Option<WinningNative> = None;
+
+        loop {
+            let mut batch: Vec<DeepFinalistJob<'_>> = Vec::new();
+            while cursor < screened.len() {
+                let best_is_clean = best_native
+                    .as_ref()
+                    .is_some_and(|w| is_clean_report(&w.report));
+                if seen_fin_keys.len() >= 4 {
+                    break;
+                }
+                if seen_fin_keys.len() >= fin_cap && best_is_clean {
+                    break;
+                }
+                let entry = &screened[cursor];
+                if !seen_fin_keys.is_empty()
+                    && best_is_clean
+                    && entry.rank_val < top_screen_val * 0.96
+                {
+                    break;
+                }
+                if !batch.is_empty()
+                    && (seen_fin_keys.len() >= fin_cap || entry.rank_val < top_screen_val * 0.96)
+                {
+                    break;
+                }
+
+                cursor += 1;
+                let sig = build_prog_sig(&entry.program);
+                let dkey = ProgSigKey {
+                    hyp_idx: entry.hyp_idx as u8,
+                    ctrl_slot: entry.ctrl_slot,
+                    cushion_milli,
+                    sig: sig.clone(),
+                };
+                if seen_fin_keys.contains(&dkey) {
+                    continue;
+                }
+                seen_fin_keys.push(dkey.clone());
+
+                let hyp = &ctx.hypotheses[entry.hyp_idx];
+                let precomputed_base = if let Some(cached) = self.deep_opt_cache.get(&dkey) {
+                    Some(cached.clone())
+                } else if let Some(reused) = find_reusable_zero_chg(
+                    &self.deep_opt_cache,
+                    hyp,
+                    entry.hyp_idx,
+                    entry.ctrl_slot,
+                    cushion_milli,
+                    &sig,
+                ) {
+                    self.deep_opt_cache.insert(dkey.clone(), reused.clone());
+                    Some(reused)
+                } else {
+                    None
+                };
+
+                batch.push(DeepFinalistJob {
+                    tier,
+                    hyp_idx: entry.hyp_idx,
+                    ctrl_slot: entry.ctrl_slot,
+                    cushion_milli,
+                    dkey,
+                    cand_prog: &entry.program,
+                    precomputed_base,
+                });
+
+                if seen_fin_keys.len() >= fin_cap {
+                    break;
+                }
+            }
+
+            if batch.is_empty() {
+                break;
+            }
+
+            let outcomes = par_map(&batch, |job| eval_deep_finalist(ctx, job));
+            for out in outcomes {
+                if let Some(bopt) = out.base_opt {
+                    self.deep_opt_cache.entry(out.dkey).or_insert(bopt);
+                }
+                self.sims_evaluated += out.sims;
+                if best_native
+                    .as_ref()
+                    .is_none_or(|prev| out.winner.obj > prev.obj)
+                {
+                    best_native = Some(out.winner);
+                }
+            }
+        }
+
+        best_native
+    }
+}
+
+fn find_reusable_zero_chg(
+    cache: &FxHashMap<ProgSigKey, LoadoutOptOutcome>,
+    hyp: &TacticalHypothesis,
+    hyp_idx: usize,
+    ctrl_slot: u8,
+    cushion_milli: u16,
+    sig: &[ProgStepSig],
+) -> Option<LoadoutOptOutcome> {
+    ALL_TIERS
+        .into_iter()
+        .map(|t| (tier_charge_cushion(t) * 1000.0).round() as u16)
+        .filter(|&prev_cm| prev_cm > cushion_milli)
+        .find_map(|prev_cm| {
+            let prev_key = ProgSigKey {
+                hyp_idx: hyp_idx as u8,
+                ctrl_slot,
+                cushion_milli: prev_cm,
+                sig: sig.to_vec(),
+            };
+            cache.get(&prev_key).and_then(|res| {
+                // NEVER reuse a higher-cushion cache entry if it failed cushion feasibility
+                // or dropped steps during dry-run sanitization!
+                if !res.3 {
+                    return None;
+                }
+                let unconstrained_zero_chg =
+                    res.0.iter().zip(hyp.universes.iter()).all(|(inp, uopt)| {
+                        uopt.as_ref().is_none_or(|u| u.is_fully_locked)
+                            || (count_charge_pieces(&inp.equip_ids) == 0
+                                && inp
+                                    .equip_ids
+                                    .iter()
+                                    .filter(|id| id.contains("suit_usp02"))
+                                    .count()
+                                    < 3)
+                    });
+                unconstrained_zero_chg.then(|| res.clone())
+            })
+        })
+}
+
+fn solve_pinned_program(
+    ctx: &SolveContext<'_>,
+    sims_evaluated: &mut u32,
+) -> Option<TierSolutionReport> {
+    ctx.req.pinned_program.as_ref()?;
+    let hyp_indices: Vec<usize> = (0..ctx.hypotheses.len()).collect();
+    let results = par_map(&hyp_indices, |&hyp_idx| {
+        eval_pinned_hypothesis(ctx, hyp_idx)
+    });
+    let mut best_pinned: Option<(bool, f64, TierSolutionReport)> = None;
+    for (feas, dps, rep, sims) in results {
+        *sims_evaluated += sims;
+        if best_pinned
+            .as_ref()
+            .is_none_or(|(bf, bd, _)| (feas && !*bf) || (feas == *bf && dps > *bd))
+        {
+            best_pinned = Some((feas, dps, rep));
+        }
+    }
+    best_pinned.map(|(_, _, rep)| rep)
 }
 
 pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
-    #[cfg(target_arch = "wasm32")]
-    {
-        solve_combat_serial(req)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let env = match SharedSolveEnv::build(req) {
-            Ok(e) => Arc::new(e),
-            Err(msg) => return CombatSolveResponse::err(msg),
-        };
-        let mut session = ParallelSolveSession::new(Arc::clone(&env));
-        let mut step = session.start();
-        while let SolveSessionStep::Pending(tasks) = step {
-            let results = execute_shards_native_parallel(&env, &tasks);
-            step = session.resume(results);
-        }
-        match step {
-            SolveSessionStep::Done(resp) => *resp,
-            SolveSessionStep::Pending(_) => unreachable!(),
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CoordinatorStepWire {
-    pub ok: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    pub done: bool,
-    #[serde(default)]
-    pub tasks: Vec<SolveShardTask>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub response: Option<CombatSolveResponse>,
-}
-
-impl CoordinatorStepWire {
-    pub fn err(msg: impl Into<String>) -> Self {
-        Self {
-            ok: false,
-            error: Some(msg.into()),
-            done: true,
-            tasks: Vec::new(),
-            response: None,
-        }
-    }
-
-    fn from_step(step: SolveSessionStep) -> Self {
-        match step {
-            SolveSessionStep::Pending(tasks) => Self {
-                ok: true,
-                error: None,
-                done: false,
-                tasks,
-                response: None,
-            },
-            SolveSessionStep::Done(resp) => Self {
-                ok: resp.ok,
-                error: resp.error.clone(),
-                done: true,
-                tasks: Vec::new(),
-                response: Some(*resp),
-            },
-        }
-    }
-}
-
-thread_local! {
-    static WORKER_SOLVE_ENV: RefCell<Option<(u32, Arc<SharedSolveEnv>)>> = const { RefCell::new(None) };
-    static COORDINATOR_SESSION: RefCell<Option<(u32, ParallelSolveSession)>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn session_start(session_id: u32, req: &CombatSolveRequest) -> CoordinatorStepWire {
-    let env = match SharedSolveEnv::build(req) {
-        Ok(e) => Arc::new(e),
-        Err(msg) => return CoordinatorStepWire::err(msg),
+    let ctx = match SolveContext::build(req) {
+        Ok(c) => c,
+        Err(msg) => return CombatSolveResponse::err(msg),
     };
-    WORKER_SOLVE_ENV.with(|cell| {
-        *cell.borrow_mut() = Some((session_id, Arc::clone(&env)));
-    });
-    let mut session = ParallelSolveSession::new(env);
-    let step = session.start();
-    let wire = CoordinatorStepWire::from_step(step);
-    COORDINATOR_SESSION.with(|cell| {
-        *cell.borrow_mut() = if wire.done {
-            None
-        } else {
-            Some((session_id, session))
-        };
-    });
-    wire
-}
 
-pub(crate) fn session_resume(
-    session_id: u32,
-    results: Vec<SolveShardResult>,
-) -> CoordinatorStepWire {
-    COORDINATOR_SESSION.with(|cell| {
-        let mut borrow = cell.borrow_mut();
-        let Some((active_id, ref mut session)) = *borrow else {
-            return CoordinatorStepWire::err("活跃求解会话不存在或已结束");
-        };
-        if active_id != session_id {
-            return CoordinatorStepWire::err("求解会话 ID 已过期");
-        }
-        let step = session.resume(results);
-        let wire = CoordinatorStepWire::from_step(step);
-        if wire.done {
-            *borrow = None;
-        }
-        wire
-    })
-}
+    let mut state = SolveCacheState::new();
+    let pinned_solution = solve_pinned_program(&ctx, &mut state.sims_evaluated);
 
-pub(crate) fn seed_worker_env(session_id: u32, req: &CombatSolveRequest) -> Result<(), String> {
-    let already_seeded = WORKER_SOLVE_ENV.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .is_some_and(|(sid, _)| *sid == session_id)
-    });
-    if already_seeded {
-        return Ok(());
+    // Pre-synthesize Easy + Standard beams upfront in one parallel batch (Easy inspects Standard's
+    // clean non-cancel candidates, and for non-cancel squads Standard's beam IS Limit's beam).
+    state.ensure_beams_for_tiers(&ctx, &[TierKey::Easy, TierKey::Standard]);
+
+    let mut tier_final_specs = Vec::with_capacity(ALL_TIERS.len());
+    for tier in ALL_TIERS {
+        let cushion = tier_charge_cushion(tier);
+        let cushion_milli = (cushion * 1000.0).round() as u16;
+
+        state.ensure_beams_for_tiers(&ctx, &[tier]);
+        state.ensure_fast_screen_for_tier(&ctx, tier, cushion_milli);
+
+        let screened = state.rank_screened_for_tier(&ctx, tier, cushion_milli);
+        let mut best_native = state.run_deep_finalists(&ctx, tier, cushion_milli, &screened);
+
+        if req.gear_scope == GearScope::WeaponsAndEquips
+            && let Some(ref mut winner) = best_native
+        {
+            try_weapon_upgrade_for_winner(&ctx, tier, cushion, winner, &mut state.sims_evaluated);
+        }
+
+        let (spec, winner_pair) = apply_carry_over_and_build_spec(
+            &ctx,
+            tier,
+            cushion,
+            best_native,
+            &mut state.carry_over_solutions,
+            &mut state.sims_evaluated,
+        );
+        if tier == TierKey::Standard {
+            state.std_winner_pair = winner_pair;
+        }
+        tier_final_specs.push(spec);
     }
-    let env = Arc::new(SharedSolveEnv::build(req)?);
-    WORKER_SOLVE_ENV.with(|cell| {
-        *cell.borrow_mut() = Some((session_id, env));
-    });
-    Ok(())
-}
 
-pub(crate) fn exec_worker_shard(
-    session_id: u32,
-    task: &SolveShardTask,
-) -> Result<SolveShardResult, String> {
-    let env = WORKER_SOLVE_ENV.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .and_then(|(sid, env)| (*sid == session_id).then(|| Arc::clone(env)))
+    let tiers_out = par_map(&tier_final_specs, |spec| {
+        build_final_tier_report(&ctx, spec)
     });
-    let Some(env) = env else {
-        return Err(format!("Worker 未缓存会话 {session_id} 的求解上下文"));
-    };
-    Ok(execute_solve_shard(&env, task))
+
+    CombatSolveResponse {
+        ok: true,
+        error: None,
+        tiers: tiers_out,
+        pinned_solution,
+        derived_policies: ctx.derived_policies,
+        sims_evaluated: state.sims_evaluated,
+        search_complete: true,
+    }
 }
 
 #[cfg(test)]

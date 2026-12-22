@@ -83,9 +83,9 @@ import {
   computeCombatTablesAsync,
   replayCombatAsync,
   solveCombatAsync,
-  warmCombatPool,
+  warmCombatWorker,
   type CombatSolveStats,
-} from "#lib/domains/combat/worker-pool";
+} from "#lib/domains/combat/combat-worker-client";
 import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 import { rosterStore } from "./roster.svelte";
@@ -314,7 +314,7 @@ class CombatStore {
     }
     this.catalogReady = true;
     if (browser) {
-      warmCombatPool();
+      warmCombatWorker();
     }
   }
 
@@ -474,7 +474,7 @@ class CombatStore {
   }
 
   /**
-   * Computes theorycraft tables asynchronously inside the aux Worker (never blocks main thread!).
+   * Computes theorycraft tables asynchronously inside the combat Worker (never blocks main thread!).
    */
   async loadTablesForSlot(focusSlot: number, force = false): Promise<void> {
     if (!browser || !isCombatCatalogLoaded()) return;

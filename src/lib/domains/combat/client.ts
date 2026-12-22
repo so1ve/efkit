@@ -6,7 +6,6 @@ import {
 } from "#lib/wasm/endfield_solver.js";
 import {
   ensureWasmReady,
-  getCompiledWasmModule,
   initWasmSync,
   isWasmReady,
 } from "#lib/wasm-loader";
@@ -23,7 +22,6 @@ import type {
 
 export {
   ensureWasmReady,
-  getCompiledWasmModule,
   initWasmSync,
   isWasmReady,
 };

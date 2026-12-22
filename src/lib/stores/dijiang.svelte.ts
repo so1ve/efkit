@@ -23,7 +23,6 @@ import {
 import type { DijiangWorkerApi } from "#lib/domains/dijiang/dijiang.worker";
 import DijiangWorker from "#lib/domains/dijiang/dijiang.worker?worker";
 import { profileRosterToSolverEntries, type ProfileRosterMap } from "#lib/domains/roster/profile";
-import { getCompiledWasmModule } from "#lib/wasm-loader";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 import { rosterStore } from "./roster.svelte";
 
@@ -82,7 +81,6 @@ class DijiangStore {
 
   private worker: Worker | null = null;
   private rpc: BirpcReturn<DijiangWorkerApi, Record<string, never>> | null = null;
-  private wasmSent = false;
   private workerBusy = false;
   private reqSeq = 0;
   private initialized = false;
@@ -134,7 +132,6 @@ class DijiangStore {
         this.terminateWorker();
       };
       this.worker = w;
-      this.wasmSent = false;
       this.rpc = createBirpc<DijiangWorkerApi, Record<string, never>>(
         {},
         {
@@ -153,7 +150,6 @@ class DijiangStore {
     this.worker?.terminate();
     this.worker = null;
     this.rpc = null;
-    this.wasmSent = false;
     this.workerBusy = false;
   }
 
@@ -208,11 +204,8 @@ class DijiangStore {
     };
 
     const isDailyBaseline = cfg.cluePolicy.snipe_clues.length === 0 && !overrideLocks;
-    const wasmMod = !this.wasmSent ? (getCompiledWasmModule() ?? undefined) : undefined;
-    if (wasmMod) this.wasmSent = true;
-
     try {
-      const output = await rpc.solve(payload, wasmMod);
+      const output = await rpc.solve(payload);
       if (seq !== this.reqSeq) return;
       this.workerBusy = false;
       this.solving = false;
@@ -262,11 +255,8 @@ class DijiangStore {
       assignments,
     };
 
-    const wasmMod = !this.wasmSent ? (getCompiledWasmModule() ?? undefined) : undefined;
-    if (wasmMod) this.wasmSent = true;
-
     try {
-      const output = await rpc.evaluate(payload, wasmMod);
+      const output = await rpc.evaluate(payload);
       if (seq !== this.reqSeq) return;
       if (!output.ok) {
         this.lastError = output.error ?? "手动排班方案不合法";

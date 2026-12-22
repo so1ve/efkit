@@ -3,6 +3,39 @@ pub mod dijiang;
 
 use wasm_bindgen::prelude::*;
 
+#[cfg(target_arch = "wasm32")]
+pub use wasm_bindgen_rayon::init_thread_pool;
+
+#[cfg(target_arch = "wasm32")]
+static WASM_THREAD_POOL_READY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn mark_thread_pool_ready() {
+    WASM_THREAD_POOL_READY.store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn par_map<T: Sync, R: Send, F: Fn(&T) -> R + Sync + Send>(items: &[T], f: F) -> Vec<R> {
+    use rayon::prelude::*;
+
+    if items.len() <= 1 {
+        return items.iter().map(f).collect();
+    }
+    items.par_iter().map(f).collect()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn par_map<T: Sync, R: Send, F: Fn(&T) -> R + Sync + Send>(items: &[T], f: F) -> Vec<R> {
+    use rayon::prelude::*;
+
+    if items.len() <= 1 || !WASM_THREAD_POOL_READY.load(std::sync::atomic::Ordering::Acquire) {
+        return items.iter().map(f).collect();
+    }
+    items.par_iter().map(f).collect()
+}
+
 #[wasm_bindgen]
 pub fn compute_combat_panels_json(input_json: &str) -> String {
     let out = match serde_json::from_str::<combat::api::ComputePanelsRequest>(input_json) {
@@ -26,46 +59,6 @@ pub fn solve_combat_json(input_json: &str) -> String {
         Err(err) => combat::api::CombatSolveResponse::err(format!("战斗求解参数解析失败: {err}")),
     };
     serde_json::to_string(&out).unwrap()
-}
-
-#[wasm_bindgen]
-pub fn combat_solve_session_start_json(session_id: u32, input_json: &str) -> String {
-    let out = match serde_json::from_str::<combat::api::CombatSolveRequest>(input_json) {
-        Ok(req) => combat::solve_session_start(session_id, &req),
-        Err(err) => combat::CoordinatorStepWire::err(format!("分片会话参数解析失败: {err}")),
-    };
-    serde_json::to_string(&out).unwrap()
-}
-
-#[wasm_bindgen]
-pub fn combat_solve_session_resume_json(session_id: u32, results_json: &str) -> String {
-    let out = match serde_json::from_str::<Vec<combat::SolveShardResult>>(results_json) {
-        Ok(results) => combat::solve_session_resume(session_id, results),
-        Err(err) => combat::CoordinatorStepWire::err(format!("分片结果解析失败: {err}")),
-    };
-    serde_json::to_string(&out).unwrap()
-}
-
-#[wasm_bindgen]
-pub fn combat_seed_worker_env_json(session_id: u32, input_json: &str) -> String {
-    let res = serde_json::from_str::<combat::api::CombatSolveRequest>(input_json)
-        .map_err(|e| format!("Worker请求解析失败: {e}"))
-        .and_then(|req| combat::seed_worker_solve_env(session_id, &req));
-    match res {
-        Ok(()) => serde_json::json!({ "ok": true }).to_string(),
-        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
-    }
-}
-
-#[wasm_bindgen]
-pub fn combat_exec_solve_shard_json(session_id: u32, task_json: &str) -> String {
-    let res = serde_json::from_str::<combat::SolveShardTask>(task_json)
-        .map_err(|e| format!("分片任务解析失败: {e}"))
-        .and_then(|task| combat::exec_worker_solve_shard(session_id, &task));
-    match res {
-        Ok(out) => serde_json::to_string(&out).unwrap(),
-        Err(e) => serde_json::json!({ "error": e }).to_string(),
-    }
 }
 
 #[wasm_bindgen]

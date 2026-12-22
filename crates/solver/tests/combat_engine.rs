@@ -855,25 +855,23 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
 }
 
 #[test]
-fn test_parallel_vs_serial_deterministic_parity() {
+fn test_rayon_solve_deterministic_across_repeated_runs() {
     let target = default_target();
 
     let cases = [
         (
-            101u32,
             "祀汤诀梨(KeepWeapons)",
             vec![mk_op("祀"), mk_op("汤汤"), mk_op("诀"), mk_op("梨诺")],
             GearScope::KeepWeapons,
         ),
         (
-            102u32,
             "庄佩诀梨(WeaponsAndEquips)",
             vec![mk_op("庄方宜"), mk_op("佩丽卡"), mk_op("诀"), mk_op("梨诺")],
             GearScope::WeaponsAndEquips,
         ),
     ];
 
-    for (session_id, label, squad, gear_scope) in cases {
+    for (label, squad, gear_scope) in cases {
         let req = CombatSolveRequest {
             squad,
             target: target.clone(),
@@ -884,40 +882,33 @@ fn test_parallel_vs_serial_deterministic_parity() {
             derived_policies: Vec::new(),
             pinned_program: None,
         };
-        let t_par = Instant::now();
-        let par_resp = combat::solve(&req);
-        let par_ms = t_par.elapsed().as_secs_f64() * 1000.0;
-
-        let t_ser = Instant::now();
-        combat::seed_worker_solve_env(session_id, &req).unwrap();
-        let mut step = combat::solve_session_start(session_id, &req);
-        assert!(step.ok, "session_start failed on {label}: {:?}", step.error);
-        while !step.done {
-            let results: Vec<combat::SolveShardResult> = step
-                .tasks
-                .iter()
-                .map(|task| combat::exec_worker_solve_shard(session_id, task).unwrap())
-                .collect();
-            step = combat::solve_session_resume(session_id, results);
+        let t0 = Instant::now();
+        let first = combat::solve(&req);
+        let first_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        assert!(first.ok, "solve failed on {label}: {:?}", first.error);
+        assert!(first.search_complete, "search_complete false on {label}");
+        assert!(first.sims_evaluated > 0, "sims_evaluated == 0 on {label}");
+        assert_eq!(first.tiers.len(), 3, "expected 3 tiers on {label}");
+        for tier in &first.tiers {
             assert!(
-                step.ok,
-                "session_resume failed on {label}: {:?}",
-                step.error
+                tier.elapsed_dps > 0.0 && !tier.program.is_empty(),
+                "invalid tier {:?} on {label}",
+                tier.tier
             );
         }
-        let ser_resp = step.response.expect("final session response");
-        let ser_ms = t_ser.elapsed().as_secs_f64() * 1000.0;
+        let first_json = serde_json::to_string(&first).unwrap();
 
-        let par_json = serde_json::to_string(&par_resp).unwrap();
-        let ser_json = serde_json::to_string(&ser_resp).unwrap();
+        for run_idx in 1..=2 {
+            let repeat = combat::solve(&req);
+            let repeat_json = serde_json::to_string(&repeat).unwrap();
+            assert_eq!(
+                first_json, repeat_json,
+                "Rayon parallel solve differed on {label} (run #{run_idx})"
+            );
+        }
         println!(
-            "[PARITY {label}] serial={ser_ms:.1}ms | parallel={par_ms:.1}ms ({:.2}x) | sims={}",
-            ser_ms / par_ms.max(0.1),
-            par_resp.sims_evaluated
-        );
-        assert_eq!(
-            par_json, ser_json,
-            "Multi-threaded and serial sharded session solver output differed on {label}"
+            "[RAYON DETERMINISM {label}] elapsed={first_ms:.1}ms | sims={}",
+            first.sims_evaluated
         );
     }
 }

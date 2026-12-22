@@ -10,27 +10,21 @@ import {
 } from "./types";
 
 export type DijiangWorkerApi = {
-  solve(
-    payload: SolveInput,
-    wasmModule?: WebAssembly.Module,
-  ): Promise<DijiangSolveOutput>;
-  evaluate(
-    payload: EvaluateInput,
-    wasmModule?: WebAssembly.Module,
-  ): Promise<DijiangSolveOutput>;
+  solve(payload: SolveInput): Promise<DijiangSolveOutput>;
+  evaluate(payload: EvaluateInput): Promise<DijiangSolveOutput>;
 };
 
 const api: DijiangWorkerApi = {
-  async solve(payload, wasmModule) {
-    await ensureWasmReady(wasmModule);
+  async solve(payload) {
+    await ensureWasmReady();
     const t0 = performance.now();
     const raw = solve_json(JSON.stringify(payload));
     const elapsed_ms = Math.round((performance.now() - t0) * 100) / 100;
     const parsed = JSON.parse(raw) as SolveOutput;
     return normalizeDijiangSolveOutput(parsed, elapsed_ms);
   },
-  async evaluate(payload, wasmModule) {
-    await ensureWasmReady(wasmModule);
+  async evaluate(payload) {
+    await ensureWasmReady();
     const t0 = performance.now();
     const raw = evaluate_manual_json(JSON.stringify(payload));
     const elapsed_ms = Math.round((performance.now() - t0) * 100) / 100;

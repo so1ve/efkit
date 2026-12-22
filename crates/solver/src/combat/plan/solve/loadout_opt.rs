@@ -519,25 +519,33 @@ impl<'a> LoadoutOptCtx<'a> {
             }
 
             let auras = collect_team_panel_auras(&self.best_inputs);
-            let orig_wid = self.best_inputs[slot_idx].weapon_id.clone();
-            let orig_eqs = self.best_inputs[slot_idx].equip_ids.clone();
-            let mut best_wpn_choice: Option<(String, [String; 4])> = None;
+            let orig_wid = &self.best_inputs[slot_idx].weapon_id;
+            let orig_eqs = &self.best_inputs[slot_idx].equip_ids;
+            let trial_wids: Vec<String> =
+                w_cands.into_iter().filter(|wid| wid != orig_wid).collect();
 
-            for wid in w_cands {
-                if wid == orig_wid {
-                    continue;
-                }
+            let base_inputs = &self.best_inputs;
+            let req = self.req;
+            let req_eff = self.req_charge_effs[slot_idx];
+            let sens = &self.slot_sens[slot_idx];
+            let anom = self.slot_anom[slot_idx];
+            let team_dmg = self.probe_team_dmg;
+            let force_stance = self.force_stances[slot_idx];
+            let active_prog = &self.active_prog;
+            let sched_ults = &self.sched_ults;
+
+            let evals = crate::par_map(&trial_wids, |wid| {
                 let mut adapted_eqs =
                     univ.shortlist_feasible_tuples_by_sensitivity(&ShortlistQuery {
-                        base_slot: &self.best_inputs[slot_idx],
-                        weapon_id: &wid,
-                        req_eff: self.req_charge_effs[slot_idx],
-                        role: self.req.hyp.roles[slot_idx],
-                        sens: &self.slot_sens[slot_idx],
-                        anomaly_procs: self.slot_anom[slot_idx],
-                        team_total_damage: self.probe_team_dmg,
+                        base_slot: &base_inputs[slot_idx],
+                        weapon_id: wid,
+                        req_eff,
+                        role: req.hyp.roles[slot_idx],
+                        sens,
+                        anomaly_procs: anom,
+                        team_total_damage: team_dmg,
                         team_auras: &auras,
-                        force_stance: self.force_stances[slot_idx],
+                        force_stance,
                         per_suit_cap: 1,
                     });
                 adapted_eqs.truncate(1);
@@ -545,45 +553,49 @@ impl<'a> LoadoutOptCtx<'a> {
                     adapted_eqs.push(orig_eqs.clone());
                 }
 
-                self.best_inputs[slot_idx].weapon_id.clone_from(&wid);
+                let mut trial_inputs = base_inputs.clone();
+                trial_inputs[slot_idx].weapon_id.clone_from(wid);
+                let mut local_sims = 0u32;
+                let mut scored = Vec::with_capacity(adapted_eqs.len());
                 for eqs in adapted_eqs {
-                    self.best_inputs[slot_idx].equip_ids = eqs.clone();
-                    if let Some(p) = compute_single_slot_panel(&self.best_inputs[slot_idx], &auras)
-                    {
-                        if !panel_satisfies_suit_lock(&self.best_inputs[slot_idx], &p) {
+                    trial_inputs[slot_idx].equip_ids = eqs.clone();
+                    if let Some(p) = compute_single_slot_panel(&trial_inputs[slot_idx], &auras) {
+                        if !panel_satisfies_suit_lock(&trial_inputs[slot_idx], &p) {
                             continue;
                         }
-                        if p.report.ult_charge_eff + 1e-4 < self.req_charge_effs[slot_idx]
-                            && !self.req.preserve_exact_program
-                        {
+                        if p.report.ult_charge_eff + 1e-4 < req_eff && !req.preserve_exact_program {
                             continue;
                         }
                     }
-                    let panels = compute_squad_panels(&self.best_inputs);
-                    let sq = self
-                        .req
+                    let panels = compute_squad_panels(&trial_inputs);
+                    let sq = req
                         .squad_template
-                        .instantiate_with_roles(&panels, &self.req.hyp.roles);
-                    *self.sims_counter += 1;
+                        .instantiate_with_roles(&panels, &req.hyp.roles);
+                    local_sims += 1;
                     let sim = execute_program(
                         &sq,
-                        self.req.target,
-                        self.req.scenario,
-                        self.req.horizon_ms,
-                        self.req.controller_slot,
-                        &self.active_prog,
+                        req.target,
+                        req.scenario,
+                        req.horizon_ms,
+                        req.controller_slot,
+                        active_prog,
                     );
-                    if let Some(sc) = score_real_sim(
-                        self.req,
-                        &self.best_inputs,
-                        &sq,
-                        &self.active_prog,
-                        &sim,
-                        &self.sched_ults,
-                    ) && sc > self.best_score + 1e-5
+                    if let Some(sc) =
+                        score_real_sim(req, &trial_inputs, &sq, active_prog, &sim, sched_ults)
                     {
+                        scored.push((sc, wid.clone(), eqs));
+                    }
+                }
+                (local_sims, scored)
+            });
+
+            let mut best_wpn_choice: Option<(String, [String; 4])> = None;
+            for (local_sims, scored) in evals {
+                *self.sims_counter += local_sims;
+                for (sc, wid, eqs) in scored {
+                    if sc > self.best_score + 1e-5 {
                         self.best_score = sc;
-                        best_wpn_choice = Some((wid.clone(), eqs));
+                        best_wpn_choice = Some((wid, eqs));
                     }
                 }
             }
@@ -592,9 +604,6 @@ impl<'a> LoadoutOptCtx<'a> {
                 self.best_inputs[slot_idx].weapon_id = w_id;
                 self.best_inputs[slot_idx].equip_ids = w_eq;
                 changed_wpn_mask |= 1u8 << slot_idx;
-            } else {
-                self.best_inputs[slot_idx].weapon_id = orig_wid;
-                self.best_inputs[slot_idx].equip_ids = orig_eqs;
             }
         }
 

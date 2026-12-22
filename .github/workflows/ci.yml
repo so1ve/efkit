@@ -17,14 +17,12 @@ jobs:
   rust-test:
     name: Rust Lint, Bindings & Tests
     runs-on: ubuntu-latest
-    env:
-      RUSTUP_TOOLCHAIN: stable
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
           components: rustfmt, clippy
 
@@ -48,8 +46,6 @@ jobs:
   web-test:
     name: Web & WASM Tests
     runs-on: ubuntu-latest
-    env:
-      RUSTUP_TOOLCHAIN: stable
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -67,9 +63,10 @@ jobs:
         run: node scripts/codegen-operators.mjs --check && npm run check:operators
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
           targets: wasm32-unknown-unknown
+          components: rust-src
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2

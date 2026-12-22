@@ -17,7 +17,6 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     env:
-      RUSTUP_TOOLCHAIN: stable
       CF_SEND_TELEMETRY: "false"
     steps:
       - name: Checkout
@@ -33,9 +32,10 @@ jobs:
         run: npm ci
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
           targets: wasm32-unknown-unknown
+          components: rust-src
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
