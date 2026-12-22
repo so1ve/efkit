@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { EnhancedImg } from "#lib/components/ui";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import {
     getEquipById,
     resolveEquipIcon,
     resolveEquipPartIcon,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { getEquipStatChips } from "../equip-helpers";
 

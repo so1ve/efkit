@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
+import { computeGoalCost, selectOperatorsByItem } from "#lib/domains/planner/cost";
 import {
   applyGoalPreset,
-  computeGoalCost,
-  computePlannerSummary,
   createGoalForOperator,
   defaultPlannerState,
   sanitizeGoal,
   sanitizePlannerState,
-  selectOperatorsByItem,
-} from "#lib/domains/planner";
-import { createDefaultProfileRoster, sanitizeProfileEntry } from "#lib/domains/roster";
+} from "#lib/domains/planner/goal";
+import { computePlannerSummary } from "#lib/domains/planner/summary";
+import { createDefaultProfileRoster, sanitizeProfileEntry } from "#lib/domains/roster/profile";
 
 describe("planner domain calculations (target-only goals + live roster baseline)", () => {
   it("keys goals by canonical OperatorId with no synthetic id or cur* mirror", () => {

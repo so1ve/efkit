@@ -1,27 +1,30 @@
 <script lang="ts">
   import { Swords } from "@lucide/svelte";
-  import { type EssenceRouteStop, type EssenceWeapon } from "#lib/domains/essence";
-  import type { ResolvedUpgradeGoal, UpgradeGoal } from "#lib/domains/planner";
-  import { essenceStore, plannerStore } from "#lib/stores";
-  import { Switch } from "#lib/components/ui";
-  import { StageLevelControl, WeaponEssenceBar, WeaponPicker } from "#lib/components/game";
+  import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
+  import WeaponEssenceBar from "#lib/components/game/WeaponEssenceBar.svelte";
+  import WeaponPicker from "#lib/components/game/WeaponPicker.svelte";
+  import Switch from "#lib/components/ui/Switch.svelte";
+  import type { EssenceWeapon } from "#lib/domains/essence/catalog";
+  import type { ResolvedUpgradeGoal, UpgradeGoal } from "#lib/domains/planner/goal";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
   import { BREAK_LABELS } from "#lib/utils/format";
+  import { usePlannerUi } from "./context";
 
   let {
     goal,
     resolved,
     essenceWeapon,
-    essenceStop,
-    essenceGraduated,
-    inEssenceList,
   }: {
     goal: UpgradeGoal;
     resolved: ResolvedUpgradeGoal;
     essenceWeapon?: EssenceWeapon;
-    essenceStop: EssenceRouteStop | null;
-    essenceGraduated: boolean;
-    inEssenceList: boolean;
   } = $props();
+
+  const ui = usePlannerUi();
+  const essenceStop = $derived(essenceWeapon ? ui.getEssenceStop(essenceWeapon.id) : null);
+  const essenceGraduated = $derived(essenceWeapon ? ui.essenceGradSet.has(essenceWeapon.id) : false);
+  const inEssenceList = $derived(essenceWeapon ? ui.essenceSelectedSet.has(essenceWeapon.id) : false);
 </script>
 
 <div class="gws-wrap">

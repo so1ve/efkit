@@ -1,22 +1,22 @@
 <script lang="ts">
   import { Check, Lock, Unlock } from "@lucide/svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import DragGrip from "#lib/components/ui/DragGrip.svelte";
+  import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
   import {
     getShipCatalogOperator,
     operatorRoomTag,
     operatorTagSummary,
-    type CatalogOperator,
-    type Category,
-    type RoomLock,
-  } from "#lib/domains/dijiang";
-  import { inspectOperator } from "#lib/stores";
+  } from "#lib/domains/dijiang/catalog";
+  import type { Category, RoomLock } from "#lib/domains/dijiang/types";
+  import { operatorAtlasHref } from "#lib/routes";
   import {
     efDraggable,
     efDropZone,
     type DijiangOperatorDragPayload,
   } from "#lib/utils/dnd.svelte";
   import { EMPTY_CELL, rarityColorVar } from "#lib/utils/format";
-  import { DragGrip, SearchablePicker } from "#lib/components/ui";
-  import { OperatorAvatar } from "#lib/components/game";
+  import { useDijiangUi } from "./context";
 
   let {
     roomKey,
@@ -26,10 +26,6 @@
     name,
     locked,
     changed,
-    candidates,
-    assignedLocation,
-    onToggleLock,
-    onSwap,
   }: {
     roomKey: RoomLock["room_key"];
     roomLabel: string;
@@ -38,11 +34,9 @@
     name: string;
     locked: boolean;
     changed: boolean;
-    candidates: readonly CatalogOperator[];
-    assignedLocation: ReadonlyMap<string, string>;
-    onToggleLock: () => void;
-    onSwap: (newName: string) => void;
   } = $props();
+
+  const ui = useDijiangUi();
 
   let open = $state(false);
   let query = $state("");
@@ -56,8 +50,8 @@
 
   const filteredCandidates = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return candidates;
-    return candidates.filter((c) =>
+    if (!q) return ui.candidates;
+    return ui.candidates.filter((c) =>
       `${c.name} ${c.enName} ${operatorTagSummary(c).join(" ")}`.toLowerCase().includes(q),
     );
   });
@@ -69,7 +63,7 @@
   {@attach efDropZone({
     accept: (p): p is DijiangOperatorDragPayload => p.channel === "dijiang-operator" && p.operatorName !== name,
     onStateChange: (s) => (isOver = s.isOver),
-    onDrop: (p) => onSwap(p.operatorName),
+    onDrop: (p) => ui.swapOperator(roomKey, shift, name, p.operatorName),
   })}
 >
   {#if changed}<span class="sb-chip-flag">换入</span>{/if}
@@ -98,7 +92,7 @@
     onSelect={(cand) => {
       open = false;
       query = "";
-      if (cand.name !== name) onSwap(cand.name);
+      if (cand.name !== name) ui.swapOperator(roomKey, shift, name, cand.name);
     }}
   >
     {#snippet trigger({ props })}
@@ -115,7 +109,7 @@
     {/snippet}
 
     {#snippet item({ item: cand, active })}
-      {const loc = $derived(assignedLocation.get(cand.name))}
+      {const loc = $derived(ui.assignedLocation.get(cand.name))}
       <div class={["ef-menu-item", active && "is-selected"]}>
         <span class="sb-cand">
           <OperatorAvatar name={cand.name} size="sm" />
@@ -130,9 +124,9 @@
     {/snippet}
 
     {#snippet footer()}
-      <button type="button" class="ef-btn ef-btn--xs sb-inspect-btn" onclick={() => { open = false; inspectOperator(name); }}>
+      <a href={operatorAtlasHref(name)} class="ef-btn ef-btn--xs sb-inspect-btn" onclick={() => (open = false)}>
         <span>查看「{name}」图鉴详情</span>
-      </button>
+      </a>
     {/snippet}
   </SearchablePicker>
 
@@ -141,7 +135,7 @@
     class={["sb-lock-btn", locked && "is-locked"]}
     aria-pressed={locked}
     aria-label={locked ? "取消锁定" : "锁定干员"}
-    onclick={onToggleLock}
+    onclick={() => ui.toggleOperatorLock(roomKey, shift, name)}
   >
     {#if locked}<Lock size={12} />{:else}<Unlock size={12} />{/if}
   </button>

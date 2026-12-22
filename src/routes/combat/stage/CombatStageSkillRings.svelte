@@ -1,12 +1,10 @@
 <script lang="ts">
-  import { EnhancedImg } from "#lib/components/ui";
-  import {
-    ELEM_PALETTES,
-    getCombatOperator,
-    resolveCueSkillIcon,
-    type OperatorCombatLoadout,
-    type PlaybackFrameSnapshot,
-  } from "#lib/domains/combat";
+  import { clamp } from "#lib/utils/math";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import { getCombatOperator, resolveCueSkillIcon } from "#lib/domains/combat/catalog";
+  import type { PlaybackFrameSnapshot } from "#lib/domains/combat/playback/interpolator";
+  import { ELEM_PALETTES } from "#lib/domains/combat/stage/primitives";
+  import type { OperatorCombatLoadout } from "#lib/domains/combat/types";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { describeArcPath } from "./arc";
 
@@ -30,7 +28,7 @@
     {const slotNum = $derived(sIdx + 1)}
     {const opMeta = $derived(getCombatOperator(slot.operatorId || nm))}
     {const elemCol = $derived(ELEM_PALETTES[opMeta?.element ?? "Physical"].mid)}
-    {const ultPct = $derived(Math.max(0, Math.min(100, frame.liveUltPctByOp[nm] ?? 0)))}
+    {const ultPct = $derived(clamp(frame.liveUltPctByOp[nm] ?? 0, 0, 100))}
     {const isActing = $derived(activeStep != null && activeStep.action !== "hold" && activeStep.operatorName === nm)}
     {const isCastingUlt = $derived(isActing && (activeStep?.action === "ultimate" || activeStep?.action === "ultimate_p2"))}
     {const isHoldingUltKey = $derived(isCastingUlt && activeStep?.action === "ultimate" && frame.ultHoldProgress > 0)}
@@ -70,7 +68,7 @@
                 <circle cx="19" cy="19" r="17" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.6" />
                 <circle cx="19" cy="19" r="17" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"
                   stroke-dasharray={2 * Math.PI * 17}
-                  stroke-dashoffset={2 * Math.PI * 17 * (1 - Math.max(0.08, p2State.remainSec / Math.max(1, p2State.totalSec)))}
+                  stroke-dashoffset={2 * Math.PI * 17 * (1 - clamp(p2State.remainSec / Math.max(1, p2State.totalSec), 0.08, 1))}
                   transform="rotate(-90 19 19)" />
               </svg>
               <svg viewBox="0 0 38 38" class="cssr-svg-abs cssr-spin" aria-hidden="true">
@@ -88,7 +86,7 @@
                 {/if}
                 <circle cx="15" cy="15" r="13.8" fill="none" stroke="rgba(255,255,255,0.5)" stroke-width="1.3"
                   stroke-dasharray={2 * Math.PI * 13.8}
-                  stroke-dashoffset={2 * Math.PI * 13.8 * (1 - Math.max(0, Math.min(1, p2State.remainSec / Math.max(1, p2State.totalSec))))}
+                  stroke-dashoffset={2 * Math.PI * 13.8 * (1 - clamp(p2State.remainSec / Math.max(1, p2State.totalSec), 0, 1))}
                   transform="rotate(-90 15 15)" />
               </svg>
               <EnhancedImg picture={ultIconPic} alt="" class="cssr-dim-ic" />
@@ -121,7 +119,7 @@
               <circle cx="14" cy="14" r="11.5" fill="rgba(20,24,31,0.9)" stroke="rgba(255,255,255,0.2)" stroke-width="2" />
               <circle cx="14" cy="14" r="11.5" fill="none" stroke={elemCol} stroke-width="2.5" stroke-linecap="round"
                 stroke-dasharray={2 * Math.PI * 11.5}
-                stroke-dashoffset={2 * Math.PI * 11.5 * (1 - Math.max(0, Math.min(1, activeUltDur.remainSec / Math.max(1, activeUltDur.totalSec))))} />
+                stroke-dashoffset={2 * Math.PI * 11.5 * (1 - clamp(activeUltDur.remainSec / Math.max(1, activeUltDur.totalSec), 0, 1))} />
             </svg>
             <EnhancedImg picture={ultIconPic} alt="" class="cssr-dur-ic" />
             <span class="cssr-dur-txt font-display-num">{Math.ceil(activeUltDur.remainSec)}s</span>

@@ -17,21 +17,19 @@
   } from "@lucide/svelte";
   import type { Component } from "svelte";
   import { ROUTE_BY_ID, type ToolRouteId } from "#lib/routes";
-  import {
-    combatStore,
-    dijiangStore,
-    essenceStore,
-    exportFullArchive,
-    importArchiveFile,
-    inventoryStore,
-    plannerStore,
-    rosterStore,
-    uiPrefs,
-  } from "#lib/stores";
-  import { Switch } from "#lib/components/ui";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-
-  let fileInputEl: HTMLInputElement | undefined = $state();
+  import Switch from "#lib/components/ui/Switch.svelte";
+  import {
+    exportFullArchive,
+    promptImportArchive,
+  } from "#lib/stores/archive-actions";
+  import { combatStore } from "#lib/stores/combat.svelte";
+  import { dijiangStore } from "#lib/stores/dijiang.svelte";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import { inventoryStore } from "#lib/stores/inventory.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import { uiPrefs } from "#lib/stores/ui-prefs.svelte";
 
   onMount(() => {
     const forceHub = page.url.searchParams.get("hub") === "1";
@@ -116,26 +114,11 @@
     },
   ]);
 
-  function handleImportFile(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = "";
-    if (!file) return;
-    void importArchiveFile(file);
-  }
 </script>
 
 <svelte:head>
   <title>efkit | 明日方舟：终末地工具箱</title>
 </svelte:head>
-
-<input
-  bind:this={fileInputEl}
-  type="file"
-  accept=".json,application/json"
-  class="sr-only"
-  onchange={handleImportFile}
-/>
 
 <section class="hub-page">
   <header class="hub-head">
@@ -210,7 +193,7 @@
         <Camera size={14} />
         <span>截图识别仓库</span>
       </a>
-      <button type="button" class="ef-btn ef-btn--sm" onclick={() => fileInputEl?.click()}>
+      <button type="button" class="ef-btn ef-btn--sm" onclick={() => void promptImportArchive()}>
         <Download size={14} />
         <span>导入档案</span>
       </button>

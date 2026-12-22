@@ -1,11 +1,11 @@
 <script lang="ts">
+  import type { OperatorPanelReport } from "#lib/domains/combat/api.gen";
   import {
     ATTR_LABELS,
     ELEMENT_COLORS,
     type CombatCatalogOperator,
-    type CombatElement,
-    type OperatorPanelReport,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
+  import type { CombatElement } from "#lib/domains/combat/types";
 
   interface StatRow {
     label: string;

@@ -5,7 +5,7 @@ import {
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
 import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
-import { clampInt } from "#lib/utils/math";
+import { clamp, clampInt } from "#lib/utils/math";
 import {
   defaultWeaponForOperator,
   getPlannerCatalog,
@@ -203,7 +203,7 @@ export function resolveGoalWithRoster(
 
   const tgtMaxSk = maxSkillForElite(targetElite);
   const targetSkills = goal.targetSkills.map((v, idx) =>
-    Math.max(curSkills[idx], Math.min(tgtMaxSk, v)),
+    clamp(v, curSkills[idx], tgtMaxSk),
   ) as [number, number, number, number];
 
   const rawTgtWpnLevel = Math.max(curWeaponLevel, goal.targetWeaponLevel);

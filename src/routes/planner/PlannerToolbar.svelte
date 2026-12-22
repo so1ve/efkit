@@ -1,11 +1,19 @@
 <script lang="ts">
   import { Check, Layers, LayoutGrid, Plus, RotateCcw } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
-  import { defaultPlannerState, getPlannerOperators, type GoalPresetId } from "#lib/domains/planner";
+  import { getPlannerOperators } from "#lib/domains/planner/catalog";
+  import type { GoalPresetId } from "#lib/domains/planner/constants";
+  import { defaultPlannerState } from "#lib/domains/planner/goal";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
-  import { dijiangStore, plannerStore, rosterStore } from "#lib/stores";
-  import { SearchablePicker, SegmentedControl, Switch, type FilterChipOption } from "#lib/components/ui";
-  import { OperatorAvatar, SquadPresetBrowser } from "#lib/components/game";
+  import { dijiangStore } from "#lib/stores/dijiang.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import type { FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
+  import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import Switch from "#lib/components/ui/Switch.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import SquadPresetBrowser from "#lib/components/game/SquadPresetBrowser.svelte";
   import { rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import { GOAL_PRESETS } from "./planner-presets";
 

@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { EnhancedImg } from "#lib/components/ui";
-  import {
-    getCombatCatalog,
-    isCombatCatalogLoaded,
-    type WeaponPotentialTierReport,
-    type WeaponTableRowReport,
-  } from "#lib/domains/combat";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import type {
+    WeaponPotentialTierReport,
+    WeaponTableRowReport,
+  } from "#lib/domains/combat/api.gen";
+  import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { formatWan, rarityColorVar } from "#lib/utils/format";
   import DeltaBarCell from "./DeltaBarCell.svelte";

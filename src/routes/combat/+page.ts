@@ -1,8 +1,8 @@
-import { getCombatPresetById } from "#lib/domains/combat";
-import { ensureEssenceCatalog } from "#lib/domains/essence";
+import { getCombatPresetById } from "#lib/domains/combat/presets";
+import { ensureEssenceCatalog } from "#lib/domains/essence/catalog";
 import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
-import { ensurePlannerCatalog } from "#lib/domains/planner";
-import { combatStore } from "#lib/stores";
+import { ensurePlannerCatalog } from "#lib/domains/planner/catalog";
+import { combatStore } from "#lib/stores/combat.svelte";
 import type { PageLoad } from "./$types";
 
 export const load: PageLoad = async ({ url }) => {

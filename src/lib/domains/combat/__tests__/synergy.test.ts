@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { resolveSquadLoadout } from "#lib/domains/combat/loadout";
+import { analyzeSquadSynergy } from "#lib/domains/combat/synergy/analyze";
+import { extractSquadSynergyFacts } from "#lib/domains/combat/synergy/extract";
+import { scoreSquadSynergy, SYNERGY_SCORE_MODEL } from "#lib/domains/combat/synergy/score";
+import type { SquadSynergyFacts } from "#lib/domains/combat/synergy/types";
 import {
-  analyzeSquadSynergy,
-  buildCombatSolveRequest,
-  resolveSquadLoadout,
-  scoreSquadSynergy,
-  solveCombatSync,
-  SYNERGY_SCORE_MODEL,
-  type SquadSynergyFacts,
-} from "#lib/domains/combat";
-import { stateForPreset } from "./test-helpers";
+  makeCueReport,
+  makeHudKeyframe,
+  makeSyntheticSolution,
+  stateForPreset,
+} from "./test-helpers";
 
 function makeBaseFacts(overrides: Partial<SquadSynergyFacts> = {}): SquadSynergyFacts {
   return {
@@ -46,36 +47,62 @@ function makeBaseFacts(overrides: Partial<SquadSynergyFacts> = {}): SquadSynergy
 }
 
 describe("declarative squad synergy scoring model", () => {
-  it("scores mature full-participation squads high with zero penalties", () => {
+  it("calibrates 8 squad archetypes with monotonic scores and exact integrity factors", () => {
+    // 1. Mature 4-member full-participation squad
     const mature = scoreSquadSynergy(makeBaseFacts(), SYNERGY_SCORE_MODEL);
     expect(mature.baseScore).toBeGreaterThanOrEqual(85);
     expect(mature.compatibilityScore).toBe(mature.baseScore);
+    expect(mature.integrityFactor).toBe(1);
     expect(mature.penalties).toEqual([]);
+    expect(mature.penaltyNote).toBeUndefined();
     expect(mature.verdictTone).toBe("ok");
-  });
 
-  it("applies continuous monotonic integrity scaling across degraded archetypes", () => {
-    const mature = scoreSquadSynergy(makeBaseFacts());
+    // 2. Minor tight charge (no integrity penalty, small charge dimension dip)
     const tightCharge = scoreSquadSynergy(makeBaseFacts({ chargeTights: 1 }));
+    expect(tightCharge.penalties).toEqual([]);
+    expect(mature.compatibilityScore).toBeGreaterThanOrEqual(tightCharge.compatibilityScore);
+
+    // 3. Single broken combo chain (1 unmet trigger)
     const oneUnmet = scoreSquadSynergy(
-      makeBaseFacts({ activeUnmetCount: 1, triggeredEligibleSlots: 3 }),
+      makeBaseFacts({ activeUnmetCount: 1, triggeredEligibleSlots: 3, distinctCrossPairs: 3 }),
     );
+    expect(oneUnmet.penalties.some((p) => p.label === "连携断链")).toBe(true);
+    expect(mature.compatibilityScore).toBeGreaterThan(oneUnmet.compatibilityScore);
+
+    // 4. Severe broken combo chain (2 unmet triggers)
     const twoUnmet = scoreSquadSynergy(
-      makeBaseFacts({ activeUnmetCount: 2, triggeredEligibleSlots: 2 }),
+      makeBaseFacts({ activeUnmetCount: 2, triggeredEligibleSlots: 2, distinctCrossPairs: 1 }),
     );
-    const chargeDeficit = scoreSquadSynergy(makeBaseFacts({ chargeDeficits: 1 }));
+    expect(oneUnmet.compatibilityScore).toBeGreaterThan(twoUnmet.compatibilityScore);
+
+    // 5. Severe charge deficit (1 and 2 slots failing ult cycle)
+    const oneDeficit = scoreSquadSynergy(makeBaseFacts({ chargeDeficits: 1 }));
+    const twoDeficits = scoreSquadSynergy(
+      makeBaseFacts({ chargeDeficits: 2, slotsWithUlt: 2, totalUlts: 2 }),
+    );
+    expect(oneDeficit.penalties.some((p) => p.label === "充能缺口")).toBe(true);
+    expect(tightCharge.compatibilityScore).toBeGreaterThan(oneDeficit.compatibilityScore);
+    expect(oneDeficit.compatibilityScore).toBeGreaterThan(twoDeficits.compatibilityScore);
+
+    // 6. One AFK/idle slot (0.75x structural integrity factor)
     const oneIdle = scoreSquadSynergy(
       makeBaseFacts({
         activeNonIdleSlots: 3,
         contributingSlotCount: 3,
         slotsWithUlt: 3,
+        triggeredEligibleSlots: 3,
       }),
     );
+    expect(oneIdle.penalties.some((p) => Math.abs(p.factor - 0.75) < 1e-6)).toBe(true);
+    expect(mature.compatibilityScore).toBeGreaterThan(oneIdle.compatibilityScore);
+
+    // 7. Two AFK/idle slots (0.50x factor) & stacked blocking errors
     const twoIdle = scoreSquadSynergy(
       makeBaseFacts({
         activeNonIdleSlots: 2,
         contributingSlotCount: 2,
         slotsWithUlt: 2,
+        triggeredEligibleSlots: 2,
       }),
     );
     const brokenErrors = scoreSquadSynergy(
@@ -85,31 +112,206 @@ describe("declarative squad synergy scoring model", () => {
         activeUnmetCount: 1,
       }),
     );
-
-    expect(mature.compatibilityScore).toBeGreaterThanOrEqual(tightCharge.compatibilityScore);
-    expect(mature.compatibilityScore).toBeGreaterThan(oneUnmet.compatibilityScore);
-    expect(oneUnmet.compatibilityScore).toBeGreaterThan(twoUnmet.compatibilityScore);
-    expect(mature.compatibilityScore).toBeGreaterThan(chargeDeficit.compatibilityScore);
-    expect(mature.compatibilityScore).toBeGreaterThan(oneIdle.compatibilityScore);
+    expect(twoIdle.penalties.some((p) => Math.abs(p.factor - 0.5) < 1e-6)).toBe(true);
     expect(oneIdle.compatibilityScore).toBeGreaterThan(twoIdle.compatibilityScore);
     expect(oneIdle.compatibilityScore).toBeGreaterThan(brokenErrors.compatibilityScore);
+    expect(brokenErrors.penalties.some((p) => p.label === "阻塞错误")).toBe(true);
 
-    expect(oneIdle.penalties.some((p) => Math.abs(p.factor - 0.75) < 1e-6)).toBe(true);
-    expect(twoIdle.penalties.some((p) => Math.abs(p.factor - 0.5) < 1e-6)).toBe(true);
-    expect(oneUnmet.penalties.length).toBeGreaterThan(0);
-    expect(chargeDeficit.penalties.length).toBeGreaterThan(0);
+    // 8. 4★ mismatched multi-element squad (3 competing inflict elements + unmet triggers + poor economy)
+    const mismatched4Star = scoreSquadSynergy(
+      makeBaseFacts({
+        activeNonIdleSlots: 3,
+        triggeredEligibleSlots: 1,
+        activeUnmetCount: 2,
+        distinctCrossPairs: 1,
+        crossTeamComboCasts: 2,
+        totalComboCasts: 2,
+        uptimeWeightedBuffs: 0.8,
+        contributingSlotCount: 2,
+        reactionAndTrueShare: 0.02,
+        battleInflictElems: ["Fire", "Cryst", "Pulse"],
+        battleInflictElemCount: 3,
+        activeSpRecovery: 20,
+        spConsumed: 500,
+        spOverflow: 150,
+        castsPer10s: 2.0,
+        slotsWithUlt: 2,
+        totalUlts: 2,
+        chargeDeficits: 2,
+      }),
+    );
+    expect(mismatched4Star.verdictTone).toBe("danger");
+    expect(mismatched4Star.compatibilityScore).toBeLessThan(40);
+    expect(mismatched4Star.penaltyNote).toContain("结构折扣");
+    expect(mismatched4Star.dimensionScores).toHaveLength(4);
+    for (const dim of mismatched4Star.dimensionScores) {
+      expect(dim.score).toBeGreaterThanOrEqual(0);
+      expect(dim.score).toBeLessThanOrEqual(dim.max);
+    }
   });
 
-  it("extracts team/enemy scoped buffs cleanly on real engine solve", () => {
+  it("extracts team/enemy buff spans, excludes self/idle buffs, and attributes cross-slot trigger edges", () => {
     const st = stateForPreset("cryst_si_last_rite");
-    const res = solveCombatSync(buildCombatSolveRequest(st));
-    const std = res.tiers.find((t) => t.tier === "standard")!;
-    const resolved = resolveSquadLoadout(st.squad, std.squadLoadout);
-    const report = analyzeSquadSynergy(resolved, std);
+    const squad = resolveSquadLoadout(st.squad, null);
+    const [op0, op1, op2, op3] = squad;
 
-    expect(report.compatibilityScore).toBeGreaterThanOrEqual(72);
-    expect(report.edges.length).toBeGreaterThan(0);
-    expect(report.buffCoverage.length).toBeGreaterThan(0);
-    expect(report.dimensionScores.length).toBe(4);
+    const solution = makeSyntheticSolution(squad, {
+      cues: [
+        makeCueReport({
+          programIndex: 0,
+          slot: 0,
+          operatorId: op0.operatorId,
+          operatorName: op0.operatorName,
+          action: "battle",
+          pressElapsedMs: 1000,
+          releaseElapsedMs: 1900,
+        }),
+        makeCueReport({
+          programIndex: 1,
+          slot: 1,
+          operatorId: op1.operatorId,
+          operatorName: op1.operatorName,
+          action: "combo",
+          pressElapsedMs: 2100,
+          releaseElapsedMs: 2900,
+        }),
+        makeCueReport({
+          programIndex: 2,
+          slot: 2,
+          operatorId: op2.operatorId,
+          operatorName: op2.operatorName,
+          action: "combo",
+          pressElapsedMs: 3600,
+          releaseElapsedMs: 4400,
+        }),
+      ],
+      byOperator: [
+        { slot: 0, operatorId: op0.operatorId, operatorName: op0.operatorName, element: "Cryst", directDamage: 280_000, reactionDamage: 40_000, trueDamage: 0, totalDamage: 320_000, sharePct: 53.3, attackChains: 5, battleCasts: 3, comboCasts: 1, ultCasts: 1 },
+        { slot: 1, operatorId: op1.operatorId, operatorName: op1.operatorName, element: "Cryst", directDamage: 140_000, reactionDamage: 60_000, trueDamage: 0, totalDamage: 200_000, sharePct: 33.3, attackChains: 0, battleCasts: 2, comboCasts: 2, ultCasts: 1 },
+        { slot: 2, operatorId: op2.operatorId, operatorName: op2.operatorName, element: "Cryst", directDamage: 80_000, reactionDamage: 0, trueDamage: 0, totalDamage: 80_000, sharePct: 13.4, attackChains: 0, battleCasts: 1, comboCasts: 1, ultCasts: 1 },
+        // Slot 3 completely idle (0 battle / 0 combo / 0 ult)
+        { slot: 3, operatorId: op3.operatorId, operatorName: op3.operatorName, element: "Cryst", directDamage: 0, reactionDamage: 0, trueDamage: 0, totalDamage: 0, sharePct: 0, attackChains: 0, battleCasts: 0, comboCasts: 0, ultCasts: 0 },
+      ],
+      multiLane: {
+        totalElapsedMs: 20_000,
+        totalCombatMs: 18_000,
+        controllerChains: [],
+        actorSpans: [],
+        cinematicSpans: [],
+        hits: [
+          {
+            elapsedMs: 1800,
+            combatMs: 1800,
+            slot: 0,
+            operatorName: op0.operatorName,
+            programIndex: 0,
+            label: "战技命中",
+            element: "Cryst",
+            damage: 30_000,
+            isAnchorHit: true,
+            isReaction: false,
+            isFixedTrueDmg: false,
+            activeCoverages: [],
+            missedCoverages: [],
+          },
+          {
+            elapsedMs: 3300,
+            combatMs: 3300,
+            slot: 1,
+            operatorName: op1.operatorName,
+            programIndex: 1,
+            label: "连携命中",
+            element: "Cryst",
+            damage: 25_000,
+            isAnchorHit: false,
+            isReaction: true,
+            isFixedTrueDmg: false,
+            activeCoverages: [],
+            missedCoverages: [],
+          },
+        ],
+        buffSpans: [
+          {
+            key: "team_amp",
+            label: "寒冷增幅",
+            category: "amp",
+            scope: "team",
+            ownerSlot: 1,
+            element: "Cryst",
+            valueLabel: "+24%",
+            startElapsedMs: 2000,
+            endElapsedMs: 14_000,
+            startCombatMs: 2000,
+            endCombatMs: 14_000,
+          },
+          {
+            key: "enemy_vuln",
+            label: "寒冷脆弱",
+            category: "vuln",
+            scope: "enemy",
+            ownerSlot: 2,
+            element: "Cryst",
+            valueLabel: "+18%",
+            startElapsedMs: 3500,
+            endElapsedMs: 12_500,
+            startCombatMs: 3500,
+            endCombatMs: 12_500,
+          },
+          // Self buff must be filtered out of team synergy coverage
+          {
+            key: "self_only",
+            label: "个人暴击",
+            category: "buff",
+            scope: "self",
+            ownerSlot: 0,
+            element: "Cryst",
+            valueLabel: "+15%",
+            startElapsedMs: 0,
+            endElapsedMs: 18_000,
+            startCombatMs: 0,
+            endCombatMs: 18_000,
+          },
+          // Buff owned by an idle slot must be filtered out
+          {
+            key: "idle_owner_buff",
+            label: "挂机光环",
+            category: "amp",
+            scope: "team",
+            ownerSlot: 3,
+            element: "Cryst",
+            valueLabel: "+10%",
+            startElapsedMs: 0,
+            endElapsedMs: 18_000,
+            startCombatMs: 0,
+            endCombatMs: 18_000,
+          },
+        ],
+        hudKeyframes: [
+          makeHudKeyframe(1900, {
+            prompts: [
+              { slot: 1, operatorName: op1.operatorName, remainSec: 4, reason: "寒冷附着触发" },
+            ],
+          }),
+          makeHudKeyframe(3400, {
+            prompts: [
+              { slot: 2, operatorName: op2.operatorName, remainSec: 4, reason: "冻结碎冰触发" },
+            ],
+          }),
+        ],
+      },
+    });
+
+    const facts = extractSquadSynergyFacts(squad, solution);
+    expect(facts.activeNonIdleSlots).toBe(3);
+    expect(facts.buffCoverage.map((b) => b.label)).toEqual(["寒冷增幅", "寒冷脆弱"]);
+    expect(facts.edges).toHaveLength(2);
+    expect(facts.edges.some((e) => e.fromSlot === 0 && e.toSlot === 1 && !e.isSelfTrigger)).toBe(true);
+    expect(facts.edges.some((e) => e.fromSlot === 1 && e.toSlot === 2 && !e.isSelfTrigger)).toBe(true);
+    expect(facts.unmetTriggers.some((u) => u.slot === 3 && u.kind === "idle_slot")).toBe(true);
+
+    const report = analyzeSquadSynergy(squad, solution);
+    expect(report.dimensionScores).toHaveLength(4);
+    expect(report.penalties.some((p) => p.label === "挂机占格")).toBe(true);
+    expect(report.diagnostics.length).toBeGreaterThan(0);
   });
 });

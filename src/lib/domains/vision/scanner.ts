@@ -1,3 +1,4 @@
+import { clampInt } from "#lib/utils/math";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import {
   ensurePlannerCatalog,
@@ -43,8 +44,8 @@ function cropToDataUrl(
 ): string {
   const sx = Math.max(0, Math.round(x));
   const sy = Math.max(0, Math.round(y));
-  const sw = Math.max(1, Math.min(canvas.width - sx, Math.round(w)));
-  const sh = Math.max(1, Math.min(canvas.height - sy, Math.round(h)));
+  const sw = clampInt(w, 1, canvas.width - sx, 1);
+  const sh = clampInt(h, 1, canvas.height - sy, 1);
   const out = document.createElement("canvas");
   out.width = sw;
   out.height = sh;

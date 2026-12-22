@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { buildEfkitArchive, parseImportedArchive } from "#lib/domains/archive";
-import { createDefaultCombatState } from "#lib/domains/combat";
-import { defaultDijiangConfig, parseRiicWebImport } from "#lib/domains/dijiang";
-import { defaultEssenceState } from "#lib/domains/essence";
+import { createDefaultCombatState } from "#lib/domains/combat/state";
+import { parseRiicWebImport } from "#lib/domains/dijiang/riic-import";
+import { defaultDijiangConfig } from "#lib/domains/dijiang/types";
+import { defaultEssenceState } from "#lib/domains/essence/catalog";
 import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
-import { createGoalForOperator, defaultPlannerState } from "#lib/domains/planner";
-import { createDefaultProfileRoster } from "#lib/domains/roster";
+import { createGoalForOperator, defaultPlannerState } from "#lib/domains/planner/goal";
+import { createDefaultProfileRoster } from "#lib/domains/roster/profile";
 
 describe("archive export/import & RIIC-Web import adapter", () => {
   it("round-trips full efkit-archive v2 losslessly", () => {

@@ -1,13 +1,9 @@
 <script lang="ts">
   import { ChevronDown, ChevronUp, ShieldAlert } from "@lucide/svelte";
-  import {
-    getEssenceCatalog,
-    prioritizeSpotCoverage,
-    recommendEssenceSpots,
-    termName,
-  } from "#lib/domains/essence";
-  import { essenceStore } from "#lib/stores";
-  import { EnhancedImg } from "#lib/components/ui";
+  import { getEssenceCatalog, termName } from "#lib/domains/essence/catalog";
+  import { prioritizeSpotCoverage, recommendEssenceSpots } from "#lib/domains/essence/route";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { rarityColorVar } from "#lib/utils/format";

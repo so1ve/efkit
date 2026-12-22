@@ -1,13 +1,16 @@
 <script lang="ts">
+  import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
   import { Camera, Trash2 } from "@lucide/svelte";
-  import { getPlannerCatalog, type CatalogItem } from "#lib/domains/planner";
-  import { inventoryStore, plannerStore } from "#lib/stores";
-  import { SearchInput, SegmentedControl } from "#lib/components/ui";
-  import { VisionImportModal } from "#lib/components/game";
+  import { getPlannerCatalog, type CatalogItem } from "#lib/domains/planner/catalog";
+  import { inventoryStore } from "#lib/stores/inventory.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import SearchInput from "#lib/components/ui/SearchInput.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import VisionImportModal from "#lib/components/game/VisionImportModal.svelte";
   import InventoryCategorySection from "./InventoryCategorySection.svelte";
 
   const GROUPS: readonly { id: CatalogItem["category"]; title: string }[] = [
@@ -71,7 +74,7 @@
     const clean: Record<string, number> =
       mergeMode === "replace"
         ? {}
-        : { ...($state.snapshot(inventoryStore.items) as Record<string, number>) };
+        : { ...snapshotClone(inventoryStore.items) };
     let written = 0;
     for (const [id, count] of Object.entries(updates)) {
       const v = Math.max(0, Math.round(count * 10) / 10);

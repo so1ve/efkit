@@ -1,15 +1,14 @@
 <script lang="ts">
   import { CheckCheck, Trash2 } from "@lucide/svelte";
-  import {
-    getPlannerCatalog,
-    getPlannerOperator,
-    type GoalCostBreakdown,
-    type ResolvedUpgradeGoal,
-    type UpgradeGoal,
-  } from "#lib/domains/planner";
-  import { inspectOperator, plannerStore, rosterStore } from "#lib/stores";
-  import { DragGrip, EnhancedImg } from "#lib/components/ui";
-  import { OperatorAvatar } from "#lib/components/game";
+  import { getPlannerCatalog, getPlannerOperator } from "#lib/domains/planner/catalog";
+  import type { GoalCostBreakdown } from "#lib/domains/planner/cost";
+  import type { ResolvedUpgradeGoal, UpgradeGoal } from "#lib/domains/planner/goal";
+  import { operatorAtlasHref } from "#lib/routes";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import DragGrip from "#lib/components/ui/DragGrip.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { rarityColorVar } from "#lib/utils/format";
@@ -63,24 +62,19 @@
         })}
     />
 
-    <button
-      type="button"
+    <a
+      href={operatorAtlasHref(goal.operatorId)}
       class="gs-avatar-btn"
       aria-label="查看 {resolved.operatorName} 图鉴"
-      onclick={() => inspectOperator(goal.operatorId)}
     >
       <OperatorAvatar name={goal.operatorId} size="md" />
-    </button>
+    </a>
 
     <div class="gs-meta">
       <div class="gs-name-line">
-        <button
-          type="button"
-          class="gs-name-btn"
-          onclick={() => inspectOperator(goal.operatorId)}
-        >
+        <a href={operatorAtlasHref(goal.operatorId)} class="gs-name-btn">
           {resolved.operatorName}
-        </button>
+        </a>
         {#if op}
           <span class="gs-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>
             {op.rarity}★
@@ -151,7 +145,7 @@
   }
   .gs-id { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
   .gs-drag-wrap { display: inline-flex; flex-shrink: 0; }
-  .gs-avatar-btn { border: 0; padding: 0; background: transparent; flex-shrink: 0; }
+  .gs-avatar-btn { display: inline-flex; border: 0; padding: 0; background: transparent; flex-shrink: 0; }
   .gs-meta { min-width: 0; }
   .gs-name-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
   .gs-name-btn { border: 0; padding: 0; background: transparent; font-size: 0.875rem; font-weight: 600; color: var(--ink); }

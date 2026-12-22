@@ -1,15 +1,10 @@
 <script lang="ts">
   import { GripVertical, Lock, SlidersHorizontal, Sparkles } from "@lucide/svelte";
   import WeaponPicker from "#lib/components/game/WeaponPicker.svelte";
-  import {
-    ATTR_LABELS,
-    getCombatCatalog,
-    getCombatOperator,
-    type GearScope,
-    type OperatorPanelReport,
-    type ResolvedSlotLoadout,
-  } from "#lib/domains/combat";
-  import { combatStore } from "#lib/stores";
+  import type { GearScope, OperatorPanelReport } from "#lib/domains/combat/api.gen";
+  import { ATTR_LABELS, getCombatCatalog, getCombatOperator } from "#lib/domains/combat/catalog";
+  import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import SuitLoadoutPicker from "./SuitLoadoutPicker.svelte";
   import WeaponPotentialControl from "./WeaponPotentialControl.svelte";

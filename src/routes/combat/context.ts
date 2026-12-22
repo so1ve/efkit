@@ -1,5 +1,5 @@
-import { getContext, setContext } from "svelte";
-import type { combatStore } from "#lib/stores";
+import { Context } from "runed";
+import type { combatStore } from "#lib/stores/combat.svelte";
 
 export type CombatReferenceTab = "theorycraft" | "synergy" | "analytics" | "audit";
 
@@ -16,12 +16,12 @@ export interface CombatUiContext {
   openPresetBrowser: (anchorEl: HTMLElement | null) => void;
 }
 
-const COMBAT_UI_CTX_KEY = Symbol("efkit:combat-ui");
+const combatUi = new Context<CombatUiContext>("combat-ui");
 
 export function setCombatUiContext(ctx: CombatUiContext): CombatUiContext {
-  return setContext(COMBAT_UI_CTX_KEY, ctx);
+  return combatUi.set(ctx);
 }
 
 export function useCombatUi(): CombatUiContext {
-  return getContext<CombatUiContext>(COMBAT_UI_CTX_KEY);
+  return combatUi.get();
 }

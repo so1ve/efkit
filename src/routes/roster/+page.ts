@@ -1,6 +1,6 @@
-import { ensureShipCatalog } from "#lib/domains/dijiang";
-import { ensureEssenceCatalog } from "#lib/domains/essence";
-import { ensurePlannerCatalog } from "#lib/domains/planner";
+import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
+import { ensureEssenceCatalog } from "#lib/domains/essence/catalog";
+import { ensurePlannerCatalog } from "#lib/domains/planner/catalog";
 
 export async function load() {
   await Promise.all([

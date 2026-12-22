@@ -2,16 +2,16 @@
   import { ChevronDown, Lock } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import {
-    countSlotOverrides,
     ELEMENT_COLORS,
     getCombatCatalog,
     getCombatOperator,
     RESOLVED_ROLE_LABELS,
     resolveEquipIcon,
     resolveSuitIcon,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
+  import { countSlotOverrides } from "#lib/domains/combat/loadout";
   import { resolveOperatorPortrait } from "#lib/domains/operators/operators.gen";
-  import { combatStore } from "#lib/stores";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";

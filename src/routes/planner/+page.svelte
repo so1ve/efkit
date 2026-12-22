@@ -1,22 +1,24 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { getEssenceCatalog } from "#lib/domains/essence/catalog";
   import {
     buildEssenceFarmingRoute,
     getBestSpotForSingleWeapon,
-    getEssenceCatalog,
-  } from "#lib/domains/essence";
+  } from "#lib/domains/essence/route";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
-  import {
-    createGoalForOperator,
-    type GoalPresetId,
-    type UpgradeGoal,
-  } from "#lib/domains/planner";
-  import { dijiangStore, essenceStore, plannerStore, rosterStore } from "#lib/stores";
+  import type { GoalPresetId } from "#lib/domains/planner/constants";
+  import { createGoalForOperator } from "#lib/domains/planner/goal";
+  import { dijiangStore } from "#lib/stores/dijiang.svelte";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import {
     efDropZone,
     reorderArrayByDrop,
     type PlannerGoalDragPayload,
   } from "#lib/utils/dnd.svelte";
+  import { snapshotClone } from "#lib/utils/snapshot.svelte";
+  import { setPlannerUiContext } from "./context";
   import PlannerGoalCard from "./PlannerGoalCard.svelte";
   import PlannerMaterialsPanel from "./PlannerMaterialsPanel.svelte";
   import PlannerSummaryStrip from "./PlannerSummaryStrip.svelte";
@@ -85,7 +87,7 @@
     payload: PlannerGoalDragPayload,
     position: "before" | "after",
   ) {
-    const curGoals = $state.snapshot(ps.goals) as UpgradeGoal[];
+    const curGoals = snapshotClone(ps.goals);
     if (payload.mode === "reorder") {
       const reordered = reorderArrayByDrop(curGoals, payload.fromIndex, anchorIndex, position);
       if (reordered) plannerStore.reorderGoals(reordered.next);
@@ -112,6 +114,37 @@
     next.splice(insertAt, 0, newGoal);
     plannerStore.reorderGoals(next);
   }
+
+  setPlannerUiContext({
+    get summary() {
+      return summary!;
+    },
+    get activeQueueWeaponIds() {
+      return activeQueueWeaponIds;
+    },
+    get queueOwnersByWeapon() {
+      return queueOwnersByWeapon;
+    },
+    get queueEssenceStops() {
+      return queueEssenceRoute.stops;
+    },
+    get essenceGradSet() {
+      return essenceGradSet;
+    },
+    get essenceSelectedSet() {
+      return essenceSelectedSet;
+    },
+    get missingInEssenceWeaponIds() {
+      return missingInEssenceWeaponIds;
+    },
+    getEssenceStop: (weaponId) =>
+      queueEssenceRoute.byWeaponId[weaponId] ?? getBestSpotForSingleWeapon(weaponId),
+    isExpanded: (operatorId) => Boolean(expandedIds[operatorId]),
+    setExpanded: (operatorId, open) => {
+      expandedIds[operatorId] = open;
+    },
+    dropGoalAt: handleDropGoalAt,
+  });
 </script>
 
 <svelte:head>
@@ -120,7 +153,7 @@
 
 {#if summary}
   <div class="pl-page">
-    <PlannerSummaryStrip {summary} />
+    <PlannerSummaryStrip />
 
     <div class="pl-cols">
       <div data-tour="planner-step1" class="pl-left">
@@ -146,32 +179,14 @@
         {:else}
           <div class="pl-goals">
             {#each ps.goals as goal, gIdx (goal.operatorId)}
-              {const essenceWeapon = $derived(goal.includeWeapon && goal.weaponId ? essenceCatalog.weapons[goal.weaponId] : undefined)}
-              {const essenceStop = $derived(essenceWeapon ? (queueEssenceRoute.byWeaponId[essenceWeapon.id] ?? getBestSpotForSingleWeapon(essenceWeapon.id)) : null)}
-              <PlannerGoalCard
-                {goal}
-                goalIndex={gIdx}
-                expanded={Boolean(expandedIds[goal.operatorId])}
-                {essenceStop}
-                essenceGraduated={essenceWeapon ? essenceGradSet.has(essenceWeapon.id) : false}
-                inEssenceList={essenceWeapon ? essenceSelectedSet.has(essenceWeapon.id) : false}
-                onSetExpanded={(open) => (expandedIds[goal.operatorId] = open)}
-                onDropGoal={(payload, pos) => handleDropGoalAt(gIdx, payload, pos)}
-              />
+              <PlannerGoalCard {goal} goalIndex={gIdx} />
             {/each}
           </div>
         {/if}
       </div>
 
       <div class="pl-right">
-        <PlannerMaterialsPanel
-          {summary}
-          {activeQueueWeaponIds}
-          {queueOwnersByWeapon}
-          queueEssenceStops={queueEssenceRoute.stops}
-          {essenceGradSet}
-          {missingInEssenceWeaponIds}
-        />
+        <PlannerMaterialsPanel />
       </div>
     </div>
   </div>

@@ -1,11 +1,9 @@
 <script lang="ts">
-  import {
-    formatSkillLevel,
-    getPlannerCatalog,
-    type GoalCostBreakdown,
-    type ResolvedUpgradeGoal,
-  } from "#lib/domains/planner";
-  import { EnhancedImg } from "#lib/components/ui";
+  import { getPlannerCatalog } from "#lib/domains/planner/catalog";
+  import { formatSkillLevel } from "#lib/domains/planner/constants";
+  import type { GoalCostBreakdown } from "#lib/domains/planner/cost";
+  import type { ResolvedUpgradeGoal } from "#lib/domains/planner/goal";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
   import { formatWan } from "#lib/utils/format";
 

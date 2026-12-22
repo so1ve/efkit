@@ -1,10 +1,7 @@
 <script lang="ts">
-  import { OperatorAvatar } from "#lib/components/game";
-  import {
-    formatSpBars,
-    SECTION_KIND_LABELS,
-    type CueInstructionReport,
-  } from "#lib/domains/combat";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import type { CueInstructionReport } from "#lib/domains/combat/api.gen";
+  import { formatSpBars, SECTION_KIND_LABELS } from "#lib/domains/combat/catalog";
   import { EMPTY_CELL, formatWan } from "#lib/utils/format";
 
   let {

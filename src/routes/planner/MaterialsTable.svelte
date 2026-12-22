@@ -1,11 +1,15 @@
 <script lang="ts">
   import { toast } from "svelte-sonner";
-  import type { MaterialRequirementRow, PlannerSummary } from "#lib/domains/planner";
-  import { inventoryStore } from "#lib/stores";
-  import { CheckFillButton } from "#lib/components/ui";
-  import { EnemyAvatar, ItemIconBox, matchBossIdsInText } from "#lib/components/game";
+  import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
+  import { matchBossIdsInText } from "#lib/components/game/enemy-avatar";
+  import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
+  import CheckFillButton from "#lib/components/ui/CheckFillButton.svelte";
+  import type { MaterialRequirementRow } from "#lib/domains/planner/summary";
+  import { inventoryStore } from "#lib/stores/inventory.svelte";
+  import { usePlannerUi } from "./context";
 
-  let { summary }: { summary: PlannerSummary } = $props();
+  const ui = usePlannerUi();
+  const summary = $derived(ui.summary);
 
   const CURRENCY_STAGE_LABEL: Record<string, string> = {
     item_expcard_stage1_high: "协议空间 干员经验（噩梦昭显之地）",

@@ -8,8 +8,8 @@
     getCombatCatalog,
     getCombatOperator,
     getEquipsByPart,
-  } from "#lib/domains/combat";
-  import { combatStore } from "#lib/stores";
+  } from "#lib/domains/combat/catalog";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { getEquipStatChips } from "../equip-helpers";
   import EquipThumb from "../squad/EquipThumb.svelte";

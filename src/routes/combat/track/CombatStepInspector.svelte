@@ -1,15 +1,22 @@
 <script lang="ts">
+  import { clampInt } from "#lib/utils/math";
   import {
     AlertCircle, AlertTriangle, ArrowLeft, ArrowRight, ChevronLeft,
     ChevronRight, CopyPlus, Play, Trash2, X,
   } from "@lucide/svelte";
-  import { OperatorAvatar } from "#lib/components/game";
-  import { EnhancedImg, SelectMenu } from "#lib/components/ui";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
+  import type { CueConditionKind, HoldKind, ProgramInstruction } from "#lib/domains/combat/api.gen";
   import {
-    CUE_CONDITION_LABELS, formatSpBars, getCombatOperator, HOLD_KIND_LABELS,
-    resolveCueSkillIcon, resolveInterpolatedTriggerHint, SECTION_KIND_LABELS,
-    type CueConditionKind, type HoldKind, type ProgramInstruction,
-  } from "#lib/domains/combat";
+    CUE_CONDITION_LABELS,
+    formatSpBars,
+    getCombatOperator,
+    HOLD_KIND_LABELS,
+    resolveCueSkillIcon,
+    resolveInterpolatedTriggerHint,
+    SECTION_KIND_LABELS,
+  } from "#lib/domains/combat/catalog";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
@@ -78,7 +85,7 @@
     const parsed = Number(holdDraft);
     const clampedMs =
       Number.isFinite(parsed) && parsed > 0
-        ? Math.round(Math.max(200, Math.min(15000, parsed * 1000)))
+        ? clampInt(parsed * 1000, 200, 15000, 200)
         : curMs;
     holdDraft = (clampedMs / 1000).toFixed(1);
     if (clampedMs !== curMs) store.patchInstruction(cue.programIndex, { holdMs: clampedMs });
@@ -183,7 +190,7 @@
             {#if instruction.cue === "at_inflict_stacks" || instruction.cue === "at_break_stacks"}
               <label class="csi-num-box">
                 <input type="number" min="1" max="4" step="1" aria-label="目标层数" value={instruction.cueValue || 4}
-                  onchange={(e) => store.patchInstruction(cue.programIndex, { cueValue: Math.max(1, Math.min(4, Number((e.currentTarget as HTMLInputElement).value) || 4)) })}
+                  onchange={(e) => store.patchInstruction(cue.programIndex, { cueValue: clampInt((e.currentTarget as HTMLInputElement).value, 1, 4, 4) })}
                 /><span>层</span>
               </label>
             {/if}

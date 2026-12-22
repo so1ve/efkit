@@ -1,15 +1,17 @@
 <script lang="ts">
   import { ExternalLink } from "@lucide/svelte";
+  import { getPlannerOperator } from "#lib/domains/planner/catalog";
   import {
     ELITE_MIN_LEVEL,
     formatSkillLevel,
-    getPlannerOperator,
     maxSkillForElite,
-    type ResolvedUpgradeGoal,
-    type UpgradeGoal,
-  } from "#lib/domains/planner";
-  import { openRosterForOperator, plannerStore } from "#lib/stores";
-  import { SkillLevelSelect, StageLevelControl } from "#lib/components/game";
+  } from "#lib/domains/planner/constants";
+  import type { ResolvedUpgradeGoal, UpgradeGoal } from "#lib/domains/planner/goal";
+  import { rosterSearchHref } from "#lib/routes";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { clamp } from "#lib/utils/math";
+  import SkillLevelSelect from "#lib/components/game/SkillLevelSelect.svelte";
+  import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
   import { ELITE_LABELS } from "#lib/utils/format";
 
   let {
@@ -50,7 +52,7 @@
       targetElite: te,
       targetLevel: tl,
       targetSkills: targets.map((t, i) =>
-        Math.max(resolved.curSkills[i], Math.min(cap, t)),
+        clamp(t, resolved.curSkills[i], cap),
       ) as [number, number, number, number],
     });
   }
@@ -69,13 +71,9 @@
       <span class="ef-divider-slash">/</span>
       技能 {resolved.curSkills.map(formatSkillLevel).join(" / ")}
     </span>
-    <button
-      type="button"
-      class="ef-btn ef-btn--xs"
-      onclick={() => openRosterForOperator(goal.operatorId)}
-    >
+    <a href={rosterSearchHref(goal.operatorId)} class="ef-btn ef-btn--xs">
       <ExternalLink size={11} /><span>去名册改起点</span>
-    </button>
+    </a>
   </div>
 
   <StageLevelControl

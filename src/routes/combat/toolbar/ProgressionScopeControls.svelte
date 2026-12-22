@@ -1,13 +1,10 @@
 <script lang="ts">
   import { Sparkles } from "@lucide/svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
-  import {
-    GEAR_SCOPE_LABELS,
-    PROGRESSION_SOURCE_LABELS,
-    type GearScope,
-    type ProgressionSource,
-  } from "#lib/domains/combat";
-  import { combatStore } from "#lib/stores";
+  import type { GearScope } from "#lib/domains/combat/api.gen";
+  import { GEAR_SCOPE_LABELS, PROGRESSION_SOURCE_LABELS } from "#lib/domains/combat/catalog";
+  import type { ProgressionSource } from "#lib/domains/combat/types";
+  import { combatStore } from "#lib/stores/combat.svelte";
 
   const PROGRESSION_OPTIONS: readonly { value: ProgressionSource; label: string; title: string }[] = [
     { value: "roster", label: PROGRESSION_SOURCE_LABELS.roster, title: "读取干员名册中已录入的个人等级、专精与武器" },

@@ -1,11 +1,9 @@
 <script lang="ts">
   import { AlertTriangle, CheckCircle2 } from "@lucide/svelte";
-  import { OperatorAvatar } from "#lib/components/game";
-  import {
-    RESOLVED_ROLE_LABELS,
-    type ResolvedSlotLoadout,
-    type TierSolutionReport,
-  } from "#lib/domains/combat";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
+  import { RESOLVED_ROLE_LABELS } from "#lib/domains/combat/catalog";
+  import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { EMPTY_CELL } from "#lib/utils/format";
 
   let {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clamp } from "#lib/utils/math";
   import {
     ELITE_MAX_LEVEL,
     ELITE_MIN_LEVEL,
@@ -37,12 +38,12 @@
     const nextLv =
       tone === "current" && s === 0 && stage > 0
         ? Math.max(minLevel, 1)
-        : Math.max(minLevel, ELITE_MIN_LEVEL[s], Math.min(ELITE_MAX_LEVEL[s], level));
+        : clamp(level, Math.max(minLevel, ELITE_MIN_LEVEL[s]), ELITE_MAX_LEVEL[s]);
     onchange(s, nextLv);
   }
 
   function selectLevel(lv: number) {
-    const clamped = Math.max(minLevel, Math.min(90, lv));
+    const clamped = clamp(lv, minLevel, 90);
     const nextStage =
       clamped > ELITE_MAX_LEVEL[stage] || clamped < ELITE_MIN_LEVEL[stage]
         ? Math.max(minStage, minBreakForLevel(clamped))

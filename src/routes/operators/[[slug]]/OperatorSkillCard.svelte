@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clamp } from "#lib/utils/math";
   import { ChevronDown, ChevronUp, Zap } from "@lucide/svelte";
   import {
     formatSpBars,
@@ -6,9 +7,10 @@
     stripTriggerSentenceFromDesc,
     type CombatCatalogOperator,
     type CombatSkillEntry,
-  } from "#lib/domains/combat";
-  import { formatSkillLevel } from "#lib/domains/planner";
-  import { EnhancedImg, TabsBar, type TabItem } from "#lib/components/ui";
+  } from "#lib/domains/combat/catalog";
+  import { formatSkillLevel } from "#lib/domains/planner/constants";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
 
   let {
@@ -43,7 +45,7 @@
     dualForms.map((df, idx) => ({ value: String(idx), label: df.name })),
   );
   const formIdx = $derived(
-    Math.min(Number(formKey) || 0, Math.max(0, dualForms.length - 1)),
+    clamp(Number(formKey) || 0, 0, Math.max(0, dualForms.length - 1)),
   );
   const activeDual = $derived(dualForms.length > 0 ? dualForms[formIdx] : null);
   const activeRawDesc = $derived(activeDual?.desc ?? skill.desc);
@@ -73,7 +75,7 @@
       lv12: string;
       hasScaling: boolean;
     }> = [];
-    const lvIdx = Math.max(0, Math.min(11, skillLevel - 1));
+    const lvIdx = clamp(skillLevel - 1, 0, 11);
     for (const sub of skill.subSkills) {
       for (const row of sub.subDescs ?? []) {
         const vals = row.values ?? [];

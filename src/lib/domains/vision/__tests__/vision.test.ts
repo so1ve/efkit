@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { overlapsBox, suppressOverlappingDetections } from "#lib/domains/vision/detector";
 import {
   decodeBadgeDigits,
   extractConnectedBlobs,
-  overlapsBox,
   scoreGlyphPatch,
-  suppressOverlappingDetections,
-} from "#lib/domains/vision";
+} from "#lib/domains/vision/ocr-digits";
 
 describe("vision pure geometry & digit OCR helpers", () => {
   it("detects overlapping boxes and keeps higher-scoring detections in NMS", () => {

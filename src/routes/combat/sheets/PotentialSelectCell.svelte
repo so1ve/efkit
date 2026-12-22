@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { clampInt } from "#lib/utils/math";
   import { Minus, Plus } from "@lucide/svelte";
-  import { ResponsivePopover } from "#lib/components/ui";
-  import { formatWeaponPotentialLabel } from "#lib/domains/combat";
+  import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
+  import { formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
 
   const WEAPON_POTENTIAL_STEPS = [0, 1, 2, 3, 4, 5] as const;
 
@@ -18,7 +19,7 @@
   } = $props();
 
   let open = $state(false);
-  const clamped = $derived(Math.max(0, Math.min(5, Math.round(value))));
+  const clamped = $derived(clampInt(value, 0, 5, 0));
 </script>
 
 <div class="psc-root tabular-nums">

@@ -1,10 +1,12 @@
+import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { PersistedState } from "runed";
 import {
   ALL_OPERATOR_IDS,
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
-import type { CatalogOperator, RosterSolverEntry } from "#lib/domains/dijiang";
+import type { CatalogOperator } from "#lib/domains/dijiang/catalog";
+import type { RosterSolverEntry } from "#lib/domains/dijiang/types";
 import {
   createDefaultProfileRoster,
   mergeSolverEntriesIntoProfile,
@@ -12,7 +14,7 @@ import {
   sanitizeProfileRoster,
   type OperatorProfileEntry,
   type ProfileRosterMap,
-} from "#lib/domains/roster";
+} from "#lib/domains/roster/profile";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 
 class RosterStore {
@@ -65,7 +67,7 @@ class RosterStore {
   }
 
   updateEntry(id: OperatorId, patch: Partial<OperatorProfileEntry>): void {
-    const cur = $state.snapshot(this.persisted.current) as ProfileRosterMap;
+    const cur = snapshotClone(this.persisted.current);
     const prev = cur[id];
     cur[id] = sanitizeProfileEntry({ ...prev, ...patch, id });
     this.persisted.current = cur;
@@ -76,7 +78,7 @@ class RosterStore {
   }
 
   applySolverEntries(entries: readonly RosterSolverEntry[], shipCatalog?: readonly CatalogOperator[]): void {
-    const cur = $state.snapshot(this.persisted.current) as ProfileRosterMap;
+    const cur = snapshotClone(this.persisted.current);
     this.persisted.current = mergeSolverEntriesIntoProfile(cur, entries, shipCatalog);
   }
 

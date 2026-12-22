@@ -1,6 +1,6 @@
 <script lang="ts">
   import { AlertTriangle, CheckCircle2, Info } from "@lucide/svelte";
-  import type { SquadSynergyReport } from "#lib/domains/combat";
+  import type { SquadSynergyReport } from "#lib/domains/combat/synergy/types";
 
   const DIM_COLORS: Record<string, string> = {
     combo: "var(--ok)",

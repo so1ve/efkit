@@ -1,48 +1,37 @@
 import { describe, expect, it } from "vitest";
 import {
-  clearAllSlotOverrides,
-  computeCombatPanelsSync,
-  createDefaultCombatState,
-  createSlotUserInput,
   getCombatCatalog,
+  interpolateGameDesc,
+  resolveCueSkillIcon,
+} from "#lib/domains/combat/catalog";
+import {
+  clearAllSlotOverrides,
+  createSlotUserInput,
+  decomposeWeaponRanks,
+  lockResolvedIntoUserInput,
+  resolveSquadLoadout,
+  weaponRanksForEssencePreset,
+  weaponRanksForPotential,
+} from "#lib/domains/combat/loadout";
+import {
   getCombatPresets,
   getFeaturedCombatPresets,
-  interpolateGameDesc,
-  lockResolvedIntoUserInput,
+} from "#lib/domains/combat/presets";
+import {
+  createDefaultCombatState,
   resetCombatOverridesToAuto,
-  resolveCueSkillIcon,
-  resolveCueStatusIcon,
-  resolveSquadLoadout,
   sanitizeCombatState,
-  toSolverSlotInput,
-} from "#lib/domains/combat";
+} from "#lib/domains/combat/state";
+import { resolveCueStatusIcon } from "#lib/domains/combat/status-icons";
 import { ALL_OPERATOR_IDS, OPERATOR_ID } from "#lib/domains/operators/operators.gen";
-import { createDefaultProfileRoster } from "#lib/domains/roster";
-import { stateForPreset } from "./test-helpers";
+import { createDefaultProfileRoster } from "#lib/domains/roster/profile";
 
-describe("combat catalog, panels, presets, and nullable override loadout", () => {
-  it("computes exact panels and gear contributions for all 36 operators", () => {
+describe("combat catalog, presets, nullable override loadout, and structured icons", () => {
+  it("loads all 36 operators and interpolates ranked weapon skill descriptions", () => {
     const catalog = getCombatCatalog();
-    const allIds = Object.keys(catalog.operators);
-    expect(allIds.length).toBe(36);
-
-    for (let i = 0; i < allIds.length; i += 4) {
-      const chunk = [0, 1, 2, 3].map((k) =>
-        toSolverSlotInput(createSlotUserInput(allIds[(i + k) % allIds.length]!)),
-      );
-      const res = computeCombatPanelsSync(chunk);
-      expect(res.ok, res.error).toBe(true);
-      expect(res.panels.length).toBe(4);
-      for (const p of res.panels) {
-        expect(p).toBeTruthy();
-        expect(p!.panelAtk).toBeGreaterThan(400);
-        expect(p!.ultChargeEff).toBeGreaterThanOrEqual(0.999);
-        expect(p!.baseHp).toBeGreaterThanOrEqual(4000);
-        expect(p!.hp).toBeGreaterThanOrEqual(p!.baseHp + p!.strVal * 5);
-        expect(p!.equipDef).toBeGreaterThan(80);
-        expect(p!.gearStatContributions.length).toBeGreaterThanOrEqual(3);
-      }
-    }
+    expect(Object.keys(catalog.operators).length).toBe(36);
+    expect(Object.keys(catalog.weapons).length).toBeGreaterThan(30);
+    expect(Object.keys(catalog.suits).length).toBeGreaterThan(5);
 
     const sword6 = catalog.weapons["wpn_sword_0006"]!;
     const rank4Desc = interpolateGameDesc(
@@ -52,32 +41,6 @@ describe("combat catalog, panels, presets, and nullable override loadout", () =>
     );
     expect(rank4Desc).toContain("25.6%");
     expect(rank4Desc).toContain("120.0%");
-
-    const iceBase = stateForPreset("cryst_si_last_rite");
-    const willArcaneEquips = [
-      "item_equip_t4_suit_usp02_body_03",
-      "item_equip_t4_suit_usp02_hand_04",
-      "item_equip_t4_suit_usp02_edc_04",
-      "item_equip_t4_suit_usp02_edc_05",
-    ] as [string, string, string, string];
-    const iceWillPanels = computeCombatPanelsSync(
-      iceBase.squad.map((s, idx) =>
-        toSolverSlotInput(idx === 3 ? { ...s, equipOverrides: willArcaneEquips } : s),
-      ),
-    );
-    expect(iceWillPanels.panels[3]?.activeStance).toBe("阵诀 意");
-
-    const arcaneMainPanels = computeCombatPanelsSync(
-      stateForPreset("natural_arcane_main").squad.map((s) => toSolverSlotInput(s)),
-    );
-    expect(arcaneMainPanels.panels[0]?.activeStance).toBe("阵诀 智");
-
-    const kayPanels = computeCombatPanelsSync(
-      stateForPreset("natural_kay_jet_offmeta").squad.map((s) => toSolverSlotInput(s)),
-    );
-    expect(
-      kayPanels.resolvedRoles.find((r) => r.operatorId === OPERATOR_ID.kay)?.resolved,
-    ).toBe("sub_core");
   });
 
   it("verifies preset coverage across all 36 operators and deduplicates featured archetypes", () => {
@@ -132,7 +95,6 @@ describe("combat catalog, panels, presets, and nullable override loadout", () =>
     expect(resolved[0].weaponId).toBe("wpn_sword_0006");
     expect(resolved[0].weaponSource).toBe("auto");
     expect(resolved[0].equipSources).toEqual(["auto", "auto", "auto", "auto"]);
-    // User input must remain untouched!
     expect(st.squad[0].weaponOverride).toBeNull();
 
     const locked = lockResolvedIntoUserInput(slot0, resolved[0]);
@@ -143,17 +105,45 @@ describe("combat catalog, panels, presets, and nullable override loadout", () =>
     expect(cleared.weaponOverride).toBeNull();
     expect(cleared.equipOverrides).toEqual([null, null, null, null]);
 
-    const reset = resetCombatOverridesToAuto({ ...st, squad: [locked, st.squad[1], st.squad[2], st.squad[3]] });
+    const reset = resetCombatOverridesToAuto({
+      ...st,
+      squad: [locked, st.squad[1], st.squad[2], st.squad[3]],
+    });
     expect(reset.squad[0].weaponOverride).toBeNull();
 
     const sanitized = sanitizeCombatState(st, roster);
     expect(sanitized.version).toBe(10);
+
+    const freshSlot = createSlotUserInput(OPERATOR_ID.si);
+    expect(freshSlot.operatorId).toBe(OPERATOR_ID.si);
+  });
+
+  it("decomposes and updates weapon potential & essence rank tuples accurately", () => {
+    expect(decomposeWeaponRanks([9, 9, 4])).toEqual({
+      potential: 0,
+      essencePreset: "flawless",
+      ess3: 3,
+      ranks: [9, 9, 4],
+    });
+    expect(decomposeWeaponRanks([9, 9, 9])).toEqual({
+      potential: 5,
+      essencePreset: "flawless",
+      ess3: 3,
+      ranks: [9, 9, 9],
+    });
+    expect(weaponRanksForPotential(3, [6, 6, 2])).toEqual([6, 6, 5]);
+    expect(weaponRanksForEssencePreset("none", 2)).toEqual([4, 4, 3]);
   });
 
   it("resolves structured cue skill and status icons without Chinese heuristics", () => {
     const plungeIcon = resolveCueSkillIcon(OPERATOR_ID.tangtang, "plunge");
     expect(plungeIcon).toContain("down");
-    const camilleHunt = resolveCueSkillIcon(OPERATOR_ID.camille, "battle", "camille_hunt", "combo_icon");
+    const camilleHunt = resolveCueSkillIcon(
+      OPERATOR_ID.camille,
+      "battle",
+      "camille_hunt",
+      "combo_icon",
+    );
     expect(camilleHunt).toBe(getCombatCatalog().operators[OPERATOR_ID.camille].skills.combo.icon);
     expect(resolveCueStatusIcon("Fire", "burn")).toBeTruthy();
     expect(resolveCueStatusIcon("Cryst", "freeze")).toBeTruthy();

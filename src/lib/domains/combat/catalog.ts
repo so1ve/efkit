@@ -1,3 +1,4 @@
+import { loadJsonModule } from "#lib/utils/json";
 import {
   resolveOperatorId,
   type OperatorId,
@@ -361,9 +362,8 @@ function hydrateCatalogCaches(catalog: CombatCatalog): void {
 export async function ensureCombatCatalog(): Promise<CombatCatalog> {
   if (catalogCache) return catalogCache;
   if (!catalogPromise) {
-    catalogPromise = import("#lib/data/combat-catalog.json")
-      .then((mod) => {
-        const catalog = mod.default as unknown as CombatCatalog;
+    catalogPromise = loadJsonModule<CombatCatalog>(() => import("#lib/data/combat-catalog.json"))
+      .then((catalog) => {
         hydrateCatalogCaches(catalog);
         return catalog;
       })

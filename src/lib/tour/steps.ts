@@ -1,4 +1,5 @@
 import type { DriveStep } from "driver.js";
+import { tick } from "svelte";
 import type { ToolRouteId } from "#lib/routes";
 
 export interface TourStepContext {
@@ -295,7 +296,7 @@ export function buildTourSteps(
             onNextClick: () => {
               if (isCompact) {
                 setMobileConfigOpen(false);
-                requestAnimationFrame(moveNext);
+                void tick().then(moveNext);
               } else {
                 moveNext();
               }
@@ -312,7 +313,7 @@ export function buildTourSteps(
             onPrevClick: () => {
               if (isCompact) {
                 setMobileConfigOpen(true);
-                requestAnimationFrame(movePrev);
+                void tick().then(movePrev);
               } else {
                 movePrev();
               }

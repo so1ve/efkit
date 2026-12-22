@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { SquadMemberPreview } from "#lib/domains/combat";
+  import type { SquadMemberPreview } from "#lib/domains/combat/presets";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
-  import type { ProfileRosterMap } from "#lib/domains/roster";
+  import type { ProfileRosterMap } from "#lib/domains/roster/profile";
   import SquadOperatorTile from "./SquadOperatorTile.svelte";
 
   let {
@@ -10,6 +10,7 @@
     showWeapons = true,
     roster,
     plannedOperatorIds,
+    getMemberHref,
     onSelectMember,
   }: {
     members: readonly SquadMemberPreview[];
@@ -17,6 +18,7 @@
     showWeapons?: boolean;
     roster?: Partial<ProfileRosterMap>;
     plannedOperatorIds?: ReadonlySet<OperatorId>;
+    getMemberHref?: (member: SquadMemberPreview) => string;
     onSelectMember?: (member: SquadMemberPreview) => void;
   } = $props();
 </script>
@@ -29,6 +31,7 @@
       showWeapon={showWeapons}
       owned={Boolean(roster?.[m.operatorId]?.owned)}
       queued={Boolean(plannedOperatorIds?.has(m.operatorId))}
+      href={getMemberHref?.(m)}
       onSelect={onSelectMember ? () => onSelectMember(m) : undefined}
     />
   {/each}

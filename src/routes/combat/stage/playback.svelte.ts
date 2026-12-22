@@ -1,17 +1,17 @@
+import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
+import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
+import type { OperatorCombatLoadout } from "#lib/domains/combat/types";
 import {
-  getCombatCatalog,
-  isCombatCatalogLoaded,
-  type OperatorCombatLoadout,
-  type TierSolutionReport,
-} from "#lib/domains/combat";
+  interpolatePlaybackFrame,
+  type PlaybackFrameSnapshot,
+} from "#lib/domains/combat/playback/interpolator";
 import {
   buildPlaybackWindow,
-  interpolatePlaybackFrame,
   PLAYBACK_SPEED_OPTIONS,
-  type PlaybackFrameSnapshot,
   type PlaybackSpeed,
   type PlaybackWindow,
-} from "#lib/domains/combat/playback";
+} from "#lib/domains/combat/playback/window";
+import { AnimationFrames } from "runed";
 import { clamp } from "#lib/utils/math";
 
 export { PLAYBACK_SPEED_OPTIONS };
@@ -103,26 +103,28 @@ export function createCombatPlayback(opts: {
     }
   });
 
-  $effect(() => {
-    if (!isPlaying || playbackWindow.durationSec <= 0.1) return;
-    let rafId = 0;
-    let lastTs: number | null = null;
-    const win = playbackWindow;
-    const speed = playSpeed;
-    const loop = playLoop;
+  let lastFrameTs: number | null = null;
 
-    const tick = (ts: number) => {
-      if (lastTs == null) lastTs = ts;
-      const dtSec = clamp((ts - lastTs) / 1000, 0, 0.1);
-      lastTs = ts;
-      const next = rawTime + dtSec * speed;
+  const frames = new AnimationFrames(
+    ({ timestamp }) => {
+      const win = playbackWindow;
+      if (win.durationSec <= 0.1) {
+        isPlaying = false;
+        return;
+      }
+      if (lastFrameTs == null) {
+        lastFrameTs = timestamp;
+        return;
+      }
+      const dtSec = clamp((timestamp - lastFrameTs) / 1000, 0, 0.1);
+      lastFrameTs = timestamp;
+      const next = rawTime + dtSec * playSpeed;
       if (next >= win.endSec) {
-        if (loop) {
+        if (playLoop) {
           const wrapped =
             win.startSec + ((next - win.startSec) % Math.max(0.05, win.durationSec));
           rawTime = wrapped;
           playTimeSec = wrapped;
-          rafId = window.requestAnimationFrame(tick);
         } else {
           rawTime = win.endSec;
           playTimeSec = win.endSec;
@@ -132,11 +134,21 @@ export function createCombatPlayback(opts: {
       }
       rawTime = next;
       playTimeSec = next;
-      rafId = window.requestAnimationFrame(tick);
-    };
+    },
+    { immediate: false },
+  );
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+  $effect(() => {
+    if (isPlaying && playbackWindow.durationSec > 0.1) {
+      lastFrameTs = null;
+      frames.start();
+      return () => {
+        frames.stop();
+        lastFrameTs = null;
+      };
+    }
+    frames.stop();
+    lastFrameTs = null;
   });
 
   $effect(() => {

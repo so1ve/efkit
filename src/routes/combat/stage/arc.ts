@@ -1,3 +1,4 @@
+import { clamp } from "#lib/utils/math";
 export function describeArcPath(
   cx: number,
   cy: number,
@@ -5,7 +6,7 @@ export function describeArcPath(
   startDeg: number,
   endDeg: number,
 ): string {
-  const span = Math.max(0.5, Math.min(359.5, endDeg - startDeg));
+  const span = clamp(endDeg - startDeg, 0.5, 359.5);
   const rad0 = ((startDeg - 90) * Math.PI) / 180;
   const rad1 = ((startDeg + span - 90) * Math.PI) / 180;
   const x0 = cx + r * Math.cos(rad0);

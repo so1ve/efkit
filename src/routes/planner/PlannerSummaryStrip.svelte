@@ -1,11 +1,13 @@
 <script lang="ts">
   import { RefreshCw } from "@lucide/svelte";
-  import type { PlannerSummary } from "#lib/domains/planner";
-  import { dijiangStore, plannerStore } from "#lib/stores";
-  import { HelpTip } from "#lib/components/ui";
+  import HelpTip from "#lib/components/ui/HelpTip.svelte";
+  import { dijiangStore } from "#lib/stores/dijiang.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
   import { formatWan } from "#lib/utils/format";
+  import { usePlannerUi } from "./context";
 
-  let { summary }: { summary: PlannerSummary } = $props();
+  const ui = usePlannerUi();
+  const summary = $derived(ui.summary);
 
   const includeBase = $derived(plannerStore.state.includeBaseOutput);
   const netFarmSanity = $derived(

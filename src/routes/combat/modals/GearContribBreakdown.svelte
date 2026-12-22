@@ -1,20 +1,18 @@
 <script lang="ts">
   import { Lock, Shield, Sparkles } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import type { GearScope, OperatorPanelReport } from "#lib/domains/combat/api.gen";
   import {
     ATTR_LABELS,
-    decomposeWeaponRanks,
-    formatWeaponPotentialLabel,
     getCombatCatalog,
     getEquipById,
     interpolateGameDesc,
     resolveSuitIcon,
     type CombatCatalogOperator,
     type CombatT4Equip,
-    type GearScope,
-    type OperatorPanelReport,
-    type ResolvedSlotLoadout,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
+  import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
+  import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { formatAttrMod, rarityColorVar } from "#lib/utils/format";

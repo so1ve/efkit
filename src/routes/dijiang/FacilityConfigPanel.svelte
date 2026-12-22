@@ -1,22 +1,19 @@
 <script lang="ts">
   import { Users } from "@lucide/svelte";
-  import { getShipCatalog, type DijiangConfig, type MfgKind } from "#lib/domains/dijiang";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import { getShipCatalog } from "#lib/domains/dijiang/catalog";
+  import type { DijiangConfig, MfgKind } from "#lib/domains/dijiang/types";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
-  import type { PlannerSummary } from "#lib/domains/planner";
-  import { dijiangStore, rosterStore } from "#lib/stores";
-  import { SegmentedControl } from "#lib/components/ui";
-  import { OperatorAvatar } from "#lib/components/game";
+  import { dijiangStore } from "#lib/stores/dijiang.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import { clamp } from "#lib/utils/math";
+  import { useDijiangUi } from "./context";
   import StrategyConfigSection from "./StrategyConfigSection.svelte";
 
-  let {
-    availableCount,
-    plannerSummary = null,
-    onOpenRoster,
-  }: {
-    availableCount: number;
-    plannerSummary?: PlannerSummary | null;
-    onOpenRoster: () => void;
-  } = $props();
+  const ui = useDijiangUi();
+  const availableCount = $derived(ui.availableCount);
+  const plannerSummary = $derived(ui.plannerSummary);
 
   const MFG_OPTIONS = [
     { value: "op_exp" as MfgKind, label: "干员经验" },
@@ -75,7 +72,7 @@
   <section data-tour="roster" class="dj-cfg-sec">
     <div class="dj-cfg-row">
       <strong>可用干员 ({availableCount})</strong>
-      <button type="button" class="ef-btn ef-btn--xs" onclick={onOpenRoster}>
+      <button type="button" class="ef-btn ef-btn--xs" onclick={ui.openRoster}>
         <Users size={12} />快速勾选
       </button>
     </div>
@@ -157,7 +154,7 @@
               value={config.grow[k]}
               class="ef-input dj-grow-in tabular-nums"
               oninput={(e) => {
-                const v = Math.max(0, Math.min(maxPlots, Number((e.currentTarget as HTMLInputElement).value) || 0));
+                const v = clamp(Number((e.currentTarget as HTMLInputElement).value) || 0, 0, maxPlots);
                 dijiangStore.updateConfig((p) => ({ ...p, grow: clampGrow({ ...p.grow, [k]: v }, maxPlots) }));
               }}
             />

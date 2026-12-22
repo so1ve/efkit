@@ -1,7 +1,7 @@
 <script lang="ts">
   import { AlertCircle, ChevronDown, Loader2, Sliders } from "@lucide/svelte";
-  import { SCENARIO_MODE_LABELS } from "#lib/domains/combat";
-  import { combatStore } from "#lib/stores";
+  import { SCENARIO_MODE_LABELS } from "#lib/domains/combat/catalog";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { formatWan } from "#lib/utils/format";
   import FeaturedPresetBar from "../squad/FeaturedPresetBar.svelte";
   import OverrideStatusBar from "./OverrideStatusBar.svelte";

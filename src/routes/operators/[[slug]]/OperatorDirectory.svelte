@@ -1,30 +1,24 @@
 <script lang="ts">
-  import {
-    ELEMENT_COLORS,
-    ELEMENT_LABELS,
-    getCombatCatalog,
-    type CombatElement,
-  } from "#lib/domains/combat";
+  import { ELEMENT_COLORS, ELEMENT_LABELS, getCombatCatalog } from "#lib/domains/combat/catalog";
+  import type { CombatElement } from "#lib/domains/combat/types";
   import { getAllAtlasOperatorIds } from "#lib/domains/operators/atlas";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
-  import { rosterStore } from "#lib/stores";
-  import {
-    FilterChipBar,
-    SearchInput,
-    SegmentedControl,
-    type FilterChipOption,
-  } from "#lib/components/ui";
-  import { OperatorAvatar } from "#lib/components/game";
+  import { operatorAtlasHref } from "#lib/routes";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
+  import SearchInput from "#lib/components/ui/SearchInput.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
 
   type ElementFilter = "ALL" | CombatElement;
 
   let {
     selectedOperatorId,
-    onPick,
+    onNavigate,
   }: {
     selectedOperatorId: OperatorId;
-    onPick: (id: OperatorId) => void;
+    onNavigate?: () => void;
   } = $props();
 
   const ELEMENT_CHIPS: readonly FilterChipOption<ElementFilter>[] = [
@@ -106,11 +100,11 @@
         {const op = $derived(combatOps[id]!)}
         {const active = $derived(id === selectedOperatorId)}
         {const owned = $derived(Boolean(rosterStore.roster[id]?.owned))}
-        <button
-          type="button"
+        <a
+          href={operatorAtlasHref(id)}
           class={["dir-item", active && "is-active"]}
           aria-current={active ? "page" : undefined}
-          onclick={() => onPick(id)}
+          onclick={() => onNavigate?.()}
         >
           <OperatorAvatar name={id} size="sm" />
           <div class="dir-item-info">
@@ -128,7 +122,7 @@
           {#if owned}
             <span class="dir-owned-dot" title="名册已持有"></span>
           {/if}
-        </button>
+        </a>
       {/each}
     {/if}
   </div>

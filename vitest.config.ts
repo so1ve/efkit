@@ -12,6 +12,5 @@ export default defineConfig({
     pool: "forks",
     include: ["src/**/*.test.ts"],
     setupFiles: ["src/lib/domains/combat/__tests__/setup.ts"],
-    testTimeout: 60_000,
   },
 });

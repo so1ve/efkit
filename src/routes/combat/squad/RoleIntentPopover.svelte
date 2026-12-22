@@ -1,13 +1,8 @@
 <script lang="ts">
   import { ChevronDown, Lock, Sparkles } from "@lucide/svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
-  import {
-    RESOLVED_ROLE_LABELS,
-    ROLE_INTENT_LABELS,
-    type ResolvedRole,
-    type RoleIntent,
-    type SlotRoleReport,
-  } from "#lib/domains/combat";
+  import type { ResolvedRole, RoleIntent, SlotRoleReport } from "#lib/domains/combat/api.gen";
+  import { RESOLVED_ROLE_LABELS, ROLE_INTENT_LABELS } from "#lib/domains/combat/catalog";
 
   const MANUAL_ROLES: readonly Exclude<RoleIntent, "auto">[] = [
     "primary_core",

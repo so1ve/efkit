@@ -1,10 +1,7 @@
 <script lang="ts">
   import { ChevronDown } from "@lucide/svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
-  import {
-    decomposeWeaponRanks,
-    formatWeaponPotentialLabel,
-  } from "#lib/domains/combat";
+  import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import WeaponRankEditor from "../modals/WeaponRankEditor.svelte";
 
   let {

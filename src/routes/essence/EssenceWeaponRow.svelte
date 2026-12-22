@@ -10,11 +10,15 @@
 
 <script lang="ts">
   import { Check, Crosshair, Plus, Trash2 } from "@lucide/svelte";
-  import type { EssenceWeapon } from "#lib/domains/essence";
+  import type { EssenceWeapon } from "#lib/domains/essence/catalog";
   import { OPERATOR_META, resolveOperatorId } from "#lib/domains/operators/operators.gen";
-  import { essenceStore, inspectOperator, plannerStore } from "#lib/stores";
-  import { DragGrip, EnhancedImg } from "#lib/components/ui";
-  import { EssenceTermPills, OperatorAvatar } from "#lib/components/game";
+  import { operatorAtlasHref } from "#lib/routes";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import DragGrip from "#lib/components/ui/DragGrip.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import EssenceTermPills from "#lib/components/game/EssenceTermPills.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import {
     computeVerticalEdge,
@@ -102,13 +106,13 @@
           {weapon.rarity}★
         </span>
         {#if sigOpId && sigOpName}
-          <button type="button" class="eqr-op" onclick={() => inspectOperator(sigOpId)}>
+          <a href={operatorAtlasHref(sigOpId)} class="eqr-op">
             <OperatorAvatar name={sigOpId} size="xs" />
             <span>{sigOpName}</span>
             {#if equippedOwner}
               <span class="eqr-muted tabular-nums">Lv.{equippedOwner.weaponLevel}</span>
             {/if}
-          </button>
+          </a>
           <button
             type="button"
             class={["ef-btn ef-btn--xs", ownerInPlanner && "eqr-in-plan"]}

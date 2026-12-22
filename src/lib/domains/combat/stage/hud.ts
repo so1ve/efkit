@@ -1,3 +1,4 @@
+import { clamp } from "#lib/utils/math";
 import { resolveCueSkillIcon } from "../catalog";
 import {
   drawClippedAvatar,
@@ -168,7 +169,7 @@ export function renderStageActionCallout(stage: StageRenderContext): void {
         stroke: "#60a5fa",
         textColor: "#ffffff",
         icon: skIcon,
-        alpha: Math.max(0, 1 - Math.max(0, beatP - 0.5) / 0.24),
+        alpha: clamp(1 - (beatP - 0.5) / 0.24, 0, 1),
       });
     } else if (activeBeat.motion === "qte_dash" && beatP < 0.78) {
       const skIcon = loadStageImage(
@@ -186,7 +187,7 @@ export function renderStageActionCallout(stage: StageRenderContext): void {
         stroke: "#4ade80",
         textColor: "#ebe028",
         icon: skIcon,
-        alpha: Math.max(0, 1 - Math.max(0, beatP - 0.54) / 0.24),
+        alpha: clamp(1 - (beatP - 0.54) / 0.24, 0, 1),
       });
     }
   }

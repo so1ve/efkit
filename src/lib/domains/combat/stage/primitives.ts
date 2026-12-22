@@ -1,7 +1,7 @@
 import { getStageImageUrl } from "#lib/utils/assets/urls";
 import { clamp } from "#lib/utils/math";
 import { getCombatOperator } from "../catalog";
-import type { PlaybackFrameSnapshot } from "../playback";
+import type { PlaybackFrameSnapshot } from "#lib/domains/combat/playback/interpolator";
 import type { CombatElement, OperatorCombatLoadout } from "../types";
 
 export interface ElemPalette {

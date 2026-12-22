@@ -1,19 +1,23 @@
 <script lang="ts">
   import { Lock, RotateCcw, Sparkles, TableProperties, X } from "@lucide/svelte";
-  import { LevelInput, OperatorAvatar } from "#lib/components/game";
-  import { EnhancedImg, ResponsiveModal, SelectMenu } from "#lib/components/ui";
+  import LevelInput from "#lib/components/game/LevelInput.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
+  import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
   import {
     getCombatCatalog,
     getCombatOperator,
     PROGRESSION_SOURCE_LABELS,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
   import {
     ELITE_MAX_LEVEL,
     ELITE_MIN_LEVEL,
     maxSkillForElite,
     minBreakForLevel,
-  } from "#lib/domains/planner";
-  import { combatStore, rosterStore } from "#lib/stores";
+  } from "#lib/domains/planner/constants";
+  import { combatStore } from "#lib/stores/combat.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { clampInt } from "#lib/utils/math";
   import CombatEquipLoadoutGrid from "./CombatEquipLoadoutGrid.svelte";

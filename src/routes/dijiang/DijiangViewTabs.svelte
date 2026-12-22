@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Activity, PieChart, Table2 } from "@lucide/svelte";
-  import { TabsBar, type TabItem } from "#lib/components/ui";
+  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
 
   export type DijiangTab = "schedule" | "mood" | "clues";
 

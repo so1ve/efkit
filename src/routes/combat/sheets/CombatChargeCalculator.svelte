@@ -1,12 +1,9 @@
 <script lang="ts">
   import { Calculator, Minus, Plus, RotateCcw } from "@lucide/svelte";
-  import { Switch } from "#lib/components/ui";
-  import {
-    SP_TO_ULT_BASE_PER_BAR,
-    type OperatorPanelReport,
-    type ResolvedSlotLoadout,
-    type SlotChargeReport,
-  } from "#lib/domains/combat";
+  import Switch from "#lib/components/ui/Switch.svelte";
+  import type { OperatorPanelReport, SlotChargeReport } from "#lib/domains/combat/api.gen";
+  import { SP_TO_ULT_BASE_PER_BAR } from "#lib/domains/combat/catalog";
+  import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
 
   const CHARGE_EPS = 1e-4;
 
@@ -56,7 +53,8 @@
       : Math.max(0, input.netSpBars) * SP_TO_ULT_BASE_PER_BAR;
     const scalableBase =
       spBase + Math.max(0, input.battleBase) + Math.max(0, input.comboBase);
-    const remainNeed = Math.max(0, input.ultCost - Math.max(0, input.flatEnergy));
+    const flatEnergy = Math.max(0, input.flatEnergy);
+    const remainNeed = Math.max(0, input.ultCost - flatEnergy);
     const requiredEff =
       remainNeed <= 1e-6
         ? 1.0

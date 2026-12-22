@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clamp } from "#lib/utils/math";
   import { Loader2 } from "@lucide/svelte";
   import { useCombatUi } from "../context";
   import ChargeGearSheet from "./ChargeGearSheet.svelte";
@@ -19,7 +20,7 @@
 
   let subTab = $state<SheetSubTab>("mastery");
 
-  const activeSlotIdx = $derived(Math.max(0, Math.min(3, store.tablesFocusSlot)));
+  const activeSlotIdx = $derived(clamp(store.tablesFocusSlot, 0, 3));
   const solution = $derived(store.activeSolution);
   const squad = $derived(store.resolvedSquad);
   const focusSlot = $derived(squad[activeSlotIdx] ?? squad[0]);
@@ -47,7 +48,7 @@
   );
 
   function selectFocusSlot(idx: number) {
-    store.tablesFocusSlot = Math.max(0, Math.min(3, idx));
+    store.tablesFocusSlot = clamp(idx, 0, 3);
   }
 
   $effect(() => {

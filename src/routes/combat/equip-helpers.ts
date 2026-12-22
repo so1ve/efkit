@@ -1,4 +1,4 @@
-import type { CombatT4Equip } from "#lib/domains/combat";
+import type { CombatT4Equip } from "#lib/domains/combat/catalog";
 import { formatAttrMod } from "#lib/utils/format";
 import { clampInt } from "#lib/utils/math";
 

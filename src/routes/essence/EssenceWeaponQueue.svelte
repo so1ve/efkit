@@ -1,8 +1,10 @@
 <script lang="ts">
   import { Plus } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
-  import { getEssenceCatalog } from "#lib/domains/essence";
-  import { essenceStore, plannerStore, rosterStore } from "#lib/stores";
+  import { getEssenceCatalog } from "#lib/domains/essence/catalog";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import {
     efDropZone,
     reorderArrayByDrop,

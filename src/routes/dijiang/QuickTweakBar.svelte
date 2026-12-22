@@ -1,11 +1,7 @@
 <script lang="ts">
   import { LoaderCircle, Lock, RotateCcw, Target } from "@lucide/svelte";
-  import type {
-    CluePolicy,
-    ClueSnipeMode,
-    DijiangSolveOutput,
-  } from "#lib/domains/dijiang";
-  import { HelpTip } from "#lib/components/ui";
+  import type { CluePolicy, ClueSnipeMode, DijiangSolveOutput } from "#lib/domains/dijiang/types";
+  import HelpTip from "#lib/components/ui/HelpTip.svelte";
 
   let {
     policy,

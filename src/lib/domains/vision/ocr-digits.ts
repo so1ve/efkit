@@ -1,3 +1,4 @@
+import { clamp } from "#lib/utils/math";
 export const DIGIT_BOX_W = 14;
 export const DIGIT_BOX_H = 18;
 const DIGIT_PAD = 2;
@@ -241,7 +242,7 @@ export function readBadgeNumber(
   const h = Math.min(sourceCanvas.height - y0, Math.round(rh));
   if (w < 12 || h < 8) return { value: null, confidence: "low" };
 
-  const scale = Math.min(2.4, Math.max(1.25, 84 / h));
+  const scale = clamp(84 / h, 1.25, 2.4);
   const targetW = Math.max(20, Math.round(w * scale)), targetH = Math.max(16, Math.round(h * scale));
   const [, sctx] = makeCanvas(targetW, targetH);
   sctx.drawImage(sourceCanvas, x0, y0, w, h, 0, 0, targetW, targetH);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { DamageBreakdownReport } from "#lib/domains/combat";
+  import type { DamageBreakdownReport } from "#lib/domains/combat/api.gen";
   import { formatWan } from "#lib/utils/format";
 
   let { breakdown }: { breakdown: DamageBreakdownReport } = $props();

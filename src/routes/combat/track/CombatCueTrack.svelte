@@ -1,12 +1,9 @@
 <script lang="ts">
-  import { OperatorAvatar } from "#lib/components/game";
-  import { SegmentedControl } from "#lib/components/ui";
-  import {
-    DERIVED_POLICY_MODE_LABELS,
-    type CueDropTarget,
-    type CueInstructionReport,
-    type DerivedMovePolicyMode,
-  } from "#lib/domains/combat";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import type { CueInstructionReport, DerivedMovePolicyMode } from "#lib/domains/combat/api.gen";
+  import { DERIVED_POLICY_MODE_LABELS } from "#lib/domains/combat/catalog";
+  import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
   import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
   import { useCombatUi } from "../context";
   import CueRoundRow from "./CueRoundRow.svelte";

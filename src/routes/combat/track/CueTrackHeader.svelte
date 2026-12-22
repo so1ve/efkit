@@ -10,8 +10,9 @@
     Sliders,
     Sparkles,
   } from "@lucide/svelte";
-  import { TabsBar, type TabItem } from "#lib/components/ui";
-  import { TIER_LABELS, type TierKey } from "#lib/domains/combat";
+  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
+  import type { TierKey } from "#lib/domains/combat/api.gen";
+  import { TIER_LABELS } from "#lib/domains/combat/catalog";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
 

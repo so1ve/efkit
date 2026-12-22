@@ -1,8 +1,11 @@
 <script lang="ts">
   import { ArrowDown, ArrowUp, Lock } from "@lucide/svelte";
-  import { CATEGORY_LABELS, type Category } from "#lib/domains/dijiang";
-  import { dijiangStore } from "#lib/stores";
-  import { CollapsibleSection, SegmentedControl, Switch } from "#lib/components/ui";
+  import { CATEGORY_LABELS } from "#lib/domains/dijiang/catalog";
+  import type { Category } from "#lib/domains/dijiang/types";
+  import { dijiangStore } from "#lib/stores/dijiang.svelte";
+  import CollapsibleSection from "#lib/components/ui/CollapsibleSection.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import Switch from "#lib/components/ui/Switch.svelte";
 
   const CAT_COLOR: Record<Category, string> = {
     clue: "var(--cat-clue)",

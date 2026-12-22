@@ -1,9 +1,6 @@
-import {
-  RESOLVED_ROLE_LABELS,
-  type CombatTablesResponse,
-  type ResolvedSlotLoadout,
-  type TierSolutionReport,
-} from "#lib/domains/combat";
+import type { CombatTablesResponse, TierSolutionReport } from "#lib/domains/combat/api.gen";
+import { RESOLVED_ROLE_LABELS } from "#lib/domains/combat/catalog";
+import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
 import { EMPTY_CELL, formatWan } from "#lib/utils/format";
 
 export function buildTheorycraftMarkdown(opts: {

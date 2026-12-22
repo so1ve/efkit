@@ -1,10 +1,6 @@
-import {
-  applyGoalPreset,
-  sanitizeGoal,
-  type GoalPresetId,
-  type UpgradeGoal,
-} from "#lib/domains/planner";
-import type { OperatorProfileEntry } from "#lib/domains/roster";
+import type { GoalPresetId } from "#lib/domains/planner/constants";
+import { applyGoalPreset, sanitizeGoal, type UpgradeGoal } from "#lib/domains/planner/goal";
+import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
 
 export interface GoalPresetMeta {
   readonly id: GoalPresetId;

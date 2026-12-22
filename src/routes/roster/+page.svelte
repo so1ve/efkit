@@ -1,24 +1,25 @@
 <script lang="ts">
+  import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
   import type { Snapshot } from "./$types";
-  import { getShipCatalogOperator } from "#lib/domains/dijiang";
+  import { getShipCatalogOperator } from "#lib/domains/dijiang/catalog";
   import {
     OPERATOR_META,
     resolveOperatorId,
     type OperatorId,
   } from "#lib/domains/operators/operators.gen";
-  import { getPlannerOperators } from "#lib/domains/planner";
+  import { getPlannerOperators } from "#lib/domains/planner/catalog";
   import {
     createDefaultProfileRoster,
     sanitizeProfileEntry,
     type ProfileRosterMap,
-  } from "#lib/domains/roster";
-  import { rosterStore } from "#lib/stores";
+  } from "#lib/domains/roster/profile";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import { WEAPON_TYPE_LABEL } from "#lib/utils/format";
-  import { VisionImportModal } from "#lib/components/game";
+  import VisionImportModal from "#lib/components/game/VisionImportModal.svelte";
   import RosterBatchActions from "./RosterBatchActions.svelte";
   import RosterFilterBar, { type OwnedFilter, type RarityFilter } from "./RosterFilterBar.svelte";
   import RosterOperatorCard from "./RosterOperatorCard.svelte";
@@ -123,7 +124,7 @@
     mergeMode: "merge" | "replace",
   ) {
     const base = createDefaultProfileRoster("fresh");
-    const curRoster = $state.snapshot(rosterStore.roster) as ProfileRosterMap;
+    const curRoster = snapshotClone(rosterStore.roster);
     const next = {} as ProfileRosterMap;
     for (const op of operators) {
       const cur = curRoster[op.id] ?? base[op.id];

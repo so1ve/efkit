@@ -1,18 +1,17 @@
 <script lang="ts">
   import { ElementSize } from "runed";
-  import { resolveEnemyAvatar } from "#lib/components/game";
-  import { EnhancedImg } from "#lib/components/ui";
+  import { resolveEnemyAvatar } from "#lib/components/game/enemy-avatar";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import { getCombatOperator } from "#lib/domains/combat/catalog";
+  import type { LitComboPrompt } from "#lib/domains/combat/playback/cue-guide";
+  import type { PlaybackFrameSnapshot } from "#lib/domains/combat/playback/interpolator";
   import {
-    configureStageCanvas,
     DEFAULT_STAGE_THEME,
     ELEM_PALETTES,
-    getCombatOperator,
-    renderCombatStageFrame,
-    type LitComboPrompt,
-    type OperatorCombatLoadout,
-    type PlaybackFrameSnapshot,
     type StageEnemyInfo,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/stage/primitives";
+  import { configureStageCanvas, renderCombatStageFrame } from "#lib/domains/combat/stage/renderer";
+  import type { OperatorCombatLoadout } from "#lib/domains/combat/types";
   import { resolveOperatorPortrait } from "#lib/domains/operators/operators.gen";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { getSkillPicture } from "#lib/utils/assets/skills";

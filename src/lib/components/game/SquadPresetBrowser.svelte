@@ -6,9 +6,9 @@
     SQUAD_PRESET_GROUPS,
     type CombatSquadPreset,
     type SquadPresetGroup,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/presets";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
-  import type { ProfileRosterMap } from "#lib/domains/roster";
+  import type { ProfileRosterMap } from "#lib/domains/roster/profile";
   import type { FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
   import SquadLineupStrip from "./SquadLineupStrip.svelte";

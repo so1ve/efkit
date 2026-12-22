@@ -6,9 +6,10 @@
     scanRosterScreenshot,
     type RecognizedInventoryHit,
     type RecognizedRosterHit,
-  } from "#lib/domains/vision";
+  } from "#lib/domains/vision/scanner";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import { pickFiles } from "#lib/utils/file";
   import VisionPreviewGrid from "./VisionPreviewGrid.svelte";
 
   let {
@@ -32,7 +33,12 @@
   let rosterHits = $state<RecognizedRosterHit[]>([]);
   let mergeMode = $state<"merge" | "replace">("merge");
   let shotCount = $state(0);
-  let fileInputEl: HTMLInputElement | undefined = $state();
+
+  function triggerPickImages() {
+    void pickFiles({ accept: "image/*", multiple: true }).then((files) => {
+      if (files.length > 0) void processFiles(files);
+    });
+  }
 
   async function processFiles(files: File[]) {
     const images = files.filter((f) => f.type.startsWith("image/"));
@@ -118,20 +124,6 @@
   maxWidth="42rem"
   title={kind === "inventory" ? "背包截图识别录入（纯本地运行）" : "干员名册截图识别（纯本地运行）"}
 >
-  <input
-    bind:this={fileInputEl}
-    type="file"
-    accept="image/*"
-    multiple
-    class="sr-only"
-    onchange={(e) => {
-      const input = e.currentTarget as HTMLInputElement;
-      const list = input.files ? Array.from(input.files) : [];
-      input.value = "";
-      void processFiles(list);
-    }}
-  />
-
   <div class="vis-body">
     <div
       role="button"
@@ -142,11 +134,11 @@
         e.preventDefault();
         void processFiles(Array.from(e.dataTransfer?.files ?? []));
       }}
-      onclick={() => fileInputEl?.click()}
+      onclick={triggerPickImages}
       onkeydown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          fileInputEl?.click();
+          triggerPickImages();
         }
       }}
     >

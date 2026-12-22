@@ -8,9 +8,9 @@
     Lock,
     Sparkles,
   } from "@lucide/svelte";
-  import type { SlotRoleReport } from "#lib/domains/combat";
+  import type { SlotRoleReport } from "#lib/domains/combat/api.gen";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
-  import { inspectOperator } from "#lib/stores";
+  import { operatorAtlasHref } from "#lib/routes";
   import { efDraggable } from "#lib/utils/dnd.svelte";
 
   let {
@@ -72,15 +72,14 @@
   </div>
 
   <div class="sch-right">
-    <button
-      type="button"
+    <a
+      href={operatorAtlasHref(operatorId)}
       class="sch-icon-btn"
       title="查看 {operatorName} 技能与天赋详情"
       aria-label="查看 {operatorName} 技能与天赋详情"
-      onclick={() => inspectOperator(operatorId)}
     >
       <BookOpen size={12} />
-    </button>
+    </a>
 
     <button
       type="button"

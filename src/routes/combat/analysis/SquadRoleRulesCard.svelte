@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { OperatorAvatar } from "#lib/components/game";
-  import type { SynergyOperatorLoopItem } from "#lib/domains/combat";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import type { SynergyOperatorLoopItem } from "#lib/domains/combat/synergy/types";
 
   let {
     operatorLoops,

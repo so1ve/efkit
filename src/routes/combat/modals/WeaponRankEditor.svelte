@@ -1,12 +1,12 @@
 <script lang="ts">
   import { Minus, Plus } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import { getCombatCatalog } from "#lib/domains/combat/catalog";
   import {
     decomposeWeaponRanks,
-    getCombatCatalog,
     weaponRanksForEssencePreset,
     weaponRanksForPotential,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/loadout";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { rarityColorVar } from "#lib/utils/format";
   import { clampInt } from "#lib/utils/math";

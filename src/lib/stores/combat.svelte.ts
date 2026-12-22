@@ -1,3 +1,4 @@
+import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { PersistedState, StateHistory } from "runed";
 import { toast } from "svelte-sonner";
 import {
@@ -5,72 +6,86 @@ import {
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
+import type {
+  CombatReplayResponse,
+  CombatSolveResponse,
+  CombatTablesResponse,
+  ComputePanelsResponse,
+  CueConditionKind,
+  DerivedMovePolicyMode,
+  GearScope,
+  HoldKind,
+  InstructionActionKind,
+  OperatorPaletteReport,
+  OperatorPanelReport,
+  ProgramInstruction,
+  RoleIntent,
+  ScenarioMode,
+  SlotGearChoice,
+  SlotRoleReport,
+  TierKey,
+  TierSolutionReport,
+} from "#lib/domains/combat/api.gen";
 import {
-  analyzeSquadSynergy,
-  applyCueTrackDrop,
+  ensureCombatCatalog,
+  getCombatCatalog,
+  getCombatOperator,
+  isCombatCatalogLoaded,
+} from "#lib/domains/combat/catalog";
+import {
+  clearAllSlotOverrides,
+  createSlotUserInput,
+  lockResolvedIntoUserInput,
+  pickRecommendedEquipSetForSuit,
+  resolveSquadLoadout,
+  toPlainSlotLoadoutInput,
+} from "#lib/domains/combat/loadout";
+import {
+  ensureCombatPresets,
+  getCombatPresetById,
+  getCombatPresets,
+  type CombatSquadPreset,
+} from "#lib/domains/combat/presets";
+import {
   applyProgressionSourceToSquad,
   areTierSolutionsIdentical,
   buildCombatReplayRequest,
   buildCombatSolveRequest,
   buildCombatTablesRequest,
-  clearAllSlotOverrides,
-  computeCombatPanelsAsync,
-  computeCombatTablesAsync,
   createDefaultCombatState,
-  createSlotUserInput,
-  deleteProgramInstruction,
-  duplicateProgramInstruction,
-  ensureCombatCatalog,
-  ensureCombatPresets,
-  getCombatCatalog,
-  getCombatOperator,
-  getCombatPresetById,
-  getCombatPresets,
   getTierAvailability,
   hydrateCombatStateWithCatalog,
-  insertProgramInstruction,
-  isCombatCatalogLoaded,
-  lockResolvedIntoUserInput,
-  moveProgramInstruction,
-  patchProgramInstruction,
-  pickRecommendedEquipSetForSuit,
-  replayCombatAsync,
   resetCombatOverridesToAuto,
-  resolveSquadLoadout,
   resolveTargetForEnemy,
   sanitizeCombatState,
-  solveCombatAsync,
   summarizeCombatOverrides,
-  toPlainSlotLoadoutInput,
-  warmCombatPool,
-  type CombatPlannerState,
-  type CombatReplayResponse,
-  type CombatSolveResponse,
-  type CombatSolveStats,
-  type CombatSquadPreset,
-  type CombatTablesResponse,
-  type ComputePanelsResponse,
-  type CueConditionKind,
+} from "#lib/domains/combat/state";
+import { analyzeSquadSynergy } from "#lib/domains/combat/synergy/analyze";
+import type { SquadSynergyReport } from "#lib/domains/combat/synergy/types";
+import {
+  applyCueTrackDrop,
+  deleteProgramInstruction,
+  duplicateProgramInstruction,
+  insertProgramInstruction,
+  moveProgramInstruction,
+  patchProgramInstruction,
   type CueDropTarget,
-  type DerivedMovePolicyMode,
-  type EnemyTargetConfig,
-  type GearScope,
-  type HoldKind,
-  type InstructionActionKind,
-  type OperatorPaletteReport,
-  type OperatorPanelReport,
-  type ProgramInstruction,
-  type ProgressionSource,
-  type ResolvedSlotLoadout,
-  type RoleIntent,
-  type ScenarioMode,
-  type SlotGearChoice,
-  type SlotRoleReport,
-  type SlotUserInput,
-  type SquadSynergyReport,
-  type TierKey,
-  type TierSolutionReport,
-} from "#lib/domains/combat";
+} from "#lib/domains/combat/timeline-editor";
+import type {
+  CombatPlannerState,
+  EnemyTargetConfig,
+  ProgressionSource,
+  ResolvedSlotLoadout,
+  SlotUserInput,
+} from "#lib/domains/combat/types";
+import {
+  computeCombatPanelsAsync,
+  computeCombatTablesAsync,
+  replayCombatAsync,
+  solveCombatAsync,
+  warmCombatPool,
+  type CombatSolveStats,
+} from "#lib/domains/combat/worker-pool";
 import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 import { rosterStore } from "./roster.svelte";
@@ -126,7 +141,7 @@ class CombatStore {
   constructor() {
     this.disposeHistoryRoot = $effect.root(() => {
       this.history = new StateHistory<CombatPlannerState>(
-        () => $state.snapshot(this.persisted.current) as CombatPlannerState,
+        () => snapshotClone(this.persisted.current),
         (restored) => {
           this.persisted.current = sanitizeCombatState(restored, rosterStore.roster);
           this.bumpInputRevision(true);
@@ -281,7 +296,7 @@ class CombatStore {
     updater: (prev: CombatPlannerState) => CombatPlannerState,
     invalidateCustomGear = true,
   ): void {
-    const prev = $state.snapshot(this.persisted.current) as CombatPlannerState;
+    const prev = snapshotClone(this.persisted.current);
     const next = sanitizeCombatState(updater(prev), rosterStore.roster);
     this.persisted.current = next;
     this.bumpInputRevision(invalidateCustomGear);
@@ -289,7 +304,7 @@ class CombatStore {
 
   async ensureLoaded(): Promise<void> {
     await Promise.all([ensureCombatCatalog(), ensureCombatPresets()]);
-    const cur = $state.snapshot(this.persisted.current) as CombatPlannerState;
+    const cur = snapshotClone(this.persisted.current);
     const hydrated = hydrateCombatStateWithCatalog(cur, rosterStore.roster);
     if (hydrated !== cur) {
       this.persisted.current = hydrated;
@@ -346,7 +361,7 @@ class CombatStore {
   async runAutoSolve(): Promise<void> {
     if (!isCombatCatalogLoaded()) return;
     const seq = ++this.solveDispatchSeq;
-    const cur = $state.snapshot(this.persisted.current) as CombatPlannerState;
+    const cur = snapshotClone(this.persisted.current);
     const req = buildCombatSolveRequest(cur, rosterStore.roster);
     this.isSolving = true;
     this.solveError = null;
@@ -381,15 +396,15 @@ class CombatStore {
       return;
     }
     const seq = ++this.replayDispatchSeq;
-    const cur = $state.snapshot(this.persisted.current) as CombatPlannerState;
-    const resolved = $state.snapshot(this.resolvedSquad) as ResolvedSlotLoadout[];
+    const cur = snapshotClone(this.persisted.current);
+    const resolved = snapshotClone(this.resolvedSquad);
     const req = buildCombatReplayRequest(cur, {
       squad: resolved.map((s) => toPlainSlotLoadoutInput(s)),
       mainControlOperatorId: this.mainControlOperatorId,
       mainControlOperator: this.mainControlName,
-      program: $state.snapshot(program) as ProgramInstruction[],
+      program: snapshotClone(program),
       benchmarkProgram: this.activeAutoSolution?.program
-        ? ($state.snapshot(this.activeAutoSolution.program) as ProgramInstruction[])
+        ? snapshotClone(this.activeAutoSolution.program)
         : undefined,
     });
     this.isReplaying = true;
@@ -423,7 +438,7 @@ class CombatStore {
     if (!program || program.length === 0) return;
 
     const revAtStart = this.customGearRevision;
-    const cur = $state.snapshot(this.persisted.current) as CombatPlannerState;
+    const cur = snapshotClone(this.persisted.current);
     const req = buildCombatSolveRequest(cur, rosterStore.roster, {
       pinCurrentProgram: true,
     });
@@ -470,14 +485,14 @@ class CombatStore {
       return;
     }
     const seq = ++this.tablesDispatchSeq;
-    const cur = $state.snapshot(this.persisted.current) as CombatPlannerState;
-    const resolved = $state.snapshot(this.resolvedSquad) as ResolvedSlotLoadout[];
+    const cur = snapshotClone(this.persisted.current);
+    const resolved = snapshotClone(this.resolvedSquad);
     const req = buildCombatTablesRequest(cur, {
       squad: resolved.map((s) => toPlainSlotLoadoutInput(s)),
       mainControlOperatorId: this.mainControlOperatorId,
       mainControlOperator: this.mainControlName,
       focusSlot,
-      program: $state.snapshot(sol.program) as ProgramInstruction[],
+      program: snapshotClone(sol.program),
     });
     this.isComputingTables = true;
     try {
@@ -720,7 +735,7 @@ class CombatStore {
   }
 
   lockCurrentLoadoutIntoOverrides(): void {
-    const resolved = $state.snapshot(this.resolvedSquad) as ResolvedSlotLoadout[];
+    const resolved = snapshotClone(this.resolvedSquad);
     this.mutate((prev) => {
       const nextSquad = prev.squad.map((slot, idx) =>
         lockResolvedIntoUserInput(slot, resolved[idx]),
@@ -734,9 +749,9 @@ class CombatStore {
 
   private ensureEditableProgram(): ProgramInstruction[] {
     const cur = this.persisted.current.customProgram;
-    if (cur) return $state.snapshot(cur) as ProgramInstruction[];
+    if (cur) return snapshotClone(cur);
     const auto = this.activeAutoSolution?.program ?? [];
-    return $state.snapshot(auto) as ProgramInstruction[];
+    return snapshotClone(auto);
   }
 
   setCustomProgram(program: ProgramInstruction[] | null): void {

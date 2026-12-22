@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { EnemyAvatar } from "#lib/components/game";
-  import { EnhancedImg } from "#lib/components/ui";
+  import { clamp } from "#lib/utils/math";
+  import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import type { PlaybackFrameSnapshot } from "#lib/domains/combat/playback/interpolator";
   import {
     OFFICIAL_INFLICTION_ICONS,
     resolveEnemyOfficialStatusTiles,
-    type OperatorCombatLoadout,
-    type PlaybackFrameSnapshot,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/status-icons";
+  import type { OperatorCombatLoadout } from "#lib/domains/combat/types";
   import { getStatusPicture } from "#lib/utils/assets/status";
   import { formatWan } from "#lib/utils/format";
   import { describeArcPath } from "./arc";
@@ -79,7 +80,7 @@
         </div>
         <div class="csbh-poise">
           {#each [0, 1] as half (half)}
-            {const halfFill = $derived(Math.max(0, Math.min(100, (frame.livePoisePct - half * 50) * 2)))}
+            {const halfFill = $derived(clamp((frame.livePoisePct - half * 50) * 2, 0, 100))}
             <div class="csbh-poise-half">
               <div class={["csbh-poise-fill", ev.isStaggered && "is-stag"]} style:width="{halfFill}%"></div>
             </div>

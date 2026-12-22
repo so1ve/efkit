@@ -11,7 +11,7 @@
   import type { Snippet } from "svelte";
   import { Toaster } from "svelte-sonner";
   import { resolveRouteId } from "#lib/routes";
-  import { uiPrefs } from "#lib/stores";
+  import { uiPrefs } from "#lib/stores/ui-prefs.svelte";
   import DesktopHeader from "./_layout/DesktopHeader.svelte";
   import GlobalShortcuts from "./_layout/GlobalShortcuts.svelte";
   import MobileNavBar from "./_layout/MobileNavBar.svelte";

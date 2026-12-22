@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { EnhancedImg } from "#lib/components/ui";
-  import type { CombatCatalogOperator, SkillMasteryEntryReport } from "#lib/domains/combat";
+  import { clamp } from "#lib/utils/math";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import type { SkillMasteryEntryReport } from "#lib/domains/combat/api.gen";
+  import type { CombatCatalogOperator } from "#lib/domains/combat/catalog";
   import { formatSkillLevel } from "#lib/domains/planner/constants";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { EMPTY_CELL } from "#lib/utils/format";
@@ -31,7 +33,7 @@
   const iconPic = $derived(getSkillPicture(iconPath));
   const barWidth = $derived(
     skill.teamDpsGainPct > 0.02
-      ? Math.max(5, Math.min(100, (skill.teamDpsGainPct / Math.max(1, maxSkillGain)) * 100))
+      ? clamp((skill.teamDpsGainPct / Math.max(1, maxSkillGain)) * 100, 5, 100)
       : 0,
   );
   const usageText = $derived(

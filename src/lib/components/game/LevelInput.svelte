@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clampInt } from "#lib/utils/math";
   let {
     value,
     min = 1,
@@ -29,7 +30,7 @@
     oninput={(e) => {
       const raw = Number((e.currentTarget as HTMLInputElement).value);
       if (!Number.isFinite(raw)) return;
-      onchange(Math.max(min, Math.min(max, Math.round(raw))));
+      onchange(clampInt(raw, min, max, min));
     }}
   />
 </label>

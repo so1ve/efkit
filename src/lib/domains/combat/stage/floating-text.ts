@@ -24,7 +24,7 @@ export function drawFloatingDamageItem(
   item: FloatingDamageItem,
 ): void {
   const p = clamp(item.progress, 0, 1);
-  const alpha = Math.max(0, 1 - Math.max(0, p - 0.68) / 0.32);
+  const alpha = clamp(1 - (p - 0.68) / 0.32, 0, 1);
   if (alpha <= 0.01) return;
 
   const popY = item.y - p * 15;

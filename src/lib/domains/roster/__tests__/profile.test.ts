@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getShipCatalog } from "#lib/domains/dijiang";
+import { getShipCatalog } from "#lib/domains/dijiang/catalog";
 import { ALL_OPERATOR_IDS, OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import {
   createDefaultProfileRoster,
@@ -7,7 +7,7 @@ import {
   profileRosterToSolverEntries,
   sanitizeProfileEntry,
   sanitizeProfileRoster,
-} from "#lib/domains/roster";
+} from "#lib/domains/roster/profile";
 
 describe("canonical OperatorId profile roster", () => {
   it("clamps elite, level, skills, and weapon break consistently", () => {

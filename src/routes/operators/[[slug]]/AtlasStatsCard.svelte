@@ -1,13 +1,15 @@
 <script lang="ts">
   import { Building2 } from "@lucide/svelte";
-  import { ATTR_LABELS, type AttrKey } from "#lib/domains/combat";
+  import type { AttrKey } from "#lib/domains/combat/api.gen";
+  import { ATTR_LABELS } from "#lib/domains/combat/catalog";
   import {
     computeAtlasBaseStats,
     type OperatorAtlasEntry,
   } from "#lib/domains/operators/atlas";
-  import type { OperatorProfileEntry } from "#lib/domains/roster";
-  import { EnhancedImg, SegmentedControl } from "#lib/components/ui";
-  import { StageLevelControl } from "#lib/components/game";
+  import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { ELITE_LABELS } from "#lib/utils/format";
 

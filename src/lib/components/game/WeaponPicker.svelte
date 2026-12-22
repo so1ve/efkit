@@ -5,13 +5,13 @@
     isEssenceCatalogLoaded,
     shortPrimName,
     termName,
-  } from "#lib/domains/essence";
+  } from "#lib/domains/essence/catalog";
   import {
     getPlannerCatalog,
     getPlannerOperator,
     weaponsForOperator,
     type CatalogWeapon,
-  } from "#lib/domains/planner";
+  } from "#lib/domains/planner/catalog";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";

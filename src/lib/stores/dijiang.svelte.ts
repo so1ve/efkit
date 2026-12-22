@@ -1,10 +1,11 @@
+import { clamp } from "#lib/utils/math";
+import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { createBirpc, type BirpcReturn } from "birpc";
 import { PersistedState, useDebounce } from "runed";
 import { toast } from "svelte-sonner";
+import { ensureShipCatalog, resolveOperatorForSolver } from "#lib/domains/dijiang/catalog";
 import {
   defaultDijiangConfig,
-  ensureShipCatalog,
-  resolveOperatorForSolver,
   sanitizeDijiangConfig,
   type DijiangConfig,
   type DijiangSolveOutput,
@@ -15,10 +16,10 @@ import {
   type OperatorInput,
   type RoomLock,
   type SolveInput,
-} from "#lib/domains/dijiang";
+} from "#lib/domains/dijiang/types";
 import type { DijiangWorkerApi } from "#lib/domains/dijiang/dijiang.worker";
 import DijiangWorker from "#lib/domains/dijiang/dijiang.worker?worker";
-import { profileRosterToSolverEntries, type ProfileRosterMap } from "#lib/domains/roster";
+import { profileRosterToSolverEntries, type ProfileRosterMap } from "#lib/domains/roster/profile";
 import { getCompiledWasmModule } from "#lib/wasm-loader";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 import { rosterStore } from "./roster.svelte";
@@ -106,7 +107,7 @@ class DijiangStore {
   updateConfig(
     nextOrUpdater: DijiangConfig | ((prev: DijiangConfig) => DijiangConfig),
   ): DijiangConfig {
-    const prev = $state.snapshot(this.persisted.current) as DijiangConfig;
+    const prev = snapshotClone(this.persisted.current);
     const raw = typeof nextOrUpdater === "function" ? nextOrUpdater(prev) : nextOrUpdater;
     const next = sanitizeDijiangConfig(raw);
     this.persisted.current = next;
@@ -165,9 +166,9 @@ class DijiangStore {
   ): Promise<void> {
     const shipCatalog = await ensureShipCatalog();
     const cfg = explicitCfg
-      ? ($state.snapshot(explicitCfg) as DijiangConfig)
-      : ($state.snapshot(this.persisted.current) as DijiangConfig);
-    const roster = $state.snapshot(rosterStore.roster) as ProfileRosterMap;
+      ? snapshotClone(explicitCfg)
+      : snapshotClone(this.persisted.current);
+    const roster = snapshotClone(rosterStore.roster);
     const solverEntries = profileRosterToSolverEntries(roster, shipCatalog);
     const ops = solverEntries
       .map((entry) => resolveOperatorForSolver(entry))
@@ -199,7 +200,7 @@ class DijiangStore {
       assist: cfg.assist,
       clue_policy: cfg.cluePolicy,
       locks: overrideLocks
-        ? ($state.snapshot(overrideLocks) as RoomLock[])
+        ? snapshotClone(overrideLocks)
         : cfg.locks,
       max_nodes: 2_000_000,
     };
@@ -234,9 +235,9 @@ class DijiangStore {
 
   async runManualEvaluate(rawAssignments: ManualRoomAssignment[]): Promise<void> {
     const shipCatalog = await ensureShipCatalog();
-    const cfg = $state.snapshot(this.persisted.current) as DijiangConfig;
-    const roster = $state.snapshot(rosterStore.roster) as ProfileRosterMap;
-    const assignments = $state.snapshot(rawAssignments) as ManualRoomAssignment[];
+    const cfg = snapshotClone(this.persisted.current);
+    const roster = snapshotClone(rosterStore.roster);
+    const assignments = snapshotClone(rawAssignments);
     const ops = profileRosterToSolverEntries(roster, shipCatalog)
       .map((entry) => resolveOperatorForSolver(entry))
       .filter((x): x is OperatorInput => x !== null);
@@ -324,7 +325,7 @@ class DijiangStore {
   applyRecommendedGrow(nextGrow: GrowAllocation): void {
     const nextCfg = this.updateConfig((cur) => {
       const neededPlots = nextGrow.crystal + nextGrow.fungus + nextGrow.mineral;
-      const minLevel = Math.min(3, Math.max(cur.levels.grow, Math.ceil(neededPlots / 3)));
+      const minLevel = clamp(Math.ceil(neededPlots / 3), cur.levels.grow, 3);
       const nextLevels =
         minLevel !== cur.levels.grow
           ? { ...cur.levels, grow: minLevel, center: Math.max(cur.levels.center, 5) }

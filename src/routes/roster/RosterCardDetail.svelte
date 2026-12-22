@@ -1,29 +1,23 @@
 <script lang="ts">
-  import {
-    maxSkillNodesFor,
-    type CatalogOperator,
-  } from "#lib/domains/dijiang";
-  import {
-    getBestSpotForSingleWeapon,
-    getEssenceCatalog,
-  } from "#lib/domains/essence";
+  import { maxSkillNodesFor, type CatalogOperator } from "#lib/domains/dijiang/catalog";
+  import { getEssenceCatalog } from "#lib/domains/essence/catalog";
+  import { getBestSpotForSingleWeapon } from "#lib/domains/essence/route";
+  import type { PlannerOperatorCatalog } from "#lib/domains/planner/catalog";
   import {
     ELITE_MAX_LEVEL,
     ELITE_MIN_LEVEL,
     maxSkillForElite,
     minBreakForLevel,
-    type PlannerOperatorCatalog,
-  } from "#lib/domains/planner";
-  import type { OperatorProfileEntry } from "#lib/domains/roster";
-  import { essenceStore, rosterStore } from "#lib/stores";
+  } from "#lib/domains/planner/constants";
+  import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
-  import { EnhancedImg } from "#lib/components/ui";
-  import {
-    LevelInput,
-    SkillLevelSelect,
-    WeaponEssenceBar,
-    WeaponPicker,
-  } from "#lib/components/game";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import LevelInput from "#lib/components/game/LevelInput.svelte";
+  import SkillLevelSelect from "#lib/components/game/SkillLevelSelect.svelte";
+  import WeaponEssenceBar from "#lib/components/game/WeaponEssenceBar.svelte";
+  import WeaponPicker from "#lib/components/game/WeaponPicker.svelte";
 
   let {
     op,

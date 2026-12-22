@@ -1,4 +1,4 @@
-import type { CueInstructionReport, CueSectionReport, TierKey } from "#lib/domains/combat";
+import type { CueInstructionReport, CueSectionReport, TierKey } from "#lib/domains/combat/api.gen";
 
 export interface TrackRow {
   key: string;

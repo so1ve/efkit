@@ -8,8 +8,8 @@
     ELEMENT_LABELS,
     getCombatCatalog,
     getCombatOperator,
-    type CombatElement,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
+  import type { CombatElement } from "#lib/domains/combat/types";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
   import { efDraggable } from "#lib/utils/dnd.svelte";

@@ -1,14 +1,12 @@
 <script lang="ts">
   import { Check, Plus } from "@lucide/svelte";
-  import {
-    getEssenceTermsByType,
-    lookupWeaponsByTerms,
-    termName,
-  } from "#lib/domains/essence";
+  import { getEssenceTermsByType, termName } from "#lib/domains/essence/catalog";
+  import { lookupWeaponsByTerms } from "#lib/domains/essence/route";
   import { OPERATOR_META, resolveOperatorId } from "#lib/domains/operators/operators.gen";
-  import { essenceStore, inspectOperator } from "#lib/stores";
-  import { EnhancedImg } from "#lib/components/ui";
-  import { OperatorAvatar } from "#lib/components/game";
+  import { operatorAtlasHref } from "#lib/routes";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { rarityColorVar } from "#lib/utils/format";
   import type { EquippedWeaponOwner } from "./EssenceWeaponRow.svelte";
@@ -118,9 +116,9 @@
                   <strong class="ef-trunc">{w.name}</strong>
                   <span class="tabular-nums" style:color={rarityColorVar(w.rarity)}>{w.rarity}★</span>
                   {#if sigOpId && sigOpName}
-                    <button type="button" class="rl-op-chip" onclick={() => inspectOperator(sigOpId)}>
+                    <a href={operatorAtlasHref(sigOpId)} class="rl-op-chip">
                       <OperatorAvatar name={sigOpId} size="xs" /><span>{sigOpName}</span>
-                    </button>
+                    </a>
                   {/if}
                   {#if isTarget && !isGrad}<span class="ef-badge ef-badge--accent">待刷目标</span>{/if}
                 </div>

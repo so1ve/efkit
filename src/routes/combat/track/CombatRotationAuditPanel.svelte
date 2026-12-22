@@ -6,7 +6,7 @@
     RotateCcw,
     Sparkles,
   } from "@lucide/svelte";
-  import { OperatorAvatar } from "#lib/components/game";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import RotationStepLedger from "./RotationStepLedger.svelte";

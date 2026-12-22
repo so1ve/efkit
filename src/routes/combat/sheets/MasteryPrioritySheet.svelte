@@ -1,16 +1,18 @@
 <script lang="ts">
   import { toast } from "svelte-sonner";
-  import { OperatorAvatar } from "#lib/components/game";
-  import { EnhancedImg } from "#lib/components/ui";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import type {
+    OperatorMasteryPriorityReport,
+    SkillMasteryEntryReport,
+    TierSolutionReport,
+  } from "#lib/domains/combat/api.gen";
   import {
     getCombatOperator,
     RESOLVED_ROLE_LABELS,
     type CombatCatalogOperator,
-    type OperatorMasteryPriorityReport,
-    type ResolvedSlotLoadout,
-    type SkillMasteryEntryReport,
-    type TierSolutionReport,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
+  import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { useCombatUi } from "../context";
   import MasterySkillRow from "./MasterySkillRow.svelte";

@@ -1,22 +1,21 @@
 <script lang="ts">
+  import WeaponEssenceBar from "#lib/components/game/WeaponEssenceBar.svelte";
+  import CollapsibleSection from "#lib/components/ui/CollapsibleSection.svelte";
+  import { getEssenceCatalog } from "#lib/domains/essence/catalog";
+  import { formatSkillLevel } from "#lib/domains/planner/constants";
+  import { computeGoalCost } from "#lib/domains/planner/cost";
   import {
-    getEssenceCatalog,
-    type EssenceRouteStop,
-  } from "#lib/domains/essence";
-  import {
-    computeGoalCost,
-    formatSkillLevel,
     resolveGoalWithRoster,
     type UpgradeGoal,
-  } from "#lib/domains/planner";
-  import { essenceStore, rosterStore } from "#lib/stores";
-  import { CollapsibleSection } from "#lib/components/ui";
-  import { WeaponEssenceBar } from "#lib/components/game";
+  } from "#lib/domains/planner/goal";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import {
     computeVerticalEdge,
     efDropZone,
     type PlannerGoalDragPayload,
   } from "#lib/utils/dnd.svelte";
+  import { usePlannerUi } from "./context";
   import GoalCardSummaryRow from "./GoalCardSummaryRow.svelte";
   import GoalCostBreakdown from "./GoalCostBreakdown.svelte";
   import GoalTargetEditor from "./GoalTargetEditor.svelte";
@@ -25,25 +24,15 @@
   let {
     goal,
     goalIndex,
-    expanded,
-    essenceStop,
-    essenceGraduated,
-    inEssenceList,
-    onSetExpanded,
-    onDropGoal,
   }: {
     goal: UpgradeGoal;
     goalIndex: number;
-    expanded: boolean;
-    essenceStop: EssenceRouteStop | null;
-    essenceGraduated: boolean;
-    inEssenceList: boolean;
-    onSetExpanded: (open: boolean) => void;
-    onDropGoal: (payload: PlannerGoalDragPayload, position: "before" | "after") => void;
   } = $props();
 
+  const ui = usePlannerUi();
   let dropEdge = $state<"before" | "after" | null>(null);
 
+  const expanded = $derived(ui.isExpanded(goal.operatorId));
   const rosterEntry = $derived(rosterStore.roster[goal.operatorId]);
   const resolved = $derived(resolveGoalWithRoster(goal, rosterEntry));
   const cost = $derived(computeGoalCost(goal, rosterEntry));
@@ -51,6 +40,15 @@
     goal.includeWeapon && resolved.weaponId
       ? getEssenceCatalog().weapons[resolved.weaponId]
       : undefined,
+  );
+  const essenceStop = $derived(
+    essenceWeapon ? ui.getEssenceStop(essenceWeapon.id) : null,
+  );
+  const essenceGraduated = $derived(
+    essenceWeapon ? ui.essenceGradSet.has(essenceWeapon.id) : false,
+  );
+  const inEssenceList = $derived(
+    essenceWeapon ? ui.essenceSelectedSet.has(essenceWeapon.id) : false,
   );
   const collapseSummary = $derived(
     `技能 ${resolved.targetSkills.map(formatSkillLevel).join("/")}${goal.includeWeapon ? " + 配套武器" : ""}`,
@@ -65,7 +63,7 @@
       p.channel === "planner-goal" && !(p.mode === "reorder" && p.operatorId === goal.operatorId),
     computePosition: (_x, y, el) => computeVerticalEdge(el, y),
     onStateChange: ({ isOver, position }) => (dropEdge = isOver ? position : null),
-    onDrop: (p, pos) => onDropGoal(p, pos),
+    onDrop: (p, pos) => ui.dropGoalAt(goalIndex, p, pos),
   })}
 >
   {#if dropEdge === "before"}
@@ -82,7 +80,7 @@
         {resolved}
         {cost}
         compact
-        onShowMore={() => onSetExpanded(true)}
+        onShowMore={() => ui.setExpanded(goal.operatorId, true)}
       />
       {#if essenceWeapon}
         <WeaponEssenceBar
@@ -97,20 +95,13 @@
     {/if}
 
     <CollapsibleSection
-      bind:open={() => expanded, (next) => onSetExpanded(next)}
+      bind:open={() => expanded, (next) => ui.setExpanded(goal.operatorId, next)}
       title="细调目标与武器"
       summary={expanded ? "" : collapseSummary}
       class="goal-col"
     >
       <GoalTargetEditor {goal} {resolved} />
-      <GoalWeaponSection
-        {goal}
-        {resolved}
-        {essenceWeapon}
-        {essenceStop}
-        {essenceGraduated}
-        {inEssenceList}
-      />
+      <GoalWeaponSection {goal} {resolved} {essenceWeapon} />
       <GoalCostBreakdown {resolved} {cost} />
     </CollapsibleSection>
   </div>

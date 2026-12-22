@@ -1,31 +1,40 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
+  import BottomSheet from "#lib/components/ui/BottomSheet.svelte";
+  import { getShipCatalog } from "#lib/domains/dijiang/catalog";
+  import type {
+    CluePolicy,
+    ClueSnipeMode,
+    DijiangConfig,
+    RoomLock,
+  } from "#lib/domains/dijiang/types";
+  import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
   import {
-    getShipCatalog,
-    type CluePolicy,
-    type ClueSnipeMode,
-    type DijiangConfig,
-    type RoomLock,
-  } from "#lib/domains/dijiang";
-  import { ensurePlannerCatalog, isPlannerCatalogLoaded } from "#lib/domains/planner";
-  import { profileRosterToSolverEntries } from "#lib/domains/roster";
-  import { dijiangStore, plannerStore, rosterStore } from "#lib/stores";
-  import { BottomSheet } from "#lib/components/ui";
+    ensurePlannerCatalog,
+    isPlannerCatalogLoaded,
+  } from "#lib/domains/planner/catalog";
+  import { profileRosterToSolverEntries } from "#lib/domains/roster/profile";
+  import { dijiangStore } from "#lib/stores/dijiang.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import { registerTourHooks } from "#lib/tour";
+  import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import ClueDistributionPanel from "./ClueDistributionPanel.svelte";
+  import { setDijiangUiContext } from "./context";
   import DijiangKpiBar from "./DijiangKpiBar.svelte";
   import DijiangViewTabs, { type DijiangTab } from "./DijiangViewTabs.svelte";
   import FacilityConfigPanel from "./FacilityConfigPanel.svelte";
   import MoodTimelineView from "./MoodTimelineView.svelte";
   import QuickTweakBar from "./QuickTweakBar.svelte";
   import RosterDrawer from "./RosterDrawer.svelte";
-  import ScheduleBoard from "./ScheduleBoard.svelte";
   import {
     buildManualAssignments,
     swapOperatorInAssignments,
     toggleHourLockInList,
     toggleOperatorLockInList,
   } from "./schedule-actions";
+  import ScheduleBoard from "./ScheduleBoard.svelte";
 
   const shipCatalog = getShipCatalog();
 
@@ -44,13 +53,40 @@
     }
   });
 
+  $effect(() =>
+    registerTourHooks("dijiang", {
+      setMobileConfigOpen: (open) => {
+        mobileConfigOpen = open;
+      },
+      setActiveTab: (tab) => {
+        if (tab === "schedule" || tab === "mood" || tab === "clues") {
+          activeTab = tab;
+        }
+      },
+    }),
+  );
+
   const config = $derived(dijiangStore.config);
   const result = $derived(dijiangStore.result);
   const baseline = $derived(dijiangStore.baseline);
   const solving = $derived(dijiangStore.solving);
 
   const solverEntries = $derived(profileRosterToSolverEntries(rosterStore.roster, shipCatalog));
-  const ownedNames = $derived(solverEntries.map((o) => o.name));
+  const ownedSet = $derived(new Set(solverEntries.map((o) => o.name)));
+  const candidates = $derived(
+    shipCatalog.filter((op) => ownedSet.has(op.name)).sort(compareOperatorsFeaturedFirst),
+  );
+  const assignedLocation = $derived.by(() => {
+    const map = new Map<string, string>();
+    if (!result?.center) return map;
+    for (const n of result.center.a) map.set(n, "中枢 A");
+    for (const n of result.center.b) map.set(n, "中枢 B");
+    for (const r of result.rooms) {
+      for (const n of r.a) map.set(n, `${r.label} A`);
+      for (const n of r.b) map.set(n, `${r.label} B`);
+    }
+    return map;
+  });
   const activeLockCount = $derived(
     config.locks.reduce((s, l) => s + l.locked_a.length + l.locked_b.length + (l.hour != null ? 1 : 0), 0),
   );
@@ -89,7 +125,7 @@
   }
 
   function applySnipePatch(patch: Partial<CluePolicy>, nextKeep = dijiangStore.keepOtherRooms) {
-    const snap = $state.snapshot(config) as DijiangConfig;
+    const snap = snapshotClone(config);
     const nextCfg: DijiangConfig = { ...snap, cluePolicy: { ...snap.cluePolicy, ...patch } };
     dijiangStore.runQuickSnipe(nextCfg, nextKeep);
   }
@@ -112,6 +148,33 @@
     toast.success("已将全员设为精四满级");
     void dijiangStore.runSolve();
   }
+
+  setDijiangUiContext({
+    get availableCount() { return solverEntries.length; },
+    get totalCatalogCount() { return shipCatalog.length; },
+    get activeLockCount() { return activeLockCount; },
+    get candidates() { return candidates; },
+    get assignedLocation() { return assignedLocation; },
+    get baseline() { return baseline; },
+    get locks() { return config.locks; },
+    get plannerSummary() { return plannerSummary; },
+    openRoster: () => {
+      mobileConfigOpen = false;
+      rosterOpen = true;
+    },
+    openMobileConfig: () => {
+      mobileConfigOpen = true;
+    },
+    toggleOperatorLock: toggleOpLock,
+    toggleHourLock,
+    changeHour: handleChangeHour,
+    swapOperator: handleSwapOperator,
+    inspectRoomCurve: (rk) => {
+      selectedCurveRoom = rk;
+      activeTab = "mood";
+    },
+    maxedAll: handleMaxedAll,
+  });
 </script>
 
 <svelte:head>
@@ -120,35 +183,15 @@
 
 <div class="dj-layout">
   <aside class="ef-panel dj-sidebar">
-    <FacilityConfigPanel
-      availableCount={solverEntries.length}
-      {plannerSummary}
-      onOpenRoster={() => (rosterOpen = true)}
-    />
+    <FacilityConfigPanel />
   </aside>
 
   <BottomSheet bind:open={mobileConfigOpen} title="帝江号配置">
-    <FacilityConfigPanel
-      availableCount={solverEntries.length}
-      {plannerSummary}
-      onOpenRoster={() => { mobileConfigOpen = false; rosterOpen = true; }}
-    />
+    <FacilityConfigPanel />
   </BottomSheet>
 
   <div class="dj-main">
-    <DijiangKpiBar
-      {result}
-      {solving}
-      isStale={dijiangStore.isResultStale}
-      lastError={dijiangStore.lastError}
-      availableCount={solverEntries.length}
-      totalCatalogCount={shipCatalog.length}
-      centerLevel={config.levels.center}
-      {activeLockCount}
-      onOpenMobileConfig={() => (mobileConfigOpen = true)}
-      onMaxedAll={handleMaxedAll}
-      onSolve={() => void dijiangStore.runSolve()}
-    />
+    <DijiangKpiBar />
 
     <QuickTweakBar
       policy={config.cluePolicy}
@@ -167,18 +210,7 @@
     {#if !result || !result.center}
       <div class="ef-empty">{solving ? "正在求解最优两班制排班..." : "点击右上角「生成排班」开始计算。"}</div>
     {:else if activeTab === "schedule"}
-      <ScheduleBoard
-        center={result.center}
-        rooms={result.rooms}
-        {baseline}
-        locks={config.locks}
-        {ownedNames}
-        onToggleOperatorLock={toggleOpLock}
-        onToggleHourLock={toggleHourLock}
-        onChangeHour={handleChangeHour}
-        onSwapOperator={handleSwapOperator}
-        onInspectRoomCurve={(rk) => { selectedCurveRoom = rk; activeTab = "mood"; }}
-      />
+      <ScheduleBoard center={result.center} rooms={result.rooms} />
     {:else if activeTab === "mood"}
       <MoodTimelineView
         center={result.center}

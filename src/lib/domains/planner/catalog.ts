@@ -4,6 +4,7 @@ import {
   type OperatorSlug,
 } from "#lib/domains/operators/operators.gen";
 import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
+import { loadJsonModule } from "#lib/utils/json";
 
 export interface CatalogItem {
   id: string;
@@ -99,9 +100,8 @@ let loadPromise: Promise<PlannerCatalog> | null = null;
 export async function ensurePlannerCatalog(): Promise<PlannerCatalog> {
   if (cachedCatalog) return cachedCatalog;
   if (!loadPromise) {
-    loadPromise = import("#lib/data/planner-catalog.json")
-      .then((mod) => {
-        const raw = (mod.default ?? mod) as unknown as PlannerCatalog;
+    loadPromise = loadJsonModule<PlannerCatalog>(() => import("#lib/data/planner-catalog.json"))
+      .then((raw) => {
         cachedCatalog = raw;
         cachedOperators = Object.values(raw.operators).sort(compareOperatorsFeaturedFirst);
         return raw;

@@ -1,3 +1,4 @@
+import { loadJsonModule } from "#lib/utils/json";
 import {
   OPERATOR_ID,
   OPERATOR_META,
@@ -261,10 +262,9 @@ export async function ensureCombatPresets(): Promise<readonly CombatSquadPreset[
   if (!presetsPromise) {
     presetsPromise = Promise.all([
       ensureCombatCatalog(),
-      import("#lib/data/combat-presets.json"),
+      loadJsonModule<readonly RawSquadPresetDef[]>(() => import("#lib/data/combat-presets.json")),
     ])
-      .then(([, mod]) => {
-        const defs = mod.default as unknown as readonly RawSquadPresetDef[];
+      .then(([, defs]) => {
         const built = instantiatePresets(defs);
         presetsCache = built;
         featuredCache = built.filter((p) => p.featured);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clamp } from "#lib/utils/math";
   let {
     pct,
     maxBar,
@@ -16,10 +17,10 @@
   } = $props();
 
   const safeMax = $derived(Math.max(1, maxBar));
-  const solidWidth = $derived(Math.max(4, Math.min(100, (pct / safeMax) * 100)));
+  const solidWidth = $derived(clamp((pct / safeMax) * 100, 4, 100));
   const ceilingWidth = $derived(
     ceilingPct != null
-      ? Math.max(solidWidth, Math.min(100, (ceilingPct / safeMax) * 100))
+      ? clamp((ceilingPct / safeMax) * 100, solidWidth, 100)
       : solidWidth,
   );
 </script>

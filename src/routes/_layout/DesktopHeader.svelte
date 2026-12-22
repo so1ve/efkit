@@ -17,33 +17,26 @@
     type AppRouteId,
     type ToolRouteId,
   } from "#lib/routes";
+  import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import {
-    combatStore,
     exportFullArchive,
-    importArchiveFile,
-    plannerStore,
-    rosterStore,
-    uiPrefs,
-  } from "#lib/stores";
+    promptImportArchive,
+  } from "#lib/stores/archive-actions";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import { uiPrefs } from "#lib/stores/ui-prefs.svelte";
+  import { getActiveUndoDomain } from "#lib/stores/undo";
   import { startOnboardingTour } from "#lib/tour";
-  import { ResponsivePopover } from "#lib/components/ui";
 
   let { activeRoute }: { activeRoute: AppRouteId } = $props();
 
-  let fileInputEl: HTMLInputElement | undefined = $state();
   let mobileMoreOpen = $state(false);
 
   const isDark = $derived(mode.current === "dark");
   const activeTool = $derived<ToolRouteId | null>(
     activeRoute === "home" ? null : activeRoute,
   );
-  const activeHistory = $derived(
-    activeRoute === "combat"
-      ? combatStore
-      : activeRoute === "planner"
-        ? plannerStore
-        : null,
-  );
+  const activeHistory = $derived(getActiveUndoDomain(activeRoute));
   const activeLabel = $derived(
     activeTool ? ROUTE_BY_ID[activeTool].label : "工作台",
   );
@@ -69,22 +62,7 @@
     });
   }
 
-  function handleFileChange(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = "";
-    if (!file) return;
-    void importArchiveFile(file);
-  }
 </script>
-
-<input
-  bind:this={fileInputEl}
-  type="file"
-  accept=".json,application/json"
-  class="sr-only"
-  onchange={handleFileChange}
-/>
 
 <header class="top-bar">
   <div class="top-bar-inner">
@@ -172,7 +150,7 @@
         </button>
       {/if}
 
-      <button type="button" class="ef-btn hide-xs" onclick={() => fileInputEl?.click()}>
+      <button type="button" class="ef-btn hide-xs" onclick={() => void promptImportArchive()}>
         <Download size={14} />
         <span>导入</span>
       </button>
@@ -226,7 +204,7 @@
               class="ef-menu-item"
               onclick={() => {
                 mobileMoreOpen = false;
-                fileInputEl?.click();
+                void promptImportArchive();
               }}
             >
               <span class="more-row"><Download size={15} />导入本地档案 (JSON)</span>

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Sparkles } from "@lucide/svelte";
-  import { OperatorAvatar } from "#lib/components/game";
-  import { ELEMENT_COLORS, type SynergyBuffCoverageItem } from "#lib/domains/combat";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
+  import type { SynergyBuffCoverageItem } from "#lib/domains/combat/synergy/types";
 
   let { items }: { items: readonly SynergyBuffCoverageItem[] } = $props();
 </script>

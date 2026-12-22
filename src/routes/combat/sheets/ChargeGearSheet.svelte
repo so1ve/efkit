@@ -1,13 +1,12 @@
 <script lang="ts">
-  import { DragGrip } from "#lib/components/ui";
-  import {
-    ATTR_LABELS,
-    getCombatOperator,
-    type ChargeGearTierRowReport,
-    type OperatorPanelReport,
-    type ResolvedSlotLoadout,
-    type SlotChargeReport,
-  } from "#lib/domains/combat";
+  import DragGrip from "#lib/components/ui/DragGrip.svelte";
+  import type {
+    ChargeGearTierRowReport,
+    OperatorPanelReport,
+    SlotChargeReport,
+  } from "#lib/domains/combat/api.gen";
+  import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
+  import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";

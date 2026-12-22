@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ArrowRight, Trash2 } from "@lucide/svelte";
-  import type { RecognizedInventoryHit, RecognizedRosterHit } from "#lib/domains/vision";
+  import type { RecognizedInventoryHit, RecognizedRosterHit } from "#lib/domains/vision/scanner";
   import { ELITE_LABELS, rarityColorVar } from "#lib/utils/format";
   import ItemIconBox from "./ItemIconBox.svelte";
   import LevelInput from "./LevelInput.svelte";

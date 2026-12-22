@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildEssenceFarmingRoute,
   getAllEssenceWeapons,
-  getBestSpotForSingleWeapon,
   getEssenceCatalog,
+  sanitizeEssenceState,
+} from "#lib/domains/essence/catalog";
+import {
+  buildEssenceFarmingRoute,
+  getBestSpotForSingleWeapon,
   lookupWeaponsByTerms,
   prioritizeSpotCoverage,
   recommendEssenceSpots,
-  sanitizeEssenceState,
-} from "#lib/domains/essence";
+} from "#lib/domains/essence/route";
 
 describe("essence engrave enumeration & anti-dismantle lookup", () => {
   it("finds valid 3+1 pre-engrave recommendations and respects focusWeaponId", () => {

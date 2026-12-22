@@ -1,3 +1,4 @@
+import { loadJsonModule } from "#lib/utils/json";
 export interface EssenceTerm {
   id: string;
   tagId: string;
@@ -70,9 +71,8 @@ let loadPromise: Promise<EssenceCatalog> | null = null;
 export async function ensureEssenceCatalog(): Promise<EssenceCatalog> {
   if (cachedCatalog) return cachedCatalog;
   if (!loadPromise) {
-    loadPromise = import("#lib/data/essence-catalog.json")
-      .then((mod) => {
-        const raw = (mod.default ?? mod) as unknown as EssenceCatalog;
+    loadPromise = loadJsonModule<EssenceCatalog>(() => import("#lib/data/essence-catalog.json"))
+      .then((raw) => {
         const termsList = Object.values(raw.terms);
         cachedCatalog = raw;
         cachedTermsByType = {

@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { DragGrip, EnhancedImg } from "#lib/components/ui";
-  import {
-    formatWeaponPotentialLabel,
-    getCombatCatalog,
-    isCombatCatalogLoaded,
-    type WeaponPotentialTierReport,
-    type WeaponTableRowReport,
-  } from "#lib/domains/combat";
+  import DragGrip from "#lib/components/ui/DragGrip.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import type {
+    WeaponPotentialTierReport,
+    WeaponTableRowReport,
+  } from "#lib/domains/combat/api.gen";
+  import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
+  import { formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { formatWan, rarityColorVar } from "#lib/utils/format";

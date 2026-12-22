@@ -5,22 +5,21 @@
     maxSkillNodesFor,
     operatorTagSummary,
     type CatalogOperator,
-    type RosterSolverEntry,
-  } from "#lib/domains/dijiang";
+  } from "#lib/domains/dijiang/catalog";
+  import type { RosterSolverEntry } from "#lib/domains/dijiang/types";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
   import { ELITE_MAX_LEVEL, ELITE_MIN_LEVEL } from "#lib/domains/planner/constants";
-  import { profileRosterToSolverEntries } from "#lib/domains/roster";
-  import { importArchiveFile, rosterStore } from "#lib/stores";
+  import { profileRosterToSolverEntries } from "#lib/domains/roster/profile";
+  import { promptImportArchive } from "#lib/stores/archive-actions";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { downloadJson, rarityColorVar } from "#lib/utils/format";
-  import {
-    EnhancedImg,
-    FilterChipBar,
-    ResponsiveModal,
-    SearchInput,
-    type FilterChipOption,
-  } from "#lib/components/ui";
-  import { OperatorAvatar } from "#lib/components/game";
+  import { clamp } from "#lib/utils/math";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
+  import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
+  import SearchInput from "#lib/components/ui/SearchInput.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
 
   let { open = $bindable(false) }: { open: boolean } = $props();
 
@@ -44,7 +43,6 @@
   let rarityFilter = $state("all");
   let roomFilter = $state("all");
   let onlyOwned = $state(false);
-  let fileInputEl: HTMLInputElement | undefined = $state();
 
   const solverEntries = $derived(profileRosterToSolverEntries(rosterStore.roster, shipCatalog));
   const ownedMap = $derived(new Map(solverEntries.map((op) => [op.id, op])));
@@ -89,7 +87,7 @@
 
   function setElite(op: CatalogOperator, elite: number) {
     const curLv = rosterStore.roster[op.id]?.level ?? ELITE_MAX_LEVEL[elite];
-    const nextLv = Math.max(ELITE_MIN_LEVEL[elite], Math.min(ELITE_MAX_LEVEL[elite], curLv));
+    const nextLv = clamp(curLv, ELITE_MIN_LEVEL[elite], ELITE_MAX_LEVEL[elite]);
     rosterStore.updateEntry(op.id, {
       owned: true,
       elite,
@@ -118,26 +116,13 @@
   }
 </script>
 
-<input
-  bind:this={fileInputEl}
-  type="file"
-  accept=".json,application/json"
-  class="sr-only"
-  onchange={(e) => {
-    const input = e.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = "";
-    if (file) void importArchiveFile(file);
-  }}
-/>
-
 <ResponsiveModal bind:open maxWidth="48rem" title="快速管理排班干员（{solverEntries.length} / {shipCatalog.length}）">
   <div class="rd-body">
     <div class="rd-top-actions">
       <button type="button" class="ef-btn ef-btn--primary ef-btn--sm" onclick={selectAllMaxed}>
         <Sparkles size={13} />全员精四满技能
       </button>
-      <button type="button" class="ef-btn ef-btn--sm" onclick={() => fileInputEl?.click()}>
+      <button type="button" class="ef-btn ef-btn--sm" onclick={() => void promptImportArchive()}>
         <Download size={13} />导入 JSON
       </button>
       <button type="button" class="ef-btn ef-btn--sm" onclick={() => downloadJson("endfield-roster.json", { operators: solverEntries })}>

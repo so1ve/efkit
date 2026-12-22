@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { combatStore } from "#lib/stores";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import CombatSquadCard from "./CombatSquadCard.svelte";
 
   let {

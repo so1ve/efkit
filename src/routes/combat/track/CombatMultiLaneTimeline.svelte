@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { SegmentedControl } from "#lib/components/ui";
-  import type { BuffCoverageSpan, CueInstructionReport } from "#lib/domains/combat";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import type { BuffCoverageSpan, CueInstructionReport } from "#lib/domains/combat/api.gen";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import MultiLaneTrackBody, { type PhaseBand } from "./MultiLaneTrackBody.svelte";

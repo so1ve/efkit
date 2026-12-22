@@ -1,3 +1,4 @@
+import { loadJsonModule } from "#lib/utils/json";
 import {
   resolveOperatorId,
   resolveOperatorPortrait,
@@ -137,9 +138,8 @@ function buildCatalog(raw: RawShipData): CatalogOperator[] {
 export async function ensureShipCatalog(): Promise<CatalogOperator[]> {
   if (cachedCatalog) return cachedCatalog;
   if (!loadPromise) {
-    loadPromise = import("#lib/data/ship-data.json")
-      .then((mod) => {
-        const raw = (mod.default ?? mod) as unknown as RawShipData;
+    loadPromise = loadJsonModule<RawShipData>(() => import("#lib/data/ship-data.json"))
+      .then((raw) => {
         const list = buildCatalog(raw);
         cachedCatalog = list;
         cachedById = new Map(list.map((op) => [op.id, op]));

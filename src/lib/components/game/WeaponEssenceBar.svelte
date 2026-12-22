@@ -4,9 +4,9 @@
     getEssenceCatalog,
     shortPrimName,
     termName,
-    type EssenceRouteStop,
     type EssenceWeapon,
-  } from "#lib/domains/essence";
+  } from "#lib/domains/essence/catalog";
+  import type { EssenceRouteStop } from "#lib/domains/essence/route";
   import { getItemPicture } from "#lib/utils/assets/items";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import EssenceTermPills from "./EssenceTermPills.svelte";

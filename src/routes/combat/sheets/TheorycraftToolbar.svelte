@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Check, Copy } from "@lucide/svelte";
-  import { SegmentedControl, TabsBar, type TabItem } from "#lib/components/ui";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import { useClipboardCopy } from "#lib/utils/clipboard.svelte";
 
   export type SheetSubTab = "mastery" | "charge_tiers" | "weapons" | "suits" | "potentials";

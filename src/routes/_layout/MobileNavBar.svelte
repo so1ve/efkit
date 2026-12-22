@@ -10,7 +10,7 @@
   } from "@lucide/svelte";
   import type { Component } from "svelte";
   import { ROUTES, type AppRouteId, type ToolRouteId } from "#lib/routes";
-  import { plannerStore } from "#lib/stores";
+  import { plannerStore } from "#lib/stores/planner.svelte";
 
   let { activeRoute }: { activeRoute: AppRouteId } = $props();
 

@@ -5,22 +5,19 @@
 <script lang="ts">
   import { BookOpen, X } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import {
-    ResponsiveModal,
-    SegmentedControl,
-    TabsBar,
-    type TabItem,
-  } from "#lib/components/ui";
-  import {
-    decomposeWeaponRanks,
     ELEMENT_COLORS,
     ELEMENT_LABELS,
-    formatWeaponPotentialLabel,
     getCombatCatalog,
     getCombatOperator,
     PROFESSION_LABELS,
-  } from "#lib/domains/combat";
-  import { combatStore, inspectOperator } from "#lib/stores";
+  } from "#lib/domains/combat/catalog";
+  import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
+  import { operatorAtlasHref } from "#lib/routes";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { ELITE_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import GearContribBreakdown from "./GearContribBreakdown.svelte";
   import OperatorAttrTable from "./OperatorAttrTable.svelte";
@@ -117,16 +114,13 @@
               <span>/ {weapon.name} Lv.{resolved.weaponLevel} {formatWeaponPotentialLabel(weaponPotInfo.potential)}</span>
             {/if}
             <span>/ 精锻 +{resolved.equipForge}</span>
-            <button
-              type="button"
+            <a
+              href={operatorAtlasHref(op.id)}
               class="csi-atlas-btn"
-              onclick={() => {
-                onClose();
-                inspectOperator(op.id);
-              }}
+              onclick={onClose}
             >
               <BookOpen size={11} />查看技能天赋
-            </button>
+            </a>
           </div>
         </div>
       </div>

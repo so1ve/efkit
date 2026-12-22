@@ -1,13 +1,13 @@
 <script lang="ts">
+  import { clamp } from "#lib/utils/math";
+  import type { WeaponTableRowReport } from "#lib/domains/combat/api.gen";
   import {
-    decomposeWeaponRanks,
-    formatWeaponPotentialLabel,
     getCombatCatalog,
     getCombatOperator,
     isCombatCatalogLoaded,
-    type ResolvedSlotLoadout,
-    type WeaponTableRowReport,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
+  import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
+  import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { useCombatUi } from "../context";
   import SheetControlsBar from "./SheetControlsBar.svelte";
   import type { MetricBasis } from "./TheorycraftToolbar.svelte";
@@ -61,7 +61,7 @@
 
   const resolvedRows = $derived.by(() => {
     const mapped = rows.map((w) => {
-      const pot = Math.max(0, Math.min(5, resolvePotForWeapon(w)));
+      const pot = clamp(resolvePotForWeapon(w), 0, 5);
       const activeTier = w.tiers[pot] ?? w.tiers[0];
       const maxTier = w.tiers[5] ?? activeTier;
       const minTier = w.tiers[0] ?? activeTier;

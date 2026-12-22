@@ -1,12 +1,8 @@
 <script lang="ts">
   import { AlertCircle, ShieldCheck } from "@lucide/svelte";
-  import {
-    CLUE_LABELS,
-    type ClueBalanceMode,
-    type ClueDistribution,
-    type CluePolicy,
-  } from "#lib/domains/dijiang";
-  import { OperatorAvatar } from "#lib/components/game";
+  import { CLUE_LABELS } from "#lib/domains/dijiang/catalog";
+  import type { ClueBalanceMode, ClueDistribution, CluePolicy } from "#lib/domains/dijiang/types";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
 
   let {
     distribution,

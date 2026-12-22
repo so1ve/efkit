@@ -1,7 +1,7 @@
 <script lang="ts">
   import { AlertTriangle, ArrowRight, GitBranch, Repeat, ShieldAlert } from "@lucide/svelte";
-  import { OperatorAvatar } from "#lib/components/game";
-  import type { SynergyTriggerEdge, SynergyUnmetTrigger } from "#lib/domains/combat";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import type { SynergyTriggerEdge, SynergyUnmetTrigger } from "#lib/domains/combat/synergy/types";
 
   let {
     edges,

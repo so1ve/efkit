@@ -1,10 +1,7 @@
 <script lang="ts">
   import { Lock, Sparkles } from "@lucide/svelte";
-  import {
-    getCombatCatalog,
-    getEquipById,
-    type GearOverrideSource,
-  } from "#lib/domains/combat";
+  import { getCombatCatalog, getEquipById } from "#lib/domains/combat/catalog";
+  import type { GearOverrideSource } from "#lib/domains/combat/types";
   import {
     efDraggable,
     efDropZone,

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { getEquipById, type GearOverrideSource } from "#lib/domains/combat";
+  import { getEquipById } from "#lib/domains/combat/catalog";
+  import type { GearOverrideSource } from "#lib/domains/combat/types";
   import { getEquipStatChips } from "../equip-helpers";
   import EquipThumb from "./EquipThumb.svelte";
 

@@ -1,16 +1,10 @@
 <script lang="ts">
   import type { AppRouteId } from "#lib/routes";
-  import { combatStore, plannerStore } from "#lib/stores";
+  import { getActiveUndoDomain } from "#lib/stores/undo";
 
   let { activeRoute }: { activeRoute: AppRouteId } = $props();
 
-  const activeHistory = $derived(
-    activeRoute === "combat"
-      ? combatStore
-      : activeRoute === "planner"
-        ? plannerStore
-        : null,
-  );
+  const activeHistory = $derived(getActiveUndoDomain(activeRoute));
 
   function handleKeyDown(e: KeyboardEvent) {
     if (!activeHistory) return;

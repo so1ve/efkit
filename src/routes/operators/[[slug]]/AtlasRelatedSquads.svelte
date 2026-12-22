@@ -1,25 +1,24 @@
 <script lang="ts">
   import { Crosshair, Swords } from "@lucide/svelte";
   import type { OperatorAtlasEntry } from "#lib/domains/operators/atlas";
-  import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import {
-    essenceStore,
-    openCombatWithPresetUrl,
-    openEssenceForWeapon,
-    plannerStore,
-    rosterStore,
-  } from "#lib/stores";
-  import { EnhancedImg } from "#lib/components/ui";
-  import { SquadLineupStrip, WeaponEssenceBar } from "#lib/components/game";
+    combatPresetHref,
+    essenceFocusHref,
+    operatorAtlasHref,
+  } from "#lib/routes";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import SquadLineupStrip from "#lib/components/game/SquadLineupStrip.svelte";
+  import WeaponEssenceBar from "#lib/components/game/WeaponEssenceBar.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { rarityColorVar } from "#lib/utils/format";
 
   let {
     entry,
-    onPickOperator,
   }: {
     entry: OperatorAtlasEntry;
-    onPickOperator: (id: OperatorId) => void;
   } = $props();
 
   const essenceGradSet = $derived(new Set(essenceStore.graduatedWeaponIds));
@@ -56,13 +55,13 @@
                 <span class="ef-badge">首推</span>
               {/if}
               {#if w.essenceWeapon}
-                <button
-                  type="button"
+                <a
+                  href={essenceFocusHref(w.weaponId)}
                   class="ef-btn ef-btn--xs ars-go-btn"
-                  onclick={() => openEssenceForWeapon(w.weaponId)}
+                  onclick={() => essenceStore.ensureSelected(w.weaponId)}
                 >
                   <Crosshair size={11} /><span>去联刷</span>
-                </button>
+                </a>
               {/if}
             </div>
             <div class="ars-muted tabular-nums">Lv.90 基础攻击 {w.atkAt90}</div>
@@ -109,16 +108,12 @@
             showWeapons
             roster={rosterStore.roster}
             plannedOperatorIds={plannerStore.plannedOperatorIds}
-            onSelectMember={(m) => onPickOperator(m.operatorId)}
+            getMemberHref={(m) => operatorAtlasHref(m.operatorId)}
           />
           <p class="ars-preset-desc">{preset.description}</p>
-          <button
-            type="button"
-            class="ef-btn ef-btn--sm"
-            onclick={() => openCombatWithPresetUrl(preset.id)}
-          >
+          <a href={combatPresetHref(preset.id)} class="ef-btn ef-btn--sm">
             <Swords size={12} /><span>载入排轴</span>
-          </button>
+          </a>
         </div>
       {/each}
     </div>

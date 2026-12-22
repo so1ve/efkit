@@ -2,7 +2,7 @@ import type {
   DijiangSolveOutput,
   ManualRoomAssignment,
   RoomLock,
-} from "#lib/domains/dijiang";
+} from "#lib/domains/dijiang/types";
 
 export function toggleOperatorLockInList(
   locks: readonly RoomLock[],

@@ -1,13 +1,10 @@
 <script lang="ts">
   import { Clock, Layers, Package } from "@lucide/svelte";
-  import { OperatorAvatar } from "#lib/components/game";
-  import { EnhancedImg } from "#lib/components/ui";
-  import {
-    buildOperatorPaletteMoves,
-    resolveCueSkillIcon,
-    type HoldKind,
-    type InstructionActionKind,
-  } from "#lib/domains/combat";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import type { HoldKind, InstructionActionKind } from "#lib/domains/combat/api.gen";
+  import { resolveCueSkillIcon } from "#lib/domains/combat/catalog";
+  import { buildOperatorPaletteMoves } from "#lib/domains/combat/timeline-editor";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { useCombatUi } from "../context";

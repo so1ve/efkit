@@ -1,15 +1,15 @@
 <script lang="ts">
   import { AlertCircle, AlertTriangle, Clock, Package } from "@lucide/svelte";
-  import { OperatorAvatar } from "#lib/components/game";
-  import { EnhancedImg } from "#lib/components/ui";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import type { CueInstructionReport } from "#lib/domains/combat/api.gen";
   import {
     getCombatOperator,
     resolveCueSkillIcon,
-    resolveCueStatusIcon,
     resolveInterpolatedTriggerHint,
-    type CueDropTarget,
-    type CueInstructionReport,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
+  import { resolveCueStatusIcon } from "#lib/domains/combat/status-icons";
+  import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { getStatusPicture } from "#lib/utils/assets/status";
   import {

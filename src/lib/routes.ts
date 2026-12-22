@@ -1,3 +1,9 @@
+import {
+  OPERATOR_META,
+  resolveOperatorId,
+  type OperatorId,
+} from "#lib/domains/operators/operators.gen";
+
 export type AppRouteId =
   | "home"
   | "combat"
@@ -111,4 +117,31 @@ export function resolveRouteId(svelteRouteId: string | null | undefined): AppRou
   if (svelteRouteId.startsWith("/roster")) return "roster";
   if (svelteRouteId.startsWith("/inventory")) return "inventory";
   return "home";
+}
+
+export function operatorAtlasHref(idOrName: string): string {
+  const id = resolveOperatorId(idOrName);
+  return id ? `/operators/${OPERATOR_META[id].slug}` : "/operators";
+}
+
+export function combatPresetHref(presetId: string): string {
+  return `/combat?preset=${encodeURIComponent(presetId)}`;
+}
+
+export function combatOperatorHref(operatorId: OperatorId): string {
+  return `/combat?op=${encodeURIComponent(OPERATOR_META[operatorId].slug)}`;
+}
+
+export function rosterSearchHref(idOrName: string): string {
+  const id = resolveOperatorId(idOrName);
+  const q = id ? OPERATOR_META[id].name : idOrName;
+  return `/roster?q=${encodeURIComponent(q)}`;
+}
+
+export function essenceFocusHref(weaponId: string): string {
+  return `/essence?focus=${encodeURIComponent(weaponId)}`;
+}
+
+export function plannerHref(): string {
+  return "/planner";
 }

@@ -7,8 +7,8 @@
     getCombatPresets,
     getFeaturedCombatPresets,
     SQUAD_PRESET_GROUP_BY_KEY,
-  } from "#lib/domains/combat";
-  import { combatStore } from "#lib/stores";
+  } from "#lib/domains/combat/presets";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { rarityColorVar } from "#lib/utils/format";
   import { useCombatUi } from "../context";

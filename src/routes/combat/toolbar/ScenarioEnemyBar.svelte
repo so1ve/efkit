@@ -1,19 +1,15 @@
 <script lang="ts">
   import { ChevronDown, Lock, Sparkles } from "@lucide/svelte";
-  import { LevelInput, OperatorAvatar, resolveEnemyAvatar } from "#lib/components/game";
-  import {
-    ResponsivePopover,
-    SegmentedControl,
-    SelectMenu,
-    type SelectOption,
-  } from "#lib/components/ui";
-  import {
-    getCombatCatalog,
-    SCENARIO_MODE_LABELS,
-    type ScenarioMode,
-    type TargetCount,
-  } from "#lib/domains/combat";
-  import { combatStore } from "#lib/stores";
+  import LevelInput from "#lib/components/game/LevelInput.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import { resolveEnemyAvatar } from "#lib/components/game/enemy-avatar";
+  import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import SelectMenu, { type SelectOption } from "#lib/components/ui/SelectMenu.svelte";
+  import type { ScenarioMode } from "#lib/domains/combat/api.gen";
+  import { getCombatCatalog, SCENARIO_MODE_LABELS } from "#lib/domains/combat/catalog";
+  import type { TargetCount } from "#lib/domains/combat/types";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { getEnemyPicture } from "#lib/utils/assets/enemies";
   import { clampInt } from "#lib/utils/math";
   import { useCombatUi } from "../context";

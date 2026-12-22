@@ -2,10 +2,10 @@
   import { Flag, Flame, Repeat, Zap } from "@lucide/svelte";
   import type {
     ChainStageSpan,
-    CueDropTarget,
     CueInstructionReport,
     OperatorPanelReport,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/api.gen";
+  import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
   import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
   import { formatWan } from "#lib/utils/format";
   import CueGapPill from "./CueGapPill.svelte";

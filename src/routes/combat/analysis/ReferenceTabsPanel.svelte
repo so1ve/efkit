@@ -1,6 +1,6 @@
 <script lang="ts">
   import { BarChart3, GitBranch, ListOrdered, Table2 } from "@lucide/svelte";
-  import { TabsBar, type TabItem } from "#lib/components/ui";
+  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import { useCombatUi, type CombatReferenceTab } from "../context";
   import CombatTheorycraftPanel from "../sheets/CombatTheorycraftPanel.svelte";
   import CombatRotationAuditPanel from "../track/CombatRotationAuditPanel.svelte";

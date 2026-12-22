@@ -8,7 +8,8 @@
     Plus,
     Unlock,
   } from "@lucide/svelte";
-  import type { CatalogOperator, Category, RoomLock } from "#lib/domains/dijiang";
+  import type { Category, RoomLock } from "#lib/domains/dijiang/types";
+  import { useDijiangUi } from "./context";
   import ScheduleOperatorSlot from "./ScheduleOperatorSlot.svelte";
 
   export interface ScheduleRoomCardData {
@@ -29,13 +30,6 @@
     lockedB,
     changedA,
     changedB,
-    candidates,
-    assignedLocation,
-    onToggleOperatorLock,
-    onToggleHourLock,
-    onChangeHour,
-    onSwapOperator,
-    onInspectRoomCurve,
   }: {
     card: ScheduleRoomCardData;
     hourLocked: boolean;
@@ -43,14 +37,9 @@
     lockedB: ReadonlySet<string>;
     changedA: ReadonlySet<string>;
     changedB: ReadonlySet<string>;
-    candidates: readonly CatalogOperator[];
-    assignedLocation: ReadonlyMap<string, string>;
-    onToggleOperatorLock: (roomKey: RoomLock["room_key"], shift: "A" | "B", operatorName: string) => void;
-    onToggleHourLock: (roomKey: RoomLock["room_key"], hour: number) => void;
-    onChangeHour: (roomKey: string, nextHour: number) => void;
-    onSwapOperator: (roomKey: string, shift: "A" | "B", oldName: string, newName: string) => void;
-    onInspectRoomCurve: (roomKey: string) => void;
   } = $props();
+
+  const ui = useDijiangUi();
 
   function roomColor(cat: Category | "center"): string {
     if (cat === "clue") return "var(--cat-clue)";
@@ -75,18 +64,18 @@
     </div>
     <div class="sb-head-right">
       <div class="sb-hour-ctrl tabular-nums">
-        <button type="button" class="sb-step" disabled={card.hour <= 1} aria-label="减少 A 班时长" onclick={() => onChangeHour(card.roomKey, card.hour - 1)}>
+        <button type="button" class="sb-step" disabled={card.hour <= 1} aria-label="减少 A 班时长" onclick={() => ui.changeHour(card.roomKey, card.hour - 1)}>
           <Minus size={11} />
         </button>
         <span>{card.hour}h / {24 - card.hour}h</span>
-        <button type="button" class="sb-step" disabled={card.hour >= 23} aria-label="增加 A 班时长" onclick={() => onChangeHour(card.roomKey, card.hour + 1)}>
+        <button type="button" class="sb-step" disabled={card.hour >= 23} aria-label="增加 A 班时长" onclick={() => ui.changeHour(card.roomKey, card.hour + 1)}>
           <Plus size={11} />
         </button>
-        <button type="button" class={["sb-step", hourLocked && "is-locked"]} aria-label="锁定换班时长" onclick={() => onToggleHourLock(card.roomKey, card.hour)}>
+        <button type="button" class={["sb-step", hourLocked && "is-locked"]} aria-label="锁定换班时长" onclick={() => ui.toggleHourLock(card.roomKey, card.hour)}>
           {#if hourLocked}<Lock size={11} />{:else}<Unlock size={11} />{/if}
         </button>
       </div>
-      <button type="button" class="ef-btn ef-btn--xs ef-btn--ghost" title="查看心情曲线" aria-label="查看 {card.label} 心情曲线" onclick={() => onInspectRoomCurve(card.roomKey)}>
+      <button type="button" class="ef-btn ef-btn--xs ef-btn--ghost" title="查看心情曲线" aria-label="查看 {card.label} 心情曲线" onclick={() => ui.inspectRoomCurve(card.roomKey)}>
         <Activity size={13} />
       </button>
     </div>
@@ -109,10 +98,6 @@
               {name}
               locked={lockedSet.has(name)}
               changed={changedSet.has(name)}
-              {candidates}
-              {assignedLocation}
-              onToggleLock={() => onToggleOperatorLock(card.roomKey, shift, name)}
-              onSwap={(newName) => onSwapOperator(card.roomKey, shift, name, newName)}
             />
           {/each}
         </div>

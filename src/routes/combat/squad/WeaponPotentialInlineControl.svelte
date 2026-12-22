@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Minus, Plus } from "@lucide/svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
-  import { formatWeaponPotentialLabel } from "#lib/domains/combat";
+  import { formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import { clampInt } from "#lib/utils/math";
 
   const WEAPON_POTENTIAL_STEPS = [0, 1, 2, 3, 4, 5] as const;

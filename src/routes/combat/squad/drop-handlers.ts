@@ -1,10 +1,8 @@
-import {
-  getCombatOperator,
-  type CombatPlannerState,
-  type ResolvedSlotLoadout,
-} from "#lib/domains/combat";
+import { snapshotClone } from "#lib/utils/snapshot.svelte";
+import { getCombatOperator } from "#lib/domains/combat/catalog";
+import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
 import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
-import { combatStore } from "#lib/stores";
+import { combatStore } from "#lib/stores/combat.svelte";
 import type {
   CombatEquipPieceDragPayload,
   CombatMainControlDragPayload,
@@ -87,7 +85,7 @@ export function applySquadCardDrop(
     }
     case "combat-weapon": {
       if (p.fromSlotIndex != null && p.fromSlotIndex !== slotIndex) {
-        const snap = $state.snapshot(combatStore.state) as CombatPlannerState;
+        const snap = snapshotClone(combatStore.state);
         const src = combatStore.resolvedSquad[p.fromSlotIndex];
         snap.squad[p.fromSlotIndex] = {
           ...snap.squad[p.fromSlotIndex],
@@ -110,7 +108,7 @@ export function applySquadCardDrop(
     }
     case "combat-suit": {
       if (p.fromSlotIndex != null && p.fromSlotIndex !== slotIndex) {
-        const snap = $state.snapshot(combatStore.state) as CombatPlannerState;
+        const snap = snapshotClone(combatStore.state);
         const src = combatStore.resolvedSquad[p.fromSlotIndex];
         snap.squad[p.fromSlotIndex] = {
           ...snap.squad[p.fromSlotIndex],

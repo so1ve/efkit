@@ -1,13 +1,14 @@
 <script lang="ts">
+  import { clamp } from "#lib/utils/math";
   import { ChevronLeft, ChevronRight, Eye, Pause, Play, Repeat, RotateCcw } from "@lucide/svelte";
-  import { OperatorAvatar } from "#lib/components/game";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import type { KeyTokenCategory } from "#lib/domains/combat/playback/cue-guide";
+  import type { PlaybackFrameSnapshot } from "#lib/domains/combat/playback/interpolator";
   import {
     PLAYBACK_SPEED_OPTIONS,
-    type KeyTokenCategory,
-    type PlaybackFrameSnapshot,
     type PlaybackSpeed,
     type PlaybackWindow,
-  } from "#lib/domains/combat/playback";
+  } from "#lib/domains/combat/playback/window";
   import { EMPTY_CELL } from "#lib/utils/format";
 
   let {
@@ -69,7 +70,7 @@
     if (!scrubEl || playbackWindow.durationSec <= 0) return;
     const rect = scrubEl.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
     onSeekTime(playbackWindow.startSec + ratio * playbackWindow.durationSec);
   }
 

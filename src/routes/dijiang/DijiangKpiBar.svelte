@@ -6,33 +6,18 @@
     SlidersHorizontal,
     Sparkles,
   } from "@lucide/svelte";
-  import type { DijiangSolveOutput } from "#lib/domains/dijiang";
+  import { dijiangStore } from "#lib/stores/dijiang.svelte";
+  import { useDijiangUi } from "./context";
 
-  let {
-    result,
-    solving,
-    isStale,
-    lastError,
-    availableCount,
-    totalCatalogCount,
-    centerLevel,
-    activeLockCount,
-    onOpenMobileConfig,
-    onMaxedAll,
-    onSolve,
-  }: {
-    result: DijiangSolveOutput | null;
-    solving: boolean;
-    isStale: boolean;
-    lastError: string | null;
-    availableCount: number;
-    totalCatalogCount: number;
-    centerLevel: number;
-    activeLockCount: number;
-    onOpenMobileConfig: () => void;
-    onMaxedAll: () => void;
-    onSolve: () => void;
-  } = $props();
+  const ui = useDijiangUi();
+  const result = $derived(dijiangStore.result);
+  const solving = $derived(dijiangStore.solving);
+  const isStale = $derived(dijiangStore.isResultStale);
+  const lastError = $derived(dijiangStore.lastError);
+  const availableCount = $derived(ui.availableCount);
+  const totalCatalogCount = $derived(ui.totalCatalogCount);
+  const centerLevel = $derived(dijiangStore.config.levels.center);
+  const activeLockCount = $derived(ui.activeLockCount);
 
   const solveBtnLabel = $derived(
     solving ? "计算中..." : result ? "重新求解" : "生成排班",
@@ -54,13 +39,13 @@
     {/if}
   </div>
   <div class="dj-topbar-right">
-    <button type="button" class="ef-btn dj-mob-cfg" onclick={onOpenMobileConfig}>
+    <button type="button" class="ef-btn dj-mob-cfg" onclick={ui.openMobileConfig}>
       <SlidersHorizontal size={14} /><span>配置</span>
       {#if activeLockCount > 0}
         <span class="ef-badge ef-badge--solid-accent tabular-nums">{activeLockCount}</span>
       {/if}
     </button>
-    <button type="button" class="ef-btn hide-sm" onclick={onMaxedAll}>
+    <button type="button" class="ef-btn hide-sm" onclick={ui.maxedAll}>
       <Sparkles size={14} color="var(--accent)" /><span>全员精四满级</span>
     </button>
     <button
@@ -68,7 +53,7 @@
       data-tour="generate"
       class="ef-btn ef-btn--primary"
       disabled={solving || availableCount === 0}
-      onclick={onSolve}
+      onclick={() => void dijiangStore.runSolve()}
     >
       <Play size={14} /><span>{solveBtnLabel}</span>
     </button>

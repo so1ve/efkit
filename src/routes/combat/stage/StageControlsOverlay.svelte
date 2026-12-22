@@ -1,15 +1,15 @@
 <script lang="ts">
-  import { OperatorAvatar } from "#lib/components/game";
-  import { EnhancedImg } from "#lib/components/ui";
+  import { clamp } from "#lib/utils/math";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import {
-    ELEM_PALETTES,
     formatSpBars,
     getCombatOperator,
     resolveCueSkillIcon,
-    type OperatorCombatLoadout,
-    type OperatorMechanismBadge,
-    type PlaybackFrameSnapshot,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
+  import type { PlaybackFrameSnapshot } from "#lib/domains/combat/playback/interpolator";
+  import { ELEM_PALETTES } from "#lib/domains/combat/stage/primitives";
+  import type { OperatorCombatLoadout, OperatorMechanismBadge } from "#lib/domains/combat/types";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { describeArcPath } from "./arc";
   import CombatStageSkillRings from "./CombatStageSkillRings.svelte";
@@ -59,9 +59,9 @@
   {const hasTimer = $derived(badge.remainSec != null && badge.totalSec != null && badge.totalSec > 0)}
   {const progressRatio = $derived(
     hasStacks
-      ? Math.max(0, Math.min(1, (badge.stacks ?? 0) / badge.maxStacks!))
+      ? clamp((badge.stacks ?? 0) / badge.maxStacks!, 0, 1)
       : hasTimer
-        ? Math.max(0, Math.min(1, badge.remainSec! / badge.totalSec!))
+        ? clamp(badge.remainSec! / badge.totalSec!, 0, 1)
         : null,
   )}
   {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(badge.operatorName, "battle", undefined, badge.iconSlot)))}
@@ -97,7 +97,7 @@
 
 {#snippet spSegments(hPx: number)}
   {#each [0, 1, 2] as barIdx (barIdx)}
-    {const fill = $derived(Math.max(0, Math.min(100, frame.liveSp - barIdx * 100)))}
+    {const fill = $derived(clamp(frame.liveSp - barIdx * 100, 0, 100))}
     <div class="sco-sp-cell" style:height="{hPx}px">
       <div class={["sco-sp-fill", fill >= 99.5 && "is-full"]} style:width="{fill}%"></div>
     </div>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { termName } from "#lib/domains/essence";
+  import { termName } from "#lib/domains/essence/catalog";
 
   let { terms }: { terms: readonly [string, string, string] } = $props();
 </script>

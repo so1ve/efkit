@@ -1,3 +1,4 @@
+import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { PersistedState } from "runed";
 import { sanitizeInventoryMap } from "#lib/domains/archive";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
@@ -28,7 +29,7 @@ class InventoryStore {
   }
 
   setCount(itemId: string, rawCount: number): void {
-    const cur = { ...($state.snapshot(this.persisted.current) as Record<string, number>) };
+    const cur = { ...snapshotClone(this.persisted.current) };
     const count = Math.max(0, Math.round(rawCount * 10) / 10);
     if (count <= 0) {
       delete cur[itemId];
@@ -43,7 +44,7 @@ class InventoryStore {
   }
 
   deductItems(costs: Record<string, number>): void {
-    const cur = { ...($state.snapshot(this.persisted.current) as Record<string, number>) };
+    const cur = { ...snapshotClone(this.persisted.current) };
     for (const [itemId, amount] of Object.entries(costs)) {
       if (amount <= 0) continue;
       const rem = Math.max(0, Math.round(((cur[itemId] ?? 0) - amount) * 10) / 10);

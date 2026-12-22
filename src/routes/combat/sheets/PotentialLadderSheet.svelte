@@ -1,9 +1,8 @@
 <script lang="ts">
-  import {
-    weaponRanksFromRefine,
-    type PotentialLadderRowReport,
-    type SlotUserInput,
-  } from "#lib/domains/combat";
+  import { clampInt } from "#lib/utils/math";
+  import type { PotentialLadderRowReport } from "#lib/domains/combat/api.gen";
+  import { weaponRanksFromRefine } from "#lib/domains/combat/loadout";
+  import type { SlotUserInput } from "#lib/domains/combat/types";
   import { EMPTY_CELL, formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import DeltaBarCell from "./DeltaBarCell.svelte";
@@ -30,7 +29,7 @@
   );
 
   function applyPotential(p: PotentialLadderRowReport) {
-    const clampedPot = Math.max(0, Math.min(5, Math.round(p.potential))) as SlotUserInput["potential"];
+    const clampedPot = clampInt(p.potential, 0, 5, 0) as SlotUserInput["potential"];
     store.applyTablePotential(activeSlotIdx, clampedPot, weaponRanksFromRefine(p.refine));
   }
 </script>

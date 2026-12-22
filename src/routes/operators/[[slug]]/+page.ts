@@ -1,10 +1,11 @@
 import { error, redirect } from "@sveltejs/kit";
-import { ensureCombatCatalog, ensureCombatPresets } from "#lib/domains/combat";
-import { ensureShipCatalog } from "#lib/domains/dijiang";
-import { ensureEssenceCatalog } from "#lib/domains/essence";
+import { ensureCombatCatalog } from "#lib/domains/combat/catalog";
+import { ensureCombatPresets } from "#lib/domains/combat/presets";
+import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
+import { ensureEssenceCatalog } from "#lib/domains/essence/catalog";
 import { getAllAtlasOperatorIds } from "#lib/domains/operators/atlas";
 import { OPERATOR_META, resolveOperatorId } from "#lib/domains/operators/operators.gen";
-import { ensurePlannerCatalog } from "#lib/domains/planner";
+import { ensurePlannerCatalog } from "#lib/domains/planner/catalog";
 import type { EntryGenerator, PageLoad } from "./$types";
 
 export const entries: EntryGenerator = () => [

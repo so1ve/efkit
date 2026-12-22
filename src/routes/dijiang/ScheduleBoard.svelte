@@ -1,54 +1,21 @@
 <script lang="ts">
-  import {
-    getShipCatalog,
-    type CenterResult,
-    type DijiangSolveOutput,
-    type RoomLock,
-    type RoomResult,
-  } from "#lib/domains/dijiang";
-  import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
+  import type {
+    CenterResult,
+    RoomLock,
+    RoomResult,
+  } from "#lib/domains/dijiang/types";
+  import { useDijiangUi } from "./context";
   import ScheduleRoomCard, { type ScheduleRoomCardData } from "./ScheduleRoomCard.svelte";
 
   let {
     center,
     rooms,
-    baseline = null,
-    locks,
-    ownedNames,
-    onToggleOperatorLock,
-    onToggleHourLock,
-    onChangeHour,
-    onSwapOperator,
-    onInspectRoomCurve,
   }: {
     center: CenterResult;
     rooms: RoomResult[];
-    baseline?: DijiangSolveOutput | null;
-    locks: RoomLock[];
-    ownedNames: readonly string[];
-    onToggleOperatorLock: (roomKey: RoomLock["room_key"], shift: "A" | "B", operatorName: string) => void;
-    onToggleHourLock: (roomKey: RoomLock["room_key"], hour: number) => void;
-    onChangeHour: (roomKey: string, nextHour: number) => void;
-    onSwapOperator: (roomKey: string, shift: "A" | "B", oldName: string, newName: string) => void;
-    onInspectRoomCurve: (roomKey: string) => void;
   } = $props();
 
-  const shipCatalog = getShipCatalog();
-  const ownedSet = $derived(new Set(ownedNames));
-  const candidates = $derived(
-    shipCatalog.filter((op) => ownedSet.has(op.name)).sort(compareOperatorsFeaturedFirst),
-  );
-
-  const assignedLocation = $derived.by(() => {
-    const map = new Map<string, string>();
-    for (const n of center.a) map.set(n, "中枢 A");
-    for (const n of center.b) map.set(n, "中枢 B");
-    for (const r of rooms) {
-      for (const n of r.a) map.set(n, `${r.label} A`);
-      for (const n of r.b) map.set(n, `${r.label} B`);
-    }
-    return map;
-  });
+  const ui = useDijiangUi();
 
   const allCards = $derived<ScheduleRoomCardData[]>([
     {
@@ -74,12 +41,12 @@
   ]);
 
   function lockFor(roomKey: string): RoomLock | undefined {
-    return locks.find((x) => x.room_key === roomKey);
+    return ui.locks.find((x) => x.room_key === roomKey);
   }
 
   function changedSet(roomKey: string, shift: "A" | "B", members: readonly string[]): Set<string> {
-    if (!baseline?.center) return new Set();
-    const baseRoom = roomKey === "center" ? baseline.center : baseline.rooms.find((x) => x.room_key === roomKey);
+    if (!ui.baseline?.center) return new Set();
+    const baseRoom = roomKey === "center" ? ui.baseline.center : ui.baseline.rooms.find((x) => x.room_key === roomKey);
     if (!baseRoom) return new Set();
     const baseSet = new Set(shift === "A" ? baseRoom.a : baseRoom.b);
     return new Set(members.filter((n) => !baseSet.has(n)));
@@ -96,13 +63,6 @@
       lockedB={new Set(lock?.locked_b ?? [])}
       changedA={changedSet(card.roomKey, "A", card.a)}
       changedB={changedSet(card.roomKey, "B", card.b)}
-      {candidates}
-      {assignedLocation}
-      {onToggleOperatorLock}
-      {onToggleHourLock}
-      {onChangeHour}
-      {onSwapOperator}
-      {onInspectRoomCurve}
     />
   {/each}
 </section>

@@ -7,8 +7,8 @@
     getCombatCatalog,
     resolveSuitIcon,
     type CombatEquipSuit,
-    type GearOverrideSource,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
+  import type { GearOverrideSource } from "#lib/domains/combat/types";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import EquipMiniStrip from "./EquipMiniStrip.svelte";

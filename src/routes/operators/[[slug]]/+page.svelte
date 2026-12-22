@@ -1,15 +1,16 @@
 <script lang="ts">
-  import { goto } from "$app/navigation";
   import { Users } from "@lucide/svelte";
-  import { ELEMENT_COLORS, ELEMENT_LABELS } from "#lib/domains/combat";
+  import { ELEMENT_COLORS, ELEMENT_LABELS } from "#lib/domains/combat/catalog";
   import {
     getAllAtlasOperatorIds,
     getOperatorAtlasEntry,
   } from "#lib/domains/operators/atlas";
-  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
-  import { plannerStore, rosterStore } from "#lib/stores";
-  import { BottomSheet, SegmentedControl } from "#lib/components/ui";
-  import { OperatorAvatar } from "#lib/components/game";
+
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import BottomSheet from "#lib/components/ui/BottomSheet.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { rarityColorVar } from "#lib/utils/format";
   import type { PageData } from "./$types";
   import AtlasHeroHeader from "./AtlasHeroHeader.svelte";
@@ -44,11 +45,6 @@
   const rosterEntry = $derived(rosterStore.roster[data.operatorId]);
   const plannedGoal = $derived(plannerStore.plannedGoalsByOperator.get(data.operatorId));
 
-  function selectOperator(id: OperatorId) {
-    const slug = OPERATOR_META[id]?.slug;
-    if (slug) void goto(`/operators/${slug}`);
-    mobilePickerOpen = false;
-  }
 </script>
 
 <svelte:head>
@@ -84,7 +80,7 @@
       title="选择干员 ({totalOperatorCount})"
       maxHeight="84dvh"
     >
-      <OperatorDirectory selectedOperatorId={combatOp.id} onPick={selectOperator} />
+      <OperatorDirectory selectedOperatorId={combatOp.id} onNavigate={() => (mobilePickerOpen = false)} />
     </BottomSheet>
 
     <aside data-tour="atlas-directory" class="ef-panel atlas-sidebar">
@@ -92,7 +88,7 @@
         <h1>干员图鉴</h1>
         <span class="ef-badge tabular-nums">{totalOperatorCount} 名</span>
       </div>
-      <OperatorDirectory selectedOperatorId={combatOp.id} onPick={selectOperator} />
+      <OperatorDirectory selectedOperatorId={combatOp.id} />
     </aside>
 
     <div class="atlas-main">
@@ -137,7 +133,7 @@
         </div>
       </section>
 
-      <AtlasRelatedSquads {entry} onPickOperator={selectOperator} />
+      <AtlasRelatedSquads {entry} />
     </div>
   </div>
 {/if}

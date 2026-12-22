@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Camera, Layers, RotateCcw, Sparkles } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
-  import { rosterStore } from "#lib/stores";
+  import { rosterStore } from "#lib/stores/roster.svelte";
 
   let {
     ownedCount,

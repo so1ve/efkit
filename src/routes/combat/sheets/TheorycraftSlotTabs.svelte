@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { OperatorAvatar } from "#lib/components/game";
-  import { getCombatOperator } from "#lib/domains/combat";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import { getCombatOperator } from "#lib/domains/combat/catalog";
   import {
     dragState,
     efDraggable,

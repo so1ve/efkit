@@ -1,21 +1,18 @@
 <script lang="ts">
   import { ArrowRight, Check, Plus, Swords } from "@lucide/svelte";
-  import { ATTR_LABELS, ELEMENT_COLORS, ELEMENT_LABELS } from "#lib/domains/combat";
+  import { ATTR_LABELS, ELEMENT_COLORS, ELEMENT_LABELS } from "#lib/domains/combat/catalog";
   import type { OperatorAtlasEntry } from "#lib/domains/operators/atlas";
+  import { formatSkillLevel } from "#lib/domains/planner/constants";
+  import { computeGoalCost } from "#lib/domains/planner/cost";
+  import { resolveGoalWithRoster, type UpgradeGoal } from "#lib/domains/planner/goal";
+  import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
   import {
-    computeGoalCost,
-    formatSkillLevel,
-    resolveGoalWithRoster,
-    type UpgradeGoal,
-  } from "#lib/domains/planner";
-  import type { OperatorProfileEntry } from "#lib/domains/roster";
-  import {
-    openCombatWithOperatorUrl,
-    openPlannerForOperator,
-    openRosterForOperator,
-    plannerStore,
-  } from "#lib/stores";
-  import { OperatorAvatar } from "#lib/components/game";
+    combatOperatorHref,
+    plannerHref,
+    rosterSearchHref,
+  } from "#lib/routes";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { ELITE_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
 
   let {
@@ -74,13 +71,9 @@
     </div>
 
     <div data-tour="atlas-links" class="ah-links">
-      <button
-        type="button"
-        class="ef-btn ef-btn--primary"
-        onclick={() => openCombatWithOperatorUrl(combatOp.id)}
-      >
+      <a href={combatOperatorHref(combatOp.id)} class="ef-btn ef-btn--primary">
         <Swords size={14} /><span>进入排轴</span>
-      </button>
+      </a>
       <button
         type="button"
         class={["ef-btn", Boolean(plannedGoal) && "is-planned"]}
@@ -93,17 +86,13 @@
         {/if}
       </button>
       {#if plannedGoal}
-        <button
-          type="button"
-          class="ef-btn"
-          onclick={() => openPlannerForOperator(combatOp.id)}
-        >
+        <a href={plannerHref()} class="ef-btn">
           <span>查看规划</span><ArrowRight size={12} />
-        </button>
+        </a>
       {/if}
-      <button type="button" class="ef-btn" onclick={() => openRosterForOperator(combatOp.id)}>
+      <a href={rosterSearchHref(combatOp.id)} class="ef-btn">
         去名册编辑
-      </button>
+      </a>
     </div>
   </div>
 

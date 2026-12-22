@@ -1,10 +1,8 @@
 <script lang="ts">
-  import { OperatorAvatar } from "#lib/components/game";
-  import {
-    ELEMENT_COLORS,
-    formatSpBars,
-    type TierSolutionReport,
-  } from "#lib/domains/combat";
+  import { clamp } from "#lib/utils/math";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
+  import { ELEMENT_COLORS, formatSpBars } from "#lib/domains/combat/catalog";
   import { formatWan } from "#lib/utils/format";
 
   let { solution }: { solution: TierSolutionReport } = $props();
@@ -42,7 +40,7 @@
         <div class="occ-bar-track">
           <div
             class="occ-bar-fill"
-            style:width="{Math.max(2, Math.min(100, opRow.sharePct))}%"
+            style:width="{clamp(opRow.sharePct, 2, 100)}%"
             style:background={ELEMENT_COLORS[opRow.element]}
           ></div>
         </div>

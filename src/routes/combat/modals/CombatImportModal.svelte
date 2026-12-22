@@ -1,20 +1,22 @@
 <script lang="ts">
+  import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import { Check, ClipboardPaste, Copy, FileWarning, X } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
   import SquadLineupStrip from "#lib/components/game/SquadLineupStrip.svelte";
-  import { ResponsiveModal, Switch } from "#lib/components/ui";
+  import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
+  import Switch from "#lib/components/ui/Switch.svelte";
+  import { createSlotUserInput } from "#lib/domains/combat/loadout";
+  import { buildSquadMemberPreviewsFromNames } from "#lib/domains/combat/presets";
   import {
     buildMisalignedSampleBlueprint,
-    buildSquadMemberPreviewsFromNames,
-    createSlotUserInput,
     formatInstructionToken,
     formatProgramBlueprint,
-    parseRotationText,
-    type CombatPlannerState,
-    type SlotUserInput,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/rotation-io/formatter";
+  import { parseRotationText } from "#lib/domains/combat/rotation-io/parser";
+  import type { CombatPlannerState, SlotUserInput } from "#lib/domains/combat/types";
   import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
-  import { combatStore, rosterStore } from "#lib/stores";
+  import { combatStore } from "#lib/stores/combat.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import { useClipboardCopy } from "#lib/utils/clipboard.svelte";
 
   let {
@@ -67,7 +69,7 @@
 
   function handleImport() {
     if (parsed.program.length === 0) return;
-    const prev = $state.snapshot(combatStore.state) as CombatPlannerState;
+    const prev = snapshotClone(combatStore.state);
     let nextSquad: CombatPlannerState["squad"] = [...prev.squad] as CombatPlannerState["squad"];
 
     if (canSyncSquad && syncSquad && parsed.mentionedOperators.length > 0) {

@@ -2,16 +2,15 @@
   import { afterNavigate, replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount, untrack } from "svelte";
-  import { getEssenceCatalog } from "#lib/domains/essence";
+  import { getEssenceCatalog } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { essenceStore, plannerStore, rosterStore } from "#lib/stores";
-  import {
-    EnhancedImg,
-    HelpTip,
-    SegmentedControl,
-    TabsBar,
-    type TabItem,
-  } from "#lib/components/ui";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import HelpTip from "#lib/components/ui/HelpTip.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import type { Snapshot } from "./$types";
   import EssenceEngraveRecommendations from "./EssenceEngraveRecommendations.svelte";
@@ -59,12 +58,16 @@
       ...plannerStore.weaponIds,
       ...rosterStore.weaponIds.slice(0, 5),
     ]);
+    if (focusWeaponId) {
+      essenceStore.ensureSelected(focusWeaponId);
+    }
   });
 
   afterNavigate(({ to, type }) => {
     if (type === "popstate") return;
     const nextFocus = to?.url.searchParams.get("focus");
     if (nextFocus) {
+      essenceStore.ensureSelected(nextFocus);
       focusWeaponId = nextFocus;
       viewTab = "engrave";
     }

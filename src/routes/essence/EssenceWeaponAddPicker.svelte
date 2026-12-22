@@ -4,18 +4,12 @@
 
 <script lang="ts">
   import { Check, Plus } from "@lucide/svelte";
-  import {
-    getAllEssenceWeapons,
-    termName,
-    type EssenceWeapon,
-  } from "#lib/domains/essence";
+  import { getAllEssenceWeapons, termName, type EssenceWeapon } from "#lib/domains/essence/catalog";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
-  import { essenceStore } from "#lib/stores";
-  import {
-    EnhancedImg,
-    SearchablePicker,
-    type FilterChipOption,
-  } from "#lib/components/ui";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import type { FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
+  import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";

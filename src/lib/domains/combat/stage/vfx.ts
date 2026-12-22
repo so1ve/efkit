@@ -95,7 +95,7 @@ function drawSkillBurstByTag(
       const localT = clamp((beatP - s * 0.08) / 0.55, 0, 1);
       if (localT <= 0) continue;
       const sx = bossX - 20 + (s - 1.5) * 14;
-      drawGlowStroke(ctx, sx, 28, sx, 28 + (groundY - 28) * Math.min(1, localT * 1.6), s === 3 ? 7 : 4.5, 2, palette.mid, "#ffffff", palette.glow, Math.max(0, 1 - Math.max(0, localT - 0.55) * 2));
+      drawGlowStroke(ctx, sx, 28, sx, 28 + (groundY - 28) * Math.min(1, localT * 1.6), s === 3 ? 7 : 4.5, 2, palette.mid, "#ffffff", palette.glow, clamp(1 - (localT - 0.55) * 2, 0, 1));
     }
     return;
   }

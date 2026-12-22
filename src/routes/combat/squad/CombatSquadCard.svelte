@@ -1,6 +1,6 @@
 <script lang="ts">
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
-  import { combatStore } from "#lib/stores";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { dragState, efDropZone } from "#lib/utils/dnd.svelte";
   import { useCombatUi } from "../context";
   import {

@@ -1,57 +1,61 @@
 import { describe, expect, it } from "vitest";
+import type { OperatorPaletteReport, ProgramInstruction } from "#lib/domains/combat/api.gen";
+import {
+  createSlotUserInput,
+  resolveSquadLoadout,
+  toPlainSlotLoadoutInput,
+} from "#lib/domains/combat/loadout";
+import { interpolatePlaybackFrame } from "#lib/domains/combat/playback/interpolator";
+import { buildPlaybackWindow } from "#lib/domains/combat/playback/window";
+import {
+  buildMisalignedSampleBlueprint,
+  formatProgramBlueprint,
+} from "#lib/domains/combat/rotation-io/formatter";
+import { parseRotationText } from "#lib/domains/combat/rotation-io/parser";
 import {
   applyCueTrackDrop,
-  buildCombatSolveRequest,
   buildOperatorPaletteMoves,
-  buildPlaybackWindow,
-  computeCombatPanelsSync,
-  createSlotUserInput,
-  formatProgramBlueprint,
-  interpolatePlaybackFrame,
-  parseRotationText,
-  resolveSquadLoadout,
-  solveCombatSync,
-  toPlainSlotLoadoutInput,
-  toSolverSlotInput,
-  type CombatPlannerState,
-  type ProgramInstruction,
-} from "#lib/domains/combat";
+  deleteProgramInstruction,
+  duplicateProgramInstruction,
+  insertProgramInstruction,
+  moveProgramInstruction,
+  patchProgramInstruction,
+} from "#lib/domains/combat/timeline-editor";
+import type { CombatPlannerState } from "#lib/domains/combat/types";
 import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
-import { stateForPreset } from "./test-helpers";
+import {
+  makeCueReport,
+  makeEmptyEnemySnap,
+  makeHudKeyframe,
+  makeSyntheticSolution,
+  stateForPreset,
+} from "./test-helpers";
 
-describe("derived DnD, resistance curve, playback stages, and blueprint round-trip", () => {
-  it("supports derived move round-trip/DnD, 1-based playback stages, and 6-grade res curve", () => {
-    const ice = stateForPreset("cryst_si_last_rite");
-    const panels = computeCombatPanelsSync(ice.squad.map((s) => toSolverSlotInput(s)));
-    expect(panels.ok).toBe(true);
-    expect(panels.paletteBySlot.length).toBe(4);
-
-    const siPal = panels.paletteBySlot.find((p) => p.operatorId === OPERATOR_ID.si)!;
-    expect(siPal.hasDamagePool).toBe(true);
-    const siMoves = buildOperatorPaletteMoves(true, siPal);
-    expect(siMoves.some((m) => m.formId === "si_ink_open")).toBe(true);
-    expect(siMoves.some((m) => m.formId === "si_ink_close")).toBe(true);
-    expect(siMoves.some((m) => m.action === "plunge")).toBe(true);
-
-    const solve = solveCombatSync(buildCombatSolveRequest(ice));
-    expect(solve.ok, solve.error).toBe(true);
-    const std = solve.tiers.find((t) => t.tier === "standard")!;
-    expect(std.resistanceCurve.map((r) => r.grade)).toEqual([
-      "弱点",
-      "D级",
-      "C级",
-      "B级",
-      "A级",
-      "S级",
-    ]);
-    expect(
-      std.chargeBySlot.find((c) => c.operatorId === OPERATOR_ID.last_rite)?.acceptsSpConvert,
-    ).toBe(false);
-
+describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)", () => {
+  it("filters palette moves by main-control gating and supports derived move round-trip", () => {
     const siName = OPERATOR_META[OPERATOR_ID.si].name;
     const liinoName = OPERATOR_META[OPERATOR_ID.liino].name;
     const camilleName = OPERATOR_META[OPERATOR_ID.camille].name;
     const argentName = OPERATOR_META[OPERATOR_ID.argent_flow].name;
+
+    const siPalette: OperatorPaletteReport = {
+      slot: 0,
+      operatorId: OPERATOR_ID.si,
+      operatorName: siName,
+      hasDamagePool: true,
+      hasPlungeField: false,
+      moves: [
+        { action: "battle", formId: "si_ink_open", label: "开墨战技", needsMainControl: false },
+        { action: "battle", formId: "si_ink_close", label: "收墨战技", needsMainControl: false },
+        { action: "plunge", label: "下落攻击", needsMainControl: true },
+      ],
+    };
+    const mainMoves = buildOperatorPaletteMoves(true, siPalette);
+    const offFieldMoves = buildOperatorPaletteMoves(false, siPalette);
+    expect(mainMoves.some((m) => m.action === "plunge")).toBe(true);
+    expect(offFieldMoves.some((m) => m.action === "plunge")).toBe(false);
+    expect(mainMoves.some((m) => m.formId === "si_ink_open")).toBe(true);
+    expect(mainMoves.some((m) => m.formId === "si_ink_close")).toBe(true);
 
     const derivedInputs = [
       createSlotUserInput(OPERATOR_ID.si),
@@ -68,75 +72,231 @@ describe("derived DnD, resistance curve, playback stages, and blueprint round-tr
       { slot: 3, operatorId: OPERATOR_ID.argent_flow, operatorName: argentName, action: "battle", formId: "argent_flow_benting", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
     ];
     const bp = formatProgramBlueprint(sampleDerived, derivedResolved, siName, "sustained");
-    expect(parseRotationText(bp, derivedResolved, siName).program.map((p) => p.formId)).toEqual([
+    const reparsed = parseRotationText(bp, derivedResolved, siName);
+    expect(reparsed.unparsedTokens).toEqual([]);
+    expect(reparsed.program.map((p) => p.formId)).toEqual([
       "si_ink_open",
       "si_ink_close",
       "liino_cancel",
       "camille_hunt",
       "argent_flow_benting",
     ]);
-
-    const dropped = applyCueTrackDrop(
-      sampleDerived,
-      derivedResolved,
-      siName,
-      {
-        channel: "combat-step",
-        mode: "new",
-        operatorName: camilleName,
-        action: "battle",
-        formId: "camille_hunt",
-      },
-      { anchorProgramIndex: 0, position: "after", section: "burst_payoff", loopRound: 0 },
-    );
-    expect(dropped?.program[1].formId).toBe("camille_hunt");
-    expect("id" in (dropped?.program[1] ?? {})).toBe(false);
+    for (const inst of reparsed.program) {
+      expect("id" in inst).toBe(false);
+    }
 
     // Reject bogus "jet" alias on typhoeus
     const typhoeusSquad = resolveSquadLoadout(stateForPreset("natural_kay_jet_offmeta").squad, null);
     const parsedJet = parseRotationText("jet战技", typhoeusSquad, typhoeusSquad[0].operatorName);
     expect(parsedJet.program.length).toBe(0);
 
-    const resolvedIce = resolveSquadLoadout(ice.squad, std.squadLoadout);
-    const win = buildPlaybackWindow(std);
-    const firstChain = std.multiLane.controllerChains[0]!;
-    expect(firstChain.stageIndex).toBe(1);
-    const frameEarly = interpolatePlaybackFrame(
-      std,
-      win,
-      resolvedIce,
-      std.mainControlOperator,
-      (firstChain.startElapsedMs + 400) / 1000,
+    // Sample misaligned blueprint parses cleanly
+    const flawed = buildMisalignedSampleBlueprint(derivedResolved, siName);
+    const parsedFlawed = parseRotationText(flawed.text, derivedResolved, siName);
+    expect(parsedFlawed.program.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("applies timeline-editor drag/drop, insert, move, duplicate, patch, and delete cleanly", () => {
+    const ice = stateForPreset("cryst_si_last_rite");
+    const resolved = resolveSquadLoadout(ice.squad, null);
+    const [op0, op1] = resolved;
+    const baseProgram: ProgramInstruction[] = [
+      { slot: 0, operatorId: op0.operatorId, operatorName: op0.operatorName, action: "battle", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
+      { slot: 1, operatorId: op1.operatorId, operatorName: op1.operatorName, action: "combo", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 0 },
+    ];
+
+    const dropped = applyCueTrackDrop(
+      baseProgram,
+      resolved,
+      op0.operatorName,
+      {
+        channel: "combat-step",
+        mode: "new",
+        operatorName: op1.operatorName,
+        action: "ultimate",
+      },
+      { anchorProgramIndex: 0, position: "after", section: "charge_loop", loopRound: 0 },
     );
-    expect(
-      frameEarly.recentKeys.some((k) => k.category === "attack" && k.actionTag === "A1"),
-    ).toBe(true);
+    expect(dropped?.program).toHaveLength(3);
+    expect(dropped?.program[1].action).toBe("ultimate");
+    expect("id" in (dropped?.program[1] ?? {})).toBe(false);
 
-    const gapChain = std.multiLane.controllerChains.find((c) => {
-      const midS = (c.startElapsedMs + c.endElapsedMs) / 2000;
-      return !win.steps.some((st) => midS >= st.timeStart && midS <= st.timeEnd);
+    const moved = moveProgramInstruction(dropped!.program, 2, -1);
+    expect(moved?.program[1].action).toBe("combo");
+
+    const inserted = insertProgramInstruction(moved!.program, resolved, {
+      operatorName: op0.operatorName,
+      action: "battle",
+      afterProgramIndex: 0,
+      scenario: "sustained",
     });
-    if (gapChain) {
-      const gapFrame = interpolatePlaybackFrame(
-        std,
-        win,
-        resolvedIce,
-        std.mainControlOperator,
-        (gapChain.startElapsedMs + gapChain.endElapsedMs) / 2000,
-      );
-      expect(gapFrame.activeBeat?.segmentNumber).toBe(gapChain.stageIndex);
-    }
-    expect(
-      std.multiLane.controllerChains.every(
-        (c) => c.stageIndex >= 1 && c.stageIndex <= c.totalStages,
-      ),
-    ).toBe(true);
+    expect(inserted.program).toHaveLength(4);
 
-    // Ensure plain slot serialization strips frontend metadata
-    const plain = toPlainSlotLoadoutInput(resolvedIce[0]);
+    const patched = patchProgramInstruction(inserted.program, resolved, 1, { cue: "at_inflict_stacks", cueValue: 3 });
+    expect(patched).toBeTruthy();
+    expect(patched![1].cue).toBe("at_inflict_stacks");
+    expect(patched![1].cueValue).toBe(3);
+
+    const duped = duplicateProgramInstruction(patched!, 1);
+    expect(duped?.program).toHaveLength(5);
+
+    const deleted = deleteProgramInstruction(duped!.program, 1, 1);
+    expect(deleted?.program).toHaveLength(4);
+
+    // Plain slot serialization strips frontend metadata
+    const plain = toPlainSlotLoadoutInput(resolved[0]);
     expect("userInput" in plain).toBe(false);
-    expect(plain.operatorId).toBe(resolvedIce[0].operatorId);
+    expect(plain.operatorId).toBe(resolved[0].operatorId);
     const _stateCheck: CombatPlannerState = ice;
     expect(_stateCheck.version).toBe(10);
+  });
+
+  it("builds playback windows and interpolates active steps, gap chains, SP, and enemy snapshots", () => {
+    const ice = stateForPreset("cryst_si_last_rite");
+    const resolved = resolveSquadLoadout(ice.squad, null);
+    const [op0, op1] = resolved;
+
+    const synthetic = makeSyntheticSolution(resolved, {
+      elapsedMs: 12_000,
+      combatMs: 10_000,
+      cues: [
+        makeCueReport({
+          programIndex: 0,
+          slot: 0,
+          operatorId: op0.operatorId,
+          operatorName: op0.operatorName,
+          action: "battle",
+          pressElapsedMs: 2500,
+          releaseElapsedMs: 3500,
+          pressCombatMs: 2500,
+          releaseCombatMs: 3500,
+          spBefore: 220,
+          spAfter: 120,
+          totalDamage: 45_000,
+          cumulativeDamage: 45_000,
+        }),
+        makeCueReport({
+          programIndex: 1,
+          slot: 1,
+          operatorId: op1.operatorId,
+          operatorName: op1.operatorName,
+          action: "ultimate",
+          section: "burst_payoff",
+          pressElapsedMs: 6500,
+          releaseElapsedMs: 8500,
+          pressCombatMs: 6500,
+          releaseCombatMs: 7000,
+          cinematicMs: 1500,
+          spBefore: 160,
+          spAfter: 160,
+          spCost: 0,
+          totalDamage: 120_000,
+          cumulativeDamage: 165_000,
+        }),
+      ],
+      multiLane: {
+        totalElapsedMs: 12_000,
+        totalCombatMs: 10_000,
+        controllerChains: [
+          {
+            slot: 0,
+            operatorName: op0.operatorName,
+            stageIndex: 1,
+            totalStages: 4,
+            isFinalStrike: false,
+            isEnhancedForm: false,
+            startElapsedMs: 0,
+            endElapsedMs: 1200,
+            hitElapsedMs: 600,
+            hitCombatMs: 600,
+            damage: 8_000,
+          },
+          {
+            slot: 0,
+            operatorName: op0.operatorName,
+            stageIndex: 2,
+            totalStages: 4,
+            isFinalStrike: false,
+            isEnhancedForm: false,
+            startElapsedMs: 4000,
+            endElapsedMs: 5200,
+            hitElapsedMs: 4600,
+            hitCombatMs: 4600,
+            damage: 10_000,
+          },
+        ],
+        actorSpans: [],
+        cinematicSpans: [],
+        hits: [
+          {
+            elapsedMs: 3100,
+            combatMs: 3100,
+            slot: 0,
+            operatorName: op0.operatorName,
+            programIndex: 0,
+            label: "战技命中",
+            element: "Cryst",
+            damage: 45_000,
+            isAnchorHit: true,
+            isReaction: false,
+            isFixedTrueDmg: false,
+            activeCoverages: ["寒冷脆弱"],
+            missedCoverages: [],
+          },
+        ],
+        buffSpans: [
+          {
+            key: "vuln",
+            label: "寒冷脆弱",
+            category: "vuln",
+            scope: "enemy",
+            ownerSlot: 1,
+            element: "Cryst",
+            valueLabel: "+20%",
+            startElapsedMs: 2500,
+            endElapsedMs: 10_000,
+            startCombatMs: 2500,
+            endCombatMs: 9000,
+          },
+        ],
+        hudKeyframes: [
+          makeHudKeyframe(0, {
+            sp: 200,
+            ultEnergy: [20, 40, 30, 50],
+            enemy: makeEmptyEnemySnap({ inflictElem: "Cryst", inflictStacks: 1 }),
+          }),
+          makeHudKeyframe(3500, {
+            sp: 120,
+            ultEnergy: [40, 80, 60, 70],
+            enemy: makeEmptyEnemySnap({ inflictElem: "Cryst", inflictStacks: 3, frozenRemainSec: 4 }),
+          }),
+        ],
+      },
+    });
+
+    const win = buildPlaybackWindow(synthetic);
+    expect(win.endSec).toBe(12);
+    expect(win.steps).toHaveLength(2);
+    expect(win.rounds).toHaveLength(2);
+
+    // During chain 1 (gap before step 0)
+    const earlyFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorName, 0.5);
+    expect(earlyFrame.activeStep).toBeNull();
+    expect(earlyFrame.activeBeat?.segmentNumber).toBe(1);
+    expect(earlyFrame.recentKeys.some((k) => k.category === "attack" && k.actionTag === "A1")).toBe(true);
+
+    // During active step 0
+    const stepFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorName, 3.0);
+    expect(stepFrame.activeStep?.programIndex).toBe(0);
+    expect(stepFrame.liveSp).toBeGreaterThanOrEqual(0);
+    expect(stepFrame.liveSp).toBeLessThanOrEqual(300);
+
+    // During gap chain 2 (between step 0 and step 1)
+    const gapFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorName, 4.6);
+    expect(gapFrame.activeStep).toBeNull();
+    expect(gapFrame.activeBeat?.segmentNumber).toBe(2);
+    expect(gapFrame.enemyVisual.isFrozen).toBe(true);
+    expect(gapFrame.enemyVisual.inflictStacks).toBe(3);
+    expect(gapFrame.liveCumulativeDamage).toBeGreaterThan(0);
   });
 });

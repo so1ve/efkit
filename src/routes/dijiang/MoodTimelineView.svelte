@@ -1,10 +1,7 @@
 <script lang="ts">
-  import type {
-    CenterResult,
-    OperatorMoodCurve,
-    RoomResult,
-  } from "#lib/domains/dijiang";
-  import { OperatorAvatar } from "#lib/components/game";
+  import { clamp } from "#lib/utils/math";
+  import type { CenterResult, OperatorMoodCurve, RoomResult } from "#lib/domains/dijiang/types";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
 
   let {
     center,
@@ -47,7 +44,7 @@
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
   const xOf = (t: number) => padL + (t / 24) * innerW;
-  const yOf = (m: number) => padT + (1 - Math.max(0, Math.min(1, m))) * innerH;
+  const yOf = (m: number) => padT + (1 - clamp(m, 0, 1)) * innerH;
 
   function buildPath(curve: OperatorMoodCurve): string {
     return curve.keyframes

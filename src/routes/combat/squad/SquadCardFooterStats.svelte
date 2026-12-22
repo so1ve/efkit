@@ -1,11 +1,7 @@
 <script lang="ts">
   import { TableProperties } from "@lucide/svelte";
-  import {
-    ATTR_LABELS,
-    getCombatOperator,
-    type OperatorPanelReport,
-    type SlotChargeReport,
-  } from "#lib/domains/combat";
+  import type { OperatorPanelReport, SlotChargeReport } from "#lib/domains/combat/api.gen";
+  import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { EMPTY_CELL } from "#lib/utils/format";
 

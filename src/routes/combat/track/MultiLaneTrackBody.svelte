@@ -1,16 +1,16 @@
 <script lang="ts">
+  import { clamp } from "#lib/utils/math";
   import { Package } from "@lucide/svelte";
-  import { OperatorAvatar } from "#lib/components/game";
-  import { EnhancedImg } from "#lib/components/ui";
-  import {
-    ELEMENT_COLORS,
-    resolveCueSkillIcon,
-    type BuffCoverageSpan,
-    type CueInstructionReport,
-    type InstructionActionKind,
-    type ResolvedSlotLoadout,
-    type TierSolutionReport,
-  } from "#lib/domains/combat";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import type {
+    BuffCoverageSpan,
+    CueInstructionReport,
+    InstructionActionKind,
+    TierSolutionReport,
+  } from "#lib/domains/combat/api.gen";
+  import { ELEMENT_COLORS, resolveCueSkillIcon } from "#lib/domains/combat/catalog";
+  import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { formatWan } from "#lib/utils/format";
 
@@ -54,7 +54,7 @@
   const ml = $derived(solution.multiLane);
   const totalMs = $derived(Math.max(1000, ml.totalElapsedMs));
   const totalSec = $derived(totalMs / 1000);
-  const pctOfMs = (ms: number) => Math.max(0, Math.min(100, (ms / totalMs) * 100));
+  const pctOfMs = (ms: number) => clamp((ms / totalMs) * 100, 0, 100);
 
   function buffAccent(label: string, elem?: string | null) {
     if (/笔意|记录|真伤/.test(label)) return { stroke: "#0284c7", fill: "rgba(2,132,199,0.16)" };
@@ -77,7 +77,7 @@
     if (!rulerTrackEl) return;
     const rect = rulerTrackEl.getBoundingClientRect();
     if (rect.width <= 0) return;
-    onSeekRatio(Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)));
+    onSeekRatio(clamp((clientX - rect.left) / rect.width, 0, 1));
   }
 </script>
 

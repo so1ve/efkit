@@ -1,6 +1,10 @@
 <script lang="ts">
-  import { EnemyAvatar, LevelInput, resolveEnemyAvatar } from "#lib/components/game";
-  import { SelectMenu } from "#lib/components/ui";
+  import { clamp, clampInt } from "#lib/utils/math";
+  import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
+  import LevelInput from "#lib/components/game/LevelInput.svelte";
+  import { resolveEnemyAvatar } from "#lib/components/game/enemy-avatar";
+  import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
+  import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
   import {
     ELEMENT_COLORS,
     ELEMENT_LABELS,
@@ -8,9 +12,8 @@
     isCombatCatalogLoaded,
     RESISTANCE_GRADES,
     resistanceToGrade,
-    type CombatElement,
-    type TierSolutionReport,
-  } from "#lib/domains/combat";
+  } from "#lib/domains/combat/catalog";
+  import type { CombatElement } from "#lib/domains/combat/types";
   import { getEnemyPicture } from "#lib/utils/assets/enemies";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
@@ -36,7 +39,7 @@
   );
   const enemyMaxHp = $derived.by(() => {
     if (!selectedEnemy || selectedEnemy.hpByLevel.length === 0) return 1_500_000;
-    const lvIdx = Math.max(0, Math.min(selectedEnemy.hpByLevel.length - 1, Math.round(target.level) - 1));
+    const lvIdx = clampInt(target.level - 1, 0, selectedEnemy.hpByLevel.length - 1, 0);
     return selectedEnemy.hpByLevel[lvIdx] ?? 1_500_000;
   });
 
@@ -129,7 +132,7 @@
           oninput={(e) => {
             const raw = Number((e.currentTarget as HTMLInputElement).value);
             store.patchTarget({
-              res: { ...target.res, [el]: Math.max(-80, Math.min(90, Number.isFinite(raw) ? raw : 0)) },
+              res: { ...target.res, [el]: clamp(Number.isFinite(raw) ? raw : 0, -80, 90) },
             });
           }}
         />

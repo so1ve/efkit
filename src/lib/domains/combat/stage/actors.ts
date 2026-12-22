@@ -1,3 +1,4 @@
+import { clamp } from "#lib/utils/math";
 import { resolveOperatorPortrait } from "#lib/domains/operators/operators.gen";
 import { getCombatOperator } from "../catalog";
 import {
@@ -105,7 +106,7 @@ export function renderStageActors(stage: StageRenderContext): void {
     const active = isDirectCaster || isAssist;
     const alpha = active ? 1 : 0.34;
     const radius = active ? (isCompact ? 17 : 19) : (isCompact ? 13 : 15);
-    const shScale = Math.max(0.35, 1 - Math.max(0, groundY - groundOff - drawY) / 85);
+    const shScale = clamp(1 - (groundY - groundOff - drawY) / 85, 0.35, 1);
     drawGroundShadow(ctx, drawX, groundY, radius * 0.9 * shScale, 4.2 * shScale, alpha);
 
     const elemPal = ELEM_PALETTES[opMeta?.element ?? "Physical"];
@@ -195,7 +196,7 @@ export function renderStageActors(stage: StageRenderContext): void {
     my = groundY - groundOff + Math.cos(frame.timeSec * 6.2) * 2;
   }
 
-  const shScale = Math.max(0.35, 1 - Math.max(0, groundY - groundOff - my) / 90);
+  const shScale = clamp(1 - (groundY - groundOff - my) / 90, 0.35, 1);
   drawGroundShadow(ctx, mx, groundY, 22 * shScale, 5.5 * shScale);
 
   const mainMech = frame.liveHud.mechanisms.find((m) => m.operatorName === mainName && (m.stacks ?? 0) > 0);

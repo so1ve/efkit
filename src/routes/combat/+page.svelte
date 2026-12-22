@@ -1,7 +1,9 @@
 <script lang="ts">
   import { watch } from "runed";
   import SquadPresetBrowser from "#lib/components/game/SquadPresetBrowser.svelte";
-  import { combatStore, rosterStore, viewport } from "#lib/stores";
+  import { combatStore } from "#lib/stores/combat.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
+  import { viewport } from "#lib/stores/viewport.svelte";
   import ReferenceTabsPanel from "./analysis/ReferenceTabsPanel.svelte";
   import {
     setCombatUiContext,

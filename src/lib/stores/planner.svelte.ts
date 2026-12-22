@@ -1,23 +1,28 @@
+import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { PersistedState, StateHistory } from "runed";
 import { toast } from "svelte-sonner";
 import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
+import { isPlannerCatalogLoaded } from "#lib/domains/planner/catalog";
+import type { GoalPresetId } from "#lib/domains/planner/constants";
+import {
+  computeGoalCost,
+  selectOperatorsByItem,
+  type ItemOperatorDemand,
+} from "#lib/domains/planner/cost";
 import {
   applyGoalPreset,
-  computeGoalCost,
-  computePlannerSummary,
   createGoalForOperator,
   defaultPlannerState,
-  isPlannerCatalogLoaded,
   sanitizeGoal,
   sanitizePlannerState,
-  selectDemandByItem,
-  selectOperatorsByItem,
-  type GoalPresetId,
-  type ItemOperatorDemand,
-  type PlannerSummary,
   type PlannerState,
   type UpgradeGoal,
-} from "#lib/domains/planner";
+} from "#lib/domains/planner/goal";
+import {
+  computePlannerSummary,
+  selectDemandByItem,
+  type PlannerSummary,
+} from "#lib/domains/planner/summary";
 import type { CombatSquadPreset } from "#lib/domains/combat/presets";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 import { dijiangStore } from "./dijiang.svelte";
@@ -43,7 +48,7 @@ class PlannerStore {
   constructor() {
     this.disposeHistoryRoot = $effect.root(() => {
       this.history = new StateHistory<PlannerState>(
-        () => $state.snapshot(this.persisted.current) as PlannerState,
+        () => snapshotClone(this.persisted.current),
         (restored) => {
           this.persisted.current = sanitizePlannerState(restored);
         },
@@ -133,7 +138,7 @@ class PlannerStore {
   }
 
   private mutate(updater: (prev: PlannerState) => PlannerState): void {
-    const prev = $state.snapshot(this.persisted.current) as PlannerState;
+    const prev = snapshotClone(this.persisted.current);
     this.persisted.current = sanitizePlannerState(updater(prev));
   }
 
@@ -242,7 +247,7 @@ class PlannerStore {
   graduateGoal(operatorId: OperatorId): void {
     const goal = this.persisted.current.goals.find((g) => g.operatorId === operatorId);
     if (!goal) return;
-    const plainGoal = $state.snapshot(goal) as UpgradeGoal;
+    const plainGoal = snapshotClone(goal);
     const prevEntry = rosterStore.roster[operatorId];
     const cost = computeGoalCost(plainGoal, prevEntry);
 

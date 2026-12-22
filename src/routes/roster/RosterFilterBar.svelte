@@ -1,10 +1,7 @@
 <script lang="ts">
-  import {
-    FilterChipBar,
-    SearchInput,
-    SelectMenu,
-    type FilterChipOption,
-  } from "#lib/components/ui";
+  import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
+  import SearchInput from "#lib/components/ui/SearchInput.svelte";
+  import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
 
   export type OwnedFilter = "all" | "owned" | "unowned";
   export type RarityFilter = "all" | "6" | "5" | "4";

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { ResponsiveModal } from "#lib/components/ui";
-  import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat";
+  import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
+  import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
   import { useCombatUi } from "../context";
   import CombatPlaybackBar from "./CombatPlaybackBar.svelte";
   import CombatStageCanvas from "./CombatStageCanvas.svelte";

@@ -1,4 +1,4 @@
-import type { PlaybackFrameSnapshot } from "../playback";
+import type { PlaybackFrameSnapshot } from "#lib/domains/combat/playback/interpolator";
 import type { OperatorCombatLoadout } from "../types";
 import { renderStageActors } from "./actors";
 import { renderStageBackdrop } from "./backdrop";

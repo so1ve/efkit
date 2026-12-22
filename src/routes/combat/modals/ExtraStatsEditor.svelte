@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ChevronDown } from "@lucide/svelte";
-  import { combatStore } from "#lib/stores";
+  import { combatStore } from "#lib/stores/combat.svelte";
 
   const EXTRA_FIELDS = [
     ["extraAtkPct", "攻击%"],

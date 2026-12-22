@@ -1,32 +1,22 @@
 <script lang="ts">
   import { Check, Plus } from "@lucide/svelte";
-  import {
-    getEssenceCatalog,
-    termName,
-    type EssenceRouteStop,
-  } from "#lib/domains/essence";
-  import type { PlannerSummary } from "#lib/domains/planner";
-  import { dijiangStore, essenceStore } from "#lib/stores";
-  import { EnhancedImg } from "#lib/components/ui";
-  import { EnemyAvatar, matchBossIdsInText } from "#lib/components/game";
+  import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
+  import { matchBossIdsInText } from "#lib/components/game/enemy-avatar";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import { getEssenceCatalog, termName } from "#lib/domains/essence/catalog";
+  import { dijiangStore } from "#lib/stores/dijiang.svelte";
+  import { essenceStore } from "#lib/stores/essence.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
+  import { usePlannerUi } from "./context";
 
-  let {
-    summary,
-    activeQueueWeaponIds,
-    queueOwnersByWeapon,
-    queueEssenceStops,
-    essenceGradSet,
-    missingInEssenceWeaponIds,
-  }: {
-    summary: PlannerSummary;
-    activeQueueWeaponIds: string[];
-    queueOwnersByWeapon: Map<string, string[]>;
-    queueEssenceStops: EssenceRouteStop[];
-    essenceGradSet: ReadonlySet<string>;
-    missingInEssenceWeaponIds: string[];
-  } = $props();
+  const ui = usePlannerUi();
+  const summary = $derived(ui.summary);
+  const activeQueueWeaponIds = $derived(ui.activeQueueWeaponIds);
+  const queueOwnersByWeapon = $derived(ui.queueOwnersByWeapon);
+  const queueEssenceStops = $derived(ui.queueEssenceStops);
+  const essenceGradSet = $derived(ui.essenceGradSet);
+  const missingInEssenceWeaponIds = $derived(ui.missingInEssenceWeaponIds);
 
   const essenceIcon = $derived(getItemPicture(getEssenceCatalog().essenceIcon));
   const pendingWeaponCount = $derived(

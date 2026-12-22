@@ -1,27 +1,13 @@
 <script lang="ts">
-  import type { EssenceRouteStop } from "#lib/domains/essence";
-  import type { PlannerSummary } from "#lib/domains/planner";
-  import { TabsBar, type TabItem } from "#lib/components/ui";
+  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
+  import { usePlannerUi } from "./context";
   import FarmingRoutesPanel from "./FarmingRoutesPanel.svelte";
   import MaterialsTable from "./MaterialsTable.svelte";
 
   type RightTab = "materials" | "dungeons";
 
-  let {
-    summary,
-    activeQueueWeaponIds,
-    queueOwnersByWeapon,
-    queueEssenceStops,
-    essenceGradSet,
-    missingInEssenceWeaponIds,
-  }: {
-    summary: PlannerSummary;
-    activeQueueWeaponIds: string[];
-    queueOwnersByWeapon: Map<string, string[]>;
-    queueEssenceStops: EssenceRouteStop[];
-    essenceGradSet: ReadonlySet<string>;
-    missingInEssenceWeaponIds: string[];
-  } = $props();
+  const ui = usePlannerUi();
+  const summary = $derived(ui.summary);
 
   let rightTab = $state<RightTab>("materials");
 
@@ -45,7 +31,7 @@
     {
       value: "dungeons",
       label: "刷本路线",
-      badge: summary.dungeonPlan.length + queueEssenceStops.length,
+      badge: summary.dungeonPlan.length + ui.queueEssenceStops.length,
     },
   ]);
 </script>
@@ -70,16 +56,9 @@
   </div>
 
   {#if rightTab === "materials"}
-    <MaterialsTable {summary} />
+    <MaterialsTable />
   {:else}
-    <FarmingRoutesPanel
-      {summary}
-      {activeQueueWeaponIds}
-      {queueOwnersByWeapon}
-      {queueEssenceStops}
-      {essenceGradSet}
-      {missingInEssenceWeaponIds}
-    />
+    <FarmingRoutesPanel />
   {/if}
 </aside>
 

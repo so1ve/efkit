@@ -1,14 +1,14 @@
 <script lang="ts">
   import { Minus, Plus } from "@lucide/svelte";
-  import type { CatalogItem, ItemOperatorDemand } from "#lib/domains/planner";
-  import { inspectOperator, inventoryStore } from "#lib/stores";
-  import { CheckFillButton } from "#lib/components/ui";
-  import {
-    EnemyAvatar,
-    ItemIconBox,
-    matchBossIdsInText,
-    OperatorAvatar,
-  } from "#lib/components/game";
+  import type { CatalogItem } from "#lib/domains/planner/catalog";
+  import type { ItemOperatorDemand } from "#lib/domains/planner/cost";
+  import { operatorAtlasHref } from "#lib/routes";
+  import { inventoryStore } from "#lib/stores/inventory.svelte";
+  import CheckFillButton from "#lib/components/ui/CheckFillButton.svelte";
+  import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
+  import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import { matchBossIdsInText } from "#lib/components/game/enemy-avatar";
 
   let {
     title,
@@ -74,16 +74,15 @@
             {#if consumers.length > 0}
               <div class="inv-consumers">
                 {#each consumers.slice(0, 3) as c (c.operatorId)}
-                  <button
-                    type="button"
+                  <a
+                    href={operatorAtlasHref(c.operatorId)}
                     class="inv-consumer-chip tabular-nums"
                     title="{c.name} 需 {c.count}{unit}（点击查看干员能力）"
-                    onclick={() => inspectOperator(c.operatorId)}
                   >
                     <OperatorAvatar name={c.name} size="xs" />
                     <span class="inv-consumer-name">{c.name}</span>
                     <span class="inv-consumer-cnt">×{c.count}</span>
-                  </button>
+                  </a>
                 {/each}
                 {#if consumers.length > 3}
                   <span class="inv-more">+{consumers.length - 3}</span>

@@ -1,3 +1,4 @@
+import { clamp } from "#lib/utils/math";
 import {
   loadImage,
   scorePatchAgainstTemplate,
@@ -40,8 +41,10 @@ export function overlapsBox(
     return true;
   }
 
-  const ix = Math.max(0, Math.min(ax + asize, bx + bsize) - Math.max(ax, bx));
-  const iy = Math.max(0, Math.min(ay + asize, by + bsize) - Math.max(ay, by));
+  const xOverlap = Math.min(ax + asize, bx + bsize) - Math.max(ax, bx);
+  const yOverlap = Math.min(ay + asize, by + bsize) - Math.max(ay, by);
+  const ix = Math.max(0, xOverlap);
+  const iy = Math.max(0, yOverlap);
   const inter = ix * iy;
   if (inter <= 0) return false;
 
@@ -140,13 +143,13 @@ function fillPatchFromIntegral(
   let mean = 0;
   for (let gy = 0; gy < TPL_SIZE; gy++) {
     const y0 = yBounds[gy];
-    const y1 = Math.max(y0 + 1, Math.min(h, yBounds[gy + 1]));
+    const y1 = clamp(yBounds[gy + 1], y0 + 1, h);
     const r0 = y0 * strideW;
     const r1 = y1 * strideW;
     const dy = y1 - y0;
     for (let gx = 0; gx < TPL_SIZE; gx++) {
       const x0 = xBounds[gx];
-      const x1 = Math.max(x0 + 1, Math.min(w, xBounds[gx + 1]));
+      const x1 = clamp(xBounds[gx + 1], x0 + 1, w);
       const invArea = 1 / (dy * (x1 - x0));
       const r = (sumR[r1 + x1] - sumR[r0 + x1] - sumR[r1 + x0] + sumR[r0 + x0]) * invArea;
       const g = (sumG[r1 + x1] - sumG[r0 + x1] - sumG[r1 + x0] + sumG[r0 + x0]) * invArea;
@@ -197,7 +200,8 @@ export async function scanImageWithTemplates(
   const url = URL.createObjectURL(file);
   try {
     const img = await loadImage(url);
-    const ratio = Math.min(1, 960 / Math.max(img.naturalWidth, img.naturalHeight));
+    const maxEdge = Math.max(img.naturalWidth, img.naturalHeight);
+    const ratio = Math.min(1, 960 / maxEdge);
     const w = Math.max(32, Math.round(img.naturalWidth * ratio));
     const h = Math.max(32, Math.round(img.naturalHeight * ratio));
 

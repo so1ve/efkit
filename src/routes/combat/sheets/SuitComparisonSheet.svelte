@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { DragGrip, EnhancedImg } from "#lib/components/ui";
-  import {
-    resolveSuitIcon,
-    type ResolvedSlotLoadout,
-    type SuitTableRowReport,
-  } from "#lib/domains/combat";
+  import DragGrip from "#lib/components/ui/DragGrip.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import type { SuitTableRowReport } from "#lib/domains/combat/api.gen";
+  import { resolveSuitIcon } from "#lib/domains/combat/catalog";
+  import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { formatWan } from "#lib/utils/format";

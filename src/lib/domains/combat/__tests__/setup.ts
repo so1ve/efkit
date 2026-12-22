@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeAll } from "vitest";
-import { ensureShipCatalog } from "#lib/domains/dijiang";
-import { ensureEssenceCatalog } from "#lib/domains/essence";
-import { ensurePlannerCatalog } from "#lib/domains/planner";
-import { ensureCombatCatalog, ensureCombatPresets } from "#lib/domains/combat";
+import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
+import { ensureEssenceCatalog } from "#lib/domains/essence/catalog";
+import { ensurePlannerCatalog } from "#lib/domains/planner/catalog";
+import { ensureCombatCatalog } from "#lib/domains/combat/catalog";
+import { ensureCombatPresets } from "#lib/domains/combat/presets";
 import { initWasmSync } from "#lib/wasm-loader";
 
 let initialized = false;

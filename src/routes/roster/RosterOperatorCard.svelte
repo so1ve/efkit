@@ -4,27 +4,26 @@
     getShipCatalogOperator,
     maxSkillNodesFor,
     operatorTagSummary,
-  } from "#lib/domains/dijiang";
+  } from "#lib/domains/dijiang/catalog";
   import {
     defaultWeaponForOperator,
-    formatSkillLevel,
     getPlannerCatalog,
     type PlannerOperatorCatalog,
-  } from "#lib/domains/planner";
-  import {
-    essenceStore,
-    inspectOperator,
-    plannerStore,
-    rosterStore,
-  } from "#lib/stores";
+  } from "#lib/domains/planner/catalog";
+  import { formatSkillLevel } from "#lib/domains/planner/constants";
+  import { operatorAtlasHref } from "#lib/routes";
+  import { essenceStore } from "#lib/stores/essence.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import {
     ELITE_LABELS,
     rarityColorVar,
     WEAPON_TYPE_LABEL,
   } from "#lib/utils/format";
-  import { EnhancedImg } from "#lib/components/ui";
-  import { OperatorAvatar, StageLevelControl } from "#lib/components/game";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
   import RosterCardDetail from "./RosterCardDetail.svelte";
 
   let {
@@ -60,19 +59,18 @@
 <article data-tour="roster-card" class={["ros-card", !entry.owned && "is-unowned"]}>
   <div class="ros-card-head">
     <div class="ros-card-id">
-      <button
-        type="button"
+      <a
+        href={operatorAtlasHref(op.id)}
         class="ros-avatar-btn"
         title="查看 {op.name} 技能与能力详情"
-        onclick={() => inspectOperator(op.id)}
       >
         <OperatorAvatar name={op.name} size="lg" />
-      </button>
+      </a>
       <div class="ros-id-meta">
         <div class="ros-name-line">
-          <button type="button" class="ros-name-btn ef-trunc" onclick={() => inspectOperator(op.id)}>
+          <a href={operatorAtlasHref(op.id)} class="ros-name-btn ef-trunc">
             {op.name}
-          </button>
+          </a>
           <span class="ros-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>{op.rarity}★</span>
           <span class="ros-prof">{catOp?.profession || WEAPON_TYPE_LABEL[op.weaponType]}</span>
         </div>
@@ -162,7 +160,7 @@
   }
   .ros-card-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .ros-card-id { display: flex; align-items: center; gap: 0.625rem; min-width: 0; }
-  .ros-avatar-btn { border: 0; padding: 0; background: transparent; flex-shrink: 0; border-radius: 6px; }
+  .ros-avatar-btn { display: inline-flex; border: 0; padding: 0; background: transparent; flex-shrink: 0; border-radius: 6px; }
   .ros-id-meta { min-width: 0; }
   .ros-name-line { display: flex; align-items: center; gap: 0.375rem; }
   .ros-name-btn {

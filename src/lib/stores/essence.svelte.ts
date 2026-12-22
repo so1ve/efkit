@@ -1,3 +1,4 @@
+import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { PersistedState } from "runed";
 import { toast } from "svelte-sonner";
 import {
@@ -6,7 +7,7 @@ import {
   isEssenceCatalogLoaded,
   sanitizeEssenceState,
   type EssencePlannerState,
-} from "#lib/domains/essence";
+} from "#lib/domains/essence/catalog";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 
 const DEFAULT_FALLBACK_WEAPONS = [
@@ -50,7 +51,7 @@ class EssenceStore {
   }
 
   private mutate(updater: (prev: EssencePlannerState) => EssencePlannerState): void {
-    const prev = $state.snapshot(this.persisted.current) as EssencePlannerState;
+    const prev = snapshotClone(this.persisted.current);
     this.persisted.current = sanitizeEssenceState(updater(prev));
   }
 
@@ -90,6 +91,16 @@ class EssenceStore {
     const label = this.weaponLabel(weaponId);
     toast.success(wasGrad ? `已取消「${label}」基质毕业标记` : `已将「${label}」标为基质已毕业`);
     return !wasGrad;
+  }
+
+  ensureSelected(weaponId: string): void {
+    if (this.persisted.current.selectedWeaponIds.includes(weaponId)) return;
+    if (isEssenceCatalogLoaded() && !getEssenceCatalog().weapons[weaponId]) return;
+    this.mutate((prev) => ({
+      ...prev,
+      selectedWeaponIds: [weaponId, ...prev.selectedWeaponIds],
+      initialized: true,
+    }));
   }
 
   toggleSelected(weaponId: string): boolean {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Lock, RotateCcw } from "@lucide/svelte";
-  import { combatStore } from "#lib/stores";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { useCombatUi } from "../context";
 
   let {

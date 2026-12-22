@@ -5,11 +5,6 @@ import { extractSquadSynergyFacts } from "./extract";
 import { scoreSquadSynergy, SYNERGY_SCORE_MODEL } from "./score";
 import type { SquadSynergyReport, SynergyScoreModel } from "./types";
 
-export * from "./types";
-export { extractSquadSynergyFacts } from "./extract";
-export { scoreSquadSynergy, SYNERGY_SCORE_MODEL } from "./score";
-export { buildSynergyDiagnostics, buildSynergySummary } from "./diagnostics";
-
 /**
  * Computes real-engine-grounded squad synergy facts, normalized 4-dimension scores,
  * continuous structural integrity discounts, and actionable bottleneck diagnostics.

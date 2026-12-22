@@ -1,5 +1,5 @@
-import { ensureEssenceCatalog } from "#lib/domains/essence";
-import { ensurePlannerCatalog } from "#lib/domains/planner";
+import { ensureEssenceCatalog } from "#lib/domains/essence/catalog";
+import { ensurePlannerCatalog } from "#lib/domains/planner/catalog";
 import type { PageLoad } from "./$types";
 
 export const load: PageLoad = async () => {

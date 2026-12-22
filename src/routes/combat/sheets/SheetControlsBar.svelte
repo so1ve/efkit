@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { HorizontalScrollStrip } from "#lib/components/ui";
+  import HorizontalScrollStrip from "#lib/components/ui/HorizontalScrollStrip.svelte";
 
   let {
     label = "",

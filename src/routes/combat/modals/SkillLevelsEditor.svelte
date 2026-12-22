@@ -1,11 +1,9 @@
 <script lang="ts">
   import SkillLevelSelect from "#lib/components/game/SkillLevelSelect.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
-  import {
-    getCombatOperator,
-    type OperatorMasteryPriorityReport,
-  } from "#lib/domains/combat";
-  import { combatStore } from "#lib/stores";
+  import type { OperatorMasteryPriorityReport } from "#lib/domains/combat/api.gen";
+  import { getCombatOperator } from "#lib/domains/combat/catalog";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
 
   const SKILL_SPECS = [

@@ -1,3 +1,4 @@
+import { clamp } from "#lib/utils/math";
 import { createBirpc, type BirpcReturn } from "birpc";
 import { getCompiledWasmModule } from "#lib/wasm-loader";
 import CombatWorker from "./combat.worker?worker";
@@ -30,7 +31,7 @@ const MAX_POOL_SIZE =
   typeof navigator !== "undefined" &&
   typeof navigator.hardwareConcurrency === "number" &&
   navigator.hardwareConcurrency > 0
-    ? Math.max(2, Math.min(6, navigator.hardwareConcurrency))
+    ? clamp(navigator.hardwareConcurrency, 2, 6)
     : 4;
 
 const RPC_TIMEOUT_MS = 120_000;
@@ -122,7 +123,7 @@ function getSolvePool(targetCount: number): WorkerSlot[] {
   if (typeof Worker === "undefined") {
     throw new Error("当前环境不支持 Web Worker");
   }
-  const clamped = Math.max(1, Math.min(MAX_POOL_SIZE, targetCount));
+  const clamped = clamp(targetCount, 1, MAX_POOL_SIZE);
   while (solvePool.length < clamped) {
     solvePool.push(createWorkerSlot((reason) => destroySolvePool(reason)));
   }
@@ -174,7 +175,7 @@ async function runShardedSolve(
     if (isStale?.()) return null;
     const { taskJsons } = stepRes;
     const resultsJsonArr = new Array<string>(taskJsons.length);
-    const workerCount = Math.min(MAX_POOL_SIZE, Math.max(1, taskJsons.length));
+    const workerCount = clamp(taskJsons.length, 1, MAX_POOL_SIZE);
     const pool = getSolvePool(workerCount);
 
     let nextIdx = 0;

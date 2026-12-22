@@ -1,10 +1,7 @@
 <script lang="ts">
   import { Check } from "@lucide/svelte";
-  import {
-    ELEMENT_COLORS,
-    ELEMENT_LABELS,
-    type SquadMemberPreview,
-  } from "#lib/domains/combat";
+  import { ELEMENT_COLORS, ELEMENT_LABELS } from "#lib/domains/combat/catalog";
+  import type { SquadMemberPreview } from "#lib/domains/combat/presets";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { rarityColorVar } from "#lib/utils/format";
@@ -16,6 +13,7 @@
     showWeapon = true,
     owned = false,
     queued = false,
+    href,
     onSelect,
   }: {
     member: SquadMemberPreview;
@@ -23,6 +21,7 @@
     showWeapon?: boolean;
     owned?: boolean;
     queued?: boolean;
+    href?: string;
     onSelect?: () => void;
   } = $props();
 
@@ -66,7 +65,19 @@
   <span class="tile-name ef-trunc">{member.name}</span>
 {/snippet}
 
-{#if onSelect}
+{#if href}
+  <a
+    {href}
+    class={["tile-root is-clickable", member.isHighlightedNew && "is-highlighted"]}
+    title={titleText}
+    onclick={(e) => {
+      e.stopPropagation();
+      onSelect?.();
+    }}
+  >
+    {@render inner()}
+  </a>
+{:else if onSelect}
   <button
     type="button"
     class={["tile-root is-clickable", member.isHighlightedNew && "is-highlighted"]}
