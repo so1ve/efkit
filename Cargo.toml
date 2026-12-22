@@ -1,5 +1,6 @@
 [workspace]
-members = ["crates/solver"]
+members = ["crates/solver", "crates/xtask"]
+default-members = ["crates/solver"]
 resolver = "3"
 
 [profile.release]

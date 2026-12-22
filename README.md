@@ -36,30 +36,32 @@ direnv allow
 devenv shell
 
 npm install
-npm run build:wasm
-npm run dev
+just build-wasm
+just dev
 ```
 
-若未使用 Nix / devenv，请准备 Node.js 26+、`rust-toolchain.toml` 中固定版本的 Rust nightly（含 `wasm32-unknown-unknown` 目标与 `rust-src` 组件，用于 `-Z build-std=panic_abort,std` 与 `wasm-bindgen-rayon` 多线程 WASM 编译）、可选 `binaryen`（`wasm-opt`）以及与 `crates/solver/Cargo.toml` 一致的 `wasm-bindgen` CLI（当前为 `0.2.130`）。
+若未使用 Nix / devenv，请准备 Node.js 26+、`just`、`rust-toolchain.toml` 中固定版本的 Rust nightly（含 `wasm32-unknown-unknown` 目标与 `rust-src` 组件，用于 `-Z build-std=panic_abort,std` 与 `wasm-bindgen-rayon` 多线程 WASM 编译）、可选 `binaryen`（`wasm-opt`）以及与 `crates/solver/Cargo.toml` 一致的 `wasm-bindgen` CLI（当前为 `0.2.130`）。
 
 > 战斗求解器在浏览器中通过 COOP/COEP（`Cross-Origin-Opener-Policy: same-origin` 与 `Cross-Origin-Embedder-Policy: require-corp`）启用 `SharedArrayBuffer` 与 `wasm-bindgen-rayon` 线程池加速。`localhost` / `127.0.0.1` 与 HTTPS 部署环境会自动满足 `crossOriginIsolated`；若通过局域网手机真机调试，请使用 HTTPS、`adb reverse` 端口转发或 Cloudflare Preview URL，否则明文 HTTP 局域网地址无法启用 `SharedArrayBuffer`。
 
-常用命令：
+常用命令（统一由 [Justfile](./Justfile) 与 Rust [xtask](./crates/xtask) 编排，`package.json` 仅保留纯前端脚本）：
 
 ```bash
-npm run build:wasm        # 编译 Rust WASM 至 src/lib/wasm（不纳入 Git 追踪）
-npm run ts:bindings       # 通过 ts-rs 生成 Rust -> TypeScript API 类型绑定
-npm run check:ts-bindings # 校验生成绑定与 Rust FFI 无漂移
-npm run codegen           # 重新生成双端干员注册表
-npm run typecheck
-npm run test:ts
-npm run test:rust
-npm test
-npm run build
-npm run build:all
+just --list               # 查看全部任务
+just build-wasm           # cargo xtask build-wasm：编译多线程 WASM 至 src/lib/wasm（不纳入 Git）
+just ts-bindings          # cargo xtask ts-bindings：生成 Rust -> TypeScript API 绑定
+just check-ts-bindings    # cargo xtask ts-bindings --check：校验绑定无漂移
+just codegen              # 重新生成双端干员注册表
+just sync-data            # 从 TableCfg 同步全量领域数据与注册表
+just typecheck            # SvelteKit 类型检查
+just lint-rust            # Rust 格式化与 Clippy 检查
+just test                 # 运行干员一致性、绑定检查、Vitest 与 Rust 求解器测试
+just build                # 类型检查并构建前端静态产物
+just build-all            # 全量重建（codegen -> ts-bindings -> wasm -> web）
+just ci                   # 本地一键运行全套 CI 检查与部署干跑
 ```
 
-预编译 WASM 产物（`src/lib/wasm/`）不纳入 Git 仓库，首次本地运行或修改 Rust 求解器后请执行 `npm run build:wasm`（`npm run build:all` 会依次执行干员代码生成、WASM 编译与前端构建）。`npm run build` 仅执行类型检查与前端打包；`npm test` 同时运行干员一致性检查、TypeScript 回归测试与 Rust 求解器测试。
+预编译 WASM 产物（`src/lib/wasm/`）不纳入 Git 仓库，首次本地运行或修改 Rust 求解器后请执行 `just build-wasm`（或 `cargo xtask build-wasm`）。
 
 ## 部署（Cloudflare Workers Static Assets）
 

@@ -6,23 +6,10 @@
   "scripts": {
     "dev": "vite dev --host 127.0.0.1 --port 5180",
     "prepare": "svelte-kit sync || echo \"\"",
-    "sync:data": "python3 scripts/sync-data.py --target all",
-    "codegen": "node scripts/codegen-operators.mjs",
-    "check:operators": "node scripts/check-operators.mjs",
-    "build:wasm": "cargo build -p endfield_solver --target wasm32-unknown-unknown --release -Z build-std=panic_abort,std && wasm-bindgen --target web --out-dir src/lib/wasm target/wasm32-unknown-unknown/release/endfield_solver.wasm && printf '{\"type\":\"module\",\"module\":\"./endfield_solver.js\",\"main\":\"./endfield_solver.js\"}\\n' > src/lib/wasm/package.json && (command -v wasm-opt >/dev/null 2>&1 && wasm-opt -O3 --enable-simd --enable-threads --enable-bulk-memory --enable-nontrapping-float-to-int --enable-mutable-globals src/lib/wasm/endfield_solver_bg.wasm -o src/lib/wasm/endfield_solver_bg.wasm || true)",
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "test:ts": "vitest run",
-    "test:rust": "cargo test -p endfield_solver --release",
-    "test": "npm run check:operators && npm run test:ts && npm run test:rust",
+    "test": "vitest run",
     "build": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && vite build",
-    "build:all": "npm run codegen && npm run build:wasm && npm run build",
-    "preview": "vite preview --host 127.0.0.1 --port 5180",
-    "deploy:dry-run": "cf deploy ./dist --dry-run",
-    "deploy:preview": "cf previews deploy ./dist",
-    "deploy": "cf deploy ./dist",
-    "test:watch": "vitest",
-    "ts:bindings": "cargo test -p endfield_solver --features ts-export --test export_ts_bindings",
-    "check:ts-bindings": "EFKIT_CHECK_TS_BINDINGS=1 cargo test -p endfield_solver --features ts-export --test export_ts_bindings"
+    "preview": "vite preview --host 127.0.0.1 --port 5180"
   },
   "dependencies": {
     "@atlaskit/pragmatic-drag-and-drop": "^1.8.1",

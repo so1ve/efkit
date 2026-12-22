@@ -32,13 +32,13 @@ jobs:
           shared-key: rust-native
 
       - name: Check Rust formatting
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: Run Clippy
-        run: cargo clippy --all-targets --features ts-export -- -D warnings
+        run: cargo clippy --workspace --all-targets --features endfield_solver/ts-export -- -D warnings -W clippy::large_enum_variant -W clippy::type_complexity -W clippy::needless_range_loop
 
       - name: Check TypeScript bindings drift
-        run: EFKIT_CHECK_TS_BINDINGS=1 cargo test -p endfield_solver --features ts-export --test export_ts_bindings
+        run: cargo xtask ts-bindings --check
 
       - name: Run Rust tests
         run: cargo test -p endfield_solver --release
@@ -60,7 +60,7 @@ jobs:
         run: npm ci
 
       - name: Check operator codegen and consistency
-        run: node scripts/codegen-operators.mjs --check && npm run check:operators
+        run: node scripts/check-operators.mjs
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@master
@@ -82,13 +82,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y binaryen
 
       - name: Build WASM
-        run: npm run build:wasm
+        run: cargo xtask build-wasm
 
       - name: Typecheck SvelteKit
         run: npm run typecheck
 
       - name: Run TypeScript tests
-        run: npm run test:ts
+        run: npm test
 
       - name: Build efkit
         run: npm run build

@@ -18,6 +18,7 @@
   };
 
   packages = with pkgs; [
+    just
     nixd
     wasm-bindgen-cli_0_2_130 
     vscode-langservers-extracted
