@@ -62,7 +62,6 @@ try {
       ".svg": "dataurl",
     },
     metafile: true,
-    jsx: "automatic",
   });
 
   const outputs = testFiles

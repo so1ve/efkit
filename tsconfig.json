@@ -1,21 +1,52 @@
 {
+  "extends": "$app/tsconfig",
+  "contentMappers": [
+    {
+      "package": "@sveltejs/ts-content-mapper"
+    }
+  ],
   "compilerOptions": {
-    "target": "ES2022",
-    "useDefineForClassFields": true,
-    "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker"],
-    "module": "ESNext",
-    "skipLibCheck": true,
-    "moduleResolution": "bundler",
-    "allowImportingTsExtensions": true,
-    "isolatedModules": true,
-    "moduleDetection": "force",
-    "noEmit": true,
-    "jsx": "react-jsx",
+    "checkJs": false,
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "resolveJsonModule": true
+    "paths": {
+      "#lib/*": [
+        "./src/lib/*"
+      ],
+      "#features/*": [
+        "./src/features/*"
+      ],
+      "#ui/*": [
+        "./src/ui/*"
+      ],
+      "#stores/*": [
+        "./src/stores/*"
+      ],
+      "#styles/*": [
+        "./src/styles/*"
+      ],
+      "#data/*": [
+        "./src/data/*"
+      ],
+      "#wasm/*": [
+        "./src/wasm/*"
+      ],
+      "#worker/*": [
+        "./src/worker/*"
+      ]
+    }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.svelte",
+    "vite.config.ts"
+  ],
+  "exclude": [
+    "src/service-worker",
+    "dist",
+    "target",
+    "node_modules"
+  ]
 }

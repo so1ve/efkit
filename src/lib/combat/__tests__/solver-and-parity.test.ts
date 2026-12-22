@@ -733,7 +733,7 @@ test("sparse squads, derived move round-trip/DnD, 1-based playback stages, 6-gra
 test("zero U+00B7 middle-dot character across all Rust/TS/UI source files and solver outputs", () => {
   const middleDot = String.fromCharCode(0x00b7);
   const rootDir = process.cwd();
-  const checkedExts = new Set([".rs", ".ts", ".tsx", ".css", ".html"]);
+  const checkedExts = new Set([".rs", ".ts", ".tsx", ".svelte", ".css", ".html"]);
   const offendingFiles: string[] = [];
 
   function walk(dir: string) {

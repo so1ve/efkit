@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.svelte-kit/
 target/
 .DS_Store
 *.log

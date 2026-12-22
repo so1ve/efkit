@@ -169,11 +169,11 @@ for (const file of combatRsFiles) {
 
 
 // 4b. Inspect TypeScript production files for hardcoded Chinese operator string literals
-const tsProdFiles = walkFiles(path.join(ROOT, "src"), [".ts", ".tsx"]).filter((f) => {
+const tsProdFiles = walkFiles(path.join(ROOT, "src"), [".ts", ".svelte"]).filter((f) => {
   const rel = path.relative(ROOT, f).replace(/\\/g, "/");
   return (
     rel !== "src/lib/operators.gen.ts" &&
-    rel !== "src/components/EnemyAvatar.tsx" &&
+    rel !== "src/ui/enemy-avatar.ts" &&
     !rel.includes("/__tests__/")
   );
 });
@@ -189,7 +189,7 @@ for (const file of tsProdFiles) {
 
 // 5. Assert zero U+00B7 across src/, crates/, scripts/
 const allCheckedFiles = [
-  ...walkFiles(path.join(ROOT, "src"), [".ts", ".tsx", ".css", ".json"]),
+  ...walkFiles(path.join(ROOT, "src"), [".ts", ".svelte", ".css", ".json"]),
   ...walkFiles(path.join(ROOT, "crates"), [".rs", ".toml"]),
   ...walkFiles(path.join(ROOT, "scripts"), [".py", ".mjs", ".js"]),
 ];

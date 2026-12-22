@@ -1,0 +1,194 @@
+/* Global styles for Bits UI portaled floating layers (mounted under document.body) */
+
+.ef-popover-content {
+  z-index: var(--z-overlay);
+  max-width: min(360px, calc(100vw - 16px));
+  max-height: var(--bits-popover-content-available-height, 75vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-popover);
+  padding: 0.25rem;
+  outline: none;
+}
+
+.ef-popover-content--flex {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ef-select-content {
+  z-index: var(--z-overlay);
+  min-width: var(--bits-select-anchor-width, 120px);
+  max-width: min(380px, calc(100vw - 16px));
+  max-height: min(300px, var(--bits-select-content-available-height, 300px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-popover);
+  padding: 0.25rem;
+  outline: none;
+}
+
+.ef-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-overlay) + 10);
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(2px);
+}
+
+.ef-dialog-content {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: calc(var(--z-overlay) + 12);
+  display: flex;
+  flex-direction: column;
+  width: min(calc(100vw - 2rem), var(--ef-modal-max-w, 36rem));
+  max-height: 86vh;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-modal);
+  outline: none;
+}
+
+.ef-sheet-content {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: calc(var(--z-overlay) + 12);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: var(--ef-sheet-max-h, 84dvh);
+  overflow: hidden;
+  border-radius: 16px 16px 0 0;
+  border-top: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-modal);
+  outline: none;
+}
+
+.ef-sheet-handle {
+  display: flex;
+  justify-content: center;
+  padding: 0.5rem 0 0.2rem;
+  background: var(--surface-raised);
+  flex-shrink: 0;
+}
+
+.ef-sheet-handle::before {
+  content: "";
+  width: 2.5rem;
+  height: 0.25rem;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+.ef-overlay-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  flex-shrink: 0;
+}
+
+.ef-overlay-title {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ef-overlay-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.85rem;
+}
+
+.ef-overlay-body--flex {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  overflow: hidden;
+}
+
+.ef-sheet-content .ef-overlay-body {
+  padding-bottom: max(0.95rem, env(safe-area-inset-bottom));
+}
+
+.ef-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.45rem 0.625rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.75rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+@media (min-width: 640px) {
+  .ef-menu-item {
+    min-height: 0;
+    padding: 0.35rem 0.5rem;
+  }
+}
+
+.ef-menu-item:hover:not([data-disabled]):not(:disabled),
+.ef-menu-item[data-highlighted] {
+  background: var(--surface-subtle);
+  outline: none;
+}
+
+.ef-menu-item[data-selected],
+.ef-menu-item[aria-selected="true"],
+.ef-menu-item.is-selected {
+  background: var(--accent-bg);
+  font-weight: 600;
+}
+
+.ef-menu-item.is-selected--auto {
+  background: var(--auto-bg);
+  font-weight: 700;
+}
+
+.ef-menu-item.is-selected--neutral {
+  background: var(--surface-subtle);
+  font-weight: 600;
+}
+
+.ef-menu-item[data-disabled],
+.ef-menu-item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
