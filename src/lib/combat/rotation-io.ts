@@ -337,7 +337,7 @@ export function formatInstructionToken(inst: ProgramInstruction): string {
   }
   if (inst.formId === "mifu_s2") return `${inst.operatorName}追形`;
   if (inst.formId === "mifu_s3") return `${inst.operatorName}开天`;
-  if (inst.formId === "argent_flow_benting" || inst.formId === "minghe_benting") return `${inst.operatorName}奔霆`;
+  if (inst.formId === "argent_flow_benting") return `${inst.operatorName}奔霆`;
   return `${inst.operatorName}战技`;
 }
 

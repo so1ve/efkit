@@ -429,12 +429,7 @@ pub struct CombatCatalogIndex {
 
 impl CombatCatalogIndex {
     pub fn from_raw_json(raw_json: &str) -> Result<Self, String> {
-        let normalized = if raw_json.contains('\u{00b7}') {
-            std::borrow::Cow::Owned(raw_json.replace('\u{00b7}', " "))
-        } else {
-            std::borrow::Cow::Borrowed(raw_json)
-        };
-        let mut raw: RawCombatCatalog = serde_json::from_str(&normalized)
+        let mut raw: RawCombatCatalog = serde_json::from_str(raw_json)
             .map_err(|e| format!("combat-catalog.json 解析失败: {e}"))?;
 
         for op in raw.operators.values_mut() {
@@ -596,16 +591,11 @@ pub fn intern_label(s: &str) -> &'static str {
     use std::sync::Mutex;
     static INTERNER: OnceLock<Mutex<rustc_hash::FxHashSet<&'static str>>> = OnceLock::new();
     let pool = INTERNER.get_or_init(|| Mutex::new(rustc_hash::FxHashSet::default()));
-    let cleaned = if s.contains('\u{00b7}') {
-        std::borrow::Cow::Owned(s.replace('\u{00b7}', " "))
-    } else {
-        std::borrow::Cow::Borrowed(s)
-    };
     let mut guard = pool.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(&existing) = guard.get(cleaned.as_ref()) {
+    if let Some(&existing) = guard.get(s) {
         return existing;
     }
-    let leaked: &'static str = Box::leak(cleaned.into_owned().into_boxed_str());
+    let leaked: &'static str = Box::leak(s.to_owned().into_boxed_str());
     guard.insert(leaked);
     leaked
 }

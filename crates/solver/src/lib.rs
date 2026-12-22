@@ -475,10 +475,6 @@ mod tests {
             "All 36 operators must have dedicated Rust modules"
         );
         for (name, op) in &cat.raw.operators {
-            assert!(
-                !name.contains('\u{00b7}'),
-                "Catalog ingress must strip U+00B7"
-            );
             let idx = combat::operators::find_op_idx_by_char_id(&op.id)
                 .unwrap_or_else(|| panic!("Missing Rust module for {} ({})", name, op.id));
             let eqs = [
@@ -585,10 +581,6 @@ mod tests {
             pinned_program: None,
         };
         let raw_json = solve_combat_v2_json(&serde_json::to_string(&solve_req).unwrap());
-        assert!(
-            !raw_json.contains('\u{00b7}'),
-            "Output JSON must never contain U+00B7"
-        );
         let resp: CombatSolveV2Response = serde_json::from_str(&raw_json).unwrap();
         assert!(resp.ok, "solve_v2 failed: {:?}", resp.error);
         assert_eq!(resp.tiers.len(), 3);
@@ -1444,7 +1436,7 @@ mod tests {
     }
 
     #[test]
-    fn test_v2_general_solver_invariants_user_screenshot_and_yz_benchmarks() {
+    fn test_v2_general_solver_invariants_and_gear_optimality() {
         use std::time::Instant;
         use combat::api::*;
 

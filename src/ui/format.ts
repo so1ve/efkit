@@ -22,6 +22,3 @@ export function formatWan(val: number): string {
   return `${(val / 10_000).toFixed(1)}万`;
 }
 
-export function cleanWeaponName(name: string): string {
-  return name.replace(/\u00b7/g, " ");
-}

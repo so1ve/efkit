@@ -324,28 +324,8 @@ export interface CombatCatalog {
   enemies: CombatEnemyTemplate[];
 }
 
-function normalizeCatalogStrings<T>(value: T): T {
-  if (typeof value === "string") {
-    return (
-      value.includes("\u00b7") ? value.replace(/\u00b7/g, " ") : value
-    ) as unknown as T;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => normalizeCatalogStrings(item)) as unknown as T;
-  }
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = normalizeCatalogStrings(v);
-    }
-    return out as T;
-  }
-  return value;
-}
-
-export const COMBAT_CATALOG: CombatCatalog = normalizeCatalogStrings(
-  rawCombatCatalog as unknown as CombatCatalog
-);
+export const COMBAT_CATALOG: CombatCatalog =
+  rawCombatCatalog as unknown as CombatCatalog;
 
 export function getCombatOperator(
   idOrName: string | null | undefined
@@ -683,7 +663,6 @@ export function resolveInterpolatedTriggerHint(
   if (!raw) return "满足队伍附着、异常或破防前置条件后触发。";
   const bb = combo.subSkills[0]?.levels[combo.subSkills[0].levels.length - 1] ?? combo.subSkills[0]?.levels[0];
   const text = interpolateGameDesc(raw, bb, raw)
-    .replace(/\u00b7/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   return text || "满足队伍附着、异常或破防前置条件后触发。";

@@ -104,7 +104,6 @@ function cleanTriggerHint(raw: string): string {
     .replace(/\{trigger_hp_ratio:0%\}/g, "阈值")
     .replace(/\{count:0\}/g, "指定")
     .replace(/\{[^{}]+\}/g, "")
-    .replace(/\u00b7/g, " ")
     .trim();
   return cleaned || "满足队伍附着、异常或破防前置条件后触发。";
 }
@@ -243,7 +242,7 @@ function resolveTriggerSource(
     (p) => p.operatorName === comboCue.operatorName
   )?.activeStance;
   const fallbackTrigger = resolveInterpolatedTriggerHint(catOp, undefined, activeStance);
-  const reason = (opening?.reason || fallbackTrigger).replace(/\u00b7/g, " ");
+  const reason = opening?.reason || fallbackTrigger;
   const openMs = opening?.openedElapsedMs ?? comboCue.pressElapsedMs;
   const ctrlSlot = opening?.controllerSlot ?? solution.mainControlSlot;
   const ctrlName =
@@ -553,7 +552,7 @@ export function analyzeSquadSynergy(
 
   for (const sp of solution.multiLane.buffSpans) {
     if (!isTeamSynergyBuffSpan(sp, idleSlots)) continue;
-    const cleanLabel = sp.label.replace(/\u00b7/g, " ");
+    const cleanLabel = sp.label;
     const groupKey = `${sp.ownerSlot ?? "team"}::${cleanLabel}::${sp.category}`;
     const existing = buffGroupMap.get(groupKey);
     if (existing) {

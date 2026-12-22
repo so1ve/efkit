@@ -380,7 +380,7 @@ export function renderCombatStageFrame({
     ctx.restore();
   }
 
-  if (ev.hasJsspsiInkPool) {
+  if (ev.hasSiInkPool) {
     ctx.save();
     const bob = Math.sin(frame.timeSec * 3.2) * 3;
     const orbX = bossHomeX + 34;

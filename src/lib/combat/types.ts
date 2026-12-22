@@ -825,15 +825,15 @@ export interface StepEnemySnapshot {
   isCorrupt: boolean;
   corruptResShred: number;
   fractureBonus: number;
-  hasJsspsiInkPool: boolean;
-  jsspsiInkPoolText: string;
+  hasSiInkPool: boolean;
+  siInkPoolText: string;
   hasTangWaterField: boolean;
   hasJueMatrix: boolean;
   hasJuePrison: boolean;
   hasEndminCrystal: boolean;
-  hasBoundaBomb: boolean;
+  hasFluoriteBomb: boolean;
   hasMiminoUnit: boolean;
-  mingheYinleiStacks: number;
+  argentFlowYinleiStacks: number;
   hasRossiClaw: boolean;
   vulnLabels: string[];
 }

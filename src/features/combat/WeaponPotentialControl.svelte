@@ -7,7 +7,7 @@
     weaponRanksForEssencePreset,
     weaponRanksForPotential,
   } from "#lib/combat";
-  import { cleanWeaponName, rarityColorVar, ResponsivePopover } from "#ui/index";
+  import { rarityColorVar, ResponsivePopover } from "#ui/index";
 
   const WEAPON_POTENTIAL_STEPS = [0, 1, 2, 3, 4, 5] as const;
   const ESSENCE_PRESETS = [
@@ -83,7 +83,7 @@
         {#if wpn?.icon}
           <img src={wpn.icon} alt={wpn.name} loading="lazy" draggable="false" class="wpc-icon" />
         {/if}
-        <span class="ef-trunc wpc-name">{wpn ? cleanWeaponName(wpn.name) : "当前武器"}</span>
+        <span class="ef-trunc wpc-name">{wpn ? wpn.name : "当前武器"}</span>
         {#if wpn}
           <span class="wpc-rarity tabular-nums" style:color={rarityColorVar(wpn.rarity)}>{wpn.rarity}★</span>
         {/if}
@@ -148,7 +148,7 @@
           {const sk = $derived(skillEntries[idx])}
           {#if sk || idx < Math.max(2, skillEntries.length)}
             {const curLv = $derived(info.ranks[idx] ?? 4)}
-            {const skLabel = $derived(sk ? cleanWeaponName(sk.name) : `词条 ${idx + 1}`)}
+            {const skLabel = $derived(sk ? sk.name : `词条 ${idx + 1}`)}
             {const kindTag = $derived(idx + 1 === skillEntries.length ? "特性" : (TERM_KIND_LABELS[idx] ?? "属性"))}
             <div class="wpc-term-row">
               <div class="wpc-term-name">

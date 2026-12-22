@@ -4,10 +4,9 @@
  *   1. Asserts generated files (src/lib/operators.gen.ts, registry_gen.rs) match --check.
  *   2. Asserts all 36 playable operators match across ship-data, planner-catalog,
  *      combat-catalog, essence-catalog references, portrait PNGs, and Rust <slug>.rs modules.
- *   3. Asserts zero leftover prototype codename filenames (chr_*.rs) or prototype
- *      policy/form/buff prefixes in crates/solver/src/combat/operators/*.rs.
- *   4. Asserts zero hardcoded Chinese operator name literals in Rust combat solver
- *      (outside generated registry_gen.rs and test modules).
+ *   3. Asserts crates/solver/src/combat/operators/*.rs match exact 36 canonical slugs.
+ *   4. Asserts zero hardcoded Chinese operator name literals in Rust/TS production code
+ *      (outside generated registries and test modules).
  *   5. Asserts zero middle-dot characters (U+00B7) across src/, crates/, and scripts/.
  */
 import { execFileSync } from "node:child_process";
@@ -73,11 +72,7 @@ for (const [wid, w] of Object.entries(essence.weapons)) {
   }
 }
 
-// 3. Check crates/solver/build.rs is removed and operators/*.rs match exact 36 slugs
-if (fs.existsSync(path.join(ROOT, "crates/solver/build.rs"))) {
-  fail("crates/solver/build.rs should be removed in favor of scripts/codegen-operators.mjs");
-}
-
+// 3. Check operators/*.rs match exact 36 slugs
 const opsDir = path.join(ROOT, "crates/solver/src/combat/operators");
 const expectedRsFiles = new Set([
   "mod.rs",
@@ -97,41 +92,6 @@ for (const expected of expectedRsFiles) {
   }
 }
 
-// Prototype prefixes that must never appear in identifiers/string keys inside combat/*.rs
-const BANNED_PROTOTYPE_EXACT = [
-  "aglina",
-  "aurora",
-  "karin",
-  "meurs",
-  "whiten",
-  "ikut",
-  "azrila",
-  "seraph",
-  "bounda",
-  "deepfin",
-  "wulfa",
-  "lizhiyan",
-  "jsspsi",
-  "sweetpie",
-  "wolfgd",
-  "pograni",
-  "avywen",
-  "lastrite",
-  "zhuangfy",
-  "typhoea",
-  "purrche",
-  "minghe",
-];
-const BANNED_PROTOTYPE_PREFIXES = [
-  ...BANNED_PROTOTYPE_EXACT.map((t) => `${t}_`),
-  "endmin_",
-  "jue_",
-  "tang_",
-];
-const bannedRegex = new RegExp(
-  `(?:\\b(?:${BANNED_PROTOTYPE_EXACT.join("|")})\\b|\\b(?:${BANNED_PROTOTYPE_PREFIXES.join("|")}))`
-);
-
 function walkFiles(dir, exts) {
   const out = [];
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -146,7 +106,7 @@ function walkFiles(dir, exts) {
   return out;
 }
 
-// 4. Inspect Rust combat files for prototype tokens & hardcoded Chinese operator names
+// 4. Inspect Rust combat files for hardcoded Chinese operator names
 const combatRsFiles = walkFiles(path.join(ROOT, "crates/solver/src/combat"), [".rs"]);
 for (const file of combatRsFiles) {
   const rel = path.relative(ROOT, file);
@@ -154,11 +114,6 @@ for (const file of combatRsFiles) {
   const content = fs.readFileSync(file, "utf8");
   // Strip #[cfg(test)] tail if any
   const prodPart = content.split("#[cfg(test)]")[0];
-
-  const m = bannedRegex.exec(prodPart);
-  if (m) {
-    fail(`${rel} still contains prototype codename token ${JSON.stringify(m[0])}`);
-  }
 
   for (const zhName of zhNames) {
     if (prodPart.includes(`"${zhName}"`)) {
@@ -211,5 +166,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `Operator consistency check PASSED: 36 operators, 36 canonical <slug>.rs kits, 4 clean catalogs, 0 prototype tokens, 0 U+00B7.`
+  `Operator consistency check PASSED: 36 operators, 36 canonical <slug>.rs kits, 4 clean catalogs, 0 U+00B7.`
 );

@@ -7,7 +7,7 @@
     type SlotLoadoutState,
     type WeaponTableRowReport,
   } from "#lib/combat";
-  import { cleanWeaponName, DragGrip, efDraggable, formatWan, rarityColorVar } from "#ui/index";
+  import { DragGrip, efDraggable, formatWan, rarityColorVar } from "#ui/index";
   import WeaponPotentialInlineControl from "../WeaponPotentialInlineControl.svelte";
   import type { ChangeSlotFn, MetricBasis } from "./types";
 
@@ -157,7 +157,7 @@
     <span class="wss-base">
       100% 基准:
       <strong>
-        {curWeaponMeta ? cleanWeaponName(curWeaponMeta.name) : "当前武器"}
+        {curWeaponMeta ? curWeaponMeta.name : "当前武器"}
         ({formatWeaponPotentialLabel(curEquippedPot)})
       </strong>
     </span>

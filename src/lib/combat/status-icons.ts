@@ -130,11 +130,11 @@ export function resolveEnemyOfficialStatusTiles(
       accent: "#e3c19a",
     });
   }
-  if (enemy.hasJsspsiInkPool) {
+  if (enemy.hasSiInkPool) {
     tiles.push({
-      id: "jsspsi-ink",
+      id: "si-ink",
       icon: opSkillIcon(OPERATOR_ID.si, "battle"),
-      label: enemy.jsspsiInkPoolText,
+      label: enemy.siInkPoolText,
       accent: "#86efac",
     });
   }
@@ -162,9 +162,9 @@ export function resolveEnemyOfficialStatusTiles(
       accent: "#cbd5e1",
     });
   }
-  if (enemy.hasBoundaBomb) {
+  if (enemy.hasFluoriteBomb) {
     tiles.push({
-      id: "bounda-bomb",
+      id: "fluorite-bomb",
       icon: opSkillIcon(OPERATOR_ID.fluorite, "battle"),
       label: "自制炸弹黏附",
       accent: "#a3e635",
@@ -178,12 +178,12 @@ export function resolveEnemyOfficialStatusTiles(
       accent: "#cbd5e1",
     });
   }
-  if (enemy.mingheYinleiStacks > 0) {
+  if (enemy.argentFlowYinleiStacks > 0) {
     tiles.push({
-      id: "minghe-yinlei",
+      id: "argent-flow-yinlei",
       icon: opSkillIcon(OPERATOR_ID.argent_flow, "ultimate"),
-      label: `殷雷 ${enemy.mingheYinleiStacks}/12层`,
-      stackText: String(enemy.mingheYinleiStacks),
+      label: `殷雷 ${enemy.argentFlowYinleiStacks}/12层`,
+      stackText: String(enemy.argentFlowYinleiStacks),
       accent: "#facc15",
     });
   }

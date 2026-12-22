@@ -129,12 +129,9 @@ export function getOperatorAtlasEntry(id: OperatorId): OperatorAtlasEntry | null
       const isSignature = Boolean(essenceWeapon?.signatureFor.includes(id));
       const skillDescsAtBase = combatWeapon.skills.map((sk) => {
         const bb = sk.ranks[0];
-        const desc = interpolateGameDesc(sk.rawDesc, bb, sk.desc).replace(
-          /\u00b7/g,
-          " "
-        );
+        const desc = interpolateGameDesc(sk.rawDesc, bb, sk.desc);
         return {
-          name: sk.name.replace(/\u00b7/g, " "),
+          name: sk.name,
           desc,
         };
       });

@@ -277,7 +277,6 @@ pub fn compute_theorycraft_tables(
             .iter()
             .map(|s| {
                 s.name
-                    .replace('\u{00b7}', " ")
                     .replace("提升 大", "")
                     .replace("提升 中", "")
                     .replace("提升 小", "")
@@ -311,7 +310,7 @@ pub fn compute_theorycraft_tables(
         let is_rec = cat_op.recommended_weapons.iter().any(|id| id == &wpn.id);
         weapon_rows.push(WeaponTableRowReport {
             weapon_id: wpn.id.clone(),
-            weapon_name: wpn.name.replace('\u{00b7}', " "),
+            weapon_name: wpn.name.clone(),
             rarity: wpn.rarity,
             skill_summary,
             default_potential: cur_wpn_pot,

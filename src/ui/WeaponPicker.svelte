@@ -8,7 +8,7 @@
     type CatalogWeapon,
   } from "#lib/planner-data";
   import { efDraggable } from "./dnd.svelte";
-  import { cleanWeaponName, rarityColorVar, WEAPON_TYPE_LABEL } from "./format";
+  import { rarityColorVar, WEAPON_TYPE_LABEL } from "./format";
   import ResponsivePopover from "./ResponsivePopover.svelte";
   import SearchInput from "./SearchInput.svelte";
 
@@ -69,10 +69,10 @@
       >
         <span class="wp-trigger-inner">
           {#if selected}
-            <img src={selected.icon} alt={cleanWeaponName(selected.name)} class="wp-trigger-icon" />
+            <img src={selected.icon} alt={selected.name} class="wp-trigger-icon" />
           {/if}
           <span class="wp-name ef-trunc">
-            {selected ? cleanWeaponName(selected.name) : "选择武器"}
+            {selected ? selected.name : "选择武器"}
           </span>
           {#if selected}
             <span class="wp-rarity tabular-nums" style:color={rarityColorVar(selected.rarity)}>
@@ -102,9 +102,9 @@
         {const isSig = $derived(w.id === signatureId)}
         {const isRec = $derived(recIds.has(w.id))}
         {const ew = $derived(ESSENCE_CATALOG.weapons[w.id])}
-        {const wName = $derived(cleanWeaponName(w.name))}
+        {const wName = $derived(w.name)}
         {const statLine = $derived(ew
-          ? `${shortPrimName(ew.terms[0])} / ${shortPrimName(ew.terms[1])} / ${cleanWeaponName(ew.specialtySkill)}`
+          ? `${shortPrimName(ew.terms[0])} / ${shortPrimName(ew.terms[1])} / ${ew.specialtySkill}`
           : "")}
         <button
           type="button"

@@ -155,15 +155,15 @@ const EMPTY_ENEMY_VISUAL: StepEnemySnapshot = {
   isCorrupt: false,
   corruptResShred: 0,
   fractureBonus: 0,
-  hasJsspsiInkPool: false,
-  jsspsiInkPoolText: "",
+  hasSiInkPool: false,
+  siInkPoolText: "",
   hasTangWaterField: false,
   hasJueMatrix: false,
   hasJuePrison: false,
   hasEndminCrystal: false,
-  hasBoundaBomb: false,
+  hasFluoriteBomb: false,
   hasMiminoUnit: false,
-  mingheYinleiStacks: 0,
+  argentFlowYinleiStacks: 0,
   hasRossiClaw: false,
   vulnLabels: [],
 };
@@ -928,8 +928,8 @@ export function interpolatePlaybackFrame(
             : 0,
         fractureBonus:
           en.fractureRemainSec > 0.01 ? (en.fractureVuln ?? 0.24) : 0,
-        hasJsspsiInkPool: en.damagePoolRemainSec > 0.01,
-        jsspsiInkPoolText:
+        hasSiInkPool: en.damagePoolRemainSec > 0.01,
+        siInkPoolText:
           en.damagePoolRemainSec > 0.01
             ? `笔意记录 ${Math.round(en.damagePoolAmount)}`
             : "",
@@ -937,13 +937,13 @@ export function interpolatePlaybackFrame(
         hasJueMatrix: Boolean(en.hasArcaneMatrix ?? jueP2?.active),
         hasJuePrison: activeBuffs.some((b) => b.key.includes("prison") || b.label.includes("囹圄")),
         hasEndminCrystal: Boolean(en.hasOriginiumCrystal),
-        hasBoundaBomb: activeBuffs.some((b) => b.label.includes("炸弹")),
+        hasFluoriteBomb: activeBuffs.some((b) => b.label.includes("炸弹")),
         hasMiminoUnit: Boolean(
           kf?.medallions.some(
             (m) => resolveOperatorId(m.operatorName) === OPERATOR_ID.mimino
           )
         ),
-        mingheYinleiStacks:
+        argentFlowYinleiStacks:
           kf?.medallions.find(
             (m) => resolveOperatorId(m.operatorName) === OPERATOR_ID.argent_flow
           )?.stacks ?? 0,
