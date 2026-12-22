@@ -1,0 +1,233 @@
+<script lang="ts" generics="TItem, TFilter extends string = string">
+  import { Combobox } from "bits-ui";
+  import { Search, X } from "@lucide/svelte";
+  import type { Snippet } from "svelte";
+  import FilterChipBar, { type FilterChipOption } from "./FilterChipBar.svelte";
+  import ResponsivePopover from "./ResponsivePopover.svelte";
+
+  let {
+    open = $bindable(false),
+    query = $bindable(""),
+    filter = $bindable("" as TFilter),
+    title,
+    placeholder = "搜索...",
+    emptyText = "未找到匹配项",
+    items,
+    getKey,
+    getLabel,
+    filterChips,
+    selectedKey = "",
+    align = "start",
+    side = "bottom",
+    showDesktopHeader = false,
+    gridColumns = 1,
+    panelClass = "",
+    anchorEl = null,
+    trigger,
+    item,
+    footer,
+    onSelect,
+    onClose,
+  }: {
+    open?: boolean;
+    query?: string;
+    filter?: TFilter;
+    title: string;
+    placeholder?: string;
+    emptyText?: string;
+    items: readonly TItem[];
+    getKey: (item: TItem) => string;
+    getLabel: (item: TItem) => string;
+    filterChips?: readonly FilterChipOption<TFilter>[];
+    selectedKey?: string;
+    align?: "start" | "center" | "end";
+    side?: "bottom" | "top" | "left" | "right";
+    showDesktopHeader?: boolean;
+    gridColumns?: 1 | 2;
+    panelClass?: string;
+    anchorEl?: HTMLElement | null;
+    trigger?: Snippet<[{ props: Record<string, unknown> }]>;
+    item: Snippet<[{ item: TItem; active: boolean }]>;
+    footer?: Snippet;
+    onSelect: (picked: TItem) => void;
+    onClose?: () => void;
+  } = $props();
+
+  function handleSelectValue(val: string) {
+    const found = items.find((x) => getKey(x) === val);
+    if (found) onSelect(found);
+  }
+</script>
+
+<ResponsivePopover
+  bind:open
+  {title}
+  {align}
+  {side}
+  {anchorEl}
+  {showDesktopHeader}
+  scrollable={false}
+  panelClass="sp-popover {panelClass}"
+  {trigger}
+  {footer}
+  {onClose}
+>
+  <Combobox.Root
+    type="single"
+    open={true}
+    allowDeselect={false}
+    value={selectedKey}
+    inputValue={query}
+    onValueChange={handleSelectValue}
+  >
+    <div class="sp-toolbar">
+      <div class="sp-search-wrap">
+        <span class="sp-search-icon" aria-hidden="true">
+          <Search size={14} />
+        </span>
+        <Combobox.Input
+          class="sp-search-input {query ? 'has-clear' : ''}"
+          {placeholder}
+          aria-label={title}
+          oninput={(e) => {
+            query = (e.currentTarget as HTMLInputElement).value;
+          }}
+        />
+        {#if query}
+          <button
+            type="button"
+            class="sp-search-clear"
+            aria-label="清空搜索"
+            onclick={() => (query = "")}
+          >
+            <X size={14} />
+          </button>
+        {/if}
+      </div>
+      {#if filterChips && filterChips.length > 0}
+        <FilterChipBar bind:value={filter} options={filterChips} />
+      {/if}
+    </div>
+
+    <div class={["sp-list", gridColumns === 2 && "sp-list--grid"]}>
+      {#if items.length === 0}
+        <div class="ef-empty sp-empty">{emptyText}</div>
+      {:else}
+        {#each items as entry (getKey(entry))}
+          {const key = $derived(getKey(entry))}
+          {const active = $derived(key === selectedKey)}
+          <Combobox.Item
+            value={key}
+            label={getLabel(entry)}
+            class="sp-item-reset"
+            onclick={() => {
+              if (active) onSelect(entry);
+            }}
+          >
+            {@render item({ item: entry, active })}
+          </Combobox.Item>
+        {/each}
+      {/if}
+    </div>
+  </Combobox.Root>
+</ResponsivePopover>
+
+<style>
+  :global(.sp-popover) {
+    width: min(22rem, calc(100vw - 1.5rem));
+    max-height: min(460px, 76vh);
+    padding: 0;
+  }
+  .sp-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.45rem;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+  .sp-search-wrap {
+    position: relative;
+    min-width: 0;
+  }
+  .sp-search-icon {
+    position: absolute;
+    left: 0.6rem;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+    display: flex;
+    color: var(--ink-muted);
+  }
+  :global(.sp-search-input) {
+    width: 100%;
+    height: 2.125rem;
+    padding: 0 0.625rem 0 2rem;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--surface-subtle);
+    color: var(--ink);
+    font-size: 1rem;
+  }
+  @media (min-width: 640px) {
+    :global(.sp-search-input) {
+      height: 1.75rem;
+      font-size: 0.75rem;
+    }
+  }
+  :global(.sp-search-input.has-clear) {
+    padding-right: 1.85rem;
+  }
+  :global(.sp-search-input::placeholder) {
+    color: var(--ink-muted);
+  }
+  .sp-search-clear {
+    position: absolute;
+    right: 0.45rem;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    padding: 2px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-muted);
+  }
+  .sp-search-clear:hover {
+    color: var(--ink);
+  }
+  .sp-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0.4rem;
+  }
+  .sp-list--grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+    align-content: start;
+  }
+  @media (min-width: 640px) {
+    .sp-list--grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .sp-empty {
+    grid-column: 1 / -1;
+  }
+  :global(.sp-item-reset) {
+    display: block;
+    width: 100%;
+    cursor: pointer;
+    outline: none;
+  }
+  :global(.sp-item-reset[data-highlighted]) {
+    outline: 1.5px solid var(--accent);
+    outline-offset: -1px;
+    border-radius: var(--radius-sm);
+  }
+</style>

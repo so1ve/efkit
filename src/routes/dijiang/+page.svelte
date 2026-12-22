@@ -1,5 +1,207 @@
 <script lang="ts">
-  import DijiangPage from "#features/dijiang/DijiangPage.svelte";
+  import { onMount } from "svelte";
+  import { toast } from "svelte-sonner";
+  import {
+    getShipCatalog,
+    type CluePolicy,
+    type ClueSnipeMode,
+    type DijiangConfig,
+    type RoomLock,
+  } from "#lib/domains/dijiang";
+  import { ensurePlannerCatalog, isPlannerCatalogLoaded } from "#lib/domains/planner";
+  import { profileRosterToSolverEntries } from "#lib/domains/roster";
+  import { dijiangStore, plannerStore, rosterStore } from "#lib/stores";
+  import { BottomSheet } from "#lib/components/ui";
+  import ClueDistributionPanel from "./ClueDistributionPanel.svelte";
+  import DijiangKpiBar from "./DijiangKpiBar.svelte";
+  import DijiangViewTabs, { type DijiangTab } from "./DijiangViewTabs.svelte";
+  import FacilityConfigPanel from "./FacilityConfigPanel.svelte";
+  import MoodTimelineView from "./MoodTimelineView.svelte";
+  import QuickTweakBar from "./QuickTweakBar.svelte";
+  import RosterDrawer from "./RosterDrawer.svelte";
+  import ScheduleBoard from "./ScheduleBoard.svelte";
+  import {
+    buildManualAssignments,
+    swapOperatorInAssignments,
+    toggleHourLockInList,
+    toggleOperatorLockInList,
+  } from "./schedule-actions";
+
+  const shipCatalog = getShipCatalog();
+
+  let activeTab = $state<DijiangTab>("schedule");
+  let mobileConfigOpen = $state(false);
+  let selectedCurveRoom = $state("guest");
+  let rosterOpen = $state(false);
+  let plannerReady = $state(isPlannerCatalogLoaded());
+
+  onMount(() => {
+    void dijiangStore.ensureInitialSolve();
+    if (plannerStore.activeGoalCount > 0 && !plannerReady) {
+      void ensurePlannerCatalog().then(() => {
+        plannerReady = true;
+      });
+    }
+  });
+
+  const config = $derived(dijiangStore.config);
+  const result = $derived(dijiangStore.result);
+  const baseline = $derived(dijiangStore.baseline);
+  const solving = $derived(dijiangStore.solving);
+
+  const solverEntries = $derived(profileRosterToSolverEntries(rosterStore.roster, shipCatalog));
+  const ownedNames = $derived(solverEntries.map((o) => o.name));
+  const activeLockCount = $derived(
+    config.locks.reduce((s, l) => s + l.locked_a.length + l.locked_b.length + (l.hour != null ? 1 : 0), 0),
+  );
+  const plannerSummary = $derived(plannerReady ? plannerStore.computeSummary() : null);
+
+  function toggleOpLock(roomKey: RoomLock["room_key"], shift: "A" | "B", name: string) {
+    dijiangStore.updateConfig((prev) => ({
+      ...prev,
+      locks: toggleOperatorLockInList(prev.locks, roomKey, shift, name),
+    }));
+  }
+
+  function toggleHourLock(roomKey: RoomLock["room_key"], hour: number) {
+    dijiangStore.updateConfig((prev) => ({
+      ...prev,
+      locks: toggleHourLockInList(prev.locks, roomKey, hour),
+    }));
+  }
+
+  function handleChangeHour(roomKey: string, nextHour: number) {
+    const assignments = buildManualAssignments(result).map((a) =>
+      a.room_key === roomKey ? { ...a, hour: nextHour } : a,
+    );
+    if (assignments.length) void dijiangStore.runManualEvaluate(assignments);
+  }
+
+  function handleSwapOperator(roomKey: string, shift: "A" | "B", oldName: string, newName: string) {
+    const next = swapOperatorInAssignments(
+      buildManualAssignments(result),
+      roomKey,
+      shift,
+      oldName,
+      newName,
+    );
+    if (next) void dijiangStore.runManualEvaluate(next);
+  }
+
+  function applySnipePatch(patch: Partial<CluePolicy>, nextKeep = dijiangStore.keepOtherRooms) {
+    const snap = $state.snapshot(config) as DijiangConfig;
+    const nextCfg: DijiangConfig = { ...snap, cluePolicy: { ...snap.cluePolicy, ...patch } };
+    dijiangStore.runQuickSnipe(nextCfg, nextKeep);
+  }
+
+  function toggleSnipeClue(clueNum: number) {
+    const cur = config.cluePolicy.snipe_clues;
+    const nextSnipe = cur.includes(clueNum)
+      ? cur.filter((n) => n !== clueNum)
+      : [...cur, clueNum].sort((a, b) => a - b);
+    applySnipePatch({ snipe_clues: nextSnipe });
+  }
+
+  function handleChangePolicy(next: CluePolicy) {
+    const nextCfg = dijiangStore.updateConfig((prev) => ({ ...prev, cluePolicy: next }));
+    void dijiangStore.runSolve(nextCfg);
+  }
+
+  function handleMaxedAll() {
+    rosterStore.applyMaxedAll();
+    toast.success("已将全员设为精四满级");
+    void dijiangStore.runSolve();
+  }
 </script>
 
-<DijiangPage />
+<svelte:head>
+  <title>帝江号排班 | efkit</title>
+</svelte:head>
+
+<div class="dj-layout">
+  <aside class="ef-panel dj-sidebar">
+    <FacilityConfigPanel
+      availableCount={solverEntries.length}
+      {plannerSummary}
+      onOpenRoster={() => (rosterOpen = true)}
+    />
+  </aside>
+
+  <BottomSheet bind:open={mobileConfigOpen} title="帝江号配置">
+    <FacilityConfigPanel
+      availableCount={solverEntries.length}
+      {plannerSummary}
+      onOpenRoster={() => { mobileConfigOpen = false; rosterOpen = true; }}
+    />
+  </BottomSheet>
+
+  <div class="dj-main">
+    <DijiangKpiBar
+      {result}
+      {solving}
+      isStale={dijiangStore.isResultStale}
+      lastError={dijiangStore.lastError}
+      availableCount={solverEntries.length}
+      totalCatalogCount={shipCatalog.length}
+      centerLevel={config.levels.center}
+      {activeLockCount}
+      onOpenMobileConfig={() => (mobileConfigOpen = true)}
+      onMaxedAll={handleMaxedAll}
+      onSolve={() => void dijiangStore.runSolve()}
+    />
+
+    <QuickTweakBar
+      policy={config.cluePolicy}
+      keepOtherRooms={dijiangStore.keepOtherRooms}
+      {baseline}
+      current={result}
+      {solving}
+      onToggleSnipeClue={toggleSnipeClue}
+      onClearSnipe={() => applySnipePatch({ snipe_clues: [] })}
+      onChangeSnipeMode={(mode: ClueSnipeMode) => applySnipePatch({ snipe_mode: mode })}
+      onToggleKeepOtherRooms={(keep) => applySnipePatch({}, keep)}
+    />
+
+    <DijiangViewTabs bind:value={activeTab} />
+
+    {#if !result || !result.center}
+      <div class="ef-empty">{solving ? "正在求解最优两班制排班..." : "点击右上角「生成排班」开始计算。"}</div>
+    {:else if activeTab === "schedule"}
+      <ScheduleBoard
+        center={result.center}
+        rooms={result.rooms}
+        {baseline}
+        locks={config.locks}
+        {ownedNames}
+        onToggleOperatorLock={toggleOpLock}
+        onToggleHourLock={toggleHourLock}
+        onChangeHour={handleChangeHour}
+        onSwapOperator={handleSwapOperator}
+        onInspectRoomCurve={(rk) => { selectedCurveRoom = rk; activeTab = "mood"; }}
+      />
+    {:else if activeTab === "mood"}
+      <MoodTimelineView
+        center={result.center}
+        rooms={result.rooms}
+        selectedRoomKey={selectedCurveRoom}
+        onSelectRoomKey={(k) => (selectedCurveRoom = k)}
+      />
+    {:else}
+      <ClueDistributionPanel
+        distribution={result.clue_distribution}
+        policy={config.cluePolicy}
+        onChangePolicy={handleChangePolicy}
+      />
+    {/if}
+  </div>
+</div>
+
+<RosterDrawer bind:open={rosterOpen} />
+
+<style>
+  .dj-layout { display: grid; grid-template-columns: 1fr; gap: 1rem; align-items: start; }
+  @media (min-width: 1024px) { .dj-layout { grid-template-columns: 280px minmax(0, 1fr); gap: 1.25rem; } }
+  .dj-sidebar { display: none; overflow: hidden; }
+  @media (min-width: 1024px) { .dj-sidebar { display: block; } }
+  .dj-main { display: flex; flex-direction: column; gap: 0.875rem; min-width: 0; }
+</style>

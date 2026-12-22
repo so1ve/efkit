@@ -1,0 +1,93 @@
+<script lang="ts">
+  import { ChevronDown } from "@lucide/svelte";
+  import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
+  import {
+    decomposeWeaponRanks,
+    formatWeaponPotentialLabel,
+  } from "#lib/domains/combat";
+  import WeaponRankEditor from "../modals/WeaponRankEditor.svelte";
+
+  let {
+    operatorName,
+    weaponId,
+    weaponRanks,
+    align = "right",
+    onChangeRanks,
+  }: {
+    operatorName: string;
+    weaponId: string;
+    weaponRanks: readonly [number, number, number];
+    align?: "left" | "right";
+    onChangeRanks: (nextRanks: [number, number, number]) => void;
+  } = $props();
+
+  let open = $state(false);
+
+  const info = $derived(decomposeWeaponRanks(weaponRanks));
+  const potShort = $derived(formatWeaponPotentialLabel(info.potential));
+  const hasNonDefaultEssence = $derived(info.essencePreset !== "flawless");
+  const triggerText = $derived(
+    info.essencePreset === "flawless"
+      ? potShort
+      : info.essencePreset === "none"
+        ? `${potShort} 白板`
+        : `${potShort} ${info.ranks.join("/")}`,
+  );
+</script>
+
+<div class="wpc-wrap">
+  <ResponsivePopover
+    bind:open
+    title="{operatorName} 武器潜能与基质"
+    align={align === "right" ? "end" : "start"}
+    panelClass="wpc-panel"
+  >
+    {#snippet trigger({ props })}
+      <button
+        {...props}
+        type="button"
+        aria-label="{operatorName} 武器潜能与基质"
+        title="武器潜能: {potShort} / 词条等级 {info.ranks.join('/')}（点击调整潜能 0-5 与基质词条）"
+        class={[
+          "wpc-trigger tabular-nums",
+          open && "is-open",
+          !open && (info.potential > 0 || hasNonDefaultEssence) && "is-set",
+        ]}
+      >
+        <span>{triggerText}</span>
+        <span class={["wpc-chev", open && "is-open"]}><ChevronDown size={12} /></span>
+      </button>
+    {/snippet}
+
+    <WeaponRankEditor {operatorName} {weaponId} {weaponRanks} {onChangeRanks} />
+  </ResponsivePopover>
+</div>
+
+<style>
+  .wpc-wrap {
+    display: inline-flex;
+    height: 100%;
+    min-height: 1.75rem;
+    flex-shrink: 0;
+  }
+  .wpc-trigger {
+    display: inline-flex;
+    height: 100%;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--surface-subtle);
+    padding: 0 0.375rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .wpc-trigger:hover { border-color: var(--border-strong); }
+  .wpc-trigger.is-set { border-color: var(--border-strong); background: var(--surface); }
+  .wpc-trigger.is-open { border-color: var(--ink); background: var(--surface); box-shadow: var(--shadow-xs); }
+  .wpc-chev { display: inline-flex; color: var(--ink-muted); transition: transform 0.14s ease; }
+  .wpc-chev.is-open { transform: rotate(180deg); }
+  :global(.wpc-panel) { width: 18rem; padding: 0.625rem; }
+</style>

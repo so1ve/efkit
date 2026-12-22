@@ -1,0 +1,173 @@
+<script lang="ts">
+  import { Minus, Plus } from "@lucide/svelte";
+  import type { CatalogItem, ItemOperatorDemand } from "#lib/domains/planner";
+  import { inspectOperator, inventoryStore } from "#lib/stores";
+  import { CheckFillButton } from "#lib/components/ui";
+  import {
+    EnemyAvatar,
+    ItemIconBox,
+    matchBossIdsInText,
+    OperatorAvatar,
+  } from "#lib/components/game";
+
+  let {
+    title,
+    items,
+    demandByItem,
+    operatorsByItem,
+  }: {
+    title: string;
+    items: readonly CatalogItem[];
+    demandByItem: Readonly<Record<string, number>>;
+    operatorsByItem: Readonly<Record<string, ItemOperatorDemand[]>>;
+  } = $props();
+
+  function unitForItem(item: CatalogItem): string {
+    if (item.id === "item_gold") return "万";
+    if (item.category === "currency_exp") return "本";
+    return "个";
+  }
+
+  function growLabel(kind: "crystal" | "fungus" | "mineral"): string {
+    if (kind === "crystal") return "培养舱 晶植";
+    if (kind === "fungus") return "培养舱 菌类";
+    return "培养舱 矿物";
+  }
+</script>
+
+<section class="ef-panel inv-group">
+  <header class="inv-group-head">{title}</header>
+  <div class="inv-grid">
+    {#each items as item (item.id)}
+      {const owned = $derived(inventoryStore.items[item.id] ?? 0)}
+      {const need = $derived(demandByItem[item.id] ?? 0)}
+      {const deficit = $derived(Math.max(0, Math.ceil((need - owned) * 10) / 10))}
+      {const unit = $derived(unitForItem(item))}
+      {const consumers = $derived(operatorsByItem[item.id] ?? [])}
+      <div class="inv-cell">
+        <div class="inv-cell-main">
+          <ItemIconBox icon={item.icon} name={item.name} rarity={item.rarity} />
+          <div class="inv-item-info">
+            <div class="inv-item-name ef-trunc">{item.name}</div>
+            <div class="inv-item-sub tabular-nums">
+              {#if need === 0 && item.boss}
+                {#each matchBossIdsInText(item.boss.bossStage) as bid (bid)}
+                  <EnemyAvatar enemyId={bid} size="xs" />
+                {/each}
+              {/if}
+              <span class="ef-trunc">
+                {#if need > 0}
+                  {#if deficit <= 0}
+                    <span class="is-ok">规划需 {need}{unit}<span class="ef-divider-slash">/</span>已够</span>
+                  {:else}
+                    规划需 {need}{unit}<span class="ef-divider-slash">/</span>还缺 <strong>{deficit}</strong>
+                  {/if}
+                {:else if item.grow}
+                  {growLabel(item.grow.kind)}
+                {:else if item.dungeon}
+                  {item.dungeon.dungeon}
+                {:else}
+                  {item.sourceHint ?? unit}
+                {/if}
+              </span>
+            </div>
+            {#if consumers.length > 0}
+              <div class="inv-consumers">
+                {#each consumers.slice(0, 3) as c (c.operatorId)}
+                  <button
+                    type="button"
+                    class="inv-consumer-chip tabular-nums"
+                    title="{c.name} 需 {c.count}{unit}（点击查看干员能力）"
+                    onclick={() => inspectOperator(c.operatorId)}
+                  >
+                    <OperatorAvatar name={c.name} size="xs" />
+                    <span class="inv-consumer-name">{c.name}</span>
+                    <span class="inv-consumer-cnt">×{c.count}</span>
+                  </button>
+                {/each}
+                {#if consumers.length > 3}
+                  <span class="inv-more">+{consumers.length - 3}</span>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        </div>
+
+        <div class="inv-cell-ctrl">
+          <button
+            type="button"
+            class="ef-btn ef-btn--sm ef-btn--icon"
+            aria-label="减少 {item.name}"
+            disabled={owned <= 0}
+            onclick={() => inventoryStore.setCount(item.id, Math.max(0, owned - 1))}
+          >
+            <Minus size={12} />
+          </button>
+          <input
+            type="number"
+            min={0}
+            step={1}
+            aria-label="库存 {item.name} ({unit})"
+            value={owned > 0 ? owned : ""}
+            placeholder="0"
+            class="ef-input inv-num tabular-nums"
+            oninput={(e) => inventoryStore.setCount(item.id, Number((e.currentTarget as HTMLInputElement).value) || 0)}
+          />
+          <button
+            type="button"
+            class="ef-btn ef-btn--sm tabular-nums"
+            aria-label="增加 10 {item.name}"
+            title="+10 {unit}"
+            onclick={() => inventoryStore.setCount(item.id, owned + 10)}
+          >
+            <Plus size={11} />10
+          </button>
+          {#if need > 0}
+            <CheckFillButton
+              filled={deficit <= 0}
+              fillAmount={need}
+              itemName={item.name}
+              onclick={() => inventoryStore.setCount(item.id, deficit <= 0 ? 0 : Math.ceil(need))}
+            />
+          {/if}
+        </div>
+      </div>
+    {/each}
+  </div>
+</section>
+
+<style>
+  .inv-group { overflow: hidden; }
+  .inv-group-head {
+    padding: 0.5rem 1rem; border-bottom: 1px solid var(--border-subtle);
+    background: var(--surface-raised); font-size: 0.75rem; font-weight: 600; color: var(--ink-secondary);
+  }
+  .inv-grid { display: grid; grid-template-columns: 1fr; }
+  @media (min-width: 640px) { .inv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 1024px) { .inv-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .inv-cell {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 0.5rem; padding: 0.625rem 0.85rem;
+    border-bottom: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
+  }
+  @media (min-width: 640px) { .inv-cell { flex-wrap: nowrap; } }
+  .inv-cell-main { display: flex; align-items: center; gap: 0.625rem; min-width: 0; }
+  .inv-item-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .inv-item-name { font-size: 0.75rem; font-weight: 600; color: var(--ink); }
+  .inv-item-sub { display: flex; align-items: center; gap: 0.25rem; font-size: 0.6875rem; color: var(--ink-muted); min-width: 0; }
+  .inv-item-sub strong { color: var(--ink); }
+  .is-ok { color: var(--ok); }
+  .inv-consumers { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; padding-top: 2px; }
+  .inv-consumer-chip {
+    display: inline-flex; align-items: center; gap: 0.25rem;
+    padding: 1px 4px; border: 0; border-radius: 3px;
+    background: var(--surface-subtle); color: var(--ink-secondary); font-size: 0.625rem;
+  }
+  .inv-consumer-chip:hover { color: var(--ink); text-decoration: underline; }
+  .inv-consumer-name { max-width: 3.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .inv-consumer-cnt { color: var(--ink-muted); }
+  .inv-more { font-size: 0.625rem; color: var(--ink-muted); }
+  .inv-cell-ctrl { display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
+  .inv-num { width: 4rem; text-align: right; font-weight: 600; background: var(--surface-subtle); }
+</style>

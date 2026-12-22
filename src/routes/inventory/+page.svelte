@@ -1,5 +1,184 @@
 <script lang="ts">
-  import InventoryPage from "#features/inventory/InventoryPage.svelte";
+  import { replaceState } from "$app/navigation";
+  import { page } from "$app/state";
+  import { onMount } from "svelte";
+  import { toast } from "svelte-sonner";
+  import { Camera, Trash2 } from "@lucide/svelte";
+  import { getPlannerCatalog, type CatalogItem } from "#lib/domains/planner";
+  import { inventoryStore, plannerStore } from "#lib/stores";
+  import { SearchInput, SegmentedControl } from "#lib/components/ui";
+  import { VisionImportModal } from "#lib/components/game";
+  import InventoryCategorySection from "./InventoryCategorySection.svelte";
+
+  const GROUPS: readonly { id: CatalogItem["category"]; title: string }[] = [
+    { id: "currency_exp", title: "折金票与经验书（1 本 = 1 万经验）" },
+    { id: "grow_cabin", title: "培养舱质料（晶植 / 菌类 / 矿物）" },
+    { id: "dungeon", title: "协议空间进阶与技能提升素材" },
+    { id: "rare", title: "危境再现与高阶培养专精素材" },
+  ];
+
+  const allItems = Object.values(getPlannerCatalog().items).sort(
+    (a, b) => b.rarity - a.rarity || a.id.localeCompare(b.id),
+  );
+
+  let query = $state("");
+  let visionOpen = $state(false);
+
+  onMount(() => {
+    if (page.url.searchParams.get("vision") === "1") {
+      visionOpen = true;
+      const url = new URL(page.url.href);
+      url.searchParams.delete("vision");
+      void replaceState(url, page.state);
+    }
+  });
+
+  const demandByItem = $derived(plannerStore.computeDemandByItem());
+  const operatorsByItem = $derived(plannerStore.computeOperatorsByItem());
+  const neededKindsCount = $derived(
+    Object.values(demandByItem).filter((v) => v > 0).length,
+  );
+  const hasDemand = $derived(neededKindsCount > 0);
+  let viewMode = $derived<"needed" | "all">(hasDemand ? "needed" : "all");
+
+  const filledKinds = $derived(
+    Object.values(inventoryStore.items).filter((v) => v > 0).length,
+  );
+
+  const visibleGroups = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    return GROUPS.map((grp) => ({
+      ...grp,
+      items: allItems.filter((item) => {
+        if (item.category !== grp.id) return false;
+        if (viewMode === "needed" && !((demandByItem[item.id] ?? 0) > 0)) return false;
+        if (q && !item.name.toLowerCase().includes(q)) return false;
+        return true;
+      }),
+    })).filter((g) => g.items.length > 0);
+  });
+
+  function handleClearInventory() {
+    const prevCount = filledKinds;
+    inventoryStore.replaceAll({});
+    toast.info(`已清空材料仓库（共 ${prevCount} 种材料）`);
+  }
+
+  function handleApplyVisionInventory(
+    updates: Record<string, number>,
+    mergeMode: "merge" | "replace",
+  ) {
+    const clean: Record<string, number> =
+      mergeMode === "replace"
+        ? {}
+        : { ...($state.snapshot(inventoryStore.items) as Record<string, number>) };
+    let written = 0;
+    for (const [id, count] of Object.entries(updates)) {
+      const v = Math.max(0, Math.round(count * 10) / 10);
+      if (v > 0) {
+        clean[id] = v;
+        written++;
+      }
+    }
+    inventoryStore.replaceAll(clean);
+    toast.success(
+      mergeMode === "replace"
+        ? `已通过截图识别写入 ${Object.keys(clean).length} 种材料`
+        : `已通过截图识别合并更新 ${written} 种材料`,
+    );
+  }
 </script>
 
-<InventoryPage />
+<svelte:head>
+  <title>材料仓库 | efkit</title>
+</svelte:head>
+
+<div class="inv-page">
+  <section class="ef-panel inv-toolbar">
+    <div class="inv-toolbar-left">
+      <h1 class="inv-title">材料仓库</h1>
+      <span class="ef-badge tabular-nums">已录入 {filledKinds} / {allItems.length} 种</span>
+      <div data-tour="inventory-mode">
+        <SegmentedControl
+          value={viewMode}
+          ariaLabel="仓库材料显示范围"
+          options={[
+            { value: "needed", label: `当前规划所需 (${neededKindsCount})`, disabled: !hasDemand },
+            { value: "all", label: `全部材料 (${allItems.length})` },
+          ]}
+          onchange={(v) => (viewMode = v)}
+        />
+      </div>
+    </div>
+
+    <div class="inv-toolbar-right">
+      <button
+        type="button"
+        data-tour="inventory-vision"
+        class="ef-btn ef-btn--dark ef-btn--sm"
+        onclick={() => (visionOpen = true)}
+      >
+        <Camera size={14} />
+        <span>截图识别</span>
+      </button>
+      <SearchInput
+        bind:value={query}
+        allowClear
+        ariaLabel="搜索材料"
+        placeholder="搜索材料..."
+        class="inv-search"
+      />
+      {#if filledKinds > 0}
+        <button type="button" class="ef-btn ef-btn--sm" onclick={handleClearInventory}>
+          <Trash2 size={12} />
+          <span>清空仓库</span>
+        </button>
+      {/if}
+    </div>
+  </section>
+
+  <div data-tour="inventory-grid" class="inv-groups">
+    {#if visibleGroups.length === 0}
+      <div class="ef-empty">
+        <span>未找到匹配的材料。</span>
+        {#if query}
+          <button type="button" class="ef-btn ef-btn--sm" onclick={() => (query = "")}>
+            清空搜索
+          </button>
+        {/if}
+      </div>
+    {:else}
+      {#each visibleGroups as grp (grp.id)}
+        <InventoryCategorySection
+          title={grp.title}
+          items={grp.items}
+          {demandByItem}
+          {operatorsByItem}
+        />
+      {/each}
+    {/if}
+  </div>
+
+  <VisionImportModal
+    bind:open={visionOpen}
+    kind="inventory"
+    onApplyInventory={handleApplyVisionInventory}
+  />
+</div>
+
+<style>
+  .inv-page { display: flex; flex-direction: column; gap: 1rem; }
+  .inv-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 0.625rem; padding: 0.75rem 1rem;
+  }
+  .inv-toolbar-left, .inv-toolbar-right {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
+  }
+  .inv-toolbar-right { width: 100%; }
+  @media (min-width: 640px) { .inv-toolbar-right { width: auto; } }
+  .inv-title { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
+  :global(.inv-search) { flex: 1; min-width: 140px; }
+  @media (min-width: 640px) { :global(.inv-search) { width: 15rem; flex: none; } }
+  .inv-groups { display: flex; flex-direction: column; gap: 1rem; }
+</style>

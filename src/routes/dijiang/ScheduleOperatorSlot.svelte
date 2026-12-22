@@ -1,0 +1,181 @@
+<script lang="ts">
+  import { Check, Lock, Unlock } from "@lucide/svelte";
+  import {
+    getShipCatalogOperator,
+    operatorRoomTag,
+    operatorTagSummary,
+    type CatalogOperator,
+    type Category,
+    type RoomLock,
+  } from "#lib/domains/dijiang";
+  import { inspectOperator } from "#lib/stores";
+  import {
+    efDraggable,
+    efDropZone,
+    type DijiangOperatorDragPayload,
+  } from "#lib/utils/dnd.svelte";
+  import { EMPTY_CELL, rarityColorVar } from "#lib/utils/format";
+  import { DragGrip, SearchablePicker } from "#lib/components/ui";
+  import { OperatorAvatar } from "#lib/components/game";
+
+  let {
+    roomKey,
+    roomLabel,
+    category,
+    shift,
+    name,
+    locked,
+    changed,
+    candidates,
+    assignedLocation,
+    onToggleLock,
+    onSwap,
+  }: {
+    roomKey: RoomLock["room_key"];
+    roomLabel: string;
+    category: Category | "center";
+    shift: "A" | "B";
+    name: string;
+    locked: boolean;
+    changed: boolean;
+    candidates: readonly CatalogOperator[];
+    assignedLocation: ReadonlyMap<string, string>;
+    onToggleLock: () => void;
+    onSwap: (newName: string) => void;
+  } = $props();
+
+  let open = $state(false);
+  let query = $state("");
+  let isOver = $state(false);
+
+  const slotKey = $derived(`${roomKey}-${shift}-${name}`);
+  const op = $derived(getShipCatalogOperator(name));
+  const tag = $derived(
+    op ? operatorRoomTag(op, roomKey, category === "center" ? undefined : category) : EMPTY_CELL,
+  );
+
+  const filteredCandidates = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return candidates;
+    return candidates.filter((c) =>
+      `${c.name} ${c.enName} ${operatorTagSummary(c).join(" ")}`.toLowerCase().includes(q),
+    );
+  });
+</script>
+
+<div
+  data-testid="dijiang-slot-{slotKey}"
+  class={["sb-slot", locked && "is-locked", changed && "is-changed", isOver && "ef-drop-active"]}
+  {@attach efDropZone({
+    accept: (p): p is DijiangOperatorDragPayload => p.channel === "dijiang-operator" && p.operatorName !== name,
+    onStateChange: (s) => (isOver = s.isOver),
+    onDrop: (p) => onSwap(p.operatorName),
+  })}
+>
+  {#if changed}<span class="sb-chip-flag">换入</span>{/if}
+  <span
+    class="sb-grip-wrap"
+    {@attach efDraggable({
+      payload: () => ({ channel: "dijiang-operator", operatorName: name, fromRoomKey: roomKey, fromShift: shift }),
+      ghost: { kind: "pill", badge: `${roomLabel}${shift}`, label: name },
+    })}
+  >
+    <DragGrip title="拖动与其他班次干员互换" />
+  </span>
+
+  <SearchablePicker
+    bind:open
+    bind:query
+    title="替换干员 {name}"
+    placeholder="搜索替换干员..."
+    emptyText="无匹配干员"
+    items={filteredCandidates}
+    getKey={(c) => c.name}
+    getLabel={(c) => c.name}
+    selectedKey={name}
+    panelClass="sb-pop"
+    onClose={() => (query = "")}
+    onSelect={(cand) => {
+      open = false;
+      query = "";
+      if (cand.name !== name) onSwap(cand.name);
+    }}
+  >
+    {#snippet trigger({ props })}
+      <button {...props} type="button" class="sb-pick-btn">
+        <div class="sb-av">
+          <OperatorAvatar {name} size="md" />
+          <span class="sb-av-r" style:background={rarityColorVar(op?.rarity ?? 4)}></span>
+        </div>
+        <div class="sb-op-meta">
+          <div class="ef-trunc sb-op-name">{name}</div>
+          <div class="ef-trunc sb-op-tag">{tag}</div>
+        </div>
+      </button>
+    {/snippet}
+
+    {#snippet item({ item: cand, active })}
+      {const loc = $derived(assignedLocation.get(cand.name))}
+      <div class={["ef-menu-item", active && "is-selected"]}>
+        <span class="sb-cand">
+          <OperatorAvatar name={cand.name} size="sm" />
+          <span class="ef-trunc">{cand.name}</span>
+        </span>
+        {#if active}
+          <Check size={13} color="var(--accent)" />
+        {:else if loc}
+          <span class="sb-loc">{loc}</span>
+        {/if}
+      </div>
+    {/snippet}
+
+    {#snippet footer()}
+      <button type="button" class="ef-btn ef-btn--xs sb-inspect-btn" onclick={() => { open = false; inspectOperator(name); }}>
+        <span>查看「{name}」图鉴详情</span>
+      </button>
+    {/snippet}
+  </SearchablePicker>
+
+  <button
+    type="button"
+    class={["sb-lock-btn", locked && "is-locked"]}
+    aria-pressed={locked}
+    aria-label={locked ? "取消锁定" : "锁定干员"}
+    onclick={onToggleLock}
+  >
+    {#if locked}<Lock size={12} />{:else}<Unlock size={12} />{/if}
+  </button>
+</div>
+
+<style>
+  .sb-slot {
+    position: relative; display: flex; align-items: center; gap: 0.25rem;
+    height: 3.35rem; padding: 0 2.1rem 0 0.3rem; border-radius: 6px;
+    border: 1px solid transparent; background: color-mix(in srgb, var(--surface-subtle) 80%, transparent);
+  }
+  .sb-slot:hover { border-color: var(--border); background: var(--surface-subtle); }
+  .sb-slot.is-locked { border-color: color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent-bg) 50%, transparent); }
+  .sb-slot.is-changed { border-color: var(--accent); background: var(--accent-bg); }
+  .sb-chip-flag {
+    position: absolute; top: -7px; right: 6px; padding: 0 4px; border-radius: 3px;
+    background: var(--accent-bright); color: var(--accent-ink); font-size: 10px; line-height: 15px; font-weight: 700;
+  }
+  .sb-grip-wrap { display: inline-flex; flex-shrink: 0; }
+  .sb-pick-btn { display: flex; align-items: center; gap: 0.45rem; flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; text-align: left; }
+  .sb-av { position: relative; border-radius: 4px; overflow: hidden; flex-shrink: 0; }
+  .sb-av-r { position: absolute; inset-inline: 0; bottom: 0; height: 2.5px; }
+  .sb-op-meta { flex: 1; min-width: 0; }
+  .sb-op-name { font-size: 0.8rem; font-weight: 600; color: var(--ink); line-height: 1.2; }
+  .sb-op-tag { font-size: 0.65rem; color: var(--ink-muted); margin-top: 2px; }
+  .sb-lock-btn {
+    position: absolute; right: 0.35rem; top: 50%; transform: translateY(-50%);
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 1.45rem; height: 1.45rem; border: 0; border-radius: 4px;
+    background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--ink-muted);
+  }
+  .sb-lock-btn.is-locked { color: var(--accent); }
+  :global(.sb-pop) { width: 264px; max-height: 360px; }
+  .sb-inspect-btn { width: 100%; justify-content: center; }
+  .sb-cand { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; }
+  .sb-loc { font-size: 0.625rem; color: var(--ink-muted); flex-shrink: 0; }
+</style>

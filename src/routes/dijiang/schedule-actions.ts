@@ -1,0 +1,107 @@
+import type {
+  DijiangSolveOutput,
+  ManualRoomAssignment,
+  RoomLock,
+} from "#lib/domains/dijiang";
+
+export function toggleOperatorLockInList(
+  locks: readonly RoomLock[],
+  roomKey: RoomLock["room_key"],
+  shift: "A" | "B",
+  name: string,
+): RoomLock[] {
+  const cleaned = locks.map((l) => ({
+    ...l,
+    locked_a: l.locked_a.filter((n) => n !== name),
+    locked_b: l.locked_b.filter((n) => n !== name),
+  }));
+  const wasHere = locks.some(
+    (l) =>
+      l.room_key === roomKey &&
+      (shift === "A" ? l.locked_a.includes(name) : l.locked_b.includes(name)),
+  );
+  if (wasHere) {
+    return cleaned.filter(
+      (l) => l.hour != null || l.locked_a.length > 0 || l.locked_b.length > 0,
+    );
+  }
+  const existing = cleaned.find((l) => l.room_key === roomKey);
+  if (existing) {
+    if (shift === "A") existing.locked_a.push(name);
+    else existing.locked_b.push(name);
+    return cleaned;
+  }
+  return [
+    ...cleaned,
+    {
+      room_key: roomKey,
+      hour: null,
+      locked_a: shift === "A" ? [name] : [],
+      locked_b: shift === "B" ? [name] : [],
+    },
+  ];
+}
+
+export function toggleHourLockInList(
+  locks: readonly RoomLock[],
+  roomKey: RoomLock["room_key"],
+  hour: number,
+): RoomLock[] {
+  const existing = locks.find((l) => l.room_key === roomKey);
+  if (existing) {
+    return locks
+      .map((l) => (l.room_key === roomKey ? { ...l, hour: l.hour != null ? null : hour } : l))
+      .filter((l) => l.hour != null || l.locked_a.length > 0 || l.locked_b.length > 0);
+  }
+  return [...locks, { room_key: roomKey, hour, locked_a: [], locked_b: [] }];
+}
+
+export function buildManualAssignments(
+  result: DijiangSolveOutput | null,
+): ManualRoomAssignment[] {
+  if (!result?.center) return [];
+  return [
+    {
+      room_key: "center",
+      hour: result.center.hour,
+      a: [...result.center.a],
+      b: [...result.center.b],
+      assist: null,
+    },
+    ...result.rooms.map((r) => ({
+      room_key: r.room_key,
+      hour: r.hour,
+      a: [...r.a],
+      b: [...r.b],
+      assist: r.assist,
+    })),
+  ];
+}
+
+export function swapOperatorInAssignments(
+  assignments: ManualRoomAssignment[],
+  roomKey: string,
+  shift: "A" | "B",
+  oldName: string,
+  newName: string,
+): ManualRoomAssignment[] | null {
+  const tgt = assignments.find((a) => a.room_key === roomKey);
+  if (!tgt) return null;
+  const tgtList = shift === "A" ? tgt.a : tgt.b;
+  const oldIdx = tgtList.indexOf(oldName);
+  if (oldIdx < 0) return null;
+  for (const a of assignments) {
+    const ia = a.a.indexOf(newName);
+    if (ia >= 0) {
+      a.a[ia] = oldName;
+      break;
+    }
+    const ib = a.b.indexOf(newName);
+    if (ib >= 0) {
+      a.b[ib] = oldName;
+      break;
+    }
+  }
+  tgtList[oldIdx] = newName;
+  return assignments;
+}

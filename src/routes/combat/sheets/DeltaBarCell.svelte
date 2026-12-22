@@ -1,0 +1,47 @@
+<script lang="ts">
+  let {
+    pct,
+    maxBar,
+    ceilingPct = null,
+    tone = "default",
+    size = "md",
+    title,
+  }: {
+    pct: number;
+    maxBar: number;
+    ceilingPct?: number | null;
+    tone?: "default" | "accent" | "ok" | "warn";
+    size?: "sm" | "md";
+    title?: string;
+  } = $props();
+
+  const safeMax = $derived(Math.max(1, maxBar));
+  const solidWidth = $derived(Math.max(4, Math.min(100, (pct / safeMax) * 100)));
+  const ceilingWidth = $derived(
+    ceilingPct != null
+      ? Math.max(solidWidth, Math.min(100, (ceilingPct / safeMax) * 100))
+      : solidWidth,
+  );
+</script>
+
+<div class="dbc-root" {title}>
+  <div class={["dbc-track", size === "sm" && "is-sm"]}>
+    {#if ceilingPct != null && ceilingWidth > solidWidth + 0.5}
+      <div class="dbc-ceil" style:width="{ceilingWidth}%"></div>
+    {/if}
+    <div class={["dbc-fill", `tone-${tone}`]} style:width="{solidWidth}%"></div>
+  </div>
+  <span class="dbc-val font-display-num tabular-nums">{pct.toFixed(1)}%</span>
+</div>
+
+<style>
+  .dbc-root { display: flex; align-items: center; gap: 0.5rem; }
+  .dbc-track { position: relative; height: 0.625rem; flex: 1; overflow: hidden; border-radius: 999px; background: var(--surface-subtle); }
+  .dbc-track.is-sm { height: 0.5rem; }
+  .dbc-ceil { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: color-mix(in srgb, var(--cat-op) 26%, transparent); }
+  .dbc-fill { position: relative; height: 100%; border-radius: 999px; background: var(--cat-op); }
+  .dbc-fill.tone-accent { background: var(--accent-bright); }
+  .dbc-fill.tone-ok { background: var(--ok); }
+  .dbc-fill.tone-warn { background: var(--warn); }
+  .dbc-val { width: 3rem; flex-shrink: 0; text-align: right; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
+</style>

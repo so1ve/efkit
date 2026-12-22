@@ -1,0 +1,202 @@
+<script lang="ts">
+  import { Users } from "@lucide/svelte";
+  import { getShipCatalog, type DijiangConfig, type MfgKind } from "#lib/domains/dijiang";
+  import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
+  import type { PlannerSummary } from "#lib/domains/planner";
+  import { dijiangStore, rosterStore } from "#lib/stores";
+  import { SegmentedControl } from "#lib/components/ui";
+  import { OperatorAvatar } from "#lib/components/game";
+  import StrategyConfigSection from "./StrategyConfigSection.svelte";
+
+  let {
+    availableCount,
+    plannerSummary = null,
+    onOpenRoster,
+  }: {
+    availableCount: number;
+    plannerSummary?: PlannerSummary | null;
+    onOpenRoster: () => void;
+  } = $props();
+
+  const MFG_OPTIONS = [
+    { value: "op_exp" as MfgKind, label: "干员经验" },
+    { value: "wp_exp" as MfgKind, label: "武器经验" },
+  ] as const;
+
+  const shipCatalog = getShipCatalog();
+  const config = $derived(dijiangStore.config);
+
+  const ownedOperators = $derived(
+    shipCatalog
+      .filter((op) => Boolean(rosterStore.roster[op.id]?.owned))
+      .sort(compareOperatorsFeaturedFirst),
+  );
+  const previewOperators = $derived(ownedOperators.slice(0, 6));
+
+  const maxMfgLv = $derived(config.levels.center >= 4 ? 3 : config.levels.center >= 2 ? 2 : 1);
+  const maxGrowLv = $derived(
+    config.levels.center >= 5 ? 3 : config.levels.center >= 3 ? 2 : config.levels.center >= 2 ? 1 : 0,
+  );
+  const maxGuestLv = $derived(
+    config.levels.center >= 5 ? 3 : config.levels.center >= 4 ? 2 : config.levels.center >= 3 ? 1 : 0,
+  );
+  const maxPlots = $derived(config.levels.grow * 3);
+  const usedPlots = $derived(config.grow.crystal + config.grow.fungus + config.grow.mineral);
+
+  function clampGrow(g: DijiangConfig["grow"], max: number): DijiangConfig["grow"] {
+    const crystal = Math.min(g.crystal, max);
+    const fungus = Math.min(g.fungus, max - crystal);
+    const mineral = Math.min(g.mineral, max - crystal - fungus);
+    return { crystal, fungus, mineral };
+  }
+
+  function updateCenter(level: number) {
+    const mMfg = level >= 4 ? 3 : level >= 2 ? 2 : 1;
+    const mGrow = level >= 5 ? 3 : level >= 3 ? 2 : level >= 2 ? 1 : 0;
+    const mGuest = level >= 5 ? 3 : level >= 4 ? 2 : level >= 3 ? 1 : 0;
+    dijiangStore.updateConfig((prev) => {
+      const nextGrowLv = Math.min(prev.levels.grow, mGrow);
+      return {
+        ...prev,
+        levels: {
+          center: level,
+          mfg1: Math.min(prev.levels.mfg1, mMfg),
+          mfg2: Math.min(prev.levels.mfg2, mMfg),
+          grow: nextGrowLv,
+          guest: Math.min(prev.levels.guest, mGuest),
+        },
+        grow: clampGrow(prev.grow, nextGrowLv * 3),
+      };
+    });
+  }
+</script>
+
+<div class="dj-cfg">
+  <section data-tour="roster" class="dj-cfg-sec">
+    <div class="dj-cfg-row">
+      <strong>可用干员 ({availableCount})</strong>
+      <button type="button" class="ef-btn ef-btn--xs" onclick={onOpenRoster}>
+        <Users size={12} />快速勾选
+      </button>
+    </div>
+    <div class="dj-av-strip">
+      {#each previewOperators as op (op.id)}
+        <OperatorAvatar name={op.name} size="sm" />
+      {/each}
+      {#if ownedOperators.length > 6}
+        <span class="dj-muted tabular-nums">+{ownedOperators.length - 6}</span>
+      {/if}
+    </div>
+    <a href="/roster" class="dj-roster-link">去干员名册详细维护</a>
+  </section>
+
+  <section data-tour="facilities" class="dj-cfg-sec">
+    <strong>舱室等级与配方</strong>
+    <div class="dj-lv-row">
+      <span>总控中枢</span>
+      <div class="dj-lv-group">
+        {#each [1, 2, 3, 4, 5] as lv (lv)}
+          <button type="button" class={["dj-lv-btn tabular-nums", config.levels.center === lv && "is-active"]} onclick={() => updateCenter(lv)}>{lv}</button>
+        {/each}
+      </div>
+    </div>
+    <div class="dj-lv-row">
+      <span>会客室</span>
+      <div class="dj-lv-group">
+        {#each [0, 1, 2, 3] as lv (lv)}
+          <button type="button" class={["dj-lv-btn tabular-nums", config.levels.guest === lv && "is-active"]} disabled={lv > maxGuestLv} onclick={() => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, guest: lv } }))}>
+            {lv === 0 ? "关" : lv}
+          </button>
+        {/each}
+      </div>
+    </div>
+    <div class="dj-lv-row">
+      <span>制造舱 1/2</span>
+      <div class="dj-lv-pair">
+        <div class="dj-lv-group">
+          {#each [1, 2, 3] as lv (lv)}
+            <button type="button" class={["dj-lv-btn tabular-nums", config.levels.mfg1 === lv && "is-active"]} disabled={lv > maxMfgLv} onclick={() => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, mfg1: lv } }))}>{lv}</button>
+          {/each}
+        </div>
+        <div class="dj-lv-group">
+          {#each [1, 2, 3] as lv (lv)}
+            <button type="button" class={["dj-lv-btn tabular-nums", config.levels.mfg2 === lv && "is-active"]} disabled={lv > maxMfgLv} onclick={() => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, mfg2: lv } }))}>{lv}</button>
+          {/each}
+        </div>
+      </div>
+    </div>
+    <div class="dj-mfg-row">
+      <SegmentedControl size="sm" fullWidth value={config.mfg[0]} options={MFG_OPTIONS} ariaLabel="制造舱1配方" onchange={(v) => dijiangStore.updateConfig((p) => ({ ...p, mfg: [v, p.mfg[1]] }))} />
+      <SegmentedControl size="sm" fullWidth value={config.mfg[1]} options={MFG_OPTIONS} ariaLabel="制造舱2配方" onchange={(v) => dijiangStore.updateConfig((p) => ({ ...p, mfg: [p.mfg[0], v] }))} />
+    </div>
+    {#if plannerSummary?.recommendedMfg}
+      <button type="button" class="ef-btn ef-btn--xs" onclick={() => dijiangStore.applyRecommendedMfg(plannerSummary.recommendedMfg!)}>
+        按养成缺口调制造：{plannerSummary.recommendedMfgLabel}
+      </button>
+    {/if}
+
+    <div class="dj-lv-row">
+      <span class="tabular-nums">培养舱（{usedPlots}/{maxPlots}）</span>
+      <div class="dj-lv-group">
+        {#each [0, 1, 2, 3] as lv (lv)}
+          <button type="button" class={["dj-lv-btn tabular-nums", config.levels.grow === lv && "is-active"]} disabled={lv > maxGrowLv} onclick={() => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, grow: lv }, grow: clampGrow(p.grow, lv * 3) }))}>
+            {lv === 0 ? "关" : lv}
+          </button>
+        {/each}
+      </div>
+    </div>
+    {#if maxPlots > 0}
+      <div class="dj-grow-grid">
+        {#each [["crystal", "晶植"], ["fungus", "菌类"], ["mineral", "矿物"]] as const as [k, lbl] (k)}
+          <label class="dj-grow-box">
+            <span>{lbl}</span>
+            <input
+              type="number"
+              min={0}
+              max={maxPlots}
+              value={config.grow[k]}
+              class="ef-input dj-grow-in tabular-nums"
+              oninput={(e) => {
+                const v = Math.max(0, Math.min(maxPlots, Number((e.currentTarget as HTMLInputElement).value) || 0));
+                dijiangStore.updateConfig((p) => ({ ...p, grow: clampGrow({ ...p.grow, [k]: v }, maxPlots) }));
+              }}
+            />
+          </label>
+        {/each}
+      </div>
+    {/if}
+    {#if plannerSummary?.recommendedGrow}
+      <button type="button" class="ef-btn ef-btn--xs" onclick={() => dijiangStore.applyRecommendedGrow(plannerSummary.recommendedGrow!)}>
+        按养成缺口填配比：{plannerSummary.recommendedGrowLabel}
+      </button>
+    {/if}
+  </section>
+
+  <StrategyConfigSection />
+</div>
+
+<style>
+  .dj-cfg { display: flex; flex-direction: column; }
+  .dj-cfg-sec {
+    display: flex; flex-direction: column; gap: 0.55rem;
+    padding: 0.875rem; border-bottom: 1px solid var(--border-subtle); font-size: 0.75rem;
+  }
+  .dj-cfg-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .dj-av-strip { display: flex; align-items: center; gap: 0.25rem; }
+  .dj-roster-link { font-size: 0.6875rem; color: var(--auto); font-weight: 500; }
+  .dj-roster-link:hover { text-decoration: underline; }
+  .dj-lv-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem 0.4rem; }
+  .dj-lv-row > span { white-space: nowrap; flex-shrink: 0; }
+  .dj-lv-pair { display: flex; gap: 0.25rem; }
+  .dj-lv-group { display: inline-flex; padding: 2px; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); }
+  .dj-lv-btn { min-width: 1.55rem; padding: 0.15rem 0.25rem; border: 0; border-radius: 2px; background: transparent; color: var(--ink-muted); font-size: 0.6875rem; font-weight: 600; }
+  .dj-lv-btn.is-active { background: var(--ink); color: var(--surface); }
+  .dj-lv-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+  .dj-mfg-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; }
+  .dj-mfg-row :global(.seg-root) { min-width: 0; overflow: hidden; }
+  .dj-mfg-row :global(.seg-root .seg-item) { min-width: 0; padding: 0 0.25rem; font-size: 0.6875rem; }
+  .dj-grow-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.35rem; }
+  .dj-grow-box { display: flex; flex-direction: column; gap: 2px; font-size: 0.65rem; color: var(--ink-muted); }
+  .dj-grow-in { width: 100%; text-align: right; font-weight: 600; }
+  .dj-muted { font-size: 0.6875rem; color: var(--ink-muted); }
+</style>

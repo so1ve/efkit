@@ -1,0 +1,231 @@
+<script lang="ts">
+  import { Check, Plus } from "@lucide/svelte";
+  import {
+    getEssenceCatalog,
+    termName,
+    type EssenceRouteStop,
+  } from "#lib/domains/essence";
+  import type { PlannerSummary } from "#lib/domains/planner";
+  import { dijiangStore, essenceStore } from "#lib/stores";
+  import { EnhancedImg } from "#lib/components/ui";
+  import { EnemyAvatar, matchBossIdsInText } from "#lib/components/game";
+  import { getItemPicture } from "#lib/utils/assets/items";
+  import { getWeaponPicture } from "#lib/utils/assets/weapons";
+
+  let {
+    summary,
+    activeQueueWeaponIds,
+    queueOwnersByWeapon,
+    queueEssenceStops,
+    essenceGradSet,
+    missingInEssenceWeaponIds,
+  }: {
+    summary: PlannerSummary;
+    activeQueueWeaponIds: string[];
+    queueOwnersByWeapon: Map<string, string[]>;
+    queueEssenceStops: EssenceRouteStop[];
+    essenceGradSet: ReadonlySet<string>;
+    missingInEssenceWeaponIds: string[];
+  } = $props();
+
+  const essenceIcon = $derived(getItemPicture(getEssenceCatalog().essenceIcon));
+  const pendingWeaponCount = $derived(
+    activeQueueWeaponIds.filter((id) => !essenceGradSet.has(id)).length,
+  );
+  const growKinds = $derived([
+    { label: "晶植", key: "crystal" as const, plots: dijiangStore.config.grow.crystal },
+    { label: "菌类", key: "fungus" as const, plots: dijiangStore.config.grow.fungus },
+    { label: "矿物", key: "mineral" as const, plots: dijiangStore.config.grow.mineral },
+  ]);
+</script>
+
+{#if summary.dungeonPlan.length === 0}
+  <div class="ef-empty fr-empty">无需刷取任何协议空间或危境再现副本。</div>
+{:else}
+  <div class="fr-dg-head">
+    <span>副本与首领 / 缺口明细</span>
+    <span>把数</span>
+    <span>理智</span>
+  </div>
+  <div class="fr-list">
+    {#each summary.dungeonPlan as d (d.name)}
+      <div class="fr-dg-row">
+        <div class="fr-dg-info">
+          <div class="fr-dg-title">
+            {#each matchBossIdsInText(d.name) as bid (bid)}
+              <EnemyAvatar enemyId={bid} size="xs" />
+            {/each}
+            {#if d.icons?.length}
+              {#each d.icons as ic (ic)}
+                <EnhancedImg picture={getItemPicture(ic)} alt="" class="fr-mini-ic" />
+              {/each}
+            {/if}
+            <strong>{d.name}</strong>
+          </div>
+          <div class="fr-dg-detail">{d.detail}</div>
+          {#if d.altNote}<div class="fr-muted">{d.altNote}</div>{/if}
+        </div>
+        <div class="fr-dg-num tabular-nums">{d.runs} 把</div>
+        <div class="fr-dg-san tabular-nums">{d.sanity}</div>
+      </div>
+    {/each}
+  </div>
+{/if}
+
+{#if activeQueueWeaponIds.length > 0}
+  <section class="fr-sec">
+    <div class="fr-row">
+      <span class="fr-ess-title">
+        <EnhancedImg picture={essenceIcon} alt="基质" class="fr-mini-ic" />
+        <span>专武基质联刷路线</span>
+        <span class="ef-badge tabular-nums">
+          待刷 {pendingWeaponCount} / {activeQueueWeaponIds.length}
+        </span>
+      </span>
+      {#if missingInEssenceWeaponIds.length > 0}
+        <button
+          type="button"
+          class="ef-btn ef-btn--xs"
+          onclick={() => essenceStore.mergeWeapons(missingInEssenceWeaponIds)}
+        >
+          <Plus size={11} />全部并入 (+{missingInEssenceWeaponIds.length})
+        </button>
+      {/if}
+    </div>
+
+    {#if queueEssenceStops.length === 0}
+      <div class="fr-ok-box">当前养成队列中的所有配套武器均已标为「珠子已毕业」。</div>
+    {:else}
+      <div class="fr-stops">
+        {#each queueEssenceStops as st, sIdx (st.spot.id)}
+          <div class="fr-stop-card">
+            <div class="fr-row">
+              <div class="fr-dg-title">
+                <span class="ef-badge ef-badge--solid-accent tabular-nums">第 {sIdx + 1} 站</span>
+                <strong>{st.spot.fullName}</strong>
+                <span class="ef-badge">
+                  <EnhancedImg
+                    picture={getItemPicture(st.spot.ticketIcon)}
+                    alt={st.spot.ticketName}
+                    class="fr-tiny-ic"
+                  />
+                  {st.spot.region}
+                </span>
+              </div>
+              <span class="fr-prob tabular-nums">
+                {(st.plan.hitProbPerDrop * 100).toFixed(2)}% / 金
+              </span>
+            </div>
+
+            <div class="fr-plan-line">
+              预刻写 <strong>{st.plan.primThree.map(termName).join(" / ")}</strong>
+              <span class="ef-divider-slash">/</span>
+              锁定{st.plan.lockKind === "sec" ? "附加" : "技能"}
+              <span class="fr-lock">{termName(st.plan.lockTermId)}</span>
+            </div>
+
+            <div class="fr-chips">
+              {#each st.plan.matchedTargets as w (w.id)}
+                {const owners = $derived(queueOwnersByWeapon.get(w.id) ?? [])}
+                <button
+                  type="button"
+                  class="ef-btn ef-btn--xs"
+                  onclick={() => essenceStore.toggleGraduated(w.id)}
+                >
+                  <EnhancedImg picture={getWeaponPicture(w.icon)} alt={w.name} class="fr-tiny-ic" />
+                  <span>{w.name}</span>
+                  {#if owners[0]}<span class="fr-muted">({owners.join("/")})</span>{/if}
+                  <Check size={11} />
+                </button>
+              {/each}
+            </div>
+
+            {#if st.plan.bonusWeapons.length > 0}
+              <div class="fr-muted">
+                顺带毕业勿拆：{st.plan.bonusWeapons.slice(0, 4).map((bw) => `${bw.name}(${bw.rarity}★)`).join(" / ")}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </section>
+{/if}
+
+<section class="fr-sec">
+  <div class="fr-row">
+    <strong class="fr-label">帝江号基建协同</strong>
+    <div class="fr-rec-btns">
+      {#if summary.recommendedMfg}
+        <button
+          type="button"
+          class="ef-btn ef-btn--xs"
+          onclick={() => dijiangStore.applyRecommendedMfg(summary.recommendedMfg!)}
+        >
+          调制造舱：{summary.recommendedMfgLabel}
+        </button>
+      {/if}
+      {#if summary.recommendedGrow}
+        <button
+          type="button"
+          class="ef-btn ef-btn--xs fr-accent-btn"
+          onclick={() => dijiangStore.applyRecommendedGrow(summary.recommendedGrow!)}
+        >
+          调培养舱：{summary.recommendedGrowLabel}
+        </button>
+      {/if}
+      {#if !summary.recommendedMfg && !summary.recommendedGrow}
+        <span class="fr-muted">不耗理智 / 随基建并行产出</span>
+      {/if}
+    </div>
+  </div>
+
+  <div class="fr-grow-grid">
+    {#each growKinds as g (g.key)}
+      {const hrs = $derived(summary.growBaseHoursByKind[g.key])}
+      {const days = $derived(summary.growDaysByKind[g.key])}
+      <div class="fr-grow-cell">
+        <div class="fr-row fr-muted">
+          <span>{g.label}</span>
+          <span>{g.plots} 地块</span>
+        </div>
+        <div class="fr-grow-val font-display-num">
+          {hrs <= 0 ? "0 天" : !Number.isFinite(days) ? "未排地块" : `${days.toFixed(1)} 天`}
+        </div>
+      </div>
+    {/each}
+  </div>
+</section>
+
+<style>
+  .fr-empty { margin: 0.875rem; }
+  .fr-dg-head { display: grid; grid-template-columns: 1fr 3.5rem 3.25rem; gap: 0.5rem; padding: 0.375rem 0.875rem; background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
+  .fr-dg-head span:nth-child(n+2) { text-align: right; }
+  .fr-list { display: flex; flex-direction: column; }
+  .fr-dg-row { display: grid; grid-template-columns: 1fr 3.5rem 3.25rem; gap: 0.5rem; align-items: start; padding: 0.625rem 0.875rem; border-top: 1px solid var(--border-subtle); font-size: 0.75rem; }
+  .fr-dg-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .fr-dg-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: 0.75rem; color: var(--ink); }
+  .fr-dg-detail { font-size: 0.6875rem; color: var(--ink-secondary); }
+  .fr-dg-num { text-align: right; font-weight: 600; color: var(--ink); }
+  .fr-dg-san { text-align: right; color: var(--ink-secondary); }
+  :global(.fr-mini-ic) { width: 1rem; height: 1rem; object-fit: contain; }
+  :global(.fr-tiny-ic) { width: 0.85rem; height: 0.85rem; object-fit: contain; }
+  .fr-sec { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.625rem 0.875rem; border-top: 1px solid var(--border-subtle); font-size: 0.75rem; }
+  .fr-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.45rem; }
+  .fr-label { font-weight: 600; color: var(--ink-secondary); }
+  .fr-muted { font-size: 0.6875rem; color: var(--ink-muted); }
+  .fr-ess-title { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; color: var(--ink); }
+  .fr-ok-box { padding: 0.5rem 0.75rem; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent); background: var(--ok-bg); color: var(--ok); font-size: 0.6875rem; }
+  .fr-stops { display: flex; flex-direction: column; gap: 0.5rem; }
+  .fr-stop-card { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.625rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-raised); }
+  .fr-prob { font-size: 0.6875rem; font-weight: 700; color: var(--ok); }
+  .fr-plan-line { padding: 0.35rem 0.5rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); font-size: 0.6875rem; color: var(--ink-secondary); }
+  .fr-plan-line strong { color: var(--ink); }
+  .fr-lock { display: inline-block; margin-left: 3px; padding: 1px 5px; border-radius: 3px; background: var(--accent-bright); color: var(--accent-ink); font-weight: 700; }
+  .fr-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+  .fr-rec-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+  .fr-accent-btn { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); font-weight: 600; }
+  .fr-grow-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+  .fr-grow-cell { padding: 0.5rem 0.625rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 60%, transparent); }
+  .fr-grow-val { margin-top: 0.25rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+</style>

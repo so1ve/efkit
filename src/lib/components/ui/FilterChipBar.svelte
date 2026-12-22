@@ -1,0 +1,97 @@
+<script lang="ts" generics="T extends string">
+  export interface FilterChipOption<V extends string = string> {
+    key: V;
+    label: string;
+    color?: string;
+    count?: number;
+  }
+
+  let {
+    value = $bindable(),
+    options,
+    ariaLabel = "筛选条件",
+    wrap = false,
+    class: className = "",
+    onchange,
+  }: {
+    value: T;
+    options: readonly FilterChipOption<T>[];
+    ariaLabel?: string;
+    wrap?: boolean;
+    class?: string;
+    onchange?: (next: T) => void;
+  } = $props();
+</script>
+
+<div role="group" aria-label={ariaLabel} class={["fcb-row no-scrollbar", wrap && "is-wrap", className]}>
+  {#each options as chip (chip.key)}
+    {const active = $derived(value === chip.key)}
+    <button
+      type="button"
+      aria-pressed={active}
+      class={["fcb-chip", active && "is-active"]}
+      onclick={() => {
+        value = chip.key;
+        onchange?.(chip.key);
+      }}
+    >
+      {#if chip.color}
+        <span class="fcb-dot" style:background={chip.color}></span>
+      {/if}
+      <span>{chip.label}</span>
+      {#if chip.count != null}
+        <span class="fcb-count tabular-nums">{chip.count}</span>
+      {/if}
+    </button>
+  {/each}
+</div>
+
+<style>
+  .fcb-row {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    overflow-x: auto;
+    flex-shrink: 0;
+    padding-bottom: 2px;
+  }
+  .fcb-row.is-wrap {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+  .fcb-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-shrink: 0;
+    height: 1.625rem;
+    padding: 0 0.5rem;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--surface-subtle);
+    color: var(--ink-secondary);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+  }
+  .fcb-chip:hover:not(.is-active) {
+    border-color: var(--border-strong);
+    color: var(--ink);
+  }
+  .fcb-chip.is-active {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--surface);
+  }
+  .fcb-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
+  .fcb-count {
+    opacity: 0.72;
+    font-size: 0.625rem;
+  }
+</style>

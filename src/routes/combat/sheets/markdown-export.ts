@@ -1,0 +1,69 @@
+import {
+  RESOLVED_ROLE_LABELS,
+  type CombatTablesResponse,
+  type ResolvedSlotLoadout,
+  type TierSolutionReport,
+} from "#lib/domains/combat";
+import { EMPTY_CELL, formatWan } from "#lib/utils/format";
+
+export function buildTheorycraftMarkdown(opts: {
+  focusSlot: ResolvedSlotLoadout;
+  squad: readonly ResolvedSlotLoadout[];
+  solution: TierSolutionReport;
+  tables: CombatTablesResponse | null;
+}): string {
+  const { focusSlot, squad, solution, tables } = opts;
+  const lines: string[] = [
+    `## ${focusSlot.operatorName} 拉表数据 (${solution.tierLabel} / 实机秒伤 ${formatWan(solution.elapsedDps)}/s)`,
+    "",
+    "### 全队充能阈值",
+    "| 干员 | 定位 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 所需充能 | 当前充能 | 状态 |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+  ];
+
+  for (let i = 0; i < squad.length; i++) {
+    const ch = solution.chargeBySlot.find((c) => c.slot === i);
+    const rl = solution.resolvedRoles.find((r) => r.slot === i);
+    if (!ch) continue;
+    const spText = ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL;
+    const reqText = ch.status === "no_target" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`;
+    lines.push(
+      `| ${ch.operatorName} | ${rl?.badge ?? RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]} | ${Math.round(ch.ultCost)} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${ch.label} |`,
+    );
+  }
+
+  lines.push("");
+
+  if (solution.masteryBySlot.length > 0) {
+    lines.push("### 全队技能专精优先级 (= 表示同优先级)");
+    lines.push("| 干员 | 专精优先级 | 全专三总提升 | 核心收益说明 |");
+    lines.push("| --- | --- | ---: | --- |");
+    for (const m of solution.masteryBySlot) {
+      const topNotes = m.skills
+        .filter((s) => s.priorityTier === 1)
+        .map((s) => `${s.slotLabel}: ${s.highlightNote}`)
+        .join("; ");
+      lines.push(
+        `| ${m.operatorName} | ${m.expression} | +${m.fullM3TeamGainPct.toFixed(1)}% | ${topNotes || "常规提升"} |`,
+      );
+    }
+    lines.push("");
+  }
+
+  const weaponRows = tables?.weaponRows ?? [];
+  if (weaponRows.length > 0) {
+    lines.push(`### ${focusSlot.operatorName} 武器对比`);
+    lines.push("| 武器 | 0潜全队秒伤 | 0潜相对% | 满潜全队秒伤 | 满潜相对% | 面板攻 | 充能 |");
+    lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    for (const w of weaponRows) {
+      const t0 = w.tiers[0];
+      const t5 = w.tiers[5] ?? t0;
+      if (!t0 || !t5) continue;
+      lines.push(
+        `| ${w.weaponName} (${w.rarity}★) | ${formatWan(t0.teamElapsedDps)}/s | ${t0.relTeamPct.toFixed(1)}% | ${formatWan(t5.teamElapsedDps)}/s | ${t5.relTeamPct.toFixed(1)}% | ${Math.round(t0.panelAtk)} | ${(t0.ultChargeEff * 100).toFixed(1)}% |`,
+      );
+    }
+  }
+
+  return lines.join("\n");
+}

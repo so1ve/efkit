@@ -1,0 +1,240 @@
+<script lang="ts">
+  import {
+    AlertCircle, AlertTriangle, ArrowLeft, ArrowRight, ChevronLeft,
+    ChevronRight, CopyPlus, Play, Trash2, X,
+  } from "@lucide/svelte";
+  import { OperatorAvatar } from "#lib/components/game";
+  import { EnhancedImg, SelectMenu } from "#lib/components/ui";
+  import {
+    CUE_CONDITION_LABELS, formatSpBars, getCombatOperator, HOLD_KIND_LABELS,
+    resolveCueSkillIcon, resolveInterpolatedTriggerHint, SECTION_KIND_LABELS,
+    type CueConditionKind, type HoldKind, type ProgramInstruction,
+  } from "#lib/domains/combat";
+  import { getSkillPicture } from "#lib/utils/assets/skills";
+  import { formatWan } from "#lib/utils/format";
+  import { useCombatUi } from "../context";
+  import StepDamageBreakdown from "./StepDamageBreakdown.svelte";
+
+  const CUE_OPTIONS: readonly { value: CueConditionKind; label: string }[] = (
+    ["on_ready", "after_final_strike", "at_inflict_stacks", "at_break_stacks", "inside_field", "after_p2_open", "immediate"] as const
+  ).map((value) => ({ value, label: CUE_CONDITION_LABELS[value] }));
+
+  const HOLD_OPTIONS: readonly { value: HoldKind; label: string }[] = (
+    ["max_stacks", "pool_settle", "custom_duration"] as const
+  ).map((value) => ({ value, label: HOLD_KIND_LABELS[value] }));
+
+  const ui = useCombatUi();
+  const store = ui.store;
+
+  const solution = $derived(store.activeSolution);
+  const totalCues = $derived(solution?.cues.length ?? 0);
+  const cue = $derived(
+    ui.selectedStepIndex != null && solution
+      ? (solution.cues.find((c) => c.programIndex === ui.selectedStepIndex) ?? null)
+      : null,
+  );
+  const editableProgram = $derived<readonly ProgramInstruction[]>(
+    store.state.customProgram ?? store.activeAutoSolution?.program ?? [],
+  );
+  const instruction = $derived(cue ? editableProgram[cue.programIndex] : undefined);
+  let holdDraft = $derived(((instruction?.holdMs ?? 1500) / 1000).toFixed(1));
+
+  const skillPicture = $derived(
+    cue
+      ? getSkillPicture(
+          resolveCueSkillIcon(
+            cue.operatorId || cue.operatorName,
+            cue.action,
+            cue.formId || undefined,
+            cue.iconKind,
+            cue.visualTag,
+          ),
+        )
+      : undefined,
+  );
+
+  const activeStance = $derived(
+    cue && solution
+      ? (solution.panels.find((p) => p.operatorName === cue.operatorName)?.activeStance ?? null)
+      : null,
+  );
+
+  const triggerRuleText = $derived.by(() => {
+    if (!cue) return null;
+    if (cue.action === "combo") {
+      return resolveInterpolatedTriggerHint(getCombatOperator(cue.operatorId || cue.operatorName), undefined, activeStance);
+    }
+    if (instruction && instruction.action !== "hold" && instruction.cue !== "on_ready") {
+      return CUE_CONDITION_LABELS[instruction.cue];
+    }
+    if (cue.action === "ultimate_p2") return "二段终结技窗口解锁后触发";
+    if (cue.action === "plunge") return "场内特殊领域存在期间触发";
+    return null;
+  });
+
+  function commitHoldDraft() {
+    if (!cue) return;
+    const curMs = instruction?.holdMs ?? 1500;
+    const parsed = Number(holdDraft);
+    const clampedMs =
+      Number.isFinite(parsed) && parsed > 0
+        ? Math.round(Math.max(200, Math.min(15000, parsed * 1000)))
+        : curMs;
+    holdDraft = (clampedMs / 1000).toFixed(1);
+    if (clampedMs !== curMs) store.patchInstruction(cue.programIndex, { holdMs: clampedMs });
+  }
+</script>
+
+{#if cue && solution}
+  <section aria-label="操作步骤详情" class={["csi-root", !ui.showStageModal && "is-docked-mob"]}>
+    <div class="csi-head">
+      <div class="csi-head-l">
+        <div class="csi-nav-pair">
+          <button type="button" disabled={cue.programIndex <= 0} aria-label="检视上一步" onclick={() => (ui.selectedStepIndex = Math.max(0, cue.programIndex - 1))}><ChevronLeft size={14} /></button>
+          <button type="button" disabled={cue.programIndex >= totalCues - 1} aria-label="检视下一步" onclick={() => (ui.selectedStepIndex = Math.min(totalCues - 1, cue.programIndex + 1))}><ChevronRight size={14} /></button>
+        </div>
+        <span class="csi-step-num font-display-num">{cue.pressNumber != null ? `#${cue.pressNumber}` : "停手"}</span>
+        {#if cue.action !== "hold"}
+          <button type="button" class="csi-op-btn" onclick={() => ui.openInspector(cue.slot)}>
+            <OperatorAvatar name={cue.operatorName} size="xs" />
+            <EnhancedImg picture={skillPicture} alt="" class="csi-sk-ic" />
+            <span class="csi-title">{cue.operatorName} {cue.actionLabel}</span>
+          </button>
+        {:else}
+          <span class="csi-op-btn is-static">
+            <OperatorAvatar name={cue.operatorName} size="xs" />
+            <span class="csi-title">{cue.operatorName} {cue.actionLabel}</span>
+          </span>
+        {/if}
+        <span class="ef-badge">{SECTION_KIND_LABELS[cue.section]}</span>
+        {#if cue.isOffField}<span class="ef-badge ef-badge--accent">后台脱手并发</span>{/if}
+      </div>
+
+      <div class="csi-head-r">
+        <button type="button" class="ef-btn ef-btn--sm" onclick={() => { ui.selectedStepIndex = cue.programIndex; ui.showStageModal = true; }}>
+          <Play size={12} /><span>从此处播放</span>
+        </button>
+        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={cue.programIndex <= 0} title="前移一位" onclick={() => { const n = store.moveInstruction(cue.programIndex, -1); if (n != null) ui.selectedStepIndex = n; }}><ArrowLeft size={13} /></button>
+        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={cue.programIndex >= totalCues - 1} title="后移一位" onclick={() => { const n = store.moveInstruction(cue.programIndex, 1); if (n != null) ui.selectedStepIndex = n; }}><ArrowRight size={13} /></button>
+        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" title="复制此步" onclick={() => { const n = store.duplicateInstruction(cue.programIndex); if (n != null) ui.selectedStepIndex = n; }}><CopyPlus size={13} /></button>
+        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon csi-del" title="删除此步" onclick={() => { ui.selectedStepIndex = store.deleteInstruction(cue.programIndex, ui.selectedStepIndex); }}><Trash2 size={13} /></button>
+        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" aria-label="关闭检视栏" onclick={() => (ui.selectedStepIndex = null)}><X size={13} /></button>
+      </div>
+    </div>
+
+    {#if cue.blockedReason}
+      <div class="csi-alert is-danger"><AlertCircle size={14} /><span>无法施放：{cue.blockedReason}</span></div>
+    {/if}
+    {#if cue.coverageWarning}
+      <div class="csi-alert is-warn"><AlertTriangle size={14} /><span>增益中断：{cue.coverageWarning}</span></div>
+    {/if}
+
+    <div class="csi-telemetry tabular-nums">
+      <div class="csi-tel-items">
+        <span>操作时间 <strong class="font-display-num">{(cue.pressElapsedMs / 1000).toFixed(2)}s - {(cue.releaseElapsedMs / 1000).toFixed(2)}s</strong></span>
+        <span>停表时间 <strong class="font-display-num">{(cue.pressCombatMs / 1000).toFixed(2)}s</strong>{#if cue.cinematicMs > 0} <small>(播片时停 {(cue.cinematicMs / 1000).toFixed(2)}s)</small>{/if}</span>
+        <span>技力 {formatSpBars(cue.spBefore)} → <strong>{formatSpBars(cue.spAfter)}</strong>{#if cue.spDeltaNote} <small>({cue.spDeltaNote})</small>{/if}</span>
+        {#if cue.totalDamage > 0}
+          <span>本步伤害 <strong class="font-display-num csi-dmg">{formatWan(cue.totalDamage)}</strong></span>
+        {/if}
+      </div>
+      <div class="csi-ult-snaps">
+        {#each store.resolvedSquad as s, idx (idx)}
+          <span class="csi-ult-chip">
+            <OperatorAvatar name={s.operatorName} size="xs" />
+            <span class="font-display-num">{Math.round(cue.ultPctAfter[idx] ?? 0)}%</span>
+          </span>
+        {/each}
+      </div>
+    </div>
+
+    <div class="csi-tags-row">
+      <div class="csi-badges">
+        {#if triggerRuleText}<span class="csi-tag is-ok"><em>触发条件</em>{triggerRuleText}</span>{/if}
+        {#if cue.cueBadge}<span class="csi-tag"><em>本步作用</em>{cue.cueBadge}</span>{/if}
+        {#each cue.enemyBadges as b, bIdx (`eb-${bIdx}`)}<span class="ef-badge">{b}</span>{/each}
+        {#each cue.coveredBuffs as bf, bfIdx (`cb-${bfIdx}`)}<span class="csi-tag is-accent">{bf}</span>{/each}
+        {#if cue.slackMs > 0 && cue.slackMs < 9000}<span class="csi-slack">覆盖余量 {cue.slackMs}ms</span>{/if}
+      </div>
+
+      {#if instruction}
+        <div class="csi-edit">
+          {#if instruction.action === "hold"}
+            <SelectMenu value={instruction.holdKind ?? "custom_duration"} options={HOLD_OPTIONS} ariaLabel="停手等待类型" surface="subtle" onchange={(holdKind) => store.patchInstruction(cue.programIndex, { holdKind })} />
+            {#if (instruction.holdKind ?? "custom_duration") === "custom_duration"}
+              <label class="csi-num-box">
+                <input type="number" min="0.2" max="15" step="0.2" aria-label="停手等待秒数" value={holdDraft}
+                  oninput={(e) => {
+                    holdDraft = (e.currentTarget as HTMLInputElement).value;
+                    const p = Number(holdDraft);
+                    if (Number.isFinite(p) && p >= 0.2 && p <= 15) store.patchInstruction(cue.programIndex, { holdMs: Math.round(p * 1000) });
+                  }}
+                  onblur={commitHoldDraft}
+                /><span>秒</span>
+              </label>
+            {/if}
+          {:else}
+            <SelectMenu value={instruction.cue} options={CUE_OPTIONS} ariaLabel="施放时机" surface="subtle"
+              onchange={(nextCue) => store.patchInstruction(cue.programIndex, {
+                cue: nextCue,
+                cueValue: nextCue === "at_inflict_stacks" || nextCue === "at_break_stacks" ? Math.max(1, instruction.cueValue || 4) : 0,
+              })}
+            />
+            {#if instruction.cue === "at_inflict_stacks" || instruction.cue === "at_break_stacks"}
+              <label class="csi-num-box">
+                <input type="number" min="1" max="4" step="1" aria-label="目标层数" value={instruction.cueValue || 4}
+                  onchange={(e) => store.patchInstruction(cue.programIndex, { cueValue: Math.max(1, Math.min(4, Number((e.currentTarget as HTMLInputElement).value) || 4)) })}
+                /><span>层</span>
+              </label>
+            {/if}
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    {#if cue.primaryBreakdown}<StepDamageBreakdown breakdown={cue.primaryBreakdown} />{/if}
+    {#if cue.reactionBreakdown}<StepDamageBreakdown breakdown={cue.reactionBreakdown} />{/if}
+  </section>
+{/if}
+
+<style>
+  .csi-root { display: flex; flex-direction: column; gap: 0.5rem; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--accent) 65%, transparent); background: var(--surface); padding: 0.625rem 0.75rem; }
+  @media (max-width: 767px) {
+    .csi-root.is-docked-mob {
+      position: fixed; inset-inline: 0.5rem; bottom: calc(3.6rem + env(safe-area-inset-bottom) + 0.35rem);
+      z-index: calc(var(--z-header) - 2); max-height: 46dvh; overflow-y: auto; border-radius: 10px; border-color: var(--accent); box-shadow: var(--shadow-popover);
+    }
+  }
+  .csi-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.5rem; }
+  .csi-head-l, .csi-head-r { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; min-width: 0; }
+  .csi-nav-pair { display: inline-flex; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); overflow: hidden; }
+  .csi-nav-pair button { display: inline-flex; width: 1.65rem; height: 1.65rem; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--ink-secondary); }
+  .csi-nav-pair button + button { border-left: 1px solid var(--border); }
+  .csi-nav-pair button:disabled { opacity: 0.35; }
+  .csi-step-num { border-radius: 3px; background: var(--ink); padding: 2px 6px; font-size: 0.75rem; font-weight: 700; color: var(--surface); }
+  .csi-op-btn { display: inline-flex; align-items: center; gap: 0.35rem; border: 0; border-radius: 4px; background: transparent; padding: 0 3px; color: var(--ink); }
+  .csi-op-btn:not(.is-static):hover { background: var(--surface-subtle); }
+  .csi-op-btn :global(.csi-sk-ic) { width: 1.25rem; height: 1.25rem; border-radius: 999px; background: #252830; padding: 2px; object-fit: contain; }
+  .csi-title { font-size: 0.875rem; font-weight: 700; }
+  .csi-del { color: var(--danger); }
+  .csi-alert { display: flex; align-items: center; gap: 0.4rem; border-radius: 4px; padding: 0.375rem 0.625rem; font-size: 0.75rem; font-weight: 600; }
+  .csi-alert.is-danger { border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); background: var(--danger-bg); color: var(--danger); }
+  .csi-alert.is-warn { border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-bg); color: var(--warn); }
+  .csi-telemetry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.75rem; color: var(--ink-secondary); }
+  .csi-tel-items { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
+  .csi-tel-items strong { color: var(--ink); }
+  .csi-tel-items small { font-size: 0.6875rem; color: var(--ink-muted); }
+  .csi-dmg { font-size: 0.875rem; font-weight: 700; }
+  .csi-ult-snaps { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+  .csi-ult-chip { display: inline-flex; align-items: center; gap: 0.25rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: var(--surface-subtle); padding: 1px 5px; font-size: 0.625rem; font-weight: 700; color: var(--ink); }
+  .csi-tags-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-top: 1px solid var(--border-subtle); padding-top: 0.45rem; font-size: 0.6875rem; }
+  .csi-badges, .csi-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+  .csi-tag { display: inline-flex; align-items: center; gap: 0.25rem; border-radius: 3px; background: var(--surface-subtle); padding: 2px 5px; font-size: 0.656rem; font-weight: 600; color: var(--ink); }
+  .csi-tag em { font-style: normal; color: var(--ink-muted); }
+  .csi-tag.is-ok { border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); background: var(--ok-bg); }
+  .csi-tag.is-ok em { color: var(--ok); }
+  .csi-tag.is-accent { background: color-mix(in srgb, var(--accent-bg) 65%, transparent); }
+  .csi-slack { font-size: 0.625rem; color: var(--ok); }
+  .csi-num-box { display: inline-flex; height: 1.75rem; align-items: center; gap: 0.25rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0 0.45rem; font-size: 0.625rem; color: var(--ink-muted); }
+  .csi-num-box input { width: 2.25rem; border: 0; background: transparent; text-align: right; font-family: var(--font-display); font-size: 0.75rem; font-weight: 700; color: var(--ink); outline: none; }
+</style>
