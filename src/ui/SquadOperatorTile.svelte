@@ -1,0 +1,154 @@
+<script lang="ts">
+  import { Check } from "@lucide/svelte";
+  import {
+    ELEMENT_COLORS,
+    ELEMENT_LABELS,
+    type SquadMemberPreview,
+  } from "#lib/combat";
+  import { rarityColorVar } from "./format";
+
+  let {
+    member,
+    size = "md",
+    showWeapon = true,
+    owned = false,
+    queued = false,
+    onSelect,
+  }: {
+    member: SquadMemberPreview;
+    size?: "sm" | "md";
+    showWeapon?: boolean;
+    owned?: boolean;
+    queued?: boolean;
+    onSelect?: () => void;
+  } = $props();
+
+  const titleText = $derived(
+    `${member.name} (${member.rarity}★ ${ELEMENT_LABELS[member.element]})${
+      member.isMainControl ? " [驻场主控]" : ""
+    }${member.weaponName ? ` / 推荐武器: ${member.weaponName}` : ""}`
+  );
+</script>
+
+{#snippet inner()}
+  <div class="tile-frame tile-frame--{size}">
+    {#if member.portrait}
+      <img src={member.portrait} alt={member.name} class="tile-portrait" decoding="async" />
+    {:else}
+      <span class="tile-fallback">{member.name.slice(0, 1)}</span>
+    {/if}
+    <span class="tile-elem" aria-hidden="true" style:background-color={ELEMENT_COLORS[member.element]}></span>
+    {#if member.isMainControl}
+      <span class="tile-tag tile-tag--main">主控</span>
+    {:else if member.isHighlightedNew}
+      <span class="tile-tag tile-tag--new">换入</span>
+    {/if}
+    {#if queued}
+      <span class="tile-check" title="已在养成队列"><Check size={10} strokeWidth={2.8} /></span>
+    {:else if owned}
+      <span class="tile-owned" title="名册已持有"></span>
+    {/if}
+    {#if showWeapon && member.weaponIcon}
+      <span
+        class={[`tile-wpn tile-wpn--${size}`, member.isLockedWeapon && "is-locked"]}
+        title={member.isLockedWeapon ? `核心绑定武器: ${member.weaponName}` : `基准武器: ${member.weaponName}`}
+      >
+        <img src={member.weaponIcon} alt={member.weaponName} decoding="async" />
+      </span>
+    {/if}
+    <span class="tile-rarity" aria-hidden="true" style:background-color={rarityColorVar(member.rarity)}></span>
+  </div>
+  <span class="tile-name ef-trunc">{member.name}</span>
+{/snippet}
+
+{#if onSelect}
+  <button
+    type="button"
+    class={["tile-root is-clickable", member.isHighlightedNew && "is-highlighted"]}
+    title={titleText}
+    onclick={(e) => {
+      e.stopPropagation();
+      onSelect();
+    }}
+  >
+    {@render inner()}
+  </button>
+{:else}
+  <div class={["tile-root", member.isHighlightedNew && "is-highlighted"]} title={titleText}>
+    {@render inner()}
+  </div>
+{/if}
+
+<style>
+  .tile-root {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.2rem;
+    min-width: 0;
+    padding: 0.25rem;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+  }
+  .tile-root.is-clickable:hover {
+    border-color: var(--border-strong);
+    background: var(--surface);
+  }
+  .tile-root.is-highlighted {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent-bg) 45%, transparent);
+  }
+  .tile-frame {
+    position: relative;
+    flex-shrink: 0;
+    overflow: hidden;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .tile-frame--sm { width: 2.5rem; height: 2.5rem; }
+  .tile-frame--md { width: 3rem; height: 3rem; }
+  .tile-portrait { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+  .tile-fallback {
+    display: flex; align-items: center; justify-content: center;
+    width: 100%; height: 100%; font-size: 0.75rem; font-weight: 700; color: var(--ink-muted);
+  }
+  .tile-elem {
+    position: absolute; top: 2px; right: 2px;
+    width: 6px; height: 6px; border-radius: 999px;
+    box-shadow: 0 0 0 1px var(--surface);
+  }
+  .tile-tag {
+    position: absolute; top: 0; left: 0;
+    padding: 0 4px; border-radius: 0 0 3px 0;
+    font-size: 9px; line-height: 13px; font-weight: 800;
+  }
+  .tile-tag--main { background: var(--accent-bright); color: var(--accent-ink); }
+  .tile-tag--new { background: var(--ink); color: var(--surface); }
+  .tile-check {
+    position: absolute; bottom: 4px; left: 2px;
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 14px; height: 14px; border-radius: 3px;
+    background: var(--ok); color: #fff;
+  }
+  .tile-owned {
+    position: absolute; bottom: 4px; left: 2px;
+    width: 6px; height: 6px; border-radius: 999px;
+    background: var(--ok); box-shadow: 0 0 0 1px var(--surface);
+  }
+  .tile-wpn {
+    position: absolute; right: 0; bottom: 2px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 3px 0 0 0; border-top: 1px solid var(--border); border-left: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    overflow: hidden;
+  }
+  .tile-wpn--sm { width: 1rem; height: 1rem; }
+  .tile-wpn--md { width: 1.25rem; height: 1.25rem; }
+  .tile-wpn.is-locked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .tile-wpn img { width: 100%; height: 100%; object-fit: contain; padding: 1px; }
+  .tile-rarity { position: absolute; inset-inline: 0; bottom: 0; height: 2px; }
+  .tile-name { max-width: 100%; font-size: 10.5px; font-weight: 600; line-height: 1.2; color: var(--ink); }
+</style>
