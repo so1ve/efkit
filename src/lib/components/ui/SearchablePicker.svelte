@@ -4,6 +4,7 @@
   import type { Snippet } from "svelte";
   import FilterChipBar, { type FilterChipOption } from "./FilterChipBar.svelte";
   import ResponsivePopover from "./ResponsivePopover.svelte";
+  import ScrollArea from "./ScrollArea.svelte";
 
   let {
     open = $bindable(false),
@@ -53,8 +54,12 @@
     onClose?: () => void;
   } = $props();
 
+  let comboboxValue = $state("");
+
   function handleSelectValue(val: string) {
+    if (!val) return;
     const found = items.find((x) => getKey(x) === val);
+    comboboxValue = "";
     if (found) onSelect(found);
   }
 </script>
@@ -75,8 +80,7 @@
   <Combobox.Root
     type="single"
     open={true}
-    allowDeselect={false}
-    value={selectedKey}
+    bind:value={comboboxValue}
     inputValue={query}
     onValueChange={handleSelectValue}
   >
@@ -85,14 +89,30 @@
         <span class="sp-search-icon" aria-hidden="true">
           <Search size={14} />
         </span>
-        <Combobox.Input
-          class="sp-search-input {query ? 'has-clear' : ''}"
-          {placeholder}
-          aria-label={title}
-          oninput={(e) => {
-            query = (e.currentTarget as HTMLInputElement).value;
-          }}
-        />
+        <Combobox.Input>
+          {#snippet child({ props })}
+            <input
+              {...props}
+              value={query}
+              class="sp-search-input {query ? 'has-clear' : ''}"
+              {placeholder}
+              aria-label={title}
+              onkeydown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  open = false;
+                  onClose?.();
+                  return;
+                }
+                (props.onkeydown as ((ev: KeyboardEvent) => void) | undefined)?.(e);
+              }}
+              oninput={(e) => {
+                query = (e.currentTarget as HTMLInputElement).value;
+                (props.oninput as ((ev: Event) => void) | undefined)?.(e);
+              }}
+            />
+          {/snippet}
+        </Combobox.Input>
         {#if query}
           <button
             type="button"
@@ -109,7 +129,10 @@
       {/if}
     </div>
 
-    <div class={["sp-list", gridColumns === 2 && "sp-list--grid"]}>
+    <ScrollArea
+      class="sp-scroll"
+      contentClass={gridColumns === 2 ? "sp-list sp-list--grid" : "sp-list"}
+    >
       {#if items.length === 0}
         <div class="ef-empty sp-empty">{emptyText}</div>
       {:else}
@@ -120,22 +143,23 @@
             value={key}
             label={getLabel(entry)}
             class="sp-item-reset"
-            onclick={() => {
-              if (active) onSelect(entry);
-            }}
           >
             {@render item({ item: entry, active })}
           </Combobox.Item>
         {/each}
       {/if}
-    </div>
+    </ScrollArea>
   </Combobox.Root>
 </ResponsivePopover>
 
 <style>
-  :global(.sp-popover) {
-    width: min(22rem, calc(100vw - 1.5rem));
-    max-height: min(460px, 76vh);
+  :global(.ef-popover-content.sp-popover) {
+    width: min(var(--sp-width, 23rem), calc(100vw - 1.5rem));
+    max-width: calc(100vw - 1rem);
+    max-height: min(
+      var(--sp-max-height, 420px),
+      var(--bits-popover-content-available-height, 76vh)
+    );
     padding: 0;
   }
   .sp-toolbar {
@@ -195,24 +219,24 @@
   .sp-search-clear:hover {
     color: var(--ink);
   }
-  .sp-list {
+  :global(.sp-scroll) {
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+  }
+  :global(.sp-list) {
     display: flex;
     flex-direction: column;
     gap: 2px;
     padding: 0.4rem;
   }
-  .sp-list--grid {
+  :global(.sp-list--grid) {
     display: grid;
     grid-template-columns: 1fr;
     gap: 0.5rem;
     align-content: start;
   }
   @media (min-width: 640px) {
-    .sp-list--grid {
+    :global(.sp-list--grid) {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }

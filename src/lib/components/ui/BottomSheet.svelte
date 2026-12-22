@@ -2,6 +2,7 @@
   import { Dialog } from "bits-ui";
   import { X } from "@lucide/svelte";
   import type { Snippet } from "svelte";
+  import ScrollArea from "./ScrollArea.svelte";
 
   let {
     open = $bindable(false),
@@ -55,9 +56,15 @@
           {@render toolbar()}
         </div>
       {/if}
-      <div class="ef-overlay-body {bodyClass}">
-        {@render children()}
-      </div>
+      {#if bodyClass.includes("ef-overlay-body--flex")}
+        <div class="ef-overlay-body {bodyClass}">
+          {@render children()}
+        </div>
+      {:else}
+        <ScrollArea class="ef-overlay-scroll" contentClass="ef-overlay-body--os {bodyClass}">
+          {@render children()}
+        </ScrollArea>
+      {/if}
       {#if footer}
         <div class="ef-overlay-footer">
           {@render footer()}

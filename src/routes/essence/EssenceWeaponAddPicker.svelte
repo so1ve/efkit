@@ -141,7 +141,7 @@
 </SearchablePicker>
 
 <style>
-  :global(.ewp-popover) { width: min(25rem, calc(100vw - 1.5rem)); max-height: min(480px, 78vh); }
+  :global(.ewp-popover) { --sp-width: 25rem; --sp-max-height: 480px; }
   .ewp-row { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.4rem 0.5rem; border-radius: 4px; font-size: 0.75rem; color: var(--ink); }
   .ewp-row:hover { background: var(--surface-subtle); }
   .ewp-row.is-picked { background: var(--accent-bg); }

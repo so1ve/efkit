@@ -181,7 +181,7 @@
   .wp-rarity { flex-shrink: 0; font-size: 0.6875rem; font-weight: 600; }
   .wp-chev { display: inline-flex; flex-shrink: 0; color: var(--ink-muted); transition: transform 0.14s ease; }
   .wp-chev.is-open { transform: rotate(180deg); }
-  :global(.wp-popover) { width: 20rem; max-height: 360px; }
+  :global(.wp-popover) { --sp-width: 20rem; --sp-max-height: 360px; }
   .wp-item {
     display: flex; align-items: center; gap: 0.5rem; width: 100%;
     padding: 0.4rem 0.5rem; border-radius: 4px; color: var(--ink); font-size: 0.75rem;

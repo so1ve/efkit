@@ -11,6 +11,7 @@
   import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
   import { formatWan } from "#lib/utils/format";
   import CueGapPill from "./CueGapPill.svelte";
+  import ScrollArea from "#lib/components/ui/ScrollArea.svelte";
   import CueOrbItem from "./CueOrbItem.svelte";
   import type { TrackRow } from "./track-rows";
 
@@ -79,7 +80,7 @@
     {/if}
   </div>
 
-  <div data-round-scroller class="crr-scroller">
+  <ScrollArea axis="x" class="crr-scroll"><div data-round-scroller class="crr-scroller">
     {#each row.indices as pIdx, posInRow (`cue-item-${pIdx}`)}
       {const cue = $derived(cueByProgramIdx.get(pIdx))}
       {#if cue}
@@ -126,7 +127,7 @@
         </div>
       {/if}
     {/each}
-  </div>
+  </div></ScrollArea>
 </div>
 
 <style>
@@ -212,14 +213,17 @@
     .crr-meta { flex-direction: column; gap: 2px; padding-left: 1.6rem; }
   }
   .crr-meta b { font-weight: 600; color: var(--ink-secondary); }
-  .crr-scroller {
-    display: flex;
+  :global(.crr-scroll) {
     min-width: 0;
     flex: 1;
+  }
+  .crr-scroller {
+    display: flex;
     align-items: flex-start;
     gap: 0.25rem;
-    overflow-x: auto;
-    padding-bottom: 2px;
+    padding-bottom: 4px;
+    width: max-content;
+    min-width: 100%;
   }
   .crr-step-wrap { display: flex; flex-shrink: 0; align-items: flex-start; gap: 0.25rem; }
 </style>

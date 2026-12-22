@@ -2,6 +2,7 @@
   import { clamp } from "#lib/utils/math";
   import { Package } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import ScrollArea from "#lib/components/ui/ScrollArea.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import { formatBuffKey, formatCueActionLabel, formatHitKey } from "#lib/i18n/combat-keys";
   import { formatBuffCoverageValue } from "#lib/i18n/combat-reports";
@@ -85,7 +86,7 @@
   }
 </script>
 
-<div class="mlt-scroll">
+<ScrollArea axis="x" class="mlt-scroll">
   <div style:min-width="{trackMinPx + 100}px">
     {#if phaseBands.length > 0}
       <div class="mlt-row mlt-row--phase">
@@ -189,10 +190,10 @@
       </div>
     {/if}
   </div>
-</div>
+</ScrollArea>
 
 <style>
-  .mlt-scroll { overflow-x: auto; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); isolation: isolate; }
+  :global(.mlt-scroll) { border-radius: 4px; border: 1px solid var(--border); background: var(--surface); isolation: isolate; }
   .mlt-row { display: flex; align-items: stretch; border-bottom: 1px solid var(--border-subtle); }
   .mlt-row--phase { background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); }
   .mlt-row.is-ctrl { background: color-mix(in srgb, var(--accent-bg) 12%, transparent); }

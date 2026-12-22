@@ -188,7 +188,7 @@
 
 <style>
   .elg-grid { gap: 0.375rem; }
-  :global(.elg-popover) { width: min(26rem, calc(100vw - 1.5rem)); max-height: min(460px, 74vh); }
+  :global(.elg-popover) { --sp-width: 26rem; --sp-max-height: 460px; }
   .elg-cand {
     display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem;
     width: 100%; border-radius: 4px; border: 1px solid var(--border-subtle);

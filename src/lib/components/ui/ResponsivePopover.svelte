@@ -4,6 +4,7 @@
   import type { Snippet } from "svelte";
   import { viewport } from "#lib/stores/viewport.svelte";
   import BottomSheet from "./BottomSheet.svelte";
+  import ScrollArea from "./ScrollArea.svelte";
 
   let {
     open = $bindable(false),
@@ -112,9 +113,15 @@
           </div>
         {/if}
         {#if hasChrome}
-          <div class={["rp-desktop-body", !scrollable && "is-flex"]}>
-            {@render children()}
-          </div>
+          {#if scrollable}
+            <ScrollArea class="rp-desktop-scroll" contentClass="rp-desktop-body-inner">
+              {@render children()}
+            </ScrollArea>
+          {:else}
+            <div class="rp-desktop-body is-flex">
+              {@render children()}
+            </div>
+          {/if}
         {:else}
           {@render children()}
         {/if}
@@ -151,6 +158,8 @@
     border-bottom: 1px solid var(--border-subtle);
     flex-shrink: 0;
   }
+  :global(.rp-desktop-scroll) { flex: 1; min-height: 0; }
+  :global(.rp-desktop-body-inner) { padding: 0.4rem; }
   .rp-desktop-body {
     flex: 1;
     min-height: 0;

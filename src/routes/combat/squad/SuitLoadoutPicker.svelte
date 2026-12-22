@@ -190,7 +190,7 @@
   .slp-name { font-weight: 600; }
   .slp-chev { display: inline-flex; flex-shrink: 0; color: var(--ink-muted); transition: transform 0.14s ease; }
   .slp-chev.is-open { transform: rotate(180deg); }
-  :global(.slp-popover) { width: 21rem; max-height: 24rem; }
+  :global(.slp-popover) { --sp-width: 21rem; --sp-max-height: 24rem; }
   .slp-row {
     display: flex; width: 100%; align-items: flex-start; gap: 0.5rem;
     border-radius: 4px; border: 1px solid transparent; padding: 0.45rem 0.5rem;

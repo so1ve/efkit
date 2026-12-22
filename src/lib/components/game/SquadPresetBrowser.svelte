@@ -150,8 +150,8 @@
 
 <style>
   :global(.spb-popover) {
-    width: min(760px, calc(100vw - 1.5rem));
-    max-height: min(640px, 80vh);
+    --sp-width: 760px;
+    --sp-max-height: 640px;
   }
   .spb-dot { width: 6px; height: 6px; border-radius: 999px; flex-shrink: 0; }
   .spb-card {

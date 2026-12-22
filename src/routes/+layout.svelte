@@ -1,4 +1,5 @@
 <script lang="ts">
+  import "overlayscrollbars/overlayscrollbars.css";
   import "#lib/styles/tokens.css";
   import "#lib/styles/base.css";
   import "#lib/styles/primitives.css";
@@ -7,6 +8,12 @@
   import { afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import { Tooltip } from "bits-ui";
+  import { onMount } from "svelte";
+  import { OverlayScrollbars } from "overlayscrollbars";
+  import {
+    EF_BODY_SCROLLBAR_OPTIONS,
+    ensureOverlayScrollbarsPlugins,
+  } from "#lib/components/ui/ScrollArea.svelte";
   import { ModeWatcher } from "mode-watcher";
   import type { Snippet } from "svelte";
   import { Toaster } from "svelte-sonner";
@@ -19,6 +26,15 @@
   let { children }: { children: Snippet } = $props();
 
   const activeRoute = $derived(resolveRouteId(page.route.id));
+
+  onMount(() => {
+    ensureOverlayScrollbarsPlugins();
+    const os = OverlayScrollbars(
+      { target: document.body, cancel: { body: null } },
+      EF_BODY_SCROLLBAR_OPTIONS,
+    );
+    return () => os.destroy();
+  });
 
   afterNavigate(({ from, to }) => {
     if (from?.url.pathname !== to?.url.pathname) {

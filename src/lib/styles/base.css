@@ -8,11 +8,14 @@
   box-sizing: border-box;
 }
 
+:where(html, body) {
+  overflow-x: clip;
+}
+
 html,
 body {
   margin: 0;
   padding: 0;
-  overflow-x: clip;
   background-color: var(--bg);
   color: var(--ink);
   font-family: var(--font-sans);
@@ -154,7 +157,24 @@ select {
   border: 0;
 }
 
-/* Custom hairline scrollbars */
+/* OverlayScrollbars unified theme (adapts to light & dark tokens automatically) */
+.os-theme-efkit {
+  box-sizing: border-box;
+  --os-size: 9px;
+  --os-padding-perpendicular: 2px;
+  --os-padding-axis: 2px;
+  --os-track-border-radius: 9px;
+  --os-handle-interactive-area-offset: 4px;
+  --os-handle-border-radius: 9px;
+  --os-handle-perpendicular-size: 5px;
+  --os-handle-perpendicular-size-hover: 7px;
+  --os-handle-perpendicular-size-active: 7px;
+  --os-handle-bg: color-mix(in srgb, var(--ink-muted) 42%, transparent);
+  --os-handle-bg-hover: color-mix(in srgb, var(--ink-secondary) 64%, transparent);
+  --os-handle-bg-active: color-mix(in srgb, var(--accent) 82%, transparent);
+}
+
+/* Fallback hairline scrollbars for non-OverlayScrollbars areas */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

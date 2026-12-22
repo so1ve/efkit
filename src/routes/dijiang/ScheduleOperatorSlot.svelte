@@ -170,7 +170,7 @@
     background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--ink-muted);
   }
   .sb-lock-btn.is-locked { color: var(--accent); }
-  :global(.sb-pop) { width: 264px; max-height: 360px; }
+  :global(.sb-pop) { --sp-width: 264px; --sp-max-height: 360px; }
   .sb-inspect-btn { width: 100%; justify-content: center; }
   .sb-cand { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; }
   .sb-loc { font-size: 0.625rem; color: var(--ink-muted); flex-shrink: 0; }

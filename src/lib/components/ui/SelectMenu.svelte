@@ -5,6 +5,7 @@
   import { viewport } from "#lib/stores/viewport.svelte";
   import BottomSheet from "./BottomSheet.svelte";
   import EnhancedImg from "./EnhancedImg.svelte";
+  import ScrollArea from "./ScrollArea.svelte";
 
   export interface SelectOption<V extends string | number = string> {
     value: V;
@@ -125,23 +126,25 @@
     </Select.Trigger>
     <Select.Portal>
       <Select.Content {align} sideOffset={4} collisionPadding={8} class="ef-select-content">
-        <Select.Viewport>
-          {#each options as opt (String(opt.value))}
-            <Select.Item value={String(opt.value)} label={opt.label} class="ef-menu-item tabular-nums">
-              {#snippet children({ selected })}
-                <span class="sel-opt-label">
-                  {#if opt.picture || opt.icon}
-                    <EnhancedImg picture={opt.picture} fallbackSrc={opt.icon} alt="" class="sel-opt-icon" />
+        <ScrollArea class="sel-scroll" contentClass="sel-vp-pad">
+          <Select.Viewport>
+            {#each options as opt (String(opt.value))}
+              <Select.Item value={String(opt.value)} label={opt.label} class="ef-menu-item tabular-nums">
+                {#snippet children({ selected })}
+                  <span class="sel-opt-label">
+                    {#if opt.picture || opt.icon}
+                      <EnhancedImg picture={opt.picture} fallbackSrc={opt.icon} alt="" class="sel-opt-icon" />
+                    {/if}
+                    <span class="ef-trunc">{opt.label}</span>
+                  </span>
+                  {#if selected}
+                    <Check size={14} />
                   {/if}
-                  <span class="ef-trunc">{opt.label}</span>
-                </span>
-                {#if selected}
-                  <Check size={14} />
-                {/if}
-              {/snippet}
-            </Select.Item>
-          {/each}
-        </Select.Viewport>
+                {/snippet}
+              </Select.Item>
+            {/each}
+          </Select.Viewport>
+        </ScrollArea>
       </Select.Content>
     </Select.Portal>
   </Select.Root>
@@ -211,6 +214,8 @@
   .sel-chev.is-open {
     transform: rotate(180deg);
   }
+  :global(.sel-scroll) { flex: 1; min-height: 0; max-height: min(300px, var(--bits-select-content-available-height, 300px)); }
+  :global(.sel-vp-pad) { padding: 0.25rem; }
   .sel-sheet-list {
     display: flex;
     flex-direction: column;

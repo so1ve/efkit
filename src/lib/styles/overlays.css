@@ -1,9 +1,13 @@
 /* Global styles for Bits UI portaled floating layers (mounted under document.body) */
 
-.ef-popover-content {
-  z-index: var(--z-popover);
+:where(.ef-popover-content) {
   max-width: min(360px, calc(100vw - 16px));
   max-height: var(--bits-popover-content-available-height, 75vh);
+  padding: 0.25rem;
+}
+
+.ef-popover-content {
+  z-index: var(--z-popover);
   overflow-y: auto;
   overscroll-behavior: contain;
   border-radius: var(--radius-md);
@@ -11,7 +15,6 @@
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-popover);
-  padding: 0.25rem;
   outline: none;
 }
 
@@ -23,17 +26,18 @@
 
 .ef-select-content {
   z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
   min-width: var(--bits-select-anchor-width, 120px);
   max-width: min(380px, calc(100vw - 16px));
   max-height: min(300px, var(--bits-select-content-available-height, 300px));
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-popover);
-  padding: 0.25rem;
+  padding: 0;
   outline: none;
 }
 
@@ -120,11 +124,20 @@
   white-space: nowrap;
 }
 
+.ef-overlay-scroll {
+  flex: 1;
+  min-height: 0;
+}
+
 .ef-overlay-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding: 0.85rem;
+}
+
+.ef-overlay-body--os {
   padding: 0.85rem;
 }
 
@@ -135,7 +148,8 @@
   overflow: hidden;
 }
 
-.ef-sheet-content .ef-overlay-body {
+.ef-sheet-content .ef-overlay-body,
+.ef-sheet-content .ef-overlay-body--os {
   padding-bottom: max(0.95rem, env(safe-area-inset-bottom));
 }
 
