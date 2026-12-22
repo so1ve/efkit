@@ -1,11 +1,7 @@
 use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
-    PaletteExtraMove, ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView,
-    standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -51,40 +47,22 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, is_phys) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
+                let atk_elem = if view.op.skills.attack.desc.contains("物理伤害") {
+            Elem::Physical
+        } else {
+            Elem::Natural
+        };
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let base_team_up = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("atk_up"))
-            .copied()
-            .unwrap_or(0.0);
-        let honey_cd_sec = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("cd"))
-            .copied()
-            .unwrap_or(20.0);
+        let base_team_up = view.talent_val(0, "atk_up", 0.0);
+        let honey_cd_sec = view.talent_val(1, "cd", 20.0);
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                if is_phys {
-                    Elem::Physical
-                } else {
-                    Elem::Natural
-                },
-            ),
+            attack_chain: view.standard_attack_chain(atk_elem),
             battle_base_mult: bb_val(&bbb, "atk_scale_display", 3.0),
             battle_per_weapon_mult: bb_val(&bbb, "atk_scale_per_weapon", 1.0),
             burn_dur_ms: (bb_val(&bbb, "duration_burning", 5.0) * 1000.0).round() as u64,
@@ -130,6 +108,20 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        state.weapons_held.hash(hasher);
+        state.weapons_on_field.hash(hasher);
+        state.hot_nature.hash(hasher);
+        state.food_on_field.hash(hasher);
+        hash_remain_bucket(state.honey_cd_ready_ms, now_ms, hasher);
+    }
+
     fn describe_moves(
         &self,
         state: &Self::State,
@@ -137,7 +129,7 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let recallable = (state.hot_nature + state.weapons_on_field).min(3);
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -146,11 +138,15 @@ impl OperatorKit for Kit {
             Cue::BattleRecallSmash,
             view.sp_block(100_000),
         );
-        battle.cue_hint = if recallable >= 3 {
-            "收武挂燃烧"
+        if recallable >= 3 {
+            battle.cue_hint = "收武挂燃烧";
+            battle.visual_tag = "burning";
+            battle.elem_hint = Some(Elem::Fire);
         } else {
-            "收武挂自然"
-        };
+            battle.cue_hint = "收武挂自然";
+            battle.visual_tag = "inflict";
+            battle.elem_hint = Some(Elem::Natural);
+        }
         out.push(battle);
 
         let combo_block = if view.my_combo_cd_remain_ms > 0 {
@@ -170,11 +166,10 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             240,
             660,
             Cue::ComboThrow,
@@ -183,7 +178,7 @@ impl OperatorKit for Kit {
         combo.cue_hint = "掷武器回技";
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -206,7 +201,7 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut pickup = LocalMoveSpec::battle(
+        let mut pickup = MoveDescriptor::battle(
             "pickup",
             "顺路拾武捡点心",
             0,
@@ -370,11 +365,9 @@ impl OperatorKit for Kit {
                     });
                 }
             }
-            CombatFact::TargetStaggered { .. } => {
-                if view.combat_ms >= state.honey_cd_ready_ms {
-                    state.food_on_field = (state.food_on_field + 1).min(4);
-                    state.honey_cd_ready_ms = view.combat_ms + self.honey_icd_ms;
-                }
+            CombatFact::TargetStaggered if view.combat_ms >= state.honey_cd_ready_ms => {
+                state.food_on_field = (state.food_on_field + 1).min(4);
+                state.honey_cd_ready_ms = view.combat_ms + self.honey_icd_ms;
             }
             _ => {}
         }
@@ -422,10 +415,7 @@ impl OperatorKit for Kit {
 impl Kit {
     fn emit_arsenal_buff(&self, stacks: u8, fx: &mut ScopedEffectEmitter<'_, Cue>) {
         let v = self.team_buff_per_stack * (stacks.min(3) as f64);
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-            "kay_team_spell_dmg",
-            "无底武器库法伤",
-            BuffKind::TeamDmg,
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_dmg("kay_team_spell_dmg", "无底武器库法伤",
             ElemFilter::AllSpell,
             v,
             self.team_buff_dur_ms,

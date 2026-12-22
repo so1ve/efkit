@@ -1,0 +1,186 @@
+mod burst;
+mod charge_loop;
+mod easy_tier;
+mod rollout;
+mod state;
+
+pub use self::burst::{BurstPolishInput, polish_program_burst_on_squad};
+pub use self::state::{SlotChargeEnvelope, SynthesizedProgram, squad_has_zero_sp_cancel_toggle};
+
+use crate::combat::api::{
+    DerivedPolicyEntry, ProgramInstruction, ResolvedRole, ScenarioMode, TargetInput, TierKey,
+};
+use crate::combat::engine::scheduler::{SimStepper, SimulationResult, execute_program};
+use crate::combat::engine::world::SquadSlotStatic;
+
+use self::burst::run_rollout_burst_beam;
+use self::charge_loop::run_stratified_charge_beam;
+use self::easy_tier::search_easy_repeating_trajectories;
+use self::rollout::calibrate_squad_potential;
+use self::state::{
+    BeamCtx, EasyTierCtx, RolloutCtx, build_policy_map, finalize_synthesized_programs,
+    prune_pareto_trajectories, squad_supports_plunge, squad_zero_sp_cancel_forms,
+};
+
+pub struct BeamSearchInput<'a> {
+    pub squad: &'a [SquadSlotStatic],
+    pub target: &'a TargetInput,
+    pub scenario: ScenarioMode,
+    pub horizon_ms: Option<u64>,
+    pub ctrl_slot: u8,
+    pub tier: TierKey,
+    pub envelopes: &'a [SlotChargeEnvelope; 4],
+    pub derived_policies: &'a [DerivedPolicyEntry],
+}
+
+fn run_hot_burst(ctx: &BeamCtx<'_>) -> Vec<SynthesizedProgram> {
+    let root = SimStepper::new(
+        ctx.squad,
+        ctx.target,
+        ScenarioMode::HotBurst,
+        ctx.horizon_ms,
+        ctx.ctrl_slot,
+        false,
+        24,
+    );
+    let bw = match ctx.tier {
+        TierKey::Easy => 12,
+        TierKey::Standard => 16,
+        TierKey::Limit => 20,
+    };
+    let full_ctx = RolloutCtx {
+        scenario: ctx.scenario,
+        tier: ctx.tier,
+        beam_width: bw,
+        max_burst_steps: 13,
+        allowed_ult_mask: ctx.full_mask,
+        envelopes: ctx.envelopes,
+        calib: &ctx.calib,
+        policy_map: &ctx.policy_map,
+    };
+    let mut trajs = run_rollout_burst_beam(root.clone(), Vec::new(), &full_ctx);
+    if ctx.core_mask != ctx.full_mask {
+        let core_ctx = RolloutCtx {
+            scenario: ctx.scenario,
+            tier: ctx.tier,
+            beam_width: (bw / 2).max(8),
+            max_burst_steps: 12,
+            allowed_ult_mask: ctx.core_mask,
+            envelopes: ctx.envelopes,
+            calib: &ctx.calib,
+            policy_map: &ctx.policy_map,
+        };
+        trajs.extend(run_rollout_burst_beam(root, Vec::new(), &core_ctx));
+    }
+    trajs = prune_pareto_trajectories(trajs, 8, &ctx.zsp_forms);
+    finalize_synthesized_programs(ctx.squad, ctx.scenario, trajs, &ctx.zsp_forms)
+}
+
+/// Full general Stratified Multi-Round Charging Beam + Rollout Burst Beam over `SimStepper`.
+pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedProgram> {
+    if input.squad.is_empty() {
+        return Vec::new();
+    }
+    let policy_map = build_policy_map(input.derived_policies);
+    let calib = calibrate_squad_potential(input.squad, input.target, input.ctrl_slot, &policy_map);
+    let n_slots = input.squad.len().min(4);
+    let full_mask = (1u8 << n_slots) - 1;
+    let core_mask = {
+        let mut m = 0u8;
+        for (i, slot) in input.squad.iter().enumerate().take(n_slots) {
+            if slot.role == ResolvedRole::PrimaryCore
+                || calib.slot_ult_value[i] > calib.burst_total_dmg * 0.06
+            {
+                m |= 1u8 << i;
+            }
+        }
+        if m == 0 { full_mask } else { m }
+    };
+    let include_plunge = squad_supports_plunge(input.squad, &policy_map);
+    let zsp_forms = squad_zero_sp_cancel_forms(input.squad);
+
+    let ctx = BeamCtx {
+        squad: input.squad,
+        target: input.target,
+        scenario: input.scenario,
+        horizon_ms: input.horizon_ms,
+        ctrl_slot: input.ctrl_slot,
+        tier: input.tier,
+        envelopes: input.envelopes,
+        calib,
+        policy_map,
+        include_plunge,
+        zsp_forms,
+        n_slots,
+        full_mask,
+        core_mask,
+    };
+
+    // 1. HotBurst: start directly in RolloutBurstBeam at t = 0
+    if ctx.scenario == ScenarioMode::HotBurst {
+        return run_hot_burst(&ctx);
+    }
+
+    // 2. Easy Tier (`省心循环`): compact repeating 1-round loop search + burst beam
+    //    Only falls back to the free-form charging beam if NO feasible repeating template exists.
+    if ctx.tier == TierKey::Easy && ctx.scenario == ScenarioMode::Sustained {
+        let mut max_effs = [1.0; 4];
+        for (i, slot_max) in max_effs.iter_mut().enumerate().take(ctx.n_slots) {
+            *slot_max = ctx.envelopes[i].max_eff;
+        }
+        let easy_ctx = EasyTierCtx {
+            squad: ctx.squad,
+            target: ctx.target,
+            scenario: ctx.scenario,
+            horizon_ms: ctx.horizon_ms,
+            ctrl_slot: ctx.ctrl_slot,
+            envelopes: ctx.envelopes,
+            calib: &ctx.calib,
+            policy_map: &ctx.policy_map,
+            include_plunge: ctx.include_plunge,
+            n_slots: ctx.n_slots,
+            max_effs,
+        };
+        let trajs = search_easy_repeating_trajectories(&easy_ctx);
+        if !trajs.is_empty() {
+            return finalize_synthesized_programs(ctx.squad, ctx.scenario, trajs, &ctx.zsp_forms);
+        }
+    }
+
+    // 3. Standard & Limit Tiers (and Timed mode): Stratified State-Space Charging Beam
+    run_stratified_charge_beam(&ctx)
+}
+
+/// Prunes un-executable generated steps ONLY for auto-synthesized candidate programs
+/// (NEVER called on user-supplied `pinned_program`!).
+pub fn sanitize_candidate_via_dry_run(
+    squad: &[SquadSlotStatic],
+    target: &TargetInput,
+    scenario: ScenarioMode,
+    horizon_ms: Option<u64>,
+    ctrl_slot: u8,
+    mut program: Vec<ProgramInstruction>,
+) -> (Vec<ProgramInstruction>, SimulationResult) {
+    for _ in 0..3 {
+        let sim = execute_program(
+            squad, target, scenario, horizon_ms, ctrl_slot, &program, false,
+        );
+        if !sim.any_blocked || program.len() <= 1 {
+            return (program, sim);
+        }
+        let mut filtered = Vec::with_capacity(program.len());
+        for (inst, &ok) in program.into_iter().zip(sim.executed_mask.iter()) {
+            if ok {
+                filtered.push(inst);
+            }
+        }
+        if filtered.is_empty() {
+            return (filtered, sim);
+        }
+        program = filtered;
+    }
+    let sim = execute_program(
+        squad, target, scenario, horizon_ms, ctrl_slot, &program, false,
+    );
+    (program, sim)
+}

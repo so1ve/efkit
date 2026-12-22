@@ -1,10 +1,7 @@
 use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
-    PhysAnomalyKind, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect,
-    WorldView, standard_attack_chain,
+    AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -35,37 +32,22 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let shockwave_bonus = view
-            .op
-            .talent_bb(1, view.elite)
-            .map(|t| {
-                let extra_waves = t.get("talent_1").copied().unwrap_or(0.0);
-                let wave_scale = t.get("atk_scale_shockwave").copied().unwrap_or(0.0);
-                if wave_scale > 0.0 {
-                    (extra_waves + 1.0) * wave_scale
-                } else {
-                    0.0
-                }
-            })
-            .unwrap_or(0.0);
+        let extra_waves = view.talent_val(1, "talent_1", 0.0);
+        let wave_scale = view.talent_val(1, "atk_scale_shockwave", 0.0);
+        let shockwave_bonus = if wave_scale > 0.0 {
+            (extra_waves + 1.0) * wave_scale
+        } else {
+            0.0
+        };
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 4.0),
             battle_sp_return: bb_val(&bbb, "atb_return_base", 30.0),
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -97,7 +79,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -107,13 +89,14 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.cue_hint = "破防开庇护";
+        battle.visual_tag = "break";
+        battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             260,
             700,
             Cue::ComboFortify,
@@ -124,7 +107,7 @@ impl OperatorKit for Kit {
         combo.cue_hint = "拦截给护盾";
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -134,6 +117,8 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "破防挂虚弱";
+        ult.visual_tag = "break";
+        ult.elem_hint = Some(Elem::Physical);
         out.push(ult);
     }
 

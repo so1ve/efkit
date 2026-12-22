@@ -2,34 +2,34 @@
 source: crates/solver/tests/combat_presets.rs
 expression: snaps
 ---
-cryst_jsspsi_lastrite:
+cryst_si_last_rite:
   easy:
     main_control: 祀
-    cycle_badge: 2轮充能+爆发 (39.4s)
-    elapsed_sec: 39.4
-    elapsed_dps_k: 70.1
-    button_presses: 22
+    cycle_badge: 2轮充能+爆发 (46.5s)
+    elapsed_sec: 46.5
+    elapsed_dps_k: 74.4
+    button_presses: 27
   standard:
     main_control: 祀
-    cycle_badge: 2轮充能+爆发 (39.4s)
-    elapsed_sec: 39.4
-    elapsed_dps_k: 70.5
-    button_presses: 22
+    cycle_badge: 2轮充能+爆发 (46.5s)
+    elapsed_sec: 46.5
+    elapsed_dps_k: 75.5
+    button_presses: 27
   limit:
     main_control: 祀
-    cycle_badge: 2轮充能+爆发 (39.4s)
-    elapsed_sec: 39.4
-    elapsed_dps_k: 71.7
-    button_presses: 22
+    cycle_badge: 2轮充能+爆发 (46.5s)
+    elapsed_sec: 46.5
+    elapsed_dps_k: 76
+    button_presses: 27
   std_loadout:
     - "祀: wpn_claym_0018 / suit_atk02"
-    - "别礼: wpn_claym_0013 / suit_burst01"
+    - "别礼: wpn_claym_0013 / suit_atk02"
     - "汤汤: wpn_pistol_0011 / suit_attri01"
     - "诀: wpn_funnel_0016 / suit_usp02 (阵诀 意)"
   std_mastery:
-    - "祀: 连携 > 战技 = 普攻"
+    - "祀: 连携 > 战技 = 终结 > 普攻"
     - "别礼: 连携 = 终结 > 战技"
-    - "汤汤: 连携 = 战技 > 终结"
+    - "汤汤: 战技 > 终结 > 连携"
     - "诀: 连携"
   std_steps:
     - "#1 祀 河山共影"
@@ -37,42 +37,47 @@ cryst_jsspsi_lastrite:
     - "#3 诀 应龙四式"
     - "#4 别礼 塞什卡的秘传"
     - "#5 别礼 噬冬"
-    - "#6 祀 成竹在胸"
-    - "#7 汤汤 河水，助我！"
+    - "#6 汤汤 河水，助我！"
+    - "#7 祀 成竹在胸"
     - "#8 别礼 塞什卡的秘传"
-    - "#9 祀 河山共影"
+    - "#9 汤汤 踏潮卷浪！"
     - "#10 诀 应龙四式"
-    - "#11 汤汤 河水，助我！"
+    - "#11 祀 河山共影"
     - "#12 别礼 噬冬"
-    - "#13 汤汤 踏潮卷浪！"
-    - "#14 别礼 塞什卡的秘传"
-    - "#15 汤汤 踏潮卷浪！"
-    - "#16 汤汤 河水，助我！"
-    - "#17 别礼 噬冬"
-    - "#18 诀 破晦"
-    - "#19 汤汤 大当家盯着呢！"
-    - "#20 别礼 临终别礼"
-    - "#21 祀 成竹在胸"
-    - "#22 祀 下落攻击"
+    - "#13 汤汤 河水，助我！"
+    - "#14 祀 起墨"
+    - "#15 祀 成竹在胸"
+    - "#16 汤汤 踏潮卷浪！"
+    - "#17 汤汤 踏潮卷浪！"
+    - "#18 诀 应龙四式"
+    - "#19 汤汤 河水，助我！"
+    - "#20 别礼 噬冬"
+    - "#21 诀 破晦"
+    - "#22 祀 谁都不许扫兴"
+    - "#23 汤汤 大当家盯着呢！"
+    - "#24 别礼 临终别礼"
+    - "#25 祀 成竹在胸"
+    - "#26 祀 下落攻击"
+    - "#27 祀 收笔"
 cryst_si_tangtang_carry:
   easy:
     main_control: 祀
-    cycle_badge: 2轮充能+爆发 (50.5s)
-    elapsed_sec: 50.5
-    elapsed_dps_k: 57
-    button_presses: 29
+    cycle_badge: 2轮充能+爆发 (53.0s)
+    elapsed_sec: 53
+    elapsed_dps_k: 56.4
+    button_presses: 30
   standard:
     main_control: 祀
     cycle_badge: 2轮充能+爆发 (53.0s)
     elapsed_sec: 53
-    elapsed_dps_k: 60.1
-    button_presses: 29
+    elapsed_dps_k: 57.8
+    button_presses: 30
   limit:
     main_control: 祀
-    cycle_badge: 2轮充能+爆发 (53.0s)
-    elapsed_sec: 53
-    elapsed_dps_k: 60.7
-    button_presses: 29
+    cycle_badge: 2轮充能+爆发 (53.2s)
+    elapsed_sec: 53.2
+    elapsed_dps_k: 58.6
+    button_presses: 30
   std_loadout:
     - "祀: wpn_claym_0018 / suit_atk02"
     - "汤汤: wpn_pistol_0011 / suit_attri01"
@@ -87,32 +92,33 @@ cryst_si_tangtang_carry:
     - "#1 梨诺 闪耀焦点"
     - "#2 祀 河山共影"
     - "#3 诀 摧玉网格"
-    - "#4 汤汤 河水，助我！"
-    - "#5 梨诺 悦心音调"
-    - "#6 祀 成竹在胸"
-    - "#7 诀 应龙四式"
+    - "#4 梨诺 悦心音调"
+    - "#5 祀 成竹在胸"
+    - "#6 诀 应龙四式"
+    - "#7 汤汤 河水，助我！"
     - "#8 汤汤 踏潮卷浪！"
     - "#9 诀 摧玉网格"
     - "#10 梨诺 悦心音调"
-    - "#11 祀 成竹在胸"
-    - "#12 诀 应龙四式"
+    - "#11 诀 应龙四式"
+    - "#12 祀 成竹在胸"
     - "#13 祀 河山共影"
     - "#14 汤汤 河水，助我！"
     - "#15 汤汤 踏潮卷浪！"
     - "#16 诀 应龙四式"
     - "#17 汤汤 踏潮卷浪！"
     - "#18 汤汤 河水，助我！"
-    - "#19 梨诺 晨星的协奏曲"
-    - "#20 祀 谁都不许扫兴"
-    - "#21 诀 破晦"
-    - "#22 汤汤 大当家盯着呢！"
-    - "#23 祀 下落攻击"
+    - "#19 祀 起墨"
+    - "#20 诀 破晦"
+    - "#21 梨诺 晨星的协奏曲"
+    - "#22 祀 谁都不许扫兴"
+    - "#23 汤汤 大当家盯着呢！"
     - "#24 梨诺 悦心音调"
-    - "#25 诀 破晦诀明"
-    - "#26 诀 摧玉网格"
-    - "#27 诀 应龙四式"
+    - "#25 祀 下落攻击"
+    - "#26 诀 破晦诀明"
+    - "#27 诀 摧玉网格"
     - "#28 梨诺 悦心音调"
     - "#29 祀 成竹在胸"
+    - "#30 诀 应龙四式"
 cryst_yvonne_freeze:
   easy:
     main_control: 伊冯
@@ -122,15 +128,15 @@ cryst_yvonne_freeze:
     button_presses: 24
   standard:
     main_control: 伊冯
-    cycle_badge: 2轮充能+爆发 (54.8s)
-    elapsed_sec: 54.8
-    elapsed_dps_k: 53.7
+    cycle_badge: 2轮充能+爆发 (54.7s)
+    elapsed_sec: 54.7
+    elapsed_dps_k: 54.9
     button_presses: 24
   limit:
     main_control: 伊冯
     cycle_badge: 2轮充能+爆发 (54.7s)
     elapsed_sec: 54.7
-    elapsed_dps_k: 54.5
+    elapsed_dps_k: 55.4
     button_presses: 24
   std_loadout:
     - "伊冯: wpn_pistol_0010 / suit_criti01"
@@ -160,32 +166,32 @@ cryst_yvonne_freeze:
     - "#15 赛希 压力测试"
     - "#16 伊冯 冰冰弹 β型"
     - "#17 诀 破晦"
-    - "#18 汤汤 河水，助我！"
-    - "#19 汤汤 大当家盯着呢！"
+    - "#18 赛希 栈溢出"
+    - "#19 汤汤 河水，助我！"
     - "#20 诀 应龙四式"
-    - "#21 赛希 栈溢出"
+    - "#21 汤汤 大当家盯着呢！"
     - "#22 伊冯 冷冻射手"
     - "#23 伊冯 下落攻击"
     - "#24 伊冯 冰冰弹 β型"
-fire_laevat_jsspsi:
+fire_laevatain_si:
   easy:
     main_control: 莱万汀
-    cycle_badge: 2轮充能+爆发 (64.8s)
-    elapsed_sec: 64.8
-    elapsed_dps_k: 70.1
-    button_presses: 30
+    cycle_badge: 2轮充能+爆发 (61.9s)
+    elapsed_sec: 61.9
+    elapsed_dps_k: 72.5
+    button_presses: 28
   standard:
     main_control: 莱万汀
-    cycle_badge: 2轮充能+爆发 (65.1s)
-    elapsed_sec: 65.1
-    elapsed_dps_k: 75.9
-    button_presses: 36
+    cycle_badge: 2轮充能+爆发 (61.9s)
+    elapsed_sec: 61.9
+    elapsed_dps_k: 72.5
+    button_presses: 28
   limit:
     main_control: 莱万汀
-    cycle_badge: 2轮充能+爆发 (65.1s)
-    elapsed_sec: 65.1
-    elapsed_dps_k: 75.9
-    button_presses: 36
+    cycle_badge: 2轮充能+爆发 (61.9s)
+    elapsed_sec: 61.9
+    elapsed_dps_k: 72.5
+    button_presses: 28
   std_loadout:
     - "莱万汀: wpn_sword_0006 / suit_fire_natr01"
     - "祀: wpn_claym_0018 / suit_atk02"
@@ -194,7 +200,7 @@ fire_laevat_jsspsi:
   std_mastery:
     - "莱万汀: 终结 = 战技 > 普攻 = 连携"
     - "祀: 连携 = 战技 = 终结"
-    - "卡缪: 连携 > 终结 = 战技"
+    - "卡缪: 连携 > 战技 = 终结"
     - "诀: 连携"
   std_steps:
     - "#1 祀 河山共影"
@@ -211,28 +217,20 @@ fire_laevat_jsspsi:
     - "#12 祀 成竹在胸"
     - "#13 卡缪 锥心之棘"
     - "#14 祀 起墨"
-    - "#15 莱万汀 焚灭"
+    - "#15 卡缪 驱火焚影"
     - "#16 莱万汀 焚灭 满熔火"
-    - "#17 祀 收笔"
-    - "#18 莱万汀 沸腾"
-    - "#19 卡缪 猩红坠雨"
-    - "#20 卡缪 追猎"
-    - "#21 诀 破晦"
-    - "#22 祀 谁都不许扫兴"
-    - "#23 祀 河山共影"
-    - "#24 祀 起墨"
-    - "#25 祀 成竹在胸"
-    - "#26 莱万汀 沸腾"
-    - "#27 莱万汀 黄昏"
+    - "#17 诀 破晦"
+    - "#18 卡缪 猩红坠雨"
+    - "#19 卡缪 追猎"
+    - "#20 祀 谁都不许扫兴"
+    - "#21 莱万汀 沸腾"
+    - "#22 祀 河山共影"
+    - "#23 祀 起墨"
+    - "#24 祀 成竹在胸"
+    - "#25 莱万汀 沸腾"
+    - "#26 莱万汀 黄昏"
+    - "#27 莱万汀 焚灭 强化"
     - "#28 莱万汀 焚灭 强化"
-    - "#29 诀 破晦诀明"
-    - "#30 莱万汀 焚灭 强化"
-    - "#31 莱万汀 焚灭 强化"
-    - "#32 祀 收笔"
-    - "#33 莱万汀 沸腾"
-    - "#34 祀 成竹在胸"
-    - "#35 卡缪 锥心之棘"
-    - "#36 诀 应龙四式"
 hybrid_rossi_dual_combo:
   easy:
     main_control: 洛茜
@@ -242,25 +240,25 @@ hybrid_rossi_dual_combo:
     button_presses: 20
   standard:
     main_control: 洛茜
-    cycle_badge: 4轮充能+爆发 (37.4s)
-    elapsed_sec: 37.4
-    elapsed_dps_k: 52.3
-    button_presses: 20
+    cycle_badge: 4轮充能+爆发 (39.7s)
+    elapsed_sec: 39.7
+    elapsed_dps_k: 49.1
+    button_presses: 23
   limit:
     main_control: 洛茜
-    cycle_badge: 4轮充能+爆发 (37.4s)
-    elapsed_sec: 37.4
-    elapsed_dps_k: 52.3
-    button_presses: 20
+    cycle_badge: 4轮充能+爆发 (39.7s)
+    elapsed_sec: 39.7
+    elapsed_dps_k: 49.1
+    button_presses: 23
   std_loadout:
     - "洛茜: wpn_sword_0022 / suit_criti01"
     - "佩丽卡: wpn_funnel_0009 / suit_pulse_cryst01"
-    - "卡缪: wpn_lance_0017 / suit_atb01"
-    - "安塔尔: wpn_funnel_0016 / suit_pulse_cryst01"
+    - "卡缪: wpn_lance_0015 / suit_atb01"
+    - "安塔尔: wpn_funnel_0016 / suit_atk02"
   std_mastery:
-    - "洛茜: 终结 > 连携 = 普攻 > 战技"
-    - "佩丽卡: 连携 > 终结"
-    - "卡缪: 连携 > 战技"
+    - "洛茜: 终结 = 普攻 = 连携 > 战技"
+    - "佩丽卡: 连携 > 终结 > 战技"
+    - "卡缪: 连携 > 终结 > 战技"
     - "安塔尔: 连携 > 终结"
   std_steps:
     - "#1 洛茜 血红之影"
@@ -280,9 +278,122 @@ hybrid_rossi_dual_combo:
     - "#15 洛茜 血红之影"
     - "#16 佩丽卡 协议ω 雷击"
     - "#17 安塔尔 磁暴试验场"
-    - "#18 安塔尔 超频时刻"
-    - "#19 洛茜 “利爪”奇袭"
-    - "#20 佩丽卡 协议ε 70.41κ"
+    - "#18 卡缪 猩红坠雨"
+    - "#19 安塔尔 超频时刻"
+    - "#20 卡缪 追猎"
+    - "#21 洛茜 “利爪”奇袭"
+    - "#22 佩丽卡 协议ε 70.41κ"
+    - "#23 佩丽卡 协议ω 雷击"
+natural_arcane_main:
+  easy:
+    main_control: 诀
+    cycle_badge: 3轮充能+爆发 (52.5s)
+    elapsed_sec: 52.5
+    elapsed_dps_k: 75.6
+    button_presses: 28
+  standard:
+    main_control: 诀
+    cycle_badge: 3轮充能+爆发 (52.5s)
+    elapsed_sec: 52.5
+    elapsed_dps_k: 75.6
+    button_presses: 28
+  limit:
+    main_control: 诀
+    cycle_badge: 3轮充能+爆发 (52.2s)
+    elapsed_sec: 52.2
+    elapsed_dps_k: 79.3
+    button_presses: 29
+  std_loadout:
+    - "诀: wpn_funnel_0016 / suit_burst01 (阵诀 智)"
+    - "佩丽卡: wpn_funnel_0009 / suit_pulse_cryst01"
+    - "洁尔佩塔: wpn_funnel_0016 / suit_atb01"
+    - "梨诺: wpn_lance_0014 / suit_atb01"
+  std_mastery:
+    - "诀: 终结 > 连携 = 普攻 = 战技"
+    - "佩丽卡: 终结 > 连携"
+    - "洁尔佩塔: 终结 > 连携"
+    - "梨诺: 终结 > 连携 > 战技"
+  std_steps:
+    - "#1 梨诺 闪耀焦点"
+    - "#2 佩丽卡 即时协议 闪链"
+    - "#3 诀 摧玉网格"
+    - "#4 梨诺 悦心音调"
+    - "#5 洁尔佩塔 秘杖 矩阵位移"
+    - "#6 诀 应龙四式"
+    - "#7 诀 摧玉网格 引爆囹圄"
+    - "#8 诀 摧玉网格"
+    - "#9 佩丽卡 协议ω 雷击"
+    - "#10 梨诺 悦心音调"
+    - "#11 诀 摧玉网格"
+    - "#12 佩丽卡 即时协议 闪链"
+    - "#13 梨诺 悦心音调"
+    - "#14 诀 应龙四式"
+    - "#15 洁尔佩塔 秘杖 矩阵位移"
+    - "#16 诀 摧玉网格"
+    - "#17 佩丽卡 协议ω 雷击"
+    - "#18 梨诺 悦心音调"
+    - "#19 诀 破晦"
+    - "#20 梨诺 晨星的协奏曲"
+    - "#21 洁尔佩塔 秘杖 矩阵位移"
+    - "#22 洁尔佩塔 秘杖 重力场"
+    - "#23 佩丽卡 即时协议 闪链"
+    - "#24 佩丽卡 协议ε 70.41κ"
+    - "#25 梨诺 悦心音调"
+    - "#26 诀 破晦诀明"
+    - "#27 诀 应龙四式"
+    - "#28 诀 摧玉网格 引爆囹圄"
+natural_kay_jet_offmeta:
+  easy:
+    main_control: 提弗洛斯
+    cycle_badge: 2轮充能+爆发 (35.8s)
+    elapsed_sec: 35.8
+    elapsed_dps_k: 92.8
+    button_presses: 22
+  standard:
+    main_control: 提弗洛斯
+    cycle_badge: 2轮充能+爆发 (35.8s)
+    elapsed_sec: 35.8
+    elapsed_dps_k: 94.1
+    button_presses: 22
+  limit:
+    main_control: 提弗洛斯
+    cycle_badge: 2轮充能+爆发 (39.1s)
+    elapsed_sec: 39.1
+    elapsed_dps_k: 103.7
+    button_presses: 26
+  std_loadout:
+    - "提弗洛斯: wpn_funnel_0019 / suit_spellburst"
+    - "小刻: wpn_lance_0011 / suit_atb01"
+    - "诀: wpn_funnel_0016 / suit_usp02 (阵诀 意)"
+    - "梨诺: wpn_lance_0014 / suit_pulse_cryst01"
+  std_mastery:
+    - "提弗洛斯: 连携 > 战技 = 终结 > 普攻"
+    - "小刻: 连携"
+    - "诀: 连携"
+    - "梨诺: 终结 > 战技 > 连携"
+  std_steps:
+    - "#1 梨诺 闪耀焦点"
+    - "#2 小刻 “很重地打”"
+    - "#3 提弗洛斯 风矢穿林"
+    - "#4 诀 应龙四式"
+    - "#5 梨诺 悦心音调"
+    - "#6 小刻 “很快地砸”"
+    - "#7 提弗洛斯 野棘丛生"
+    - "#8 提弗洛斯 风矢穿林"
+    - "#9 小刻 “很快地砸”"
+    - "#10 提弗洛斯 风矢穿林"
+    - "#11 提弗洛斯 风矢穿林"
+    - "#12 小刻 “很重地打”"
+    - "#13 小刻 “很快地砸”"
+    - "#14 诀 应龙四式"
+    - "#15 提弗洛斯 野棘丛生"
+    - "#16 提弗洛斯 风矢穿林"
+    - "#17 梨诺 悦心音调"
+    - "#18 小刻 “很快地砸”"
+    - "#19 小刻 顺路拾武捡点心"
+    - "#20 诀 破晦"
+    - "#21 梨诺 晨星的协奏曲"
+    - "#22 提弗洛斯 冰山呼告"
 natural_typhoeus_super:
   easy:
     main_control: 提弗洛斯
@@ -341,146 +452,25 @@ natural_typhoeus_super:
     - "#26 提弗洛斯 冰山呼告"
     - "#27 小刻 “很快地砸”"
     - "#28 小刻 顺路拾武捡点心"
-nature_jet_offmeta:
-  easy:
-    main_control: 提弗洛斯
-    cycle_badge: 3轮充能+爆发 (50.7s)
-    elapsed_sec: 50.7
-    elapsed_dps_k: 96
-    button_presses: 31
-  standard:
-    main_control: 提弗洛斯
-    cycle_badge: 3轮充能+爆发 (52.9s)
-    elapsed_sec: 52.9
-    elapsed_dps_k: 96.4
-    button_presses: 33
-  limit:
-    main_control: 提弗洛斯
-    cycle_badge: 3轮充能+爆发 (50.1s)
-    elapsed_sec: 50.1
-    elapsed_dps_k: 109.3
-    button_presses: 34
-  std_loadout:
-    - "提弗洛斯: wpn_funnel_0019 / suit_spellburst"
-    - "小刻: wpn_lance_0011 / suit_atb01"
-    - "诀: wpn_funnel_0016 / suit_usp02 (阵诀 意)"
-    - "梨诺: wpn_lance_0014 / suit_atb01"
-  std_mastery:
-    - "提弗洛斯: 连携 > 战技 = 普攻 > 终结"
-    - "小刻: 战技 = 连携"
-    - "诀: 连携"
-    - "梨诺: 连携 > 终结 > 战技"
-  std_steps:
-    - "#1 梨诺 闪耀焦点"
-    - "#2 小刻 “很重地打”"
-    - "#3 提弗洛斯 风矢穿林"
-    - "#4 诀 应龙四式"
-    - "#5 梨诺 悦心音调"
-    - "#6 小刻 “很快地砸”"
-    - "#7 提弗洛斯 野棘丛生"
-    - "#8 提弗洛斯 风矢穿林"
-    - "#9 小刻 “很快地砸”"
-    - "#10 提弗洛斯 风矢穿林"
-    - "#11 提弗洛斯 风矢穿林"
-    - "#12 小刻 “很重地打”"
-    - "#13 小刻 “很快地砸”"
-    - "#14 诀 应龙四式"
-    - "#15 提弗洛斯 野棘丛生"
-    - "#16 提弗洛斯 风矢穿林"
-    - "#17 梨诺 悦心音调"
-    - "#18 小刻 “很快地砸”"
-    - "#19 提弗洛斯 风矢穿林"
-    - "#20 小刻 “很快地砸”"
-    - "#21 小刻 “很重地打”"
-    - "#22 梨诺 悦心音调"
-    - "#23 诀 应龙四式"
-    - "#24 小刻 “很快地砸”"
-    - "#25 提弗洛斯 风矢穿林"
-    - "#26 提弗洛斯 野棘丛生"
-    - "#27 梨诺 悦心音调"
-    - "#28 诀 破晦"
-    - "#29 提弗洛斯 冰山呼告"
-    - "#30 梨诺 晨星的协奏曲"
-    - "#31 小刻 “很快地砸”"
-    - "#32 小刻 顺路拾武捡点心"
-    - "#33 小刻 “很重地打”"
-nature_jue_main:
-  easy:
-    main_control: 诀
-    cycle_badge: 3轮充能+爆发 (52.5s)
-    elapsed_sec: 52.5
-    elapsed_dps_k: 75.6
-    button_presses: 28
-  standard:
-    main_control: 诀
-    cycle_badge: 3轮充能+爆发 (52.5s)
-    elapsed_sec: 52.5
-    elapsed_dps_k: 75.6
-    button_presses: 28
-  limit:
-    main_control: 诀
-    cycle_badge: 3轮充能+爆发 (52.5s)
-    elapsed_sec: 52.5
-    elapsed_dps_k: 75.6
-    button_presses: 28
-  std_loadout:
-    - "诀: wpn_funnel_0016 / suit_burst01 (阵诀 智)"
-    - "佩丽卡: wpn_funnel_0009 / suit_pulse_cryst01"
-    - "洁尔佩塔: wpn_funnel_0016 / suit_atb01"
-    - "梨诺: wpn_lance_0014 / suit_atb01"
-  std_mastery:
-    - "诀: 终结 > 连携 = 普攻 = 战技"
-    - "佩丽卡: 终结 > 连携"
-    - "洁尔佩塔: 终结 > 连携"
-    - "梨诺: 终结 > 连携 > 战技"
-  std_steps:
-    - "#1 梨诺 闪耀焦点"
-    - "#2 佩丽卡 即时协议 闪链"
-    - "#3 诀 摧玉网格"
-    - "#4 梨诺 悦心音调"
-    - "#5 洁尔佩塔 秘杖 矩阵位移"
-    - "#6 诀 应龙四式"
-    - "#7 诀 摧玉网格 引爆囹圄"
-    - "#8 诀 摧玉网格"
-    - "#9 佩丽卡 协议ω 雷击"
-    - "#10 梨诺 悦心音调"
-    - "#11 诀 摧玉网格"
-    - "#12 佩丽卡 即时协议 闪链"
-    - "#13 梨诺 悦心音调"
-    - "#14 诀 应龙四式"
-    - "#15 洁尔佩塔 秘杖 矩阵位移"
-    - "#16 诀 摧玉网格"
-    - "#17 佩丽卡 协议ω 雷击"
-    - "#18 梨诺 悦心音调"
-    - "#19 诀 破晦"
-    - "#20 梨诺 晨星的协奏曲"
-    - "#21 洁尔佩塔 秘杖 矩阵位移"
-    - "#22 洁尔佩塔 秘杖 重力场"
-    - "#23 佩丽卡 即时协议 闪链"
-    - "#24 佩丽卡 协议ε 70.41κ"
-    - "#25 梨诺 悦心音调"
-    - "#26 诀 破晦诀明"
-    - "#27 诀 应龙四式"
-    - "#28 诀 摧玉网格 引爆囹圄"
-phys_lifeng_pograni:
+phys_lifeng_pogranichnik:
   easy:
     main_control: 管理员
-    cycle_badge: 3轮充能+爆发 (40.6s)
-    elapsed_sec: 40.6
-    elapsed_dps_k: 52.8
-    button_presses: 21
+    cycle_badge: 3轮充能+爆发 (40.5s)
+    elapsed_sec: 40.5
+    elapsed_dps_k: 53.5
+    button_presses: 22
   standard:
     main_control: 管理员
-    cycle_badge: 3轮充能+爆发 (40.6s)
-    elapsed_sec: 40.6
-    elapsed_dps_k: 54
-    button_presses: 21
+    cycle_badge: 3轮充能+爆发 (40.5s)
+    elapsed_sec: 40.5
+    elapsed_dps_k: 54.7
+    button_presses: 22
   limit:
     main_control: 管理员
-    cycle_badge: 3轮充能+爆发 (40.6s)
-    elapsed_sec: 40.6
-    elapsed_dps_k: 54
-    button_presses: 21
+    cycle_badge: 3轮充能+爆发 (40.5s)
+    elapsed_sec: 40.5
+    elapsed_dps_k: 54.7
+    button_presses: 22
   std_loadout:
     - "管理员: wpn_sword_0021 / suit_crush_fracture"
     - "陈千语: wpn_sword_0011 / suit_atk02"
@@ -489,7 +479,7 @@ phys_lifeng_pograni:
   std_mastery:
     - "管理员: 普攻 > 终结 > 连携 > 战技"
     - "陈千语: 连携 > 终结"
-    - "黎风: 战技 = 连携 > 终结"
+    - "黎风: 战技 > 连携 > 终结"
     - "骏卫: 连携 = 战技"
   std_steps:
     - "#1 黎风 荡浊身"
@@ -508,40 +498,41 @@ phys_lifeng_pograni:
     - "#14 骏卫 盈月邀击"
     - "#15 黎风 荡浊身"
     - "#16 管理员 构成序列"
-    - "#17 黎风 忿怒相"
-    - "#18 黎风 不动心"
+    - "#17 陈千语 见天河"
+    - "#18 黎风 忿怒相"
     - "#19 管理员 锁闭序列"
     - "#20 陈千语 冽风霜"
     - "#21 管理员 轰击序列"
-phys_mifu_minghe_crush:
+    - "#22 黎风 不动心"
+phys_mifu_argent_flow_crush:
   easy:
     main_control: 弭弗
-    cycle_badge: 2轮充能+爆发 (58.8s)
-    elapsed_sec: 58.8
-    elapsed_dps_k: 64.3
-    button_presses: 28
+    cycle_badge: 2轮充能+爆发 (38.3s)
+    elapsed_sec: 38.3
+    elapsed_dps_k: 61.4
+    button_presses: 19
   standard:
     main_control: 弭弗
-    cycle_badge: 2轮充能+爆发 (59.2s)
-    elapsed_sec: 59.2
-    elapsed_dps_k: 64.8
-    button_presses: 29
+    cycle_badge: 2轮充能+爆发 (38.7s)
+    elapsed_sec: 38.7
+    elapsed_dps_k: 62.3
+    button_presses: 20
   limit:
     main_control: 弭弗
-    cycle_badge: 2轮充能+爆发 (59.2s)
-    elapsed_sec: 59.2
-    elapsed_dps_k: 64.8
-    button_presses: 29
+    cycle_badge: 2轮充能+爆发 (38.7s)
+    elapsed_sec: 38.7
+    elapsed_dps_k: 62.3
+    button_presses: 20
   std_loadout:
-    - "弭弗: wpn_claym_0017 / suit_phy01"
+    - "弭弗: wpn_claym_0017 / scatter"
     - "明河: wpn_sword_0025 / suit_pulse_cryst01"
-    - "陈千语: wpn_sword_0011 / suit_phy01"
-    - "骏卫: wpn_sword_0013 / suit_atb01"
+    - "陈千语: wpn_sword_0011 / suit_atk02"
+    - "骏卫: wpn_sword_0012 / suit_atb01"
   std_mastery:
-    - "弭弗: 普攻 > 终结 = 战技 = 连携"
-    - "明河: 战技 = 终结 > 连携"
+    - "弭弗: 普攻 > 终结 = 战技"
+    - "明河: 终结 > 战技 > 连携"
     - "陈千语: 终结 = 连携"
-    - "骏卫: 连携 = 战技 = 终结"
+    - "骏卫: 战技 > 连携"
   std_steps:
     - "#1 弭弗 清波三艺 断云"
     - "#2 骏卫 粉碎阵线"
@@ -556,50 +547,41 @@ phys_mifu_minghe_crush:
     - "#11 弭弗 清波三艺 追形"
     - "#12 明河 星移"
     - "#13 明河 奔霆"
-    - "#14 陈千语 归穹宇"
+    - "#14 骏卫 粉碎阵线"
     - "#15 陈千语 见天河"
-    - "#16 骏卫 粉碎阵线"
-    - "#17 弭弗 拳出无悔"
-    - "#18 骏卫 盈月邀击"
-    - "#19 骏卫 粉碎阵线"
+    - "#16 明河 裂天"
+    - "#17 骏卫 盈月邀击"
+    - "#18 弭弗 绝心"
+    - "#19 陈千语 冽风霜"
     - "#20 弭弗 清波三艺 追形"
-    - "#21 明河 星移"
-    - "#22 明河 奔霆"
-    - "#23 弭弗 绝心"
-    - "#24 骏卫 盾卫旗队，上前"
-    - "#25 陈千语 见天河"
-    - "#26 陈千语 冽风霜"
-    - "#27 明河 裂天"
-    - "#28 弭弗 清波三艺 追形"
-    - "#29 骏卫 盈月邀击"
-pulse_zhuangfy_conduct:
+pulse_zhuang_fangyi_conduct:
   easy:
     main_control: 庄方宜
-    cycle_badge: 3轮充能+爆发 (79.7s)
-    elapsed_sec: 79.7
-    elapsed_dps_k: 86.6
-    button_presses: 37
+    cycle_badge: 3轮充能+爆发 (70.7s)
+    elapsed_sec: 70.7
+    elapsed_dps_k: 95.5
+    button_presses: 34
   standard:
     main_control: 庄方宜
-    cycle_badge: 2轮充能+爆发 (57.0s)
-    elapsed_sec: 57
-    elapsed_dps_k: 90.8
-    button_presses: 28
+    cycle_badge: 3轮充能+爆发 (70.7s)
+    elapsed_sec: 70.7
+    elapsed_dps_k: 95.5
+    button_presses: 34
   limit:
     main_control: 庄方宜
-    cycle_badge: 2轮充能+爆发 (57.0s)
-    elapsed_sec: 57
-    elapsed_dps_k: 91
-    button_presses: 29
+    cycle_badge: 3轮充能+爆发 (70.7s)
+    elapsed_sec: 70.7
+    elapsed_dps_k: 95.6
+    button_presses: 34
   std_loadout:
-    - "庄方宜: wpn_funnel_0015 / suit_pulse_cryst01"
-    - "佩丽卡: wpn_funnel_0014 / scatter"
+    - "庄方宜: wpn_funnel_0015 / suit_expend_spell01"
+    - "佩丽卡: wpn_funnel_0016 / suit_atb01"
     - "诀: wpn_funnel_0016 / suit_usp02 (阵诀 意)"
-    - "梨诺: wpn_lance_0014 / suit_heal01"
+    - "梨诺: wpn_lance_0014 / scatter"
   std_mastery:
-    - "庄方宜: 战技 > 连携 > 终结 > 普攻"
-    - "佩丽卡: 连携"
-    - "诀: 终结 = 连携"
+    - "庄方宜: 战技 > 终结 > 连携 = 普攻"
+    - "佩丽卡: 终结 = 连携"
+    - "诀: 连携 = 终结"
     - "梨诺: 终结 > 连携"
   std_steps:
     - "#1 梨诺 闪耀焦点"
@@ -611,23 +593,29 @@ pulse_zhuangfy_conduct:
     - "#7 庄方宜 惊霆诀"
     - "#8 佩丽卡 即时协议 闪链"
     - "#9 梨诺 悦心音调"
-    - "#10 佩丽卡 协议ω 雷击"
-    - "#11 诀 应龙四式"
-    - "#12 庄方宜 一息万变"
-    - "#13 梨诺 悦心音调"
-    - "#14 庄方宜 惊霆诀"
-    - "#15 庄方宜 惊霆诀"
-    - "#16 佩丽卡 即时协议 闪链"
+    - "#10 庄方宜 惊霆诀"
+    - "#11 佩丽卡 协议ω 雷击"
+    - "#12 诀 应龙四式"
+    - "#13 庄方宜 一息万变"
+    - "#14 梨诺 悦心音调"
+    - "#15 佩丽卡 即时协议 闪链"
+    - "#16 庄方宜 惊霆诀"
     - "#17 梨诺 悦心音调"
-    - "#18 诀 破晦"
-    - "#19 梨诺 晨星的协奏曲"
-    - "#20 庄方宜 万钧风雷"
-    - "#21 庄方宜 惊霆诀 免费"
-    - "#22 庄方宜 惊霆诀 天理合真"
-    - "#23 庄方宜 一息万变"
-    - "#24 庄方宜 惊霆诀 天理合真"
-    - "#25 诀 破晦诀明"
-    - "#26 庄方宜 一息万变"
-    - "#27 庄方宜 惊霆诀 天理合真"
-    - "#28 庄方宜 一息万变"
+    - "#18 佩丽卡 协议ω 雷击"
+    - "#19 庄方宜 惊霆诀"
+    - "#20 庄方宜 一息万变"
+    - "#21 梨诺 悦心音调"
+    - "#22 佩丽卡 即时协议 闪链"
+    - "#23 诀 破晦"
+    - "#24 梨诺 晨星的协奏曲"
+    - "#25 佩丽卡 协议ε 70.41κ"
+    - "#26 庄方宜 万钧风雷"
+    - "#27 庄方宜 惊霆诀 免费"
+    - "#28 庄方宜 惊霆诀 天理合真"
+    - "#29 庄方宜 一息万变"
+    - "#30 庄方宜 惊霆诀 天理合真"
+    - "#31 庄方宜 一息万变"
+    - "#32 诀 破晦诀明"
+    - "#33 庄方宜 惊霆诀 天理合真"
+    - "#34 庄方宜 一息万变"
     - "[hold] 提前切出"

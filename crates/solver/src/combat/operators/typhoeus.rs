@@ -1,25 +1,26 @@
 use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock,
+    MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
+    TeamStaticView, WorldEffect, WorldView,
 };
+
+const TIMER_AIRBORNE: u8 = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub revelation: u8,
     pub arrows: u8,
     pub ult_rain_charges: u8,
-    pub airborne_gen: u16,
     pub airborne_shots_left: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     BattleTakeoff,
-    AirborneShot { air_gen: u16, shot_idx: u8 },
+    AirborneShot(u8),
     ComboConvertArrows,
     UltArrowStorm,
 }
@@ -27,10 +28,10 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    battle_takeoff_label: &'static str,
-    aerial_shot_label: &'static str,
-    battle_fifth_label: &'static str,
-    ult_rain_label: &'static str,
+    battle_takeoff_label: SkillLabel,
+    aerial_shot_label: SkillLabel,
+    battle_fifth_label: SkillLabel,
+    ult_rain_label: SkillLabel,
     attack_chain: AttackChainSpec,
     enter_revelation: u8,
     takeoff_mult: f64,
@@ -56,28 +57,15 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let f1 = view.bb(SkillSlotKey::Battle, 3);
         let f5 = view.bb(SkillSlotKey::Battle, 7);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let enter_rev = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("energy_enterfight"))
-            .copied()
-            .unwrap_or(1.0)
-            .round() as u8;
-        let arrow_enh = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("atk_scale_enhence"))
-            .copied()
-            .unwrap_or(1.2);
+        let enter_rev = view.talent_val(0, "energy_enterfight", 1.0).round() as u8;
+        let arrow_enh = view.talent_val(0, "atk_scale_enhence", 1.2);
         let p5_ult_mult = bb_val(
             &ubb,
             "potential_damge_up",
@@ -90,14 +78,7 @@ impl OperatorKit for Kit {
             aerial_shot_label: view.battle_sub("空射"),
             battle_fifth_label: view.battle_sub("终矢"),
             ult_rain_label: view.ult_sub("箭雨"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Natural,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Natural),
             enter_revelation: enter_rev.min(8),
             takeoff_mult: bb_val(&bbb, "atk_scale", 0.5),
             shot14_mult: bb_val(&f1, "atk_scale_base", 0.65),
@@ -143,7 +124,6 @@ impl OperatorKit for Kit {
             },
             arrows: if start.hot_start { 2 } else { 0 },
             ult_rain_charges: 0,
-            airborne_gen: 0,
             airborne_shots_left: 0,
         }
     }
@@ -154,7 +134,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -182,20 +162,20 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            false,
             260,
             740,
             Cue::ComboConvertArrows,
             combo_block,
         );
+        combo.consumes_combo_prompt = false;
         combo.cue_hint = "充能转猎矢";
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -217,15 +197,11 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleTakeoff => {
-                let next_gen = state.airborne_gen.wrapping_add(1).max(1);
-                state.airborne_gen = next_gen;
                 state.airborne_shots_left = 5;
                 if self.float_atk_up > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
                         "typhoeus_float_atk",
                         "浮空攻刃",
-                        BuffKind::SelfAtk,
-                        ElemFilter::All,
                         self.float_atk_up,
                         4_000,
                     )));
@@ -237,16 +213,10 @@ impl OperatorKit for Kit {
                     self.battle_takeoff_label,
                     0.0,
                 )));
-                fx.schedule_cue(
-                    380,
-                    Cue::AirborneShot {
-                        air_gen: next_gen,
-                        shot_idx: 1,
-                    },
-                );
+                fx.schedule_named_cue(TIMER_AIRBORNE, 380, Cue::AirborneShot(1));
             }
-            Cue::AirborneShot { air_gen, shot_idx } => {
-                if air_gen != state.airborne_gen || state.airborne_shots_left == 0 {
+            Cue::AirborneShot(shot_idx) => {
+                if state.airborne_shots_left == 0 {
                     return;
                 }
                 state.airborne_shots_left -= 1;
@@ -341,13 +311,7 @@ impl OperatorKit for Kit {
                 }
                 if state.airborne_shots_left > 0 && shot_idx < 5 {
                     let delay = if shot_idx == 4 { 400 } else { 380 };
-                    fx.schedule_cue(
-                        delay,
-                        Cue::AirborneShot {
-                            air_gen,
-                            shot_idx: shot_idx + 1,
-                        },
-                    );
+                    fx.schedule_named_cue(TIMER_AIRBORNE, delay, Cue::AirborneShot(shot_idx + 1));
                 }
             }
             Cue::ComboConvertArrows => {
@@ -356,26 +320,16 @@ impl OperatorKit for Kit {
                 state.revelation = 0;
                 // Per catalog: 野棘丛生 resets aerial normal attack count while airborne.
                 if state.airborne_shots_left > 0 {
-                    let next_gen = state.airborne_gen.wrapping_add(1).max(1);
-                    state.airborne_gen = next_gen;
                     state.airborne_shots_left = 5;
                     if self.float_atk_up > 0.0 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
                             "typhoeus_float_atk",
                             "浮空攻刃",
-                            BuffKind::SelfAtk,
-                            ElemFilter::All,
                             self.float_atk_up,
                             4_000,
                         )));
                     }
-                    fx.schedule_cue(
-                        380,
-                        Cue::AirborneShot {
-                            air_gen: next_gen,
-                            shot_idx: 1,
-                        },
-                    );
+                    fx.schedule_named_cue(TIMER_AIRBORNE, 380, Cue::AirborneShot(1));
                 }
                 let mut hit = HitOrder::new(
                     Elem::Natural,
@@ -396,15 +350,11 @@ impl OperatorKit for Kit {
                 state.arrows = (state.arrows + self.arrows_given).min(4);
                 state.ult_rain_charges = 5;
                 // Per catalog: 冰山呼告 enters airborne state and resets aerial normal attack count to 5.
-                let next_gen = state.airborne_gen.wrapping_add(1).max(1);
-                state.airborne_gen = next_gen;
                 state.airborne_shots_left = 5;
                 if self.float_atk_up > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
                         "typhoeus_float_atk",
                         "浮空攻刃",
-                        BuffKind::SelfAtk,
-                        ElemFilter::All,
                         self.float_atk_up,
                         8_000,
                     )));
@@ -418,13 +368,7 @@ impl OperatorKit for Kit {
                 );
                 hit.is_anchor_payoff = true;
                 fx.emit(WorldEffect::DealHit(hit));
-                fx.schedule_cue(
-                    380,
-                    Cue::AirborneShot {
-                        air_gen: next_gen,
-                        shot_idx: 1,
-                    },
-                );
+                fx.schedule_named_cue(TIMER_AIRBORNE, 380, Cue::AirborneShot(1));
             }
         }
     }

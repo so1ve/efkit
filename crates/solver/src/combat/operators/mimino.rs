@@ -1,11 +1,7 @@
 use crate::combat::api::{AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
-    PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect,
-    WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -24,8 +20,8 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    deploy_label: &'static str,
-    cancel_label: &'static str,
+    deploy_label: SkillLabel,
+    cancel_label: SkillLabel,
     attack_chain: AttackChainSpec,
     deploy_mult: f64,
     cancel_mult: f64,
@@ -48,9 +44,7 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let b1 = view.bb(SkillSlotKey::Battle, 0);
         let b2 = view.bb(SkillSlotKey::Battle, 1);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
@@ -60,14 +54,7 @@ impl OperatorKit for Kit {
             skills: view.skill_labels(),
             deploy_label: view.battle_sub("区域标记"),
             cancel_label: view.battle_sub("区域肃清"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             deploy_mult: bb_val(&b1, "atk_scale", 1.0),
             cancel_mult: bb_val(&b2, "atk_scale", 1.0),
             cancel_amp: bb_val(&b2, "physical_enhance", 0.07),
@@ -104,6 +91,15 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        hash_remain_bucket(state.unit_expires_ms, now_ms, hasher);
+    }
+
     fn describe_moves(
         &self,
         state: &Self::State,
@@ -111,7 +107,7 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let unit_live = state.unit_expires_ms > view.combat_ms;
-        let mut deploy = LocalMoveSpec::battle(
+        let mut deploy = MoveDescriptor::battle(
             "battle",
             self.deploy_label,
             100_000,
@@ -129,7 +125,7 @@ impl OperatorKit for Kit {
         deploy.cue_hint = "返半格布雷";
         out.push(deploy);
 
-        let mut cancel = LocalMoveSpec::battle(
+        let mut cancel = MoveDescriptor::battle(
             "mimino_cancel",
             self.cancel_label,
             50_000,
@@ -169,20 +165,22 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            view.active_combo_prompt.is_some(),
             260,
             720,
             Cue::ComboFocusFire,
             combo_block,
         );
+        combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
         combo.cue_hint = "引爆挂物脆";
+        combo.visual_tag = "vuln";
+        combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -192,6 +190,8 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "破防挂物脆";
+        ult.visual_tag = "break";
+        ult.elem_hint = Some(Elem::Physical);
         out.push(ult);
     }
 
@@ -216,10 +216,7 @@ impl OperatorKit for Kit {
             }
             Cue::BattleCancelUnit => {
                 state.unit_expires_ms = 0;
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "mimino_phys_amp",
-                    "守备区物理增幅",
-                    BuffKind::TeamAmp,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("mimino_phys_amp", "守备区物理增幅",
                     ElemFilter::Exact(Elem::Physical),
                     self.cancel_amp,
                     15_000,
@@ -243,10 +240,7 @@ impl OperatorKit for Kit {
                 if state.unit_expires_ms > view.combat_ms {
                     state.unit_expires_ms = 0;
                     mult += self.combo_unit_det_mult;
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                        "mimino_phys_amp",
-                        "强化守备物理增幅",
-                        BuffKind::TeamAmp,
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("mimino_phys_amp", "强化守备物理增幅",
                         ElemFilter::Exact(Elem::Physical),
                         self.combo_unit_amp,
                         15_000,
@@ -274,10 +268,7 @@ impl OperatorKit for Kit {
             Cue::UltDirectSnipe => {
                 let vul = (self.vuln_base + (view.runtime_will as f64) * self.vuln_per_will)
                     .min(self.vuln_cap);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "mimino_ult_phys_vuln",
-                    "直接瞄准物理脆弱",
-                    BuffKind::EnemyVuln,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("mimino_ult_phys_vuln", "直接瞄准物理脆弱",
                     ElemFilter::Exact(Elem::Physical),
                     vul,
                     12_000,
@@ -310,7 +301,7 @@ impl OperatorKit for Kit {
             return;
         }
         match *fact {
-            CombatFact::TargetControlApplied { .. }
+            CombatFact::TargetControlApplied
             | CombatFact::ArtsAnomalyApplied {
                 kind: ArtsAnomalyKind::Frozen,
                 ..

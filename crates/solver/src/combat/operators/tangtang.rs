@@ -1,18 +1,16 @@
 use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, FieldKind, HitOrder, HitSkillKind,
-    KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor,
+    MoveTacticalRole, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
+    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub vortices: u8,
     pub vortex_expires_ms: u64,
-    pub active_graphic_id: u16,
-    pub next_graphic_id: u16,
     pub graphic_expires_ms: u64,
 }
 
@@ -26,10 +24,10 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    ult_field_label: &'static str,
-    ult_wave_label: &'static str,
-    ult_plunge_wave_label: &'static str,
-    plunge_tornado_label: &'static str,
+    ult_field_label: SkillLabel,
+    ult_wave_label: SkillLabel,
+    ult_plunge_wave_label: SkillLabel,
+    plunge_tornado_label: SkillLabel,
     attack_chain: AttackChainSpec,
     water_mult: f64,
     tornado_mult: f64,
@@ -57,19 +55,11 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
-
-        let talent_wave_up = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("dmg_up_water_ult"))
-            .copied()
-            .unwrap_or(0.0);
+        let talent_wave_up = view.talent_val(1, "dmg_up_water_ult", 0.0);
 
         Self {
             skills: view.skill_labels(),
@@ -77,14 +67,7 @@ impl OperatorKit for Kit {
             ult_wave_label: view.ult_sub("巨浪"),
             ult_plunge_wave_label: view.ult_sub("强化巨浪"),
             plunge_tornado_label: view.battle_sub("呼风水龙卷"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Cryst,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Cryst),
             water_mult: bb_val(&bbb, "display_atk_scale1", 1.8),
             tornado_mult: bb_val(&bbb, "display_atk_scale2", 3.0),
             sp_return_1: bb_val(&bbb, "atb_return", 20.0),
@@ -116,22 +99,29 @@ impl OperatorKit for Kit {
         DefaultRoleClass::SubCore
     }
 
-    fn build_profile(&self) -> KitBuildProfile {
-        KitBuildProfile {
-            opens_plunge_water_field: true,
-            ..Default::default()
-        }
-    }
-
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
         self.attack_chain
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State {
-            next_graphic_id: 1,
-            ..State::default()
-        }
+        State::default()
+    }
+
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        let live_vortices = if state.vortex_expires_ms > now_ms {
+            state.vortices
+        } else {
+            0
+        };
+        live_vortices.hash(hasher);
+        hash_remain_bucket(state.vortex_expires_ms, now_ms, hasher);
+        hash_remain_bucket(state.graphic_expires_ms, now_ms, hasher);
     }
 
     fn describe_moves(
@@ -145,7 +135,7 @@ impl OperatorKit for Kit {
         } else {
             0
         };
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -161,6 +151,8 @@ impl OperatorKit for Kit {
         } else {
             "挂寒冷附着"
         };
+        battle.visual_tag = "inflict";
+        battle.elem_hint = Some(Elem::Cryst);
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -168,11 +160,10 @@ impl OperatorKit for Kit {
             "需寒冷附着或法术爆发触发河水，助我！",
             0,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             280,
             780,
             Cue::ComboVortex,
@@ -181,7 +172,7 @@ impl OperatorKit for Kit {
         combo.cue_hint = "生成涡流";
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -191,6 +182,7 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "";
+        ult.tactical_role = MoveTacticalRole::PlungeEnabler;
         out.push(ult);
     }
 
@@ -222,10 +214,9 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::RefundCastSp {
                         sp_milli: (refund * 1000.0).round() as i64,
                     });
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
                         "tangtang_spell_vuln",
                         "涡流法术脆弱",
-                        BuffKind::EnemyVuln,
                         ElemFilter::AllSpell,
                         if v_cnt >= 2 { self.vuln_2 } else { self.vuln_1 },
                         self.vuln_dur_ms,
@@ -268,15 +259,14 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltOpenField => {
-                let gid = state.next_graphic_id.max(1);
-                state.next_graphic_id = gid.wrapping_add(1).max(1);
-                state.active_graphic_id = gid;
                 state.graphic_expires_ms = view.combat_ms + self.graphic_dur_ms;
 
                 fx.emit(WorldEffect::OpenField {
-                    kind: FieldKind::PlungeWaterGraphic,
-                    dur_combat_ms: self.graphic_dur_ms,
+                    key: "water_field",
                     label: self.ult_field_label,
+                    visual_tag: "water_field",
+                    dur_combat_ms: self.graphic_dur_ms,
+                    consume_on_plunge: true,
                 });
                 fx.emit(WorldEffect::SetTargetControl {
                     immobilize_ms: 3000,
@@ -315,17 +305,13 @@ impl OperatorKit for Kit {
                 });
             }
             CombatFact::PlungeImpact {
-                consumed_water_field,
-                ..
+                consumed_field_key, ..
             } => {
-                if (consumed_water_field || view.combat_ms < state.graphic_expires_ms)
-                    && state.active_graphic_id != 0
+                if (consumed_field_key == Some("water_field") || view.has_field("water_field"))
+                    && state.graphic_expires_ms > 0
                 {
-                    state.active_graphic_id = 0;
                     state.graphic_expires_ms = 0;
-                    fx.emit(WorldEffect::CloseField {
-                        kind: FieldKind::PlungeWaterGraphic,
-                    });
+                    fx.emit(WorldEffect::CloseField { key: "water_field" });
                     let v_cnt = if state.vortex_expires_ms > view.combat_ms {
                         state.vortices
                     } else {
@@ -340,10 +326,9 @@ impl OperatorKit for Kit {
                         * p3
                         * self.plunge_tornado_scale;
                     if v_cnt >= 1 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
                             "tangtang_spell_vuln",
                             "爆浪涡流法术脆弱",
-                            BuffKind::EnemyVuln,
                             ElemFilter::AllSpell,
                             if v_cnt >= 2 { self.vuln_2 } else { self.vuln_1 },
                             self.vuln_dur_ms,
@@ -375,19 +360,16 @@ impl OperatorKit for Kit {
             }
             CombatFact::FieldExpired {
                 owner_slot,
-                kind: FieldKind::PlungeWaterGraphic,
-            } => {
-                if owner_slot == view.my_slot && state.active_graphic_id != 0 {
-                    state.active_graphic_id = 0;
-                    state.graphic_expires_ms = 0;
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
-                        Elem::Cryst,
-                        self.natural_wave_mult,
-                        HitSkillKind::Ultimate,
-                        self.ult_wave_label,
-                        15.0,
-                    )));
-                }
+                key: "water_field",
+            } if owner_slot == view.my_slot && state.graphic_expires_ms > 0 => {
+                state.graphic_expires_ms = 0;
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    Elem::Cryst,
+                    self.natural_wave_mult,
+                    HitSkillKind::Ultimate,
+                    self.ult_wave_label,
+                    15.0,
+                )));
             }
             _ => {}
         }
@@ -414,7 +396,7 @@ impl OperatorKit for Kit {
                 total_sec: Some(self.vortex_dur_ms as f64 / 1000.0),
             });
         }
-        if state.active_graphic_id != 0 && state.graphic_expires_ms > view.combat_ms {
+        if view.has_field("water_field") && state.graphic_expires_ms > view.combat_ms {
             let rem = (state.graphic_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,

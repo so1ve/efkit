@@ -1,11 +1,7 @@
 use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AuraSourceView, BuffKind, BuffRequest, CombatFact,
-    CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TeamPanelAura, TeamStaticView, TargetScope, WorldEffect, WorldView,
-    standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, AuraSourceView, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamPanelAura, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -61,23 +57,14 @@ impl OperatorKit for Kit {
         })
     }
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Natural,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Natural),
             battle_mult: bb_val(&bbb, "display_atk_scale_pull", 2.19)
                 + bb_val(&bbb, "atk_scale_explosion", 1.3),
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -110,7 +97,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -120,6 +107,8 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.cue_hint = "聚怪挂自然";
+        battle.visual_tag = "inflict";
+        battle.elem_hint = Some(Elem::Natural);
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -127,20 +116,21 @@ impl OperatorKit for Kit {
             "需触发法术异常解锁秘杖 矩阵位移",
             0,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             260,
             720,
             Cue::ComboAirborne,
             combo_block,
         );
         combo.cue_hint = "击飞叠破防";
+        combo.visual_tag = "airborne";
+        combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -150,6 +140,7 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "挂高额法脆";
+        ult.visual_tag = "vuln";
         out.push(ult);
     }
 
@@ -207,10 +198,7 @@ impl OperatorKit for Kit {
                     self.vuln_per_break
                 };
                 let vul = self.vuln_base * (1.0 + (eff_stacks as f64) * per_stack);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "gilberta_gravity_vuln",
-                    "重力场法术脆弱",
-                    BuffKind::EnemyVuln,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("gilberta_gravity_vuln", "重力场法术脆弱",
                     ElemFilter::AllSpell,
                     vul,
                     self.vuln_dur_ms,

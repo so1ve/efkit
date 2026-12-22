@@ -1,10 +1,11 @@
 use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
-    LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PaletteExtraMove,
-    ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
+    MoveBlock, MoveDescriptor, MoveTacticalRole, OperatorId, OperatorKit, PaletteExtraMove,
+    ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -28,10 +29,10 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    ink_open_label: &'static str,
-    ink_close_label: &'static str,
-    ult_stroke_label: &'static str,
-    ult_final_label: &'static str,
+    ink_open_label: SkillLabel,
+    ink_close_label: SkillLabel,
+    ult_stroke_label: SkillLabel,
+    ult_final_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     ink_rate: f64,
@@ -57,35 +58,19 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
-
-        let cd_reduce_sec = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("coolDown"))
-            .copied()
-            .unwrap_or(0.0)
-            .abs();
+        let cd_reduce_sec = view.talent_val(0, "coolDown", 0.0).abs();
 
         Self {
             skills: view.skill_labels(),
-            ink_open_label: crate::combat::catalog::intern_label("起墨"),
-            ink_close_label: crate::combat::catalog::intern_label("收笔"),
+            ink_open_label: SkillLabel::plain("起墨"),
+            ink_close_label: SkillLabel::plain("收笔"),
             ult_stroke_label: view.ult_sub("挥毫"),
             ult_final_label: view.ult_sub("终击"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Cryst,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Cryst),
             battle_mult: bb_val(&bbb, "display_atk_scale", bb_val(&bbb, "atk_scale", 1.0)),
             ink_rate: bb_val(&bbb, "ink_damage_rate", 0.13),
             ink_dur_ms: (bb_val(&bbb, "duration", 20.0) * 1000.0).round() as u64,
@@ -114,7 +99,6 @@ impl OperatorKit for Kit {
     fn build_profile(&self) -> KitBuildProfile {
         KitBuildProfile {
             slot0_combo_cd_reduce_ms: self.slot0_cd_reduce_ms,
-            opens_damage_pool: true,
             ..Default::default()
         }
     }
@@ -127,6 +111,23 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        let live_stage = if state.ink_expires_ms > now_ms {
+            state.stage
+        } else {
+            0
+        };
+        live_stage.hash(hasher);
+        hash_remain_bucket(state.ink_expires_ms, now_ms, hasher);
+        state.last_combo_layers.hash(hasher);
+    }
+
     fn describe_moves(
         &self,
         state: &Self::State,
@@ -137,7 +138,7 @@ impl OperatorKit for Kit {
             view.target_has_damage_pool_owned_by_me && state.ink_expires_ms > view.combat_ms;
 
         // Primary Battle Skill: 河山共影 (always available to apply/refresh 20s 笔意)
-        let mut mark_move = LocalMoveSpec::battle(
+        let mut mark_move = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -146,10 +147,21 @@ impl OperatorKit for Kit {
             Cue::BattleMark,
             view.sp_block(100_000),
         );
-        mark_move.cue_hint = if view.slot0_elem == Elem::Fire {
+        let mark_elem = if view.slot0_elem == Elem::Fire {
+            Elem::Fire
+        } else {
+            Elem::Cryst
+        };
+        mark_move.cue_hint = if mark_elem == Elem::Fire {
             "铺笔意挂火"
         } else {
             "铺笔意挂冰"
+        };
+        mark_move.visual_tag = "inflict";
+        mark_move.elem_hint = Some(mark_elem);
+        mark_move.tactical_role = MoveTacticalRole::OpeningSetup {
+            priority: 2,
+            active: mark_alive,
         };
         out.push(mark_move);
 
@@ -165,7 +177,7 @@ impl OperatorKit for Kit {
         } else {
             view.sp_block(15_000)
         };
-        let mut open_soul = LocalMoveSpec::battle(
+        let mut open_soul = MoveDescriptor::battle(
             "si_ink_open",
             self.ink_open_label,
             15_000,
@@ -188,7 +200,7 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut close_soul = LocalMoveSpec::battle(
+        let mut close_soul = MoveDescriptor::battle(
             "si_ink_close",
             self.ink_close_label,
             0,
@@ -211,11 +223,10 @@ impl OperatorKit for Kit {
             "需先消耗寒冷或灼热附着触发成竹在胸",
             0,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             340,
             880,
             Cue::ComboHit,
@@ -225,7 +236,7 @@ impl OperatorKit for Kit {
         out.push(combo);
 
         // Ultimate: 谁都不许扫兴
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -302,11 +313,9 @@ impl OperatorKit for Kit {
                 if self.p2_base_atk > 0.0 || self.p2_per_layer_atk > 0.0 {
                     let val = self.p2_base_atk + self.p2_per_layer_atk * (eff_l as f64);
                     if val > 0.0 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
                             "si_p2_atk",
                             "祀潜能攻刃",
-                            BuffKind::SelfAtk,
-                            ElemFilter::All,
                             val,
                             self.p2_dur_ms.max(10_000),
                         )));
@@ -328,18 +337,16 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltStroke => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
                     "si_ult_cryst_amp",
                     "流华寒冷增幅",
-                    BuffKind::TeamAmp,
                     ElemFilter::Exact(Elem::Cryst),
                     self.ult_amp,
                     self.ult_amp_dur_ms,
                 )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
                     "si_ult_fire_amp",
                     "流华灼热增幅",
-                    BuffKind::TeamAmp,
                     ElemFilter::Exact(Elem::Fire),
                     self.ult_amp,
                     self.ult_amp_dur_ms,

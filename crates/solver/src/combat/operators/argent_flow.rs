@@ -1,17 +1,18 @@
 use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffConsumeOn, BuffRequest, BuffStat, BuffTarget, CombatFact,
+    CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
+    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
+    PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
+    WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub enhanced_expires_ms: u64,
-    pub yinlei_stacks: u8,
-    pub yinlei_expires_ms: u64,
+    pub sunderization_stacks: u8,
+    pub sunderization_expires_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -26,16 +27,16 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    benting_label: &'static str,
-    ult_dash_label: &'static str,
-    ult_crush_label: &'static str,
+    benting_label: SkillLabel,
+    ult_dash_label: SkillLabel,
+    ult_crush_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     enhanced_mult: f64,
     conduct_dur_ms: u64,
-    yinlei_mult: f64,
-    yinlei_crush_scale: f64,
-    arts_yinlei_rate: f64,
+    sunderization_mult: f64,
+    sunderization_crush_scale: f64,
+    arts_sunderization_rate: f64,
     team_arts: f64,
     combo_cd_ms: u64,
     combo_mult: f64,
@@ -51,70 +52,36 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let b1 = view.bb(SkillSlotKey::Battle, 0);
         let b2 = view.bb(SkillSlotKey::Battle, 1);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let dur_add = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("duration_add"))
-            .copied()
-            .unwrap_or(0.0);
-        let yinlei_m = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("atk_scale"))
-            .copied()
-            .unwrap_or(0.0);
-        let crush_dmg_up = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("crush_damage"))
-            .copied()
-            .unwrap_or(0.0);
-        let team_arts = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("yuanshi_add"))
-            .copied()
-            .unwrap_or(0.0)
+        let dur_add = view.talent_val(0, "duration_add", 0.0);
+        let sunderization_m = view.talent_val(0, "atk_scale", 0.0);
+        let crush_dmg_up = view.talent_val(0, "crush_damage", 0.0);
+        let team_arts = view.talent_val(1, "yuanshi_add", 0.0)
             + if view.potential >= 5 && view.elite >= 2 {
                 15.0
             } else {
                 0.0
             };
-        let arts_rate = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("damage_up"))
-            .copied()
-            .unwrap_or(0.0)
-            * if view.potential >= 5 { 1.2 } else { 1.0 };
+        let arts_rate =
+            view.talent_val(1, "damage_up", 0.0) * if view.potential >= 5 { 1.2 } else { 1.0 };
 
         Self {
             skills: view.skill_labels(),
-            benting_label: crate::combat::catalog::intern_label("奔霆"),
+            benting_label: SkillLabel::plain("奔霆"),
             ult_dash_label: view.ult_sub("澄锋"),
             ult_crush_label: view.ult_sub("猛击"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&b1, "display_atk_scale", 3.5),
             enhanced_mult: bb_val(&b2, "display_atk_scale", 7.0),
             conduct_dur_ms: ((10.0 + dur_add) * 1000.0).round() as u64,
-            yinlei_mult: yinlei_m,
-            yinlei_crush_scale: 1.0 + crush_dmg_up,
-            arts_yinlei_rate: arts_rate,
+            sunderization_mult: sunderization_m,
+            sunderization_crush_scale: 1.0 + crush_dmg_up,
+            arts_sunderization_rate: arts_rate,
             team_arts,
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "display_atk_scale", 3.6),
@@ -138,6 +105,23 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        hash_remain_bucket(state.enhanced_expires_ms, now_ms, hasher);
+        let live_sunder = if state.sunderization_expires_ms > now_ms {
+            state.sunderization_stacks
+        } else {
+            0
+        };
+        live_sunder.hash(hasher);
+        hash_remain_bucket(state.sunderization_expires_ms, now_ms, hasher);
+    }
+
     fn describe_moves(
         &self,
         state: &Self::State,
@@ -145,7 +129,7 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         if state.enhanced_expires_ms > view.combat_ms {
-            let mut enh = LocalMoveSpec::battle(
+            let mut enh = MoveDescriptor::battle(
                 "argent_flow_benting",
                 self.benting_label,
                 100_000,
@@ -157,9 +141,11 @@ impl OperatorKit for Kit {
             enh.short_label = "奔霆";
             enh.icon_kind = "battle_sub1";
             enh.cue_hint = "消电全导电";
+            enh.visual_tag = "conduct";
+            enh.elem_hint = Some(Elem::Pulse);
             out.push(enh);
         } else {
-            let mut battle = LocalMoveSpec::battle(
+            let mut battle = MoveDescriptor::battle(
                 "battle",
                 self.skills.battle,
                 100_000,
@@ -169,6 +155,8 @@ impl OperatorKit for Kit {
                 view.sp_block(100_000),
             );
             battle.cue_hint = "击飞挂破防";
+            battle.visual_tag = "airborne";
+            battle.elem_hint = Some(Elem::Physical);
             out.push(battle);
         }
 
@@ -185,20 +173,22 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            view.active_combo_prompt.is_some(),
             280,
             740,
             Cue::ComboStarShift,
             combo_block,
         );
+        combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
         combo.cue_hint = "追击挂电磁";
+        combo.visual_tag = "inflict";
+        combo.elem_hint = Some(Elem::Pulse);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -208,6 +198,8 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "挂电接猛击";
+        ult.visual_tag = "crush";
+        ult.elem_hint = Some(Elem::Physical);
         out.push(ult);
     }
 
@@ -237,12 +229,12 @@ impl OperatorKit for Kit {
             Cue::BattleEnhanced => {
                 state.enhanced_expires_ms = 0;
                 if self.team_arts > 0.0 {
-                    fx.emit(WorldEffect::ApplyAllAlliesSelfArts {
-                        key: "argent_flow_team_arts",
-                        label: "霆曦技艺加成",
-                        value: self.team_arts,
-                        dur_combat_ms: 20_000,
-                    });
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_arts(
+                        "argent_flow_team_arts",
+                        "霆曦技艺加成",
+                        self.team_arts,
+                        20_000,
+                    )));
                 }
                 let consumed_pulse = if view.target_inflict_elem == Some(Elem::Pulse) {
                     view.target_inflict_stacks
@@ -256,10 +248,9 @@ impl OperatorKit for Kit {
                         scope: TargetScope::Single,
                     });
                     if self.potential >= 3 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg(
                             "argent_flow_p3_pulse",
                             "明河潜能电磁增伤",
-                            BuffKind::SelfDmg,
                             ElemFilter::Exact(Elem::Pulse),
                             (0.06 * (consumed_pulse as f64)).min(0.36),
                             25_000,
@@ -269,7 +260,8 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                     "argent_flow_conduct_omni",
                     "奔霆全类导电",
-                    BuffKind::TargetConductOmni,
+                    BuffTarget::Enemy,
+                    BuffStat::ConductOmni,
                     ElemFilter::All,
                     1.0,
                     self.conduct_dur_ms,
@@ -376,37 +368,41 @@ impl OperatorKit for Kit {
                 source_slot,
                 kind: ArtsAnomalyKind::Conduct,
                 levels,
-            } if source_slot == view.my_slot && self.yinlei_mult > 0.0 => {
-                let prev = if state.yinlei_expires_ms > view.combat_ms {
-                    state.yinlei_stacks
+            } if source_slot == view.my_slot && self.sunderization_mult > 0.0 => {
+                let prev = if state.sunderization_expires_ms > view.combat_ms {
+                    state.sunderization_stacks
                 } else {
                     0
                 };
-                state.yinlei_stacks = (prev + levels).min(12);
-                state.yinlei_expires_ms = view.combat_ms + 60_000;
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "argent_flow_yinlei_crush",
-                    "殷雷猛击倍率",
-                    BuffKind::NextCrushScale,
-                    ElemFilter::Exact(Elem::Physical),
-                    self.yinlei_crush_scale,
-                    60_000,
-                )));
+                state.sunderization_stacks = (prev + levels).min(12);
+                state.sunderization_expires_ms = view.combat_ms + 60_000;
+                fx.emit(WorldEffect::ApplyBuff(
+                    BuffRequest::new(
+                        "argent_flow_sunderization_crush",
+                        "殷雷猛击倍率",
+                        BuffTarget::Enemy,
+                        BuffStat::CrushScale,
+                        ElemFilter::Exact(Elem::Physical),
+                        self.sunderization_crush_scale,
+                        60_000,
+                    )
+                    .with_consume_on(BuffConsumeOn::NextCrush),
+                ));
             }
             CombatFact::PhysAnomalyApplied {
                 kind: PhysAnomalyKind::Crush,
                 consumed_break_stacks,
                 ..
             } if consumed_break_stacks > 0
-                && state.yinlei_stacks > 0
-                && state.yinlei_expires_ms > view.combat_ms =>
+                && state.sunderization_stacks > 0
+                && state.sunderization_expires_ms > view.combat_ms =>
             {
-                let cnt = state.yinlei_stacks;
-                state.yinlei_stacks = 0;
-                state.yinlei_expires_ms = 0;
+                let cnt = state.sunderization_stacks;
+                state.sunderization_stacks = 0;
+                state.sunderization_expires_ms = 0;
                 let mult = (cnt as f64)
-                    * self.yinlei_mult
-                    * (1.0 + view.runtime_arts_intensity * self.arts_yinlei_rate);
+                    * self.sunderization_mult
+                    * (1.0 + view.runtime_arts_intensity * self.arts_sunderization_rate);
                 if mult > 0.0 {
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Pulse,
@@ -427,15 +423,15 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut Vec<HudBadgeSpec>,
     ) {
-        if state.yinlei_stacks > 0 && state.yinlei_expires_ms > view.combat_ms {
+        if state.sunderization_stacks > 0 && state.sunderization_expires_ms > view.combat_ms {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_name: Self::OP.zh_name().to_string(),
                 element: Elem::Pulse,
                 label: "殷雷".to_string(),
-                value_text: format!("{}/12", state.yinlei_stacks),
+                value_text: format!("{}/12", state.sunderization_stacks),
                 icon_slot: "battle".to_string(),
-                stacks: Some(state.yinlei_stacks),
+                stacks: Some(state.sunderization_stacks),
                 max_stacks: Some(12),
                 remain_sec: None,
                 total_sec: None,

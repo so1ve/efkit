@@ -1,10 +1,7 @@
 use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -24,10 +21,10 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    battle_mirage_label: &'static str,
-    ult_slash1_label: &'static str,
-    ult_slash2_label: &'static str,
-    ult_slash3_label: &'static str,
+    battle_mirage_label: SkillLabel,
+    ult_slash1_label: SkillLabel,
+    ult_slash2_label: SkillLabel,
+    ult_slash3_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mirage_mult: f64,
     battle_sp_refund: f64,
@@ -54,31 +51,14 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let vuln_per_layer = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("crystal_up"))
-            .copied()
-            .unwrap_or(0.0);
-        let vuln_dur_sec = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("duration"))
-            .copied()
-            .unwrap_or(15.0);
-        let ult_vuln_rate = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("rate"))
-            .copied()
-            .unwrap_or(1.0);
+        let vuln_per_layer = view.talent_val(0, "crystal_up", 0.0);
+        let vuln_dur_sec = view.talent_val(0, "duration", 15.0);
+        let ult_vuln_rate = view.talent_val(1, "rate", 1.0);
 
         Self {
             skills: view.skill_labels(),
@@ -86,14 +66,7 @@ impl OperatorKit for Kit {
             ult_slash1_label: view.ult_sub("第1斩"),
             ult_slash2_label: view.ult_sub("第2斩"),
             ult_slash3_label: view.ult_sub("第3斩"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Cryst,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Cryst),
             battle_mirage_mult: bb_val(&bbb, "atk_scale", 3.2)
                 + if view.potential >= 1 { 0.2 } else { 0.0 },
             battle_sp_refund: bb_val(&bbb, "atb", 30.0),
@@ -132,6 +105,15 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        hash_remain_bucket(state.infusion_expires_ms, now_ms, hasher);
+    }
+
     fn describe_moves(
         &self,
         _state: &Self::State,
@@ -139,7 +121,7 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let occupy = if view.is_controlled() { 380 } else { 620 };
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -150,6 +132,8 @@ impl OperatorKit for Kit {
         );
         battle.preserves_controller_chain = true;
         battle.cue_hint = "强化挂寒冷";
+        battle.visual_tag = "inflict";
+        battle.elem_hint = Some(Elem::Cryst);
         out.push(battle);
 
         let cryst_stacks = if view.target_inflict_elem == Some(Elem::Cryst) {
@@ -169,21 +153,21 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            false,
             320,
             840,
             Cue::ComboShatter,
             combo_block,
         );
+        combo.consumes_combo_prompt = false;
         combo.cue_hint = "吞冰高伤回能";
         out.push(combo);
 
         // 3 distinct slash impacts across post-cutscene greatsword combo!
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -231,10 +215,7 @@ impl OperatorKit for Kit {
                     scope: TargetScope::Single,
                 });
                 if self.vuln_per_layer > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                        "last_rite_cryst_vuln",
-                        "噬冬寒冷脆弱",
-                        BuffKind::EnemyVuln,
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("last_rite_cryst_vuln", "噬冬寒冷脆弱",
                         ElemFilter::Exact(Elem::Cryst),
                         self.vuln_per_layer * (layers as f64),
                         self.vuln_dur_ms,

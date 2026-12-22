@@ -19,13 +19,13 @@ pub struct WeaponPassiveStaticPolicy {
     pub battle_and_ult_phys_only: bool,
 }
 
-pub fn weapon_passive_static_policy(skill_id: &str) -> WeaponPassiveStaticPolicy {
+pub fn weapon_passive_static_policy_exact(skill_id: &str) -> Option<WeaponPassiveStaticPolicy> {
     let mk = |permanent_keys: &'static [&'static str]| WeaponPassiveStaticPolicy {
         permanent_keys,
         dmg_target: WeaponDmgTarget::AllSkill,
         battle_and_ult_phys_only: false,
     };
-    match skill_id {
+    Some(match skill_id {
         "sk_wpn_claym_0003" => mk(&[]),
         "sk_wpn_claym_0004" => mk(&["phy_damage_up"]),
         "sk_wpn_claym_0006" => mk(&["heal_up"]),
@@ -119,60 +119,65 @@ pub fn weapon_passive_static_policy(skill_id: &str) -> WeaponPassiveStaticPolicy
         "sk_wpn_sword_0024" => mk(&["atk_up"]),
         "sk_wpn_sword_0025" => mk(&["phy_spell_up"]),
         "sk_wpn_sword_0026" => mk(&[]),
-        _ => mk(&[]),
-    }
+        _ => return None,
+    })
+}
+
+pub fn weapon_passive_static_policy(skill_id: &str) -> WeaponPassiveStaticPolicy {
+    weapon_passive_static_policy_exact(skill_id).unwrap_or(WeaponPassiveStaticPolicy {
+        permanent_keys: &[],
+        dmg_target: WeaponDmgTarget::AllSkill,
+        battle_and_ult_phys_only: false,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum WeaponProcKind {
     #[default]
     None,
-    Jet,          // sk_wpn_lance_0011
-    Yaoye,        // sk_wpn_lance_0014
-    GoldenAge,    // sk_wpn_lance_0016
-    Hanye,        // sk_wpn_funnel_0019
-    Suzhen,       // sk_wpn_funnel_0016
-    Lianjiedian,  // sk_wpn_funnel_0018
-    Yiwang,       // sk_wpn_funnel_0009
-    Yuzhong,      // sk_wpn_claym_0018
-    Helafenge,    // sk_wpn_claym_0013
-    Luocao,       // sk_wpn_pistol_0011
-    Guzhou,       // sk_wpn_funnel_0015
-    Rongzhu,      // sk_wpn_sword_0006
-    Hongyuan,     // sk_wpn_sword_0021
-    Shiming,      // sk_wpn_funnel_0011
-    Cangming,     // sk_wpn_funnel_0013
-    Mingri,       // sk_wpn_pistol_0013
-    Sweetdeal,    // sk_wpn_lance_0017
-    Meteor,       // sk_wpn_lance_0018
-    Duhong,       // sk_wpn_lance_0015
-    Buzhigui,     // sk_wpn_sword_0016
-    Kunan,        // sk_wpn_funnel_0020
-    Baopo,        // sk_wpn_funnel_0008
-    Huanxiang,    // sk_wpn_claym_0016
-    Mishihuangye, // sk_wpn_funnel_0004
-    Yaowang,      // sk_wpn_sword_0026
-    Rerong,       // sk_wpn_sword_0012
-    Zhulin,       // sk_wpn_sword_0020
-    Gangtieyuyin, // sk_wpn_sword_0005
-    Wolfblood,    // sk_wpn_sword_0022
-    ArtTyrant,    // sk_wpn_pistol_0010
-    Knight,       // sk_wpn_funnel_0010
-    Chiying,      // sk_wpn_claym_0017
-    Xiaoyong,     // sk_wpn_lance_0010
-    Fushan,       // sk_wpn_lance_0012
-    Baiyexinxing, // sk_wpn_sword_0014
-    Huanyue,      // sk_wpn_sword_0025
-    Xianhe,       // sk_wpn_sword_0013
-    ObjShushi,    // sk_wpn_funnel_0014
-    Tonglei,      // sk_wpn_pistol_0009
+    Jet,                       // sk_wpn_lance_0011
+    BedazzlingNightDebut,      // sk_wpn_lance_0014
+    GoldenAge,                 // sk_wpn_lance_0016
+    UmbraOfFrigidEventide,     // sk_wpn_funnel_0019
+    Type42SolemnPhalanx,       // sk_wpn_funnel_0016
+    JunctionPoint,             // sk_wpn_funnel_0018
+    Oblivion,                  // sk_wpn_funnel_0009
+    JadeVessel,                // sk_wpn_claym_0018
+    Khravengger,               // sk_wpn_claym_0013
+    BrigandsCalling,           // sk_wpn_pistol_0011
+    LoneBarge,                 // sk_wpn_funnel_0015
+    ForgebornScathe,           // sk_wpn_sword_0006
+    GrandVision,               // sk_wpn_sword_0021
+    DeliveryGuaranteed,        // sk_wpn_funnel_0011
+    DreamsOfTheStarryBeach,    // sk_wpn_funnel_0013
+    StarOfTomorrow,            // sk_wpn_pistol_0013
+    SweetDeal,                 // sk_wpn_lance_0017
+    RaidComet,                 // sk_wpn_lance_0018
+    BlessingOfLustrousCarmine, // sk_wpn_lance_0015
+    NeverRest,                 // sk_wpn_sword_0016
+    SufferingsEnd,             // sk_wpn_funnel_0020
+    DetonationUnit,            // sk_wpn_funnel_0008
+    PhantomPain,               // sk_wpn_claym_0016
+    WildWanderer,              // sk_wpn_funnel_0004
+    Farsight,                  // sk_wpn_sword_0026
+    ThermiteCutter,            // sk_wpn_sword_0012
+    Finchaser30,               // sk_wpn_sword_0020
+    SunderingSteel,            // sk_wpn_sword_0005
+    LupineScarlet,             // sk_wpn_sword_0022
+    ArtzyTyrannical,           // sk_wpn_pistol_0010
+    ChivalricVirtues,          // sk_wpn_funnel_0010
+    AmaranthineTassel,         // sk_wpn_claym_0017
+    Valiant,                   // sk_wpn_lance_0010
+    MountainBearer,            // sk_wpn_lance_0012
+    WhiteNightNova,            // sk_wpn_sword_0014
+    LunarCalling,              // sk_wpn_sword_0025
+    EminentRepute,             // sk_wpn_sword_0013
+    ObjArtsIdentifier,         // sk_wpn_funnel_0014
+    Clannibal,                 // sk_wpn_pistol_0009
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct CompiledWeaponPassive {
-    pub weapon_id: String,
-    pub weapon_name: String,
-    pub skill_id: String,
     pub kind: WeaponProcKind,
     pub vals: [f64; 6],
 }
@@ -180,9 +185,6 @@ pub struct CompiledWeaponPassive {
 impl Default for CompiledWeaponPassive {
     fn default() -> Self {
         Self {
-            weapon_id: String::new(),
-            weapon_name: String::new(),
-            skill_id: String::new(),
             kind: WeaponProcKind::None,
             vals: [0.0; 6],
         }
@@ -190,12 +192,7 @@ impl Default for CompiledWeaponPassive {
 }
 
 impl CompiledWeaponPassive {
-    pub fn compile(
-        weapon_id: &str,
-        weapon_name: &str,
-        skill_id: &str,
-        b: &FxHashMap<String, f64>,
-    ) -> Self {
+    pub fn compile(skill_id: &str, b: &FxHashMap<String, f64>) -> Self {
         let mut vals = [0.0; 6];
         let kind = match skill_id {
             "sk_wpn_lance_0011" => {
@@ -207,7 +204,7 @@ impl CompiledWeaponPassive {
                 vals[0] = bb_val(b, "atk_up", 0.0);
                 vals[1] = bb_val(b, "duration", 20.0);
                 vals[2] = bb_val(b, "max_stack", 4.0);
-                WeaponProcKind::Yaoye
+                WeaponProcKind::BedazzlingNightDebut
             }
             "sk_wpn_lance_0016" => {
                 vals[0] = bb_val(b, "spell_dmg_up", 0.0);
@@ -217,68 +214,68 @@ impl CompiledWeaponPassive {
             "sk_wpn_funnel_0019" => {
                 vals[0] = bb_val(b, "phy_spell_up", 0.0);
                 vals[1] = bb_val(b, "spell_dmg_up2", 0.08);
-                WeaponProcKind::Hanye
+                WeaponProcKind::UmbraOfFrigidEventide
             }
             "sk_wpn_funnel_0016" => {
                 vals[0] = bb_val(b, "spell_dmg_up", 0.0);
                 vals[1] = bb_val(b, "atk_up2", 0.0);
                 vals[2] = bb_val(b, "spell_dmg_taken_up", 0.1);
                 vals[3] = bb_val(b, "spell_dmg_taken_up2", 0.0);
-                WeaponProcKind::Suzhen
+                WeaponProcKind::Type42SolemnPhalanx
             }
             "sk_wpn_funnel_0018" => {
                 vals[0] = bb_val(b, "atk_up", 0.0);
                 vals[1] = bb_val(b, "atk_up2", 0.0);
-                WeaponProcKind::Lianjiedian
+                WeaponProcKind::JunctionPoint
             }
             "sk_wpn_funnel_0009" => {
                 vals[0] = bb_val(b, "spell_dmg_up", 0.0);
                 vals[1] = bb_val(b, "spell_dmg_up2", 0.0);
-                WeaponProcKind::Yiwang
+                WeaponProcKind::Oblivion
             }
             "sk_wpn_claym_0018" => {
                 vals[0] = bb_val(b, "dmg_taken_up", 0.0);
                 vals[1] = bb_val(b, "combo_dmg_up", 0.0);
-                WeaponProcKind::Yuzhong
+                WeaponProcKind::JadeVessel
             }
             "sk_wpn_claym_0013" => {
                 vals[0] = bb_val(b, "cryst_dmg_up", 0.0);
                 vals[1] = bb_val(b, "cryst_dmg_up2", 0.0);
-                WeaponProcKind::Helafenge
+                WeaponProcKind::Khravengger
             }
             "sk_wpn_pistol_0011" => {
                 vals[0] = bb_val(b, "cryst_dmg_up2", 0.0);
                 vals[1] = bb_val(b, "spell_damage_taken_up", 0.0);
-                WeaponProcKind::Luocao
+                WeaponProcKind::BrigandsCalling
             }
             "sk_wpn_funnel_0015" => {
                 vals[0] = bb_val(b, "pulse_dmg_up2", 0.0);
                 vals[1] = bb_val(b, "pulse_dmg_up3", 0.0);
                 vals[2] = bb_val(b, "duration", 20.0);
                 vals[3] = bb_val(b, "duration2", 25.0);
-                WeaponProcKind::Guzhou
+                WeaponProcKind::LoneBarge
             }
             "sk_wpn_sword_0006" => {
                 vals[0] = bb_val(b, "normal_atk_up", 0.0);
-                WeaponProcKind::Rongzhu
+                WeaponProcKind::ForgebornScathe
             }
             "sk_wpn_sword_0021" => {
                 vals[0] = bb_val(b, "phy_dmg_up", 0.0);
                 vals[1] = bb_val(b, "duration", 20.0);
-                WeaponProcKind::Hongyuan
+                WeaponProcKind::GrandVision
             }
             "sk_wpn_funnel_0011" => {
                 vals[0] = bb_val(b, "spell_dmg_up", 0.0);
                 vals[1] = bb_val(b, "spell_dmg_up2", 0.0);
-                WeaponProcKind::Shiming
+                WeaponProcKind::DeliveryGuaranteed
             }
             "sk_wpn_funnel_0013" => {
                 vals[0] = bb_val(b, "spell_dmg_taken_up", 0.0);
-                WeaponProcKind::Cangming
+                WeaponProcKind::DreamsOfTheStarryBeach
             }
             "sk_wpn_pistol_0013" => {
                 vals[0] = bb_val(b, "dmg_up", 0.0);
-                WeaponProcKind::Mingri
+                WeaponProcKind::StarOfTomorrow
             }
             "sk_wpn_lance_0017" => {
                 vals[0] = bb_val(b, "atk_up", 0.0);
@@ -286,77 +283,77 @@ impl CompiledWeaponPassive {
                 vals[2] = bb_val(b, "duration", 30.0);
                 vals[3] = bb_val(b, "max_stack", 3.0);
                 vals[4] = bb_val(b, "duration_spell", 15.0);
-                WeaponProcKind::Sweetdeal
+                WeaponProcKind::SweetDeal
             }
             "sk_wpn_lance_0018" => {
                 vals[1] = bb_val(b, "spell_dmg_up", 0.0);
                 vals[2] = bb_val(b, "nature_dmg_up2", 0.0);
-                WeaponProcKind::Meteor
+                WeaponProcKind::RaidComet
             }
             "sk_wpn_lance_0015" => {
                 vals[0] = bb_val(b, "atk_up", 0.0);
                 vals[1] = bb_val(b, "fire_dmg_up", 0.0);
-                WeaponProcKind::Duhong
+                WeaponProcKind::BlessingOfLustrousCarmine
             }
             "sk_wpn_sword_0016" => {
                 vals[0] = bb_val(b, "phy_dmg_up2", 0.0);
                 vals[1] = bb_val(b, "phy_dmg_up3", 0.0);
-                WeaponProcKind::Buzhigui
+                WeaponProcKind::NeverRest
             }
             "sk_wpn_funnel_0020" => {
                 vals[0] = bb_val(b, "nature_dmg_up", 0.0);
                 vals[1] = bb_val(b, "nature_dmg_up2", 0.12);
-                WeaponProcKind::Kunan
+                WeaponProcKind::SufferingsEnd
             }
             "sk_wpn_funnel_0008" => {
                 vals[0] = bb_val(b, "spell_damage_taken_up", 0.0);
-                WeaponProcKind::Baopo
+                WeaponProcKind::DetonationUnit
             }
             "sk_wpn_claym_0016" => {
                 vals[0] = bb_val(b, "phy_dmg_up2", 0.0);
                 vals[1] = bb_val(b, "duration", 20.0);
                 vals[2] = bb_val(b, "max_stack", 3.0);
-                WeaponProcKind::Huanxiang
+                WeaponProcKind::PhantomPain
             }
             "sk_wpn_funnel_0004" => {
                 vals[0] = bb_val(b, "dmg_up", 0.0);
-                WeaponProcKind::Mishihuangye
+                WeaponProcKind::WildWanderer
             }
             "sk_wpn_sword_0026" => {
                 vals[0] = bb_val(b, "dmg_up", 0.0);
                 vals[1] = bb_val(b, "phy_spell_up", 0.0);
-                WeaponProcKind::Yaowang
+                WeaponProcKind::Farsight
             }
             "sk_wpn_sword_0012" => {
                 vals[0] = bb_val(b, "atk_up2", 0.0);
-                WeaponProcKind::Rerong
+                WeaponProcKind::ThermiteCutter
             }
             "sk_wpn_sword_0020" => {
                 vals[0] = bb_val(b, "cryst_dmg_up", 0.0);
-                WeaponProcKind::Zhulin
+                WeaponProcKind::Finchaser30
             }
             "sk_wpn_sword_0005" => {
                 vals[0] = bb_val(b, "atk_up2", 0.0);
                 vals[1] = bb_val(b, "duration", 20.0);
                 vals[2] = bb_val(b, "max_stack", 2.0);
                 vals[3] = bb_val(b, "cd", 0.1);
-                WeaponProcKind::Gangtieyuyin
+                WeaponProcKind::SunderingSteel
             }
             "sk_wpn_sword_0022" => {
                 vals[0] = bb_val(b, "dmg_up", 0.0);
                 vals[1] = bb_val(b, "dmg_up2", 0.0);
                 vals[2] = bb_val(b, "max_stack", 16.0);
                 vals[3] = bb_val(b, "duration", 20.0);
-                WeaponProcKind::Wolfblood
+                WeaponProcKind::LupineScarlet
             }
             "sk_wpn_pistol_0010" => {
                 vals[0] = bb_val(b, "cryst_dmg_up2", 0.0);
-                WeaponProcKind::ArtTyrant
+                WeaponProcKind::ArtzyTyrannical
             }
             "sk_wpn_funnel_0010" => {
                 vals[0] = bb_val(b, "atk_up", 0.0);
                 vals[1] = bb_val(b, "duration", 15.0);
-                WeaponProcKind::Knight
+                WeaponProcKind::ChivalricVirtues
             }
             "sk_wpn_claym_0017" => {
                 vals[0] = bb_val(b, "phy_spell_up", 0.0);
@@ -364,86 +361,107 @@ impl CompiledWeaponPassive {
                 vals[2] = bb_val(b, "phy_dmg_up2", 0.0);
                 vals[3] = bb_val(b, "atk_up_mult", 0.0);
                 vals[4] = bb_val(b, "duration2", 30.0);
-                WeaponProcKind::Chiying
+                WeaponProcKind::AmaranthineTassel
             }
             "sk_wpn_lance_0010" => {
                 vals[0] = bb_val(b, "atk_scale", 0.0);
-                WeaponProcKind::Xiaoyong
+                WeaponProcKind::Valiant
             }
             "sk_wpn_lance_0012" => {
                 vals[0] = bb_val(b, "dmg_up", 0.0);
                 vals[1] = bb_val(b, "all_attr_up", 0.0);
                 vals[2] = bb_val(b, "all_attr_up2", 0.0);
                 vals[3] = bb_val(b, "duration", 15.0);
-                WeaponProcKind::Fushan
+                WeaponProcKind::MountainBearer
             }
             "sk_wpn_sword_0014" => {
                 vals[0] = bb_val(b, "spell_dmg_up2", 0.0);
                 vals[1] = bb_val(b, "phy_spell_up", 0.0);
                 vals[2] = bb_val(b, "duration", 15.0);
-                WeaponProcKind::Baiyexinxing
+                WeaponProcKind::WhiteNightNova
             }
             "sk_wpn_sword_0025" => {
                 vals[0] = bb_val(b, "atk_up", 0.0);
                 vals[1] = bb_val(b, "pulse_dmg_up", 0.0);
                 vals[2] = bb_val(b, "duration", 20.0);
                 vals[3] = bb_val(b, "duration2", 20.0);
-                WeaponProcKind::Huanyue
+                WeaponProcKind::LunarCalling
             }
             "sk_wpn_sword_0013" => {
                 vals[0] = bb_val(b, "atk_up_add", 0.0);
                 vals[1] = bb_val(b, "atk_up_mult", 0.0);
                 vals[2] = bb_val(b, "duration", 20.0);
-                WeaponProcKind::Xianhe
+                WeaponProcKind::EminentRepute
             }
             "sk_wpn_funnel_0014" => {
                 vals[0] = bb_val(b, "dmg_up", 0.0);
                 vals[1] = bb_val(b, "duration", 15.0);
-                WeaponProcKind::ObjShushi
+                WeaponProcKind::ObjArtsIdentifier
             }
             "sk_wpn_pistol_0009" => {
                 vals[0] = bb_val(b, "dmg_taken_up", 0.0);
                 vals[1] = bb_val(b, "duration", 15.0);
                 vals[2] = bb_val(b, "cd", 25.0);
-                WeaponProcKind::Tonglei
+                WeaponProcKind::Clannibal
             }
             _ => WeaponProcKind::None,
         };
-        Self {
-            weapon_id: weapon_id.to_string(),
-            weapon_name: weapon_name.to_string(),
-            skill_id: skill_id.to_string(),
-            kind,
-            vals,
-        }
+        Self { kind, vals }
     }
 
     pub fn is_team_aura(&self) -> bool {
         matches!(
             self.kind,
-            WeaponProcKind::Yaoye
+            WeaponProcKind::BedazzlingNightDebut
                 | WeaponProcKind::GoldenAge
-                | WeaponProcKind::Suzhen
-                | WeaponProcKind::Lianjiedian
-                | WeaponProcKind::Yuzhong
-                | WeaponProcKind::Luocao
-                | WeaponProcKind::Shiming
-                | WeaponProcKind::Cangming
-                | WeaponProcKind::Mingri
-                | WeaponProcKind::Sweetdeal
-                | WeaponProcKind::Meteor
-                | WeaponProcKind::ObjShushi
-                | WeaponProcKind::Tonglei
-                | WeaponProcKind::Duhong
-                | WeaponProcKind::Buzhigui
-                | WeaponProcKind::Baopo
-                | WeaponProcKind::Mishihuangye
-                | WeaponProcKind::Yaowang
-                | WeaponProcKind::Rerong
-                | WeaponProcKind::Zhulin
-                | WeaponProcKind::Knight
-                | WeaponProcKind::Huanyue
-                | WeaponProcKind::Xianhe
+                | WeaponProcKind::Type42SolemnPhalanx
+                | WeaponProcKind::JunctionPoint
+                | WeaponProcKind::JadeVessel
+                | WeaponProcKind::BrigandsCalling
+                | WeaponProcKind::DeliveryGuaranteed
+                | WeaponProcKind::DreamsOfTheStarryBeach
+                | WeaponProcKind::StarOfTomorrow
+                | WeaponProcKind::SweetDeal
+                | WeaponProcKind::RaidComet
+                | WeaponProcKind::ObjArtsIdentifier
+                | WeaponProcKind::Clannibal
+                | WeaponProcKind::BlessingOfLustrousCarmine
+                | WeaponProcKind::NeverRest
+                | WeaponProcKind::DetonationUnit
+                | WeaponProcKind::WildWanderer
+                | WeaponProcKind::Farsight
+                | WeaponProcKind::ThermiteCutter
+                | WeaponProcKind::Finchaser30
+                | WeaponProcKind::ChivalricVirtues
+                | WeaponProcKind::LunarCalling
+                | WeaponProcKind::EminentRepute
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::combat::catalog::global_catalog;
+
+    #[test]
+    fn all_catalog_weapons_have_explicit_passive_static_policy() {
+        let cat = global_catalog();
+        assert!(
+            !cat.raw.weapons.is_empty(),
+            "combat-catalog.json must contain weapons"
+        );
+        for (wid, wpn) in &cat.raw.weapons {
+            let passive = wpn
+                .skills
+                .last()
+                .unwrap_or_else(|| panic!("weapon {wid} ({}) has no skills", wpn.name));
+            assert!(
+                weapon_passive_static_policy_exact(&passive.id).is_some(),
+                "weapon {wid} ({}) passive skill {} is missing from weapon_passive_static_policy_exact",
+                wpn.name,
+                passive.id
+            );
+        }
     }
 }

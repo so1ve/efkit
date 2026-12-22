@@ -2,32 +2,34 @@ use rustc_hash::FxHashMap;
 
 use crate::combat::catalog::bb_val;
 
+pub(crate) const SUIT_BUFF_ETERNAL_XIRANITE_OTHERS_DMG: &str = "suit_eternal_xiranite_others_dmg";
+pub(crate) const SUIT_BUFF_FRONTIERS_TEAM_DMG: &str = "suit_frontiers_team_dmg";
+pub(crate) const SUIT_BUFF_LYNX_DMG_RED: &str = "suit_lynx_dmg_red";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum SuitProcKind {
     #[default]
     None,
-    Yinglong,     // suit_atk02
-    Niangu,       // suit_attri01
-    Chaoyong,     // suit_burst01
-    Xianguan,     // suit_spellburst
-    Donghuoyong,  // suit_fire_natr01
-    Maichongshi,  // suit_pulse_cryst01
-    Changxi,      // suit_usp02
-    Tuohuang,     // suit_atb01
-    Qingbo,       // suit_combo_cd01
-    Qingchaoyu,   // suit_poise01
-    Jiufeng,      // suit_crush_fracture
-    Zhongzhuang,  // suit_phy01
-    MiPolice,     // suit_criti01
-    Rangliu,      // suit_expend_spell01
-    Heal01,       // suit_heal01
-    GeneralTrain, // suit_generaltype
+    Type50Yinglung,  // suit_atk02
+    Bonekrusha,      // suit_attri01
+    TideSurge,       // suit_burst01
+    DeepRampart,     // suit_spellburst
+    HotWork,         // suit_fire_natr01
+    PulserLabs,      // suit_pulse_cryst01
+    EternalXiranite, // suit_usp02
+    Frontiers,       // suit_atb01
+    Qingbo,          // suit_combo_cd01
+    Aethertech,      // suit_poise01
+    GrizzledEdge,    // suit_crush_fracture
+    Swordmancer,     // suit_phy01
+    MiSecurity,      // suit_criti01
+    Xiranflow,       // suit_expend_spell01
+    Lynx,            // suit_heal01
+    AicFieldwork,    // suit_generaltype
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct CompiledSuitPassive {
-    pub suit_id: String,
-    pub suit_name: String,
     pub kind: SuitProcKind,
     pub val1: f64,
     pub val2: f64,
@@ -35,86 +37,89 @@ pub struct CompiledSuitPassive {
 }
 
 impl CompiledSuitPassive {
-    pub fn compile(suit_id: &str, suit_name: &str, bb: &FxHashMap<String, f64>) -> Self {
+    pub fn compile(suit_id: &str, bb: &FxHashMap<String, f64>) -> Self {
         let dur_ms = (bb_val(bb, "duration", 15.0) * 1000.0).round() as u64;
         let (kind, val1, val2) = match suit_id {
-            "suit_atk02" => (SuitProcKind::Yinglong, bb_val(bb, "combo_dmg_up", 0.2), 0.0),
-            "suit_attri01" => (SuitProcKind::Niangu, bb_val(bb, "skill_dmg_up", 0.3), 0.0),
+            "suit_atk02" => (
+                SuitProcKind::Type50Yinglung,
+                bb_val(bb, "combo_dmg_up", 0.2),
+                0.0,
+            ),
+            "suit_attri01" => (
+                SuitProcKind::Bonekrusha,
+                bb_val(bb, "skill_dmg_up", 0.3),
+                0.0,
+            ),
             "suit_burst01" => (
-                SuitProcKind::Chaoyong,
+                SuitProcKind::TideSurge,
                 bb_val(bb, "skill_dmg_up", 0.16),
                 bb_val(bb, "spell_dmg_up", 0.35),
             ),
             "suit_spellburst" => (
-                SuitProcKind::Xianguan,
+                SuitProcKind::DeepRampart,
                 bb_val(bb, "phy_spell_up", 16.0),
                 bb_val(bb, "spell_dmg_up", 0.16),
             ),
             "suit_fire_natr01" => (
-                SuitProcKind::Donghuoyong,
+                SuitProcKind::HotWork,
                 bb_val(bb, "fire_dmg_up", 0.5),
                 bb_val(bb, "nature_dmg_up", 0.5),
             ),
             "suit_pulse_cryst01" => (
-                SuitProcKind::Maichongshi,
+                SuitProcKind::PulserLabs,
                 bb_val(bb, "pulse_dmg_up", 0.5),
                 bb_val(bb, "cryst_dmg_up", 0.5),
             ),
-            "suit_usp02" => (SuitProcKind::Changxi, bb_val(bb, "dmg_up", 0.16), 0.0),
-            "suit_atb01" => (SuitProcKind::Tuohuang, bb_val(bb, "dmg_up", 0.16), 0.0),
+            "suit_usp02" => (
+                SuitProcKind::EternalXiranite,
+                bb_val(bb, "dmg_up", 0.16),
+                0.0,
+            ),
+            "suit_atb01" => (SuitProcKind::Frontiers, bb_val(bb, "dmg_up", 0.16), 0.0),
             "suit_combo_cd01" => (SuitProcKind::Qingbo, bb_val(bb, "skill_dmg_up", 0.2), 0.0),
             "suit_poise01" => (
-                SuitProcKind::Qingchaoyu,
+                SuitProcKind::Aethertech,
                 bb_val(bb, "phy_dmg_up", 0.08),
                 bb_val(bb, "phy_dmg_up2", 0.16),
             ),
             "suit_crush_fracture" => (
-                SuitProcKind::Jiufeng,
+                SuitProcKind::GrizzledEdge,
                 bb_val(bb, "phy_dmg_up_perstack", 0.06),
                 bb_val(bb, "special_multi", 1.5),
             ),
             "suit_phy01" => (
-                SuitProcKind::Zhongzhuang,
+                SuitProcKind::Swordmancer,
                 bb_val(bb, "atk_scale", 2.5),
                 bb_val(bb, "poise", 10.0),
             ),
             "suit_criti01" => (
-                SuitProcKind::MiPolice,
+                SuitProcKind::MiSecurity,
                 bb_val(bb, "atk_up", 0.05),
                 bb_val(bb, "crit_up2", 0.05),
             ),
-            "suit_expend_spell01" => (SuitProcKind::Rangliu, bb_val(bb, "spell_dmg_up", 0.15), 0.0),
+            "suit_expend_spell01" => (
+                SuitProcKind::Xiranflow,
+                bb_val(bb, "spell_dmg_up", 0.15),
+                0.0,
+            ),
             "suit_heal01" => (
-                SuitProcKind::Heal01,
+                SuitProcKind::Lynx,
                 (1.0 - bb_val(bb, "dmg_taken_down", 0.85)).max(0.0),
                 (1.0 - bb_val(bb, "dmg_taken_down2", 0.70)).max(0.0),
             ),
             "suit_generaltype" => (
-                SuitProcKind::GeneralTrain,
+                SuitProcKind::AicFieldwork,
                 bb_val(bb, "dmg_up", 0.2),
                 bb_val(bb, "ultimate_gain_up", 0.1),
             ),
             _ => (SuitProcKind::None, 0.0, 0.0),
         };
         Self {
-            suit_id: suit_id.to_string(),
-            suit_name: suit_name.to_string(),
             kind,
             val1,
             val2,
             dur_ms: dur_ms.max(1000),
         }
-    }
-
-    pub fn is_team_aura(&self) -> bool {
-        matches!(
-            self.kind,
-            SuitProcKind::Changxi | SuitProcKind::Tuohuang | SuitProcKind::Heal01
-        )
-    }
-
-    pub fn is_damage_team_aura(&self) -> bool {
-        matches!(self.kind, SuitProcKind::Changxi | SuitProcKind::Tuohuang)
     }
 }
 

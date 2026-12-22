@@ -359,6 +359,202 @@ pub struct CatalogWeapon {
     pub skills: Vec<CatalogWeaponSkill>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquipStatKind {
+    Str,
+    Agi,
+    Wisd,
+    Will,
+    MainFlat,
+    MainPct,
+    SubFlat,
+    SubPct,
+    AtkFlat,
+    AtkPct,
+    MaxHpFlat,
+    MaxHpPct,
+    CritRate,
+    UltChargeEff,
+    ArtsIntensity,
+    NormalAtkDmg,
+    BattleSkillDmg,
+    ComboSkillDmg,
+    UltSkillDmg,
+    AllSkillDmg,
+    SpellDmg,
+    PhysicalDmg,
+    FireAndNaturalDmg,
+    CrystAndPulseDmg,
+    BrokenDmg,
+    HealOutput,
+    DmgTakenScalar,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CompiledEquipMod {
+    pub kind: EquipStatKind,
+    pub values: [f64; 4],
+}
+
+impl CompiledEquipMod {
+    fn from_raw(m: &CatalogEquipMod) -> Option<Self> {
+        let v0 = m.values[0];
+        let kind = match m.attr.as_str() {
+            "Str" => EquipStatKind::Str,
+            "Agi" => EquipStatKind::Agi,
+            "Wisd" => EquipStatKind::Wisd,
+            "Will" => EquipStatKind::Will,
+            "Main" => {
+                if v0 < 2.0 {
+                    EquipStatKind::MainPct
+                } else {
+                    EquipStatKind::MainFlat
+                }
+            }
+            "Sub" => {
+                if v0 < 2.0 {
+                    EquipStatKind::SubPct
+                } else {
+                    EquipStatKind::SubFlat
+                }
+            }
+            "Atk" => {
+                if v0 < 2.0 {
+                    EquipStatKind::AtkPct
+                } else {
+                    EquipStatKind::AtkFlat
+                }
+            }
+            "MaxHp" => {
+                if v0 < 5.0 {
+                    EquipStatKind::MaxHpPct
+                } else {
+                    EquipStatKind::MaxHpFlat
+                }
+            }
+            "CriticalRate" => EquipStatKind::CritRate,
+            "UltimateSpGainScalar" => EquipStatKind::UltChargeEff,
+            "PhysicalAndSpellInflictionEnhance" => EquipStatKind::ArtsIntensity,
+            "NormalAttackDamageIncrease" => EquipStatKind::NormalAtkDmg,
+            "NormalSkillDamageIncrease" => EquipStatKind::BattleSkillDmg,
+            "ComboSkillDamageIncrease" => EquipStatKind::ComboSkillDmg,
+            "UltimateSkillDamageIncrease" => EquipStatKind::UltSkillDmg,
+            "AllSkillDamageIncrease" => EquipStatKind::AllSkillDmg,
+            "SpellDamageIncrease" => EquipStatKind::SpellDmg,
+            "PhysicalDamageIncrease" => EquipStatKind::PhysicalDmg,
+            "FireAndNaturalDamageIncrease" => EquipStatKind::FireAndNaturalDmg,
+            "CrystAndPulseDamageIncrease" => EquipStatKind::CrystAndPulseDmg,
+            "DamageToBrokenUnitIncrease" => EquipStatKind::BrokenDmg,
+            "HealOutputIncrease" => EquipStatKind::HealOutput,
+            "AllDamageTakenScalar" => EquipStatKind::DmgTakenScalar,
+            _ => return None,
+        };
+        Some(Self {
+            kind,
+            values: m.values,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SuitStaticBonus {
+    pub raw_attrs: [f64; 4],
+    pub hp: f64,
+    pub combo_cd_reduction: f64,
+    pub ult_charge_eff: f64,
+    pub arts_intensity: f64,
+    pub crit_rate: f64,
+    pub poise_bonus: f64,
+    pub permanent_atk_pct: f64,
+    pub all_skill_dmg_bonus: f64,
+    pub all_dmg_bonus: f64,
+    pub spell_dmg_bonus: f64,
+    pub heal_output_bonus: f64,
+    pub dmg_taken_scalar: f64,
+}
+
+impl SuitStaticBonus {
+    fn from_suit(suit: &CatalogSuit) -> Self {
+        let bb = &suit.bb;
+        let mut out = Self {
+            dmg_taken_scalar: 1.0,
+            ..Self::default()
+        };
+        if let Some(&v) = bb.get("str_up") {
+            out.raw_attrs[AttrKey::Str.idx()] += v;
+        }
+        if let Some(&v) = bb.get("agi_up") {
+            out.raw_attrs[AttrKey::Agi.idx()] += v;
+        }
+        if let Some(&v) = bb.get("wisd_up") {
+            out.raw_attrs[AttrKey::Wisd.idx()] += v;
+        }
+        if let Some(&v) = bb.get("will_up") {
+            out.raw_attrs[AttrKey::Will.idx()] += v;
+        }
+        if let Some(&v) = bb.get("hp_up") {
+            out.hp += v;
+        }
+        if let Some(&v) = bb.get("comboskill_cooldown") {
+            out.combo_cd_reduction += (1.0 - v).max(0.0);
+        }
+        if let Some(&v) = bb.get("ultimate_gain_up") {
+            out.ult_charge_eff += v;
+        }
+        if let Some(&v) = bb.get("phy_spell_up")
+            && suit.id != "suit_spellburst"
+        {
+            out.arts_intensity += v;
+        }
+        if let Some(&v) = bb.get("crit_up") {
+            out.crit_rate += v;
+        }
+        if let Some(&v) = bb.get("poise_up") {
+            out.poise_bonus += v;
+        }
+
+        match suit.id.as_str() {
+            "suit_atk02"
+            | "suit_attri01"
+            | "suit_crush_fracture"
+            | "suit_expend_spell01"
+            | "suit_poise01" => {
+                if let Some(&v) = bb.get("atk_up") {
+                    out.permanent_atk_pct += v;
+                }
+            }
+            "suit_burst01" => {
+                if let Some(&v) = bb.get("skill_dmg_up") {
+                    out.all_skill_dmg_bonus += v;
+                }
+            }
+            "suit_generaltype" => {
+                if let Some(&v) = bb.get("dmg_up") {
+                    out.all_dmg_bonus += v;
+                }
+                if let Some(&v) = bb.get("dmg_taken_down")
+                    && v > 0.0
+                    && v < 1.0
+                {
+                    out.dmg_taken_scalar *= v;
+                }
+            }
+            "suit_heal01" => {
+                if let Some(&v) = bb.get("heal_up") {
+                    out.heal_output_bonus += v;
+                }
+            }
+            "suit_spellburst" => {
+                if let Some(&v) = bb.get("spell_dmg_up") {
+                    out.spell_dmg_bonus += v;
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogSuit {
@@ -371,6 +567,8 @@ pub struct CatalogSuit {
     pub tags: Vec<String>,
     #[serde(default)]
     pub bb: FxHashMap<String, f64>,
+    #[serde(skip)]
+    pub static_bonus: SuitStaticBonus,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -392,6 +590,8 @@ pub struct CatalogEquip {
     #[serde(default)]
     pub base_def: i32,
     pub mods: Vec<CatalogEquipMod>,
+    #[serde(skip)]
+    pub compiled_mods: Vec<CompiledEquipMod>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -452,7 +652,16 @@ impl CombatCatalogIndex {
         let mut equips_by_part: [Vec<usize>; 3] = [Vec::new(), Vec::new(), Vec::new()];
         let mut suit_piece_counts: FxHashMap<String, usize> = FxHashMap::default();
 
-        for (idx, eq) in raw.t4_equips.iter().enumerate() {
+        for suit in raw.suits.values_mut() {
+            suit.static_bonus = SuitStaticBonus::from_suit(suit);
+        }
+
+        for (idx, eq) in raw.t4_equips.iter_mut().enumerate() {
+            eq.compiled_mods = eq
+                .mods
+                .iter()
+                .filter_map(CompiledEquipMod::from_raw)
+                .collect();
             equip_idx_by_id.insert(eq.id.clone(), idx);
             if (eq.part as usize) < 3 {
                 equips_by_part[eq.part as usize].push(idx);
@@ -544,32 +753,13 @@ impl CombatCatalogIndex {
 
 static GLOBAL_CATALOG: OnceLock<CombatCatalogIndex> = OnceLock::new();
 
-pub fn init_global_catalog(raw_json: &str) -> Result<(), String> {
-    if GLOBAL_CATALOG.get().is_some() {
-        return Ok(());
-    }
-    let parsed = CombatCatalogIndex::from_raw_json(raw_json)?;
-    let _ = GLOBAL_CATALOG.set(parsed);
-    Ok(())
-}
-
-pub fn global_catalog() -> Result<&'static CombatCatalogIndex, String> {
-    if let Some(cat) = GLOBAL_CATALOG.get() {
-        return Ok(cat);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let embedded = include_str!("../../../../src/data/combat-catalog.json");
-        let parsed = CombatCatalogIndex::from_raw_json(embedded)?;
-        let _ = GLOBAL_CATALOG.set(parsed);
-        return GLOBAL_CATALOG
-            .get()
-            .ok_or_else(|| "战斗图鉴初始化竞争失败".to_string());
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        Err("战斗图鉴尚未初始化，请先调用 init_combat_catalog_json".to_string())
-    }
+pub fn global_catalog() -> &'static CombatCatalogIndex {
+    GLOBAL_CATALOG.get_or_init(|| {
+        CombatCatalogIndex::from_raw_json(include_str!(
+            "../../../../src/lib/data/combat-catalog.json"
+        ))
+        .unwrap()
+    })
 }
 
 pub fn bb_val(bb: &FxHashMap<String, f64>, key: &str, default: f64) -> f64 {
@@ -587,19 +777,49 @@ pub fn bb_first_pos(bb: &FxHashMap<String, f64>, keys: &[&str], default: f64) ->
     default
 }
 
-pub fn intern_label(s: &str) -> &'static str {
-    use std::sync::Mutex;
-    static INTERNER: OnceLock<Mutex<rustc_hash::FxHashSet<&'static str>>> = OnceLock::new();
-    let pool = INTERNER.get_or_init(|| Mutex::new(rustc_hash::FxHashSet::default()));
-    let mut guard = pool.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(&existing) = guard.get(s) {
-        return existing;
-    }
-    let leaked: &'static str = Box::leak(s.to_owned().into_boxed_str());
-    guard.insert(leaked);
-    leaked
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SkillLabel {
+    pub base: &'static str,
+    pub suffix: &'static str,
 }
 
-pub fn intern_sub_label(base: &str, suffix: &str) -> &'static str {
-    intern_label(&format!("{base} {suffix}"))
+impl SkillLabel {
+    #[inline]
+    pub const fn plain(s: &'static str) -> Self {
+        Self {
+            base: s,
+            suffix: "",
+        }
+    }
+
+    #[inline]
+    pub const fn sub(base: &'static str, suffix: &'static str) -> Self {
+        Self { base, suffix }
+    }
+
+    #[inline]
+    pub fn to_owned_string(self) -> String {
+        if self.suffix.is_empty() {
+            self.base.to_string()
+        } else {
+            format!("{} {}", self.base, self.suffix)
+        }
+    }
+}
+
+impl std::fmt::Display for SkillLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.suffix.is_empty() {
+            f.write_str(self.base)
+        } else {
+            write!(f, "{} {}", self.base, self.suffix)
+        }
+    }
+}
+
+impl From<&'static str> for SkillLabel {
+    #[inline]
+    fn from(s: &'static str) -> Self {
+        Self::plain(s)
+    }
 }

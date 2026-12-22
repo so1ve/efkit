@@ -1,5 +1,5 @@
 use crate::combat::api::{
-    ChargeStatusKind, CueInstructionReport, CueSectionReport, Elem, ElemResMap, MultiLaneReport,
+    ChargeStatusKind, CueInstructionReport, CueSectionReport, ElemResMap, MultiLaneReport,
     OperatorContributionReport, ProgramInstruction, ResistanceTierEvalReport, ScenarioMode,
     SectionKind, SlotGearChoice, SlotLoadoutInput, SlotRoleReport, TargetInput, TierKey,
     TierSolutionReport,
@@ -10,7 +10,7 @@ use crate::combat::engine::scheduler::{SimulationResult, execute_program};
 use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::plan::energy::compute_slot_charge_reports;
 use crate::combat::report::audit::audit_coverage_and_slack;
-use crate::combat::report::mastery::compute_squad_mastery_priorities;
+use crate::combat::report::mastery::{MasteryPriorityCtx, compute_squad_mastery_priorities};
 
 pub fn build_cue_sections(
     program: &[ProgramInstruction],
@@ -42,11 +42,11 @@ pub fn build_cue_sections(
 
             let mut rounds_map: Vec<(u8, Vec<usize>)> = Vec::new();
             let mut has_tail = false;
-            for p_i in start_i..end_i {
-                if program[p_i].section == SectionKind::ChargeTail {
+            for (p_i, inst) in program.iter().enumerate().take(end_i).skip(start_i) {
+                if inst.section == SectionKind::ChargeTail {
                     has_tail = true;
                 }
-                let r = program[p_i].loop_round;
+                let r = inst.loop_round;
                 if let Some(last) = rounds_map.last_mut()
                     && last.0 == r
                 {
@@ -143,22 +143,38 @@ pub fn build_cue_sections(
     (sections, max_charge_repeats, any_tail_var)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn build_tier_solution_report(
-    catalog: &CombatCatalogIndex,
-    tier: TierKey,
-    squad: &[SquadSlotStatic],
-    incumbent_inputs: &[SlotLoadoutInput],
-    chosen_inputs: &[SlotLoadoutInput],
-    role_reports: &[SlotRoleReport],
-    target: &TargetInput,
-    scenario: ScenarioMode,
-    horizon_combat_ms: Option<u64>,
-    controller_slot: u8,
-    program: Vec<ProgramInstruction>,
-    evaluate_res_curve: bool,
-    require_primary_ult_closure: bool,
-) -> TierSolutionReport {
+pub struct TierReportInput<'a> {
+    pub catalog: &'static CombatCatalogIndex,
+    pub tier: TierKey,
+    pub squad: &'a [SquadSlotStatic],
+    pub incumbent_inputs: &'a [SlotLoadoutInput],
+    pub chosen_inputs: &'a [SlotLoadoutInput],
+    pub role_reports: &'a [SlotRoleReport],
+    pub target: &'a TargetInput,
+    pub scenario: ScenarioMode,
+    pub horizon_combat_ms: Option<u64>,
+    pub controller_slot: u8,
+    pub program: Vec<ProgramInstruction>,
+    pub evaluate_res_curve: bool,
+    pub require_primary_ult_closure: bool,
+}
+
+pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionReport {
+    let TierReportInput {
+        catalog,
+        tier,
+        squad,
+        incumbent_inputs,
+        chosen_inputs,
+        role_reports,
+        target,
+        scenario,
+        horizon_combat_ms,
+        controller_slot,
+        program,
+        evaluate_res_curve,
+        require_primary_ult_closure,
+    } = input;
     let sim: SimulationResult = execute_program(
         squad,
         target,
@@ -171,17 +187,17 @@ pub fn build_tier_solution_report(
 
     let charge_by_slot = compute_slot_charge_reports(squad, &sim.world, &program, scenario);
     let mastery_by_slot = if evaluate_res_curve {
-        compute_squad_mastery_priorities(
+        compute_squad_mastery_priorities(&MasteryPriorityCtx {
             catalog,
             squad,
             chosen_inputs,
-            &sim,
+            base_sim: &sim,
             target,
             scenario,
             horizon_combat_ms,
             controller_slot,
-            &program,
-        )
+            program: &program,
+        })
     } else {
         Vec::new()
     };
@@ -203,7 +219,6 @@ pub fn build_tier_solution_report(
         cues.push(CueInstructionReport {
             program_index: idx,
             press_number: rec.press_number,
-            id: inst.id.clone(),
             slot: rec.resolved_slot,
             operator_id: rec.operator_id.clone(),
             operator_name: rec.operator_name.clone(),
@@ -213,6 +228,8 @@ pub fn build_tier_solution_report(
             short_label: rec.short_label.clone(),
             icon_kind: rec.icon_kind.clone(),
             cue_badge: rec.cue_badge.clone(),
+            visual_tag: rec.visual_tag.clone(),
+            elem_hint: rec.elem_hint,
             section: inst.section,
             loop_round: inst.loop_round,
             is_off_field: rec.is_off_field,
@@ -314,11 +331,6 @@ pub fn build_tier_solution_report(
         });
     }
 
-    let slot0_elem = squad
-        .iter()
-        .find(|s| s.slot == 0)
-        .map(|s| s.panel.report.element)
-        .unwrap_or(Elem::Physical);
     let mut squad_loadout = Vec::with_capacity(squad.len());
     let mut panels = Vec::with_capacity(squad.len());
     for s in squad {
@@ -336,14 +348,7 @@ pub fn build_tier_solution_report(
         });
         let mut rep = s.panel.report.clone();
         if evaluate_res_curve {
-            populate_panel_gear_contributions(
-                catalog,
-                cur,
-                s.slot,
-                slot0_elem,
-                s.panel.op_idx,
-                &mut rep,
-            );
+            populate_panel_gear_contributions(catalog, cur, s.panel.op_idx, &mut rep);
         }
         panels.push(rep);
     }

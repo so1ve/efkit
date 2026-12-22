@@ -7,21 +7,24 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import pathlib
 import re
 import urllib.request
 from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "src" / "data"
+DATA_DIR = ROOT / "src" / "lib" / "data"
+ASSETS_IMAGES_DIR = ROOT / "src" / "lib" / "assets" / "images"
 SHIP_JSON = DATA_DIR / "ship-data.json"
 PLANNER_JSON = DATA_DIR / "planner-catalog.json"
 ESSENCE_JSON = DATA_DIR / "essence-catalog.json"
 COMBAT_JSON = DATA_DIR / "combat-catalog.json"
 
-CACHE_DIR = pathlib.Path("/tmp/efkit_tablecfg")
-TABLE_VERSION = "1.7.2@12641590-7"
-TABLE_BASE = f"https://data.akedata.wiki/public/1.7.2/12641590-7/TableCfg"
+CACHE_DIR = pathlib.Path(os.environ.get("EFKIT_TABLECFG_CACHE", "/tmp/efkit_tablecfg"))
+TABLE_VERSION = os.environ.get("EFKIT_TABLE_VERSION", "1.7.2@12641590-7")
+_TV_VER, _TV_REV = TABLE_VERSION.split("@", 1)
+TABLE_BASE = f"https://data.akedata.wiki/public/{_TV_VER}/{_TV_REV}/TableCfg"
 
 ENDMIN_CANONICAL_ID = "chr_9000_endmin"
 ENDMIN_ALIASES = ["chr_0002_endminm", "chr_0003_endminf"]

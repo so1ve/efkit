@@ -1,10 +1,7 @@
 use crate::combat::api::{Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TeamStaticView,
-    TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -41,36 +38,17 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let usp_per_l = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("talent0_usp"))
-            .copied()
-            .unwrap_or(0.0);
-        let ult_vul = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("pulse_vul_rate"))
-            .copied()
-            .unwrap_or(0.0);
+        let usp_per_l = view.talent_val(0, "talent0_usp", 0.0);
+        let ult_vul = view.talent_val(1, "pulse_vul_rate", 0.0);
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             base_mult: bb_val(&bbb, "atk_scale", 1.5),
             per_lance_mult: bb_val(&bbb, "atk_scale_lance", 1.68),
             strong_lance_mult: bb_val(&bbb, "atk_scale_lance_ult", 4.32),
@@ -102,7 +80,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -123,11 +101,10 @@ impl OperatorKit for Kit {
             "需电磁附着或导电状态下打出重击触发雷枪 掣击",
             1,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             260,
             720,
             Cue::ComboDeploy,
@@ -136,7 +113,7 @@ impl OperatorKit for Kit {
         combo.cue_hint = "部署3柄雷枪";
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -146,6 +123,8 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "降雷枪减抗";
+        ult.visual_tag = "shred";
+        ult.elem_hint = Some(Elem::Pulse);
         out.push(ult);
     }
 
@@ -222,19 +201,13 @@ impl OperatorKit for Kit {
                     });
                 }
                 if self.ult_vuln > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                        "avywenna_pulse_vuln",
-                        "委婉手段电磁脆弱",
-                        BuffKind::EnemyVuln,
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("avywenna_pulse_vuln", "委婉手段电磁脆弱",
                         ElemFilter::Exact(Elem::Pulse),
                         self.ult_vuln,
                         10_000,
                     )));
                 }
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "avywenna_pulse_shred",
-                    "天雷电磁减抗",
-                    BuffKind::EnemyResShred,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_res_shred("avywenna_pulse_shred", "天雷电磁减抗",
                     ElemFilter::Exact(Elem::Pulse),
                     20.0,
                     8_000,

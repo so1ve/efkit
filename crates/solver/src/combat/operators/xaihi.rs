@@ -1,10 +1,7 @@
 use crate::combat::api::{AttrKey, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
-    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -41,30 +38,16 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let cryst_vuln = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("cryst_up"))
-            .copied()
-            .unwrap_or(0.0);
+        let cryst_vuln = view.talent_val(0, "cryst_up", 0.0);
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Cryst,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Cryst),
             battle_amp: bb_val(&bbb, "atk_up", 0.15),
             battle_amp_dur_ms: (bb_val(&bbb, "duration", 20.0) * 1000.0).round() as u64,
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -104,7 +87,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -123,20 +106,21 @@ impl OperatorKit for Kit {
             ("需先施放分布式拒绝服务并耗尽晶球触发压力测试", 0)
         };
         let combo_block = view.combo_prompt_block("压力测试尚在冷却中", prompt_hint, unlock_fs);
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             240,
             660,
             Cue::ComboCrystPulse,
             combo_block,
         );
         combo.cue_hint = "追击挂寒冷";
+        combo.visual_tag = "inflict";
+        combo.elem_hint = Some(Elem::Cryst);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -146,6 +130,7 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "寒自然增幅";
+        ult.visual_tag = "amp";
         out.push(ult);
     }
 
@@ -164,10 +149,7 @@ impl OperatorKit for Kit {
                 if self.combo_cryst_vuln > 0.0
                     && (view.target_inflict_elem == Some(Elem::Cryst) || view.target_frozen)
                 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                        "xaihi_cryst_vuln",
-                        "启动进程寒冷脆弱",
-                        BuffKind::EnemyVuln,
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("xaihi_cryst_vuln", "启动进程寒冷脆弱",
                         ElemFilter::Exact(Elem::Cryst),
                         self.combo_cryst_vuln,
                         5_000,
@@ -195,18 +177,12 @@ impl OperatorKit for Kit {
                 let amp_v = (self.ult_amp_base
                     + (view.runtime_wisd as f64) * self.ult_amp_per_wisd)
                     .min(self.ult_amp_cap);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "xaihi_ult_cryst_amp",
-                    "圣域寒冷增幅",
-                    BuffKind::TeamAmp,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_ult_cryst_amp", "圣域寒冷增幅",
                     ElemFilter::Exact(Elem::Cryst),
                     amp_v,
                     self.ult_dur_ms,
                 )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "xaihi_ult_nat_amp",
-                    "圣域自然增幅",
-                    BuffKind::TeamAmp,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_ult_nat_amp", "圣域自然增幅",
                     ElemFilter::Exact(Elem::Natural),
                     amp_v,
                     self.ult_dur_ms,
@@ -224,10 +200,7 @@ impl OperatorKit for Kit {
     ) {
         if matches!(fact, CombatFact::FinalStrikeImpact { .. }) && state.crystal_charges > 0 {
             state.crystal_charges -= 1;
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                "xaihi_spell_amp",
-                "晶球法术增幅",
-                BuffKind::TeamAmp,
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_spell_amp", "晶球法术增幅",
                 ElemFilter::AllSpell,
                 self.battle_amp,
                 self.battle_amp_dur_ms,

@@ -1,10 +1,7 @@
 use crate::combat::api::Elem;
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -20,7 +17,7 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    battle_consume_label: &'static str,
+    battle_consume_label: SkillLabel,
     attack_chain: AttackChainSpec,
     base_battle_mult: f64,
     consume_battle_mult: f64,
@@ -39,38 +36,19 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let fang_dmg = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("add"))
-            .copied()
-            .unwrap_or(0.0);
-        let ret_sp = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("returnskillpower"))
-            .copied()
-            .unwrap_or(0.0)
+        let fang_dmg = view.talent_val(0, "add", 0.0);
+        let ret_sp = view.talent_val(1, "returnskillpower", 0.0)
             + bb_val(&bbb, "potential_skillpower", 0.0);
 
         Self {
             skills: view.skill_labels(),
             battle_consume_label: view.battle_sub("追加射击"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Fire,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Fire),
             base_battle_mult: bb_val(&bbb, "display_atk_scale", 2.3),
             consume_battle_mult: bb_val(&bbb, "display_atk_scale", 2.3)
                 + bb_val(&bbb, "atk_scale_plus", 8.5),
@@ -104,7 +82,7 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let will_consume = view.target_burning || view.target_conduct_level > 0;
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             if will_consume {
                 "battle_consume"
             } else {
@@ -119,11 +97,13 @@ impl OperatorKit for Kit {
         );
         // Critical rule: when target has Burning/Conduct, casting Wolfgard's battle consumes it!
         battle.consumes_team_reaction_for_self = will_consume;
-        battle.cue_hint = if will_consume {
-            "吞异常爆射"
+        if will_consume {
+            battle.cue_hint = "吞异常爆射";
         } else {
-            "挂灼热附着"
-        };
+            battle.cue_hint = "挂灼热附着";
+            battle.visual_tag = "inflict";
+            battle.elem_hint = Some(Elem::Fire);
+        }
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -131,20 +111,21 @@ impl OperatorKit for Kit {
             "需施加法术附着触发爆裂手雷 β型",
             0,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             240,
             660,
             Cue::ComboGrenade,
             combo_block,
         );
         combo.cue_hint = "追击挂灼热";
+        combo.visual_tag = "inflict";
+        combo.elem_hint = Some(Elem::Fire);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -154,6 +135,8 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "强制挂燃烧";
+        ult.visual_tag = "burning";
+        ult.elem_hint = Some(Elem::Fire);
         out.push(ult);
     }
 
@@ -172,7 +155,6 @@ impl OperatorKit for Kit {
                         conduct: view.target_conduct_level > 0,
                         frozen: false,
                         corrupt: false,
-                        from_battle: true,
                     });
                     if self.consume_sp_return > 0.0 {
                         fx.emit(WorldEffect::RefundCastSp {
@@ -180,10 +162,7 @@ impl OperatorKit for Kit {
                         });
                     }
                     if self.potential >= 3 && self.fang_fire_dmg > 0.0 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                            "wulfgard_team_fire",
-                            "狩猎时刻队友火伤",
-                            BuffKind::TeamOthersDmgStack,
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::other_allies_dmg("wulfgard_team_fire", "狩猎时刻队友火伤",
                             ElemFilter::Exact(Elem::Fire),
                             self.fang_fire_dmg * 0.5,
                             10_000,
@@ -276,10 +255,7 @@ impl OperatorKit for Kit {
                 kind: ArtsAnomalyKind::Burning,
                 ..
             } if source_slot == view.my_slot && self.fang_fire_dmg > 0.0 => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "wulfgard_self_fire",
-                    "灼热獠牙火伤",
-                    BuffKind::SelfDmg,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg("wulfgard_self_fire", "灼热獠牙火伤",
                     ElemFilter::Exact(Elem::Fire),
                     self.fang_fire_dmg,
                     10_000,

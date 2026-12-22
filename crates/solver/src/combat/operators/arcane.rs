@@ -1,14 +1,16 @@
 use crate::combat::api::{
     AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, StanceId,
 };
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, FieldKind, HitOrder,
-    HitSkillKind, KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId,
-    OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StanceCondition, StanceSpec, StartView,
-    TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
+    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove,
+    ScopedEffectEmitter, StanceCondition, StanceSpec, StartView, TargetScope, TeamStaticView,
+    WorldEffect, WorldView, hash_remain_bucket,
 };
+
+const TIMER_PRISON: u8 = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
@@ -23,7 +25,7 @@ pub enum Cue {
     BattleStrike,
     BattleDetonatePrison,
     ComboOpenPrison,
-    ComboNaturalExpire(u64),
+    ComboNaturalExpire,
     UltP1OpenArray,
     UltP2Slash,
 }
@@ -31,11 +33,11 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    battle_detonate_label: &'static str,
-    combo_pull_label: &'static str,
-    combo_expire_label: &'static str,
-    ult_p2_label: &'static str,
-    ult_cluster_label: &'static str,
+    battle_detonate_label: SkillLabel,
+    combo_pull_label: SkillLabel,
+    combo_expire_label: SkillLabel,
+    ult_p2_label: SkillLabel,
+    ult_cluster_label: SkillLabel,
     attack_chain: AttackChainSpec,
     is_wisd_stance: bool,
     wisd_battle_mult: f64,
@@ -74,20 +76,16 @@ impl OperatorKit for Kit {
                 id: StanceId::WisdDominant,
                 zh_label: "阵诀 智",
                 condition: StanceCondition::WisdGteWill,
-                default_role: DefaultRoleClass::PrimaryCore,
             },
             StanceSpec {
                 id: StanceId::WillDominant,
                 zh_label: "阵诀 意",
                 condition: StanceCondition::WillGtWisd,
-                default_role: DefaultRoleClass::PureSupport,
             },
         ]
     }
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let is_wisd = view.wisd >= view.will;
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
@@ -104,31 +102,17 @@ impl OperatorKit for Kit {
         } else {
             bb_val(&cbb, "duration_will", 6.0)
         };
-        let t2 = view.op.talent_bb(1, view.elite);
-        let corrupt_add_sec = t2
-            .and_then(|t| t.get("duration_add"))
-            .copied()
-            .unwrap_or(0.0);
-        let corrupt_rate = t2
-            .and_then(|t| t.get("corrupt_rate"))
-            .copied()
-            .unwrap_or(0.0);
+        let corrupt_add_sec = view.talent_val(1, "duration_add", 0.0);
+        let corrupt_rate = view.talent_val(1, "corrupt_rate", 0.0);
 
         Self {
             skills: view.skill_labels(),
             battle_detonate_label: view.battle_sub("引爆囹圄"),
             combo_pull_label: view.combo_sub("牵引"),
             combo_expire_label: view.combo_sub("坍缩"),
-            ult_p2_label: crate::combat::catalog::intern_label("破晦诀明"),
+            ult_p2_label: SkillLabel::plain("破晦诀明"),
             ult_cluster_label: view.ult_sub("集束打击"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Natural,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Natural),
             is_wisd_stance: is_wisd,
             wisd_battle_mult: bb_val(&bbb, "atk_scale_wisd", 5.0),
             will_battle_mult: bb_val(&bbb, "atk_scale_will", 3.0),
@@ -188,6 +172,19 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        hash_remain_bucket(state.prison_expires_ms, now_ms, hasher);
+        hash_remain_bucket(state.array_expires_ms, now_ms, hasher);
+        state.cluster_hits.hash(hasher);
+        hash_remain_bucket(state.p2_expires_ms, now_ms, hasher);
+    }
+
     fn describe_moves(
         &self,
         state: &Self::State,
@@ -196,7 +193,7 @@ impl OperatorKit for Kit {
     ) {
         let prison_open = self.is_wisd_stance && state.prison_expires_ms > view.combat_ms;
         if prison_open {
-            let mut det = LocalMoveSpec::battle(
+            let mut det = MoveDescriptor::battle(
                 "arcane_detonate",
                 self.battle_detonate_label,
                 100_000,
@@ -206,6 +203,7 @@ impl OperatorKit for Kit {
                 view.sp_block(100_000),
             );
             det.short_label = "引爆";
+            det.icon_kind = "battle_sub1";
             det.cue_hint = "引爆囹圄返技";
             det.derived_policy_key = Some("arcane_prison_detonate");
             det.ergonomics_cost = 12;
@@ -213,7 +211,7 @@ impl OperatorKit for Kit {
                 !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
             out.push(det);
         } else {
-            let mut battle = LocalMoveSpec::battle(
+            let mut battle = MoveDescriptor::battle(
                 "battle",
                 self.skills.battle,
                 100_000,
@@ -223,6 +221,8 @@ impl OperatorKit for Kit {
                 view.sp_block(100_000),
             );
             battle.cue_hint = "挂自然附着";
+            battle.visual_tag = "inflict";
+            battle.elem_hint = Some(Elem::Natural);
             battle.consumes_team_reaction_for_self =
                 !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
             out.push(battle);
@@ -234,7 +234,7 @@ impl OperatorKit for Kit {
                     "需先施放应龙四式并在存续期内施放摧玉网格引爆"
                 },
             });
-            let mut det = LocalMoveSpec::battle(
+            let mut det = MoveDescriptor::battle(
                 "arcane_detonate",
                 self.battle_detonate_label,
                 100_000,
@@ -244,6 +244,7 @@ impl OperatorKit for Kit {
                 det_block,
             );
             det.short_label = "引爆";
+            det.icon_kind = "battle_sub1";
             det.cue_hint = "引爆囹圄返技";
             det.derived_policy_key = Some("arcane_prison_detonate");
             det.ergonomics_cost = 12;
@@ -261,11 +262,10 @@ impl OperatorKit for Kit {
             },
             0,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             280,
             780,
             Cue::ComboOpenPrison,
@@ -276,9 +276,10 @@ impl OperatorKit for Kit {
         } else {
             "复制挂脆弱"
         };
+        combo.visual_tag = "vuln";
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -304,7 +305,7 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut p2 = LocalMoveSpec::ultimate(
+        let mut p2 = MoveDescriptor::ultimate(
             "ult_p2",
             self.ult_p2_label,
             0,
@@ -348,6 +349,7 @@ impl OperatorKit for Kit {
                 let mut mult = self.wisd_battle_mult;
                 if state.prison_expires_ms > view.combat_ms {
                     state.prison_expires_ms = 0;
+                    fx.cancel_named_cue(TIMER_PRISON);
                     mult += self.prison_det_mult;
                     fx.emit(WorldEffect::RefundCastSp {
                         sp_milli: (self.wisd_sp_return * 1000.0).round() as i64,
@@ -392,7 +394,7 @@ impl OperatorKit for Kit {
                         self.skills.combo,
                         5.0,
                     )));
-                    fx.schedule_passive_expiry_cue(self.prison_dur_ms, Cue::ComboNaturalExpire(exp));
+                    fx.schedule_named_passive_cue(TIMER_PRISON, self.prison_dur_ms, Cue::ComboNaturalExpire);
                 }
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
@@ -400,8 +402,8 @@ impl OperatorKit for Kit {
                     source: EnergySourceTag::Combo,
                 });
             }
-            Cue::ComboNaturalExpire(expected_exp) => {
-                if self.is_wisd_stance && state.prison_expires_ms == expected_exp {
+            Cue::ComboNaturalExpire => {
+                if self.is_wisd_stance && state.prison_expires_ms > 0 {
                     state.prison_expires_ms = 0;
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Natural,
@@ -417,15 +419,16 @@ impl OperatorKit for Kit {
                 state.cluster_hits = 0;
                 state.p2_expires_ms = 0;
                 fx.emit(WorldEffect::OpenField {
-                    kind: FieldKind::ArcaneMatrix,
+                    key: "arcane_matrix",
+                    label: SkillLabel::plain("破晦阵"),
+                    visual_tag: "arcane_matrix",
                     dur_combat_ms: self.array_dur_ms,
-                    label: "破晦阵",
+                    consume_on_plunge: false,
                 });
                 if self.is_wisd_stance {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
                         "arcane_wisd_ult_amp",
                         "破晦法术增幅",
-                        BuffKind::TeamAmp,
                         ElemFilter::AllSpell,
                         self.wisd_ult_amp,
                         15_000,
@@ -445,7 +448,7 @@ impl OperatorKit for Kit {
                 state.p2_expires_ms = 0;
                 state.array_expires_ms = 0;
                 fx.emit(WorldEffect::CloseField {
-                    kind: FieldKind::ArcaneMatrix,
+                    key: "arcane_matrix",
                 });
                 if !self.is_wisd_stance {
                     self.emit_will_ult_vuln(view, fx);
@@ -500,25 +503,25 @@ impl OperatorKit for Kit {
                     });
                 }
             }
-            CombatFact::FinalStrikeImpact { .. } => {
-                if state.array_expires_ms > view.combat_ms && state.cluster_hits < 2 {
-                    state.cluster_hits += 1;
-                    if state.cluster_hits >= 2 {
-                        state.p2_expires_ms = view.combat_ms + 15_000;
-                    }
-                    if !self.is_wisd_stance {
-                        self.emit_will_ult_vuln(view, fx);
-                    }
-                    let mut hit = HitOrder::new(
-                        Elem::Natural,
-                        self.cluster_mult,
-                        HitSkillKind::Ultimate,
-                        self.ult_cluster_label,
-                        0.0,
-                    );
-                    hit.hit_segments = 4;
-                    fx.emit(WorldEffect::DealHit(hit));
+            CombatFact::FinalStrikeImpact { .. }
+                if state.array_expires_ms > view.combat_ms && state.cluster_hits < 2 =>
+            {
+                state.cluster_hits += 1;
+                if state.cluster_hits >= 2 {
+                    state.p2_expires_ms = view.combat_ms + 15_000;
                 }
+                if !self.is_wisd_stance {
+                    self.emit_will_ult_vuln(view, fx);
+                }
+                let mut hit = HitOrder::new(
+                    Elem::Natural,
+                    self.cluster_mult,
+                    HitSkillKind::Ultimate,
+                    self.ult_cluster_label,
+                    0.0,
+                );
+                hit.hit_segments = 4;
+                fx.emit(WorldEffect::DealHit(hit));
             }
             _ => {}
         }
@@ -641,18 +644,16 @@ impl Kit {
         } else {
             self.vuln_base
         };
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
             "arcane_prison_cryst_vuln",
             "囹圄寒冷脆弱",
-            BuffKind::EnemyVuln,
             ElemFilter::Exact(Elem::Cryst),
             vul,
             8_000,
         )));
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
             "arcane_prison_nat_vuln",
             "囹圄自然脆弱",
-            BuffKind::EnemyVuln,
             ElemFilter::Exact(Elem::Natural),
             vul,
             8_000,
@@ -662,18 +663,16 @@ impl Kit {
     fn emit_will_ult_vuln(&self, view: WorldView<'_>, fx: &mut ScopedEffectEmitter<'_, Cue>) {
         let vul = ((view.runtime_will as f64) * 0.0002).min(0.128)
             + if self.potential >= 5 { 0.07 } else { 0.0 };
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
             "arcane_ult_cryst_vuln",
             "破晦寒冷脆弱",
-            BuffKind::EnemyVuln,
             ElemFilter::Exact(Elem::Cryst),
             vul,
             10_000,
         )));
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
             "arcane_ult_nat_vuln",
             "破晦自然脆弱",
-            BuffKind::EnemyVuln,
             ElemFilter::Exact(Elem::Natural),
             vul,
             10_000,

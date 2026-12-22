@@ -1,11 +1,7 @@
 use crate::combat::api::{AttrKey, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
-    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PanelAccum, PhysAnomalyKind,
-    ScopedEffectEmitter, SelfPanelView, StartView, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PanelAccum, PhysAnomalyKind, ScopedEffectEmitter, SelfPanelView, StartView, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -54,30 +50,16 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let kd_proc = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("atk_scale_talent2"))
-            .copied()
-            .unwrap_or(0.0);
+        let kd_proc = view.talent_val(1, "atk_scale_talent2", 0.0);
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 0.86) * 2.0 + bb_val(&bbb, "atk_scale2", 2.68),
             vuln_rate: bb_val(&bbb, "phy_resist_down", 0.12),
             vuln_max_break: bb_val(&bbb, "num", if view.potential >= 1 { 2.0 } else { 0.0 }).round()
@@ -117,7 +99,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -131,6 +113,8 @@ impl OperatorKit for Kit {
         } else {
             "击倒叠破防"
         };
+        battle.visual_tag = "break";
+        battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -138,11 +122,10 @@ impl OperatorKit for Kit {
             "需目标处于物理脆弱或碎甲时打出重击触发忿怒相",
             1,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             260,
             720,
             Cue::ComboLink,
@@ -151,7 +134,7 @@ impl OperatorKit for Kit {
         combo.cue_hint = "追击获连击";
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -161,6 +144,8 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "连击叠2破防";
+        ult.visual_tag = "break";
+        ult.elem_hint = Some(Elem::Physical);
         out.push(ult);
     }
 
@@ -174,10 +159,7 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleSweep => {
                 if view.target_break_stacks <= self.vuln_max_break {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                        "lifeng_phys_vuln",
-                        "黎风物理脆弱",
-                        BuffKind::EnemyVuln,
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("lifeng_phys_vuln", "黎风物理脆弱",
                         ElemFilter::Exact(Elem::Physical),
                         self.vuln_rate,
                         12_000,

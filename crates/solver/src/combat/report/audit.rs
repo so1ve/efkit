@@ -1,8 +1,7 @@
 use crate::combat::api::{
     AuditIssueReport, AuditSeverity, BuffCoverageSpan, ChainStageSpan, ChargeStatusKind,
-    CueInstructionReport,
-    HitTickReport, InstructionActionKind, OperatorDiffRow, ProgramComparisonReport, SectionKind,
-    SlotChargeReport, TierKey, TierSolutionReport,
+    CueInstructionReport, HitTickReport, InstructionActionKind, OperatorDiffRow,
+    ProgramComparisonReport, SectionKind, SlotChargeReport, TierKey, TierSolutionReport,
 };
 
 /// Computes remaining buff/vulnerability/pool slack (in ms) for each instruction and flags dropped coverages on multi-hit payoffs.
@@ -58,12 +57,13 @@ pub fn audit_coverage_and_slack(
 
         // Charging-phase non-Ultimate steps are energy-building cycles rather than burst payoffs;
         // do not flag incidental tail overlap with short charging debuffs as burst coverage drops.
-        if matches!(cue.section, SectionKind::ChargeLoop | SectionKind::ChargeTail)
-            && !matches!(
-                cue.action,
-                InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
-            )
-        {
+        if matches!(
+            cue.section,
+            SectionKind::ChargeLoop | SectionKind::ChargeTail
+        ) && !matches!(
+            cue.action,
+            InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
+        ) {
             cue.slack_ms = 5_000;
             continue;
         }
@@ -109,13 +109,18 @@ pub fn audit_coverage_and_slack(
             }
 
             for sp in latest_by_label {
-                // Ignore short-lived residual charging-round buffs/debuffs (`<= 16s`, non-pool) that started before `BurstPayoff`
-                // and merely overlapped the start of the burst window.
-                if cue.section == SectionKind::BurstPayoff
-                    && sp.category != "pool"
+                // Ignore residual charging-round spans that started before `BurstPayoff` and merely
+                // overlap the start of the burst window: short buffs/debuffs (`<= 16s`), or a
+                // charging-phase damage pool that already spent over half its duration before burst.
+                let span_dur = sp.end_combat_ms.saturating_sub(sp.start_combat_ms);
+                let is_residual_charge_span = cue.section == SectionKind::BurstPayoff
                     && sp.start_combat_ms < burst_start_combat_ms
-                    && sp.end_combat_ms.saturating_sub(sp.start_combat_ms) <= 16_000
-                {
+                    && if sp.category == "pool" {
+                        sp.end_combat_ms.saturating_sub(burst_start_combat_ms) < span_dur / 2
+                    } else {
+                        span_dur <= 16_000
+                    };
+                if is_residual_charge_span {
                     continue;
                 }
                 let active_at_press = sp.start_combat_ms <= press_cb && sp.end_combat_ms > press_cb;
@@ -213,7 +218,8 @@ pub fn audit_coverage_and_slack(
                     operator_name: Some(cue.operator_name.clone()),
                     title: format!("{} 覆盖余量偏紧 ({}ms)", cue.action_label, slack),
                     detail: warn,
-                    suggestion: "实战容错偏低，若延迟按键可能丢失尾刀增益，可切换省心循环".to_string(),
+                    suggestion: "实战容错偏低，若延迟按键可能丢失尾刀增益，可切换省心循环"
+                        .to_string(),
                 });
             } else {
                 issues.push(AuditIssueReport {
@@ -275,10 +281,7 @@ pub fn audit_coverage_and_slack(
                 press_number: None,
                 operator_name: None,
                 title: "全部步骤合法，核心爆发增益覆盖完整".to_string(),
-                detail: format!(
-                    "最紧增益余量 {}ms，所有连携与充能均达标",
-                    final_slack
-                ),
+                detail: format!("最紧增益余量 {}ms，所有连携与充能均达标", final_slack),
                 suggestion: "可直接按排轴提示实战操作".to_string(),
             });
         } else {

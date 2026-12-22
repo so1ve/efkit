@@ -1,22 +1,23 @@
 use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
+    ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    hash_remain_bucket,
 };
+
+const TIMER_BOMB: u8 = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub active_bomb_id: u16,
-    pub next_bomb_id: u16,
     pub bomb_expires_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     BattleStickBomb,
-    BombNaturalExplode(u16),
+    BombNaturalExplode,
     ComboSnipe,
     UltBarrage,
 }
@@ -24,9 +25,9 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    battle_replace_label: &'static str,
-    battle_attach_label: &'static str,
-    battle_explode_label: &'static str,
+    battle_replace_label: SkillLabel,
+    battle_attach_label: SkillLabel,
+    battle_explode_label: SkillLabel,
     attack_chain: AttackChainSpec,
     bomb_mult: f64,
     bomb_dur_ms: u64,
@@ -45,33 +46,18 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
-
-        let slow_bonus = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("dmg_up"))
-            .copied()
-            .unwrap_or(0.0);
+        let slow_bonus = view.talent_val(0, "dmg_up", 0.0);
 
         Self {
             skills: view.skill_labels(),
             battle_replace_label: view.battle_sub("替换引爆"),
             battle_attach_label: view.battle_sub("挂载"),
             battle_explode_label: view.battle_sub("起爆"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Natural,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Natural),
             bomb_mult: bb_val(&bbb, "atk_scale", 4.2),
             bomb_dur_ms: ((bb_val(&bbb, "duration", 3.0) + 1.0) * 1000.0).round() as u64,
             slow_dmg_bonus: slow_bonus,
@@ -97,10 +83,16 @@ impl OperatorKit for Kit {
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State {
-            next_bomb_id: 1,
-            ..State::default()
-        }
+        State::default()
+    }
+
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        hash_remain_bucket(state.bomb_expires_ms, now_ms, hasher);
     }
 
     fn describe_moves(
@@ -109,7 +101,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -135,21 +127,23 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            false,
             240,
             660,
             Cue::ComboSnipe,
             combo_block,
         );
+        combo.consumes_combo_prompt = false;
         combo.cue_hint = "补1层附着";
+        combo.visual_tag = "inflict";
+        combo.elem_hint = view.target_inflict_elem;
         out.push(combo);
 
-        let bomb_live = state.active_bomb_id != 0 && state.bomb_expires_ms > view.combat_ms;
-        let mut ult = LocalMoveSpec::ultimate(
+        let bomb_live = state.bomb_expires_ms > view.combat_ms;
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -182,8 +176,8 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleStickBomb => {
                 // Single bomb ownership: close previous bomb if still ticking
-                if state.active_bomb_id != 0 && state.bomb_expires_ms > view.combat_ms {
-                    state.active_bomb_id = 0;
+                if state.bomb_expires_ms > view.combat_ms {
+                    fx.cancel_named_cue(TIMER_BOMB);
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: Elem::Natural,
                         from_battle: true,
@@ -199,9 +193,6 @@ impl OperatorKit for Kit {
                     hit.extra_dmg_bonus = slow_bonus;
                     fx.emit(WorldEffect::DealHit(hit));
                 }
-                let bid = state.next_bomb_id.max(1);
-                state.next_bomb_id = bid.wrapping_add(1).max(1);
-                state.active_bomb_id = bid;
                 state.bomb_expires_ms = view.combat_ms + self.bomb_dur_ms;
                 fx.emit(WorldEffect::SetTargetControl {
                     immobilize_ms: 0,
@@ -216,11 +207,10 @@ impl OperatorKit for Kit {
                 );
                 attach.extra_dmg_bonus = self.slow_dmg_bonus;
                 fx.emit(WorldEffect::DealHit(attach));
-                fx.schedule_cue(self.bomb_dur_ms, Cue::BombNaturalExplode(bid));
+                fx.schedule_named_cue(TIMER_BOMB, self.bomb_dur_ms, Cue::BombNaturalExplode);
             }
-            Cue::BombNaturalExplode(bid) => {
-                if state.active_bomb_id == bid {
-                    state.active_bomb_id = 0;
+            Cue::BombNaturalExplode => {
+                if state.bomb_expires_ms > 0 {
                     state.bomb_expires_ms = 0;
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: Elem::Natural,
@@ -269,9 +259,9 @@ impl OperatorKit for Kit {
             }
             Cue::UltBarrage => {
                 let mut mult = self.ult_mult;
-                if state.active_bomb_id != 0 && state.bomb_expires_ms > view.combat_ms {
-                    state.active_bomb_id = 0;
+                if state.bomb_expires_ms > view.combat_ms {
                     state.bomb_expires_ms = 0;
+                    fx.cancel_named_cue(TIMER_BOMB);
                     mult += self.bomb_mult * (1.0 + self.boom_bonus);
                     fx.emit(WorldEffect::ApplyArtsInfliction {
                         elem: Elem::Natural,
@@ -309,7 +299,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut Vec<HudBadgeSpec>,
     ) {
-        if state.active_bomb_id != 0 && state.bomb_expires_ms > view.combat_ms {
+        if state.bomb_expires_ms > view.combat_ms {
             let rem = (state.bomb_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,

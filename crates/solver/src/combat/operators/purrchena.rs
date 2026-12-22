@@ -1,10 +1,7 @@
 use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
-    standard_attack_chain,
+    AttackChainSpec, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -35,30 +32,16 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let usp_t1 = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("talent_1_usp"))
-            .copied()
-            .unwrap_or(0.0);
+        let usp_t1 = view.talent_val(0, "talent_1_usp", 0.0);
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             guard_sp_return: bb_val(&bbb, "atb_return_1", 20.0) + bb_val(&bbb, "atb_return_2", 20.0),
             guard_usp: usp_t1,
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -88,7 +71,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -100,12 +83,11 @@ impl OperatorKit for Kit {
         battle.cue_hint = "展开庇护返技";
         out.push(battle);
 
-        // Stationary dummy supplies no incoming enemy attack to trigger Purrche's defensive combo!
-        let mut combo = LocalMoveSpec::combo(
+        // Stationary dummy supplies no incoming enemy attack to trigger Purrchena's defensive combo!
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             260,
             700,
             Cue::ComboGift,
@@ -114,9 +96,11 @@ impl OperatorKit for Kit {
             }),
         );
         combo.cue_hint = "反击叠破防";
+        combo.visual_tag = "break";
+        combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,

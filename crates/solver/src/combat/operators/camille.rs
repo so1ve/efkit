@@ -1,10 +1,7 @@
 use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter,
-    StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -25,7 +22,7 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    hunt_label: &'static str,
+    hunt_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     fire_vuln: f64,
@@ -50,33 +47,19 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let c1 = view.bb(SkillSlotKey::Combo, 0);
         let c2 = view.bb(SkillSlotKey::Combo, 1);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
         let p3 = if view.potential >= 3 { 1.3 } else { 1.0 };
-        let blood_base = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("atk_up"))
-            .copied()
-            .unwrap_or(0.0);
+        let blood_base = view.talent_val(1, "atk_up", 0.0);
 
         Self {
             skills: view.skill_labels(),
-            hunt_label: crate::combat::catalog::intern_label("追猎"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Fire,
-            ),
+            hunt_label: SkillLabel::plain("追猎"),
+            attack_chain: view.standard_attack_chain(Elem::Fire),
             battle_mult: bb_val(&bbb, "atk_scale", 2.0),
             fire_vuln: bb_val(&bbb, "vulnerable_scale", 0.07),
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -112,6 +95,18 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        hash_remain_bucket(state.hunt_expires_ms, now_ms, hasher);
+        state.blood_stacks.hash(hasher);
+        hash_remain_bucket(state.mark_expires_ms, now_ms, hasher);
+    }
+
     fn describe_moves(
         &self,
         state: &Self::State,
@@ -119,7 +114,7 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let hunt_live = state.hunt_expires_ms > view.combat_ms;
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -135,9 +130,11 @@ impl OperatorKit for Kit {
             },
         );
         battle.cue_hint = "挂火+脆弱";
+        battle.visual_tag = "inflict";
+        battle.elem_hint = Some(Elem::Fire);
         out.push(battle);
 
-        let mut hunt = LocalMoveSpec::battle(
+        let mut hunt = MoveDescriptor::battle(
             "camille_hunt",
             self.hunt_label,
             0,
@@ -164,11 +161,10 @@ impl OperatorKit for Kit {
             "需消耗灼热附着触发锥心之棘",
             0,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             260,
             700,
             Cue::ComboSiphon,
@@ -177,7 +173,7 @@ impl OperatorKit for Kit {
         combo.cue_hint = "追击回技力";
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -187,6 +183,8 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "挂火开追猎";
+        ult.visual_tag = "inflict";
+        ult.elem_hint = Some(Elem::Fire);
         out.push(ult);
     }
 
@@ -205,10 +203,7 @@ impl OperatorKit for Kit {
                     from_battle: true,
                     scope: TargetScope::Aoe,
                 });
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "camille_fire_vuln",
-                    "绯蝠灼热脆弱",
-                    BuffKind::EnemyVuln,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("camille_fire_vuln", "绯蝠灼热脆弱",
                     ElemFilter::Exact(Elem::Fire),
                     self.fire_vuln,
                     45_000,
@@ -355,18 +350,12 @@ impl Kit {
         state.blood_stacks = (state.blood_stacks + 2).min(5);
         if self.blood_self_per_stack > 0.0 {
             let self_v = self.blood_self_per_stack * (state.blood_stacks as f64);
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                "camille_self_fire",
-                "血涌自身火伤",
-                BuffKind::SelfDmg,
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg("camille_self_fire", "血涌自身火伤",
                 ElemFilter::Exact(Elem::Fire),
                 self_v,
                 40_000,
             )));
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                "camille_team_fire",
-                "血涌全队火伤",
-                BuffKind::TeamDmg,
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_dmg("camille_team_fire", "血涌全队火伤",
                 ElemFilter::Exact(Elem::Fire),
                 self_v * 0.25,
                 40_000,

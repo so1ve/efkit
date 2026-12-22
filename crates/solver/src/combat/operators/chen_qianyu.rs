@@ -1,10 +1,7 @@
 use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter,
-    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -24,8 +21,8 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    ult_flurry_label: &'static str,
-    ult_final_label: &'static str,
+    ult_flurry_label: SkillLabel,
+    ult_final_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     combo_cd_ms: u64,
@@ -43,32 +40,18 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let slash_atk = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("atk"))
-            .copied()
-            .unwrap_or(0.0);
+        let slash_atk = view.talent_val(0, "atk", 0.0);
 
         Self {
             skills: view.skill_labels(),
             ult_flurry_label: view.ult_sub("剑舞"),
             ult_final_label: view.ult_sub("终斩"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 3.8),
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "atk_scale", 2.7),
@@ -93,13 +76,29 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        let live_stacks = if state.slash_expires_ms > now_ms {
+            state.slash_stacks
+        } else {
+            0
+        };
+        live_stacks.hash(hasher);
+        hash_remain_bucket(state.slash_expires_ms, now_ms, hasher);
+    }
+
     fn describe_moves(
         &self,
         _state: &Self::State,
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -109,6 +108,8 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.cue_hint = "挑飞叠破防";
+        battle.visual_tag = "airborne";
+        battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
         let can_combo = view.active_combo_prompt.is_some() || view.target_break_stacks >= 1;
@@ -124,20 +125,22 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            view.active_combo_prompt.is_some(),
             240,
             660,
             Cue::ComboRiver,
             combo_block,
         );
+        combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
         combo.cue_hint = "追击叠破防";
+        combo.visual_tag = "break";
+        combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -295,11 +298,7 @@ impl Kit {
             add.min(5)
         };
         state.slash_expires_ms = now_ms + 10_000;
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-            "chen_zhanfeng_atk",
-            "斩锋攻刃",
-            BuffKind::SelfAtk,
-            ElemFilter::All,
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("chen_qianyu_slashing_edge_atk", "斩锋攻刃",
             self.slash_atk_per_stack * (state.slash_stacks as f64),
             10_000,
         )));

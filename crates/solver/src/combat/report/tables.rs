@@ -1,10 +1,10 @@
 use crate::combat::api::{
-    ChargeGearTierRowReport, CombatTablesV2Request, CombatTablesV2Response,
-    PotentialLadderRowReport, ScenarioMode, SuitTableRowReport, WeaponPotentialTierReport,
-    WeaponTableRowReport,
+    ChargeGearTierRowReport, CombatTablesRequest, CombatTablesResponse, PotentialLadderRowReport,
+    ScenarioMode, SuitTableRowReport, WeaponPotentialTierReport, WeaponTableRowReport,
 };
 use crate::combat::build::domain::{
-    count_charge_pieces, enumerate_equip_tuples_for_suit, score_panel_with_sensitivity,
+    EquipTupleQuery, count_charge_pieces, enumerate_equip_tuples_for_suit,
+    score_panel_with_sensitivity,
 };
 use crate::combat::build::panel::{collect_team_panel_auras, compute_squad_panels};
 use crate::combat::catalog::CombatCatalogIndex;
@@ -15,20 +15,18 @@ use crate::combat::plan::contract::resolve_squad_roles;
 use crate::combat::plan::energy::compute_slot_charge_reports;
 
 pub fn compute_theorycraft_tables(
-    catalog: &CombatCatalogIndex,
-    req: &CombatTablesV2Request,
-) -> CombatTablesV2Response {
+    catalog: &'static CombatCatalogIndex,
+    req: &CombatTablesRequest,
+) -> CombatTablesResponse {
     if req.squad.is_empty() {
-        return CombatTablesV2Response::err("队伍不能为空");
+        return CombatTablesResponse::err("队伍不能为空");
     }
     let focus_idx = (req.focus_slot as usize).min(req.squad.len() - 1);
     let focus_in = &req.squad[focus_idx];
     let Some(cat_op) = catalog.resolve_operator(focus_in.operator_key()) else {
-        return CombatTablesV2Response::err(format!("未找到干员 {}", focus_in.operator_key()));
+        return CombatTablesResponse::err(format!("未找到干员 {}", focus_in.operator_key()));
     };
-    let Some(op_idx) = find_op_idx_by_char_id(&cat_op.id) else {
-        return CombatTablesV2Response::err(format!("未注册干员模块 {}", cat_op.id));
-    };
+    let op_idx = find_op_idx_by_char_id(&cat_op.id).unwrap();
 
     let horizon_ms = if req.scenario == ScenarioMode::Timed {
         Some((req.timed_seconds.max(3.0) * 1000.0).round() as u64)
@@ -41,7 +39,7 @@ pub fn compute_theorycraft_tables(
     let (base_roles, _, _) = resolve_squad_roles(catalog, &req.squad, &base_panels);
     let base_squad = compile_squad_static(catalog, &req.squad, &base_panels, &base_roles);
     if base_squad.is_empty() {
-        return CombatTablesV2Response::err("队伍中没有有效干员");
+        return CombatTablesResponse::err("队伍中没有有效干员");
     }
     let ctrl_slot = base_squad
         .iter()
@@ -60,7 +58,7 @@ pub fn compute_theorycraft_tables(
 
     let Some(focus_static_pos) = base_squad.iter().position(|s| s.slot as usize == focus_idx)
     else {
-        return CombatTablesV2Response::err("聚焦槽位为空");
+        return CombatTablesResponse::err("聚焦槽位为空");
     };
     let focus_role = base_squad[focus_static_pos].role;
 
@@ -125,36 +123,26 @@ pub fn compute_theorycraft_tables(
         .active_suit_id
         .clone();
     let mut charge_pool: Vec<[String; 4]> = vec![focus_in.equip_ids.clone()];
-    charge_pool.extend(enumerate_equip_tuples_for_suit(
-        catalog,
-        cat_op,
+    let mk_query = |target_suit_id| EquipTupleQuery {
+        op: cat_op,
         op_idx,
         forge_idx,
-        [false; 4],
-        &focus_in.equip_ids,
-        cur_suit_id.as_deref(),
+        equip_locked: [false; 4],
+        incumbent_equips: &focus_in.equip_ids,
+        target_suit_id,
+    };
+    charge_pool.extend(enumerate_equip_tuples_for_suit(
+        catalog,
+        &mk_query(cur_suit_id.as_deref()),
     ));
     // Also include `suit_usp02` (长息) and scatter (`None`) so high charge piece tiers are always populated
     if cur_suit_id.as_deref() != Some("suit_usp02") {
         charge_pool.extend(enumerate_equip_tuples_for_suit(
             catalog,
-            cat_op,
-            op_idx,
-            forge_idx,
-            [false; 4],
-            &focus_in.equip_ids,
-            Some("suit_usp02"),
+            &mk_query(Some("suit_usp02")),
         ));
     }
-    charge_pool.extend(enumerate_equip_tuples_for_suit(
-        catalog,
-        cat_op,
-        op_idx,
-        forge_idx,
-        [false; 4],
-        &focus_in.equip_ids,
-        None,
-    ));
+    charge_pool.extend(enumerate_equip_tuples_for_suit(catalog, &mk_query(None)));
 
     let team_auras = collect_team_panel_auras(catalog, &req.squad);
     let focus_sens = base_sim.world.slots[focus_static_pos].stats.sensitivity;
@@ -348,12 +336,14 @@ pub fn compute_theorycraft_tables(
     for target_sid in suit_targets {
         let tuples = enumerate_equip_tuples_for_suit(
             catalog,
-            cat_op,
-            op_idx,
-            forge_idx,
-            [false; 4],
-            &focus_in.equip_ids,
-            target_sid,
+            &EquipTupleQuery {
+                op: cat_op,
+                op_idx,
+                forge_idx,
+                equip_locked: [false; 4],
+                incumbent_equips: &focus_in.equip_ids,
+                target_suit_id: target_sid,
+            },
         );
         // Rank feasible tuples for `target_sid` by exact trajectory sensitivity, then pick
         // the true team-DPS winner among the top-3 finalists via real `execute_program`!
@@ -407,7 +397,8 @@ pub fn compute_theorycraft_tables(
                 .then_with(|| b.2.total_cmp(&a.2))
         });
 
-        let mut best_sim_row: Option<([String; 4], (f64, f64, f64, f64, f64))> = None;
+        type SuitEvalMetrics = (f64, f64, f64, f64, f64);
+        let mut best_sim_row: Option<([String; 4], SuitEvalMetrics)> = None;
         for (_, _, _, cand_eq) in ranked_eqs.into_iter().take(3) {
             mod_squad[focus_idx].equip_ids = cand_eq.clone();
             let res = eval_variant(&mod_squad);
@@ -518,7 +509,7 @@ pub fn compute_theorycraft_tables(
         });
     }
 
-    CombatTablesV2Response {
+    CombatTablesResponse {
         ok: true,
         error: None,
         focus_operator_id: cat_op.id.clone(),

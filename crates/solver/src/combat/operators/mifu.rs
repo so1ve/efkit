@@ -1,10 +1,7 @@
 use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CompileView, CompiledSkillLabels, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec,
-    MoveBlock, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter,
-    StartView, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -36,11 +33,11 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    s1_label: &'static str,
-    s2_label: &'static str,
-    s3_label: &'static str,
-    ult_hit1_label: &'static str,
-    ult_hit2_label: &'static str,
+    s1_label: SkillLabel,
+    s2_label: SkillLabel,
+    s3_label: SkillLabel,
+    ult_hit1_label: SkillLabel,
+    ult_hit2_label: SkillLabel,
     attack_chain: AttackChainSpec,
     s1_mult: f64,
     s2_mult: f64,
@@ -62,21 +59,14 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let b1 = view.bb(SkillSlotKey::Battle, 0);
         let b2 = view.bb(SkillSlotKey::Battle, 1);
         let b3 = view.bb(SkillSlotKey::Battle, 2);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let crush_add = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("crushmultiadd_talent"))
-            .copied()
-            .unwrap_or(0.0);
+        let crush_add = view.talent_val(0, "crushmultiadd_talent", 0.0);
 
         Self {
             skills: view.skill_labels(),
@@ -85,14 +75,7 @@ impl OperatorKit for Kit {
             s3_label: view.battle_sub("开天"),
             ult_hit1_label: view.ult_sub("冲刺"),
             ult_hit2_label: view.ult_sub("砸地"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             s1_mult: bb_val(&b1, "atk_scale", 1.5),
             s2_mult: bb_val(&b2, "display_atk_scale", 2.0)
                 * if view.potential >= 5 { 1.1 } else { 1.0 },
@@ -128,6 +111,22 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        let live_stage = if state.stage_expires_ms > now_ms {
+            state.stage
+        } else {
+            0
+        };
+        live_stage.hash(hasher);
+        hash_remain_bucket(state.stage_expires_ms, now_ms, hasher);
+    }
+
     fn describe_moves(
         &self,
         state: &Self::State,
@@ -140,7 +139,7 @@ impl OperatorKit for Kit {
             1
         };
 
-        let mut s1 = LocalMoveSpec::battle(
+        let mut s1 = MoveDescriptor::battle(
             "battle",
             self.s1_label,
             100_000,
@@ -158,7 +157,7 @@ impl OperatorKit for Kit {
         s1.cue_hint = "返半格接追形";
         out.push(s1);
 
-        let mut s2 = LocalMoveSpec::battle(
+        let mut s2 = MoveDescriptor::battle(
             "mifu_s2",
             self.s2_label,
             50_000,
@@ -183,9 +182,11 @@ impl OperatorKit for Kit {
         } else {
             "半格猛击"
         };
+        s2.visual_tag = "crush";
+        s2.elem_hint = Some(Elem::Physical);
         out.push(s2);
 
-        let mut s3 = LocalMoveSpec::battle(
+        let mut s3 = MoveDescriptor::battle(
             "mifu_s3",
             self.s3_label,
             50_000,
@@ -219,20 +220,22 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            false,
             260,
             720,
             Cue::ComboPunch,
             combo_block,
         );
+        combo.consumes_combo_prompt = false;
         combo.cue_hint = "挂物脆开窗";
+        combo.visual_tag = "vuln";
+        combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -242,6 +245,8 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "破防进追形";
+        ult.visual_tag = "break";
+        ult.elem_hint = Some(Elem::Physical);
         out.push(ult);
     }
 
@@ -307,20 +312,13 @@ impl OperatorKit for Kit {
             Cue::ComboPunch => {
                 state.stage = 2;
                 state.stage_expires_ms = view.combat_ms + 12_000;
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "mifu_phys_vuln",
-                    "弭弗物理脆弱",
-                    BuffKind::EnemyVuln,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("mifu_phys_vuln", "弭弗物理脆弱",
                     ElemFilter::Exact(Elem::Physical),
                     self.vuln_rate,
                     self.vuln_dur_ms,
                 )));
                 if self.p3_atk_up > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                        "mifu_p3_atk",
-                        "弭弗潜能攻刃",
-                        BuffKind::SelfAtk,
-                        ElemFilter::All,
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("mifu_p3_atk", "弭弗潜能攻刃",
                         self.p3_atk_up,
                         20_000,
                     )));

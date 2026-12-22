@@ -12,13 +12,12 @@ use crate::combat::catalog::CombatCatalogIndex;
 use crate::combat::engine::world::{
     PreCompiledSquadTemplate, SquadSlotStatic, compile_squad_static,
 };
-use crate::combat::equipment::suits::SuitProcKind;
 use crate::combat::equipment::weapons::WeaponProcKind;
 use crate::combat::operators::{
-    AllyWorldSummary, CompileView, DefaultRoleClass, MoveList, PaletteExtraMove, StartView,
-    TeamStaticView, WorldView, compile_discovered_kit,
+    CompileView, DefaultRoleClass, MoveList, MoveTacticalRole, PaletteExtraMove, StartView,
+    TeamStaticView, compile_discovered_kit,
 };
-use crate::combat::plan::beam_search::SlotChargeEnvelope;
+use crate::combat::plan::beam::SlotChargeEnvelope;
 
 #[derive(Clone)]
 pub struct TacticalHypothesis {
@@ -32,9 +31,9 @@ pub struct TacticalHypothesis {
 /// Enumerates up to 2 canonical `(StanceId, ResolvedRole)` squad hypotheses strictly from
 /// operator metadata, user `RoleIntent` locks, and reachable lossless 18D Pareto gear universes.
 /// Zero adhoc cross-element or slot-index bans: unlocked dual-stance or dual-core candidates
-/// compete fairly under real simulation in `solve_combat_v2`.
+/// compete fairly under real simulation in `solve_combat`.
 pub fn enumerate_tactical_hypotheses(
-    catalog: &CombatCatalogIndex,
+    catalog: &'static CombatCatalogIndex,
     squad_template: &PreCompiledSquadTemplate,
     raw_inputs: &[SlotLoadoutInput],
     gear_scope: GearScope,
@@ -46,7 +45,6 @@ pub fn enumerate_tactical_hypotheses(
         universe: Arc<SlotEquipUniverse>,
     }
 
-    let active_count = squad_template.slots.iter().filter(|s| s.is_some()).count() as u8;
     let team_auras = collect_team_panel_auras(catalog, raw_inputs);
     let mut slot_options: [Vec<SlotStanceOption>; 4] =
         [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
@@ -61,9 +59,9 @@ pub fn enumerate_tactical_hypotheses(
         if inp.is_empty_slot() {
             continue;
         }
-        let Some(cat_op) = catalog.resolve_operator(inp.operator_key()) else {
+        if catalog.resolve_operator(inp.operator_key()).is_none() {
             continue;
-        };
+        }
 
         let base_panel = compute_single_slot_panel(catalog, inp, &team_auras);
         let inp_weapon_kind = base_panel
@@ -72,21 +70,8 @@ pub fn enumerate_tactical_hypotheses(
             .unwrap_or(WeaponProcKind::None);
 
         for &(sid, ref kit) in &tmpl.kits_by_stance {
-            let (probe_wisd, probe_will) = match sid {
-                StanceId::WillDominant => (0, 1000),
-                StanceId::Default | StanceId::WisdDominant => (1000, 0),
-            };
             let tv = TeamStaticView {
-                my_slot: idx as u8,
-                slot_count: active_count,
-                my_elem: cat_op.element,
                 slot0_elem: squad_template.slot0_elem,
-                weapon_kind: inp_weapon_kind,
-                suit_kind: SuitProcKind::None,
-                wisd: probe_wisd,
-                will: probe_will,
-                potential: tmpl.potential,
-                elite: tmpl.elite,
                 _marker: std::marker::PhantomData,
             };
             let mut def_role = match kit.default_role_class(tv) {
@@ -305,9 +290,7 @@ pub fn enumerate_tactical_hypotheses(
                 .into_iter()
                 .take(2)
                 .enumerate()
-                .map(|(ord, (idx, tier, _))| {
-                    (idx, 80 + (tier as i32) * 15 - (ord as i32) * 10)
-                })
+                .map(|(ord, (idx, tier, _))| (idx, 80 + (tier as i32) * 15 - (ord as i32) * 10))
                 .collect()
         };
 
@@ -358,7 +341,7 @@ pub fn enumerate_tactical_hypotheses(
         }
     }
 
-    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+    ranked.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     let mut out: Vec<TacticalHypothesis> = Vec::with_capacity(2);
     for (_, hyp) in ranked {
         if out.len() >= 2 {
@@ -374,26 +357,27 @@ pub fn enumerate_tactical_hypotheses(
     out
 }
 
-pub fn resolve_squad_roles(
-    catalog: &CombatCatalogIndex,
-    inputs: &[SlotLoadoutInput],
-    panels: &[Option<CompiledSlotPanel>],
-) -> (
+pub type ResolvedSquadRoles = (
     Vec<(ResolvedRole, Option<String>)>,
     Vec<SlotRoleReport>,
     Vec<DerivedPolicyMeta>,
-) {
+);
+
+pub fn resolve_squad_roles(
+    catalog: &'static CombatCatalogIndex,
+    inputs: &[SlotLoadoutInput],
+    panels: &[Option<CompiledSlotPanel>],
+) -> ResolvedSquadRoles {
     let slot0_elem = panels
         .first()
         .and_then(|p| p.as_ref())
         .map(|p| p.report.element)
         .unwrap_or(Elem::Physical);
-    let active_count = panels.iter().filter(|p| p.is_some()).count() as u8;
 
     let mut raw_roles: Vec<(ResolvedRole, Option<String>)> = Vec::with_capacity(inputs.len());
     let mut derived_policies: Vec<DerivedPolicyMeta> = Vec::new();
 
-    for (idx, (inp, opt_panel)) in inputs.iter().zip(panels.iter()).take(4).enumerate() {
+    for (inp, opt_panel) in inputs.iter().zip(panels.iter()).take(4) {
         let Some(panel) = opt_panel.as_ref() else {
             raw_roles.push((ResolvedRole::PureSupport, None));
             continue;
@@ -405,29 +389,16 @@ pub fn resolve_squad_roles(
         let kit = compile_discovered_kit(
             panel.op_idx,
             CompileView {
-                catalog,
                 op: cat_op,
-                slot: idx as u8,
-                level: inp.level,
                 elite: inp.elite,
                 potential: inp.potential.min(5),
                 skill_levels: inp.skill_levels,
                 wisd: panel.report.wisd_val,
                 will: panel.report.will_val,
-                slot0_elem,
             },
         );
         let tv = TeamStaticView {
-            my_slot: idx as u8,
-            slot_count: active_count,
-            my_elem: panel.report.element,
             slot0_elem,
-            weapon_kind: panel.weapon_passive.kind,
-            suit_kind: panel.suit_passive.kind,
-            wisd: panel.report.wisd_val,
-            will: panel.report.will_val,
-            potential: inp.potential.min(5),
-            elite: inp.elite,
             _marker: std::marker::PhantomData,
         };
         kit.derived_policies(tv, &mut derived_policies);
@@ -553,7 +524,7 @@ pub fn resolve_squad_roles(
 }
 
 pub fn build_squad_palettes(
-    catalog: &CombatCatalogIndex,
+    catalog: &'static CombatCatalogIndex,
     inputs: &[SlotLoadoutInput],
     panels: &[Option<CompiledSlotPanel>],
     roles: &[(ResolvedRole, Option<String>)],
@@ -562,30 +533,36 @@ pub fn build_squad_palettes(
     if squad.is_empty() {
         return Vec::new();
     }
-    let any_plunge_field = squad
-        .iter()
-        .any(|s| s.kit.build_profile().opens_plunge_water_field);
     let slot0_elem = squad
         .iter()
         .find(|s| s.slot == 0)
         .map(|s| s.panel.report.element)
         .unwrap_or(Elem::Physical);
-    let slot_count = squad.len() as u8;
+    let mut slot_has_plunge = [false; 4];
+    let mut slot_has_pool = [false; 4];
+    let mut probe_moves = MoveList {
+        items: Vec::with_capacity(8),
+    };
+    for (i, s) in squad.iter().enumerate().take(4) {
+        let st = s.kit.initial_state(StartView { hot_start: false });
+        let view = s.probe_world_view(i as u8, slot0_elem);
+        probe_moves.items.clear();
+        s.kit.describe_moves(&st, view, &mut probe_moves);
+        slot_has_plunge[i] = probe_moves
+            .items
+            .iter()
+            .any(|m| m.tactical_role == MoveTacticalRole::PlungeEnabler);
+        slot_has_pool[i] = probe_moves
+            .items
+            .iter()
+            .any(|m| m.waits_for_inflight_damage);
+    }
+    let any_plunge_field = slot_has_plunge.iter().any(|&v| v);
 
     let mut out = Vec::with_capacity(squad.len());
     for (i, s) in squad.iter().enumerate() {
-        let inp = &inputs[s.slot as usize];
         let tv = TeamStaticView {
-            my_slot: i as u8,
-            slot_count,
-            my_elem: s.panel.report.element,
             slot0_elem,
-            weapon_kind: s.panel.weapon_passive.kind,
-            suit_kind: s.panel.suit_passive.kind,
-            wisd: s.panel.report.wisd_val,
-            will: s.panel.report.will_val,
-            potential: inp.potential.min(5),
-            elite: inp.elite,
             _marker: std::marker::PhantomData,
         };
 
@@ -633,14 +610,13 @@ pub fn build_squad_palettes(
             });
         }
 
-        let profile = s.kit.build_profile();
         out.push(OperatorPaletteReport {
             slot: s.slot,
             operator_id: s.operator_id.clone(),
             operator_name: s.operator_name.clone(),
             moves,
-            has_damage_pool: profile.opens_damage_pool,
-            has_plunge_field: profile.opens_plunge_water_field,
+            has_damage_pool: slot_has_pool.get(i).copied().unwrap_or(false),
+            has_plunge_field: slot_has_plunge.get(i).copied().unwrap_or(false),
         });
     }
     out
@@ -678,52 +654,8 @@ pub fn select_controller_candidates(
     };
 
     for (i, s) in squad.iter().enumerate() {
-        let st = s.kit.initial_state(StartView {
-            hot_start: false,
-            slot: i as u8,
-        });
-        let dummy_view = WorldView {
-            my_slot: i as u8,
-            controller_slot: i as u8,
-            slot0_elem,
-            elapsed_ms: 0,
-            combat_ms: 0,
-            sp_milli: 200_000,
-            my_energy_milli: s.panel.ult_cost_milli,
-            my_ult_cost_milli: s.panel.ult_cost_milli,
-            my_combo_cd_remain_ms: 0,
-            my_ult_cd_remain_ms: 0,
-            my_actor_busy_remain_ms: 0,
-            runtime_wisd: s.panel.report.wisd_val,
-            runtime_will: s.panel.report.will_val,
-            runtime_crit_rate: s.panel.report.crit_rate,
-            runtime_arts_intensity: s.panel.arts_intensity_f64,
-            target_count: 1,
-            target_inflict_elem: None,
-            target_inflict_stacks: 0,
-            target_last_arts_elem: None,
-            target_break_stacks: 0,
-            target_staggered: false,
-            target_burning: false,
-            target_conduct_level: 0,
-            target_frozen: false,
-            target_corrupt: false,
-            extra_inflict_elem: None,
-            extra_inflict_stacks: 0,
-            extra_burning: false,
-            extra_corrupt: false,
-            target_fracture: false,
-            target_immobilized: false,
-            target_slowed: false,
-            target_has_phys_vuln: false,
-            target_entities_mask: 0,
-            active_fields_mask: 0,
-            allies: [AllyWorldSummary::default(); 4],
-            target_has_damage_pool_owned_by_me: false,
-            target_damage_pool_remain_ms: 0,
-            active_combo_prompt: None,
-            _marker: std::marker::PhantomData,
-        };
+        let st = s.kit.initial_state(StartView { hot_start: false });
+        let dummy_view = s.probe_world_view(i as u8, slot0_elem);
         let chain = s.kit.attack_chain_spec(&st, dummy_view);
         let cnt = chain.stage_count.clamp(1, 6) as usize;
         let mut dur_ms = 0u32;
@@ -766,8 +698,9 @@ pub fn select_controller_candidates(
     if scored.len() >= 2 {
         let (idx0, takeover0, sc0) = scored[0];
         let (idx1, _, sc1) = scored[1];
-        let keep_second =
-            !takeover0 || squad[idx1 as usize].role == ResolvedRole::PrimaryCore || sc1 + 85.0 >= sc0;
+        let keep_second = !takeover0
+            || squad[idx1 as usize].role == ResolvedRole::PrimaryCore
+            || sc1 + 85.0 >= sc0;
         if !keep_second {
             return vec![idx0];
         }

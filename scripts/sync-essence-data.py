@@ -2,7 +2,7 @@
 """
 Sync exact Arknights: Endfield Weapon Essence (武器基质) terms, 3-tag weapon signatures,
 and all 14 Severe Energy Alluvium (重度能量淤积点) drop pools from official TableCfg into
-src/data/essence-catalog.json.
+src/lib/data/essence-catalog.json.
 """
 import concurrent.futures
 import json
@@ -18,7 +18,7 @@ from _tablecfg import (
     write_json_clean,
 )
 
-ITEMS_DIR = ROOT / "static" / "images" / "items"
+ITEMS_DIR = ROOT / "src" / "lib" / "assets" / "images" / "items"
 ASSET_BASE = "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon"
 
 

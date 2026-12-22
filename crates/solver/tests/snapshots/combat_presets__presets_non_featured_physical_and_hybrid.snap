@@ -1,0 +1,462 @@
+---
+source: crates/solver/tests/combat_presets.rs
+expression: snaps
+---
+hybrid_laevatain_rossi_dream:
+  easy:
+    main_control: 莱万汀
+    cycle_badge: 2轮充能+爆发 (11.8s)
+    elapsed_sec: 11.8
+    elapsed_dps_k: 53
+    button_presses: 9
+  standard:
+    main_control: 莱万汀
+    cycle_badge: 2轮充能+爆发 (11.8s)
+    elapsed_sec: 11.8
+    elapsed_dps_k: 53.1
+    button_presses: 9
+  limit:
+    main_control: 莱万汀
+    cycle_badge: 2轮充能+爆发 (11.8s)
+    elapsed_sec: 11.8
+    elapsed_dps_k: 53.1
+    button_presses: 9
+  std_loadout:
+    - "莱万汀: wpn_sword_0006 / suit_atk02"
+    - "洛茜: wpn_sword_0022 / suit_atk02"
+    - "狼卫: wpn_pistol_0009 / suit_fire_natr01"
+    - "洁尔佩塔: wpn_funnel_0011 / suit_atk02"
+  std_mastery:
+    - "莱万汀: 连携 > 普攻"
+    - "洛茜: 终结 > 连携 > 战技"
+    - "狼卫: 连携"
+    - "洁尔佩塔: 连携 > 战技"
+  std_steps:
+    - "#1 洛茜 血红之影"
+    - "#2 洛茜 血红之影"
+    - "#3 洁尔佩塔 秘杖 引力模式"
+    - "#4 狼卫 爆裂手雷 β型"
+    - "#5 洛茜 燎影时刻"
+    - "#6 洛茜 燎影时刻 二段"
+    - "#7 莱万汀 沸腾"
+    - "#8 洛茜 “利爪”奇袭"
+    - "#9 洁尔佩塔 秘杖 矩阵位移"
+hybrid_rossi_ember_wheelchair:
+  easy:
+    main_control: 洛茜
+    cycle_badge: 2轮充能+爆发 (52.9s)
+    elapsed_sec: 52.9
+    elapsed_dps_k: 29.6
+    button_presses: 18
+  standard:
+    main_control: 洛茜
+    cycle_badge: 3轮充能+爆发 (58.7s)
+    elapsed_sec: 58.7
+    elapsed_dps_k: 30.5
+    button_presses: 19
+  limit:
+    main_control: 洛茜
+    cycle_badge: 3轮充能+爆发 (60.0s)
+    elapsed_sec: 60
+    elapsed_dps_k: 30.5
+    button_presses: 20
+  std_loadout:
+    - "洛茜: wpn_sword_0022 / suit_criti01"
+    - "余烬: wpn_claym_0007 / suit_pulse_cryst01"
+    - "狼卫: wpn_pistol_0009 / suit_fire_natr01"
+    - "骏卫: wpn_sword_0016 / suit_atb01"
+  std_mastery:
+    - "洛茜: 普攻 > 连携 > 终结 > 战技"
+    - "余烬: 暂无需专精"
+    - "狼卫: 战技 > 连携"
+    - "骏卫: 战技 > 连携 = 终结"
+  std_steps:
+    - "#1 骏卫 粉碎阵线"
+    - "#2 洛茜 血红之影"
+    - "#3 洛茜 血红之影"
+    - "#4 骏卫 粉碎阵线"
+    - "#5 骏卫 盈月邀击"
+    - "#6 骏卫 粉碎阵线"
+    - "#7 洛茜 血红之影"
+    - "#8 骏卫 粉碎阵线"
+    - "#9 骏卫 粉碎阵线"
+    - "#10 狼卫 灼热弹痕"
+    - "#11 狼卫 爆裂手雷 β型"
+    - "#12 洛茜 燎影时刻"
+    - "#13 洛茜 燎影时刻 二段"
+    - "#14 骏卫 粉碎阵线"
+    - "#15 骏卫 盈月邀击"
+    - "#16 骏卫 盾卫旗队，上前"
+    - "#17 狼卫 狼之怒"
+    - "#18 狼卫 灼热弹痕"
+    - "#19 洛茜 “利爪”奇袭"
+hybrid_z7_action_team:
+  easy:
+    main_control: 埃特拉
+    cycle_badge: 2轮充能+爆发 (36.6s)
+    elapsed_sec: 36.6
+    elapsed_dps_k: 19.5
+    button_presses: 14
+  standard:
+    main_control: 埃特拉
+    cycle_badge: 2轮充能+爆发 (36.6s)
+    elapsed_sec: 36.6
+    elapsed_dps_k: 19.5
+    button_presses: 14
+  limit:
+    main_control: 埃特拉
+    cycle_badge: 2轮充能+爆发 (36.6s)
+    elapsed_sec: 36.6
+    elapsed_dps_k: 19.5
+    button_presses: 14
+  std_loadout:
+    - "埃特拉: wpn_lance_0011 / suit_phy01"
+    - "秋栗: wpn_sword_0012 / suit_attri01"
+    - "安塔尔: wpn_funnel_0008 / suit_atk02"
+    - "萤石: wpn_pistol_0005 / suit_atb01"
+  std_mastery:
+    - "埃特拉: 连携 = 普攻 > 终结 = 战技"
+    - "秋栗: 战技 > 连携"
+    - "安塔尔: 连携"
+    - "萤石: 战技 = 连携"
+  std_steps:
+    - "#1 萤石 小惊喜"
+    - "#2 安塔尔 磁暴试验场"
+    - "#3 埃特拉 凝声"
+    - "#4 萤石 免费赠礼"
+    - "#5 埃特拉 凝声"
+    - "#6 埃特拉 失真"
+    - "#7 秋栗 热情迸发"
+    - "#8 秋栗 热情迸发"
+    - "#9 埃特拉 凝声"
+    - "#10 安塔尔 磁暴试验场"
+    - "#11 埃特拉 失真"
+    - "#12 埃特拉 凝声"
+    - "#13 秋栗 快闪冲击"
+    - "#14 埃特拉 震音"
+phys_budget_mimino_purrchena:
+  easy:
+    main_control: 管理员
+    cycle_badge: 2轮充能+爆发 (43.8s)
+    elapsed_sec: 43.8
+    elapsed_dps_k: 32.7
+    button_presses: 19
+  standard:
+    main_control: 管理员
+    cycle_badge: 2轮充能+爆发 (41.9s)
+    elapsed_sec: 41.9
+    elapsed_dps_k: 33.9
+    button_presses: 19
+  limit:
+    main_control: 管理员
+    cycle_badge: 2轮充能+爆发 (41.9s)
+    elapsed_sec: 41.9
+    elapsed_dps_k: 33.9
+    button_presses: 19
+  std_loadout:
+    - "管理员: wpn_sword_0021 / suit_crush_fracture"
+    - "陈千语: wpn_sword_0011 / suit_atk02"
+    - "米米诺: wpn_pistol_0013 / suit_usp02"
+    - "噗切娜: wpn_sword_0023 / suit_pulse_cryst01"
+  std_mastery:
+    - "管理员: 连携 > 普攻 > 终结 = 战技"
+    - "陈千语: 终结 > 连携 > 战技"
+    - "米米诺: 战技 = 终结 > 连携"
+    - "噗切娜: 暂无需专精"
+  std_steps:
+    - "#1 米米诺 抗敌突击战术 区域标记"
+    - "#2 陈千语 归穹宇"
+    - "#3 米米诺 逐次集中射击"
+    - "#4 管理员 锁闭序列"
+    - "#5 陈千语 见天河"
+    - "#6 管理员 构成序列"
+    - "#7 米米诺 抗敌突击战术 区域标记"
+    - "#8 陈千语 归穹宇"
+    - "#9 管理员 构成序列"
+    - "#10 陈千语 见天河"
+    - "#11 管理员 锁闭序列"
+    - "#12 米米诺 逐次集中射击"
+    - "#13 陈千语 归穹宇"
+    - "#14 管理员 构成序列"
+    - "#15 米米诺 直接瞄准射击"
+    - "#16 管理员 轰击序列"
+    - "#17 陈千语 见天河"
+    - "#18 管理员 锁闭序列"
+    - "#19 陈千语 冽风霜"
+phys_da_pan_mimino_slam:
+  easy:
+    main_control: 大潘
+    cycle_badge: 3轮充能+爆发 (53.6s)
+    elapsed_sec: 53.6
+    elapsed_dps_k: 37
+    button_presses: 26
+  standard:
+    main_control: 大潘
+    cycle_badge: 3轮充能+爆发 (53.6s)
+    elapsed_sec: 53.6
+    elapsed_dps_k: 37
+    button_presses: 26
+  limit:
+    main_control: 大潘
+    cycle_badge: 3轮充能+爆发 (53.6s)
+    elapsed_sec: 53.6
+    elapsed_dps_k: 37.7
+    button_presses: 26
+  std_loadout:
+    - "大潘: wpn_claym_0004 / suit_phy01"
+    - "陈千语: wpn_sword_0011 / suit_phy01"
+    - "米米诺: wpn_pistol_0013 / suit_atb01"
+    - "骏卫: wpn_sword_0016 / suit_atb01"
+  std_mastery:
+    - "大潘: 普攻 > 连携 = 终结"
+    - "陈千语: 终结 > 战技 = 连携"
+    - "米米诺: 终结 = 战技 > 连携"
+    - "骏卫: 战技 > 连携 > 终结"
+  std_steps:
+    - "#1 米米诺 抗敌突击战术 区域标记"
+    - "#2 陈千语 归穹宇"
+    - "#3 米米诺 逐次集中射击"
+    - "#4 陈千语 见天河"
+    - "#5 骏卫 粉碎阵线"
+    - "#6 骏卫 盈月邀击"
+    - "#7 骏卫 粉碎阵线"
+    - "#8 米米诺 抗敌突击战术 区域标记"
+    - "#9 陈千语 归穹宇"
+    - "#10 米米诺 逐次集中射击"
+    - "#11 陈千语 见天河"
+    - "#12 骏卫 粉碎阵线"
+    - "#13 骏卫 盈月邀击"
+    - "#14 骏卫 粉碎阵线"
+    - "#15 米米诺 抗敌突击战术 区域标记"
+    - "#16 陈千语 归穹宇"
+    - "#17 米米诺 逐次集中射击"
+    - "#18 陈千语 见天河"
+    - "#19 骏卫 粉碎阵线"
+    - "#20 骏卫 盈月邀击"
+    - "#21 骏卫 粉碎阵线"
+    - "#22 米米诺 直接瞄准射击"
+    - "#23 大潘 切丝入锅！"
+    - "#24 骏卫 盾卫旗队，上前"
+    - "#25 陈千语 冽风霜"
+    - "#26 大潘 加料！"
+phys_endministrator_mimino_pogranichnik:
+  easy:
+    main_control: 管理员
+    cycle_badge: 2轮充能+爆发 (40.9s)
+    elapsed_sec: 40.9
+    elapsed_dps_k: 45.1
+    button_presses: 22
+  standard:
+    main_control: 管理员
+    cycle_badge: 2轮充能+爆发 (34.2s)
+    elapsed_sec: 34.2
+    elapsed_dps_k: 45.8
+    button_presses: 20
+  limit:
+    main_control: 管理员
+    cycle_badge: 2轮充能+爆发 (34.2s)
+    elapsed_sec: 34.2
+    elapsed_dps_k: 45.8
+    button_presses: 20
+  std_loadout:
+    - "管理员: wpn_sword_0021 / suit_phy01"
+    - "陈千语: wpn_sword_0011 / suit_atk02"
+    - "米米诺: wpn_pistol_0013 / suit_combo_cd01"
+    - "骏卫: wpn_sword_0016 / suit_atb01"
+  std_mastery:
+    - "管理员: 普攻 > 终结 = 连携"
+    - "陈千语: 终结 > 连携 = 战技"
+    - "米米诺: 战技 = 终结 > 连携"
+    - "骏卫: 战技 > 连携 > 终结"
+  std_steps:
+    - "#1 米米诺 抗敌突击战术 区域标记"
+    - "#2 陈千语 归穹宇"
+    - "#3 米米诺 逐次集中射击"
+    - "#4 陈千语 见天河"
+    - "#5 管理员 锁闭序列"
+    - "#6 骏卫 粉碎阵线"
+    - "#7 骏卫 盈月邀击"
+    - "#8 骏卫 粉碎阵线"
+    - "#9 米米诺 抗敌突击战术 区域标记"
+    - "#10 陈千语 归穹宇"
+    - "#11 米米诺 逐次集中射击"
+    - "#12 陈千语 见天河"
+    - "#13 管理员 锁闭序列"
+    - "#14 骏卫 粉碎阵线"
+    - "#15 骏卫 盈月邀击"
+    - "#16 骏卫 粉碎阵线"
+    - "#17 骏卫 盾卫旗队，上前"
+    - "#18 米米诺 直接瞄准射击"
+    - "#19 陈千语 冽风霜"
+    - "#20 管理员 轰击序列"
+phys_mifu_ember_fortress:
+  easy:
+    main_control: 弭弗
+    cycle_badge: 3轮充能+爆发 (47.3s)
+    elapsed_sec: 47.3
+    elapsed_dps_k: 42.7
+    button_presses: 20
+  standard:
+    main_control: 弭弗
+    cycle_badge: 3轮充能+爆发 (44.2s)
+    elapsed_sec: 44.2
+    elapsed_dps_k: 43.4
+    button_presses: 19
+  limit:
+    main_control: 弭弗
+    cycle_badge: 3轮充能+爆发 (44.2s)
+    elapsed_sec: 44.2
+    elapsed_dps_k: 43.4
+    button_presses: 19
+  std_loadout:
+    - "弭弗: wpn_claym_0017 / suit_crush_fracture"
+    - "骏卫: wpn_sword_0016 / suit_atb01"
+    - "黎风: wpn_lance_0012 / suit_poise01"
+    - "余烬: wpn_claym_0007 / suit_usp02"
+  std_mastery:
+    - "弭弗: 普攻 > 终结 > 战技 = 连携"
+    - "骏卫: 终结 = 连携 = 战技"
+    - "黎风: 战技 > 连携 > 终结"
+    - "余烬: 战技"
+  std_steps:
+    - "#1 黎风 荡浊身"
+    - "#2 黎风 荡浊身"
+    - "#3 黎风 荡浊身"
+    - "#4 黎风 忿怒相"
+    - "#5 弭弗 拳出无悔"
+    - "#6 弭弗 清波三艺 追形"
+    - "#7 骏卫 盈月邀击"
+    - "#8 黎风 荡浊身"
+    - "#9 余烬 进军"
+    - "#10 黎风 忿怒相"
+    - "#11 黎风 荡浊身"
+    - "#12 骏卫 粉碎阵线"
+    - "#13 骏卫 盈月邀击"
+    - "#14 黎风 荡浊身"
+    - "#15 黎风 忿怒相"
+    - "#16 骏卫 盾卫旗队，上前"
+    - "#17 黎风 不动心"
+    - "#18 弭弗 绝心"
+    - "#19 弭弗 清波三艺 追形"
+phys_mifu_lifeng_standard:
+  easy:
+    main_control: 弭弗
+    cycle_badge: 4轮充能+爆发 (62.7s)
+    elapsed_sec: 62.7
+    elapsed_dps_k: 61.4
+    button_presses: 34
+  standard:
+    main_control: 弭弗
+    cycle_badge: 4轮充能+爆发 (62.7s)
+    elapsed_sec: 62.7
+    elapsed_dps_k: 61.4
+    button_presses: 34
+  limit:
+    main_control: 弭弗
+    cycle_badge: 4轮充能+爆发 (62.7s)
+    elapsed_sec: 62.7
+    elapsed_dps_k: 61.4
+    button_presses: 34
+  std_loadout:
+    - "弭弗: wpn_claym_0017 / suit_crush_fracture"
+    - "黎风: wpn_lance_0012 / suit_phy01"
+    - "陈千语: wpn_sword_0011 / suit_phy01"
+    - "骏卫: wpn_sword_0016 / suit_atb01"
+  std_mastery:
+    - "弭弗: 普攻 > 战技 > 终结 = 连携"
+    - "黎风: 战技 = 连携 > 终结"
+    - "陈千语: 终结 > 连携"
+    - "骏卫: 终结 > 战技 = 连携"
+  std_steps:
+    - "#1 黎风 荡浊身"
+    - "#2 黎风 荡浊身"
+    - "#3 陈千语 见天河"
+    - "#4 黎风 忿怒相"
+    - "#5 弭弗 拳出无悔"
+    - "#6 黎风 荡浊身"
+    - "#7 弭弗 清波三艺 追形"
+    - "#8 骏卫 盈月邀击"
+    - "#9 黎风 荡浊身"
+    - "#10 黎风 荡浊身"
+    - "#11 陈千语 见天河"
+    - "#12 黎风 忿怒相"
+    - "#13 黎风 荡浊身"
+    - "#14 弭弗 拳出无悔"
+    - "#15 弭弗 清波三艺 追形"
+    - "#16 骏卫 盈月邀击"
+    - "#17 黎风 荡浊身"
+    - "#18 弭弗 清波三艺 开天"
+    - "#19 黎风 忿怒相"
+    - "#20 陈千语 见天河"
+    - "#21 黎风 荡浊身"
+    - "#22 骏卫 粉碎阵线"
+    - "#23 骏卫 盈月邀击"
+    - "#24 黎风 忿怒相"
+    - "#25 骏卫 盾卫旗队，上前"
+    - "#26 黎风 荡浊身"
+    - "#27 黎风 不动心"
+    - "#28 陈千语 冽风霜"
+    - "#29 陈千语 见天河"
+    - "#30 弭弗 拳出无悔"
+    - "#31 弭弗 清波三艺 追形"
+    - "#32 弭弗 清波三艺 开天"
+    - "#33 弭弗 绝心"
+    - "#34 弭弗 清波三艺 追形"
+phys_starter_catcher_guard:
+  easy:
+    main_control: 管理员
+    cycle_badge: 3轮充能+爆发 (60.0s)
+    elapsed_sec: 60
+    elapsed_dps_k: 34.8
+    button_presses: 28
+  standard:
+    main_control: 管理员
+    cycle_badge: 3轮充能+爆发 (60.0s)
+    elapsed_sec: 60
+    elapsed_dps_k: 35
+    button_presses: 28
+  limit:
+    main_control: 管理员
+    cycle_badge: 3轮充能+爆发 (60.0s)
+    elapsed_sec: 60
+    elapsed_dps_k: 35.2
+    button_presses: 28
+  std_loadout:
+    - "管理员: wpn_sword_0021 / suit_crush_fracture"
+    - "陈千语: wpn_sword_0011 / suit_atk02"
+    - "卡契尔: wpn_claym_0006 / suit_phy01"
+    - "秋栗: wpn_sword_0012 / suit_atb01"
+  std_mastery:
+    - "管理员: 普攻 > 连携 > 战技 > 终结"
+    - "陈千语: 终结 > 连携"
+    - "卡契尔: 战技 > 终结"
+    - "秋栗: 终结 = 连携"
+  std_steps:
+    - "#1 卡契尔 刚性阻击"
+    - "#2 卡契尔 刚性阻击"
+    - "#3 陈千语 见天河"
+    - "#4 卡契尔 刚性阻击"
+    - "#5 管理员 锁闭序列"
+    - "#6 管理员 构成序列"
+    - "#7 卡契尔 刚性阻击"
+    - "#8 卡契尔 刚性阻击"
+    - "#9 陈千语 见天河"
+    - "#10 管理员 锁闭序列"
+    - "#11 卡契尔 刚性阻击"
+    - "#12 秋栗 快闪冲击"
+    - "#13 管理员 构成序列"
+    - "#14 卡契尔 刚性阻击"
+    - "#15 卡契尔 刚性阻击"
+    - "#16 陈千语 见天河"
+    - "#17 管理员 锁闭序列"
+    - "#18 卡契尔 刚性阻击"
+    - "#19 卡契尔 刚性阻击"
+    - "#20 管理员 构成序列"
+    - "#21 管理员 轰击序列"
+    - "#22 秋栗 快闪冲击"
+    - "#23 秋栗 小队，集结！"
+    - "#24 卡契尔 教科书式猛攻"
+    - "#25 管理员 锁闭序列"
+    - "#26 陈千语 冽风霜"
+    - "#27 陈千语 见天河"
+    - "#28 管理员 构成序列"

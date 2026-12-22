@@ -1,18 +1,19 @@
 use crate::combat::api::{DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView,
+    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove,
+    PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
+    WorldView, hash_remain_bucket,
 };
+
+const TIMER_CLAW: u8 = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub combo2_expires_ms: u64,
     pub claw_expires_ms: u64,
-    pub active_claw_id: u16,
-    pub next_claw_id: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,15 +21,15 @@ pub enum Cue {
     BattleSlash,
     ComboStage1,
     ComboStage2,
-    ClawBleedTick(u16, u8),
+    ClawBleedTick(u8),
     UltCrimson,
 }
 
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    battle_wolf_label: &'static str,
-    combo_p2_label: &'static str,
+    battle_wolf_label: SkillLabel,
+    combo_p2_label: SkillLabel,
     attack_chain: AttackChainSpec,
     base_mult: f64,
     break_bonus_mult: f64,
@@ -55,53 +56,23 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let c1 = view.bb(SkillSlotKey::Combo, 0);
         let c2 = view.bb(SkillSlotKey::Combo, 1);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let claw_dot = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("atk_scale_bleed"))
-            .copied()
-            .unwrap_or(0.0);
-        let claw_dur = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("duration_bleed"))
-            .copied()
-            .unwrap_or(15.0);
-        let claw_vuln = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("damage_up"))
-            .copied()
-            .unwrap_or(0.0);
-        let boil_base = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("bleed_critical_damage_scale"))
-            .copied()
-            .unwrap_or(0.0);
-
+        let claw_dot = view.talent_val(0, "atk_scale_bleed", 0.0);
+        let claw_dur = view.talent_val(0, "duration_bleed", 15.0);
+        let claw_vuln = view.talent_val(0, "damage_up", 0.0);
+        let boil_base = view.talent_val(1, "bleed_critical_damage_scale", 0.0);
         let u_p5_scale = bb_val(&ubb, "potential_5_damage_scale", 1.0);
 
         Self {
             skills: view.skill_labels(),
             battle_wolf_label: view.battle_sub("狼之珀"),
             combo_p2_label: view.combo_sub("二段"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             base_mult: bb_val(&bbb, "atk_scale_1", 1.92),
             break_bonus_mult: bb_val(&bbb, "atk_scale_3", 2.88),
             base_usp: bb_val(&bbb, "usp_1", 15.0),
@@ -136,10 +107,17 @@ impl OperatorKit for Kit {
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State {
-            next_claw_id: 1,
-            ..State::default()
-        }
+        State::default()
+    }
+
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        hash_remain_bucket(state.combo2_expires_ms, now_ms, hasher);
+        hash_remain_bucket(state.claw_expires_ms, now_ms, hasher);
     }
 
     fn describe_moves(
@@ -148,7 +126,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -162,6 +140,8 @@ impl OperatorKit for Kit {
         } else {
             "施加破防"
         };
+        battle.visual_tag = "break";
+        battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
         let in_p2 = state.combo2_expires_ms > view.combat_ms;
@@ -181,24 +161,23 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut c1 = LocalMoveSpec::combo(
+        let mut c1 = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            view.active_combo_prompt.is_some(),
             220,
             620,
             Cue::ComboStage1,
             combo_block,
         );
+        c1.consumes_combo_prompt = view.active_combo_prompt.is_some();
         c1.cue_hint = "追击挂爪印";
         out.push(c1);
 
-        let mut c2 = LocalMoveSpec::combo(
+        let mut c2 = MoveDescriptor::combo(
             "rossi_combo_p2",
             self.combo_p2_label,
             0,
-            false,
             260,
             740,
             Cue::ComboStage2,
@@ -210,14 +189,17 @@ impl OperatorKit for Kit {
                 })
             },
         );
+        c2.consumes_combo_prompt = false;
         c2.starts_combo_cd_ms = None;
         c2.short_label = "二段连";
         c2.derived_policy_key = Some("rossi_combo_p2");
         c2.ergonomics_cost = 14;
         c2.cue_hint = "二段叠2破防";
+        c2.visual_tag = "break";
+        c2.elem_hint = Some(Elem::Physical);
         out.push(c2);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -262,28 +244,23 @@ impl OperatorKit for Kit {
                         });
                     }
                     if self.claw_vuln > 0.0 {
-                        let cid = state.next_claw_id.max(1);
-                        state.next_claw_id = cid.wrapping_add(1).max(1);
-                        state.active_claw_id = cid;
                         state.claw_expires_ms = view.combat_ms + self.claw_dur_ms;
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
                             "rossi_claw_phys_vuln",
                             "斫痕物理脆弱",
-                            BuffKind::EnemyVuln,
                             ElemFilter::Exact(Elem::Physical),
                             self.claw_vuln,
                             self.claw_dur_ms,
                         )));
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
                             "rossi_claw_fire_vuln",
                             "斫痕灼热脆弱",
-                            BuffKind::EnemyVuln,
                             ElemFilter::Exact(Elem::Fire),
                             self.claw_vuln,
                             self.claw_dur_ms,
                         )));
                         if self.claw_dot_mult > 0.0 {
-                            fx.schedule_cue(1000, Cue::ClawBleedTick(cid, 1));
+                            fx.schedule_named_cue(TIMER_CLAW, 1000, Cue::ClawBleedTick(1));
                         }
                     }
                     let mut wolf_m = self.break_bonus_mult;
@@ -306,8 +283,8 @@ impl OperatorKit for Kit {
                     source: EnergySourceTag::Battle,
                 });
             }
-            Cue::ClawBleedTick(cid, tick_idx) => {
-                if state.active_claw_id == cid && state.claw_expires_ms > view.combat_ms {
+            Cue::ClawBleedTick(tick_idx) => {
+                if state.claw_expires_ms > view.combat_ms {
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Physical,
                         self.claw_dot_mult,
@@ -316,7 +293,7 @@ impl OperatorKit for Kit {
                         0.0,
                     )));
                     if tick_idx < 8 && view.combat_ms + 1000 <= state.claw_expires_ms {
-                        fx.schedule_cue(1000, Cue::ClawBleedTick(cid, tick_idx + 1));
+                        fx.schedule_named_cue(TIMER_CLAW, 1000, Cue::ClawBleedTick(tick_idx + 1));
                     }
                 }
             }
@@ -349,7 +326,8 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                     "rossi_combo2_crit",
                     "红狼暴击提升",
-                    BuffKind::SelfCrit,
+                    BuffTarget::SelfOnly,
+                    BuffStat::CritRate,
                     ElemFilter::All,
                     self.combo2_crit_rate,
                     15_000,
@@ -357,7 +335,8 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                     "rossi_combo2_crit_dmg",
                     "红狼暴伤提升",
-                    BuffKind::SelfCritDmg,
+                    BuffTarget::SelfOnly,
+                    BuffStat::CritDmg,
                     ElemFilter::All,
                     self.combo2_crit_dmg,
                     15_000,

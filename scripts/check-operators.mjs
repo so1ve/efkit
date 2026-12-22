@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Static consistency & canonical naming verifier for efkit:
- *   1. Asserts generated files (src/lib/operators.gen.ts, registry_gen.rs) match --check.
+ *   1. Asserts generated files (src/lib/domains/operators/operators.gen.ts, registry_gen.rs) match --check.
  *   2. Asserts all 36 playable operators match across ship-data, planner-catalog,
  *      combat-catalog, essence-catalog references, portrait PNGs, and Rust <slug>.rs modules.
  *   3. Asserts crates/solver/src/combat/operators/*.rs match exact 36 canonical slugs.
@@ -32,10 +32,10 @@ try {
 }
 
 // 2. Load catalogs and verify 36 operators + portraits
-const ship = JSON.parse(fs.readFileSync(path.join(ROOT, "src/data/ship-data.json"), "utf8"));
-const planner = JSON.parse(fs.readFileSync(path.join(ROOT, "src/data/planner-catalog.json"), "utf8"));
-const essence = JSON.parse(fs.readFileSync(path.join(ROOT, "src/data/essence-catalog.json"), "utf8"));
-const combat = JSON.parse(fs.readFileSync(path.join(ROOT, "src/data/combat-catalog.json"), "utf8"));
+const ship = JSON.parse(fs.readFileSync(path.join(ROOT, "src/lib/data/ship-data.json"), "utf8"));
+const planner = JSON.parse(fs.readFileSync(path.join(ROOT, "src/lib/data/planner-catalog.json"), "utf8"));
+const essence = JSON.parse(fs.readFileSync(path.join(ROOT, "src/lib/data/essence-catalog.json"), "utf8"));
+const combat = JSON.parse(fs.readFileSync(path.join(ROOT, "src/lib/data/combat-catalog.json"), "utf8"));
 
 const shipIds = new Set(ship.operators.map((op) => op.charId));
 const plannerIds = new Set(Object.keys(planner.operators));
@@ -57,7 +57,8 @@ for (const id of combatIds) {
   if (!cOp.slug || cOp.slug !== pOp?.slug || cOp.slug !== sOp?.slug) {
     fail(`Slug mismatch for ${id}: combat=${cOp.slug}, planner=${pOp?.slug}, ship=${sOp?.slug}`);
   }
-  if (!cOp.portrait || !fs.existsSync(path.join(ROOT, "static", cOp.portrait))) {
+  const portraitRel = cOp.portrait ? cOp.portrait.replace(/^\//, "") : "";
+  if (!portraitRel || !fs.existsSync(path.join(ROOT, "src/lib/assets", portraitRel))) {
     fail(`Missing portrait asset for ${id}: ${cOp.portrait}`);
   }
   slugById.set(id, cOp.slug);
@@ -76,6 +77,10 @@ for (const [wid, w] of Object.entries(essence.weapons)) {
 const opsDir = path.join(ROOT, "crates/solver/src/combat/operators");
 const expectedRsFiles = new Set([
   "mod.rs",
+  "types.rs",
+  "effects.rs",
+  "builder.rs",
+  "helpers.rs",
   "registry_gen.rs",
   ...[...slugById.values()].map((s) => `${s}.rs`),
 ]);
@@ -127,8 +132,8 @@ for (const file of combatRsFiles) {
 const tsProdFiles = walkFiles(path.join(ROOT, "src"), [".ts", ".svelte"]).filter((f) => {
   const rel = path.relative(ROOT, f).replace(/\\/g, "/");
   return (
-    rel !== "src/lib/operators.gen.ts" &&
-    rel !== "src/ui/enemy-avatar.ts" &&
+    rel !== "src/lib/domains/operators/operators.gen.ts" &&
+    rel !== "src/lib/components/game/enemy-avatar.ts" &&
     !rel.includes("/__tests__/")
   );
 });

@@ -1,10 +1,7 @@
 use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView,
-    TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -26,7 +23,7 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    ult_oath_hit_label: &'static str,
+    ult_oath_hit_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     battle_sp_return: f64,
@@ -50,9 +47,7 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
@@ -63,36 +58,14 @@ impl OperatorKit for Kit {
         let s4 = s1 + bb_val(&cbb, "atk_scale2", 1.22) + bb_val(&cbb, "atk_scale4", 2.97);
         let p5_atb = if view.potential >= 5 { 1.2 } else { 1.0 };
 
-        let banner_atk = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("atk_up"))
-            .copied()
-            .unwrap_or(0.0);
-        let banner_em = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("physpell_up"))
-            .copied()
-            .unwrap_or(0.0);
-        let teach_dur = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("duration"))
-            .copied()
-            .unwrap_or(0.0);
+        let banner_atk = view.talent_val(0, "atk_up", 0.0);
+        let banner_em = view.talent_val(0, "physpell_up", 0.0);
+        let teach_dur = view.talent_val(1, "duration", 0.0);
 
         Self {
             skills: view.skill_labels(),
             ult_oath_hit_label: view.ult_sub("铁誓"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 1.92) + bb_val(&bbb, "atk_scale2", 2.38),
             battle_sp_return: bb_val(&bbb, "atb_return", 0.0),
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -134,13 +107,32 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        state.oath_charges.hash(hasher);
+        state.sp_bank_milli.hash(hasher);
+        let live_banner = if state.banner_expires_ms > now_ms {
+            state.banner_stacks
+        } else {
+            0
+        };
+        live_banner.hash(hasher);
+        hash_remain_bucket(state.banner_expires_ms, now_ms, hasher);
+        state.last_consumed_break.hash(hasher);
+    }
+
     fn describe_moves(
         &self,
         _state: &Self::State,
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -154,6 +146,8 @@ impl OperatorKit for Kit {
         } else {
             "碎甲或补破防"
         };
+        battle.visual_tag = "fracture";
+        battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -161,11 +155,10 @@ impl OperatorKit for Kit {
             "需消耗破防层数触发盈月邀击",
             0,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             260,
             740,
             Cue::ComboBanner,
@@ -174,7 +167,7 @@ impl OperatorKit for Kit {
         combo.cue_hint = "追击回技力";
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -292,11 +285,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::RecoverSkillSp { sp_milli });
                 self.credit_sp_bank(state, view.combat_ms, sp_milli, fx);
                 if self.teach_ally_buff_ms > 0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                        "pogranichnik_oath_team_atk",
-                        "战术教导攻刃",
-                        BuffKind::TeamOthersAtk,
-                        ElemFilter::All,
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::other_allies_atk("pogranichnik_oath_team_atk", "战术教导攻刃",
                         0.08,
                         self.teach_ally_buff_ms,
                     )));
@@ -364,18 +353,14 @@ impl Kit {
         let next = (prev + gained).min(self.banner_max_stacks);
         state.banner_stacks = next;
         state.banner_expires_ms = now_ms + 20_000;
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-            "pogranichnik_banner_atk",
-            "活着的旗帜攻刃",
-            BuffKind::SelfAtk,
-            ElemFilter::All,
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("pogranichnik_banner_atk", "活着的旗帜攻刃",
             self.banner_atk_per_stack * (next as f64),
             20_000,
         )));
         fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
             "pogranichnik_banner_arts",
             "活着的旗帜技艺",
-            BuffKind::SelfArts,
+            BuffTarget::SelfOnly, BuffStat::ArtsIntensity,
             ElemFilter::All,
             self.banner_arts_per_stack * (next as f64),
             20_000,

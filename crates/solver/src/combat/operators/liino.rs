@@ -1,12 +1,14 @@
 use crate::combat::api::{AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    KitBuildProfile, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
-    PaletteExtraMove, ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView,
-    standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
+    LocalMoveBuilder, MoveBlock, MoveDescriptor, MoveTacticalRole, OperatorId, OperatorKit,
+    PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
+    WorldView, hash_remain_bucket,
 };
+
+const TIMER_HIGH_SONG: u8 = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
@@ -22,14 +24,14 @@ pub enum Cue {
     BattleCancelStance,
     ComboEncore,
     UltHighSongStart,
-    UltHighSongFinale(u64),
+    UltHighSongFinale,
 }
 
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    cancel_label: &'static str,
-    ult_finale_label: &'static str,
+    cancel_label: SkillLabel,
+    ult_finale_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     battle_atk_up: f64,
@@ -53,32 +55,17 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
-
-        let ally_refund = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("atb_return"))
-            .copied()
-            .unwrap_or(0.0);
+        let ally_refund = view.talent_val(1, "atb_return", 0.0);
 
         Self {
             skills: view.skill_labels(),
-            cancel_label: crate::combat::catalog::intern_label("姿态中止"),
+            cancel_label: SkillLabel::plain("姿态中止"),
             ult_finale_label: view.ult_sub("终幕"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Pulse,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Pulse),
             battle_mult: bb_val(&bbb, "display_atk_scale", 2.4),
             battle_atk_up: bb_val(&bbb, "atk_up", 0.10),
             battle_poise: bb_val(&bbb, "display_poise", 3.0),
@@ -109,7 +96,6 @@ impl OperatorKit for Kit {
     fn build_profile(&self) -> KitBuildProfile {
         KitBuildProfile {
             support_scaling_attrs: &[AttrKey::Will],
-            opens_persistent_team_stance: true,
             ..Default::default()
         }
     }
@@ -120,6 +106,19 @@ impl OperatorKit for Kit {
 
     fn initial_state(&self, _start: StartView) -> Self::State {
         State::default()
+    }
+
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        hash_remain_bucket(state.singing_expires_ms, now_ms, hasher);
+        hash_remain_bucket(state.high_song_expires_ms, now_ms, hasher);
+        hash_remain_bucket(state.toggle_cd_ready_ms, now_ms, hasher);
+        state.first_sing_refund_used.hash(hasher);
     }
 
     fn describe_moves(
@@ -144,7 +143,7 @@ impl OperatorKit for Kit {
         } else {
             view.sp_block(25_000)
         };
-        let mut sing = LocalMoveSpec::battle(
+        let mut sing = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             25_000,
@@ -155,6 +154,10 @@ impl OperatorKit for Kit {
         );
         sing.preserves_controller_chain = true;
         sing.cue_hint = "开演唱加攻";
+        sing.tactical_role = MoveTacticalRole::OpeningSetup {
+            priority: 1,
+            active: is_singing,
+        };
         out.push(sing);
 
         let cancel_block = if !is_singing {
@@ -169,7 +172,7 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut cancel = LocalMoveSpec::battle(
+        let mut cancel = MoveDescriptor::battle(
             "liino_cancel",
             self.cancel_label,
             0,
@@ -203,11 +206,10 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             240,
             620,
             Cue::ComboEncore,
@@ -223,7 +225,7 @@ impl OperatorKit for Kit {
         } else {
             view.ult_block()
         };
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -256,11 +258,10 @@ impl OperatorKit for Kit {
                 state.singing_expires_ms = view.combat_ms + 60_000;
                 state.high_song_expires_ms = 0;
                 state.toggle_cd_ready_ms = view.combat_ms + 2200;
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                fx.cancel_named_cue(TIMER_HIGH_SONG);
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk(
                     "liino_team_atk",
                     "演唱全队攻刃",
-                    BuffKind::TeamAtk,
-                    ElemFilter::All,
                     self.battle_atk_up,
                     60_000,
                 )));
@@ -281,6 +282,7 @@ impl OperatorKit for Kit {
                 state.singing_expires_ms = 0;
                 state.high_song_expires_ms = 0;
                 state.toggle_cd_ready_ms = view.combat_ms + 1600;
+                fx.cancel_named_cue(TIMER_HIGH_SONG);
                 fx.emit(WorldEffect::LockSelfEnergyGain {
                     until_combat_ms: view.combat_ms,
                 });
@@ -320,26 +322,22 @@ impl OperatorKit for Kit {
                     until_combat_ms: until,
                 });
                 let amp_v = ((view.runtime_will as f64) * self.amp_per_will).min(self.amp_cap);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk(
                     "liino_team_atk",
                     "高歌全队攻刃",
-                    BuffKind::TeamAtk,
-                    ElemFilter::All,
                     self.ult_atk_up,
                     self.ult_dur_ms,
                 )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
                     "liino_ult_pulse_amp",
                     "高歌电磁增幅",
-                    BuffKind::TeamAmp,
                     ElemFilter::Exact(Elem::Pulse),
                     amp_v,
                     self.ult_dur_ms,
                 )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
                     "liino_ult_nat_amp",
                     "高歌自然增幅",
-                    BuffKind::TeamAmp,
                     ElemFilter::Exact(Elem::Natural),
                     amp_v,
                     self.ult_dur_ms,
@@ -363,10 +361,10 @@ impl OperatorKit for Kit {
                     self.skills.ultimate,
                     10.0,
                 )));
-                fx.schedule_passive_expiry_cue(self.ult_dur_ms, Cue::UltHighSongFinale(until));
+                fx.schedule_named_passive_cue(TIMER_HIGH_SONG, self.ult_dur_ms, Cue::UltHighSongFinale);
             }
-            Cue::UltHighSongFinale(expected_until) => {
-                if state.high_song_expires_ms == expected_until {
+            Cue::UltHighSongFinale => {
+                if state.high_song_expires_ms > 0 {
                     state.high_song_expires_ms = 0;
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Pulse,

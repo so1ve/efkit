@@ -1,10 +1,7 @@
 use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -27,11 +24,11 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    battle_freeze_label: &'static str,
-    combo_tick_label: &'static str,
-    combo_boom_label: &'static str,
-    ult_volley_label: &'static str,
-    ult_finisher_label: &'static str,
+    battle_freeze_label: SkillLabel,
+    combo_tick_label: SkillLabel,
+    combo_boom_label: SkillLabel,
+    ult_volley_label: SkillLabel,
+    ult_finisher_label: SkillLabel,
     base_chain: AttackChainSpec,
     instant_heavy_chain: AttackChainSpec,
     shooter_volley_chain: AttackChainSpec,
@@ -59,25 +56,15 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
+    fn compile(view: CompileView) -> Self {
+        let (atk_m, atk_p, atk_atb, _, _, _) =
             view.op.standard_attack_compile(view.skill_levels[0]);
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let instant_dmg_up = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("dmg_up"))
-            .copied()
-            .unwrap_or(0.0);
-        let cryst_crit_dmg = view
-            .op
-            .talent_bb(1, view.elite)
-            .and_then(|t| t.get("inflict_up"))
-            .copied()
-            .unwrap_or(0.0)
+        let instant_dmg_up = view.talent_val(0, "dmg_up", 0.0);
+        let cryst_crit_dmg = view.talent_val(1, "inflict_up", 0.0)
             + if view.potential >= 3 { 0.1 } else { 0.0 };
 
         let dummy_stage = AttackStageSpec {
@@ -114,14 +101,7 @@ impl OperatorKit for Kit {
             combo_boom_label: view.combo_sub("自爆"),
             ult_volley_label: view.ult_sub("连射"),
             ult_finisher_label: view.ult_sub("重击"),
-            base_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Cryst,
-            ),
+            base_chain: view.standard_attack_chain(Elem::Cryst),
             instant_heavy_chain: AttackChainSpec {
                 stages: instant_stages,
                 stage_count: 1,
@@ -174,6 +154,19 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        state.instant_heavy_armed.hash(hasher);
+        hash_remain_bucket(state.shooter_expires_ms, now_ms, hasher);
+        state.shooter_volleys_done.hash(hasher);
+        state.shooter_stacks.hash(hasher);
+    }
+
     fn describe_moves(
         &self,
         state: &Self::State,
@@ -182,7 +175,7 @@ impl OperatorKit for Kit {
     ) {
         let can_freeze = matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
             && view.target_inflict_stacks > 0;
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -191,11 +184,15 @@ impl OperatorKit for Kit {
             Cue::BattleBomb,
             view.sp_block(100_000),
         );
-        battle.cue_hint = if can_freeze {
-            "消冰冻结回能"
+        if can_freeze {
+            battle.cue_hint = "消冰冻结回能";
+            battle.visual_tag = "frozen";
+            battle.elem_hint = Some(Elem::Cryst);
         } else {
-            "挂寒冷附着"
-        };
+            battle.cue_hint = "挂寒冷附着";
+            battle.visual_tag = "inflict";
+            battle.elem_hint = Some(Elem::Cryst);
+        }
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -203,17 +200,18 @@ impl OperatorKit for Kit {
             "需目标处于冻结状态时打出重击触发速冻仔 υ37",
             1,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             260,
             740,
             Cue::ComboDeviceTick(1),
             combo_block,
         );
         combo.cue_hint = "聚怪冻结回能";
+        combo.visual_tag = "frozen";
+        combo.elem_hint = Some(Elem::Cryst);
         out.push(combo);
 
         let in_ult = state.shooter_expires_ms > view.combat_ms;
@@ -224,7 +222,7 @@ impl OperatorKit for Kit {
         } else {
             view.ult_block()
         };
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -376,7 +374,6 @@ impl OperatorKit for Kit {
                             conduct: false,
                             frozen: true,
                             corrupt: false,
-                            from_battle: false,
                         });
                     }
                     let mut pre_volley = HitOrder::new(

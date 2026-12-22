@@ -1,10 +1,7 @@
 use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CompileView, CompiledSkillLabels, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec,
-    MoveBlock, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView,
-    StatusEffectKind, TeamStaticView, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -36,23 +33,14 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "display_atk_scale", 3.9),
             has_shelter_talent: view.elite >= 1,
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -82,7 +70,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -92,13 +80,14 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.cue_hint = "破防开庇护";
+        battle.visual_tag = "break";
+        battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             260,
             720,
             Cue::ComboAid,
@@ -107,9 +96,11 @@ impl OperatorKit for Kit {
             }),
         );
         combo.cue_hint = "倒地回血";
+        combo.visual_tag = "knockdown";
+        combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -177,11 +168,7 @@ impl OperatorKit for Kit {
             }
             Cue::UltOathShield => {
                 if self.p5_shield_atk > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                        "ember_p5_shield_atk",
-                        "铁誓护盾攻刃",
-                        BuffKind::TeamAtk,
-                        ElemFilter::All,
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk("ember_p5_shield_atk", "铁誓护盾攻刃",
                         self.p5_shield_atk,
                         10_000,
                     )));

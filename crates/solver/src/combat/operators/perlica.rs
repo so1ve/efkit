@@ -1,10 +1,7 @@
 use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, PanelAccum, ScopedEffectEmitter,
-    SelfPanelView, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PanelAccum, ScopedEffectEmitter, SelfPanelView, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -48,23 +45,14 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Pulse,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Pulse),
             battle_mult: bb_val(&bbb, "atk_scale", 4.0),
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "atk_scale", 1.8),
@@ -91,13 +79,29 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        let live_stacks = if state.p3_expires_ms > now_ms {
+            state.p3_stacks
+        } else {
+            0
+        };
+        live_stacks.hash(hasher);
+        hash_remain_bucket(state.p3_expires_ms, now_ms, hasher);
+    }
+
     fn describe_moves(
         &self,
         _state: &Self::State,
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -107,6 +111,8 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.cue_hint = "挂电磁附着";
+        battle.visual_tag = "inflict";
+        battle.elem_hint = Some(Elem::Pulse);
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -114,20 +120,21 @@ impl OperatorKit for Kit {
             "需主控重击命中触发即时协议 闪链",
             1,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             240,
             680,
             Cue::ComboFlash,
             combo_block,
         );
         combo.cue_hint = "强制挂导电";
+        combo.visual_tag = "conduct";
+        combo.elem_hint = Some(Elem::Pulse);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -175,11 +182,7 @@ impl OperatorKit for Kit {
                     };
                     state.p3_stacks = (prev + 1).min(2);
                     state.p3_expires_ms = view.combat_ms + 5_000;
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                        "pelica_p3_atk",
-                        "监督重任攻刃",
-                        BuffKind::SelfAtk,
-                        ElemFilter::All,
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("perlica_p3_atk", "监督重任攻刃",
                         0.20 * (state.p3_stacks as f64),
                         5_000,
                     )));

@@ -1,10 +1,7 @@
 use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -25,9 +22,9 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    battle_molten_label: &'static str,
-    battle_ult_label: &'static str,
-    battle_finisher_label: &'static str,
+    battle_molten_label: SkillLabel,
+    battle_ult_label: SkillLabel,
+    battle_finisher_label: SkillLabel,
     base_chain: AttackChainSpec,
     twilight_chain: AttackChainSpec,
     base_battle_mult: f64,
@@ -54,9 +51,7 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let b_ult = view.bb(SkillSlotKey::Battle, 1);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
@@ -100,12 +95,7 @@ impl OperatorKit for Kit {
             };
         }
 
-        let ignore_res = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("ignore_fire_resist"))
-            .copied()
-            .unwrap_or(-10.0)
+        let ignore_res = view.talent_val(0, "ignore_fire_resist", -10.0)
             .abs();
 
         Self {
@@ -113,14 +103,7 @@ impl OperatorKit for Kit {
             battle_molten_label: view.battle_sub("满熔火"),
             battle_ult_label: view.battle_sub("强化"),
             battle_finisher_label: view.battle_sub("追加攻击"),
-            base_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Fire,
-            ),
+            base_chain: view.standard_attack_chain(Elem::Fire),
             twilight_chain: AttackChainSpec {
                 stages: u_stages,
                 stage_count: 4,
@@ -176,6 +159,18 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        state.molten.hash(hasher);
+        hash_remain_bucket(state.twilight_expires_ms, now_ms, hasher);
+        hash_remain_bucket(state.ignore_fire_expires_ms, now_ms, hasher);
+    }
+
     fn describe_moves(
         &self,
         state: &Self::State,
@@ -194,7 +189,7 @@ impl OperatorKit for Kit {
         } else {
             self.skills.battle
         };
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             label,
             100_000,
@@ -227,16 +222,16 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            view.active_combo_prompt.is_some(),
             280,
             720,
             Cue::ComboHit,
             combo_block,
         );
+        combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
         combo.cue_hint = "追击叠熔火";
         out.push(combo);
 
@@ -247,7 +242,7 @@ impl OperatorKit for Kit {
         } else {
             view.ult_block()
         };
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,

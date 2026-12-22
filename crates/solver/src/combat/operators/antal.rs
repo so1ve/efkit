@@ -1,10 +1,7 @@
 use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    LocalMoveSpec, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView,
-    TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -40,23 +37,14 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Pulse,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Pulse),
             battle_mult: bb_val(&bbb, "atk_scale", 2.0),
             battle_vuln: bb_val(&bbb, "rate", 0.10),
             battle_vuln_dur_ms: (bb_val(&bbb, "duration", 60.0) * 1000.0).round() as u64,
@@ -87,7 +75,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -97,6 +85,7 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.cue_hint = "挂电火脆弱";
+        battle.visual_tag = "vuln";
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -104,20 +93,21 @@ impl OperatorKit for Kit {
             "需施加法术附着或物理破防触发磁暴试验场",
             0,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             240,
             680,
             Cue::ComboEcho,
             combo_block,
         );
         combo.cue_hint = "复制挂附着";
+        combo.visual_tag = "inflict";
+        combo.elem_hint = view.target_inflict_elem;
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -127,6 +117,7 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "挂电火增幅";
+        ult.visual_tag = "amp";
         out.push(ult);
     }
 
@@ -139,18 +130,12 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleFocusVuln => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "antal_pulse_vuln",
-                    "焦点电磁脆弱",
-                    BuffKind::EnemyVuln,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("antal_pulse_vuln", "焦点电磁脆弱",
                     ElemFilter::Exact(Elem::Pulse),
                     self.battle_vuln,
                     self.battle_vuln_dur_ms,
                 )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "antal_fire_vuln",
-                    "焦点灼热脆弱",
-                    BuffKind::EnemyVuln,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("antal_fire_vuln", "焦点灼热脆弱",
                     ElemFilter::Exact(Elem::Fire),
                     self.battle_vuln,
                     self.battle_vuln_dur_ms,
@@ -196,18 +181,12 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltOverclock => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "antal_ult_pulse_amp",
-                    "超频电磁增幅",
-                    BuffKind::TeamAmp,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("antal_ult_pulse_amp", "超频电磁增幅",
                     ElemFilter::Exact(Elem::Pulse),
                     self.ult_amp,
                     self.ult_amp_dur_ms,
                 )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "antal_ult_fire_amp",
-                    "超频灼热增幅",
-                    BuffKind::TeamAmp,
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("antal_ult_fire_amp", "超频灼热增幅",
                     ElemFilter::Exact(Elem::Fire),
                     self.ult_amp,
                     self.ult_amp_dur_ms,

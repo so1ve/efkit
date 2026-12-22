@@ -1,8 +1,8 @@
 /// Dual-clock integer-millisecond combat timepiece.
 /// - `elapsed_ms`: Real player wall-clock time including ultimate cutscenes & post-cutscene hit frames.
-///                 Primary ranking metric (`elapsed_dps = total_damage / (elapsed_ms / 1000)`).
-/// - `combat_ms`:  In-game combat clock (frozen during ultimate cutscene time-stops).
-///                 Drives SP natural regen (8 milli-SP / combat_ms), cooldowns, and buff durations.
+///   Primary ranking metric (`elapsed_dps = total_damage / (elapsed_ms / 1000)`).
+/// - `combat_ms`: In-game combat clock (frozen during ultimate cutscene time-stops).
+///   Drives SP natural regen (8 milli-SP / combat_ms), cooldowns, and buff durations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DualClock {
     pub elapsed_ms: u64,

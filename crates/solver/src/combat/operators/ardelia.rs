@@ -1,10 +1,7 @@
 use crate::combat::api::Elem;
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -21,7 +18,7 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    combo_corrupt_label: &'static str,
+    combo_corrupt_label: SkillLabel,
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     vuln_rate: f64,
@@ -41,9 +38,7 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
@@ -53,14 +48,7 @@ impl OperatorKit for Kit {
         Self {
             skills: view.skill_labels(),
             combo_corrupt_label: view.combo_sub("腐蚀"),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Natural,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Natural),
             battle_mult: bb_val(&bbb, "atk_scale", 3.2),
             vuln_rate: bb_val(&bbb, "rate_vul_base", 0.20),
             vuln_dur_ms: (bb_val(&bbb, "duration_vul", 30.0) * 1000.0).round() as u64,
@@ -93,7 +81,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -102,11 +90,12 @@ impl OperatorKit for Kit {
             Cue::BattleSurf,
             view.sp_block(100_000),
         );
-        battle.cue_hint = if view.target_corrupt {
-            "消腐蚀挂脆弱"
+        if view.target_corrupt {
+            battle.cue_hint = "消腐蚀挂脆弱";
+            battle.visual_tag = "vuln";
         } else {
-            "自然冲击"
-        };
+            battle.cue_hint = "自然冲击";
+        }
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -114,11 +103,10 @@ impl OperatorKit for Kit {
             "需目标无破防且无法术附着时打出重击触发火山蘑菇云",
             1,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             240,
             820,
             Cue::ComboSheepHit,
@@ -126,9 +114,11 @@ impl OperatorKit for Kit {
         );
         combo.cues = [(240, Cue::ComboSheepHit), (680, Cue::ComboSheepCorrupt)].into();
         combo.cue_hint = "挂腐蚀减抗";
+        combo.visual_tag = "corrupt";
+        combo.elem_hint = Some(Elem::Natural);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -156,12 +146,8 @@ impl OperatorKit for Kit {
                         conduct: false,
                         frozen: false,
                         corrupt: true,
-                        from_battle: true,
                     });
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                        "ardelia_all_vuln",
-                        "艾尔黛拉全类脆弱",
-                        BuffKind::EnemyVuln,
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("ardelia_all_vuln", "艾尔黛拉全类脆弱",
                         ElemFilter::All,
                         self.vuln_rate,
                         self.vuln_dur_ms,

@@ -2,7 +2,7 @@
 """
 Sync exact Arknights: Endfield operator, skill, talent, weapon, material,
 growth-cabin, and protocol-space dungeon data from official TableCfg into
-src/data/planner-catalog.json, and download missing item/weapon PNG icons.
+src/lib/data/planner-catalog.json, and download missing item/weapon PNG icons.
 """
 import concurrent.futures
 import json
@@ -19,8 +19,8 @@ from _tablecfg import (
     write_json_clean,
 )
 
-ITEMS_DIR = ROOT / "static" / "images" / "items"
-WEAPONS_DIR = ROOT / "static" / "images" / "weapons"
+ITEMS_DIR = ROOT / "src" / "lib" / "assets" / "images" / "items"
+WEAPONS_DIR = ROOT / "src" / "lib" / "assets" / "images" / "weapons"
 
 ASSET_BASE = "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon"
 

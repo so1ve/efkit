@@ -1,10 +1,7 @@
 use crate::combat::api::{Elem, HudBadgeSpec};
-use crate::combat::catalog::{SkillSlotKey, bb_val};
+use crate::combat::catalog::{SkillLabel, SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffKind, BuffRequest, CombatFact,
-    CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -25,9 +22,9 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     skills: CompiledSkillLabels,
-    battle_free_label: &'static str,
-    battle_ult_label: &'static str,
-    battle_hit_label: &'static str,
+    battle_free_label: SkillLabel,
+    battle_ult_label: SkillLabel,
+    battle_hit_label: SkillLabel,
     base_chain: AttackChainSpec,
     ult_chain: AttackChainSpec,
     per_hit_mult: f64,
@@ -53,9 +50,7 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let b_ult = view.bb(SkillSlotKey::Battle, 1);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
@@ -98,32 +93,15 @@ impl OperatorKit for Kit {
             };
         }
 
-        let amp_base = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("base_rate"))
-            .copied()
-            .unwrap_or(0.09);
-        let amp_per_sword = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("enhance_rate"))
-            .copied()
-            .unwrap_or(0.01);
+        let amp_base = view.talent_val(0, "base_rate", 0.09);
+        let amp_per_sword = view.talent_val(0, "enhance_rate", 0.01);
 
         Self {
             skills: view.skill_labels(),
             battle_free_label: view.battle_sub("免费"),
             battle_ult_label: view.battle_sub("天理合真"),
             battle_hit_label: view.battle_sub("青霆剑"),
-            base_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Pulse,
-            ),
+            base_chain: view.standard_attack_chain(Elem::Pulse),
             ult_chain: AttackChainSpec {
                 stages: u_stages,
                 stage_count: 3,
@@ -164,6 +142,19 @@ impl OperatorKit for Kit {
         State::default()
     }
 
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        state.swords.hash(hasher);
+        state.first_paid_battle_done.hash(hasher);
+        hash_remain_bucket(state.ult_expires_ms, now_ms, hasher);
+        state.free_battle_ready.hash(hasher);
+    }
+
     fn describe_moves(
         &self,
         state: &Self::State,
@@ -173,7 +164,7 @@ impl OperatorKit for Kit {
         let in_ult = state.ult_expires_ms > view.combat_ms;
         let is_free = in_ult && state.free_battle_ready;
         let cost = if is_free { 0 } else { 100_000 };
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             if is_free { "battle_free" } else { "battle" },
             if is_free {
                 self.battle_free_label
@@ -191,13 +182,15 @@ impl OperatorKit for Kit {
         if in_ult {
             battle.icon_kind = "battle_sub1";
         }
-        battle.cue_hint = if is_free {
-            "免费铸3剑"
+        if is_free {
+            battle.cue_hint = "免费铸3剑";
         } else if view.target_conduct_level > 0 {
-            "消导电铸剑"
+            battle.cue_hint = "消导电铸剑";
+            battle.visual_tag = "conduct";
+            battle.elem_hint = Some(Elem::Pulse);
         } else {
-            "唤剑落雷"
-        };
+            battle.cue_hint = "唤剑落雷";
+        }
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -205,11 +198,10 @@ impl OperatorKit for Kit {
             "需目标带电磁附着时打出重击触发一息万变",
             1,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             260,
             720,
             Cue::ComboConvert,
@@ -225,7 +217,7 @@ impl OperatorKit for Kit {
         } else {
             view.ult_block()
         };
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -275,15 +267,14 @@ impl OperatorKit for Kit {
                         conduct: true,
                         frozen: false,
                         corrupt: false,
-                        from_battle: true,
                     });
                 }
                 state.swords = (state.swords + base_gen + p1_extra).min(9);
 
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "zhuang_self_pulse_amp",
+                    "zhuang_fangyi_self_pulse_amp",
                     "天地造化电磁增幅",
-                    BuffKind::SelfAmp,
+                    BuffTarget::SelfOnly, BuffStat::Amp,
                     ElemFilter::Exact(Elem::Pulse),
                     self.amp_base + self.amp_per_sword * (state.swords as f64),
                     5_000,

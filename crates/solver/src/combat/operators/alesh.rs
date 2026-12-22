@@ -1,10 +1,7 @@
 use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, CombatFact, CompileView, CompiledSkillLabels,
-    DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, LocalMoveSpec,
-    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect,
-    WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -39,37 +36,18 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
         let p1_sp = if view.potential >= 1 { 10.0 } else { 0.0 };
-        let ally_u = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("usp"))
-            .copied()
-            .unwrap_or(0.0);
-        let self_u = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("usp_self"))
-            .copied()
-            .unwrap_or(0.0);
+        let ally_u = view.talent_val(0, "usp", 0.0);
+        let self_u = view.talent_val(0, "usp_self", 0.0);
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 4.5),
             layer_atbs: [
                 bb_val(&bbb, "atb_1", 15.0) + p1_sp,
@@ -110,7 +88,7 @@ impl OperatorKit for Kit {
     ) {
         let has_cryst =
             view.target_inflict_elem == Some(Elem::Cryst) && view.target_inflict_stacks > 0;
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -120,11 +98,13 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.consumes_team_reaction_for_self = false;
-        battle.cue_hint = if has_cryst {
-            "消冰冻结回技"
+        if has_cryst {
+            battle.cue_hint = "消冰冻结回技";
+            battle.visual_tag = "frozen";
+            battle.elem_hint = Some(Elem::Cryst);
         } else {
-            "物理挥钩"
-        };
+            battle.cue_hint = "物理挥钩";
+        }
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -132,11 +112,10 @@ impl OperatorKit for Kit {
             "需消耗附着、异常或源石结晶触发凿孔底钓术",
             0,
         );
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            true,
             240,
             660,
             Cue::ComboReel,
@@ -145,7 +124,7 @@ impl OperatorKit for Kit {
         combo.cue_hint = "追击回技力";
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -155,6 +134,8 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint = "挂冰回技力";
+        ult.visual_tag = "inflict";
+        ult.elem_hint = Some(Elem::Cryst);
         out.push(ult);
     }
 
@@ -248,14 +229,14 @@ impl OperatorKit for Kit {
         match *fact {
             CombatFact::ArtsInflictionConsumed { .. }
             | CombatFact::ArtsAnomalyConsumed { .. }
-            | CombatFact::OriginiumCrystalShattered { .. } => {
+            | CombatFact::AttachmentConsumed { key: "originium_crystal", .. } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
                     reason: "消耗异常或源石结晶",
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,
                 });
-                if matches!(fact, CombatFact::OriginiumCrystalShattered { .. })
+                if matches!(fact, CombatFact::AttachmentConsumed { key: "originium_crystal", .. })
                     && self.ally_freeze_usp > 0.0
                 {
                     fx.emit(WorldEffect::GrantSelfEnergy {

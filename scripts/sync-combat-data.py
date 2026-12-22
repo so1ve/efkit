@@ -4,7 +4,7 @@ Sync official Arknights: Endfield (TableCfg 1.7.2@12641590-7) combat parameters,
 operator Lv.1..90 stat curves, 4 combat skill groups (Lv.1..12 blackboards & #ba tags),
 talents, weapon Lv.1..90 baseAtk & Rank 1..9 passive curves, 24 equipment 3-piece suits,
 T4 gold equipment (+0..+3 forging values), and Boss/Elite Lv.1..90 HP & resistance profiles
-into src/data/combat-catalog.json.
+into src/lib/data/combat-catalog.json.
 """
 import concurrent.futures
 import json
@@ -22,8 +22,8 @@ from _tablecfg import (
     write_json_clean,
 )
 
-SKILLS_IMG_DIR = ROOT / "static" / "images" / "skills"
-EQUIPS_IMG_DIR = ROOT / "static" / "images" / "equips"
+SKILLS_IMG_DIR = ROOT / "src" / "lib" / "assets" / "images" / "skills"
+EQUIPS_IMG_DIR = ROOT / "src" / "lib" / "assets" / "images" / "equips"
 SKILL_ICON_BASE = "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/skillicon"
 EQUIP_ICON_BASES = (
     "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon",

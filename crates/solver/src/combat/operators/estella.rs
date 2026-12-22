@@ -1,10 +1,7 @@
 use crate::combat::api::Elem;
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffKind, BuffRequest, CombatFact, CompileView,
-    CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, LocalMoveSpec, MoveBlock, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TeamStaticView, TargetScope, WorldEffect, WorldView, standard_attack_chain,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, CompiledSkillLabels, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -38,30 +35,16 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn compile(view: CompileView<'_>) -> Self {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            view.op.standard_attack_compile(view.skill_levels[0]);
+    fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let sp_on_shatter = view
-            .op
-            .talent_bb(0, view.elite)
-            .and_then(|t| t.get("atb"))
-            .copied()
-            .unwrap_or(0.0);
+        let sp_on_shatter = view.talent_val(0, "atb", 0.0);
 
         Self {
             skills: view.skill_labels(),
-            attack_chain: standard_attack_chain(
-                view.op.weapon_type,
-                segs,
-                atk_m,
-                atk_p,
-                atk_atb,
-                Elem::Physical,
-            ),
+            attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 3.5),
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_base_mult: bb_val(&cbb, "atk_scale", 3.6),
@@ -93,7 +76,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = LocalMoveSpec::battle(
+        let mut battle = MoveDescriptor::battle(
             "battle",
             self.skills.battle,
             100_000,
@@ -103,6 +86,8 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.cue_hint = "挂寒冷附着";
+        battle.visual_tag = "inflict";
+        battle.elem_hint = Some(Elem::Cryst);
         out.push(battle);
 
         let can_combo = view.active_combo_prompt.is_some() || view.target_frozen;
@@ -118,21 +103,23 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = LocalMoveSpec::combo(
+        let mut combo = MoveDescriptor::combo(
             "combo",
             self.skills.combo,
             self.combo_cd_ms,
-            view.active_combo_prompt.is_some(),
             260,
             720,
             Cue::ComboShatterThrust,
             combo_block,
         );
+        combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
         combo.consumes_team_reaction_for_self = true;
         combo.cue_hint = "碎冰挂物脆";
+        combo.visual_tag = "shatter";
+        combo.elem_hint = Some(Elem::Cryst);
         out.push(combo);
 
-        let mut ult = LocalMoveSpec::ultimate(
+        let mut ult = MoveDescriptor::ultimate(
             "ult",
             self.skills.ultimate,
             self.ult_cd_ms,
@@ -171,10 +158,7 @@ impl OperatorKit for Kit {
                 // Official rule: applies Physical Vulnerability & bonus SP only when hitting a Frozen target!
                 let frozen_at_impact = view.target_frozen;
                 if frozen_at_impact {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                        "estella_phys_vuln",
-                        "埃特拉物理脆弱",
-                        BuffKind::EnemyVuln,
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("estella_phys_vuln", "埃特拉物理脆弱",
                         ElemFilter::Exact(Elem::Physical),
                         self.combo_vuln,
                         self.combo_vuln_dur_ms,
