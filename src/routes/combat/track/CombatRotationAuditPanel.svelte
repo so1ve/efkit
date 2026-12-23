@@ -9,7 +9,7 @@
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
   import { TIER_LABELS } from "#lib/i18n/combat-core";
-  import { formatAuditIssue } from "#lib/i18n/combat-reports";
+  import { formatAuditIssue, formatDamageDelta } from "#lib/i18n/combat-reports";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import RotationStepLedger from "./RotationStepLedger.svelte";
@@ -18,8 +18,8 @@
   const store = ui.store;
 
   const solution = $derived(store.activeSolution);
-  const benchmark = $derived(store.activeAutoSolution);
-  const comparison = $derived(store.isCustom ? (store.customReplay?.comparison ?? null) : null);
+  const benchmark = $derived(store.activeAutoSolution?.feasible ? store.activeAutoSolution : null);
+  const comparison = $derived(store.isCustom && !store.isReplaying && benchmark ? store.customReplay?.comparison : null);
   const actionableIssues = $derived(
     (solution?.issues ?? []).filter((iss) => iss.severity === "error" || iss.severity === "warn"),
   );
@@ -27,14 +27,14 @@
 
 {#if solution}
   <div class="aud-wrap">
-    <section aria-label="排轴诊断与推荐轴对比" class="ef-panel aud-card">
+    <section aria-label="排轴诊断" class="ef-panel aud-card">
       <div class="ef-sec-head aud-head">
         <div class="aud-head-left">
-          <span class="aud-title">{store.isCustom ? "自定义轴检查与对比" : "排轴检查"}</span>
+          <span class="aud-title">{store.isCustom && comparison && benchmark ? "自定义轴检查与对比" : "排轴检查"}</span>
           {#if actionableIssues.length > 0}
             <span class="ef-badge ef-badge--warn">发现 {actionableIssues.length} 项问题</span>
           {:else}
-            <span class="ef-badge ef-badge--ok">全部步骤合法且核心爆发吃满增益</span>
+            <span class="ef-badge ef-badge--ok">{solution.tightestSlackMs != null ? "全部步骤合法，核心爆发已覆盖" : "未发现受阻步骤"}</span>
           {/if}
         </div>
 
@@ -78,8 +78,8 @@
             </div>
             <div class="ef-subcard aud-kpi">
               <div class="aud-kpi-lbl">秒伤差距</div>
-              <div class={["aud-kpi-val font-display-num", comparison.elapsedDpsDeltaPct >= -0.2 ? "is-ok" : "is-warn"]}>
-                {comparison.elapsedDpsDeltaPct >= 0 ? "+" : ""}{comparison.elapsedDpsDeltaPct.toFixed(1)}%
+              <div class={["aud-kpi-val font-display-num", comparison.elapsedDpsDeltaPct == null || comparison.elapsedDpsDeltaPct >= -0.2 ? "is-ok" : "is-warn"]}>
+                {formatDamageDelta(comparison.elapsedDpsDeltaPct, comparison.manualElapsedDps)}
               </div>
               <div class="aud-kpi-sub">总伤 {formatWan(comparison.manualTotalDamage)} vs {formatWan(comparison.benchmarkTotalDamage)}</div>
             </div>
@@ -97,8 +97,8 @@
                   <OperatorAvatar name={row.operatorId} size="xs" />
                   <span class="aud-op-name">{resolveOperatorName(row.operatorId)}</span>
                   <span class="aud-op-dmg">{formatWan(row.manualDamage)}</span>
-                  <span class={["aud-op-delta", row.deltaPct >= -0.5 ? "is-ok" : "is-warn"]}>
-                    ({row.deltaPct >= 0 ? "+" : ""}{row.deltaPct.toFixed(1)}%)
+                  <span class={["aud-op-delta", row.deltaPct == null || row.deltaPct >= -0.5 ? "is-ok" : "is-warn"]}>
+                    ({formatDamageDelta(row.deltaPct, row.manualDamage)})
                   </span>
                 </span>
               {/each}

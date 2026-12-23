@@ -3,7 +3,7 @@
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
   import { RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
-  import { formatChargeStatus } from "#lib/i18n/combat-reports";
+  import { formatChargeMargin, formatChargeStatus } from "#lib/i18n/combat-reports";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { EMPTY_CELL } from "#lib/utils/format";
@@ -39,17 +39,19 @@
               <span class="ctt-role">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
             </div>
             <div class="ctt-mstat">
-              {#if ch.status === "no_target"}
+              {#if ch.status === "no_target" || ch.status === "hot_start_full"}
                 <span class="ctt-muted">{formatChargeStatus(ch)} ({(ch.actualEff * 100).toFixed(1)}%)</span>
+              {:else if ch.status === "unreachable"}
+                <span class="ef-badge ef-badge--danger">{formatChargeStatus(ch)}</span>
               {:else}
                 <span class="ctt-mreq">
                   需 <strong class="font-display-num">{(ch.requiredEff * 100).toFixed(1)}%</strong>
                   / 面板 <strong class="font-display-num">{(ch.actualEff * 100).toFixed(1)}%</strong>
                 </span>
                 {#if ch.status === "deficit"}
-                  <span class="ef-badge ef-badge--danger">缺{Math.abs(ch.marginPctPoints).toFixed(1)}%</span>
+                  <span class="ef-badge ef-badge--danger">{formatChargeMargin(ch.marginPctPoints)}</span>
                 {:else}
-                  <span class={["ef-badge", ch.status === "tight" ? "ef-badge--warn" : "ef-badge--ok"]}>+{Math.max(0, ch.marginPctPoints).toFixed(1)}%</span>
+                  <span class={["ef-badge", ch.status === "tight" ? "ef-badge--warn" : "ef-badge--ok"]}>{formatChargeMargin(ch.marginPctPoints)}</span>
                 {/if}
               {/if}
             </div>
@@ -58,7 +60,8 @@
             <span>能量 <strong>{Math.round(ch.ultCost)}</strong></span>
             <span>耗技 <strong>{ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL}</strong></span>
             <span>战技 <strong>+{ch.baseFromBattle.toFixed(1)}</strong></span>
-            <span>连携 <strong>+{(ch.baseFromCombo + ch.flatEnergy).toFixed(1)}</strong></span>
+            <span>连携 <strong>+{ch.baseFromCombo.toFixed(1)}</strong></span>
+            {#if ch.flatEnergy > 0}<span>固定 <strong>+{ch.flatEnergy.toFixed(1)}</strong></span>{/if}
           </div>
         </button>
       {/if}
@@ -98,19 +101,21 @@
               <td class="r ctt-sec">+{ch.baseFromBattle.toFixed(1)}</td>
               <td class="r ctt-sec">+{ch.baseFromCombo.toFixed(1)}</td>
               <td class="r ctt-sec">{ch.flatEnergy > 0 ? `+${ch.flatEnergy.toFixed(1)}` : "0.0"}</td>
-              <td class="r ctt-big font-display-num">{ch.status === "no_target" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`}</td>
+              <td class="r ctt-big font-display-num">{ch.status === "no_target" || ch.status === "unreachable" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`}</td>
               <td class="r ctt-big font-display-num">{(ch.actualEff * 100).toFixed(1)}%</td>
               <td class="r">
                 {#if ch.status === "no_target"}
                   <span class="ctt-muted">{formatChargeStatus(ch)}</span>
                 {:else if ch.status === "hot_start_full"}
                   <span class="ctt-status is-ok"><CheckCircle2 size={14} /><span>{formatChargeStatus(ch)}</span></span>
+                {:else if ch.status === "unreachable"}
+                  <span class="ctt-status is-danger"><AlertTriangle size={14} /><span>{formatChargeStatus(ch)}</span></span>
                 {:else if ch.status === "deficit"}
-                  <span class="ctt-status is-danger"><AlertTriangle size={14} /><span>缺 {Math.abs(ch.marginPctPoints).toFixed(1)}%</span></span>
+                  <span class="ctt-status is-danger"><AlertTriangle size={14} /><span>{formatChargeMargin(ch.marginPctPoints)}</span></span>
                 {:else if ch.status === "tight"}
-                  <span class="ctt-status is-warn"><AlertTriangle size={14} /><span>余 +{Math.max(0, ch.marginPctPoints).toFixed(1)}%</span></span>
+                  <span class="ctt-status is-warn"><AlertTriangle size={14} /><span>{formatChargeMargin(ch.marginPctPoints)}</span></span>
                 {:else}
-                  <span class="ctt-status is-ok"><CheckCircle2 size={14} /><span>余 +{Math.max(0, ch.marginPctPoints).toFixed(1)}%</span></span>
+                  <span class="ctt-status is-ok"><CheckCircle2 size={14} /><span>{formatChargeMargin(ch.marginPctPoints)}</span></span>
                 {/if}
               </td>
             </tr>
@@ -124,16 +129,16 @@
 <style>
   .ctt-head { margin-bottom: 0.625rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .ctt-mcard { display: flex; width: 100%; flex-direction: column; gap: 0.375rem; padding: 0.5rem; text-align: left; color: var(--ink); }
-  .ctt-mtop { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .ctt-mtop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .ctt-op-id { display: flex; min-width: 0; align-items: center; gap: 0.375rem; }
   .ctt-op-id strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ctt-role { flex-shrink: 0; border-radius: 4px; background: var(--surface-subtle); padding: 0.0625rem 0.375rem; font-size: 0.625rem; color: var(--ink-muted); }
-  .ctt-mstat { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.375rem; text-align: right; }
+  .ctt-mstat { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; text-align: right; }
   .ctt-mreq { font-size: 0.6875rem; color: var(--ink-secondary); }
   .ctt-mreq strong { color: var(--ink); font-size: 0.75rem; }
   .ctt-muted { font-size: 0.6875rem; color: var(--ink-muted); }
-  .ctt-mgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.25rem; border-radius: 4px; background: color-mix(in srgb, var(--surface) 80%, transparent); padding: 0.25rem 0.5rem; font-size: 0.656rem; color: var(--ink-secondary); }
-  .ctt-mgrid strong { color: var(--ink); }
+  .ctt-mgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(3rem, 1fr)); gap: 0.25rem; border-radius: 4px; background: color-mix(in srgb, var(--surface) 80%, transparent); padding: 0.25rem 0.5rem; font-size: 0.656rem; color: var(--ink-secondary); }
+  .ctt-mgrid strong { display: block; color: var(--ink); }
   .ctt-table { min-width: 740px; }
   .ctt-row { cursor: pointer; }
   .r { text-align: right; }

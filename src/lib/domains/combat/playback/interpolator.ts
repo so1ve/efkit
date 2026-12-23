@@ -207,7 +207,7 @@ export function computeLiveCombatMetrics(
   let hitPulse = 0;
   let isHeavyImpactMoment = false;
   for (const hit of solution.multiLane.hits) {
-    if (hit.elapsedMs > timeMs + 1) break;
+    if (hit.elapsedMs > timeMs) break;
     liveCumulativeDamage += hit.damage;
     const ageMs = timeMs - hit.elapsedMs;
     if (ageMs >= 0 && ageMs <= 340 && hit.damage > 0) {
@@ -219,7 +219,7 @@ export function computeLiveCombatMetrics(
       }
     }
   }
-  const liveDps = timeSec > 0.15 ? liveCumulativeDamage / timeSec : solution.elapsedDps;
+  const liveDps = timeSec > 0 ? liveCumulativeDamage / timeSec : 0;
   const liveHpCutPct = targetMaxHp > 0 ? (liveCumulativeDamage / targetMaxHp) * 100 : solution.hpCutPct;
   return { liveCumulativeDamage, liveBeatDamage, hitPulse, isHeavyImpactMoment, liveDps, liveHpCutPct, liveHpRemainingPct: clamp(100 - liveHpCutPct, 0, 100) };
 }
@@ -254,6 +254,7 @@ export function interpolatePlaybackFrame(
   const ml = solution.multiLane;
   const effectiveMainId = window.mainControlOperatorId ?? mainControlOperatorId;
   const kf = sampleHudKeyframe(window.keyframes, timeMs);
+  const liveMainControlOperatorId = (kf && squad[kf.controllerSlot]?.operatorId) ?? effectiveMainId;
   const inCinematic = ml.cinematicSpans.some((c) => timeMs >= c.startElapsedMs && timeMs <= c.endElapsedMs);
   const dtFromKfSec = kf && !inCinematic ? Math.max(0, (timeMs - kf.elapsedMs) / 1000) : 0;
   const liveSp = kf ? clamp(kf.sp + dtFromKfSec * SP_NATURAL_REGEN_PER_SEC, 0, 300) : 200;
@@ -287,14 +288,16 @@ export function interpolatePlaybackFrame(
     nextStep = activeCueIdx + 1 < window.steps.length ? window.steps[activeCueIdx + 1] : null;
     stepProgress = clamp((timeSec - activeStep.timeStart) / Math.max(0.08, activeStep.timeEnd - activeStep.timeStart), 0, 1);
     stepRemainingSec = Math.max(0, activeStep.timeEnd - timeSec);
-    operation = buildStepOperationGuide(activeStep, squad, effectiveMainId);
-    activeBeat = operation.beats.find((b) => stepProgress >= b.startFrac && stepProgress <= b.endFrac) ?? operation.beats[operation.beats.length - 1];
-    if (activeBeat) {
-      activeBeatLocalProgress = clamp((stepProgress - activeBeat.startFrac) / Math.max(0.05, activeBeat.endFrac - activeBeat.startFrac), 0, 1);
-      if (activeBeat.motion === "ult_hold") ultHoldProgress = activeBeatLocalProgress;
-    }
-    if (activeStep.followUpOperatorId && activeStep.followUpDamage > 0 && (activeStep.action !== "plunge" || activeBeat?.motion === "plunge_slam")) {
-      followUpOperatorId = activeStep.followUpOperatorId;
+    if (!activeStep.blockedReason) {
+      operation = buildStepOperationGuide(activeStep, squad, liveMainControlOperatorId);
+      activeBeat = operation.beats.find((b) => stepProgress >= b.startFrac && stepProgress <= b.endFrac) ?? operation.beats[operation.beats.length - 1];
+      if (activeBeat) {
+        activeBeatLocalProgress = clamp((stepProgress - activeBeat.startFrac) / Math.max(0.05, activeBeat.endFrac - activeBeat.startFrac), 0, 1);
+        if (activeBeat.motion === "ult_hold") ultHoldProgress = activeBeatLocalProgress;
+      }
+      if (activeStep.followUpOperatorId && activeStep.followUpDamage > 0 && (activeStep.action !== "plunge" || activeBeat?.motion === "plunge_slam")) {
+        followUpOperatorId = activeStep.followUpOperatorId;
+      }
     }
   } else {
     activeChainStage = window.chains.find((c) => timeMs >= c.startElapsedMs && timeMs <= c.endElapsedMs) ?? null;
@@ -324,7 +327,7 @@ export function interpolatePlaybackFrame(
     liveStepDamage: activeStep?.totalDamage ?? activeChainStage?.damage ?? 0,
     livePoisePct: kf?.enemy ? clamp(kf.enemy.poiseRatio * 100, 0, 100) : 100,
     liveHud: projectStepHudSnapshot(kf, activeBuffs, squad, timeMs, dtFromKfSec),
-    liveMainControlOperatorId: effectiveMainId,
+    liveMainControlOperatorId,
     ultHoldProgress, followUpOperatorId,
     enemyVisual: projectEnemySnapshot(kf?.enemy, activeBuffs),
   };

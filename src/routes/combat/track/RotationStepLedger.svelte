@@ -34,7 +34,7 @@
           </div>
           <div class="rsl-dmg">
             <strong>{c.totalDamage > 0 ? formatWan(c.totalDamage) : EMPTY_CELL}</strong>
-            <span class="rsl-cum font-display-num">累{formatWan(c.cumulativeDamage)}</span>
+            <span class="rsl-cum font-display-num">归因累{formatWan(c.cumulativeDamage)}</span>
           </div>
         </div>
         <div class="rsl-msub">
@@ -46,7 +46,7 @@
             {:else}
               {[hintText, c.isOffField ? "脱手" : ""].filter(Boolean).join(" / ") || EMPTY_CELL}
             {/if}
-            {(c.blockedReason || c.coverageWarning) && c.isOffField ? " / 脱手" : ""}
+            {!c.blockedReason && c.coverageWarning && c.isOffField ? " / 脱手" : ""}
           </span>
           <span class="rsl-sp">技力 {formatSpBars(c.spBefore)} → {formatSpBars(c.spAfter)}</span>
         </div>
@@ -66,7 +66,7 @@
           <th>本步作用</th>
           <th class="r">技力变化</th>
           <th class="r">本步伤害</th>
-          <th class="r">累计总伤</th>
+          <th class="r">按键归因累计</th>
         </tr>
       </thead>
       <tbody>
@@ -83,7 +83,7 @@
               <div class="rsl-op-cell">
                 <OperatorAvatar name={c.operatorId} size="xs" />
                 <strong>{resolveOperatorName(c.operatorId)} {actLabel}</strong>
-                {#if c.isOffField}<span class="ef-badge">脱手</span>{/if}
+                {#if c.isOffField && !c.blockedReason}<span class="ef-badge">脱手</span>{/if}
               </div>
             </td>
             <td class="rsl-note-td">

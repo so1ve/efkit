@@ -170,6 +170,10 @@ export function makeSyntheticSolution(
         totalDamage: 240_000,
         templateProgramIndices: [0, 1],
         roundProgramIndices: [[0, 1], [2, 3]],
+        rounds: [
+          { roundIndex: 0, startElapsedMs: 0, endElapsedMs: 6000, totalDamage: 120_000, programIndices: [0, 1] },
+          { roundIndex: 1, startElapsedMs: 6000, endElapsedMs: 12_000, totalDamage: 120_000, programIndices: [2, 3] },
+        ],
       },
       {
         key: "burst_payoff",
@@ -183,6 +187,9 @@ export function makeSyntheticSolution(
         totalDamage: 360_000,
         templateProgramIndices: [4],
         roundProgramIndices: [[4]],
+        rounds: [
+          { roundIndex: 0, startElapsedMs: 12_000, endElapsedMs: 20_000, totalDamage: 360_000, programIndices: [4] },
+        ],
       },
     ],
     cues: [],

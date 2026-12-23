@@ -204,14 +204,13 @@ export function createCombatPlayback(opts: {
   function stepJump(delta: -1 | 1) {
     if (playbackWindow.steps.length === 0) return;
     isPlaying = false;
-    const curIdx = opts.getSelectedStepIndex() ?? activePlayStepIndex ?? 0;
+    const curIdx = activePlayStepIndex ?? opts.getSelectedStepIndex() ?? 0;
     const pos = playbackWindow.steps.findIndex((s) => s.programIndex === curIdx);
     const basePos = pos >= 0 ? pos : 0;
     const targetStep =
       playbackWindow.steps[clamp(basePos + delta, 0, playbackWindow.steps.length - 1)];
     if (!targetStep) return;
-    const targetT = Math.max(targetStep.timeStart, targetStep.timeEnd - 0.02);
-    setTime(targetT);
+    setTime(targetStep.timeStart);
     prevActiveStep = targetStep.programIndex;
     opts.onSelectStepIndex(targetStep.programIndex);
   }

@@ -17,16 +17,14 @@
 
   let {
     squad,
-    mainControlOperatorId,
     frame,
   }: {
     squad: readonly OperatorCombatLoadout[];
-    mainControlOperatorId: OperatorId;
     frame: PlaybackFrameSnapshot;
   } = $props();
 
-  const activeStep = $derived(frame.activeStep);
-  const effectiveMainId = $derived(frame.liveMainControlOperatorId || mainControlOperatorId);
+  const activeStep = $derived(frame.activeStep?.blockedReason ? null : frame.activeStep);
+  const effectiveMainId = $derived(frame.liveMainControlOperatorId);
 
   const spFlankMechanisms = $derived.by(() => {
     const list = [...frame.liveHud.mechanisms];

@@ -241,6 +241,9 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
           {
             key: "vuln",
             buffKey: "last_rite_cryst_vuln",
+            elemFilter: { exact: "Cryst" },
+            target: "enemy",
+            damageWindowEnd: "expiry",
             category: "vuln",
             scope: "enemy",
             stat: "vuln",

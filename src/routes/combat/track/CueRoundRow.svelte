@@ -6,7 +6,6 @@
     OperatorPanelReport,
   } from "#lib/domains/combat/api.gen";
   import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
-  import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
   import { formatWan } from "#lib/utils/format";
@@ -20,7 +19,6 @@
     cueByProgramIdx,
     controllerChains,
     panels,
-    mainControlOperatorId,
     selectedStepIndex,
     onToggleExpand,
     onSelectStep,
@@ -30,7 +28,6 @@
     cueByProgramIdx: ReadonlyMap<number, CueInstructionReport>;
     controllerChains: readonly ChainStageSpan[];
     panels: readonly OperatorPanelReport[];
-    mainControlOperatorId: OperatorId;
     selectedStepIndex: number | null;
     onToggleExpand?: (expandKey: string, nextExpanded: boolean) => void;
     onSelectStep: (programIndex: number) => void;
@@ -81,41 +78,31 @@
   </div>
 
   <ScrollArea axis="x" class="crr-scroll"><div data-round-scroller class="crr-scroller">
-    {#each row.indices as pIdx, posInRow (`cue-item-${pIdx}`)}
+    {#each row.indices as pIdx (`cue-item-${pIdx}`)}
       {const cue = $derived(cueByProgramIdx.get(pIdx))}
       {#if cue}
-        {const prevCue = $derived(posInRow > 0 ? cueByProgramIdx.get(row.indices[posInRow - 1]!) : undefined)}
-        {const gapStartMs = $derived(
-          prevCue
-            ? prevCue.action === "hold"
-              ? cue.pressElapsedMs
-              : prevCue.isOffField
-                ? prevCue.pressElapsedMs
-                : prevCue.releaseElapsedMs
-            : !row.isBurst && row.prevCursorMs > 0
-              ? row.prevCursorMs
-              : cue.pressElapsedMs,
+        {const prevCue = $derived(cueByProgramIdx.get(pIdx - 1))}
+        {const gapStartCombatMs = $derived(
+          prevCue?.isOffField && !prevCue.blockedReason && prevCue.action !== "hold"
+            ? prevCue.pressCombatMs
+            : prevCue?.releaseCombatMs ?? 0,
         )}
-        {const gapMs = $derived(cue.pressElapsedMs - gapStartMs)}
-        {const showGap = $derived(cue.action !== "hold" && gapMs >= 2400)}
+        {const gapMs = $derived(cue.pressCombatMs - gapStartCombatMs)}
+        {const showGap = $derived(gapMs >= 2400)}
+        {const needsSp = $derived(cue.spCost > 0 && (prevCue?.spAfter ?? cue.spBefore) < cue.spCost - 0.5)}
         {const heavyCount = $derived(
           showGap
             ? controllerChains.filter(
                 (ch) =>
                   ch.isFinalStrike &&
-                  ch.hitElapsedMs > gapStartMs + 80 &&
-                  ch.hitElapsedMs <= cue.pressElapsedMs + 80,
+                  ch.hitCombatMs > gapStartCombatMs &&
+                  ch.hitCombatMs <= cue.pressCombatMs,
               ).length
             : 0,
         )}
         <div class="crr-step-wrap">
           {#if showGap}
-            <CueGapPill
-              {mainControlOperatorId}
-              {gapMs}
-              {heavyCount}
-              needsSp={cue.spCost > 0}
-            />
+            <CueGapPill {gapMs} {heavyCount} {needsSp} />
           {/if}
           <CueOrbItem
             {cue}

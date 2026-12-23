@@ -176,17 +176,12 @@ function resolveTriggerSource(
     ? COMBO_TRIGGER_LABELS[trigger]
     : resolveInterpolatedTriggerHint(catOp, undefined, activeStanceLabel);
   const openMs = opening?.openedElapsedMs ?? comboCue.pressElapsedMs;
-  const ctrlSlot = opening?.controllerSlot ?? solution.mainControlSlot;
-  const ctrlOpId = resolveSlotOperatorId(
-    squad,
-    ctrlSlot,
-    solution.mainControlOperatorId,
-  );
-
+  const sourceSlot = comboCue.comboSourceSlot;
   if (trigger && isFinalStrikeComboTrigger(trigger)) {
+    const ctrlSlot = sourceSlot ?? opening?.controllerSlot ?? solution.mainControlSlot;
     return {
       fromSlot: ctrlSlot,
-      fromOperatorId: ctrlOpId,
+      fromOperatorId: resolveSlotOperatorId(squad, ctrlSlot),
       sourceAction: "重击",
       reason,
       hasRuntimePromptReason,
@@ -201,6 +196,7 @@ function resolveTriggerSource(
           c.programIndex < comboCue.programIndex &&
           c.action === "combo" &&
           c.slot !== comboCue.slot &&
+          (sourceSlot == null || c.slot === sourceSlot) &&
           !c.blockedReason,
       );
     if (priorCombo) {
@@ -219,7 +215,7 @@ function resolveTriggerSource(
   }
 
   const hitsNear = solution.multiLane.hits.filter(
-    (h) => h.elapsedMs <= openMs + 40 && openMs - h.elapsedMs <= 550,
+    (h) => (sourceSlot == null || h.slot === sourceSlot) && h.elapsedMs <= openMs + 40 && openMs - h.elapsedMs <= 550,
   );
   if (hitsNear.length > 0) {
     const nonSelfHits = hitsNear.filter((h) => h.slot !== comboCue.slot);
@@ -248,6 +244,7 @@ function resolveTriggerSource(
     (c) =>
       c.programIndex < comboCue.programIndex &&
       !c.blockedReason &&
+      (sourceSlot == null || c.slot === sourceSlot) &&
       comboCue.pressElapsedMs - c.pressElapsedMs <= 4500,
   );
   if (priorCues.length > 0) {
@@ -270,9 +267,9 @@ function resolveTriggerSource(
   }
 
   return {
-    fromSlot: comboCue.slot,
-    fromOperatorId: comboOpId,
-    sourceAction: "自触发",
+    fromSlot: sourceSlot ?? comboCue.slot,
+    fromOperatorId: sourceSlot == null ? comboOpId : resolveSlotOperatorId(squad, sourceSlot),
+    sourceAction: sourceSlot == null || sourceSlot === comboCue.slot ? "自触发" : "触发连携",
     reason,
     hasRuntimePromptReason,
   };
@@ -350,8 +347,8 @@ function extractBuffCoverage(
   squad: readonly OperatorCombatLoadout[],
   solution: TierSolutionReport,
   idleSlots: ReadonlySet<number>,
-  combatMs: number,
 ): SynergyBuffCoverageItem[] {
+  const combatMs = solution.combatMs;
   const buffGroupMap = new Map<
     string,
     {
@@ -366,12 +363,15 @@ function extractBuffCoverage(
 
   for (const sp of solution.multiLane.buffSpans) {
     if (!isTeamSynergyBuffSpan(sp, idleSlots)) continue;
+    const start = Math.max(0, sp.startCombatMs);
+    const end = Math.min(combatMs, sp.endCombatMs);
+    if (end <= start) continue;
     const label = formatBuffKey(sp.buffKey);
     const valueLabel = formatBuffCoverageValue(sp);
     const groupKey = `${sp.ownerSlot ?? "team"}::${sp.buffKey}::${sp.category}`;
     const existing = buffGroupMap.get(groupKey);
     if (existing) {
-      existing.intervals.push([sp.startCombatMs, sp.endCombatMs]);
+      existing.intervals.push([start, end]);
       if (valueLabel.length > existing.valueLabel.length) {
         existing.valueLabel = valueLabel;
       }
@@ -382,7 +382,7 @@ function extractBuffCoverage(
         ownerSlot: sp.ownerSlot,
         element: sp.element,
         valueLabel,
-        intervals: [[sp.startCombatMs, sp.endCombatMs]],
+        intervals: [[start, end]],
       });
     }
   }
@@ -390,7 +390,7 @@ function extractBuffCoverage(
   return [...buffGroupMap.entries()]
     .map(([key, g]) => {
       const coveredMs = mergeIntervalsMs(g.intervals);
-      const uptimePct = Math.min(100, (coveredMs / combatMs) * 100);
+      const uptimePct = (coveredMs / combatMs) * 100;
       return {
         key,
         label: g.label,
@@ -569,7 +569,7 @@ export function extractSquadSynergyFacts(
   }
 
   const combatMs = Math.max(1, solution.combatMs);
-  const buffCoverage = extractBuffCoverage(squad, solution, idleSlots, combatMs);
+  const buffCoverage = extractBuffCoverage(squad, solution, idleSlots);
 
   const crossPairs = new Set<string>();
   let crossTeamComboCasts = 0;

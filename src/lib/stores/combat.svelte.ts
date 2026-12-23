@@ -58,6 +58,7 @@ import {
   resetCombatOverridesToAuto,
   resolveTargetForEnemy,
   sanitizeCombatState,
+  solveContextSignature,
   summarizeCombatOverrides,
 } from "#lib/domains/combat/state";
 import { analyzeSquadSynergy } from "#lib/domains/combat/synergy/analyze";
@@ -116,7 +117,13 @@ class CombatStore {
   isComputingTables = $state(false);
   solveError = $state<string | null>(null);
   solveStats = $state<CombatSolveStats | null>(null);
-  solveResponse = $state<CombatSolveResponse | null>(null);
+  private lastSolve = $state<{ signature: string; response: CombatSolveResponse } | null>(null);
+  readonly solveResponse = $derived.by(() => {
+    if (!this.lastSolve) return null;
+    const state = this.persisted.current;
+    const signature = solveContextSignature(state, buildCombatSolveRequest(state, rosterStore.roster));
+    return this.lastSolve.signature === signature ? this.lastSolve.response : null;
+  });
   panelsResponse = $state<ComputePanelsResponse | null>(null);
   customReplay = $state<CombatReplayResponse | null>(null);
   tablesResponse = $state<CombatTablesResponse | null>(null);
@@ -131,7 +138,6 @@ class CombatStore {
     loadout: SlotGearChoice[];
   } | null>(null);
 
-  // Explicit monotonic revisions instead of JSON.stringify signatures
   private inputRevision = $state(0);
   private customGearRevision = $state(0);
   private solveDispatchSeq = 0;
@@ -167,6 +173,7 @@ class CombatStore {
   }
 
   readonly isCustom = $derived(this.persisted.current.customProgram !== null);
+  readonly isEmptyDraft = $derived(this.persisted.current.customProgram?.length === 0);
 
   readonly workingSquad = $derived.by(
     (): [SlotUserInput, SlotUserInput, SlotUserInput, SlotUserInput] => {
@@ -192,7 +199,7 @@ class CombatStore {
 
   readonly activeSolution = $derived.by((): TierSolutionReport | null => {
     if (this.isCustom) {
-      return this.customReplay?.report ?? this.activeAutoSolution;
+      return this.isEmptyDraft ? null : this.customReplay?.report ?? null;
     }
     return this.activeAutoSolution;
   });
@@ -252,7 +259,7 @@ class CombatStore {
     if (pinned && this.workingSquad.some((s) => s.operatorId === pinned)) {
       return pinned;
     }
-    const solOp = resolveOperatorId(this.activeSolution?.mainControlOperatorId);
+    const solOp = resolveOperatorId(this.activeAutoSolution?.mainControlOperatorId ?? this.activeSolution?.mainControlOperatorId);
     if (solOp && this.workingSquad.some((s) => s.operatorId === solOp)) {
       return solOp;
     }
@@ -288,6 +295,9 @@ class CombatStore {
 
   private bumpInputRevision(invalidateCustomGear: boolean): void {
     this.inputRevision += 1;
+    this.replayDispatchSeq += 1;
+    this.isReplaying = false;
+    if (!this.state.customProgram?.length) this.customReplay = null;
     if (invalidateCustomGear) {
       this.customGearRevision += 1;
       this.customOptimizedGear = null;
@@ -369,22 +379,23 @@ class CombatStore {
     const seq = ++this.solveDispatchSeq;
     const cur = snapshotClone(this.persisted.current);
     const req = buildCombatSolveRequest(cur, rosterStore.roster);
+    const signature = solveContextSignature(cur, req);
     this.isSolving = true;
     this.solveError = null;
     try {
       const outcome = await solveCombatAsync(req, () => seq !== this.solveDispatchSeq);
       if (!outcome || seq !== this.solveDispatchSeq) return;
       this.isSolving = false;
-      this.solveResponse = outcome.response;
+      this.lastSolve = { signature, response: outcome.response };
       this.solveStats = outcome.stats;
       if (!outcome.response.ok) {
         this.solveError = formatCombatError(outcome.response.error, "战斗排轴求解失败");
       }
       // Keep activeTier valid if the selected tier is absent
       const tiers = outcome.response.tiers;
-      if (tiers.length > 0 && !tiers.some((t) => t.tier === this.persisted.current.activeTier)) {
+      if (this.solveResponse && tiers.length > 0 && !tiers.some((t) => t.tier === this.persisted.current.activeTier)) {
         const fallback = tiers.find((t) => t.tier === "standard")?.tier ?? tiers[0].tier;
-        this.persisted.current = { ...cur, activeTier: fallback };
+        this.persisted.current = { ...this.persisted.current, activeTier: fallback };
       }
     } catch (err) {
       if (seq !== this.solveDispatchSeq) return;
@@ -397,24 +408,21 @@ class CombatStore {
   async runCustomReplay(): Promise<void> {
     if (!browser || !isCombatCatalogLoaded()) return;
     const program = this.persisted.current.customProgram;
-    if (!program) {
+    const seq = ++this.replayDispatchSeq;
+    if (!program?.length) {
+      this.isReplaying = false;
       this.customReplay = null;
       return;
     }
-    const seq = ++this.replayDispatchSeq;
-    const cur = snapshotClone(this.persisted.current);
-    const resolved = snapshotClone(this.resolvedSquad);
-    const req = buildCombatReplayRequest(cur, {
-      squad: resolved,
+    const req = buildCombatReplayRequest(this.state, {
+      squad: this.resolvedSquad,
       mainControlOperatorId: this.mainControlOperatorId,
-      program: snapshotClone(program),
-      benchmarkProgram: this.activeAutoSolution?.program
-        ? snapshotClone(this.activeAutoSolution.program)
-        : undefined,
+      program,
+      autoSolution: this.activeAutoSolution,
     });
     this.isReplaying = true;
     try {
-      const res = await replayCombatAsync(req);
+      const res = await replayCombatAsync(snapshotClone(req));
       if (seq !== this.replayDispatchSeq) return;
       this.isReplaying = false;
       this.customReplay = res;
@@ -426,6 +434,7 @@ class CombatStore {
     } catch (err) {
       if (seq !== this.replayDispatchSeq) return;
       this.isReplaying = false;
+      this.customReplay = null;
       const msg = err instanceof Error ? err.message : "自定义排轴仿真失败";
       this.solveError = msg;
       toast.error(msg);

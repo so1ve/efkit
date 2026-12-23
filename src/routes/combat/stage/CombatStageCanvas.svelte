@@ -12,7 +12,7 @@
   } from "#lib/domains/combat/stage/primitives";
   import { configureStageCanvas, renderCombatStageFrame } from "#lib/domains/combat/stage/renderer";
   import type { OperatorCombatLoadout } from "#lib/domains/combat/types";
-  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { getEnemyImageUrl } from "#lib/utils/assets/urls";
@@ -21,7 +21,6 @@
 
   let {
     squad,
-    mainControlOperatorId,
     enemyId,
     enemyName,
     enemyLevel,
@@ -29,7 +28,6 @@
     onClickComboPrompt,
   }: {
     squad: readonly OperatorCombatLoadout[];
-    mainControlOperatorId: OperatorId;
     enemyId: string;
     enemyName: string;
     enemyLevel: number;
@@ -82,7 +80,7 @@
 
   const activeStep = $derived(frame.activeStep);
   const showCutInBanner = $derived(
-    activeStep != null &&
+    activeStep != null && !activeStep.blockedReason &&
       (activeStep.action === "combo" || activeStep.action === "ultimate" || activeStep.action === "ultimate_p2") &&
       frame.stepProgress <= 0.78,
   );
@@ -101,7 +99,11 @@
     <CombatStageBossHud {enemyId} {enemyName} {enemyLevel} {squad} {frame} />
 
     <div class="cscv-mid">
-      {#if showCutInBanner && activeStep}
+      {#if activeStep?.blockedReason}
+        <span class="ef-badge ef-badge--danger cscv-blocked">
+          {OPERATOR_META[activeStep.operatorId].name} {activeStep.actionLabel}受阻，{activeStep.blockedReason}
+        </span>
+      {:else if showCutInBanner && activeStep}
         <div class="cscv-cutin" aria-hidden="true">
           <div class="cscv-cutin-inner" style:border-color={cutInAccent}>
             <EnhancedImg picture={cutInPicture} alt="" class="cscv-cutin-img" />
@@ -150,7 +152,7 @@
       {/if}
     </div>
 
-    <StageControlsOverlay {squad} {mainControlOperatorId} {frame} />
+    <StageControlsOverlay {squad} {frame} />
   </div>
 </div>
 
@@ -160,6 +162,7 @@
   .cscv-hud { pointer-events: none; position: absolute; inset-block: 0; left: 50%; z-index: 2; display: flex; width: 100%; max-width: 660px; transform: translateX(-50%); flex-direction: column; justify-content: space-between; padding: 0.375rem; }
   @media (min-width: 640px) { .cscv-hud { padding: 0.375rem 0.625rem; } }
   .cscv-mid { position: relative; flex: 1; }
+  .cscv-blocked { max-width: 100%; white-space: normal; }
   .cscv-cutin { position: absolute; top: 0.375rem; left: 0.25rem; display: none; }
   @media (min-width: 640px) { .cscv-cutin { display: block; } }
   .cscv-cutin-inner { display: flex; height: 2.75rem; width: 7rem; transform: skewX(-12deg); align-items: center; overflow: hidden; border-left: 4px solid; background: linear-gradient(90deg, rgba(17,21,28,0.96), rgba(27,34,45,0.85), transparent); padding-left: 4px; }

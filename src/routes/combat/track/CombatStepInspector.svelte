@@ -31,7 +31,7 @@
   ).map((value) => ({ value, label: CUE_CONDITION_LABELS[value] }));
 
   const HOLD_OPTIONS: readonly { value: HoldKind; label: string }[] = (
-    ["max_stacks", "pool_settle", "custom_duration"] as const
+    ["max_stacks", "pool_settle", "end_takeover", "custom_duration"] as const
   ).map((value) => ({ value, label: HOLD_KIND_LABELS[value] }));
 
   const ui = useCombatUi();
@@ -48,7 +48,7 @@
     store.state.customProgram ?? store.activeAutoSolution?.program ?? [],
   );
   const instruction = $derived(cue ? editableProgram[cue.programIndex] : undefined);
-  let holdDraft = $derived(((instruction?.holdMs ?? 1500) / 1000).toFixed(1));
+  let holdDraft = $derived(String((instruction?.holdMs ?? 1500) / 1000));
 
   const cueOperatorLabel = $derived(cue ? resolveOperatorName(cue.operatorId) : "");
   const skillPicture = $derived(
@@ -75,16 +75,16 @@
   );
   const cueHintText = $derived(cue ? formatCueHint(cue.cueHintKey, cue.cueHintSec) : "");
   const spDeltaText = $derived(
-    cue ? formatSpDeltaNote(cue.spDelta, cue.spCost, Boolean(cue.blockedReason)) : "",
+    cue ? formatSpDeltaNote(cue.spBefore, cue.spAfter, Boolean(cue.blockedReason)) : "",
   );
 
   const triggerRuleText = $derived.by(() => {
     if (!cue) return null;
-    if (cue.action === "combo") {
-      return resolveInterpolatedTriggerHint(getCombatOperator(cue.operatorId), undefined, activeStance);
-    }
     if (instruction && instruction.action !== "hold" && instruction.cue !== "on_ready") {
       return CUE_CONDITION_LABELS[instruction.cue];
+    }
+    if (cue.action === "combo") {
+      return resolveInterpolatedTriggerHint(getCombatOperator(cue.operatorId), undefined, activeStance);
     }
     if (cue.action === "ultimate_p2") return "二段终结技窗口解锁后触发";
     if (cue.action === "plunge") return "场内特殊领域存在期间触发";
@@ -97,9 +97,9 @@
     const parsed = Number(holdDraft);
     const clampedMs =
       Number.isFinite(parsed) && parsed > 0
-        ? clampInt(parsed * 1000, 200, 15000, 200)
+        ? clampInt(parsed * 1000, 100, 20_000, curMs)
         : curMs;
-    holdDraft = (clampedMs / 1000).toFixed(1);
+    holdDraft = String(clampedMs / 1000);
     if (clampedMs !== curMs) store.patchInstruction(cue.programIndex, { holdMs: clampedMs });
   }
 </script>
@@ -126,7 +126,7 @@
           </span>
         {/if}
         <span class="ef-badge">{SECTION_KIND_LABELS[cue.section]}</span>
-        {#if cue.isOffField}<span class="ef-badge ef-badge--accent">后台脱手并发</span>{/if}
+        {#if cue.isOffField && !cue.blockedReason}<span class="ef-badge ef-badge--accent">后台脱手并发</span>{/if}
       </div>
 
       <div class="csi-head-r">
@@ -145,7 +145,7 @@
       <div class="csi-alert is-danger"><AlertCircle size={14} /><span>无法施放：{formatMoveBlockReason(cue.blockedReason)}</span></div>
     {/if}
     {#if cue.coverageWarning}
-      <div class="csi-alert is-warn"><AlertTriangle size={14} /><span>增益中断：{formatCoverageWarning(cue.coverageWarning, cue.operatorId)}</span></div>
+      <div class="csi-alert is-warn"><AlertTriangle size={14} /><span>{cue.coverageWarning.kind === "tight_slack" ? "余量偏紧：" : "增益中断："}{formatCoverageWarning(cue.coverageWarning, cue.operatorId)}</span></div>
     {/if}
 
     <div class="csi-telemetry tabular-nums">
@@ -155,6 +155,11 @@
         <span>技力 {formatSpBars(cue.spBefore)} → <strong>{formatSpBars(cue.spAfter)}</strong>{#if spDeltaText} <small>({spDeltaText})</small>{/if}</span>
         {#if cue.totalDamage > 0}
           <span>本步伤害 <strong class="font-display-num csi-dmg">{formatWan(cue.totalDamage)}</strong></span>
+          {#if [cue.directDamage, cue.reactionDamage, cue.followUpDamage].filter((d) => d > 0).length > 1}
+            {#if cue.directDamage > 0}<small>直伤 {formatWan(cue.directDamage)}</small>{/if}
+            {#if cue.reactionDamage > 0}<small>反应 {formatWan(cue.reactionDamage)}</small>{/if}
+            {#if cue.followUpDamage > 0}<small>追击 {formatWan(cue.followUpDamage)}</small>{/if}
+          {/if}
         {/if}
       </div>
       <div class="csi-ult-snaps">
@@ -172,21 +177,24 @@
         {#if triggerRuleText}<span class="csi-tag is-ok"><em>触发条件</em>{triggerRuleText}</span>{/if}
         {#if cueHintText}<span class="csi-tag"><em>本步作用</em>{cueHintText}</span>{/if}
         {#each cue.enemyBadges as b, bIdx (`eb-${bIdx}`)}<span class="ef-badge">{formatEnemyBadge(b)}</span>{/each}
+        {#if cue.coveredBuffs.length}<span class="csi-buff-label">施放时生效增益</span>{/if}
         {#each cue.coveredBuffs as bf, bfIdx (`cb-${bfIdx}`)}<span class="csi-tag is-accent">{formatBuffKey(bf)}</span>{/each}
-        {#if cue.slackMs > 0 && cue.slackMs < 9000}<span class="csi-slack">覆盖余量 {cue.slackMs}ms</span>{/if}
+        {#if cue.slackMs != null && cue.slackMs > 0}<span class="csi-slack">覆盖余量 {cue.slackMs}ms</span>{/if}
       </div>
 
       {#if instruction}
         <div class="csi-edit">
           {#if instruction.action === "hold"}
-            <SelectMenu value={instruction.holdKind ?? "custom_duration"} options={HOLD_OPTIONS} ariaLabel="停手等待类型" surface="subtle" onchange={(holdKind) => store.patchInstruction(cue.programIndex, { holdKind })} />
+            <SelectMenu value={instruction.holdKind ?? "custom_duration"} options={HOLD_OPTIONS} ariaLabel="停手等待类型" surface="subtle" onchange={(holdKind) => store.patchInstruction(cue.programIndex,
+              holdKind === "custom_duration" ? { holdKind, holdMs: instruction.holdMs ?? 1500 } : { holdKind },
+            )} />
             {#if (instruction.holdKind ?? "custom_duration") === "custom_duration"}
               <label class="csi-num-box">
-                <input type="number" min="0.2" max="15" step="0.2" aria-label="停手等待秒数" value={holdDraft}
+                <input type="number" min="0.1" max="20" step="0.1" aria-label="停手等待秒数" value={holdDraft}
                   oninput={(e) => {
                     holdDraft = (e.currentTarget as HTMLInputElement).value;
                     const p = Number(holdDraft);
-                    if (Number.isFinite(p) && p >= 0.2 && p <= 15) store.patchInstruction(cue.programIndex, { holdMs: Math.round(p * 1000) });
+                    if (Number.isFinite(p) && p >= 0.1 && p <= 20) store.patchInstruction(cue.programIndex, { holdMs: Math.round(p * 1000) });
                   }}
                   onblur={commitHoldDraft}
                 /><span>秒</span>
@@ -217,6 +225,7 @@
 {/if}
 
 <style>
+  .csi-buff-label { font-size: 0.6875rem; color: var(--ink-muted); }
   .csi-root { display: flex; flex-direction: column; gap: 0.5rem; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--accent) 65%, transparent); background: var(--surface); padding: 0.625rem 0.75rem; }
   @media (max-width: 767px) {
     .csi-root.is-docked-mob {

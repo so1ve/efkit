@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { BuffCoverageSpan } from "#lib/domains/combat/api.gen";
 import { resolveSquadLoadout } from "#lib/domains/combat/loadout";
 import { analyzeSquadSynergy } from "#lib/domains/combat/synergy/analyze";
 import { extractSquadSynergyFacts } from "#lib/domains/combat/synergy/extract";
@@ -45,6 +46,40 @@ function makeBaseFacts(overrides: Partial<SquadSynergyFacts> = {}): SquadSynergy
     ...overrides,
   };
 }
+
+describe("reported synergy windows and sources", () => {
+  it("intersects buff intervals with combat time before merging", () => {
+    const squad = resolveSquadLoadout(stateForPreset("cryst_si_last_rite").squad);
+    const solution = makeSyntheticSolution(squad, { combatMs: 10_000 });
+    const span = (start: number, end: number, key = "team_amp"): BuffCoverageSpan => ({
+      key, buffKey: key, category: "amp", scope: "team", stat: "amp", value: 0.2,
+      target: "all_allies", elemFilter: { exact: "Cryst" }, element: "Cryst",
+      damageWindowEnd: "expiry", ownerSlot: null, startElapsedMs: start, endElapsedMs: end,
+      startCombatMs: start, endCombatMs: end,
+    });
+    solution.multiLane.buffSpans = [
+      span(-500, 1000), span(8200, 11000), span(9000, 30000), span(12000, 40000, "late"),
+      span(10000, 10500, "boundary"), span(2500, 2500, "empty"),
+    ];
+    const { buffCoverage } = extractSquadSynergyFacts(squad, solution);
+    expect(buffCoverage).toHaveLength(1);
+    expect(buffCoverage[0].uptimePct).toBeCloseTo(28);
+  });
+
+  it("uses the consumed combo source during takeover without relying on a HUD prompt", () => {
+    const squad = resolveSquadLoadout(stateForPreset("pulse_zhuang_fangyi_conduct").squad);
+    const solution = makeSyntheticSolution(squad, {
+      mainControlSlot: 1, mainControlOperatorId: squad[1].operatorId,
+      cues: [makeCueReport({
+        slot: 1, operatorId: squad[1].operatorId, programIndex: 0, action: "combo", comboSourceSlot: 0,
+      })],
+    });
+    solution.resolvedRoles[1].comboTrigger = "final_strike";
+    expect(extractSquadSynergyFacts(squad, solution).edges).toMatchObject([{
+      fromSlot: 0, fromOperatorId: squad[0].operatorId, toSlot: 1, isSelfTrigger: false, sourceAction: "重击",
+    }]);
+  });
+});
 
 describe("declarative squad synergy scoring model", () => {
   it("calibrates 8 squad archetypes with monotonic scores and exact integrity factors", () => {
@@ -233,6 +268,9 @@ describe("declarative squad synergy scoring model", () => {
           {
             key: "team_amp",
             buffKey: "si_ult_cryst_amp",
+            elemFilter: { exact: "Cryst" },
+            target: "all_allies",
+            damageWindowEnd: "expiry",
             category: "amp",
             scope: "team",
             stat: "amp",
@@ -247,6 +285,9 @@ describe("declarative squad synergy scoring model", () => {
           {
             key: "enemy_vuln",
             buffKey: "last_rite_cryst_vuln",
+            elemFilter: { exact: "Cryst" },
+            target: "enemy",
+            damageWindowEnd: "expiry",
             category: "vuln",
             scope: "enemy",
             stat: "vuln",
@@ -262,6 +303,9 @@ describe("declarative squad synergy scoring model", () => {
           {
             key: "self_only",
             buffKey: "rossi_combo2_crit",
+            elemFilter: { exact: "Cryst" },
+            target: "self_only",
+            damageWindowEnd: "expiry",
             category: "buff",
             scope: "self",
             stat: "crit_rate",
@@ -277,6 +321,9 @@ describe("declarative squad synergy scoring model", () => {
           {
             key: "idle_owner_buff",
             buffKey: "arcane_wisd_ult_amp",
+            elemFilter: { exact: "Cryst" },
+            target: "all_allies",
+            damageWindowEnd: "expiry",
             category: "amp",
             scope: "team",
             stat: "amp",

@@ -72,7 +72,6 @@
     <div class="csm-body">
       <CombatStageCanvas
         squad={store.resolvedSquad}
-        {mainControlOperatorId}
         {enemyId}
         {enemyName}
         {enemyLevel}

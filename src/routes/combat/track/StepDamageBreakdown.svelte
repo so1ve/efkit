@@ -18,6 +18,7 @@
 <div class="sdb-root tabular-nums">
   <div class="sdb-line">
     <div class="sdb-expr">
+      <span class="ef-badge">最大单次命中</span>
       <strong>{formatHitKey(breakdown.hitKey, operatorId)}</strong>
       {#if breakdown.isFixedTrueDmg}
         <span>固定真实伤害（无视防御与抗性）</span>

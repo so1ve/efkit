@@ -20,7 +20,7 @@
     frame: PlaybackFrameSnapshot;
   } = $props();
 
-  const activeStep = $derived(frame.activeStep);
+  const activeStep = $derived(frame.activeStep?.blockedReason ? null : frame.activeStep);
 </script>
 
 <div data-testid="official-skill-rings-hud" class="cssr-root">

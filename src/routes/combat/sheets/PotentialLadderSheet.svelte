@@ -20,6 +20,13 @@
   } = $props();
 
   const store = useCombatUi().store;
+  const ladder = $derived(rows.map((row, index) => {
+    const previous = rows[index - 1]?.personalDamage;
+    const stepGainPct = metricBasis === "team"
+      ? row.stepGainPct
+      : previous > 0 ? ((row.personalDamage - previous) / previous) * 100 : 0;
+    return { ...row, stepGainPct };
+  }));
   const maxBar = $derived(
     Math.max(
       130,
@@ -37,7 +44,7 @@
 
 <div class="pls-root">
   <div class="ef-resp-cards tabular-nums">
-    {#each rows as p (`m-pot-${p.potential}-${p.refine}`)}
+    {#each ladder as p (`m-pot-${p.potential}-${p.refine}`)}
       {const relPct = $derived(metricBasis === "personal" ? p.relFromP0r1PersonalPct : p.relFromP0r1TeamPct)}
       {const pLabel = $derived(formatPotentialLadderLabel(p.potential, p.refine))}
       {const pNote = $derived(formatPotentialLadderNote(p.potential, p.refine))}
@@ -89,7 +96,7 @@
         </tr>
       </thead>
       <tbody>
-        {#each rows as p (`${p.potential}-${p.refine}`)}
+        {#each ladder as p (`${p.potential}-${p.refine}`)}
           {const relPct = $derived(metricBasis === "personal" ? p.relFromP0r1PersonalPct : p.relFromP0r1TeamPct)}
           {const pLabel = $derived(formatPotentialLadderLabel(p.potential, p.refine))}
           {const pNote = $derived(formatPotentialLadderNote(p.potential, p.refine))}

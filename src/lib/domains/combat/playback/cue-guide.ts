@@ -213,7 +213,7 @@ export function buildRecentKeyTokens(
   const timeSec = timeMs / 1000;
   for (const step of window.steps) {
     if (step.timeStart > timeSec) break;
-    if (timeSec - step.timeStart > 12) continue;
+    if (step.blockedReason || timeSec - step.timeStart > 12) continue;
     const sNum = step.slot + 1;
     tokens.push({
       ...resolveCueKeyToken(step.action, sNum, step.actionLabel),
@@ -240,7 +240,7 @@ export function buildLitComboPrompts(
   squad: readonly OperatorCombatLoadout[],
   timeSec: number,
 ): LitComboPrompt[] {
-  if (activeStep?.action === "combo") {
+  if (activeStep?.action === "combo" && !activeStep.blockedReason) {
     const op = getCombatOperator(activeStep.operatorId);
     const sIdx = squad.findIndex((s) => s.operatorId === activeStep.operatorId);
     const slot = sIdx >= 0 ? sIdx : activeStep.slot;
@@ -262,7 +262,7 @@ export function buildLitComboPrompts(
   return kf.prompts.map((p, pIdx) => {
     const op = getCombatOperator(p.operatorId);
     const nextCombo = window.steps.find(
-      (s) => s.timeStart >= timeSec - 0.05 && s.action === "combo" && s.operatorId === p.operatorId,
+      (s) => !s.blockedReason && s.timeStart >= timeSec - 0.05 && s.action === "combo" && s.operatorId === p.operatorId,
     );
     return {
       stepIndex: nextCombo?.index ?? prevStep?.index ?? 0,

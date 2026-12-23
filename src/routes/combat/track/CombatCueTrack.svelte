@@ -99,7 +99,9 @@
       </div>
     {/if}
 
-    {#if solution && trackRows.length > 0}
+    {#if store.isEmptyDraft}
+      <div class="ef-empty">从下方选择技能，添加第一步</div>
+    {:else if solution && trackRows.length > 0}
       <div class={["cct-rounds", store.isSolving && !store.isCustom && "is-stale"]}>
         {#each trackRows as row (row.key)}
           <CueRoundRow
@@ -107,7 +109,6 @@
             {cueByProgramIdx}
             controllerChains={solution.multiLane.controllerChains}
             panels={solution.panels}
-            mainControlOperatorId={store.mainControlOperatorId}
             selectedStepIndex={ui.selectedStepIndex}
             onToggleExpand={(key, next) => (expandedSections[key] = next)}
             onSelectStep={handleSelectStep}
@@ -115,6 +116,8 @@
           />
         {/each}
       </div>
+    {:else if store.isReplaying}
+      <div class="ef-empty">正在回放自定义轴...</div>
     {:else if store.isSolving || !store.catalogReady}
       <div class="ef-empty" data-testid="combat-cue-track-skeleton">正在求解排轴与配装...</div>
     {:else}

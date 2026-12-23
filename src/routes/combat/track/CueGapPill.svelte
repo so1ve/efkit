@@ -1,31 +1,25 @@
 <script lang="ts">
-  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
-
   let {
-    mainControlOperatorId,
     gapMs,
     heavyCount,
     needsSp,
   }: {
-    mainControlOperatorId: OperatorId;
     gapMs: number;
     heavyCount: number;
     needsSp: boolean;
   } = $props();
 
   const secText = $derived((gapMs / 1000).toFixed(1));
-  const topLabel = $derived(
-    heavyCount > 0 ? `重击x${heavyCount}` : needsSp ? "驻场攒技" : "驻场走位",
-  );
+  const mode = $derived(needsSp ? "攒技" : "等待");
 </script>
 
 <div
   class="cgp-root"
-  title="{OPERATOR_META[mainControlOperatorId].name} 驻场持续普攻/重击攒技 {secText}s"
+  title="{mode} {secText}s{heavyCount ? `，重击 ${heavyCount} 次` : ""}"
 >
-  <span class="cgp-top">{topLabel}</span>
+  <span class="cgp-top">{heavyCount > 0 ? `重击x${heavyCount}` : "驻场"}</span>
   <span class="cgp-line" aria-hidden="true"></span>
-  <small class="font-display-num">+{secText}s{needsSp ? "攒技" : ""}</small>
+  <small class="font-display-num">+{secText}s{mode}</small>
 </div>
 
 <style>

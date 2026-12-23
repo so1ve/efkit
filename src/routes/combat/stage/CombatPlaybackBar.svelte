@@ -142,7 +142,7 @@
       <button type="button" aria-pressed={loop} class={["ef-btn ef-btn--sm", loop && "is-on"]} onclick={onToggleLoop}><Repeat size={12} /><span class="hide-sm">循环</span></button>
       <button type="button" aria-pressed={followInspect} class={["ef-btn ef-btn--sm", followInspect && "is-on"]} onclick={onToggleFollowInspect}><Eye size={12} /><span>跟随</span></button>
       {#if activeStep && !followInspect}
-        <button type="button" class={["ef-btn ef-btn--sm", isInspectingActiveStep && "is-on"]} onclick={onInspectActiveStep}>#{activeStep.index + 1}</button>
+        <button type="button" class={["ef-btn ef-btn--sm", isInspectingActiveStep && "is-on"]} onclick={onInspectActiveStep}>{activeStep.pressNumber != null ? `#${activeStep.pressNumber}` : "停手"}</button>
       {/if}
     </div>
   </div>

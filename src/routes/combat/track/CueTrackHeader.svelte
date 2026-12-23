@@ -69,84 +69,88 @@
   }
 </script>
 
-<div class="cth-hero">
-  <div class="cth-tel">
-    <div class="cth-tel-main">
-      <div class="cth-tel-top">
-        <span>{isFixedWindow ? "窗口总伤" : "实机秒伤"}</span>
-        <span class={["cth-solving", isBusy && "is-vis"]}><i></i>重算中</span>
-      </div>
-      <div class="cth-tel-val tabular-nums">
-        {#if solution}
-          {#if isFixedWindow}
-            <strong class="font-display-num">{formatWan(solution.totalDamage)}</strong>
-            <span class="cth-total">实机 {formatWan(solution.elapsedDps)}/s ({(solution.elapsedMs / 1000).toFixed(1)}s)</span>
+{#if !store.isEmptyDraft}
+  <div class="cth-hero">
+    <div class="cth-tel">
+      <div class="cth-tel-main">
+        <div class="cth-tel-top">
+          <span>{isFixedWindow ? "窗口总伤" : "实机秒伤"}</span>
+          <span class={["cth-solving", isBusy && "is-vis"]}><i></i>重算中</span>
+        </div>
+        <div class="cth-tel-val tabular-nums">
+          {#if solution}
+            {#if isFixedWindow}
+              <strong class="font-display-num">{formatWan(solution.totalDamage)}</strong>
+              <span class="cth-total">实机 {formatWan(solution.elapsedDps)}/s ({(solution.elapsedMs / 1000).toFixed(1)}s)</span>
+            {:else}
+              <strong class="font-display-num">{formatWan(solution.elapsedDps)}<small>/s</small></strong>
+              <span class="cth-total">总伤 {formatWan(solution.totalDamage)} ({(solution.elapsedMs / 1000).toFixed(1)}s)</span>
+            {/if}
           {:else}
-            <strong class="font-display-num">{formatWan(solution.elapsedDps)}<small>/s</small></strong>
-            <span class="cth-total">总伤 {formatWan(solution.totalDamage)} ({(solution.elapsedMs / 1000).toFixed(1)}s)</span>
+            <span class="cth-skel-lg"></span>
           {/if}
-        {:else}
-          <span class="cth-skel-lg"></span>
+        </div>
+      </div>
+
+      <span class="cth-vdiv" aria-hidden="true"></span>
+
+      <div class="cth-tel-sub tabular-nums">
+        <div>
+          <small>停表秒伤</small>
+          {#if solution}
+            <strong class="font-display-num is-ok">{formatWan(solution.combatDps)}/s <em>({(solution.combatMs / 1000).toFixed(1)}s)</em></strong>
+          {:else}
+            <span class="cth-skel-sm"></span>
+          {/if}
+        </div>
+        <div>
+          <small>Lv.{store.state.target.level}削血</small>
+          {#if solution}
+            <strong class="font-display-num">{solution.hpCutPct.toFixed(1)}%</strong>
+          {:else}
+            <span class="cth-skel-sm"></span>
+          {/if}
+        </div>
+        {#if synergy}
+          <button type="button" class="cth-syn-btn" onclick={() => (ui.referenceTab = "synergy")}>
+            <small>配队契合</small>
+            <strong class={["font-display-num", `is-${synergy.verdictTone}`]}>{synergy.compatibilityScore}% <em>{synergy.verdictLabel}</em></strong>
+          </button>
         {/if}
       </div>
     </div>
 
-    <span class="cth-vdiv" aria-hidden="true"></span>
-
-    <div class="cth-tel-sub tabular-nums">
-      <div>
-        <small>停表秒伤</small>
-        {#if solution}
-          <strong class="font-display-num is-ok">{formatWan(solution.combatDps)}/s <em>({(solution.combatMs / 1000).toFixed(1)}s)</em></strong>
-        {:else}
-          <span class="cth-skel-sm"></span>
-        {/if}
-      </div>
-      <div>
-        <small>Lv.{store.state.target.level}削血</small>
-        {#if solution}
-          <strong class="font-display-num">{solution.hpCutPct.toFixed(1)}%</strong>
-        {:else}
-          <span class="cth-skel-sm"></span>
-        {/if}
-      </div>
-      {#if synergy}
-        <button type="button" class="cth-syn-btn" onclick={() => (ui.referenceTab = "synergy")}>
-          <small>配队契合</small>
-          <strong class={["font-display-num", `is-${synergy.verdictTone}`]}>{synergy.compatibilityScore}% <em>{synergy.verdictLabel}</em></strong>
-        </button>
-      {/if}
+    <div class="cth-hero-r">
+      <TabsBar
+        value={store.isCustom ? "custom" : store.state.activeTier}
+        items={tierTabItems}
+        variant="segment"
+        size="sm"
+        class="cth-tier-tabs"
+        ariaLabel="排轴难度档位"
+        onchange={handleSelectTier}
+      />
+      <button
+        type="button"
+        disabled={!solution}
+        class={["cth-play-btn", ui.showStageModal && "is-open"]}
+        onclick={() => (ui.showStageModal = true)}
+      >
+        <Play size={14} /><span>实机播放</span>
+      </button>
     </div>
   </div>
-
-  <div class="cth-hero-r">
-    <TabsBar
-      value={store.isCustom ? "custom" : store.state.activeTier}
-      items={tierTabItems}
-      variant="segment"
-      size="sm"
-      class="cth-tier-tabs"
-      ariaLabel="排轴难度档位"
-      onchange={handleSelectTier}
-    />
-    <button
-      type="button"
-      disabled={!solution}
-      class={["cth-play-btn", ui.showStageModal && "is-open"]}
-      onclick={() => (ui.showStageModal = true)}
-    >
-      <Play size={14} /><span>实机播放</span>
-    </button>
-  </div>
-</div>
+{/if}
 
 <div class="cth-util">
   <div class="cth-util-l">
     {#if store.isCustom}
       <span class="ef-badge ef-badge--accent"><Lock size={11} />自定义轴</span>
-      <button type="button" disabled={store.isOptimizingCustomGear} class="ef-btn ef-btn--xs" onclick={() => store.optimizeGearForCustomProgram()}>
-        <Sparkles size={11} /><span>{store.isOptimizingCustomGear ? "配装中..." : "按当前轴自动配装"}</span>
-      </button>
+      {#if !store.isEmptyDraft}
+        <button type="button" disabled={store.isOptimizingCustomGear} class="ef-btn ef-btn--xs" onclick={() => store.optimizeGearForCustomProgram()}>
+          <Sparkles size={11} /><span>{store.isOptimizingCustomGear ? "配装中..." : "按当前轴自动配装"}</span>
+        </button>
+      {/if}
       <button type="button" class="ef-btn ef-btn--xs" onclick={() => { ui.selectedStepIndex = null; store.exitCustomProgram(); }}>
         <RotateCcw size={11} /><span>恢复自动排轴</span>
       </button>
@@ -154,18 +158,20 @@
       <span class="ef-badge">{formatCycleBadge(solution.cycleKind, solution.chargeRepeatCount, solution.elapsedMs, solution.combatMs)}</span>
       <span class="cth-meta-txt">
         主控 <strong>{store.mainControlName}</strong> / {solution.buttonPressCount} 键
-        {#if solution.tightestSlackMs > 0 && solution.tightestSlackMs < 9000} / 余量 {solution.tightestSlackMs}ms{/if}
+        {#if solution.tightestSlackMs != null && solution.tightestSlackMs > 0} / 余量 {solution.tightestSlackMs}ms{/if}
       </span>
     {/if}
   </div>
 
   <div class="cth-util-r">
-    <button type="button" aria-pressed={ui.showMultiLane} class={["cth-tool-btn", ui.showMultiLane && "is-on"]} onclick={() => (ui.showMultiLane = !ui.showMultiLane)}>
-      <GanttChartSquare size={14} /><span>多轨时间轴</span>
-    </button>
-    <button type="button" aria-pressed={ui.showPalette} class={["cth-tool-btn", ui.showPalette && "is-on"]} onclick={() => (ui.showPalette = !ui.showPalette)}>
-      <Plus size={14} /><span>手动编轴</span>
-    </button>
+    {#if !store.isEmptyDraft}
+      <button type="button" aria-pressed={ui.showMultiLane} class={["cth-tool-btn", ui.showMultiLane && "is-on"]} onclick={() => (ui.showMultiLane = !ui.showMultiLane)}>
+        <GanttChartSquare size={14} /><span>多轨时间轴</span>
+      </button>
+      <button type="button" aria-pressed={ui.showPalette} class={["cth-tool-btn", ui.showPalette && "is-on"]} onclick={() => (ui.showPalette = !ui.showPalette)}>
+        <Plus size={14} /><span>手动编轴</span>
+      </button>
+    {/if}
     {#if store.derivedPolicyMetas.length > 0}
       <button type="button" aria-expanded={showPolicyPopover} class={["cth-tool-btn", (showPolicyPopover || activePolicyCount > 0) && "is-accent"]} onclick={() => (showPolicyPopover = !showPolicyPopover)}>
         <Sliders size={12} /><span>高级约束{activePolicyCount > 0 ? ` (${activePolicyCount})` : ""}</span><ChevronDown size={12} />

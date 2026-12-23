@@ -1,6 +1,6 @@
 <script lang="ts">
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
-  import { Check, ClipboardPaste, Copy, FileWarning, X } from "@lucide/svelte";
+  import { ClipboardPaste, Copy, FileWarning, X } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
   import SquadLineupStrip from "#lib/components/game/SquadLineupStrip.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
@@ -11,9 +11,10 @@
     buildMisalignedSampleBlueprint,
     formatInstructionToken,
     formatProgramBlueprint,
+    formatProgramJson,
   } from "#lib/domains/combat/rotation-io/formatter";
   import { parseRotationText } from "#lib/domains/combat/rotation-io/parser";
-  import type { CombatPlannerState, SlotUserInput } from "#lib/domains/combat/types";
+  import type { CombatPlannerState } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
@@ -57,8 +58,10 @@
         )
       : [],
   );
+  const canImport = $derived(parsed.program.length > 0 || Boolean(parsed.detectedSquad?.length));
   const canSyncSquad = $derived(
-    parsed.missingFromSquad.length > 0 &&
+    (parsed.missingFromSquad.length > 0 ||
+      parsed.detectedSquad?.some((id, i) => id !== squad[i]?.operatorId)) &&
       parsed.mentionedOperators.length >= 1 &&
       parsed.mentionedOperators.length <= 4,
   );
@@ -69,35 +72,27 @@
     syncSquad = true;
   }
 
-  async function handleCopyCurrent() {
-    const ok = await clipboard.copy(currentBlueprint, "已复制当前排轴文本");
-    if (!ok) text = currentBlueprint;
+  async function copyProgram(json: boolean) {
+    const value = json
+      ? formatProgramJson(currentProgram, squad, mainControlOperatorId, combatStore.state.scenario)
+      : currentBlueprint;
+    const ok = await clipboard.copy(value, json ? "已复制排轴 JSON" : "已复制排轴文本");
+    if (!ok) text = value;
   }
 
   function handleImport() {
-    if (parsed.program.length === 0) return;
+    if (!canImport) return;
     const prev = snapshotClone(combatStore.state);
     let nextSquad: CombatPlannerState["squad"] = [...prev.squad] as CombatPlannerState["squad"];
 
-    if (canSyncSquad && syncSquad && parsed.mentionedOperators.length > 0) {
-      const mentionedIds = parsed.mentionedOperators;
-      const kept = prev.squad.filter((s) => mentionedIds.includes(s.operatorId));
-      const added = mentionedIds
-        .filter((id) => !kept.some((s) => s.operatorId === id))
-        .map((id) =>
+    if (canSyncSquad && syncSquad) {
+      const order = new Set([...parsed.mentionedOperators, ...prev.squad.map((s) => s.operatorId)]);
+      nextSquad = [...order].slice(0, 4).map((id) =>
+        prev.squad.find((s) => s.operatorId === id) ??
           createSlotUserInput(id, {
             rosterEntry: prev.progressionSource === "roster" ? rosterStore.roster[id] : undefined,
           }),
-        );
-      const merged: SlotUserInput[] = [];
-      for (const item of [...kept, ...added, ...prev.squad]) {
-        if (merged.length < 4 && !merged.some((x) => x.operatorId === item.operatorId)) {
-          merged.push(item);
-        }
-      }
-      if (merged.length === 4) {
-        nextSquad = merged as CombatPlannerState["squad"];
-      }
+      ) as CombatPlannerState["squad"];
     }
 
     const reindexedProgram = parsed.program.map((inst) => {
@@ -142,19 +137,16 @@
           <FileWarning size={13} />
           <span>错轴示例</span>
         </button>
-        <button type="button" class="ef-btn ef-btn--sm" onclick={handleCopyCurrent}>
-          {#if clipboard.copied}
-            <Check size={13} class="imp-ico-ok" />
-            <span class="imp-txt-ok">已复制</span>
-          {:else}
-            <Copy size={13} />
-            <span>复制当前文本</span>
-          {/if}
+        <button type="button" class="ef-btn ef-btn--sm" onclick={() => copyProgram(false)}>
+          <Copy size={13} /><span>复制文本</span>
         </button>
-        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" aria-label="关闭" onclick={closeModal}>
-          <X size={14} />
+        <button type="button" class="ef-btn ef-btn--sm" onclick={() => copyProgram(true)}>
+          <Copy size={13} /><span>复制 JSON</span>
         </button>
       </div>
+      <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" aria-label="关闭" onclick={closeModal}>
+        <X size={14} />
+      </button>
     </div>
   {/snippet}
 
@@ -162,11 +154,12 @@
     <textarea
       rows={5}
       bind:value={text}
-      placeholder="粘贴排轴文本（如: 祀战技 > 汤汤战技 > 别礼连携 > 祀终结 > 诀终结 > 别礼终结），主控普攻与重击会自动补齐..."
+      aria-label="排轴文本或 JSON"
+      placeholder="粘贴排轴文本或 JSON"
       class="imp-textarea"
     ></textarea>
 
-    {#if parsed.program.length > 0}
+    {#if canImport}
       <div class="ef-subcard imp-preview">
         <div class="imp-preview-head">
           <span class="imp-preview-count">已识别 {parsed.program.length} 个操作步骤</span>
@@ -193,15 +186,15 @@
     {#if canSyncSquad}
       <label class="ef-banner ef-banner--accent imp-sync">
         <span>
-          同步切换编队干员（含不在当前队伍中的 <strong>{parsed.missingFromSquad.map((id) => OPERATOR_META[id].name).join("、")}</strong>）
+          同步编队与站位{#if parsed.missingFromSquad.length}，加入 <strong>{parsed.missingFromSquad.map((id) => OPERATOR_META[id].name).join("、")}</strong>{/if}
         </span>
-        <Switch checked={syncSquad} ariaLabel="同步切换编队干员" onchange={(next) => (syncSquad = next)} />
+        <Switch checked={syncSquad} ariaLabel="同步编队与站位" onchange={(next) => (syncSquad = next)} />
       </label>
     {/if}
 
     <div class="imp-foot">
       <button type="button" class="ef-btn" onclick={closeModal}>取消</button>
-      <button type="button" disabled={parsed.program.length === 0} class="ef-btn ef-btn--primary" onclick={handleImport}>
+      <button type="button" disabled={!canImport} class="ef-btn ef-btn--primary" onclick={handleImport}>
         导入排轴
       </button>
     </div>
@@ -211,7 +204,10 @@
 <style>
   .imp-head { display: flex; width: 100%; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .imp-head-left { display: flex; align-items: center; gap: 0.5rem; }
-  .imp-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+  .imp-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin-left: auto; }
+  @media (max-width: 599px) {
+    .imp-head-actions { order: 1; width: 100%; margin-left: 0; }
+  }
   .imp-btn-warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-bg); font-weight: 600; color: var(--warn); }
   :global(.imp-body) { padding: 0.875rem; }
   @media (min-width: 640px) { :global(.imp-body) { padding: 1rem; } }
@@ -232,7 +228,6 @@
   .imp-lineup { margin-top: 0.5rem; border-top: 1px solid var(--border-subtle); padding-top: 0.5rem; }
   .imp-sync { align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.375rem 0.625rem; color: var(--ink); }
   .imp-foot { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; }
-  .imp-txt-ok { color: var(--ok); }
+
   :global(.imp-ico-accent) { color: var(--accent); flex-shrink: 0; }
-  :global(.imp-ico-ok) { color: var(--ok); flex-shrink: 0; }
 </style>

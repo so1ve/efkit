@@ -7,7 +7,6 @@
   import { buildOperatorPaletteMoves } from "#lib/domains/combat/timeline-editor";
   import {
     OPERATOR_META,
-    resolveOperatorId,
     type OperatorId,
   } from "#lib/domains/operators/operators.gen";
   import { getSkillPicture } from "#lib/utils/assets/skills";
@@ -19,10 +18,7 @@
 
   const squad = $derived(store.resolvedSquad);
   const paletteBySlot = $derived(store.paletteBySlot);
-  const mainControlOperatorId = $derived(
-    resolveOperatorId(store.activeSolution?.mainControlOperatorId) ??
-      store.mainControlOperatorId,
-  );
+  const mainControlOperatorId = $derived(store.mainControlOperatorId);
   const hasDamagePool = $derived(paletteBySlot.some((p) => p.hasDamagePool));
 
   const SPEC_FORM_IDS = new Set([
@@ -142,6 +138,7 @@
   .csp-op-lbl { display: inline-flex; width: 4rem; flex-shrink: 0; align-items: center; gap: 0.25rem; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
   @media (min-width: 640px) { .csp-op-lbl { width: auto; } }
   .csp-chips { display: flex; min-width: 0; flex: 1; align-items: center; gap: 0.25rem; overflow-x: auto; padding: 2px 0; }
+  @media (max-width: 639px) { .csp-chips { flex-wrap: wrap; overflow-x: visible; } }
   .csp-chip {
     display: inline-flex;
     height: 1.85rem;

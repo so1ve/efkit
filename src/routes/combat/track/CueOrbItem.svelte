@@ -113,7 +113,7 @@
     {:else}
       <small>停手</small>
     {/if}
-    {#if cue.isOffField}<em class="coi-off">脱手</em>{/if}
+    {#if cue.isOffField && !cue.blockedReason}<em class="coi-off">脱手</em>{/if}
   </div>
 
   <button

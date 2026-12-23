@@ -5,6 +5,7 @@ import {
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
 import { resolveOperatorName, TIER_LABELS } from "#lib/i18n/combat-core";
+import { CUE_SUFFIXES } from "./keywords";
 import { formatCycleBadge } from "#lib/i18n/combat-reports";
 import type {
   ProgramInstruction,
@@ -16,19 +17,15 @@ interface SquadMemberLike {
   readonly operatorId: OperatorId;
 }
 
-function instructionDisplayName(inst: ProgramInstruction): string {
-  return resolveOperatorName(inst.operatorId);
-}
-
-export function formatInstructionToken(inst: ProgramInstruction): string {
+function formatActionToken(inst: ProgramInstruction): string {
   if (inst.action === "hold") {
     if (inst.holdKind === "pool_settle") return "等笔意结算";
     if (inst.holdKind === "end_takeover") return "提前切出";
     if (inst.holdKind === "max_stacks") return "等满层";
-    const sec = ((inst.holdMs ?? 1500) / 1000).toFixed(1);
+    const sec = (inst.holdMs ?? 1500) / 1000;
     return `停手${sec}s`;
   }
-  const opName = instructionDisplayName(inst);
+  const opName = resolveOperatorName(inst.operatorId);
   if (inst.action === "plunge") return `${opName}下落`;
   if (inst.action === "pickup") return `${opName}拾取`;
   if (inst.action === "ultimate_p2") return `${opName}二段`;
@@ -63,6 +60,29 @@ export function formatInstructionToken(inst: ProgramInstruction): string {
   }
 }
 
+export function formatInstructionToken(inst: ProgramInstruction): string {
+  const action = formatActionToken(inst);
+  if (inst.cue === "on_ready" && inst.action !== "hold") return action;
+  if (inst.cue === "at_inflict_stacks") return `${action}@附着${inst.cueValue}层`;
+  if (inst.cue === "at_break_stacks") return `${action}@破防${inst.cueValue}层`;
+  return `${action}@${CUE_SUFFIXES[inst.cue]}`;
+}
+
+export function formatProgramJson(
+  program: readonly ProgramInstruction[],
+  squad: readonly SquadMemberLike[],
+  mainControlOperatorId: OperatorId,
+  scenario: ScenarioMode,
+): string {
+  return JSON.stringify({
+    version: 1,
+    scenario,
+    mainControlOperatorId,
+    squad: squad.map((slot) => slot.operatorId),
+    program,
+  }, null, 2);
+}
+
 export function formatProgramBlueprint(
   program: readonly ProgramInstruction[],
   squad: readonly SquadMemberLike[],
@@ -86,7 +106,7 @@ export function formatProgramBlueprint(
         ? "爆发轴"
         : inst.section === "opener"
           ? "起手铺垫"
-          : `充能第 ${Math.max(1, inst.loopRound + 1)} 轮`;
+          : `充能第 ${Math.max(1, inst.loopRound)} 轮${inst.section === "charge_tail" ? "微调" : ""}`;
     const token = formatInstructionToken(inst);
     const last = groups[groups.length - 1];
     if (last && last.label === label) {

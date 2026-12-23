@@ -2,11 +2,11 @@
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import type { BuffCategory, BuffCoverageSpan, CueInstructionReport } from "#lib/domains/combat/api.gen";
   import { formatBuffKey, formatCueActionLabel } from "#lib/i18n/combat-keys";
-  import { formatPhaseTitle } from "#lib/i18n/combat-reports";
+  import { buildTrackRows } from "./track-rows";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
-  import MultiLaneTrackBody, { type PhaseBand } from "./MultiLaneTrackBody.svelte";
+  import MultiLaneTrackBody from "./MultiLaneTrackBody.svelte";
 
   type TimelineZoom = 1 | 2 | 3;
   const ZOOM_OPTIONS: readonly { value: TimelineZoom; label: string }[] = [
@@ -32,51 +32,7 @@
     return map;
   });
 
-  const phaseBands = $derived.by((): PhaseBand[] => {
-    if (!solution) return [];
-    const totalBursts = solution.sections.filter((s) => s.kind === "burst_payoff").length;
-    const totalChargeRounds = solution.sections
-      .filter((s) => s.kind === "charge_loop")
-      .reduce((acc, s) => acc + Math.max(1, s.roundProgramIndices.length), 0);
-    let chargeNo = 0;
-    let burstNo = 0;
-    const out: PhaseBand[] = [];
-    for (const sec of solution.sections) {
-      if (sec.kind === "charge_loop" && sec.roundProgramIndices.length > 0) {
-        sec.roundProgramIndices.forEach((rIndices, rIdx) => {
-          chargeNo += 1;
-          const first = rIndices.length > 0 ? cueByIdx.get(rIndices[0]!) : undefined;
-          const last = rIndices.length > 0 ? cueByIdx.get(rIndices[rIndices.length - 1]!) : undefined;
-          const nextRound = sec.roundProgramIndices[rIdx + 1];
-          const nextFirst =
-            nextRound && nextRound.length > 0 ? cueByIdx.get(nextRound[0]!) : undefined;
-          const startMs = first?.pressElapsedMs ?? sec.startElapsedMs;
-          const upperBoundMs = nextFirst?.pressElapsedMs ?? sec.endElapsedMs;
-          out.push({
-            key: `${sec.key}-b-${rIdx}`,
-            title: totalChargeRounds <= 1 ? "充能铺垫" : `充能第 ${chargeNo} 轮`,
-            isBurst: false,
-            startMs,
-            endMs: Math.max(startMs, Math.min(last?.releaseElapsedMs ?? upperBoundMs, upperBoundMs)),
-          });
-        });
-      } else {
-        const isBurst = sec.kind === "burst_payoff";
-        if (isBurst) burstNo += 1;
-        out.push({
-          key: sec.key,
-          title: isBurst && totalBursts > 1 ? `第 ${burstNo} 轮爆发` : formatPhaseTitle(sec),
-          isBurst,
-          startMs: sec.startElapsedMs,
-          endMs: sec.endElapsedMs,
-        });
-      }
-    }
-    for (let i = 0; i + 1 < out.length; i++) {
-      out[i]!.endMs = Math.max(out[i]!.startMs, out[i + 1]!.startMs);
-    }
-    return out;
-  });
+  const phaseBands = $derived(solution ? buildTrackRows(solution.sections, cueByIdx) : []);
 
   const tickMarks = $derived.by(() => {
     const baseStep = totalSec <= 20 ? 2 : totalSec <= 50 ? 5 : 10;

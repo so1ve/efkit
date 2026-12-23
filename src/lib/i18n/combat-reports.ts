@@ -58,7 +58,7 @@ export function formatMoveBlockReason(reason: MoveBlockReason): string {
     case "insufficient_sp":
       return `队伍技力不足（需 ${formatSpBars(reason.required)}）`;
     case "insufficient_energy":
-      return `终结技能量差 ${reason.deficit.toFixed(1)} 点（需前置补充战技/连携或提高充能效率）`;
+      return `终结技能量差 ${reason.deficit.toFixed(1)} 点，可先用战技或连携回能`;
     case "actor_busy":
       return `干员动作未结束（剩余 ${(reason.remain_ms / 1000).toFixed(2)}s）`;
     case "requires_on_field_controller":
@@ -163,20 +163,27 @@ export function formatLimitingCast(kind: LimitingCastKind): string {
   }
 }
 
+export function formatChargeMargin(points: number): string {
+  if (Math.abs(points) < 0.05) return "刚好达标";
+  return points < 0 ? `缺 ${(-points).toFixed(1)} 百分点` : `余 +${points.toFixed(1)} 百分点`;
+}
+
 export function formatChargeStatus(rep: SlotChargeReport): string {
   switch (rep.status) {
     case "hot_start_full":
       return "满能起手无需充能";
     case "surplus":
-      return `需求 ${(rep.requiredEff * 100).toFixed(1)}% (余量 +${Math.max(0, rep.marginPctPoints).toFixed(1)}%)`;
+      return `需求 ${(rep.requiredEff * 100).toFixed(1)}% (${formatChargeMargin(rep.marginPctPoints)})`;
     case "tight":
-      return `卡线 ${(rep.requiredEff * 100).toFixed(1)}% (余量 +${Math.max(0, rep.marginPctPoints).toFixed(1)}%)`;
+      return `卡线 ${(rep.requiredEff * 100).toFixed(1)}% (${formatChargeMargin(rep.marginPctPoints)})`;
     case "deficit":
       return rep.ultCasts === 0
         ? `未攒满大招 (需 ${(rep.requiredEff * 100).toFixed(1)}%)`
-        : `缺口 ${Math.max(0.1, -rep.marginPctPoints).toFixed(1)}% (需 ${(rep.requiredEff * 100).toFixed(1)}%)`;
+        : `${formatChargeMargin(rep.marginPctPoints)} (需 ${(rep.requiredEff * 100).toFixed(1)}%)`;
     case "no_target":
       return "本轴不开终结技";
+    case "unreachable":
+      return "无法靠充能补足";
   }
 }
 
@@ -195,7 +202,7 @@ export function formatAuditIssue(issue: AuditIssueReport): {
     case "action_blocked":
       return {
         category: "触发受阻",
-        title: `#${issue.pressNumber ?? 0} ${actorName} ${actionLabel} 未能触发`.trim(),
+        title: `${actorName} ${actionLabel} 未能触发`.trim(),
         detail: issue.blockReason
           ? formatMoveBlockReason(issue.blockReason)
           : "前置条件未满足，该步骤未能正常施放",
@@ -232,6 +239,12 @@ export function formatAuditIssue(issue: AuditIssueReport): {
         suggestion: "当前窗口仍可稳定覆盖，注意按提示及时衔接即可",
       };
     }
+    case "charge_unreachable":
+      return {
+        category: "充能不足",
+        title: `${actorName} 无法攒满终结技能量`,
+        detail: "本轮没有受充能效率加成的回能，固定回能不足以施放终结技",
+      };
     case "charge_deficit": {
       const actual = (issue.valueA ?? 0).toFixed(1);
       const req = (issue.valueB ?? 0).toFixed(1);
@@ -427,12 +440,19 @@ export function formatInfeasibleReason(r: InfeasibleReason): string {
     }
     case "charge_deficit": {
       const name = resolveOperatorName(r.operator_id);
-      const deficitPp = Math.max(0.1, (r.required_eff - r.actual_eff) * 100);
-      return `${name} 缺口 ${deficitPp.toFixed(1)}% (需 ${(r.required_eff * 100).toFixed(1)}%)`;
+      const margin = (r.actual_eff - r.required_eff) * 100;
+      return `${name} ${formatChargeMargin(margin)} (需 ${(r.required_eff * 100).toFixed(1)}%)`;
     }
+    case "charge_unreachable":
+      return `${resolveOperatorName(r.operator_id)} 仅靠充能效率无法攒满终结技能量`;
     case "primary_missing_ult":
       return "核心主C未能攒满终结技能量完成爆发";
   }
+}
+
+export function formatDamageDelta(pct: number | null, manual: number): string {
+  if (pct == null) return manual > 0 ? "新增" : "—";
+  return `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`;
 }
 
 export function formatComparisonNote(n: ComparisonNote): string {
@@ -474,13 +494,13 @@ export function formatBuffCoverageValue(span: BuffCoverageSpan): string {
 }
 
 export function formatSpDeltaNote(
-  spDelta: number,
-  spCost: number,
+  spBefore: number,
+  spAfter: number,
   blocked = false,
 ): string {
   if (blocked) return "受阻";
-  const net = spDelta - spCost;
-  if (Math.abs(net) < 0.5) return "0耗";
+  const net = spAfter - spBefore;
+  if (Math.abs(net) < 0.5) return "不变";
   return net > 0
     ? `+${formatSpBars(net)}`
     : `-${formatSpBars(Math.abs(net))}`;

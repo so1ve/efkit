@@ -137,7 +137,7 @@
 
     <section data-tour="combat-horizontal-axis" class="cp-track-sec">
       <CombatCueTrack />
-      {#if showPalette}
+      {#if showPalette || combatStore.isEmptyDraft}
         <CombatSkillPalette />
       {/if}
       {#if showMultiLane}

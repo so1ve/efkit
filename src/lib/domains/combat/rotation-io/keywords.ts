@@ -10,8 +10,16 @@ import {
   VARIANT_KEY_LABELS,
 } from "#lib/i18n/combat-keys";
 import { clamp } from "#lib/utils/math";
-import type { HoldKind, InstructionActionKind, SkillSlotKey } from "../api.gen";
+import type { CueConditionKind, HoldKind, InstructionActionKind, SkillSlotKey } from "../api.gen";
 import { getCombatCatalog, isCombatCatalogLoaded } from "../catalog";
+
+export const CUE_SUFFIXES = {
+  on_ready: "就绪",
+  after_final_strike: "重击后",
+  inside_field: "领域内",
+  after_p2_open: "二段解锁",
+  immediate: "立即",
+} satisfies Partial<Record<CueConditionKind, string>>;
 
 export const OPERATOR_ALIASES: Record<string, OperatorId> = {
   "42": OPERATOR_ID.laevatain,
@@ -322,7 +330,7 @@ export function resolveHoldKeyword(
   }
   const waitMatch = CUSTOM_WAIT_PATTERN.exec(tok);
   if (!waitMatch) return null;
-  const sec = waitMatch[1] ? clamp(Number(waitMatch[1]) || 1.5, 0.3, 15) : 1.5;
+  const sec = waitMatch[1] ? clamp(Number(waitMatch[1]), 0.1, 20) : 1.5;
   return { holdKind: "custom_duration", holdMs: Math.round(sec * 1000) };
 }
 

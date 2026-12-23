@@ -129,6 +129,7 @@ export function cueToSimulatedStep(
 
   return {
     index: cue.programIndex,
+    pressNumber: cue.pressNumber,
     programIndex: cue.programIndex,
     slot: cue.slot,
     operatorId,
@@ -142,7 +143,7 @@ export function cueToSimulatedStep(
     timeStart: startSec,
     timeEnd: endSec,
     cinematicSec,
-    isOffField: cue.isOffField,
+    isOffField: !cue.blockedReason && cue.isOffField,
     spBefore: cue.spBefore,
     spAfter: cue.spAfter,
     spCost: cue.spCost,

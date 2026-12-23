@@ -45,7 +45,7 @@ export function buildSynergyDiagnostics(
       title: `${OPERATOR_META[c.operatorId].name} 终结技充能存在缺口`,
       detail: `当前充能 ${(c.actualEff * 100).toFixed(1)}%，本轴需求 ${(
         c.requiredEff * 100
-      ).toFixed(1)}%（差 ${Math.abs(c.marginPctPoints).toFixed(1)}%）。`,
+      ).toFixed(1)}%（差 ${Math.abs(c.marginPctPoints).toFixed(1)} 百分点）。`,
     });
   }
 

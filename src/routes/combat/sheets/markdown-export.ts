@@ -26,7 +26,7 @@ export function buildTheorycraftMarkdown(opts: {
     const rl = solution.resolvedRoles.find((r) => r.slot === i);
     if (!ch) continue;
     const spText = ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL;
-    const reqText = ch.status === "no_target" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`;
+    const reqText = ch.status === "no_target" || ch.status === "unreachable" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`;
     lines.push(
       `| ${OPERATOR_META[squad[i].operatorId].name} | ${rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]} | ${Math.round(ch.ultCost)} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${formatChargeStatus(ch)} |`,
     );

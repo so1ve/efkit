@@ -69,6 +69,7 @@ export interface CombatPlannerState {
 }
 export interface SimulatedTimelineStep {
   index: number;
+  pressNumber: number | null;
   programIndex: number;
   slot: number;
   operatorId: OperatorId;

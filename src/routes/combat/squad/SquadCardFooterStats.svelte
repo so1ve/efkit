@@ -65,7 +65,7 @@
       <button
         type="button"
         class="scf-charge-r"
-        title="点击跳转该干员充能阈值与配装拉表"
+        title={chargeReport ? formatChargeStatus(chargeReport) : "查看充能阈值与配装"}
         onclick={onInspectTheorycraft}
       >
         {#if isChargePending}
@@ -76,15 +76,17 @@
           <span class="is-muted">{formatChargeStatus(chargeReport)}</span>
         {:else if chargeReport.status === "hot_start_full"}
           <span class="is-ok">{formatChargeStatus(chargeReport)}</span>
+        {:else if chargeReport.status === "unreachable"}
+          <span class="is-danger">{formatChargeStatus(chargeReport)}</span>
         {:else if chargeReport.status === "deficit"}
           <span class="is-danger">
-            需 {(chargeReport.requiredEff * 100).toFixed(1)}% (缺 {Math.abs(chargeReport.marginPctPoints).toFixed(1)}%)
+            需 {(chargeReport.requiredEff * 100).toFixed(1)}% (不足)
           </span>
         {:else if chargeReport.status === "tight"}
           <span class="is-warn">需 {(chargeReport.requiredEff * 100).toFixed(1)}% (卡线)</span>
         {:else}
           <span class="is-ok">
-            需 {(chargeReport.requiredEff * 100).toFixed(1)}% (+{Math.max(0, chargeReport.marginPctPoints).toFixed(1)}%)
+            需 {(chargeReport.requiredEff * 100).toFixed(1)}% (达标)
           </span>
         {/if}
       </button>
@@ -138,6 +140,7 @@
   }
   .scf-charge-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.35rem;

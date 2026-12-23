@@ -19,13 +19,7 @@
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { formatWan } from "#lib/utils/format";
 
-  export interface PhaseBand {
-    key: string;
-    title: string;
-    isBurst: boolean;
-    startMs: number;
-    endMs: number;
-  }
+  import type { TrackRow } from "./track-rows";
 
   let {
     solution,
@@ -44,7 +38,7 @@
     solution: TierSolutionReport;
     squad: readonly ResolvedSlotLoadout[];
     cueByIdx: ReadonlyMap<number, CueInstructionReport>;
-    phaseBands: readonly PhaseBand[];
+    phaseBands: readonly TrackRow[];
     tickMarks: readonly number[];
     groupedBuffLanes: ReadonlyArray<[string, BuffCoverageSpan[]]>;
     trackMinPx: number;
@@ -93,8 +87,13 @@
         <div class="mlt-lbl">轮次与阶段</div>
         <div class="mlt-track mlt-track--h6" role="presentation" onclick={(e) => handleTrackClick(e.clientX)}>
           {#each phaseBands as b (b.key)}
-            <span class={["mlt-band", b.isBurst && "is-burst"]} style:left="{pctOfMs(b.startMs)}%" style:width="{Math.max(1.2, pctOfMs(b.endMs) - pctOfMs(b.startMs))}%">
-              {b.title}
+            <span
+              class={["mlt-band", b.isBurst && "is-burst"]}
+              style:left="{pctOfMs(b.startElapsedMs)}%"
+              style:width="{pctOfMs(b.endElapsedMs) - pctOfMs(b.startElapsedMs)}%"
+              title="{b.title} {(b.startElapsedMs / 1000).toFixed(2)}s - {(b.endElapsedMs / 1000).toFixed(2)}s / {formatWan(b.totalDamage)}"
+            >
+              <span>{b.title}</span>
             </span>
           {/each}
         </div>
@@ -130,8 +129,8 @@
             <span class="mlt-cin" style:left="{pctOfMs(cin.startElapsedMs)}%" style:width="{Math.max(0.35, pctOfMs(cin.endElapsedMs) - pctOfMs(cin.startElapsedMs))}%"></span>
           {/each}
           {#each slotChains as ch, cIdx (`ch-${slotIdx}-${cIdx}`)}
-            {#if ch.isFinalStrike}
-              <span class="mlt-heavy" style:left="{pctOfMs(ch.startElapsedMs)}%" title="{opLabel} 重击回技">重</span>
+            {#if ch.isFinalStrike && ch.hitElapsedMs >= ch.startElapsedMs && ch.damage >= 0}
+              <span class="mlt-heavy" style:left="{pctOfMs(ch.hitElapsedMs)}%" title="{opLabel} 重击回技">重</span>
             {/if}
           {/each}
           {#each slotHits as hit, hIdx (`hit-${slotIdx}-${hIdx}`)}
@@ -208,8 +207,9 @@
   .mlt-track.is-tall { height: 2.85rem; }
   .mlt-track--h6 { height: 1.5rem; }
   .mlt-track--h5 { height: 1.35rem; }
-  .mlt-band { position: absolute; top: 2px; bottom: 2px; display: flex; align-items: center; overflow: hidden; border-radius: 2px; border: 1px solid var(--border); background: var(--surface); padding: 0 0.375rem; font-size: 0.625rem; font-weight: 600; color: var(--ink-secondary); white-space: nowrap; }
-  .mlt-band.is-burst { border-color: var(--accent); background: var(--accent-bg); font-weight: 700; color: var(--ink); }
+  .mlt-band { position: absolute; top: 2px; bottom: 2px; display: flex; align-items: center; overflow: hidden; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--border); background: var(--surface); font-size: 0.625rem; font-weight: 600; color: var(--ink-secondary); white-space: nowrap; }
+  .mlt-band > span { padding-inline: 0.375rem; }
+  .mlt-band.is-burst { box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-bg); font-weight: 700; color: var(--ink); }
   .mlt-tick { position: absolute; bottom: 2px; font-size: 0.625rem; color: var(--ink-muted); transform: translateX(-50%); }
   .mlt-cin { position: absolute; inset-block: 0; border-inline: 1px solid rgba(230,190,32,0.35); background: rgba(230,190,32,0.16); pointer-events: none; }
   .mlt-heavy { position: absolute; bottom: 3px; z-index: 2; display: inline-flex; height: 14px; min-width: 13px; align-items: center; justify-content: center; border-radius: 2px; border: 1px solid var(--accent); background: var(--accent-bg); padding: 0 2px; font-size: 8.5px; font-weight: 700; color: var(--ink); }

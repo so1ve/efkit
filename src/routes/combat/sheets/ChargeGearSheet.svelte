@@ -6,7 +6,7 @@
   } from "#lib/domains/combat/api.gen";
   import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
-  import { formatChargePiecesLabel, formatEquipNames, formatSuitDisplayName } from "#lib/i18n/combat-reports";
+  import { formatChargeMargin, formatChargePiecesLabel, formatEquipNames, formatSuitDisplayName } from "#lib/i18n/combat-reports";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import CombatChargeCalculator from "./CombatChargeCalculator.svelte";
@@ -45,6 +45,16 @@
   }
 </script>
 
+{#snippet chargeStatus(row: ChargeGearTierRowReport)}
+  {#if chargeReport?.status === "unreachable"}
+    <span class="cgs-warn">无法靠充能补足</span>
+  {:else if row.meetsRequirement}
+    <span class="cgs-ok">达标</span>
+  {:else}
+    <span class="cgs-warn">{formatChargeMargin((row.ultChargeEff - requiredChargeEff) * 100)}</span>
+  {/if}
+{/snippet}
+
 <div class="cgs-grid">
   <div class="cgs-main">
     <div class="ef-resp-cards tabular-nums">
@@ -74,11 +84,7 @@
               <div class="cgs-mlbl">充能</div>
               <div class="cgs-mval font-display-num">
                 {(row.ultChargeEff * 100).toFixed(1)}%
-                {#if row.meetsRequirement}
-                  <span class="cgs-ok">达标</span>
-                {:else}
-                  <span class="cgs-warn">缺{(Math.max(0, requiredChargeEff - row.ultChargeEff) * 100).toFixed(1)}%</span>
-                {/if}
+                {@render chargeStatus(row)}
               </div>
             </div>
             <div>
@@ -123,11 +129,7 @@
               </td>
               <td class="r font-display-num cgs-strong">{(row.ultChargeEff * 100).toFixed(1)}%</td>
               <td class="r">
-                {#if row.meetsRequirement}
-                  <span class="cgs-ok">达标</span>
-                {:else}
-                  <span class="cgs-warn">缺 {(Math.max(0, requiredChargeEff - row.ultChargeEff) * 100).toFixed(1)}%</span>
-                {/if}
+                {@render chargeStatus(row)}
               </td>
               <td class="r cgs-sec">{Math.round(row.panelAtk).toLocaleString()}</td>
               <td class="r cgs-semi">{formatWan(row.personalDamage)}</td>
@@ -168,6 +170,7 @@
   .cgs-using { flex-shrink: 0; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
   .cgs-mstats { margin-top: 0.5rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.375rem; border-radius: 4px; background: color-mix(in srgb, var(--surface) 80%, transparent); padding: 0.375rem 0.5rem; font-size: 0.6875rem; }
   .cgs-mlbl { font-size: 0.625rem; color: var(--ink-muted); }
+  .cgs-mval .cgs-warn { display: block; font-family: var(--font-sans); }
   .cgs-mval { font-weight: 700; color: var(--ink); }
   .cgs-ok { font-weight: 600; color: var(--ok); }
   .cgs-warn { font-weight: 600; color: var(--warn); }

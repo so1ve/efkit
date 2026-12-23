@@ -24,6 +24,9 @@
   } = $props();
 
   const store = useCombatUi().store;
+  const unreachable = $derived(
+    store.activeSolution?.chargeBySlot.find((c) => c.slot === activeSlotIdx)?.status === "unreachable",
+  );
   const maxBar = $derived(
     Math.max(110, ...rows.map((x) => (metricBasis === "personal" ? x.relPersonalPct : x.relTeamPct))),
   );
@@ -71,14 +74,14 @@
             {pct}
             {maxBar}
             size="sm"
-            tone={s.isCurrent ? "accent" : s.meetsCharge ? "ok" : "warn"}
+            tone={s.isCurrent ? "accent" : !unreachable && s.meetsCharge ? "ok" : "warn"}
           />
         </div>
 
         <div class="scs-mfoot">
           <span>
             攻 {Math.round(s.panelAtk).toLocaleString()} / 充 {(s.ultChargeEff * 100).toFixed(1)}%
-            <span class={s.meetsCharge ? "scs-ok" : "scs-warn"}>{s.meetsCharge ? "达标" : "缺充能"}</span>
+            <span class={!unreachable && s.meetsCharge ? "scs-ok" : "scs-warn"}>{unreachable ? "无法靠充能补足" : s.meetsCharge ? "达标" : "缺充能"}</span>
           </span>
           <span>个人 <strong>{formatWan(s.personalDamage)}</strong> / 全队 <strong>{formatWan(s.teamElapsedDps)}/s</strong></span>
         </div>
@@ -119,7 +122,7 @@
             <td class="r scs-sec">{Math.round(s.panelAtk).toLocaleString()}</td>
             <td class="r">
               <span class="scs-semi">{(s.ultChargeEff * 100).toFixed(1)}%</span>
-              <span class={["scs-tag", s.meetsCharge ? "scs-ok" : "scs-warn"]}>{s.meetsCharge ? "达标" : "缺充能"}</span>
+              <span class={["scs-tag", !unreachable && s.meetsCharge ? "scs-ok" : "scs-warn"]}>{unreachable ? "无法靠充能补足" : s.meetsCharge ? "达标" : "缺充能"}</span>
             </td>
             <td class="r scs-semi">{formatWan(s.personalDamage)}</td>
             <td class="r scs-bold">{formatWan(s.teamElapsedDps)}/s</td>
@@ -127,7 +130,7 @@
               <DeltaBarCell
                 {pct}
                 {maxBar}
-                tone={s.isCurrent ? "accent" : s.meetsCharge ? "ok" : "warn"}
+                tone={s.isCurrent ? "accent" : !unreachable && s.meetsCharge ? "ok" : "warn"}
               />
             </td>
             <td class="r">

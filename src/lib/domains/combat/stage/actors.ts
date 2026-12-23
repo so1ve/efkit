@@ -35,7 +35,7 @@ function drawGroundShadow(
 export function renderStageActors(stage: StageRenderContext): void {
   const { ctx, geometry, frame, squad, palette, reducedMotion, imageCache, onImageLoad } = stage;
   const { isCompact, groundY, mainHomeX, bossCenterY, bossX, bossY } = geometry;
-  const activeStep = frame.activeStep;
+  const activeStep = frame.activeStep?.blockedReason ? null : frame.activeStep;
   const activeBeat = frame.activeBeat;
   const beatP = frame.activeBeatLocalProgress;
   const groundOff = isCompact ? 22 : 24;

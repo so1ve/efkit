@@ -117,16 +117,34 @@ export function buildCombatSolveRequest(
     target: buildTargetInput(state.target),
     scenario: state.scenario, timedSeconds: effectiveWindowSeconds(state), gearScope: state.gearScope,
     pinnedMainControl: state.pinnedMainControl,
-    derivedPolicies: Object.entries(state.derivedPolicies).filter(([, m]) => m && m !== "auto").map(([key, mode]) => ({ key, mode })),
+    derivedPolicies: Object.entries(state.derivedPolicies)
+      .filter(([, m]) => m && m !== "auto")
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, mode]) => ({ key, mode })),
     ...(options?.pinCurrentProgram && state.customProgram ? { pinnedProgram: state.customProgram } : {}),
   };
 }
 
+export function solveContextSignature(state: CombatPlannerState, request: CombatSolveRequest): string {
+  return JSON.stringify([state.progressionSource, state.timedSeconds, state.hotBurstSeconds, request]);
+}
+
 export function buildCombatReplayRequest(
   state: CombatPlannerState,
-  opts: { squad: readonly (ResolvedSlotLoadout | SlotLoadoutInput)[]; mainControlOperatorId?: OperatorId; program: ProgramInstruction[]; benchmarkProgram?: ProgramInstruction[] },
+  opts: {
+    squad: readonly (ResolvedSlotLoadout | SlotLoadoutInput)[];
+    mainControlOperatorId?: OperatorId;
+    program: ProgramInstruction[];
+    autoSolution?: TierSolutionReport | null;
+  },
 ): CombatReplayRequest {
-  return { ...buildExecBase(state, opts), ...(opts.benchmarkProgram ? { benchmarkProgram: opts.benchmarkProgram } : {}) };
+  const auto = opts.autoSolution;
+  return {
+    ...buildExecBase(state, opts),
+    tier: state.activeTier,
+    resolvedRoles: auto?.resolvedRoles.map((role) => role.resolved),
+    benchmarkProgram: auto?.feasible ? auto.program : undefined,
+  };
 }
 
 export function buildCombatTablesRequest(
@@ -157,14 +175,15 @@ function validateOverrides(wOv: string | null, sOv: string | null, eqOv: readonl
   };
 }
 
-function sanitizeProgram(raw: unknown, squad: readonly SlotUserInput[]): ProgramInstruction[] | null {
+export function sanitizeProgram(raw: unknown, squad: readonly Pick<SlotUserInput, "operatorId">[]): ProgramInstruction[] | null {
   if (!Array.isArray(raw)) return null;
   const out: ProgramInstruction[] = [];
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const r = item as Record<string, unknown>;
     if (typeof r.action !== "string" || !ACTIONS.has(r.action as InstructionActionKind)) continue;
-    const opId = resolveOperatorId(optStr(r.operatorId)) ?? squad[0].operatorId;
+    const opId = resolveOperatorId(optStr(r.operatorId));
+    if (!opId) continue;
     const slot = squad.findIndex((s) => s.operatorId === opId);
     const formId = optStr(r.formId) ?? undefined;
     const holdKind = typeof r.holdKind === "string" && HOLDS.has(r.holdKind as HoldKind) ? (r.holdKind as HoldKind) : undefined;
@@ -172,12 +191,12 @@ function sanitizeProgram(raw: unknown, squad: readonly SlotUserInput[]): Program
       slot: slot >= 0 ? slot : clampInt(r.slot, 0, 3, 0),
       operatorId: opId,
       action: r.action as InstructionActionKind, ...(formId ? { formId } : {}),
-      cue: inSet(CUES, r.cue, "on_ready"), cueValue: clampInt(r.cueValue, 0, 12, 0),
+      cue: inSet(CUES, r.cue, "on_ready"), cueValue: clampInt(r.cueValue, 0, 255, 0),
       ...(holdKind ? { holdKind } : {}), ...(typeof r.holdMs === "number" ? { holdMs: clampInt(r.holdMs, 100, 20000, 1500) } : {}),
-      section: inSet(SECTIONS, r.section, "charge_loop"), loopRound: clampInt(r.loopRound, 0, 99, 0),
+      section: inSet(SECTIONS, r.section, "charge_loop"), loopRound: clampInt(r.loopRound, 0, 255, 0),
     });
   }
-  return out.length > 0 ? out : null;
+  return raw.length === 0 || out.length > 0 ? out : null;
 }
 
 export function sanitizeCombatState(raw: unknown, roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>): CombatPlannerState {

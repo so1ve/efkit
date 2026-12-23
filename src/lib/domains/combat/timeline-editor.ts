@@ -103,7 +103,7 @@ export function insertProgramInstruction(
     opts.action === "ultimate_p2"
       ? "burst_payoff"
       : "charge_loop";
-  let loopRound = 0;
+  let loopRound = section === "charge_loop" ? 1 : 0;
 
   if (
     opts.afterProgramIndex != null &&
