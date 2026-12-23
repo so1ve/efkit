@@ -22,6 +22,7 @@
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { clampInt } from "#lib/utils/math";
   import CombatEquipLoadoutGrid from "./CombatEquipLoadoutGrid.svelte";
+  import ConsumablesEditor from "./ConsumablesEditor.svelte";
   import ExtraStatsEditor from "./ExtraStatsEditor.svelte";
   import SkillLevelsEditor from "./SkillLevelsEditor.svelte";
   import WeaponRankEditor from "./WeaponRankEditor.svelte";
@@ -226,8 +227,12 @@
         </div>
 
         <SkillLevelsEditor slotIndex={activeIdx} {masteryReport} />
-        <ExtraStatsEditor slotIndex={activeIdx} />
       </div>
+
+      <section class="cft-sec cft-sep">
+        <ConsumablesEditor slotIndex={activeIdx} />
+        <ExtraStatsEditor slotIndex={activeIdx} />
+      </section>
     </div>
   </ResponsiveModal>
 {/if}

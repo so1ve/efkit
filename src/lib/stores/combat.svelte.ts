@@ -30,6 +30,8 @@ import type {
 import {
   ensureCombatCatalog,
   getCombatCatalog,
+  getPrebattlePotionById,
+  getTacticalItemById,
   isCombatCatalogLoaded,
 } from "#lib/domains/combat/catalog";
 import {
@@ -153,10 +155,7 @@ class CombatStore {
     this.disposeHistoryRoot = $effect.root(() => {
       this.history = new StateHistory<CombatPlannerState>(
         () => snapshotClone(this.persisted.current),
-        (restored) => {
-          this.persisted.current = sanitizeCombatState(restored, rosterStore.roster);
-          this.bumpInputRevision(true);
-        },
+        (restored) => this.replaceState(restored),
         { capacity: 40 },
       );
     });
@@ -227,6 +226,16 @@ class CombatStore {
       return resolveSquadLoadout(this.workingSquad, this.activeSolverLoadout);
     },
   );
+
+  readonly activeConsumablesBySlot = $derived(this.resolvedSquad.map((slot) => ({
+    tacticalItem: getTacticalItemById(slot.tacticalItemId),
+    prebattlePotion: getPrebattlePotionById(slot.prebattlePotionId),
+  })));
+
+  readonly activeConsumableCount = $derived(this.activeConsumablesBySlot.reduce(
+    (count, { tacticalItem, prebattlePotion }) => count + Number(Boolean(tacticalItem)) + Number(Boolean(prebattlePotion)),
+    0,
+  ));
 
   readonly activePanels = $derived.by((): Array<OperatorPanelReport | null> => {
     const sol = this.activeSolution;
@@ -303,6 +312,7 @@ class CombatStore {
     if (invalidateCustomGear) {
       this.customGearRevision += 1;
       this.customOptimizedGear = null;
+      this.isOptimizingCustomGear = false;
     }
   }
 
@@ -311,7 +321,22 @@ class CombatStore {
     invalidateCustomGear = true,
   ): void {
     const prev = snapshotClone(this.persisted.current);
-    const next = sanitizeCombatState(updater(prev), rosterStore.roster);
+    this.setInputState(updater(prev), invalidateCustomGear);
+  }
+
+  private setInputState(state: CombatPlannerState, invalidateCustomGear: boolean): void {
+    const next = sanitizeCombatState(state, rosterStore.roster);
+    if (this.state.squad.some((slot, idx) =>
+      slot.tacticalItemId !== next.squad[idx].tacticalItemId ||
+      slot.prebattlePotionId !== next.squad[idx].prebattlePotionId,
+    )) {
+      this.panelsDispatchSeq += 1;
+      this.tablesDispatchSeq += 1;
+      this.panelsResponse = null;
+      this.tablesResponse = null;
+      this.isComputingTables = false;
+      this.customReplay = null;
+    }
     this.persisted.current = next;
     this.bumpInputRevision(invalidateCustomGear);
   }
@@ -342,8 +367,7 @@ class CombatStore {
   }
 
   replaceState(next: CombatPlannerState): void {
-    this.persisted.current = sanitizeCombatState(next, rosterStore.roster);
-    this.bumpInputRevision(true);
+    this.setInputState(next, true);
   }
 
   // --- Computation triggers (100% off main thread via birpc workers) ---
@@ -638,6 +662,26 @@ class CombatStore {
         squad: nextSquad,
       };
     });
+  }
+
+  applyPrebattlePotionToSquad(prebattlePotionId: string | null): void {
+    if (this.state.squad.every((slot) => slot.prebattlePotionId === prebattlePotionId)) return;
+    this.mutate((prev) => ({
+      ...prev,
+      squad: prev.squad.map((slot) => ({ ...slot, prebattlePotionId })) as CombatPlannerState["squad"],
+    }));
+  }
+
+  clearAllConsumables(): void {
+    if (this.state.squad.every((slot) => !slot.tacticalItemId && !slot.prebattlePotionId)) return;
+    this.mutate((prev) => ({
+      ...prev,
+      squad: prev.squad.map((slot) => ({
+        ...slot,
+        tacticalItemId: null,
+        prebattlePotionId: null,
+      })) as CombatPlannerState["squad"],
+    }));
   }
 
   replaceSlotOperator(slotIndex: number, operatorId: OperatorId): void {

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { ChevronDown } from "@lucide/svelte";
+  import { hasExtraStats } from "#lib/domains/combat/loadout";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
 
   const EXTRA_FIELDS = [
@@ -18,18 +20,10 @@
     slotIndex: number;
   } = $props();
 
-  let manualExpand = $state<boolean | null>(null);
+  let expanded = $state(false);
 
   const slot = $derived(combatStore.resolvedSquad[slotIndex]);
-  const hasExtras = $derived(
-    slot.extraAtkPct !== 0 ||
-      slot.extraElemDmg !== 0 ||
-      slot.extraCritRate !== 0 ||
-      slot.extraCritDmg !== 0 ||
-      slot.extraUltCharge !== 0 ||
-      slot.extraArtsIntensity !== 0,
-  );
-  const expanded = $derived(manualExpand ?? hasExtras);
+  const hasExtras = $derived(hasExtraStats(slot.userInput));
 
   function clearAll() {
     combatStore.updateSlot(slotIndex, {
@@ -49,10 +43,10 @@
       type="button"
       class="ese-toggle"
       aria-expanded={expanded}
-      onclick={() => (manualExpand = !expanded)}
+      onclick={() => (expanded = !expanded)}
     >
       <span class={["ese-chev", expanded && "is-open"]}><ChevronDown size={12} /></span>
-      <span>料理与额外面板输入</span>
+      <span>{CONSUMABLE_LABELS.manualStats}</span>
       {#if hasExtras}<span class="ef-badge ef-badge--accent">已填入</span>{/if}
     </button>
     {#if hasExtras}

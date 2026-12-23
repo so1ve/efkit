@@ -1,6 +1,6 @@
 import { OPERATOR_ID, OPERATOR_META, resolveOperatorId, type OperatorId } from "#lib/domains/operators/operators.gen";
 import { clamp, clampInt } from "#lib/utils/math";
-import { getCombatCatalog, getEquipById, isCombatCatalogLoaded, ROLE_INTENT_LABELS, type CombatCatalog } from "./catalog";
+import { getCombatCatalog, getEquipById, getPrebattlePotionById, getTacticalItemById, isCombatCatalogLoaded, ROLE_INTENT_LABELS, type CombatCatalog } from "./catalog";
 import { clearAllSlotOverrides, createSlotUserInput, toPlainSlotLoadoutInput, toSolverSlotInput, weaponRanksFromRefine } from "./loadout";
 import { getCombatPresets, isCombatPresetsLoaded } from "./presets";
 import type {
@@ -175,6 +175,11 @@ function validateOverrides(wOv: string | null, sOv: string | null, eqOv: readonl
   };
 }
 
+function sanitizeConsumableId(raw: unknown, lookup: (id: string) => unknown): string | null {
+  const id = optStr(raw);
+  return id && (!isCombatCatalogLoaded() || lookup(id)) ? id : null;
+}
+
 export function sanitizeProgram(raw: unknown, squad: readonly Pick<SlotUserInput, "operatorId">[]): ProgramInstruction[] | null {
   if (!Array.isArray(raw)) return null;
   const out: ProgramInstruction[] = [];
@@ -227,6 +232,8 @@ export function sanitizeCombatState(raw: unknown, roster?: Readonly<Partial<Reco
             equipForge: clampInt(s.equipForge, 0, 3, 3) as 0 | 1 | 2 | 3,
             roleIntent: inSet(ROLES, s.roleIntent, "auto"),
             ...validateOverrides(optStr(s.weaponOverride), optStr(s.suitOverride), [0, 1, 2, 3].map((k) => optStr(eqOv[k])), catalog),
+            tacticalItemId: sanitizeConsumableId(s.tacticalItemId, getTacticalItemById),
+            prebattlePotionId: sanitizeConsumableId(s.prebattlePotionId, getPrebattlePotionById),
             extraAtkPct: finiteOr(s.extraAtkPct, 0), extraElemDmg: finiteOr(s.extraElemDmg, 0),
             extraCritRate: finiteOr(s.extraCritRate, 0), extraCritDmg: finiteOr(s.extraCritDmg, 0),
             extraUltCharge: finiteOr(s.extraUltCharge, 0), extraArtsIntensity: finiteOr(s.extraArtsIntensity, 0),
@@ -270,9 +277,13 @@ export function hydrateCombatStateWithCatalog(state: CombatPlannerState, _roster
   let changed = false;
   const squad = state.squad.map((slot) => {
     const next = validateOverrides(slot.weaponOverride, slot.suitOverride, slot.equipOverrides, catalog);
-    if (next.weaponOverride !== slot.weaponOverride || next.suitOverride !== slot.suitOverride || next.equipOverrides.some((v, i) => v !== slot.equipOverrides[i])) {
+    const tacticalItemId = sanitizeConsumableId(slot.tacticalItemId, getTacticalItemById);
+    const prebattlePotionId = sanitizeConsumableId(slot.prebattlePotionId, getPrebattlePotionById);
+    if (next.weaponOverride !== slot.weaponOverride || next.suitOverride !== slot.suitOverride ||
+        next.equipOverrides.some((v, i) => v !== slot.equipOverrides[i]) ||
+        tacticalItemId !== slot.tacticalItemId || prebattlePotionId !== slot.prebattlePotionId) {
       changed = true;
-      return { ...slot, ...next };
+      return { ...slot, ...next, tacticalItemId, prebattlePotionId };
     }
     return slot;
   }) as CombatPlannerState["squad"];

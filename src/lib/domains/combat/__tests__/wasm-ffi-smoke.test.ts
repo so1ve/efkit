@@ -19,6 +19,50 @@ import { solve_json } from "#lib/wasm/endfield_solver.js";
 import { stateForPreset } from "./test-helpers";
 
 describe("WASM FFI contract smoke", () => {
+  it("applies prebattle potions and reports tactical energy from a real replay", () => {
+    const state = stateForPreset("cryst_si_last_rite");
+    state.scenario = "timed";
+    state.timedSeconds = 7;
+    const perlica = createSlotUserInput(OPERATOR_ID.perlica);
+    const endministrator = createSlotUserInput(OPERATOR_ID.endministrator);
+    const squad = [perlica, endministrator];
+    const options = {
+      mainControlOperatorId: perlica.operatorId,
+      program: [{
+        slot: 0, operatorId: perlica.operatorId, action: "hold", holdKind: "custom_duration",
+        holdMs: 7000, cue: "immediate", cueValue: 0, section: "charge_loop", loopRound: 0,
+      }] as const,
+    };
+    const replay = () => replayCombatSync(buildCombatReplayRequest(state, {
+      ...options,
+      program: [...options.program],
+      squad: squad.map(toSolverSlotInput),
+    }));
+    const baseline = replay();
+    expect(baseline.ok, formatCombatError(baseline.error)).toBe(true);
+    expect(baseline.tacticalItemEvents).toEqual([]);
+
+    perlica.prebattlePotionId = "item_agrange_1_erhound_1_sp_1_1";
+    perlica.tacticalItemId = "item_dog_1_slimeml_1_1";
+    endministrator.prebattlePotionId = "item_ethillu_1_wgslime_1_wgthorns_1_1";
+    const equipped = replay();
+    expect(equipped.ok, formatCombatError(equipped.error)).toBe(true);
+    const [baseAtk, baseCdr] = baseline.report!.panels;
+    const [atk, cdr] = equipped.report!.panels;
+    expect(atk.permanentAtkPct - baseAtk.permanentAtkPct).toBeCloseTo(0.27);
+    expect(atk.panelAtk).toBeCloseTo(baseAtk.panelAtk + baseAtk.baseAtkTotal * (1 + baseAtk.abilityAtkScalar) * 0.27, 6);
+    expect(1 - cdr.comboCdReduction).toBeCloseTo((1 - baseCdr.comboCdReduction) * 0.742094, 6);
+    expect(equipped.tacticalItemEvents).toEqual(equipped.report!.tacticalItemEvents);
+    expect(equipped.tacticalItemEvents[0]).toMatchObject({
+      slot: 0, itemId: perlica.tacticalItemId, triggerElapsedMs: 0, landElapsedMs: 2000,
+      energyRatio: 0.2, isTeam: false, chargeIndex: 1,
+    });
+    const [charge, allyCharge] = equipped.report!.chargeBySlot;
+    expect(charge.tacticalItemUses).toBe(equipped.tacticalItemEvents.length);
+    expect(charge.tacticalItemEnergy).toBeCloseTo(charge.ultCost * 0.2 * charge.tacticalItemUses);
+    expect(allyCharge.tacticalItemEnergy).toBe(0);
+  });
+
   it("localizes both blocked and successful plunges from the replay", () => {
     const state = stateForPreset("cryst_si_last_rite");
     state.scenario = "hot_burst";

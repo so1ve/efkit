@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import type { OperatorPanelReport } from "#lib/domains/combat/api.gen";
   import {
     ATTR_LABELS,
@@ -90,7 +91,7 @@
   </div>
   <div class="oat-kpi-box is-accent">
     <div class="oat-kpi-top"><span>攻击力</span><strong class="font-display-num">{Math.round(panel.panelAtk).toLocaleString()}</strong></div>
-    <small>白值 {panel.baseAtkTotal} / 攻加成 +{(panel.permanentAtkPct * 100).toFixed(1)}% / 能力倍率 +{(panel.abilityAtkScalar * 100).toFixed(1)}%</small>
+    <small>白值 {panel.baseAtkTotal} / 攻加成 +{(panel.permanentAtkPct * 100).toFixed(1)}% / 能力倍率 +{(panel.abilityAtkScalar * 100).toFixed(1)}%{#if panel.flatAtk > 0} / {CONSUMABLE_LABELS.flatAttack} +{Math.round(panel.flatAtk)}{/if}</small>
   </div>
   <div class="oat-kpi-box">
     <div class="oat-kpi-top"><span>防御力</span><strong class="font-display-num">{panel.def.toLocaleString()}</strong></div>

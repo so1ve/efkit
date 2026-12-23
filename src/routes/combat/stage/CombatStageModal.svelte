@@ -2,6 +2,7 @@
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
   import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
+  import { formatEquippedConsumables } from "#lib/i18n/combat-consumables";
   import { formatCycleBadge } from "#lib/i18n/combat-reports";
   import { useCombatUi } from "../context";
   import CombatPlaybackBar from "./CombatPlaybackBar.svelte";
@@ -70,6 +71,9 @@
 >
   {#if solution}
     <div class="csm-body">
+      {#if store.activeConsumableCount > 0}
+        <span class="ef-badge ef-badge--accent csm-consumables">{formatEquippedConsumables(store.activeConsumableCount)}</span>
+      {/if}
       <CombatStageCanvas
         squad={store.resolvedSquad}
         {enemyId}
@@ -113,4 +117,5 @@
 
 <style>
   .csm-body { display: flex; flex-direction: column; gap: 0.625rem; }
+  .csm-consumables { align-self: flex-start; }
 </style>

@@ -25,6 +25,12 @@ import type {
 } from "./types";
 
 export type { AttrKey, CombatElement, EnemyTargetConfig };
+export {
+  formatPrebattlePotionEffects,
+  formatTacticalItemRule,
+  formatTacticalItemSummary,
+  PREBATTLE_POTION_CATEGORY_LABELS,
+} from "#lib/i18n/combat-consumables";
 
 /** Official Endfield SP bar natural recovery: 1 bar (100 SP) per 12.5s = 8.0 SP/s */
 export const SP_NATURAL_REGEN_PER_SEC = 8.0;
@@ -262,6 +268,40 @@ export interface CombatEnemyTemplate {
   res: Record<CombatElement, number>;
 }
 
+export interface CombatTacticalItem {
+  id: string;
+  name: string;
+  rarity: number;
+  icon: string;
+  thresholdRatio: number;
+  energyRatio: number;
+  isTeam: boolean;
+  charges: number;
+  castTimeSec: number;
+  cooldownSec: number;
+  recoverTimeSec: number;
+}
+
+export type PrebattlePotionCategory = "atk" | "dmg" | "crit" | "charge" | "cdr" | "attrs";
+
+export interface CombatPrebattlePotion {
+  id: string;
+  name: string;
+  rarity: number;
+  icon: string;
+  category: PrebattlePotionCategory;
+  durationSec: number;
+  atkPct: number;
+  flatAtk: number;
+  allDmgBonus: number;
+  physDmgBonus: number;
+  critRate: number;
+  ultChargeEff: number;
+  comboCdMult: number;
+  allAttrs: number;
+  defPct: number;
+}
+
 export interface CombatCatalog {
   version: string;
   operators: Record<string, CombatCatalogOperator>;
@@ -269,6 +309,8 @@ export interface CombatCatalog {
   suits: Record<string, CombatEquipSuit>;
   t4Equips: CombatT4Equip[];
   enemies: CombatEnemyTemplate[];
+  tacticalItems: CombatTacticalItem[];
+  prebattlePotions: CombatPrebattlePotion[];
 }
 
 interface RawUiSkillEntry {
@@ -308,6 +350,8 @@ interface RawCombatUiJson {
   suits: Record<string, CombatEquipSuit>;
   t4Equips: CombatT4Equip[];
   enemies: CombatEnemyTemplate[];
+  tacticalItems?: CombatTacticalItem[];
+  prebattlePotions?: CombatPrebattlePotion[];
 }
 
 let catalogCache: CombatCatalog | null = null;
@@ -403,6 +447,8 @@ export async function ensureCombatCatalog(): Promise<CombatCatalog> {
           suits: raw.suits,
           t4Equips: raw.t4Equips,
           enemies: raw.enemies,
+          tacticalItems: raw.tacticalItems ?? [],
+          prebattlePotions: raw.prebattlePotions ?? [],
         };
         hydrateCatalogCaches(catalog);
         return catalog;
@@ -436,6 +482,14 @@ export function getCombatOperator(
 
 export function getEquipById(id: string): CombatT4Equip | undefined {
   return equipByIdCache?.get(id);
+}
+
+export function getTacticalItemById(id: string | null | undefined): CombatTacticalItem | undefined {
+  return catalogCache?.tacticalItems.find((item) => item.id === id);
+}
+
+export function getPrebattlePotionById(id: string | null | undefined): CombatPrebattlePotion | undefined {
+  return catalogCache?.prebattlePotions.find((potion) => potion.id === id);
 }
 
 export function getEquipsByPart(part: 0 | 1 | 2): readonly CombatT4Equip[] {

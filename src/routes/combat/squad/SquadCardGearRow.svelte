@@ -3,6 +3,7 @@
   import WeaponPicker from "#lib/components/game/WeaponPicker.svelte";
   import type { GearScope, OperatorPanelReport } from "#lib/domains/combat/api.gen";
   import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
+  import { hasExtraStats } from "#lib/domains/combat/loadout";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { combatStore } from "#lib/stores/combat.svelte";
   import SuitLoadoutPicker from "./SuitLoadoutPicker.svelte";
@@ -42,6 +43,7 @@
   const hasAnyEquipOverride = $derived(suitLocked || lockedEquipCount > 0);
   const mainLabel = $derived(op ? ATTR_LABELS[op.mainAttr] : "主能力");
   const subLabel = $derived(op ? ATTR_LABELS[op.subAttr] : "副能力");
+  const hasFineTuneInputs = $derived(Boolean(resolved.tacticalItemId || resolved.prebattlePotionId || hasExtraStats(resolved.userInput)));
 
   function toggleWeaponLock() {
     if (weaponLocked) {
@@ -161,7 +163,7 @@
 
   <button
     type="button"
-    class={["scg-tune-btn", isFineTuning && "is-open"]}
+    class={["scg-tune-btn", isFineTuning && "is-open", hasFineTuneInputs && "has-inputs"]}
     aria-expanded={isFineTuning}
     onclick={onOpenFineTune}
   >
@@ -187,10 +189,14 @@
   }
   .scg-lock-toggle.is-locked { border-left-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--ink); }
   .scg-tune-btn {
-    display: inline-flex; height: 100%; flex-shrink: 0; align-items: center; gap: 0.25rem;
+    position: relative; display: inline-flex; height: 100%; flex-shrink: 0; align-items: center; gap: 0.25rem;
     border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle);
     padding: 0 0.45rem; font-size: 0.7rem; font-weight: 600; color: var(--ink-secondary); white-space: nowrap;
   }
   .scg-tune-btn:hover { border-color: var(--border-strong); color: var(--ink); }
   .scg-tune-btn.is-open { border-color: var(--ink); background: var(--ink); color: var(--surface); }
+  .scg-tune-btn.has-inputs::after {
+    content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px;
+    border-radius: 50%; background: var(--accent-bright); box-shadow: 0 0 0 1px var(--border-strong);
+  }
 </style>

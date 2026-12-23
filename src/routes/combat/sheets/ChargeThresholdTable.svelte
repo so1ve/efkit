@@ -1,7 +1,8 @@
 <script lang="ts">
   import { AlertTriangle, CheckCircle2 } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-  import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
+  import type { SlotChargeReport, TierSolutionReport } from "#lib/domains/combat/api.gen";
+  import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import { RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import { formatChargeMargin, formatChargeStatus } from "#lib/i18n/combat-reports";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
@@ -19,7 +20,18 @@
     activeSlotIdx: number;
     onSelectSlot: (slotIdx: number) => void;
   } = $props();
+
+  // The solver includes tactical-item energy in its fixed-energy total.
+  const talentEnergy = (ch: SlotChargeReport) => ch.flatEnergy - ch.tacticalItemEnergy;
 </script>
+
+{#snippet itemEnergy(ch: SlotChargeReport, label: string)}
+  {#if ch.tacticalItemEnergy > 0 || ch.tacticalItemUses > 0}
+    <span class="ef-badge ef-badge--accent ctt-item-energy">
+      {label}{ch.tacticalItemEnergy > 0 ? ` +${ch.tacticalItemEnergy.toFixed(1)}` : `×${ch.tacticalItemUses}`}
+    </span>
+  {/if}
+{/snippet}
 
 <section class="ef-card ef-card--compact">
   <div class="ctt-head">
@@ -61,7 +73,8 @@
             <span>耗技 <strong>{ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL}</strong></span>
             <span>战技 <strong>+{ch.baseFromBattle.toFixed(1)}</strong></span>
             <span>连携 <strong>+{ch.baseFromCombo.toFixed(1)}</strong></span>
-            {#if ch.flatEnergy > 0}<span>固定 <strong>+{ch.flatEnergy.toFixed(1)}</strong></span>{/if}
+            {#if talentEnergy(ch) > 0}<span>固定 <strong>+{talentEnergy(ch).toFixed(1)}</strong></span>{/if}
+            {@render itemEnergy(ch, CONSUMABLE_LABELS.chargeDetail)}
           </div>
         </button>
       {/if}
@@ -100,7 +113,10 @@
               <td class="r ctt-sec">{ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : "不吃耗技"}</td>
               <td class="r ctt-sec">+{ch.baseFromBattle.toFixed(1)}</td>
               <td class="r ctt-sec">+{ch.baseFromCombo.toFixed(1)}</td>
-              <td class="r ctt-sec">{ch.flatEnergy > 0 ? `+${ch.flatEnergy.toFixed(1)}` : "0.0"}</td>
+              <td class="r ctt-sec">
+                {talentEnergy(ch) > 0 ? `+${talentEnergy(ch).toFixed(1)}` : "0.0"}
+                {@render itemEnergy(ch, CONSUMABLE_LABELS.chargeBadge)}
+              </td>
               <td class="r ctt-big font-display-num">{ch.status === "no_target" || ch.status === "unreachable" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`}</td>
               <td class="r ctt-big font-display-num">{(ch.actualEff * 100).toFixed(1)}%</td>
               <td class="r">
@@ -139,6 +155,8 @@
   .ctt-muted { font-size: 0.6875rem; color: var(--ink-muted); }
   .ctt-mgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(3rem, 1fr)); gap: 0.25rem; border-radius: 4px; background: color-mix(in srgb, var(--surface) 80%, transparent); padding: 0.25rem 0.5rem; font-size: 0.656rem; color: var(--ink-secondary); }
   .ctt-mgrid strong { display: block; color: var(--ink); }
+  .ctt-item-energy { width: fit-content; align-self: center; white-space: nowrap; }
+  .ctt-mgrid .ctt-item-energy { grid-column: span 2; }
   .ctt-table { min-width: 740px; }
   .ctt-row { cursor: pointer; }
   .r { text-align: right; }

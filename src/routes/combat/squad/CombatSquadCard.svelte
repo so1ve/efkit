@@ -1,7 +1,9 @@
 <script lang="ts">
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import { getItemPicture } from "#lib/utils/assets/items";
   import { useCombatUi } from "../context";
   import OperatorPickerPopover from "./OperatorPickerPopover.svelte";
   import RoleIntentPopover from "./RoleIntentPopover.svelte";
@@ -37,6 +39,7 @@
   const ui = useCombatUi();
 
   const resolved = $derived(combatStore.resolvedSquad[slotIndex]);
+  const equipped = $derived(combatStore.activeConsumablesBySlot[slotIndex]);
   const operatorLabel = $derived(OPERATOR_META[resolved.operatorId].name);
   const squadIds = $derived(combatStore.resolvedSquad.map((s) => s.operatorId));
   const panel = $derived(
@@ -125,6 +128,19 @@
     onOpenFineTune={() => ui.openFineTune(slotIndex)}
   />
 
+  {#if equipped.tacticalItem || equipped.prebattlePotion}
+    <div class="csc-consumables">
+      {#each [equipped.tacticalItem, equipped.prebattlePotion] as item (item?.id)}
+        {#if item}
+          <button type="button" class="ef-badge ef-badge--accent csc-consumable" onclick={() => ui.openFineTune(slotIndex)}>
+            <EnhancedImg picture={getItemPicture(item.icon)} class="csc-consumable-img" />
+            <span>{item.name}</span>
+          </button>
+        {/if}
+      {/each}
+    </div>
+  {/if}
+
   <SquadCardFooterStats
     {slotIndex}
     operatorId={resolved.userInput.operatorId}
@@ -146,5 +162,9 @@
   .csc-card.is-main { border-top: 2px solid var(--accent); }
   .csc-card.is-tuning { border-color: var(--ink); }
   .csc-row2 { display: flex; align-items: center; gap: 0.3rem; }
+  .csc-consumables { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+  .csc-consumable { min-height: 1.375rem; text-align: left; }
+  .csc-consumable:hover { border-color: var(--accent); }
+  .csc-consumable :global(.csc-consumable-img) { display: block; width: 14px; height: 14px; object-fit: contain; }
   :global(.csc-pot-sel) { height: 2rem; flex-shrink: 0; }
 </style>

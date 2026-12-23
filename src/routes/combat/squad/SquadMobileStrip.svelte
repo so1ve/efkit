@@ -14,6 +14,7 @@
   import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getEquipPicture } from "#lib/utils/assets/equips";
+  import { getItemPicture } from "#lib/utils/assets/items";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { rarityColorVar } from "#lib/utils/format";
@@ -63,6 +64,7 @@
         ),
       )}
       {const hasManualLock = $derived(countSlotOverrides(slot.userInput) > 0)}
+      {const equipped = $derived(combatStore.activeConsumablesBySlot[idx])}
       {const roleText = $derived(
         (panel?.stanceBadge ? ROLE_BADGE_LABELS[panel.stanceBadge] : null) ||
           (roleRep?.badge ? ROLE_BADGE_LABELS[roleRep.badge] : null) ||
@@ -122,6 +124,13 @@
             </span>
           {/if}
         </div>
+        {#if equipped.tacticalItem || equipped.prebattlePotion}
+          <span class="sms-consumables">
+            {#each [equipped.tacticalItem, equipped.prebattlePotion] as item (item?.id)}
+              {#if item}<EnhancedImg picture={getItemPicture(item.icon)} alt={item.name} class="sms-consumable-img" />{/if}
+            {/each}
+          </span>
+        {/if}
       </button>
     {/each}
   </div>
@@ -196,6 +205,13 @@
   .sms-sub {
     margin-top: 2px; display: flex; width: 100%; align-items: center; justify-content: center;
     gap: 0.25rem; font-size: 9.5px; line-height: 1; color: var(--ink-muted);
+  }
+  .sms-consumables {
+    margin-top: 3px; display: flex; justify-content: center; gap: 3px;
+  }
+  .sms-consumables :global(.sms-consumable-img) {
+    display: block; width: 14px; height: 14px; border-radius: 3px;
+    border: 1px solid var(--accent); background: var(--surface); object-fit: contain;
   }
   .sms-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sms-deficit { font-weight: 700; color: var(--danger); }

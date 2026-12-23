@@ -7,9 +7,13 @@
     Sparkles,
   } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import { getTacticalItemById } from "#lib/domains/combat/catalog";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
   import { TIER_LABELS } from "#lib/i18n/combat-core";
   import { formatAuditIssue, formatDamageDelta } from "#lib/i18n/combat-reports";
+  import { CONSUMABLE_LABELS, formatTacticalItemTriggerEnergy, formatTacticalItemTriggerTime } from "#lib/i18n/combat-consumables";
+  import { getItemPicture } from "#lib/utils/assets/items";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import RotationStepLedger from "./RotationStepLedger.svelte";
@@ -23,6 +27,19 @@
   const actionableIssues = $derived(
     (solution?.issues ?? []).filter((iss) => iss.severity === "error" || iss.severity === "warn"),
   );
+  const infoIssues = $derived(
+    (solution?.issues ?? []).filter(
+      (iss) => iss.severity === "info" && iss.code !== "healthy_clean" && iss.code !== "healthy_with_coverage",
+    ),
+  );
+  const tacticalEvents = $derived.by(() => {
+    const usesBySlot = [0, 0, 0, 0];
+    return (solution?.tacticalItemEvents ?? []).map((event) => ({
+      event,
+      item: getTacticalItemById(event.itemId),
+      use: ++usesBySlot[event.slot],
+    }));
+  });
 </script>
 
 {#if solution}
@@ -107,11 +124,11 @@
         </div>
       {/if}
 
-      {#if actionableIssues.length > 0}
+      {#if actionableIssues.length > 0 || infoIssues.length > 0}
         <div class="aud-issues">
-          {#each actionableIssues as iss, iIdx (`iss-${iIdx}`)}
+          {#each [...actionableIssues, ...infoIssues] as iss, iIdx (`iss-${iIdx}`)}
             {const fmt = $derived(formatAuditIssue(iss))}
-            <div class={["ef-banner aud-issue", iss.severity === "error" ? "ef-banner--danger" : iss.severity === "warn" ? "ef-banner--warn" : ""]}>
+            <div class={["ef-banner aud-issue", iss.severity === "error" ? "ef-banner--danger" : iss.severity === "warn" ? "ef-banner--warn" : "aud-issue-info"]}>
               <div class="aud-issue-main">
                 {#if iss.severity === "error"}
                   <AlertCircle size={14} class="aud-ico" />
@@ -135,6 +152,25 @@
               {/if}
             </div>
           {/each}
+        </div>
+      {/if}
+      {#if tacticalEvents.length > 0}
+        <div class="aud-items">
+          <h3>{CONSUMABLE_LABELS.triggerLog}</h3>
+          <ul class="tabular-nums">
+            {#each tacticalEvents as { event, item, use } (`${event.slot}-${use}`)}
+              <li>
+                <span class="aud-item-id">
+                  <OperatorAvatar name={event.operatorId} size="xs" />
+                  <EnhancedImg picture={getItemPicture(item?.icon)} class="aud-item-img" />
+                  <strong>{item?.name ?? event.itemId}</strong>
+                </span>
+                <span class="aud-item-time">{formatTacticalItemTriggerTime(event, 1)}</span>
+                <span class="ef-badge ef-badge--accent">{formatTacticalItemTriggerEnergy(event)}</span>
+                <span class="aud-item-time">#{use}</span>
+              </li>
+            {/each}
+          </ul>
         </div>
       {/if}
     </section>
@@ -173,6 +209,18 @@
   .aud-op-delta.is-warn { color: var(--warn); }
   .aud-issues { display: flex; flex-direction: column; gap: 0.375rem; }
   .aud-issue { flex-wrap: wrap; justify-content: space-between; padding: 0.5rem; color: var(--ink); }
+  .aud-issue-info { border-color: var(--auto-border); background: var(--auto-bg); }
+  .aud-items { display: grid; gap: 0.3rem; }
+  .aud-items h3 { margin: 0; font-size: 0.75rem; }
+  .aud-items ul { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0; padding: 0; list-style: none; }
+  .aud-items li {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem;
+    border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--surface-subtle);
+    padding: 0.25rem 0.4rem; font-size: 0.6875rem;
+  }
+  .aud-item-id { display: flex; align-items: center; gap: 0.25rem; }
+  .aud-item-id :global(.aud-item-img) { display: block; width: 1rem; height: 1rem; object-fit: contain; }
+  .aud-item-time { color: var(--ink-secondary); white-space: nowrap; }
   .aud-issue-main { display: flex; min-width: 0; flex: 1; align-items: flex-start; gap: 0.5rem; }
   .aud-issue-body { display: flex; min-width: 0; flex-direction: column; gap: 0.125rem; }
   .aud-issue-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; font-weight: 700; color: var(--ink); }

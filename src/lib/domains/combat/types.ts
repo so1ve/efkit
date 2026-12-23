@@ -36,6 +36,8 @@ export interface SlotUserInput {
   weaponOverride: string | null;
   suitOverride: string | null;
   equipOverrides: [string | null, string | null, string | null, string | null];
+  tacticalItemId: string | null;
+  prebattlePotionId: string | null;
   extraAtkPct: number;
   extraElemDmg: number;
   extraCritRate: number;

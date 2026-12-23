@@ -5,12 +5,15 @@
 <script lang="ts">
   import { BookOpen, X } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import {
     ELEMENT_COLORS,
     ELEMENT_LABELS,
+    formatPrebattlePotionEffects,
+    formatTacticalItemSummary,
     getCombatCatalog,
     getCombatOperator,
     PROFESSION_LABELS,
@@ -20,6 +23,7 @@
   import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import { operatorAtlasHref } from "#lib/routes";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import { getItemPicture } from "#lib/utils/assets/items";
   import { ELITE_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import GearContribBreakdown from "./GearContribBreakdown.svelte";
   import OperatorAttrTable from "./OperatorAttrTable.svelte";
@@ -48,6 +52,7 @@
   let gearSummaryScope = $state<"equips_only" | "all_gear">("all_gear");
 
   const resolved = $derived(combatStore.resolvedSquad[activeSlotIndex] ?? combatStore.resolvedSquad[0]);
+  const equipped = $derived(combatStore.activeConsumablesBySlot[activeSlotIndex] ?? combatStore.activeConsumablesBySlot[0]);
   const op = $derived(getCombatOperator(resolved.operatorId));
   const panel = $derived(
     combatStore.activePanels.find((p) => p?.operatorId === resolved.operatorId) ??
@@ -124,6 +129,19 @@
               <BookOpen size={11} />查看技能天赋
             </a>
           </div>
+          {#if equipped.tacticalItem || equipped.prebattlePotion}
+            <div class="csi-consumables">
+              {#each [equipped.tacticalItem, equipped.prebattlePotion] as item (item?.id)}
+                {#if item}
+                  <span class="ef-badge ef-badge--accent csi-consumable">
+                    <EnhancedImg picture={getItemPicture(item.icon)} class="csi-consumable-img" />
+                    <strong>{item.name}</strong>
+                    <span>{"category" in item ? formatPrebattlePotionEffects(item).join(" / ") : formatTacticalItemSummary(item)}</span>
+                  </span>
+                {/if}
+              {/each}
+            </div>
+          {/if}
         </div>
       </div>
 
@@ -177,6 +195,9 @@
   .csi-elem { border-radius: 3px; background: var(--surface-subtle); padding: 1px 5px; font-size: 0.6875rem; font-weight: 600; }
   .csi-id-line small { font-size: 0.72rem; color: var(--ink-secondary); }
   .csi-id-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin-top: 2px; font-size: 0.6875rem; color: var(--ink-muted); }
+  .csi-consumables { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.3rem; }
+  .csi-consumable { flex-wrap: wrap; white-space: normal; }
+  .csi-consumable :global(.csi-consumable-img) { display: block; width: 1rem; height: 1rem; object-fit: contain; }
   .csi-atlas-btn {
     display: inline-flex; align-items: center; gap: 3px; border: 0; background: transparent;
     padding: 0; font-size: 0.6875rem; font-weight: 600; color: var(--ink);

@@ -146,6 +146,7 @@ export function createSlotUserInput(
     roleIntent: opts?.roleIntent ?? "auto",
     weaponOverride: opts?.weaponOverride ?? null, suitOverride: opts?.suitOverride ?? null,
     equipOverrides: opts?.equipOverrides ? [...opts.equipOverrides] : [null, null, null, null],
+    tacticalItemId: null, prebattlePotionId: null,
     extraAtkPct: 0, extraElemDmg: 0, extraCritRate: 0, extraCritDmg: 0, extraUltCharge: 0, extraArtsIntensity: 0,
   };
 }
@@ -154,13 +155,15 @@ function buildResolvedCore(
   slot: SlotUserInput,
   solverChoice?: SlotGearChoice | null,
 ): SlotLoadoutInput & { operatorId: OperatorId } {
-  const { weaponOverride, suitOverride, equipOverrides, ...rest } = slot;
+  const { weaponOverride, suitOverride, equipOverrides, tacticalItemId, prebattlePotionId, ...rest } = slot;
   const fbWeapon = createNeutralWeaponId(slot.operatorId);
   const fbEquips = suitOverride && suitOverride !== "__scatter__"
     ? pickRecommendedEquipSetForSuit(slot, suitOverride)
     : createNeutralEquipIds(slot.operatorId);
   return {
     ...rest,
+    ...(tacticalItemId != null ? { tacticalItemId } : {}),
+    ...(prebattlePotionId != null ? { prebattlePotionId } : {}),
     skillLevels: [...slot.skillLevels], weaponRanks: [...slot.weaponRanks],
     weaponId: weaponOverride ?? solverChoice?.weaponId ?? fbWeapon,
     equipIds: [0, 1, 2, 3].map((i) => equipOverrides[i] ?? solverChoice?.equipIds[i] ?? fbEquips[i]) as [string, string, string, string],
@@ -217,6 +220,12 @@ export function lockResolvedIntoUserInput(slot: SlotUserInput, resolved: Resolve
 
 export function clearAllSlotOverrides(slot: SlotUserInput): SlotUserInput {
   return { ...slot, roleIntent: "auto", weaponOverride: null, suitOverride: null, equipOverrides: [null, null, null, null] };
+}
+
+export function hasExtraStats(slot: SlotUserInput): boolean {
+  return slot.extraAtkPct !== 0 || slot.extraElemDmg !== 0 ||
+    slot.extraCritRate !== 0 || slot.extraCritDmg !== 0 ||
+    slot.extraUltCharge !== 0 || slot.extraArtsIntensity !== 0;
 }
 
 export function countSlotOverrides(slot: SlotUserInput): number {

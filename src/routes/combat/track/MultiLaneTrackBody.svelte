@@ -5,6 +5,7 @@
   import ScrollArea from "#lib/components/ui/ScrollArea.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import { formatBuffKey, formatCueActionLabel, formatHitKey } from "#lib/i18n/combat-keys";
+  import { formatTacticalItemTriggerTitle } from "#lib/i18n/combat-consumables";
   import { formatBuffCoverageValue } from "#lib/i18n/combat-reports";
   import type {
     BuffCategory,
@@ -13,10 +14,11 @@
     InstructionActionKind,
     TierSolutionReport,
   } from "#lib/domains/combat/api.gen";
-  import { ELEMENT_COLORS, resolveCueSkillIcon } from "#lib/domains/combat/catalog";
+  import { ELEMENT_COLORS, getTacticalItemById, resolveCueSkillIcon } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { getSkillPicture } from "#lib/utils/assets/skills";
+  import { getItemPicture } from "#lib/utils/assets/items";
   import { formatWan } from "#lib/utils/format";
 
   import type { TrackRow } from "./track-rows";
@@ -114,9 +116,10 @@
       {const opSpans = $derived(ml.actorSpans.filter((a) => a.slot === slotIdx).slice().sort((a, b) => a.startElapsedMs - b.startElapsedMs))}
       {const slotChains = $derived(ml.controllerChains.filter((ch) => ch.slot === slotIdx))}
       {const slotHits = $derived(ml.hits.filter((h) => h.slot === slotIdx && (h.isAnchorHit || h.isReaction) && h.damage > 0))}
+      {const slotItems = $derived((solution.tacticalItemEvents ?? []).filter((event) => event.slot === slotIdx))}
       {const isController = $derived(slotIdx === solution.mainControlSlot)}
       {const hasRail = $derived(isController || slotChains.length > 0)}
-      <div class={["mlt-row", isController && "is-ctrl"]}>
+      <div class={["mlt-row", isController && "is-ctrl", slotItems.length > 0 && "has-items"]}>
         <div class={["mlt-lbl", hasRail && "is-tall"]}>
           <div class="mlt-lbl-op">
             <OperatorAvatar name={slot.operatorId} size="xs" />
@@ -156,6 +159,22 @@
               {#if sp.action === "pickup"}<Package size={11} />{:else}<EnhancedImg picture={iconPic} alt="" class="mlt-act-ic" />{/if}
               {#if isBar && w > 4}<span class="ef-trunc">{sp.pressNumber ? `#${sp.pressNumber} ` : ""}{spLabels.shortLabel}</span>{/if}
             </button>
+          {/each}
+          {#each slotItems as event, idx (event.landElapsedMs)}
+            {const item = $derived(getTacticalItemById(event.itemId))}
+            <span
+              class="mlt-item-cast"
+              style:left="{pctOfMs(event.triggerElapsedMs)}%"
+              style:width="{pctOfMs(event.landElapsedMs) - pctOfMs(event.triggerElapsedMs)}%"
+              aria-hidden="true"
+            ></span>
+            <span
+              class="mlt-item-land"
+              style:left="clamp(8px, {pctOfMs(event.landElapsedMs)}%, calc(100% - 8px))"
+              title={formatTacticalItemTriggerTitle(item?.name ?? event.itemId, event, idx + 1)}
+            >
+              <EnhancedImg picture={getItemPicture(item?.icon)} alt={item?.name ?? event.itemId} class="mlt-item-img" />
+            </span>
           {/each}
           {#if cursorSec != null}
             <span class="mlt-cursor" style:left="{Math.min(100, (cursorSec / totalSec) * 100)}%"></span>
@@ -205,6 +224,9 @@
   .mlt-dot { width: 6px; height: 6px; border-radius: 999px; flex-shrink: 0; }
   .mlt-track { position: relative; flex: 1; height: 2.125rem; cursor: pointer; overflow: hidden; }
   .mlt-track.is-tall { height: 2.85rem; }
+  .has-items .mlt-track, .has-items .mlt-lbl { height: 3.125rem; }
+  .has-items .is-tall { height: 3.85rem; }
+  .has-items .mlt-heavy, .has-items .mlt-hit { margin-bottom: 1rem; }
   .mlt-track--h6 { height: 1.5rem; }
   .mlt-track--h5 { height: 1.35rem; }
   .mlt-band { position: absolute; top: 2px; bottom: 2px; display: flex; align-items: center; overflow: hidden; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--border); background: var(--surface); font-size: 0.625rem; font-weight: 600; color: var(--ink-secondary); white-space: nowrap; }
@@ -222,6 +244,15 @@
   .mlt-act.is-spec { border-color: #c2662d; background: #2a1d15; color: #fdba74; }
   .mlt-act.is-sel { box-shadow: 0 0 0 2px var(--accent-bright); z-index: 5; }
   .mlt-act :global(.mlt-act-ic) { width: 13px; height: 13px; object-fit: contain; flex-shrink: 0; pointer-events: none; }
+  .mlt-item-cast {
+    position: absolute; bottom: 7px; height: 4px; border-radius: 2px;
+    background: color-mix(in srgb, var(--accent) 45%, transparent); pointer-events: none;
+  }
+  .mlt-item-land {
+    position: absolute; bottom: 1px; z-index: 2; display: grid; width: 16px; height: 16px; place-items: center;
+    transform: translateX(-50%); border: 1px solid var(--accent); border-radius: 50%; background: var(--surface);
+  }
+  .mlt-item-land :global(.mlt-item-img) { display: block; width: 13px; height: 13px; object-fit: contain; }
   .mlt-cursor { position: absolute; inset-block: 0; z-index: 7; width: 1.5px; background: var(--accent); pointer-events: none; }
   .mlt-buffs { border-top: 1px solid var(--border); }
   .mlt-bf-span { position: absolute; top: 2px; bottom: 2px; display: flex; align-items: center; overflow: hidden; border-radius: 2px; border: 1px solid; border-left-width: 2.5px; padding: 0 4px; font-size: 0.59rem; font-weight: 700; color: var(--ink); white-space: nowrap; }
