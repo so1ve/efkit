@@ -21,6 +21,7 @@ pub struct SpendIntervalAcc {
     pub base_combo_milli: i64,
     pub base_sp_convert_milli: i64,
     pub flat_milli: i64,
+    pub tactical_item_milli: i64,
 }
 
 impl SpendIntervalAcc {
@@ -49,6 +50,15 @@ pub struct SlotAccumStats {
     pub combo_casts: u32,
     pub ult_casts: u32,
     pub anomaly_procs: u32,
+    pub tactical_item_uses: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TacticalItemRuntime {
+    pub charges_left: u8,
+    pub in_flight: bool,
+    pub cooldown_until_ms: u32,
+    pub recover_at_ms: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -276,9 +286,10 @@ pub struct TargetWorldState {
     pub poise_max: f64,
     pub stagger_until_ms: u64,
     pub primary: TargetAuraState,
-    pub secondary: Option<TargetAuraState>,
+    // Single-target simulations never need the secondary aura.
+    pub secondary: Option<Box<TargetAuraState>>,
     pub break_stacks: u8,
-    pub burning: Option<Burning>,
+    pub burning: Option<Box<Burning>>,
     pub conduct_vuln: f64,
     pub corrupt_started_ms: u64,
     pub corrupt_initial: f64,
@@ -345,6 +356,7 @@ pub struct WorldState {
     pub slot0_elem: Elem,
     slots: [SlotWorldState; 4],
     slot_count: u8,
+    tactical_items: Option<Box<[TacticalItemRuntime; 4]>>,
     pub combo_prompts: [Option<ComboOpportunityInstance>; 4],
     pub buffs: Vec<BuffEntry>,
     pub active_fields: Vec<ActiveFieldInstance>,
@@ -355,6 +367,14 @@ pub struct WorldState {
 }
 
 impl WorldState {
+    pub fn tactical_items(&self) -> Option<&[TacticalItemRuntime; 4]> {
+        self.tactical_items.as_deref()
+    }
+
+    pub fn tactical_items_mut(&mut self) -> Option<&mut [TacticalItemRuntime; 4]> {
+        self.tactical_items.as_deref_mut()
+    }
+
     pub fn health(&self, idx: usize) -> Health {
         self.health
             .as_ref()
@@ -517,6 +537,15 @@ impl WorldState {
             slot0_elem,
             slots,
             slot_count,
+            tactical_items: squad.iter().any(|s| s.tactical_item.is_some()).then(|| {
+                Box::new(std::array::from_fn(|i| TacticalItemRuntime {
+                    charges_left: squad
+                        .get(i)
+                        .and_then(|s| s.tactical_item)
+                        .map_or(0, |item| item.max_charges),
+                    ..TacticalItemRuntime::default()
+                }))
+            }),
             combo_prompts: [None; 4],
             buffs: Vec::new(),
             active_fields: Vec::new(),
@@ -532,7 +561,7 @@ impl WorldState {
                 poise_max,
                 stagger_until_ms: 0,
                 primary: TargetAuraState::default(),
-                secondary: (target_count > 1).then(TargetAuraState::default),
+                secondary: (target_count > 1).then(Box::default),
                 break_stacks: 0,
                 burning: None,
                 conduct_vuln: 0.0,
@@ -686,7 +715,7 @@ impl WorldState {
             .attachments
             .retain(|a| a.expires_combat_ms > now_ms);
         for aura in
-            std::iter::once(&mut self.target.primary).chain(self.target.secondary.iter_mut())
+            std::iter::once(&mut self.target.primary).chain(self.target.secondary.as_deref_mut())
         {
             if aura.inflict_stacks > 0 && aura.inflict_until_ms <= now_ms {
                 aura.clear_inflict();
@@ -747,12 +776,16 @@ impl WorldState {
 
         if flat {
             sw.spend_acc.flat_milli += amount_milli;
+            if source == EnergySourceTag::TacticalItem {
+                sw.spend_acc.tactical_item_milli += amount_milli;
+            }
         } else {
             match source {
                 EnergySourceTag::Battle => sw.spend_acc.base_battle_milli += amount_milli,
                 EnergySourceTag::Combo => sw.spend_acc.base_combo_milli += amount_milli,
                 EnergySourceTag::SpConvert => sw.spend_acc.base_sp_convert_milli += amount_milli,
                 EnergySourceTag::TalentFlat => sw.spend_acc.flat_milli += amount_milli,
+                EnergySourceTag::TacticalItem => unreachable!("tactical item energy is flat"),
             }
         }
     }
@@ -890,7 +923,7 @@ impl WorldState {
             },
             target_frozen: self.target.primary.is_frozen(now),
             target_corrupt: self.target.primary.is_corrupt(now),
-            secondary_aura: self.target.secondary.map(|a| a.to_view(now)),
+            secondary_aura: self.target.secondary.as_deref().map(|a| a.to_view(now)),
             target_fracture: self.target.fracture_until_ms > now,
             target_slowed: self
                 .target
@@ -955,6 +988,7 @@ mod tests {
 
     #[test]
     fn world_and_slot_state_sizes_stay_compact() {
+        assert_eq!(std::mem::size_of::<TacticalItemRuntime>(), 12);
         assert_eq!(
             std::mem::size_of::<Option<TargetAuraState>>(),
             std::mem::size_of::<TargetAuraState>(),

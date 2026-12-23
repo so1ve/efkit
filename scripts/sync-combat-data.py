@@ -26,6 +26,7 @@ from _tablecfg import (
 
 SKILLS_IMG_DIR = ROOT / "src" / "lib" / "assets" / "images" / "skills"
 EQUIPS_IMG_DIR = ROOT / "src" / "lib" / "assets" / "images" / "equips"
+ITEMS_IMG_DIR = ROOT / "src" / "lib" / "assets" / "images" / "items"
 SKILL_ICON_BASE = "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/skillicon"
 EQUIP_ICON_BASES = (
     "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon",
@@ -69,6 +70,128 @@ def download_equip_png(icon_id: str) -> bool:
 
 def download_equip_part_png(icon_id: str) -> bool:
     return download_png_from_bases(icon_id, EQUIPS_IMG_DIR, EQUIP_PART_ICON_BASES)
+
+
+def download_item_png(icon_id: str) -> bool:
+    return download_png_from_bases(icon_id, ITEMS_IMG_DIR, EQUIP_ICON_BASES)
+
+
+POTION_OFFENSIVE_BUFFS = {
+    "buff_common_atk_buff_potion_1": "atkPct",
+    "buff_common_atk_buff_potion_2": "flatAtk",
+    "buff_common_dmg_up_potion_1": "allDmgBonus",
+    "buff_common_phydmg_up_potion_1": "physDmgBonus",
+    "buff_common_ctr_buff_potion_1": "critRate",
+    "buff_common_usprt_buff_potion_1": "ultChargeEff",
+    "buff_common_cdr_buff_potion_1": "comboCdMult",
+    "buff_common_mainattri_up_potion_1": "allAttrs",
+}
+POTION_CATEGORY_ORDER = ("atk", "dmg", "crit", "charge", "cdr", "attrs")
+
+
+def potion_category(stats: dict[str, float]) -> str:
+    if stats["comboCdMult"] < 1.0:
+        return "cdr"
+    if stats["ultChargeEff"] > 0:
+        return "charge"
+    if stats["allAttrs"] > 0:
+        return "attrs"
+    if stats["allDmgBonus"] > 0 or stats["physDmgBonus"] > 0:
+        if stats["atkPct"] > 0 and stats["allDmgBonus"] == stats["atkPct"]:
+            return "atk"
+        return "dmg"
+    if stats["atkPct"] > 0 or stats["flatAtk"] > 0:
+        return "atk"
+    return "crit"
+
+
+def compile_consumables(equip_items, use_items, items, tr):
+    def buff_value(buff):
+        return next(float(bb["value"]) for bb in buff["blackboard"] if bb["key"] == "value")
+
+    def item_ui(item_id):
+        item = items[item_id]
+        return {
+            "id": item_id,
+            "name": tr(item["name"]),
+            "rarity": int(item["rarity"]),
+            "icon": f"/images/items/{item['iconId']}.png",
+        }
+
+    tactical = []
+    for er in equip_items.values():
+        if er.get("condType") != 1:
+            continue
+        item_id = er["itemId"]
+        ur = use_items[item_id]
+        act = ur["useActions"][0]
+        mechanics = {
+            "id": item_id,
+            "thresholdRatio": float(er["condParams"][0]),
+            "energyRatio": round(buff_value(act["buffBBData"]), 6),
+            "isTeam": ur.get("targetNumType") == 1 or act.get("useType") == 3,
+            "charges": int(er.get("levelUpChargeCount") or er.get("chargeCount") or 3),
+            "castTimeMs": int(round(float(er.get("castTime", 2.0)) * 1000)),
+            "cooldownMs": int(round(float(er.get("cooldown", 3.0)) * 1000)),
+            "recoverTimeMs": int(round(float(er.get("recoverTime", 60.0)) * 1000)),
+            "recoverUpperCount": int(
+                er.get("levelUpRecoverUpperCount") or er.get("recoverUpperCount") or 1
+            ),
+        }
+        ui = {
+            **item_ui(item_id),
+            "thresholdRatio": mechanics["thresholdRatio"],
+            "energyRatio": mechanics["energyRatio"],
+            "isTeam": mechanics["isTeam"],
+            "charges": mechanics["charges"],
+            "castTimeSec": mechanics["castTimeMs"] / 1000,
+            "cooldownSec": mechanics["cooldownMs"] / 1000,
+            "recoverTimeSec": mechanics["recoverTimeMs"] / 1000,
+        }
+        tactical.append((mechanics, ui))
+    tactical.sort(key=lambda pair: (
+        pair[1]["isTeam"], -pair[1]["energyRatio"], -pair[1]["rarity"], pair[1]["id"]
+    ))
+
+    potions = []
+    for ur in use_items.values():
+        if not ur.get("isPersistentBuff"):
+            continue
+        stats = dict.fromkeys(POTION_OFFENSIVE_BUFFS.values(), 0.0)
+        stats.update(comboCdMult=1.0, defPct=0.0)
+        for act in ur["useActions"]:
+            buff = act["buffBBData"]
+            buff_id = buff["buffId"]
+            field = POTION_OFFENSIVE_BUFFS.get(buff_id)
+            if buff_id == "buff_common_def_buff_potion_3":
+                field = "defPct"
+            if field is None:
+                continue
+            value = buff_value(buff)
+            if field == "comboCdMult":
+                stats[field] *= value
+            else:
+                stats[field] += value
+        if not any(
+            stats[field] != (1.0 if field == "comboCdMult" else 0.0)
+            for field in POTION_OFFENSIVE_BUFFS.values()
+        ):
+            continue
+        item_id = ur["itemId"]
+        stats = {field: round(value, 6) for field, value in stats.items()}
+        potions.append((
+            {"id": item_id, **stats},
+            {
+                **item_ui(item_id),
+                "category": potion_category(stats),
+                "durationSec": float(ur["duration"]),
+                **stats,
+            },
+        ))
+    potions.sort(key=lambda pair: (
+        POTION_CATEGORY_ORDER.index(pair[1]["category"]), -pair[1]["rarity"], pair[1]["id"]
+    ))
+    return tactical, potions
 
 
 ATTR_TYPE_KEY = {
@@ -249,6 +372,8 @@ def main():
     equip_tbl = load_table("EquipTable")
     suit_tbl = load_table("EquipSuitTable")
     item_tbl = load_table("ItemTable")
+    equip_item_tbl = load_table("EquipItemTable")
+    use_item_tbl = load_table("UseItemTable")
     enemy_attr = load_table("EnemyAttributeTemplateTable")
 
     weapons_meta = load_weapons_meta()
@@ -257,6 +382,13 @@ def main():
 
     tr = make_translator(zh)
     identities = build_operator_identities(char_tbl, zh)
+    tactical_items, prebattle_potions = compile_consumables(
+        equip_item_tbl, use_item_tbl, item_tbl, tr
+    )
+    item_icon_ids = {
+        item_tbl[ui["id"]]["iconId"]
+        for _, ui in tactical_items + prebattle_potions
+    }
 
     # 1. Operators (all 36 canonical operators)
     solver_operators = {}
@@ -967,6 +1099,7 @@ def main():
         list(pool.map(download_skill_png, sorted(skill_icon_ids)))
         list(pool.map(download_equip_png, sorted(equip_icon_ids)))
         list(pool.map(download_equip_part_png, part_icon_ids))
+        list(pool.map(download_item_png, sorted(item_icon_ids)))
 
     solver_out = {
         "version": TABLE_VERSION,
@@ -984,6 +1117,8 @@ def main():
         "suits": solver_suits,
         "t4Equips": solver_t4_equips,
         "enemies": solver_enemies,
+        "tacticalItems": [mechanics for mechanics, _ in tactical_items],
+        "prebattlePotions": [mechanics for mechanics, _ in prebattle_potions],
     }
     ui_out = {
         "version": TABLE_VERSION,
@@ -992,6 +1127,8 @@ def main():
         "suits": ui_suits,
         "t4Equips": ui_t4_equips,
         "enemies": ui_enemies,
+        "tacticalItems": [ui for _, ui in tactical_items],
+        "prebattlePotions": [ui for _, ui in prebattle_potions],
     }
     atlas_out = {
         "version": TABLE_VERSION,

@@ -66,6 +66,18 @@ fn charge_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
         sw.stats.ult_casts.hash(&mut h);
         (sw.spend_acc.total_base_milli() / 5_000).hash(&mut h);
         (sw.spend_acc.flat_milli / 5_000).hash(&mut h);
+        if let Some(items) = stepper.world.tactical_items()
+            && squad[i].tactical_item.is_some()
+        {
+            let rt = &items[i];
+            (
+                rt.charges_left,
+                rt.in_flight,
+                u64::from(rt.cooldown_until_ms) > now_ms,
+                rt.recover_at_ms > 0,
+            )
+                .hash(&mut h);
+        }
         squad[i]
             .kit
             .state_dedup_hash(&sw.local_state, now_ms, &mut h);

@@ -534,6 +534,7 @@ impl<'a> SimStepper<'a> {
                         mv_opt.as_ref().and_then(|m| m.block),
                         Some(MoveBlock::InsufficientEnergy { .. })
                     )
+                    && !self.ctx.has_pending_tactical_energy(&self.world, slot_idx)
                 {
                     self.world.record_blocked_ult_attempt(slot_idx);
                     chosen_move = Err(if trace_enabled {
@@ -761,6 +762,7 @@ impl<'a> SimStepper<'a> {
             self.world.active_slots_mut()[slot_idx].combo_hit_pending = true;
         }
 
+        self.ctx.check_tactical_items(&mut self.world);
         if let Some((cin_start_el, cin_end_el)) =
             self.world.apply_cinematic_stop(mv.cinematic_stop_ms)
             && let Some(trace) = observers.trace_mut()

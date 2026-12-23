@@ -54,6 +54,8 @@ fn mk_op(key: &str, role: RoleIntent) -> SlotLoadoutInput {
         weapon_locked: false,
         equip_locked: [false; 4],
         locked_suit_id: None,
+        tactical_item_id: None,
+        prebattle_potion_id: None,
         extra_atk_pct: 0.0,
         extra_elem_dmg: 0.0,
         extra_crit_rate: 0.0,

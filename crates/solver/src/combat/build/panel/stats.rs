@@ -343,6 +343,8 @@ pub(crate) struct SlotPreGearBase {
     pub(crate) ult_charge_eff: f64,
     pub(crate) arts_intensity: f64,
     pub(crate) combo_cd_reduction: f64,
+    combo_cd_mult: f64,
+    def_pct: f64,
     pub(crate) poise_bonus: f64,
     pub(crate) broken_dmg_bonus: f64,
     pub(crate) normal_attack_dmg_bonus: f64,
@@ -532,6 +534,8 @@ impl SlotPreGearBase {
             ult_charge_eff: 1.0 + loadout.extra_ult_charge / 100.0,
             arts_intensity: loadout.extra_arts_intensity,
             combo_cd_reduction: 0.0,
+            combo_cd_mult: 1.0,
+            def_pct: 0.0,
             poise_bonus: 0.0,
             broken_dmg_bonus: 0.0,
             normal_attack_dmg_bonus: 0.0,
@@ -543,6 +547,28 @@ impl SlotPreGearBase {
             spell_dmg_bonus: 0.0,
             elem_dmg,
         };
+
+        if let Some(potion) = loadout
+            .prebattle_potion_id
+            .as_deref()
+            .and_then(|id| catalog.prebattle_potion_by_id(id))
+        {
+            base.permanent_atk_pct += potion.atk_pct;
+            base.flat_atk += potion.flat_atk;
+            base.all_dmg_bonus += potion.all_dmg_bonus;
+            base.elem_dmg[Elem::Physical.idx()] += potion.phys_dmg_bonus;
+            base.crit_rate += potion.crit_rate;
+            base.ult_charge_eff += potion.ult_charge_eff;
+            if potion.combo_cd_mult > 0.0 && potion.combo_cd_mult < 1.0 {
+                base.combo_cd_mult *= potion.combo_cd_mult;
+            }
+            if potion.all_attrs != 0.0 {
+                for attr in &mut base.raw_attrs {
+                    *attr += potion.all_attrs;
+                }
+            }
+            base.def_pct += potion.def_pct;
+        }
 
         // Cross-operator passive field auras (strictly via OperatorKit::team_panel_aura)
         let mut applied_aura_sources = 0u16;
@@ -838,7 +864,18 @@ pub fn compute_single_slot_panel(
         (base_atk_total * (1.0 + st.permanent_atk_pct) + st.flat_atk) * (1.0 + ability_atk_scalar);
 
     st.hp += (final_attrs[0] as f64) * bc.efficiency_of_str;
-    let total_def = equip_def + ((st.extra_def + passives.defense).round() as i32);
+    let total_def = if st.def_pct != 0.0 {
+        ((f64::from(equip_def) + st.extra_def + passives.defense) * (1.0 + st.def_pct))
+            .max(0.0)
+            .round() as i32
+    } else {
+        equip_def + ((st.extra_def + passives.defense).round() as i32)
+    };
+    let effective_combo_cd_reduction = if st.combo_cd_mult == 1.0 {
+        st.combo_cd_reduction
+    } else {
+        1.0 - (1.0 - st.combo_cd_reduction) * st.combo_cd_mult
+    };
     let max_res_frac = (bc.max_resistance / 100.0).clamp(0.0, 0.99);
     let phys_res = ((final_attrs[1] as f64) * bc.efficiency_of_agi).clamp(0.0, max_res_frac);
     let spell_res = ((final_attrs[2] as f64) * bc.efficiency_of_wisd).clamp(0.0, max_res_frac);
@@ -887,7 +924,7 @@ pub fn compute_single_slot_panel(
         effective_ult_cost,
         potential_combo_cd_delta: st.potential_combo_cd_delta,
         arts_intensity: st.arts_intensity.round() as i32,
-        combo_cd_reduction: st.combo_cd_reduction,
+        combo_cd_reduction: effective_combo_cd_reduction,
         poise_bonus: st.poise_bonus,
         broken_dmg_bonus: st.broken_dmg_bonus,
         heal_output_bonus: st.heal_output_bonus,

@@ -347,6 +347,7 @@ pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
     CombatReplayResponse {
         ok: true,
         error: None,
+        tactical_item_events: report.tactical_item_events.clone(),
         report: Some(report),
         comparison,
     }

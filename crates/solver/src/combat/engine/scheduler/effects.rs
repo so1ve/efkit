@@ -980,6 +980,10 @@ impl<'a> SchedulerCtx<'a> {
                 }
                 WorldEffect::LockSelfEnergyGain { until_combat_ms } => {
                     world.active_slots_mut()[slot_idx].energy_lock_until_ms = until_combat_ms;
+                    // The lock can start on a delayed cue after the ultimate spends its energy.
+                    if until_combat_ms > world.clock.combat_ms {
+                        self.cancel_tactical_item_cast(world, slot_idx);
+                    }
                 }
                 WorldEffect::ArmOneShotAllySpRefund {
                     elem_mask,

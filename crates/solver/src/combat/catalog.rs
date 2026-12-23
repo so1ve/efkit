@@ -613,6 +613,35 @@ pub struct CatalogEnemy {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CatalogTacticalItem {
+    pub id: String,
+    pub threshold_ratio: f64,
+    pub energy_ratio: f64,
+    pub is_team: bool,
+    pub charges: u8,
+    pub cast_time_ms: u32,
+    pub cooldown_ms: u32,
+    pub recover_time_ms: u32,
+    pub recover_upper_count: u8,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogPrebattlePotion {
+    pub id: String,
+    pub atk_pct: f64,
+    pub flat_atk: f64,
+    pub all_dmg_bonus: f64,
+    pub phys_dmg_bonus: f64,
+    pub crit_rate: f64,
+    pub ult_charge_eff: f64,
+    pub combo_cd_mult: f64,
+    pub all_attrs: f64,
+    pub def_pct: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RawCombatCatalog {
     pub version: String,
     pub battle_const: BattleConst,
@@ -621,11 +650,17 @@ pub struct RawCombatCatalog {
     pub suits: FxHashMap<String, CatalogSuit>,
     pub t4_equips: Vec<CatalogEquip>,
     pub enemies: Vec<CatalogEnemy>,
+    #[serde(default)]
+    pub tactical_items: Vec<CatalogTacticalItem>,
+    #[serde(default)]
+    pub prebattle_potions: Vec<CatalogPrebattlePotion>,
 }
 
 pub struct CombatCatalogIndex {
     pub raw: RawCombatCatalog,
     op_id_by_alias: FxHashMap<String, String>,
+    tactical_item_idx_by_id: FxHashMap<String, usize>,
+    prebattle_potion_idx_by_id: FxHashMap<String, usize>,
     pub equip_idx_by_id: FxHashMap<String, usize>,
     pub equips_by_part: [Vec<usize>; 3],
     pub active_suit_ids: Vec<String>,
@@ -692,9 +727,24 @@ impl CombatCatalogIndex {
             .collect();
         active_suit_ids.sort();
 
+        let tactical_item_idx_by_id = raw
+            .tactical_items
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| (item.id.clone(), idx))
+            .collect();
+        let prebattle_potion_idx_by_id = raw
+            .prebattle_potions
+            .iter()
+            .enumerate()
+            .map(|(idx, potion)| (potion.id.clone(), idx))
+            .collect();
+
         Ok(Self {
             raw,
             op_id_by_alias,
+            tactical_item_idx_by_id,
+            prebattle_potion_idx_by_id,
             equip_idx_by_id,
             equips_by_part,
             active_suit_ids,
@@ -733,6 +783,16 @@ impl CombatCatalogIndex {
     #[inline]
     pub fn enemy_by_id(&self, id: &str) -> Option<&CatalogEnemy> {
         self.raw.enemies.iter().find(|e| e.id == id)
+    }
+
+    pub fn tactical_item_by_id(&self, id: &str) -> Option<&CatalogTacticalItem> {
+        let &idx = self.tactical_item_idx_by_id.get(id)?;
+        self.raw.tactical_items.get(idx)
+    }
+
+    pub fn prebattle_potion_by_id(&self, id: &str) -> Option<&CatalogPrebattlePotion> {
+        let &idx = self.prebattle_potion_idx_by_id.get(id)?;
+        self.raw.prebattle_potions.get(idx)
     }
 
     pub fn enemy_hp(&self, enemy_id: &str, level: u8) -> f64 {

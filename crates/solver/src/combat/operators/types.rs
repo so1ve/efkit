@@ -97,6 +97,7 @@ pub enum EnergySourceTag {
     Combo,
     SpConvert,
     TalentFlat,
+    TacticalItem,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

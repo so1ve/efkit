@@ -1,9 +1,53 @@
 use crate::combat::api::{
     AuditIssueCode, AuditIssueReport, AuditSeverity, BuffCategory, BuffCoverageSpan,
     ChainStageSpan, ChargeStatusCode, ComparisonNote, CoverageWarning, CueInstructionReport,
-    DamageWindowEnd, DroppedBuffEntry, HitTickReport, InstructionActionKind, OperatorDiffRow,
-    ProgramComparisonReport, SectionKind, SlotChargeReport, TierKey, TierSolutionReport,
+    DamageWindowEnd, DroppedBuffEntry, HitTickReport, InstructionActionKind, LimitingCastKind,
+    OperatorDiffRow, ProgramComparisonReport, ScenarioMode, SectionKind, SlotChargeReport, TierKey,
+    TierSolutionReport,
 };
+use crate::combat::engine::world::WorldState;
+
+use super::energy::required_eff_without_tactical;
+
+pub(super) fn audit_tactical_item_charges(
+    scenario: ScenarioMode,
+    world: &WorldState,
+    charge_reports: &[SlotChargeReport],
+    issues: &mut Vec<AuditIssueReport>,
+) {
+    if scenario != ScenarioMode::Sustained {
+        return;
+    }
+    for (cr, sw) in charge_reports.iter().zip(world.active_slots()) {
+        if cr.tactical_item_energy <= 0.0
+            || cr.status.is_shortfall()
+            || cr.required_eff > cr.actual_eff
+            || !matches!(
+                cr.limiting_cast,
+                LimitingCastKind::FirstCycle | LimitingCastKind::NthCast { .. }
+            )
+        {
+            continue;
+        }
+        let required = required_eff_without_tactical(sw, cr.limiting_cast);
+        if required.is_none_or(|eff| eff > cr.actual_eff) {
+            issues.push(AuditIssueReport {
+                code: AuditIssueCode::TacticalItemFiniteCharges,
+                severity: AuditSeverity::Info,
+                slot: Some(cr.slot),
+                operator_id: Some(cr.operator_id.clone()),
+                program_index: None,
+                press_number: None,
+                action_key: None,
+                block_reason: None,
+                coverage_warning: None,
+                limiting_cast: Some(cr.limiting_cast),
+                value_a: Some(f64::from(cr.tactical_item_uses)),
+                value_b: required.map(|eff| eff * 100.0),
+            });
+        }
+    }
+}
 
 /// Computes remaining buff/vulnerability/pool slack (in ms) for each instruction and flags dropped coverages on multi-hit payoffs.
 pub fn audit_coverage_and_slack(

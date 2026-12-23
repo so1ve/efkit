@@ -2,7 +2,9 @@ use crate::combat::api::{
     ChargeStatusCode, InstructionActionKind, LimitingCastKind, ProgramInstruction, ResolvedRole,
     ScenarioMode, SlotChargeReport,
 };
-use crate::combat::engine::world::{SpendIntervalAcc, SquadSlotStatic, WorldState};
+use crate::combat::engine::world::{
+    CompletedSpendInterval, SlotWorldState, SpendIntervalAcc, SquadSlotStatic, WorldState,
+};
 use crate::combat::operators::instruction_matches_operator;
 
 /// Baseline charge needs no extra gear. A tier's reserve is a scoring
@@ -33,6 +35,40 @@ fn required_eff(cost: i64, acc: &SpendIntervalAcc) -> Option<f64> {
     } else {
         (base > 0).then(|| (needed as f64 / base as f64).max(1.0))
     }
+}
+
+fn limiting_completed_interval(
+    sw: &SlotWorldState,
+) -> Option<(&CompletedSpendInterval, Option<f64>)> {
+    sw.ult_intervals
+        .iter()
+        .map(|iv| (iv, required_eff(iv.ult_cost_milli, &iv.acc)))
+        .max_by(|a, b| {
+            a.1.unwrap_or(f64::INFINITY)
+                .total_cmp(&b.1.unwrap_or(f64::INFINITY))
+        })
+}
+
+pub(super) fn required_eff_without_tactical(
+    sw: &SlotWorldState,
+    limiting_cast: LimitingCastKind,
+) -> Option<f64> {
+    let (cost, acc) = match limiting_cast {
+        LimitingCastKind::NthCast { .. } => {
+            let (iv, _) =
+                limiting_completed_interval(sw).expect("limiting cast must have an interval");
+            (iv.ult_cost_milli, &iv.acc)
+        }
+        LimitingCastKind::FirstCycle => (sw.ult_cost_milli, &sw.spend_acc),
+        _ => unreachable!("only a limiting charge interval has an efficiency requirement"),
+    };
+    required_eff(
+        cost,
+        &SpendIntervalAcc {
+            flat_milli: acc.flat_milli - acc.tactical_item_milli,
+            ..*acc
+        },
+    )
 }
 
 pub fn compute_slot_charge_reports(
@@ -85,15 +121,7 @@ pub fn program_charge_reports(
             && !blocked;
         let (acc, limiting_cast, required) = if hot_start {
             (&sw.spend_acc, LimitingCastKind::HotStartFirst, Some(1.0))
-        } else if let Some((iv, req)) = sw
-            .ult_intervals
-            .iter()
-            .map(|iv| (iv, required_eff(iv.ult_cost_milli, &iv.acc)))
-            .max_by(|a, b| {
-                a.1.unwrap_or(f64::INFINITY)
-                    .total_cmp(&b.1.unwrap_or(f64::INFINITY))
-            })
-        {
+        } else if let Some((iv, req)) = limiting_completed_interval(sw) {
             (
                 &iv.acc,
                 LimitingCastKind::NthCast {
@@ -146,6 +174,8 @@ pub fn program_charge_reports(
             base_from_combo: acc.base_combo_milli as f64 / 1000.0,
             base_from_sp_convert: acc.base_sp_convert_milli as f64 / 1000.0,
             flat_energy: acc.flat_milli as f64 / 1000.0,
+            tactical_item_energy: acc.tactical_item_milli as f64 / 1000.0,
+            tactical_item_uses: sw.stats.tactical_item_uses,
             accepts_sp_convert: s.accepts_sp_convert,
         });
     }

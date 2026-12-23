@@ -1,3 +1,4 @@
+mod consumables;
 mod operators_ak;
 mod operators_lz;
 
@@ -31,6 +32,8 @@ pub fn input(key: &str) -> SlotLoadoutInput {
         weapon_locked: false,
         equip_locked: [false; 4],
         locked_suit_id: None,
+        tactical_item_id: None,
+        prebattle_potion_id: None,
         extra_atk_pct: 0.0,
         extra_elem_dmg: 0.0,
         extra_crit_rate: 0.0,
@@ -379,10 +382,10 @@ fn infliction_refresh_and_expiry_apply_to_both_auras() {
         w.advance_combat_time(19999);
     }
     assert_eq!(w.target.primary.inflict_stacks, 2);
-    assert_eq!(w.target.secondary.unwrap().inflict_stacks, 2);
+    assert_eq!(w.target.secondary.as_ref().unwrap().inflict_stacks, 2);
     w.advance_combat_time(1);
     assert_eq!(w.target.primary.inflict_elem, None);
-    assert_eq!(w.target.secondary.unwrap().inflict_stacks, 0);
+    assert_eq!(w.target.secondary.as_ref().unwrap().inflict_stacks, 0);
     let mut trace = TraceSink::default();
     apply(
         &mut w,

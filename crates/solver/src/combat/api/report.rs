@@ -155,6 +155,10 @@ pub struct SlotChargeReport {
     pub base_from_combo: f64,
     pub base_from_sp_convert: f64,
     pub flat_energy: f64,
+    #[serde(default)]
+    pub tactical_item_energy: f64,
+    #[serde(default)]
+    pub tactical_item_uses: u8,
     pub accepts_sp_convert: bool,
 }
 
@@ -174,6 +178,8 @@ impl Default for SlotChargeReport {
             base_from_combo: 0.0,
             base_from_sp_convert: 0.0,
             flat_energy: 0.0,
+            tactical_item_energy: 0.0,
+            tactical_item_uses: 0,
             accepts_sp_convert: true,
         }
     }
@@ -415,6 +421,7 @@ pub enum AuditIssueCode {
     CoverageSlackInfo,
     ChargeDeficit,
     ChargeUnreachable,
+    TacticalItemFiniteCharges,
     SpOverflow,
     HealthyWithCoverage,
     HealthyClean,
@@ -566,6 +573,27 @@ pub enum CycleSummaryKind {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub struct TacticalItemTriggerReport {
+    pub slot: u8,
+    pub operator_id: String,
+    pub item_id: String,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub trigger_elapsed_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub trigger_combat_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub land_elapsed_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub land_combat_ms: u64,
+    pub energy_ratio: f64,
+    pub is_team: bool,
+    pub charge_index: u8,
+    pub charges_max: u8,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct TierSolutionReport {
     pub tier: TierKey,
     pub feasible: bool,
@@ -579,6 +607,8 @@ pub struct TierSolutionReport {
     pub squad_loadout: Vec<SlotGearChoice>,
     pub panels: Vec<OperatorPanelReport>,
     pub charge_by_slot: Vec<SlotChargeReport>,
+    #[serde(default)]
+    pub tactical_item_events: Vec<TacticalItemTriggerReport>,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub elapsed_ms: u64,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]

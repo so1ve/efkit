@@ -11,7 +11,7 @@ use crate::combat::engine::scheduler::{
     SimulationResult, execute_program, execute_program_observed,
 };
 use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::report::audit::audit_coverage_and_slack;
+use crate::combat::report::audit::{audit_coverage_and_slack, audit_tactical_item_charges};
 use crate::combat::report::energy::program_charge_reports;
 use crate::combat::report::mastery::{MasteryPriorityCtx, compute_squad_mastery_priorities};
 
@@ -328,7 +328,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
     let mut hits = trace.hits;
     let buff_spans = trace.buff_spans;
     let sp_overflow = (sim.world.sp_overflow_total_milli as f64) / 1000.0;
-    let (tightest_slack_ms, issues) = audit_coverage_and_slack(
+    let (tightest_slack_ms, mut issues) = audit_coverage_and_slack(
         tier,
         &mut cues,
         &mut hits,
@@ -337,6 +337,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         &charge_by_slot,
         sp_overflow,
     );
+    audit_tactical_item_charges(scenario, &sim.world, &charge_by_slot, &mut issues);
 
     let total_damage = sim.world.total_damage;
     let (sections, charge_repeat_count, has_tail_variation) =
@@ -524,6 +525,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         squad_loadout,
         panels,
         charge_by_slot,
+        tactical_item_events: trace.tactical_item_events,
         elapsed_ms,
         combat_ms,
         total_damage,

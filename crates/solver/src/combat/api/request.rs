@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     CombatError, DerivedPolicyEntry, DerivedPolicyMeta, ElemResMap, GearScope, OperatorPanelReport,
-    ProgramComparisonReport, ResolvedRole, RoleIntent, ScenarioMode, SlotRoleReport, TierKey,
-    TierSolutionReport,
+    ProgramComparisonReport, ResolvedRole, RoleIntent, ScenarioMode, SlotRoleReport,
+    TacticalItemTriggerReport, TierKey, TierSolutionReport,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +77,12 @@ pub struct SlotLoadoutInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub locked_suit_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub tactical_item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub prebattle_potion_id: Option<String>,
     #[serde(default)]
     pub equip_locked: [bool; 4],
     #[serde(default)]
@@ -320,6 +326,8 @@ pub struct CombatReplayResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub comparison: Option<ProgramComparisonReport>,
+    #[serde(default)]
+    pub tactical_item_events: Vec<TacticalItemTriggerReport>,
 }
 
 impl CombatReplayResponse {
@@ -329,6 +337,7 @@ impl CombatReplayResponse {
             error: Some(error),
             report: None,
             comparison: None,
+            tactical_item_events: Vec::new(),
         }
     }
 }

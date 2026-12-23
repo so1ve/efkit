@@ -6,6 +6,36 @@ use crate::combat::operators::{
     CompileView, CompiledKitEnum, WorldView, compile_discovered_kit, query_operator_stances,
 };
 
+#[derive(Clone, Copy, Debug)]
+pub struct CompiledTacticalItem {
+    pub id: &'static str,
+    pub threshold_ratio_milli: u16,
+    pub energy_ratio_milli: u16,
+    pub is_team: bool,
+    pub max_charges: u8,
+    pub cast_time_ms: u32,
+    pub cooldown_ms: u32,
+    pub recover_time_ms: u32,
+    pub recover_upper_count: u8,
+}
+
+impl CompiledTacticalItem {
+    fn from_loadout(loadout: &SlotLoadoutInput) -> Option<Self> {
+        let item = CATALOG.tactical_item_by_id(loadout.tactical_item_id.as_deref()?)?;
+        Some(Self {
+            id: &item.id,
+            threshold_ratio_milli: (item.threshold_ratio * 1000.0).round() as u16,
+            energy_ratio_milli: (item.energy_ratio * 1000.0).round() as u16,
+            is_team: item.is_team,
+            max_charges: item.charges,
+            cast_time_ms: item.cast_time_ms,
+            cooldown_ms: item.cooldown_ms,
+            recover_time_ms: item.recover_time_ms,
+            recover_upper_count: item.recover_upper_count,
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct SquadSlotStatic {
     pub slot: u8,
@@ -19,6 +49,7 @@ pub struct SquadSlotStatic {
     pub finisher_mult: Option<f64>,
     pub plunge_elem: Elem,
     pub accepts_sp_convert: bool,
+    pub tactical_item: Option<CompiledTacticalItem>,
 }
 
 impl SquadSlotStatic {
@@ -121,6 +152,7 @@ pub fn compile_squad_static(
             finisher_mult: cat_op.finisher_mult(input.skill_levels[0]),
             plunge_elem,
             accepts_sp_convert,
+            tactical_item: CompiledTacticalItem::from_loadout(input),
         });
     }
     out
@@ -136,6 +168,7 @@ pub struct PreCompiledSlotTemplate {
     pub finisher_mult: Option<f64>,
     pub plunge_elem: Elem,
     pub accepts_sp_convert: bool,
+    pub tactical_item: Option<CompiledTacticalItem>,
 }
 
 impl PreCompiledSlotTemplate {
@@ -230,6 +263,7 @@ impl PreCompiledSquadTemplate {
                 finisher_mult: cat_op.finisher_mult(input.skill_levels[0]),
                 plunge_elem,
                 accepts_sp_convert,
+                tactical_item: CompiledTacticalItem::from_loadout(input),
             });
         }
 
@@ -264,6 +298,7 @@ impl PreCompiledSquadTemplate {
                 finisher_mult: tmpl.finisher_mult,
                 plunge_elem: tmpl.plunge_elem,
                 accepts_sp_convert: tmpl.accepts_sp_convert,
+                tactical_item: tmpl.tactical_item,
             });
         }
         out

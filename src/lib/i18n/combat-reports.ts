@@ -245,6 +245,14 @@ export function formatAuditIssue(issue: AuditIssueReport): {
         title: `${actorName} 无法攒满终结技能量`,
         detail: "本轮没有受充能效率加成的回能，固定回能不足以施放终结技",
       };
+    case "tactical_item_finite_charges":
+      return {
+        category: "战术道具",
+        title: `${actorName} 依赖战术道具回能`,
+        detail: issue.valueB == null
+          ? "道具次数有限，耗尽后无法攒满终结技能量"
+          : `道具次数有限，耗尽后需要 ${issue.valueB.toFixed(1)}% 充能效率`,
+      };
     case "charge_deficit": {
       const actual = (issue.valueA ?? 0).toFixed(1);
       const req = (issue.valueB ?? 0).toFixed(1);

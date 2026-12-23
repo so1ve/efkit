@@ -1,7 +1,9 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use crate::combat::api::{ChainStageSpan, Elem, ProgramInstruction, ScenarioMode, TargetInput};
+use crate::combat::api::{
+    ChainStageSpan, Elem, ProgramInstruction, ScenarioMode, TacticalItemTriggerReport, TargetInput,
+};
 use crate::combat::engine::damage::{
     BuffOrigin, DamageKind, FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage,
     upsert_buff,
@@ -9,7 +11,7 @@ use crate::combat::engine::damage::{
 use crate::combat::engine::observers::{SimObservers, TraceSink};
 use crate::combat::engine::world::{MAX_SP_MILLI, SquadSlotStatic, WorldState};
 use crate::combat::operators::{
-    CombatFact, EffectEmitter, HitOrder, HitSkillKind, LocalCueEnum, MoveList,
+    CombatFact, EffectEmitter, EnergySourceTag, HitOrder, HitSkillKind, LocalCueEnum, MoveList,
 };
 
 use super::SimulationResult;
@@ -26,6 +28,12 @@ pub(super) enum EventPayload {
         amount: f64,
     },
     EnemyCharge,
+    TacticalItemFinish {
+        slot: u8,
+        trigger_elapsed_ms: u64,
+        trigger_combat_ms: u64,
+        charge_index: u8,
+    },
     AttackStageHit {
         chain_gen: u32,
         slot: u8,
@@ -348,6 +356,79 @@ impl<'a> SchedulerCtx<'a> {
         })
     }
 
+    pub(super) fn has_pending_tactical_energy(&self, world: &WorldState, slot_idx: usize) -> bool {
+        self.squad[slot_idx].accepts_sp_convert
+            && world.tactical_items().is_some_and(|items| {
+                self.squad
+                    .iter()
+                    .zip(items)
+                    .enumerate()
+                    .any(|(i, (slot, rt))| {
+                        rt.in_flight
+                            && (i == slot_idx
+                                || slot.tactical_item.is_some_and(|item| item.is_team))
+                    })
+            })
+    }
+
+    pub(super) fn check_tactical_items(&mut self, world: &mut WorldState) {
+        if world.tactical_items().is_none() {
+            return;
+        }
+        let now = world.clock.combat_ms;
+        let trigger_elapsed_ms = world.clock.elapsed_ms;
+        for (i, slot) in self.squad.iter().enumerate() {
+            let Some(item) = slot.tactical_item else {
+                continue;
+            };
+            let energy_lock_until_ms = world.active_slots()[i].energy_lock_until_ms;
+            let rt = &mut world.tactical_items_mut().unwrap()[i];
+            if rt.charges_left == 0 && rt.recover_at_ms > 0 && now >= u64::from(rt.recover_at_ms) {
+                rt.charges_left = item.recover_upper_count.min(item.max_charges);
+                rt.recover_at_ms = 0;
+            }
+            if !slot.accepts_sp_convert
+                || now < energy_lock_until_ms
+                || rt.in_flight
+                || rt.charges_left == 0
+                || now < u64::from(rt.cooldown_until_ms)
+                || world.effective_energy_milli(i).saturating_mul(1000)
+                    >= world.active_slots()[i]
+                        .ult_cost_milli
+                        .saturating_mul(i64::from(item.threshold_ratio_milli))
+            {
+                continue;
+            }
+            let rt = &mut world.tactical_items_mut().unwrap()[i];
+            rt.in_flight = true;
+            rt.charges_left -= 1;
+            self.push_event(
+                now + u64::from(item.cast_time_ms),
+                12,
+                EventPayload::TacticalItemFinish {
+                    slot: i as u8,
+                    trigger_elapsed_ms,
+                    trigger_combat_ms: now,
+                    charge_index: item.max_charges - rt.charges_left,
+                },
+            );
+        }
+    }
+
+    pub(super) fn cancel_tactical_item_cast(&mut self, world: &mut WorldState, slot_idx: usize) {
+        if let Some(items) = world.tactical_items_mut()
+            && items[slot_idx].in_flight
+        {
+            let rt = &mut items[slot_idx];
+            rt.in_flight = false;
+            rt.charges_left += 1;
+            self.queue.retain(|ev| {
+                !matches!(ev.payload, EventPayload::TacticalItemFinish { slot, .. }
+                    if usize::from(slot) == slot_idx)
+            });
+        }
+    }
+
     pub(super) fn fire_due_events_at_now(
         &mut self,
         world: &mut WorldState,
@@ -360,15 +441,16 @@ impl<'a> SchedulerCtx<'a> {
         {
             self.end_takeover(world, observers.trace_mut());
         }
-        if let Some(burn) = world.target.burning
-            && burn.next_tick_ms.get() == now
+        if let Some(tick) = world.target.burning.as_deref_mut()
+            && tick.next_tick_ms.get() == now
         {
+            let burn = *tick;
             let level = world.target.primary.burning_level;
-            world.target.burning = (now + 1_000 <= world.target.primary.burning_until_ms)
-                .then_some(crate::combat::engine::world::Burning {
-                    next_tick_ms: std::num::NonZeroU64::new(now + 1_000).unwrap(),
-                    ..burn
-                });
+            if now + 1_000 <= world.target.primary.burning_until_ms {
+                tick.next_tick_ms = std::num::NonZeroU64::new(now + 1_000).unwrap();
+            } else {
+                world.target.burning = None;
+            }
             let hit = HitOrder::new(
                 Elem::Fire,
                 0.12 * (1.0 + f64::from(level)) * burn.enh_rate,
@@ -401,6 +483,66 @@ impl<'a> SchedulerCtx<'a> {
             }
             let ev = self.queue.pop().unwrap();
             match ev.payload {
+                EventPayload::TacticalItemFinish {
+                    slot,
+                    trigger_elapsed_ms,
+                    trigger_combat_ms,
+                    charge_index,
+                } => {
+                    let slot_idx = usize::from(slot);
+                    let holder = &self.squad[slot_idx];
+                    let item = holder
+                        .tactical_item
+                        .expect("tactical item must be equipped");
+                    let sw = &mut world.active_slots_mut()[slot_idx];
+                    sw.stats.tactical_item_uses = sw.stats.tactical_item_uses.saturating_add(1);
+                    let rt = &mut world.tactical_items_mut().unwrap()[slot_idx];
+                    rt.in_flight = false;
+                    rt.cooldown_until_ms =
+                        (now + u64::from(item.cooldown_ms)).min(u64::from(u32::MAX)) as u32;
+                    if rt.charges_left == 0
+                        && item.recover_upper_count > 0
+                        && item.recover_time_ms > 0
+                    {
+                        rt.recover_at_ms =
+                            (now + u64::from(item.recover_time_ms)).min(u64::from(u32::MAX)) as u32;
+                    }
+                    let recipients = if item.is_team {
+                        0..self.squad.len()
+                    } else {
+                        slot_idx..slot_idx + 1
+                    };
+                    for i in recipients {
+                        if self.squad[i].accepts_sp_convert {
+                            let amount = world.active_slots()[i].ult_cost_milli
+                                * i64::from(item.energy_ratio_milli)
+                                / 1000;
+                            world.grant_energy(
+                                i,
+                                self.squad,
+                                amount,
+                                true,
+                                EnergySourceTag::TacticalItem,
+                            );
+                        }
+                    }
+                    if let Some(trace) = observers.trace_mut() {
+                        trace.tactical_item_events.push(TacticalItemTriggerReport {
+                            slot: holder.slot,
+                            operator_id: holder.operator_id.to_string(),
+                            item_id: item.id.to_string(),
+                            trigger_elapsed_ms,
+                            trigger_combat_ms,
+                            land_elapsed_ms: world.clock.elapsed_ms,
+                            land_combat_ms: now,
+                            energy_ratio: f64::from(item.energy_ratio_milli) / 1000.0,
+                            is_team: item.is_team,
+                            charge_index,
+                            charges_max: item.max_charges,
+                        });
+                        world.record_hud_keyframe(self.squad, trace);
+                    }
+                }
                 EventPayload::TeamHeal { healer, amount } => {
                     let mut facts = Vec::new();
                     for recipient in 0..self.squad.len() {
@@ -747,6 +889,7 @@ impl<'a> SchedulerCtx<'a> {
                 }
             }
         }
+        self.check_tactical_items(world);
     }
 
     pub(super) fn step_forward_until_next_tick(
@@ -771,7 +914,7 @@ impl<'a> SchedulerCtx<'a> {
             return false;
         }
 
-        if let Some(burn) = world.target.burning {
+        if let Some(burn) = &world.target.burning {
             target_ms = target_ms.min(burn.next_tick_ms.get());
         }
         if let Some(top) = self.queue.peek() {
@@ -786,7 +929,25 @@ impl<'a> SchedulerCtx<'a> {
         {
             target_ms = target_ms.min(until);
         }
+        let tactical_items = world.tactical_items();
         for (i, sw) in world.active_slots().iter().enumerate() {
+            if let Some(items) = tactical_items
+                && self.squad[i].tactical_item.is_some()
+            {
+                let rt = &items[i];
+                if rt.charges_left == 0 {
+                    let recover_at = u64::from(rt.recover_at_ms);
+                    if recover_at > now {
+                        target_ms = target_ms.min(recover_at);
+                    }
+                } else if !rt.in_flight {
+                    for ready_at in [u64::from(rt.cooldown_until_ms), sw.energy_lock_until_ms] {
+                        if ready_at > now {
+                            target_ms = target_ms.min(ready_at);
+                        }
+                    }
+                }
+            }
             if sw.actor_busy_until_ms > now {
                 target_ms = target_ms.min(sw.actor_busy_until_ms);
             }
@@ -910,6 +1071,7 @@ impl<'a> SimStepper<'a> {
             ctx.push_event(ENEMY_ATTACK_PERIOD_MS, 15, EventPayload::EnemyAttack);
         }
         ctx.ensure_controller_attacking(&world, observers.trace_mut());
+        ctx.check_tactical_items(&mut world);
 
         Self {
             world,
@@ -1088,6 +1250,7 @@ impl<'a> SimStepper<'a> {
                                     drains_tail: true,
                                     ..
                                 } | EventPayload::PlungeHit { .. }
+                                    | EventPayload::TacticalItemFinish { .. }
                             )
                         {
                             needed_until = needed_until.max(ev.at_combat_ms);

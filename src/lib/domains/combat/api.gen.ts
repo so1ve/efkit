@@ -4,7 +4,7 @@ export type ActorActionSpan = { slot: number, operatorId: string, programIndex: 
 
 export type AttrKey = "str" | "agi" | "wisd" | "will";
 
-export type AuditIssueCode = "action_blocked" | "buff_coverage_dropped" | "tight_coverage_slack" | "coverage_slack_info" | "charge_deficit" | "charge_unreachable" | "sp_overflow" | "healthy_with_coverage" | "healthy_clean";
+export type AuditIssueCode = "action_blocked" | "buff_coverage_dropped" | "tight_coverage_slack" | "coverage_slack_info" | "charge_deficit" | "charge_unreachable" | "tactical_item_finite_charges" | "sp_overflow" | "healthy_with_coverage" | "healthy_clean";
 
 export type AuditIssueReport = { code: AuditIssueCode, severity: AuditSeverity, slot?: number, operatorId?: string, programIndex?: number, pressNumber?: number, actionKey?: string, blockReason?: MoveBlockReason, coverageWarning?: CoverageWarning, limitingCast?: LimitingCastKind, valueA?: number, valueB?: number, };
 
@@ -34,7 +34,7 @@ export type CombatErrorCode = "invalid_input" | "empty_squad" | "unknown_operato
 
 export type CombatReplayRequest = { tier?: TierKey, resolvedRoles?: Array<ResolvedRole>, squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, mainControlOperatorId: string, program: Array<ProgramInstruction>, benchmarkProgram?: Array<ProgramInstruction>, };
 
-export type CombatReplayResponse = { ok: boolean, error?: CombatError, report?: TierSolutionReport, comparison?: ProgramComparisonReport, };
+export type CombatReplayResponse = { ok: boolean, error?: CombatError, report?: TierSolutionReport, comparison?: ProgramComparisonReport, tacticalItemEvents: Array<TacticalItemTriggerReport>, };
 
 export type CombatSolveRequest = { squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, gearScope: GearScope, pinnedMainControl: string | null, derivedPolicies: Array<DerivedPolicyEntry>, 
 /**
@@ -186,17 +186,19 @@ export type SkillMasteryEntryReport = { skillSlot: SkillSlotKey, tier: MasteryTi
 
 export type SkillSlotKey = "attack" | "battle" | "combo" | "ultimate";
 
-export type SlotChargeReport = { slot: number, operatorId: string, status: ChargeStatusCode, actualEff: number, requiredEff: number, marginPctPoints: number, ultCost: number, ultCasts: number, limitingCast: LimitingCastKind, baseFromBattle: number, baseFromCombo: number, baseFromSpConvert: number, flatEnergy: number, acceptsSpConvert: boolean, };
+export type SlotChargeReport = { slot: number, operatorId: string, status: ChargeStatusCode, actualEff: number, requiredEff: number, marginPctPoints: number, ultCost: number, ultCasts: number, limitingCast: LimitingCastKind, baseFromBattle: number, baseFromCombo: number, baseFromSpConvert: number, flatEnergy: number, tacticalItemEnergy: number, tacticalItemUses: number, acceptsSpConvert: boolean, };
 
 export type SlotGearChoice = { slot: number, operatorId: string, weaponId: string, equipIds: [string, string, string, string], changedWeapon: boolean, changedEquips: boolean, };
 
-export type SlotLoadoutInput = { operatorId: string, level: number, elite: number, potential: number, skillLevels: [number, number, number, number], weaponId: string, weaponLevel: number, weaponRanks: [number, number, number], equipIds: [string, string, string, string], equipForge: number, roleIntent: RoleIntent, weaponLocked: boolean, lockedSuitId?: string, equipLocked: [boolean, boolean, boolean, boolean], extraAtkPct: number, extraElemDmg: number, extraCritRate: number, extraCritDmg: number, extraUltCharge: number, extraArtsIntensity: number, };
+export type SlotLoadoutInput = { operatorId: string, level: number, elite: number, potential: number, skillLevels: [number, number, number, number], weaponId: string, weaponLevel: number, weaponRanks: [number, number, number], equipIds: [string, string, string, string], equipForge: number, roleIntent: RoleIntent, weaponLocked: boolean, lockedSuitId?: string, tacticalItemId?: string, prebattlePotionId?: string, equipLocked: [boolean, boolean, boolean, boolean], extraAtkPct: number, extraElemDmg: number, extraCritRate: number, extraCritDmg: number, extraUltCharge: number, extraArtsIntensity: number, };
 
 export type SlotRoleReport = { slot: number, operatorId: string, intent: RoleIntent, resolved: ResolvedRole, badge?: RoleBadgeKey, comboTrigger: ComboTriggerKind, };
 
 export type StanceId = "default" | "wisd_dominant" | "will_dominant";
 
 export type SuitTableRowReport = { suitId?: string, equipIds: [string, string, string, string], chargePieces: number, panelAtk: number, ultChargeEff: number, personalDamage: number, teamElapsedDps: number, relPersonalPct: number, relTeamPct: number, meetsCharge: boolean, isCurrent: boolean, };
+
+export type TacticalItemTriggerReport = { slot: number, operatorId: string, itemId: string, triggerElapsedMs: number, triggerCombatMs: number, landElapsedMs: number, landCombatMs: number, energyRatio: number, isTeam: boolean, chargeIndex: number, chargesMax: number, };
 
 export type TargetConditions = { enemyAttacks: boolean, enemyHitDamage?: number, enemyHitElement?: Elem, enemyChargeMs?: number, targetBelowHalfHp: boolean, allowTargetKill: boolean, assumeOverheal: boolean, enableFinisher: boolean, };
 
@@ -206,7 +208,7 @@ export type TargetStateReq = "arts_inflict" | "armor_break" | "cryst_inflict" | 
 
 export type TierKey = "easy" | "standard" | "limit";
 
-export type TierSolutionReport = { tier: TierKey, feasible: boolean, infeasibleReason?: InfeasibleReason, cycleKind: CycleSummaryKind, mainControlSlot: number, mainControlOperatorId: string, resolvedRoles: Array<SlotRoleReport>, squadLoadout: Array<SlotGearChoice>, panels: Array<OperatorPanelReport>, chargeBySlot: Array<SlotChargeReport>, elapsedMs: number, combatMs: number, totalDamage: number, burstDamage: number, elapsedDps: number, combatDps: number, burstElapsedDps: number, enemyHp: number, hpCutPct: number, spConsumedTotal: number, spRecoveredTotal: number, expectedExtraSp: number, spOverflowTotal: number, buttonPressCount: number, chargeRepeatCount: number, hasTailVariation: boolean, tightestSlackMs: number | null, program: Array<ProgramInstruction>, sections: Array<CueSectionReport>, cues: Array<CueInstructionReport>, multiLane: MultiLaneReport, byOperator: Array<OperatorContributionReport>, resistanceCurve: Array<ResistanceTierEvalReport>, masteryBySlot: Array<OperatorMasteryPriorityReport>, issues: Array<AuditIssueReport>, };
+export type TierSolutionReport = { tier: TierKey, feasible: boolean, infeasibleReason?: InfeasibleReason, cycleKind: CycleSummaryKind, mainControlSlot: number, mainControlOperatorId: string, resolvedRoles: Array<SlotRoleReport>, squadLoadout: Array<SlotGearChoice>, panels: Array<OperatorPanelReport>, chargeBySlot: Array<SlotChargeReport>, tacticalItemEvents: Array<TacticalItemTriggerReport>, elapsedMs: number, combatMs: number, totalDamage: number, burstDamage: number, elapsedDps: number, combatDps: number, burstElapsedDps: number, enemyHp: number, hpCutPct: number, spConsumedTotal: number, spRecoveredTotal: number, expectedExtraSp: number, spOverflowTotal: number, buttonPressCount: number, chargeRepeatCount: number, hasTailVariation: boolean, tightestSlackMs: number | null, program: Array<ProgramInstruction>, sections: Array<CueSectionReport>, cues: Array<CueInstructionReport>, multiLane: MultiLaneReport, byOperator: Array<OperatorContributionReport>, resistanceCurve: Array<ResistanceTierEvalReport>, masteryBySlot: Array<OperatorMasteryPriorityReport>, issues: Array<AuditIssueReport>, };
 
 export type WeaponPotentialTierReport = { potential: number, weaponRanks: [number, number, number], panelAtk: number, ultChargeEff: number, personalDamage: number, teamElapsedDps: number, relPersonalPct: number, relTeamPct: number, meetsCharge: boolean, };
 

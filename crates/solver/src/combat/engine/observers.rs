@@ -1,6 +1,7 @@
 use crate::combat::api::{
     ActorActionSpan, BuffCoverageSpan, ChainStageSpan, CinematicSpan, DamageBreakdownReport,
     DamageWindowEnd, Elem, EnemyBadgeEntry, HitTickReport, HudKeyframe, MoveBlockReason,
+    TacticalItemTriggerReport,
 };
 use crate::combat::equipment::SlotDamageSensitivity;
 
@@ -59,6 +60,7 @@ pub struct TraceSink {
     pub hits: Vec<HitTickReport>,
     pub buff_spans: Vec<BuffCoverageSpan>,
     pub hud_keyframes: Vec<HudKeyframe>,
+    pub tactical_item_events: Vec<TacticalItemTriggerReport>,
 }
 
 impl TraceSink {
