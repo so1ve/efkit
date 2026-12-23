@@ -12,14 +12,20 @@
   overflow-x: clip;
 }
 
-html,
-body {
+html {
   margin: 0;
   padding: 0;
   background-color: var(--bg);
   color: var(--ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
 }
 
 a {
@@ -74,6 +80,10 @@ picture {
   display: contents;
 }
 
+picture > source {
+  display: none;
+}
+
 input[type="number"]::-webkit-inner-spin-button,
 input[type="number"]::-webkit-outer-spin-button {
   -webkit-appearance: none;
@@ -93,48 +103,6 @@ select {
 }
 
 /* Endfield architectural drafting grid + diagonal hatching */
-.ef-canvas {
-  position: relative;
-  isolation: isolate;
-}
-
-.ef-canvas::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image:
-    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-  background-size: clamp(48px, 5vw, 72px) clamp(48px, 5vw, 72px);
-  mask-image: linear-gradient(
-    to top,
-    rgba(0, 0, 0, 1),
-    rgba(0, 0, 0, 0.72) 48%,
-    rgba(0, 0, 0, 0.38) 100%
-  );
-}
-
-.ef-canvas::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: repeating-linear-gradient(
-    135deg,
-    var(--grid-stripe) 0 1px,
-    transparent 1px 5px
-  );
-  mask-image: linear-gradient(
-    to top,
-    rgba(0, 0, 0, 0.95),
-    rgba(0, 0, 0, 0.52) 40%,
-    transparent 76%
-  );
-}
-
 .font-display-num {
   font-family: var(--font-display);
   font-variant-numeric: tabular-nums;

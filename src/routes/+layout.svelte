@@ -6,7 +6,7 @@
   import "#lib/styles/overlays.css";
 
   import { afterNavigate } from "$app/navigation";
-  import { page } from "$app/state";
+  import { navigating, page } from "$app/state";
   import { Tooltip } from "bits-ui";
   import { onMount } from "svelte";
   import { OverlayScrollbars } from "overlayscrollbars";
@@ -28,12 +28,44 @@
   const activeRoute = $derived(resolveRouteId(page.route.id));
 
   onMount(() => {
+    const boot = document.getElementById("ef-boot");
+    const bootStyle = document.getElementById("ef-boot-style");
+    let bootCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+    if (boot) {
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const onBootTransitionEnd = (e: TransitionEvent) => {
+        if (e.target === boot && e.propertyName === "opacity") cleanup();
+      };
+      const cleanup = () => {
+        if (bootCleanupTimer !== null) {
+          clearTimeout(bootCleanupTimer);
+          bootCleanupTimer = null;
+        }
+        boot.removeEventListener("transitionend", onBootTransitionEnd);
+        boot.remove();
+        bootStyle?.remove();
+      };
+      if (reducedMotion) {
+        cleanup();
+      } else {
+        requestAnimationFrame(() => {
+          boot.classList.add("is-leaving");
+          boot.addEventListener("transitionend", onBootTransitionEnd);
+          bootCleanupTimer = setTimeout(cleanup, 420);
+        });
+      }
+    } else {
+      bootStyle?.remove();
+    }
     ensureOverlayScrollbarsPlugins();
     const os = OverlayScrollbars(
       { target: document.body, cancel: { body: null } },
       EF_BODY_SCROLLBAR_OPTIONS,
     );
-    return () => os.destroy();
+    return () => {
+      if (bootCleanupTimer !== null) clearTimeout(bootCleanupTimer);
+      os.destroy();
+    };
   });
 
   afterNavigate(({ from, to }) => {
@@ -49,10 +81,15 @@
 
 <ModeWatcher />
 <Toaster richColors position="top-right" />
+{#if navigating.to}
+  <div class="nav-progress" role="progressbar" aria-label="页面加载中">
+    <span class="nav-progress-bar"></span>
+  </div>
+{/if}
 <GlobalShortcuts {activeRoute} />
 
 <Tooltip.Provider>
-  <div class="app-shell ef-canvas">
+  <div class="app-shell">
     <DesktopHeader {activeRoute} />
 
     <main class="app-main">
@@ -97,6 +134,7 @@
     flex-direction: column;
     min-height: 100vh;
     padding-bottom: calc(3.6rem + env(safe-area-inset-bottom));
+    animation: app-shell-reveal 0.28s cubic-bezier(0.22, 1, 0.36, 1) 0.08s backwards;
   }
   @media (min-width: 768px) { .app-shell { padding-bottom: 0; } }
   .app-main {
@@ -105,6 +143,21 @@
     max-width: 1440px;
     margin: 0 auto;
     padding: 0.875rem 0.75rem;
+    animation: app-main-reveal 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.08s backwards;
+  }
+  @keyframes app-shell-reveal {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes app-main-reveal {
+    from { transform: translateY(8px); }
+    to { transform: translateY(0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .app-shell,
+    .app-main {
+      animation: none;
+    }
   }
   @media (min-width: 640px) { .app-main { padding: 1.25rem 1.5rem; } }
   .app-footer {
@@ -132,4 +185,33 @@
   .footer-brand { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; color: var(--ink); }
   .footer-brand span { font-size: 0.75rem; font-weight: 500; color: var(--ink-secondary); }
   .footer-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 1rem; flex-shrink: 0; }
+  .nav-progress {
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 120;
+    height: 2px;
+    pointer-events: none;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    opacity: 0;
+    animation: nav-progress-in 0.12s ease 0.1s forwards;
+  }
+  .nav-progress-bar {
+    display: block;
+    width: 38%;
+    height: 100%;
+    background: var(--accent);
+    animation: nav-progress-slide 1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  @keyframes nav-progress-in {
+    to { opacity: 1; }
+  }
+  @keyframes nav-progress-slide {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(280%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .nav-progress { opacity: 1; animation: none; }
+    .nav-progress-bar { width: 60%; animation: none; }
+  }
 </style>

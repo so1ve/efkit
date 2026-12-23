@@ -12,9 +12,268 @@
     />
     <link rel="icon" type="image/svg+xml" href="%sveltekit.assets%/favicon.svg" />
     <title>efkit | 明日方舟：终末地工具箱</title>
+    <script>
+      (function () {
+        var mode = "system";
+        try {
+          mode = localStorage.getItem("mode-watcher-mode") || "system";
+        } catch (e) {}
+        var light =
+          mode === "light" ||
+          (mode === "system" &&
+            window.matchMedia("(prefers-color-scheme: light)").matches);
+        var root = document.documentElement;
+        if (!light) root.classList.add("dark");
+        root.style.colorScheme = light ? "light" : "dark";
+      })();
+    </script>
+    <style>
+      html {
+        margin: 0;
+        padding: 0;
+        background-color: var(--bg, #f6f6f2);
+        color: var(--ink, #1d1c19);
+      }
+      html.dark {
+        background-color: var(--bg, #151618);
+        color: var(--ink, #f1f0eb);
+      }
+      body {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+      }
+      .ef-canvas {
+        position: fixed;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
+      }
+      .ef-canvas::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(to right, var(--grid-line, rgba(29, 28, 25, 0.11)) 1px, transparent 1px),
+          linear-gradient(to bottom, var(--grid-line, rgba(29, 28, 25, 0.11)) 1px, transparent 1px);
+        background-size: clamp(48px, 5vw, 72px) clamp(48px, 5vw, 72px);
+        -webkit-mask-image: linear-gradient(
+          to top,
+          rgba(0, 0, 0, 1),
+          rgba(0, 0, 0, 0.72) 48%,
+          rgba(0, 0, 0, 0.38) 100%
+        );
+        mask-image: linear-gradient(
+          to top,
+          rgba(0, 0, 0, 1),
+          rgba(0, 0, 0, 0.72) 48%,
+          rgba(0, 0, 0, 0.38) 100%
+        );
+      }
+      html.dark .ef-canvas::before {
+        background-image:
+          linear-gradient(to right, var(--grid-line, rgba(241, 240, 235, 0.095)) 1px, transparent 1px),
+          linear-gradient(to bottom, var(--grid-line, rgba(241, 240, 235, 0.095)) 1px, transparent 1px);
+      }
+      .ef-canvas::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: repeating-linear-gradient(
+          135deg,
+          var(--grid-stripe, rgba(29, 28, 25, 0.095)) 0 1px,
+          transparent 1px 5px
+        );
+        -webkit-mask-image: linear-gradient(
+          to top,
+          rgba(0, 0, 0, 0.95),
+          rgba(0, 0, 0, 0.52) 40%,
+          transparent 76%
+        );
+        mask-image: linear-gradient(
+          to top,
+          rgba(0, 0, 0, 0.95),
+          rgba(0, 0, 0, 0.52) 40%,
+          transparent 76%
+        );
+      }
+      html.dark .ef-canvas::after {
+        background: repeating-linear-gradient(
+          135deg,
+          var(--grid-stripe, rgba(241, 240, 235, 0.075)) 0 1px,
+          transparent 1px 5px
+        );
+      }
+    </style>
+    <style id="ef-boot-style">
+      #ef-boot {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: transparent;
+        color: var(--ink, #1d1c19);
+        font-family:
+          "Noto Sans SC",
+          "PingFang SC",
+          "Microsoft YaHei",
+          system-ui,
+          -apple-system,
+          sans-serif;
+        transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      html.dark #ef-boot {
+        color: var(--ink, #f1f0eb);
+      }
+      #ef-boot.is-leaving {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .ef-boot-inner {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.75rem;
+        transition:
+          transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+          opacity 0.22s ease;
+      }
+      #ef-boot.is-leaving .ef-boot-inner {
+        transform: translateY(-10px) scale(0.98);
+        opacity: 0;
+      }
+      .ef-boot-brand {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .ef-boot-mark {
+        width: 30px;
+        height: 30px;
+      }
+      .ef-boot-face {
+        opacity: 0;
+        animation: ef-boot-face-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      .ef-boot-face--1 {
+        fill: #e5b800;
+        animation-delay: 0.02s;
+      }
+      .ef-boot-face--2 {
+        animation-delay: 0.06s;
+      }
+      .ef-boot-face--3 {
+        animation-delay: 0.1s;
+      }
+      .ef-boot-face--4 {
+        animation-delay: 0.14s;
+      }
+      html.dark .ef-boot-face--1 {
+        fill: #f7d200;
+      }
+      .ef-boot-word {
+        font-size: 1.05rem;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        opacity: 0;
+        animation: ef-boot-word-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) 0.08s forwards;
+      }
+      .ef-boot-track {
+        position: relative;
+        width: 136px;
+        height: 2px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: #e0dfd8;
+      }
+      html.dark .ef-boot-track {
+        background: #30333a;
+      }
+      .ef-boot-bar {
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 42%;
+        border-radius: inherit;
+        background: #e5b800;
+        animation: ef-boot-slide 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        transition:
+          width 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+          transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      html.dark .ef-boot-bar {
+        background: #f7d200;
+      }
+      #ef-boot.is-leaving .ef-boot-bar {
+        animation: none;
+        width: 100%;
+        transform: translateX(0);
+      }
+      @keyframes ef-boot-face-in {
+        from {
+          opacity: 0;
+          transform: translateY(-3px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+      @keyframes ef-boot-word-in {
+        from {
+          opacity: 0;
+          transform: translateX(-4px);
+        }
+        to {
+          opacity: 1;
+          transform: translateX(0);
+        }
+      }
+      @keyframes ef-boot-slide {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(260%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #ef-boot,
+        .ef-boot-inner,
+        .ef-boot-bar {
+          transition: none;
+        }
+        .ef-boot-face,
+        .ef-boot-word {
+          opacity: 1;
+          animation: none;
+        }
+        .ef-boot-bar {
+          width: 60%;
+          animation: none;
+        }
+      }
+    </style>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="tap" data-overlayscrollbars-initialize>
+    <div class="ef-canvas" aria-hidden="true"></div>
+    <div id="ef-boot" role="status" aria-live="polite" aria-label="正在加载">
+      <div class="ef-boot-inner">
+        <div class="ef-boot-brand">
+          <svg class="ef-boot-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path class="ef-boot-face ef-boot-face--1" d="M11.48 2.48Q12.00 2.18 12.52 2.48L19.62 6.58Q20.14 6.88 19.62 7.18L12.52 11.28Q12.00 11.58 11.48 11.28L4.38 7.18Q3.86 6.88 4.38 6.58Z" />
+            <path class="ef-boot-face ef-boot-face--2" d="M3.86 9.15Q3.86 8.55 4.38 8.85L10.76 12.53Q11.28 12.83 11.28 13.43L11.28 20.80Q11.28 21.40 10.76 21.10L4.38 17.42Q3.86 17.12 3.86 16.52Z" fill="currentColor" />
+            <path class="ef-boot-face ef-boot-face--3" d="M12.72 13.35Q12.72 12.83 13.17 12.57L19.69 8.81Q20.14 8.55 20.14 9.07L20.14 11.48Q20.14 12.00 19.69 12.26L13.17 16.02Q12.72 16.28 12.72 15.76Z" fill="currentColor" />
+            <path class="ef-boot-face ef-boot-face--4" d="M12.72 18.47Q12.72 17.95 13.17 17.69L19.69 13.92Q20.14 13.66 20.14 14.18L20.14 16.60Q20.14 17.12 19.69 17.38L13.17 21.14Q12.72 21.40 12.72 20.88Z" fill="currentColor" />
+          </svg>
+          <span class="ef-boot-word">efkit</span>
+        </div>
+        <div class="ef-boot-track"><div class="ef-boot-bar"></div></div>
+      </div>
+    </div>
     <div style="display: contents">%sveltekit.body%</div>
   </body>
 </html>
