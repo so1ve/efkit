@@ -1,11 +1,16 @@
 use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
+    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId,
+    OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
+    WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct State;
+pub struct State {
+    freeze_ready_ms: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
@@ -23,6 +28,16 @@ pub struct Kit {
     ally_freeze_usp: f64,
     combo_cd_ms: u64,
     combo_mult: f64,
+    rare_mult: f64,
+    chance: f64,
+    chance_per_ten: f64,
+    chance_cap: f64,
+    rare_atb: f64,
+    rare_atk: f64,
+    rare_duration_ms: u64,
+    kill_atb: f64,
+    atb_cap: f64,
+    execute_scale: f64,
     combo_guaranteed_atb: f64,
     combo_usp: f64,
     ult_cd_ms: u64,
@@ -40,7 +55,7 @@ impl OperatorKit for Kit {
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let p1_sp = if view.potential >= 1 { 10.0 } else { 0.0 };
+        let p1_sp = bb_val(&bbb, "potential_1_atb", 0.0);
         let ally_u = view.talent_val(0, "usp", 0.0);
         let self_u = view.talent_val(0, "usp_self", 0.0);
 
@@ -56,7 +71,16 @@ impl OperatorKit for Kit {
             self_freeze_usp: ally_u + self_u,
             ally_freeze_usp: ally_u,
             combo_cd_ms: view.combo_base_cd_ms(),
-            // Separates guaranteed SP from random rewards per engineering design rules!
+            rare_mult: cbb["atk_scale_display_ex"],
+            chance: cbb["prob"],
+            chance_per_ten: view.talent_val(1, "prob_add", 0.0),
+            chance_cap: view.talent_val(1, "prob_max", 0.0),
+            rare_atb: cbb["atb_sp"],
+            rare_atk: bb_val(&cbb, "atk_up", 0.0),
+            rare_duration_ms: (bb_val(&cbb, "Duration", 0.0) * 1000.0) as u64,
+            kill_atb: ubb["atb_up"],
+            atb_cap: ubb["atb_max"],
+            execute_scale: bb_val(&ubb, "atk_up", 1.0),
             combo_mult: bb_val(&cbb, "atk_scale_display", 3.0),
             combo_guaranteed_atb: bb_val(&cbb, "atb", 15.0),
             combo_usp: bb_val(&cbb, "usp_normal", 10.0),
@@ -79,7 +103,7 @@ impl OperatorKit for Kit {
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State
+        State::default()
     }
 
     fn describe_moves(
@@ -109,7 +133,8 @@ impl OperatorKit for Kit {
         }
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(ComboTriggerKind::ArtsInflictOrAnomalyOrCrystalConsumed, 0);
+        let combo_block =
+            view.combo_prompt_block(ComboTriggerKind::ArtsInflictOrAnomalyOrCrystalConsumed, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
             "combo",
@@ -149,27 +174,21 @@ impl OperatorKit for Kit {
                 if view.target_inflict_elem == Some(Elem::Cryst) && view.target_inflict_stacks > 0 {
                     let idx = (view.target_inflict_stacks.clamp(1, 4) - 1) as usize;
                     fx.emit(WorldEffect::ConsumeArtsInfliction {
+                        max_stacks: 0,
                         filter: Some(Elem::Cryst),
                         emit_consume_fact: true,
-                        scope: TargetScope::Single,
+                        scope: TargetScope::PrimaryOnly,
                     });
                     fx.emit(WorldEffect::RecoverSkillSp {
                         sp_milli: (self.layer_atbs[idx] * 1000.0).round() as i64,
                     });
-                    if self.self_freeze_usp > 0.0 {
-                        fx.emit(WorldEffect::GrantSelfEnergy {
-                            amount_milli: (self.self_freeze_usp * 1000.0).round() as i64,
-                            flat: false,
-                            source: EnergySourceTag::Battle,
-                        });
-                    }
                     fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                         kind: ArtsAnomalyKind::Frozen,
-                        dur_ms: 6_000,
+                        duration: None,
                         enh_rate: 1.0,
-                        extra_levels: 0,
+                        level: 1,
                         from_battle: true,
-                        scope: TargetScope::Single,
+                        scope: TargetScope::PrimaryOnly,
                     });
                 }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
@@ -181,9 +200,13 @@ impl OperatorKit for Kit {
                 )));
             }
             Cue::ComboReel => {
+                let chance = self.chance
+                    + (f64::from(view.runtime_wisd / 10) * self.chance_per_ten)
+                        .min(self.chance_cap);
+                let mult = self.combo_mult + chance * (self.rare_mult - self.combo_mult);
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
-                    self.combo_mult,
+                    mult,
                     HitSkillKind::Combo,
                     "combo",
                     10.0,
@@ -191,6 +214,16 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::RecoverSkillSp {
                     sp_milli: (self.combo_guaranteed_atb * 1000.0).round() as i64,
                 });
+                fx.emit(WorldEffect::ExpectedSkillSp {
+                    sp_milli: (chance * self.rare_atb * 1000.0).round() as i64,
+                });
+                if self.rare_atk > 0.0 {
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk(
+                        "alesh_rare_fish",
+                        chance * self.rare_atk,
+                        self.rare_duration_ms,
+                    )));
+                }
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
                     flat: false,
@@ -199,19 +232,36 @@ impl OperatorKit for Kit {
             }
             Cue::UltTidalCast => {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem: Elem::Cryst,
                     from_battle: false,
-                    scope: TargetScope::Aoe,
+                    scope: TargetScope::AllTargets,
                 });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let mut hit = HitOrder::new(
                     Elem::Cryst,
-                    self.ult_mult,
+                    self.ult_mult
+                        * if view.conditions.target_below_half_hp {
+                            self.execute_scale
+                        } else {
+                            1.0
+                        },
                     HitSkillKind::Ultimate,
                     "ultimate",
                     20.0,
-                )));
+                );
+                hit.is_anchor_payoff = true;
+                hit.finishes_ultimate = true;
+                fx.emit(WorldEffect::DealHit(hit));
                 fx.emit(WorldEffect::RecoverSkillSp {
-                    sp_milli: (self.ult_atb * 1000.0).round() as i64,
+                    sp_milli: ((self.ult_atb
+                        + if view.conditions.allow_target_kill {
+                            self.kill_atb * f64::from(view.target_count)
+                        } else {
+                            0.0
+                        })
+                    .min(self.atb_cap)
+                        * 1000.0)
+                        .round() as i64,
                 });
             }
         }
@@ -219,54 +269,46 @@ impl OperatorKit for Kit {
 
     fn on_fact(
         &self,
-        _state: &mut Self::State,
+        state: &mut Self::State,
         fact: &CombatFact,
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
-        match *fact {
-            CombatFact::ArtsInflictionConsumed { .. }
-            | CombatFact::ArtsAnomalyConsumed { .. }
-            | CombatFact::AttachmentConsumed { key: "originium_crystal", .. } => {
+        let amount = match *fact {
+            CombatFact::ArtsAnomalyConsumed { .. }
+            | CombatFact::AttachmentConsumed {
+                key: "originium_crystal",
+                ..
+            } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
-                    trigger: ComboTriggerKind::ArtsInflictOrAnomalyOrCrystalConsumed,
+                    trigger: self.combo_trigger(),
                     dur_combat_ms: 4000,
                     consumed_stacks: 1,
                     elem: None,
                 });
-                if matches!(fact, CombatFact::AttachmentConsumed { key: "originium_crystal", .. })
-                    && self.ally_freeze_usp > 0.0
-                {
-                    fx.emit(WorldEffect::GrantSelfEnergy {
-                        amount_milli: (self.ally_freeze_usp * 1000.0).round() as i64,
-                        flat: false,
-                        source: EnergySourceTag::Combo,
-                    });
-                }
+                return;
             }
             CombatFact::ArtsAnomalyApplied {
+                kind: ArtsAnomalyKind::Frozen,
                 source_slot,
-                kind,
                 ..
-            } if !matches!(kind, ArtsAnomalyKind::NaturalBurst) => {
-                fx.emit(WorldEffect::OpenComboOpportunity {
-                    trigger: ComboTriggerKind::ArtsAnomalyApplied,
-                    dur_combat_ms: 4000,
-                    consumed_stacks: 1,
-                    elem: None,
-                });
-                if matches!(kind, ArtsAnomalyKind::Frozen)
-                    && source_slot != view.my_slot
-                    && self.ally_freeze_usp > 0.0
-                {
-                    fx.emit(WorldEffect::GrantSelfEnergy {
-                        amount_milli: (self.ally_freeze_usp * 1000.0).round() as i64,
-                        flat: false,
-                        source: EnergySourceTag::Combo,
-                    });
-                }
+            } if source_slot == view.my_slot => self.self_freeze_usp,
+            CombatFact::ArtsAnomalyApplied {
+                kind: ArtsAnomalyKind::Frozen,
+                ..
             }
-            _ => {}
+            | CombatFact::AttachmentApplied {
+                key: "originium_crystal",
+            } => self.ally_freeze_usp,
+            _ => return,
+        };
+        if amount > 0.0 && view.combat_ms >= state.freeze_ready_ms {
+            state.freeze_ready_ms = view.combat_ms + 3000;
+            fx.emit(WorldEffect::GrantSelfEnergy {
+                amount_milli: (amount * 1000.0) as i64,
+                flat: false,
+                source: EnergySourceTag::TalentFlat,
+            });
         }
     }
 }

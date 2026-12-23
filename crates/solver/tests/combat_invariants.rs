@@ -4,6 +4,9 @@ use endfield_solver::combat;
 use endfield_solver::combat::api::*;
 use endfield_solver::combat::catalog::CATALOG;
 
+#[path = "combat_invariants/solver_contract.rs"]
+mod solver_contract;
+
 fn default_equips() -> [String; 4] {
     let cat = &*CATALOG;
     [
@@ -23,6 +26,7 @@ fn default_target() -> TargetInput {
         poise: 300.0,
         res: ElemResMap::default(),
         target_count: 1,
+        conditions: Default::default(),
     }
 }
 
@@ -114,12 +118,16 @@ fn count_single_piece_misses(
                         c.actual_eff + 1e-4 >= req
                     })
                 };
+                let metric = |rep: &TierSolutionReport| match scenario {
+                    ScenarioMode::Sustained => rep.elapsed_dps,
+                    ScenarioMode::Timed | ScenarioMode::HotBurst => rep.total_damage,
+                };
                 if let Some(r) = rep.report
                     && r.feasible
                     && meets_std_cushion(&r)
-                    && r.elapsed_dps > tier.elapsed_dps + 1.0
+                    && metric(&r) > metric(tier) + 1.0
                 {
-                    let g = r.elapsed_dps - tier.elapsed_dps;
+                    let g = metric(&r) - metric(tier);
                     if g > best_gain {
                         best_gain = g;
                         best_cand = format!(
@@ -189,23 +197,29 @@ fn assert_archetype_gear_optimality_and_monotonicity(
 
     assert!(rk.ok && rw.ok);
     let k_std = rk.tiers[1].clone();
-    let w_std = &rw.tiers[1];
 
     let misses = count_single_piece_misses(label, &sq, &k_std, scenario, &target);
     assert_eq!(
         misses, 0,
         "{label} had {misses} single-piece swap misses against all T4 equips!"
     );
+    let metric = |rep: &TierSolutionReport| match scenario {
+        ScenarioMode::Sustained => rep.elapsed_dps,
+        ScenarioMode::Timed | ScenarioMode::HotBurst => rep.total_damage,
+    };
+    for (keep, open) in rk.tiers.iter().zip(&rw.tiers) {
+        assert!(
+            open.feasible && metric(open) >= metric(keep),
+            "{label} {:?} WeaponsAndEquips ({:.0}) regressed below KeepWeapons ({:.0})",
+            keep.tier,
+            metric(open),
+            metric(keep)
+        );
+    }
     assert!(
-        w_std.elapsed_dps + 1.0 >= k_std.elapsed_dps,
-        "{label} WeaponsAndEquips ({:.0}) regressed below KeepWeapons ({:.0})",
-        w_std.elapsed_dps,
-        k_std.elapsed_dps
-    );
-    assert!(
-        k_std.elapsed_dps >= min_expected_dps,
-        "{label} DPS {:.0} below expected floor {:.0}",
-        k_std.elapsed_dps,
+        metric(&k_std) >= min_expected_dps,
+        "{label} primary metric {:.0} below expected floor {:.0}",
+        metric(&k_std),
         min_expected_dps
     );
     assert!(
@@ -326,7 +340,7 @@ fn test_phys_mifu_hotburst_gear_optimality_and_enhanced_weave() {
         "弭陈黎骏(热)",
         ["mifu", "chen_qianyu", "lifeng", "pogranichnik"],
         ScenarioMode::HotBurst,
-        100_000.0,
+        2_000_000.0,
     );
     assert!(
         std_tier

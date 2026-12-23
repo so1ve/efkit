@@ -1,21 +1,25 @@
-use crate::combat::api::{ComboTriggerKind, AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::api::{
+    AttrKey, ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
-    LocalMoveBuilder, MoveBlock, MoveDescriptor, MoveTacticalRole, OperatorId, OperatorKit,
-    PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
-    WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
+    MoveBlock, MoveDescriptor, MoveTacticalRole, OperatorId, OperatorKit, PaletteExtraMove,
+    ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    hash_remain_bucket,
 };
 
-const TIMER_HIGH_SONG: u8 = 0;
+const TIMER_MUSIC: u8 = 0;
+const TIMER_ATTACK: u8 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub singing_expires_ms: u64,
-    pub high_song_expires_ms: u64,
+    high_song: bool,
     pub toggle_cd_ready_ms: u64,
     pub first_sing_refund_used: bool,
+    protection_end: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -24,13 +28,25 @@ pub enum Cue {
     BattleCancelStance,
     ComboEncore,
     UltHighSongStart,
-    UltHighSongFinale,
+    Music,
+    SongAttack,
+    FireworksEnd,
 }
 
 #[derive(Clone)]
 pub struct Kit {
     attack_chain: AttackChainSpec,
     battle_mult: f64,
+    attack_mult: f64,
+    song_ms: u64,
+    attack_interval: u64,
+    music_interval: u64,
+    high_interval: u64,
+    high_tick: f64,
+    heals: [(f64, f64); 4],
+    shelter: f64,
+    healing_received: f64,
+    linger: u64,
     battle_atk_up: f64,
     battle_poise: f64,
     first_sing_sp_refund_milli: i64,
@@ -60,7 +76,22 @@ impl OperatorKit for Kit {
 
         Self {
             attack_chain: view.standard_attack_chain(Elem::Pulse),
-            battle_mult: bb_val(&bbb, "display_atk_scale", 2.4),
+            battle_mult: 6.0 * bbb["atk_scale"],
+            attack_mult: 6.0 * bbb["atk_scale_2"],
+            song_ms: (bbb["music_duration"] * 1000.0) as u64,
+            attack_interval: (bbb["atk_trigger"] * 1000.0) as u64,
+            music_interval: (bbb["music_trigger"] * 1000.0) as u64,
+            high_interval: (ubb["ultmusic_trigger"] * 1000.0) as u64,
+            high_tick: ubb["atk_scale_3"],
+            heals: [
+                (bbb["heal_rate"], bbb["heal_value"]),
+                (cbb["heal_rate"], cbb["heal_value"]),
+                (ubb["ultheal03_rate"], ubb["ultheal03_value"]),
+                (ubb["ultheal_rate"], ubb["ultheal_value"]),
+            ],
+            shelter: -view.talent_val(0, "shelter", 0.0),
+            healing_received: view.talent_val(0, "healtaken_rate", 0.0),
+            linger: (view.talent_val(0, "shelter_duration", 0.0) * 1000.0) as u64,
             battle_atk_up: bb_val(&bbb, "atk_up", 0.10),
             battle_poise: bb_val(&bbb, "display_poise", 3.0),
             first_sing_sp_refund_milli: if view.potential >= 1 {
@@ -69,17 +100,16 @@ impl OperatorKit for Kit {
                 0
             },
             combo_cd_ms: view.combo_base_cd_ms(),
-            combo_mult: bb_val(&cbb, "display_atk_scale", 3.6),
+            combo_mult: cbb["atk_scale"] + cbb["atk_scale_2"],
             combo_usp: bb_val(&cbb, "usp", 20.0),
             ally_sp_refund: ally_refund,
             ult_cd_ms: view.ult_cd_ms(),
-            ult_open_mult: bb_val(&ubb, "display_atk_scale", 3.2),
+            ult_open_mult: ubb["atk_scale"] * 20.0,
             ult_finale_mult: bb_val(&ubb, "atk_scale_2", 6.4),
             ult_dur_ms: (bb_val(&ubb, "ultmusic_duration", 15.0) * 1000.0).round() as u64,
             ult_atk_up: bb_val(&ubb, "atk_up", 0.10),
             amp_per_will: bb_val(&ubb, "will_up", 0.0004),
-            amp_cap: bb_val(&ubb, "will_max", 0.60)
-                * if view.potential >= 5 { 1.2 } else { 1.0 },
+            amp_cap: ubb["will_max"],
         }
     }
 
@@ -114,8 +144,9 @@ impl OperatorKit for Kit {
     ) {
         use std::hash::Hash;
         hash_remain_bucket(state.singing_expires_ms, now_ms, hasher);
-        hash_remain_bucket(state.high_song_expires_ms, now_ms, hasher);
+        state.high_song.hash(hasher);
         hash_remain_bucket(state.toggle_cd_ready_ms, now_ms, hasher);
+        hash_remain_bucket(state.protection_end, now_ms, hasher);
         state.first_sing_refund_used.hash(hasher);
     }
 
@@ -125,14 +156,11 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let is_singing = state.singing_expires_ms > view.combat_ms
-            || state.high_song_expires_ms > view.combat_ms;
+        let is_singing = state.singing_expires_ms > view.combat_ms;
         let cd_blocked = view.combat_ms < state.toggle_cd_ready_ms;
 
         let sing_block = if is_singing {
-            Some(MoveBlock::AlreadyInStance {
-                key: "liino_sing",
-            })
+            Some(MoveBlock::AlreadyInStance { key: "liino_sing" })
         } else if cd_blocked {
             Some(MoveBlock::StanceSwitchCooldown {
                 remain_combat_ms: state.toggle_cd_ready_ms - view.combat_ms,
@@ -158,9 +186,7 @@ impl OperatorKit for Kit {
         out.push(sing);
 
         let cancel_block = if !is_singing {
-            Some(MoveBlock::NeedsPriorState {
-                key: "liino_sing",
-            })
+            Some(MoveBlock::NeedsPriorState { key: "liino_sing" })
         } else if cd_blocked {
             Some(MoveBlock::StanceSwitchCooldown {
                 remain_combat_ms: state.toggle_cd_ready_ms - view.combat_ms,
@@ -172,7 +198,7 @@ impl OperatorKit for Kit {
             "liino_cancel",
             "liino_cancel",
             0,
-            120,
+            0,
             260,
             Cue::BattleCancelStance,
             cancel_block,
@@ -180,6 +206,7 @@ impl OperatorKit for Kit {
         cancel.icon_kind = "battle_sub1";
         cancel.preserves_controller_chain = true;
         cancel.cue_hint_key = "";
+        cancel.form_aliases = &["toggle", "cancel", "detonate"];
         cancel.variant_key = Some("liino_cancel");
         cancel.derived_policy_key = Some("liino_toggle");
         cancel.ergonomics_cost = 24;
@@ -188,9 +215,7 @@ impl OperatorKit for Kit {
         let combo_block = if let Some(cd) = view.combo_cd_block() {
             Some(cd)
         } else if !is_singing {
-            Some(MoveBlock::NeedsPriorState {
-                key: "liino_sing",
-            })
+            Some(MoveBlock::NeedsPriorState { key: "liino_sing" })
         } else if view.active_combo_prompt.is_none() {
             Some(MoveBlock::MissingComboPrompt {
                 unlock_by_final_strikes: 0,
@@ -211,7 +236,7 @@ impl OperatorKit for Kit {
         combo.cue_hint_key = "heal_energy";
         out.push(combo);
 
-        let ult_block = if state.high_song_expires_ms > view.combat_ms {
+        let ult_block = if state.high_song && state.singing_expires_ms > view.combat_ms {
             Some(MoveBlock::AlreadyInStance {
                 key: "liino_high_song",
             })
@@ -248,33 +273,90 @@ impl OperatorKit for Kit {
                         });
                     }
                 }
-                state.singing_expires_ms = view.combat_ms + 60_000;
-                state.high_song_expires_ms = 0;
-                state.toggle_cd_ready_ms = view.combat_ms + 2200;
-                fx.cancel_named_cue(TIMER_HIGH_SONG);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk(
-                    "liino_team_atk",
-                    self.battle_atk_up,
-                    60_000,
-                )));
-                fx.emit(WorldEffect::TriggerHealProc {
-                    is_combo: false,
-                    target_controller_only: false,
-                });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let mut hit = HitOrder::new(
                     Elem::Pulse,
                     self.battle_mult,
                     HitSkillKind::Battle,
                     "battle",
                     self.battle_poise,
+                );
+                hit.hit_segments = 6;
+                fx.emit(WorldEffect::DealHit(hit));
+                state.singing_expires_ms = view.combat_ms + self.song_ms;
+                state.high_song = false;
+                state.toggle_cd_ready_ms = view.combat_ms + 2200;
+                self.protect(state, view, self.song_ms, fx);
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk(
+                    "liino_team_atk",
+                    self.battle_atk_up,
+                    self.song_ms,
                 )));
+                fx.schedule_named_passive_cue(TIMER_MUSIC, self.music_interval, Cue::Music);
+                fx.schedule_named_passive_cue(TIMER_ATTACK, self.attack_interval, Cue::SongAttack);
+            }
+            Cue::SongAttack => {
+                let mut hit = HitOrder::new(
+                    Elem::Pulse,
+                    self.attack_mult,
+                    HitSkillKind::Battle,
+                    "liino_song_attack",
+                    0.0,
+                );
+                hit.hit_segments = 6;
+                fx.emit(WorldEffect::DealHit(hit));
+                if view.combat_ms + self.attack_interval <= state.singing_expires_ms {
+                    fx.schedule_named_passive_cue(
+                        TIMER_ATTACK,
+                        self.attack_interval,
+                        Cue::SongAttack,
+                    );
+                }
+            }
+            Cue::Music => {
+                let high = state.high_song;
+                let end = state.singing_expires_ms;
+                let interval = if high {
+                    self.high_interval
+                } else {
+                    self.music_interval
+                };
+                if high {
+                    fx.emit(WorldEffect::DealHit(HitOrder::new(
+                        Elem::Pulse,
+                        self.high_tick,
+                        HitSkillKind::Ultimate,
+                        "liino_high_note",
+                        0.0,
+                    )));
+                }
+                self.heal(if high { 3 } else { 0 }, 1.0, view, fx);
+                if view.combat_ms + interval <= end {
+                    fx.schedule_named_passive_cue(TIMER_MUSIC, interval, Cue::Music);
+                } else if high {
+                    state.high_song = false;
+                    let mut hit = HitOrder::new(
+                        Elem::Pulse,
+                        self.high_tick * 3.0,
+                        HitSkillKind::Ultimate,
+                        "liino_ult_finale",
+                        0.0,
+                    );
+                    hit.finishes_ultimate = true;
+                    fx.emit(WorldEffect::DealHit(hit));
+                    self.heal(3, 3.0, view, fx);
+                }
             }
             Cue::BattleCancelStance => {
-                // Early 高歌 exit forfeits its natural finale and unlocks energy gain!
                 state.singing_expires_ms = 0;
-                state.high_song_expires_ms = 0;
+                state.high_song = false;
                 state.toggle_cd_ready_ms = view.combat_ms + 1600;
-                fx.cancel_named_cue(TIMER_HIGH_SONG);
+                fx.cancel_named_cue(TIMER_ATTACK);
+                fx.cancel_named_cue(TIMER_MUSIC);
+                for key in ["liino_team_atk", "liino_ult_nat_amp", "liino_ult_pulse_amp"] {
+                    fx.emit(WorldEffect::RemoveBuff { key });
+                }
+                self.protect(state, view, 0, fx);
+                fx.emit(WorldEffect::CloseComboOpportunity);
                 fx.emit(WorldEffect::LockSelfEnergyGain {
                     until_combat_ms: view.combat_ms,
                 });
@@ -289,10 +371,7 @@ impl OperatorKit for Kit {
                         dur_combat_ms: 30_000,
                     });
                 }
-                fx.emit(WorldEffect::TriggerHealProc {
-                    is_combo: true,
-                    target_controller_only: true,
-                });
+                self.heal(1, 1.0, view, fx);
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Pulse,
                     self.combo_mult,
@@ -307,9 +386,15 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltHighSongStart => {
+                fx.cancel_named_cue(TIMER_ATTACK);
+                fx.emit(WorldEffect::RemoveBuff {
+                    key: "liino_team_atk",
+                });
+                self.heal(2, 1.0, view, fx);
+                self.protect(state, view, self.ult_dur_ms, fx);
                 let until = view.combat_ms + self.ult_dur_ms;
-                state.high_song_expires_ms = until;
-                state.singing_expires_ms = 0;
+                state.high_song = true;
+                state.singing_expires_ms = until;
                 fx.emit(WorldEffect::LockSelfEnergyGain {
                     until_combat_ms: until,
                 });
@@ -331,39 +416,46 @@ impl OperatorKit for Kit {
                     amp_v,
                     self.ult_dur_ms,
                 )));
-                fx.emit(WorldEffect::TriggerHealProc {
-                    is_combo: false,
-                    target_controller_only: false,
-                });
-                fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
-                    kind: ArtsAnomalyKind::Conduct,
-                    dur_ms: 10_000,
-                    enh_rate: 1.0,
-                    extra_levels: 0,
-                    from_battle: false,
-                    scope: TargetScope::Single,
-                });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let mut hit = HitOrder::new(
                     Elem::Pulse,
                     self.ult_open_mult,
                     HitSkillKind::Ultimate,
                     "ultimate",
-                    10.0,
+                    0.0,
+                );
+                hit.hit_segments = 20;
+                fx.emit(WorldEffect::DealHit(hit));
+                fx.schedule_cue(420, Cue::FireworksEnd);
+                fx.schedule_named_passive_cue(TIMER_MUSIC, self.high_interval, Cue::Music);
+            }
+            Cue::FireworksEnd => {
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    Elem::Pulse,
+                    self.ult_finale_mult,
+                    HitSkillKind::Ultimate,
+                    "liino_fireworks",
+                    20.0,
                 )));
-                fx.schedule_named_passive_cue(TIMER_HIGH_SONG, self.ult_dur_ms, Cue::UltHighSongFinale);
+                fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
+                    kind: ArtsAnomalyKind::Conduct,
+                    duration: None,
+                    enh_rate: 1.0,
+                    level: 1,
+                    from_battle: false,
+                    scope: TargetScope::AllTargets,
+                });
             }
-            Cue::UltHighSongFinale => {
-                if state.high_song_expires_ms > 0 {
-                    state.high_song_expires_ms = 0;
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
-                        Elem::Pulse,
-                        self.ult_finale_mult,
-                        HitSkillKind::Ultimate,
-                        "liino_ult_finale",
-                        10.0,
-                    )));
-                }
-            }
+        }
+    }
+    fn incoming_modifiers(
+        &self,
+        state: &State,
+        now: u64,
+        _recipient: bool,
+        m: &mut super::IncomingModifiers,
+    ) {
+        if state.protection_end > now {
+            m.healing_received += self.healing_received;
         }
     }
 
@@ -374,8 +466,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
-        let is_singing = state.singing_expires_ms > view.combat_ms
-            || state.high_song_expires_ms > view.combat_ms;
+        let is_singing = state.singing_expires_ms > view.combat_ms;
         if !is_singing {
             return;
         }
@@ -388,7 +479,6 @@ impl OperatorKit for Kit {
                     | ArtsAnomalyKind::Corrupt,
                 ..
             }
-            | CombatFact::ArtsInflictionConsumed { .. }
             | CombatFact::ArtsAnomalyConsumed { .. } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
                     trigger: ComboTriggerKind::ArtsAnomalyOrConsumeWhileSinging,
@@ -401,14 +491,9 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
-        if state.high_song_expires_ms > view.combat_ms {
-            let rem = (state.high_song_expires_ms - view.combat_ms) as f64 / 1000.0;
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
+        if state.high_song && state.singing_expires_ms > view.combat_ms {
+            let rem = (state.singing_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_id: Self::OP.as_char_id().to_string(),
@@ -453,6 +538,50 @@ impl OperatorKit for Kit {
             form_id: "liino_cancel",
             variant_key: "liino_cancel",
             cue_hint_key: "free_followup",
+        });
+    }
+}
+
+impl Kit {
+    fn protect(
+        &self,
+        state: &mut State,
+        view: WorldView<'_>,
+        duration: u64,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
+    ) {
+        if self.shelter > 0.0 {
+            state.protection_end = view.combat_ms + duration + self.linger;
+            fx.emit(WorldEffect::RemoveBuff {
+                key: "liino_shelter",
+            });
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                "liino_shelter",
+                super::BuffTarget::AllAllies,
+                super::BuffStat::DmgReduction,
+                ElemFilter::All,
+                self.shelter,
+                duration + self.linger,
+            )));
+        }
+    }
+    fn heal(
+        &self,
+        idx: usize,
+        mult: f64,
+        view: WorldView<'_>,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
+    ) {
+        let (base, scale) = self.heals[idx];
+        fx.emit(WorldEffect::Heal {
+            target: if idx == 1 {
+                super::HealTarget::Controller
+            } else {
+                super::HealTarget::Team
+            },
+            amount: mult * (base + scale * f64::from(view.runtime_will)),
+            extra_ratio: 0.0,
+            source: if idx == 1 {super::HitSkillKind::Combo} else {super::HitSkillKind::Battle},
         });
     }
 }

@@ -1,5 +1,5 @@
 use super::suits::{CompiledSuitPassive, SuitProcKind};
-use super::weapons::{CompiledWeaponPassive, WeaponProcKind};
+use super::weapons::CompiledWeaponPassive;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SlotDamageSensitivity {
@@ -44,6 +44,10 @@ impl<const N: usize> FixedStacks<N> {
     pub(super) fn count(&self, now_ms: u64) -> u8 {
         let now = clamp_ms(now_ms);
         self.expiries_ms.iter().filter(|&&exp| exp > now).count() as u8
+    }
+
+    pub fn latest_expiry(&self) -> u32 {
+        self.expiries_ms.iter().copied().max().unwrap_or(0)
     }
 
     pub(super) fn add_stack(&mut self, max_stacks: usize, now_ms: u64, expires_ms: u64) {
@@ -92,49 +96,32 @@ impl WeightedStacks10 {
         (sum_milli.min(cap_milli) as f64) / 1000.0
     }
 
-    fn add_full_stack(&mut self, max_stacks: usize, now: u32, exp: u32) {
-        let cap = max_stacks.clamp(1, 10);
-        let mut active = 0usize;
-        for i in 0..10 {
-            let cur = self.expiries_ms[i];
-            if cur > now {
-                self.expiries_ms[active] = cur;
-                self.weights_milli[active] = 1000;
-                active += 1;
+    // Probability of at least five successes, separate from the expected attack stacks.
+    pub(super) fn full_probability(&self, now_ms: u64) -> f64 {
+        let mut probabilities = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let mut count = 0;
+        for (&expiry, &weight) in self.expiries_ms.iter().zip(&self.weights_milli) {
+            if expiry <= clamp_ms(now_ms) {
+                continue;
+            }
+            let p = f64::from(weight) / 1000.0;
+            count += 1;
+            for n in (1..=count.min(5)).rev() {
+                let moved = probabilities[n - 1] * p;
+                probabilities[n] += moved;
+                probabilities[n - 1] -= moved;
             }
         }
-        if active < cap {
-            self.expiries_ms[active] = exp;
-            self.weights_milli[active] = 1000;
-            active += 1;
-        } else {
-            self.expiries_ms.copy_within(1..cap, 0);
-            self.weights_milli.copy_within(1..cap, 0);
-            self.expiries_ms[cap - 1] = exp;
-            self.weights_milli[cap - 1] = 1000;
-            active = cap;
-        }
-        self.expiries_ms[active..10].fill(0);
-        self.weights_milli[active..10].fill(0);
+        probabilities[5]
     }
 
-    pub(super) fn add_weighted_stack(
-        &mut self,
-        max_stacks: usize,
-        now_ms: u64,
-        expires_ms: u64,
-        weight: f64,
-    ) {
-        let w_milli = (weight * 1000.0).round() as i32;
-        if w_milli <= 0 {
+    pub(super) fn add_weighted_stack(&mut self, now_ms: u64, expires_ms: u64, weight: f64) {
+        let w_milli = (weight * 1000.0).round() as u16;
+        if w_milli == 0 {
             return;
         }
         let now = clamp_ms(now_ms);
         let exp = clamp_ms(expires_ms);
-        if w_milli >= 1000 {
-            self.add_full_stack(max_stacks, now, exp);
-            return;
-        }
         let mut active = 0usize;
         for i in 0..10 {
             let cur = self.expiries_ms[i];
@@ -146,13 +133,13 @@ impl WeightedStacks10 {
         }
         if active < 10 {
             self.expiries_ms[active] = exp;
-            self.weights_milli[active] = w_milli as u16;
+            self.weights_milli[active] = w_milli;
             active += 1;
         } else {
             self.expiries_ms.copy_within(1..10, 0);
             self.weights_milli.copy_within(1..10, 0);
             self.expiries_ms[9] = exp;
-            self.weights_milli[9] = w_milli as u16;
+            self.weights_milli[9] = w_milli;
         }
         self.expiries_ms[active..10].fill(0);
         self.weights_milli[active..10].fill(0);
@@ -163,99 +150,117 @@ impl WeightedStacks10 {
 pub enum WeaponLocalState {
     #[default]
     None,
-    CastOnceFlag {
-        triggered: bool,
+    Stacks {
+        stacks: FixedStacks<5>,
+        ready_ms: u32,
     },
-    JunctionPoint {
-        stacks: FixedStacks<2>,
-        cast_triggered: bool,
-    },
-    JadeVessel {
-        armed: bool,
+    Wind {
+        remaining: u8,
         until_ms: u32,
-        active_cast_armed: bool,
-        cast_triggered: bool,
+        stacks: FixedStacks<4>,
+        ready_ms: u32,
     },
-    GrandVision {
-        armed: bool,
-        until_ms: u32,
-        armed_at_ms: u32,
-        active_cast_armed: bool,
+    Cooldown {
+        ready_ms: u32,
+    },
+    Clannibal {
+        ready_ms: [u32; 5],
     },
     LupineScarlet {
         stacks: u8,
         crit_milli: u32,
         fury_until_ms: u32,
     },
-    Clannibal {
-        cd_until_ms: u32,
-    },
-    LoneBarge {
-        stacks: FixedStacks<3>,
-    },
-    PhantomPain {
-        stacks: FixedStacks<5>,
-    },
-    SunderingSteel {
-        stacks: FixedStacks<5>,
-        icd_until_ms: u32,
-    },
     ArtzyTyrannical {
         stacks: WeightedStacks10,
         icd_until_ms: u32,
     },
-    BedazzlingNightDebut {
-        per_slot_stacks: [FixedStacks<4>; 4],
+    NightDebut {
+        recipients: [FixedStacks<4>; 4],
     },
 }
 
 impl WeaponLocalState {
     pub fn for_passive(wp: &CompiledWeaponPassive) -> Self {
-        match wp.kind {
-            WeaponProcKind::DreamsOfTheStarryBeach
-            | WeaponProcKind::DetonationUnit
-            | WeaponProcKind::MountainBearer => Self::CastOnceFlag { triggered: false },
-            WeaponProcKind::JunctionPoint => Self::JunctionPoint {
-                stacks: FixedStacks::default(),
-                cast_triggered: false,
-            },
-            WeaponProcKind::JadeVessel => Self::JadeVessel {
-                armed: false,
+        use CompiledWeaponPassive::*;
+        match wp {
+            FormerFinery { .. } | Thunderberge { .. } | Proselytize { .. } => {
+                Self::Cooldown { ready_ms: 0 }
+            }
+            FrigidEventide { .. } => Self::Wind {
+                remaining: 0,
                 until_ms: 0,
-                active_cast_armed: false,
-                cast_triggered: false,
+                stacks: Default::default(),
+                ready_ms: 0,
             },
-            WeaponProcKind::GrandVision => Self::GrandVision {
-                armed: false,
-                until_ms: 0,
-                armed_at_ms: 0,
-                active_cast_armed: false,
-            },
-            WeaponProcKind::LupineScarlet => Self::LupineScarlet {
+            LupineScarlet { .. } => Self::LupineScarlet {
                 stacks: 0,
                 crit_milli: 0,
                 fury_until_ms: 0,
             },
-            WeaponProcKind::Clannibal => Self::Clannibal { cd_until_ms: 0 },
-            WeaponProcKind::LoneBarge => Self::LoneBarge {
-                stacks: FixedStacks::default(),
-            },
-            WeaponProcKind::PhantomPain => Self::PhantomPain {
-                stacks: FixedStacks::default(),
-            },
-            WeaponProcKind::SunderingSteel => Self::SunderingSteel {
-                stacks: FixedStacks::default(),
+            Clannibal { .. } => Self::Clannibal { ready_ms: [0; 5] },
+            ArtzyTyrannical { .. } => Self::ArtzyTyrannical {
+                stacks: Default::default(),
                 icd_until_ms: 0,
             },
-            WeaponProcKind::ArtzyTyrannical => Self::ArtzyTyrannical {
-                stacks: WeightedStacks10::default(),
-                icd_until_ms: 0,
+            NightDebut { .. } => Self::NightDebut {
+                recipients: Default::default(),
             },
-            WeaponProcKind::BedazzlingNightDebut => Self::BedazzlingNightDebut {
-                per_slot_stacks: [FixedStacks::default(); 4],
+            Exemplar { .. }
+            | Seeker { .. }
+            | PhantomPain { .. }
+            | JadeVessel { .. }
+            | LoneBarge { .. }
+            | Flickers { .. }
+            | JunctionPoint { .. }
+            | SufferingsEnd { .. }
+            | CohesiveTraction { .. }
+            | SweetDeal { .. }
+            | Living { .. }
+            | HomeLonging { .. }
+            | SunderingSteel { .. }
+            | UmbralTorch { .. }
+            | ThermiteCutter { .. }
+            | Aspirant { .. }
+            | NeverRest { .. }
+            | GloriousMemory { .. }
+            | TwelveQuestions { .. }
+            | EdgeOfLightness { .. }
+            | GrandVision { .. } => Self::Stacks {
+                stacks: Default::default(),
+                ready_ms: 0,
             },
             _ => Self::None,
         }
+    }
+
+    pub(super) fn add(&mut self, now: u64, cap: usize, duration: u64, cooldown: u64) {
+        let Self::Stacks { stacks, ready_ms } = self else {
+            unreachable!()
+        };
+        if clamp_ms(now) >= *ready_ms {
+            stacks.add_stack(cap, now, now + duration);
+            *ready_ms = clamp_ms(now + cooldown);
+        }
+    }
+
+    pub(super) fn count(&self, now: u64) -> u8 {
+        match self {
+            Self::Stacks { stacks, .. } => stacks.count(now),
+            Self::Wind { stacks, .. } => stacks.count(now),
+            _ => 0,
+        }
+    }
+
+    pub(super) fn try_support_proc(&mut self, now: u64) -> bool {
+        let Self::Cooldown { ready_ms } = self else {
+            unreachable!()
+        };
+        if clamp_ms(now) < *ready_ms {
+            return false;
+        }
+        *ready_ms = clamp_ms(now + 15_000);
+        true
     }
 }
 
@@ -263,9 +268,6 @@ impl WeaponLocalState {
 pub enum SuitLocalState {
     #[default]
     None,
-    EternalXiranite {
-        cast_triggered: bool,
-    },
     Swordmancer {
         cd_until_ms: u32,
     },
@@ -291,9 +293,6 @@ pub enum SuitLocalState {
 impl SuitLocalState {
     pub fn for_passive(sp: &CompiledSuitPassive) -> Self {
         match sp.kind {
-            SuitProcKind::EternalXiranite => Self::EternalXiranite {
-                cast_triggered: false,
-            },
             SuitProcKind::Swordmancer => Self::Swordmancer { cd_until_ms: 0 },
             SuitProcKind::Qingbo => Self::Qingbo {
                 stacks: FixedStacks::default(),

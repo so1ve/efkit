@@ -10,16 +10,21 @@ use super::types::{
 #[derive(Clone, Debug)]
 pub struct HitOrder {
     pub elem: Elem,
+    pub flat_damage: f64,
     pub mult: f64,
     pub kind: HitSkillKind,
     pub hit_key: &'static str,
     pub poise: f64,
     pub hit_segments: u8,
     pub is_anchor_payoff: bool,
+    pub finishes_ultimate: bool,
     pub is_final_strike: bool,
     pub extra_crit_rate: f64,
     pub extra_crit_dmg: f64,
     pub extra_dmg_bonus: f64,
+    pub link_mult: f64,
+    pub weapon_stacks: u8,
+    pub cast_bonus: Option<(&'static str, f64)>,
     pub elem_vuln_amp: Option<(Elem, f64)>,
     pub ignore_res: f64,
 }
@@ -34,16 +39,21 @@ impl HitOrder {
     ) -> Self {
         Self {
             elem,
+            flat_damage: 0.0,
             mult,
             kind,
             hit_key,
             poise,
             hit_segments: 1,
             is_anchor_payoff: false,
+            finishes_ultimate: false,
             is_final_strike: false,
             extra_crit_rate: 0.0,
             extra_crit_dmg: 0.0,
             extra_dmg_bonus: 0.0,
+            link_mult: 1.0,
+            weapon_stacks: 0,
+            cast_bonus: None,
             elem_vuln_amp: None,
             ignore_res: 0.0,
         }
@@ -231,23 +241,6 @@ impl BuffRequest {
     }
 
     #[inline]
-    pub const fn enemy_res_shred(
-        key: &'static str,
-        elem_filter: ElemFilter,
-        value: f64,
-        dur_combat_ms: u64,
-    ) -> Self {
-        Self::new(
-            key,
-            BuffTarget::Enemy,
-            BuffStat::ResShred,
-            elem_filter,
-            value,
-            dur_combat_ms,
-        )
-    }
-
-    #[inline]
     pub const fn with_stack_mode(mut self, stack_mode: BuffStackMode) -> Self {
         self.stack_mode = stack_mode;
         self
@@ -260,33 +253,46 @@ impl BuffRequest {
     }
 }
 
+pub const DEFAULT_LINK_DURATION_MS: u64 = 20_000;
+
+#[derive(Clone, Copy, Debug)]
+pub struct ReactionOverride {
+    pub duration_ms: u64,
+    pub enh_rate: f64,
+}
+
 #[derive(Clone, Debug)]
 pub enum WorldEffect {
     DealHit(HitOrder),
+    DealPhysicalReaction {
+        kind: PhysAnomalyKind,
+        hit: HitOrder,
+    },
+    SetGuard {
+        until_ms: u64,
+    },
     ApplyArtsInfliction {
+        reaction_override: Option<ReactionOverride>,
         elem: Elem,
         from_battle: bool,
         scope: TargetScope,
     },
     ConsumeArtsInfliction {
+        max_stacks: u8,
         filter: Option<Elem>,
         emit_consume_fact: bool,
         scope: TargetScope,
     },
-    ConsumeArtsInflictionStacks {
-        filter: Option<Elem>,
-        max_stacks: u8,
-        emit_consume_fact: bool,
-    },
     TriggerForcedArtsAnomaly {
         kind: ArtsAnomalyKind,
-        dur_ms: u64,
+        duration: Option<u64>,
         enh_rate: f64,
-        extra_levels: u8,
+        level: u8,
         from_battle: bool,
         scope: TargetScope,
     },
     ConsumeArtsAnomalies {
+        scope: TargetScope,
         burning: bool,
         conduct: bool,
         frozen: bool,
@@ -304,6 +310,31 @@ pub enum WorldEffect {
     RefundCastSp {
         sp_milli: i64,
     },
+    ExpectedSkillSp {
+        sp_milli: i64,
+    },
+    ReduceSelfComboCd {
+        amount_ms: u64,
+    },
+    RemoveBuff {
+        key: &'static str,
+    },
+    Heal {
+        target: super::HealTarget,
+        amount: f64,
+        extra_ratio: f64,
+        source: HitSkillKind,
+    },
+    Shield {
+        amount: f64,
+        duration_ms: u64,
+        attack: f64,
+        target: super::ShieldTarget,
+    },
+    Weaken {
+        rate: f64,
+        duration_ms: u64,
+    },
     RecoverSkillSp {
         sp_milli: i64,
     },
@@ -317,6 +348,8 @@ pub enum WorldEffect {
         kind: StatusEffectKind,
     },
     OpenDamageRecordingPool {
+        expiry_hit_key: &'static str,
+        expiry_poise: f64,
         rate: f64,
         dur_combat_ms: u64,
         key: &'static str,
@@ -338,11 +371,23 @@ pub enum WorldEffect {
         key: &'static str,
         visual_tag: &'static str,
         consume_on: AttachmentConsumeOn,
-        linked_buff: Option<BuffRequest>,
+        dur_combat_ms: u64,
+        status_taken: Option<(ElemFilter, f64)>,
+        immobilizes: bool,
     },
-    RemoveTargetAttachment {
+    GainLink {
+        duration_ms: u64,
+    },
+    PhysicalControl {
+        kind: super::PhysicalControl,
+        duration_ms: u64,
+        forced: bool,
+        from_battle: bool,
+    },
+    ConsumeTargetAttachment {
         key: &'static str,
     },
+    CloseComboOpportunity,
     OpenComboOpportunity {
         trigger: ComboTriggerKind,
         dur_combat_ms: u64,
@@ -372,13 +417,16 @@ pub enum WorldEffect {
         refund_milli: i64,
         dur_combat_ms: u64,
     },
+    ClearTargetControl {
+        slow: bool,
+        immobilize: bool,
+    },
+    ExtendAirborne {
+        until_ms: u64,
+    },
     SetTargetControl {
         immobilize_ms: u64,
         slow_ms: u64,
-    },
-    TriggerHealProc {
-        is_combo: bool,
-        target_controller_only: bool,
     },
     ScheduleLocalCue {
         delay_combat_ms: u64,
@@ -390,6 +438,10 @@ pub enum WorldEffect {
         delay_combat_ms: u64,
         cue: LocalCueEnum,
         drains_tail: bool,
+    },
+    FinishNamedCue {
+        timer_slot: u8,
+        effects: Vec<WorldEffect>,
     },
     CancelNamedCue {
         timer_slot: u8,
@@ -462,6 +514,23 @@ impl<'a, C: Copy> ScopedEffectEmitter<'a, C> {
         });
     }
 
+    /// Resolve an early detonation with the cast that scheduled the timer.
+    pub fn finish_named_cue(
+        &mut self,
+        timer_slot: u8,
+        emit: impl FnOnce(&mut ScopedEffectEmitter<'_, C>),
+    ) {
+        let mut effects = Vec::new();
+        emit(&mut ScopedEffectEmitter {
+            out: &mut effects,
+            wrap: self.wrap,
+        });
+        self.out.push(WorldEffect::FinishNamedCue {
+            timer_slot,
+            effects,
+        });
+    }
+
     #[inline]
     pub fn cancel_named_cue(&mut self, timer_slot: u8) {
         self.out.push(WorldEffect::CancelNamedCue { timer_slot });
@@ -470,9 +539,35 @@ impl<'a, C: Copy> ScopedEffectEmitter<'a, C> {
 
 #[derive(Clone, Debug)]
 pub enum CombatFact {
+    AttackEvaded {
+        slot: u8,
+    },
+    EnemyCharging,
+    TargetDefeated,
+    Healed {
+        source_slot: u8,
+        slot: u8,
+        was_full: bool,
+    },
+    EnhancedAttackImpact {
+        slot: u8,
+        stage: u8,
+    },
+    FinisherImpact,
+    Shattered {
+        source_slot: u8,
+    },
+    AttachmentApplied {
+        key: &'static str,
+    },
+    AmplifiedSkillHit {
+        source_slot: u8,
+    },
     FinalStrikeImpact {
         controller_slot: u8,
         target_was_clean: bool,
+        infliction: Option<Elem>,
+        frozen: bool,
     },
     PlungeImpact {
         consumed_field_key: Option<&'static str>,
@@ -482,6 +577,7 @@ pub enum CombatFact {
         key: &'static str,
     },
     ArtsInflictionApplied {
+        primary: bool,
         elem: Elem,
         new_stacks: u8,
     },
@@ -493,6 +589,7 @@ pub enum CombatFact {
         consumed_stacks: u8,
     },
     ArtsAnomalyApplied {
+        primary: bool,
         source_slot: u8,
         kind: ArtsAnomalyKind,
         levels: u8,
@@ -508,7 +605,17 @@ pub enum CombatFact {
         applied_cc: bool,
     },
     TargetControlApplied,
+    TargetLaunched,
     TargetStaggered,
+    StaggerNodeReached,
+    ControllerAttacked {
+        blocked: bool,
+        damaged: bool,
+    },
+    LinkGained {
+        source_slot: u8,
+        stacks: u8,
+    },
     AttachmentConsumed {
         key: &'static str,
         owner_slot: u8,

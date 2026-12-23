@@ -391,7 +391,7 @@ pub(super) fn expand_assist_bucket(
         }
     }
 
-    // Guarantee a lock-only / pure-filler fallback for paired categories (2干员 / 2武器).
+    // Keep a lock-only or filler fallback for pairs of operators or weapons.
     if query.is_paired_category
         && !kept.iter().any(|k| k.used == base_mask)
         && let Some(fallback) = build_paired_fallback_candidate(query, pts, all_non_rel)

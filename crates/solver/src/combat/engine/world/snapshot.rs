@@ -34,7 +34,7 @@ impl WorldState {
             burning_remain_sec: (primary.burning_until_ms.saturating_sub(now) as f64) / 1000.0,
             conduct_remain_sec: (primary.conduct_until_ms.saturating_sub(now) as f64) / 1000.0,
             conduct_level: if conduct_active {
-                self.target.conduct_level
+                self.target.primary.conduct_level
             } else {
                 0
             },
@@ -42,7 +42,7 @@ impl WorldState {
             frozen_remain_sec: (primary.frozen_until_ms.saturating_sub(now) as f64) / 1000.0,
             corrupt_remain_sec: (primary.corrupt_until_ms.saturating_sub(now) as f64) / 1000.0,
             corrupt_shred: if corrupt_active {
-                self.target.corrupt_shred
+                self.target.corrupt_shred(now)
             } else {
                 0.0
             },

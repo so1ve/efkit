@@ -25,6 +25,7 @@ fn default_target() -> TargetInput {
         poise: 300.0,
         res: ElemResMap::default(),
         target_count: 1,
+        conditions: Default::default(),
     }
 }
 
@@ -718,7 +719,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         squad: ice_squad.clone(),
         target: target.clone(),
         scenario: ScenarioMode::HotBurst,
-        timed_seconds: 0.0,
+        timed_seconds: 30.0,
         main_control_operator_id: OperatorId::LastRite.as_char_id().into(),
         program: manual_prog,
         benchmark_program: None,

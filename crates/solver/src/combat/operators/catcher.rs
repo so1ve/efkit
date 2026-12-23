@@ -1,7 +1,10 @@
-use crate::combat::api::{DummyTriggerKind, ComboTriggerKind, Elem};
+use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder,
+    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
+    PhysAnomalyKind, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect,
+    WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -9,9 +12,11 @@ pub struct State;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
+    Guard,
     BattleShieldBash,
     ComboFortify,
-    UltSuppress,
+    UltSuppress(u8),
+    Wave,
 }
 
 #[derive(Clone)]
@@ -23,13 +28,31 @@ pub struct Kit {
     combo_mult: f64,
     combo_usp: f64,
     ult_cd_ms: u64,
-    ult_mult: f64,
+    ult_mult: [f64; 3],
+    ult_poise: [f64; 3],
+    wave_mult: f64,
+    waves: u8,
+    bonus: bool,
+    shield_base: f64,
+    shield_rate: f64,
+    shield_ms: u64,
+    shield_refund: i64,
+    weaken_rate: f64,
+    weaken_ms: u64,
+    shelter: f64,
+    trigger_hp: f64,
 }
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Catcher;
     type State = State;
     type Cue = Cue;
+
+    fn modify_panel(view: super::SelfPanelView<'_>, panel: &mut super::PanelAccum) {
+        if let Some(bb) = view.catalog_op.talent_bb(0, view.elite) {
+            panel.defense += f64::from(view.will_val / 10) * bb["rate"];
+        }
+    }
 
     fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
@@ -38,13 +61,23 @@ impl OperatorKit for Kit {
 
         let extra_waves = view.talent_val(1, "talent_1", 0.0);
         let wave_scale = view.talent_val(1, "atk_scale_shockwave", 0.0);
-        let shockwave_bonus = if wave_scale > 0.0 {
-            (extra_waves + 1.0) * wave_scale
-        } else {
-            0.0
-        };
-
         Self {
+            wave_mult: wave_scale,
+            waves: if wave_scale > 0.0 {
+                extra_waves as u8 + 1
+            } else {
+                0
+            },
+            bonus: view.potential >= 1,
+            shield_base: cbb["shield_base"],
+            shield_rate: cbb["shield_def_rate"],
+            shield_ms: ((cbb["shield_duration"] + bb_val(&cbb, "potential3_duration", 0.0))
+                * 1000.0) as u64,
+            shield_refund: (bb_val(&bbb, "potential5_atb", 0.0) * 1000.0) as i64,
+            weaken_rate: ubb["weak_scale"],
+            weaken_ms: (ubb["weak_duration"] * 1000.0) as u64,
+            shelter: bbb["taken_dmg"],
+            trigger_hp: cbb["trigger_hp_ratio"],
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 4.0),
             battle_sp_return: bb_val(&bbb, "atb_return_base", 30.0),
@@ -52,10 +85,8 @@ impl OperatorKit for Kit {
             combo_mult: bb_val(&cbb, "atk_scale", 0.55) + bb_val(&cbb, "atk_scale_1", 2.25),
             combo_usp: bb_val(&cbb, "usp", 10.0),
             ult_cd_ms: view.ult_cd_ms(),
-            ult_mult: bb_val(&ubb, "atk_scale", 2.0)
-                + bb_val(&ubb, "atk_scale_1", 2.7)
-                + bb_val(&ubb, "atk_scale_2", 4.0)
-                + shockwave_bonus,
+            ult_mult: [ubb["atk_scale"], ubb["atk_scale_1"], ubb["atk_scale_2"]],
+            ult_poise: [ubb["poise"], ubb["poise"], ubb["poise1"]],
         }
     }
 
@@ -85,14 +116,16 @@ impl OperatorKit for Kit {
             "battle",
             "battle",
             100_000,
-            300,
+            0,
             840,
-            Cue::BattleShieldBash,
+            Cue::Guard,
             view.sp_block(100_000),
         );
         battle.cue_hint_key = "break_shelter";
         battle.visual_tag = "break";
         battle.elem_hint = Some(Elem::Physical);
+        battle.guards_controller = true;
+        battle.counter = Some(Cue::BattleShieldBash);
         out.push(battle);
 
         let mut combo = MoveDescriptor::combo(
@@ -102,9 +135,13 @@ impl OperatorKit for Kit {
             260,
             700,
             Cue::ComboFortify,
-            Some(MoveBlock::DummyUnsupportedTrigger {
-                trigger: DummyTriggerKind::EnemyCharge,
-            }),
+            if view.conditions.enemy_attacks {
+                view.combo_prompt_block(self.combo_trigger(), 0)
+            } else {
+                Some(MoveBlock::DummyUnsupportedTrigger {
+                    trigger: DummyTriggerKind::EnemyCharge,
+                })
+            },
         );
         combo.cue_hint_key = "intercept_shield";
         out.push(combo);
@@ -115,9 +152,16 @@ impl OperatorKit for Kit {
             self.ult_cd_ms,
             1250,
             860,
-            [(300, Cue::UltSuppress)],
+            [
+                (180, Cue::UltSuppress(0)),
+                (340, Cue::UltSuppress(1)),
+                (540, Cue::UltSuppress(2)),
+            ],
             view.ult_block(),
         );
+        for i in 0..self.waves {
+            ult.cues.push((620 + u32::from(i) * 80, Cue::Wave));
+        }
         ult.cue_hint_key = "break_weaken";
         ult.visual_tag = "break";
         ult.elem_hint = Some(Elem::Physical);
@@ -128,17 +172,32 @@ impl OperatorKit for Kit {
         &self,
         _state: &mut Self::State,
         cue: Self::Cue,
-        _view: WorldView<'_>,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
-            Cue::BattleShieldBash => {
+            Cue::Guard => {
+                fx.emit(WorldEffect::ApplyBuff(super::BuffRequest::new(
+                    "catcher_shelter",
+                    super::BuffTarget::AllAllies,
+                    super::BuffStat::Shelter,
+                    super::ElemFilter::All,
+                    self.shelter,
+                    840,
+                )));
                 fx.emit(WorldEffect::RefundCastSp {
                     sp_milli: (self.battle_sp_return * 1000.0).round() as i64,
                 });
                 fx.emit(WorldEffect::ApplyStatusEffect {
                     kind: StatusEffectKind::Shelter,
                 });
+            }
+            Cue::BattleShieldBash => {
+                if view.shielded && self.shield_refund > 0 {
+                    fx.emit(WorldEffect::RefundCastSp {
+                        sp_milli: self.shield_refund,
+                    });
+                }
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Break,
                     applied_cc: false,
@@ -154,6 +213,12 @@ impl OperatorKit for Kit {
                 )));
             }
             Cue::ComboFortify => {
+                fx.emit(WorldEffect::Shield {
+                    amount: self.shield_base + self.shield_rate * f64::from(view.defense),
+                    duration_ms: self.shield_ms,
+                    attack: 0.0,
+                    target: super::ShieldTarget::SelfAndAlly,
+                });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
                     self.combo_mult,
@@ -167,26 +232,71 @@ impl OperatorKit for Kit {
                     source: EnergySourceTag::Combo,
                 });
             }
-            Cue::UltSuppress => {
-                fx.emit(WorldEffect::ApplyStatusEffect {
-                    kind: StatusEffectKind::Weaken,
-                });
-                fx.emit(WorldEffect::ApplyPhysAnomaly {
-                    kind: PhysAnomalyKind::Break,
-                    applied_cc: true,
-                    from_battle: false,
-                    crush_mult_scale: 1.0,
-                });
+            Cue::UltSuppress(i) => {
                 let mut hit = HitOrder::new(
                     Elem::Physical,
-                    self.ult_mult,
+                    self.ult_mult[i as usize],
                     HitSkillKind::Ultimate,
                     "ultimate",
-                    20.0,
+                    self.ult_poise[i as usize],
                 );
-                hit.hit_segments = 3;
+                hit.finishes_ultimate = i == 2;
                 fx.emit(WorldEffect::DealHit(hit));
+                if i == 2 {
+                    fx.emit(WorldEffect::PhysicalControl {
+                        kind: super::PhysicalControl::Knockdown,
+                        duration_ms: 0,
+                        forced: false,
+                        from_battle: false,
+                    });
+                } else {
+                    fx.emit(WorldEffect::Weaken {
+                        rate: self.weaken_rate,
+                        duration_ms: self.weaken_ms,
+                    });
+                }
             }
+            Cue::Wave => fx.emit(WorldEffect::DealHit(HitOrder::new(
+                Elem::Physical,
+                self.wave_mult,
+                HitSkillKind::Ultimate,
+                "catcher_wave",
+                0.0,
+            ))),
         }
+        if self.bonus && matches!(cue, Cue::BattleShieldBash | Cue::UltSuppress(_)) {
+            let mut hit = HitOrder::new(
+                Elem::Physical,
+                0.0,
+                HitSkillKind::Other,
+                "catcher_defense",
+                0.0,
+            );
+            hit.flat_damage = 300.0 + 5.0 * f64::from(view.defense);
+            fx.emit(WorldEffect::DealHit(hit));
+        }
+    }
+    fn on_fact(
+        &self,
+        _state: &mut State,
+        fact: &CombatFact,
+        view: WorldView<'_>,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
+    ) {
+        let trigger = match fact {
+            CombatFact::EnemyCharging => self.combo_trigger(),
+            CombatFact::ControllerAttacked { blocked: false, .. }
+                if view.controller_hp_ratio < self.trigger_hp =>
+            {
+                ComboTriggerKind::ReactiveAllyLowHp
+            }
+            _ => return,
+        };
+        fx.emit(WorldEffect::OpenComboOpportunity {
+            trigger,
+            dur_combat_ms: 4000,
+            consumed_stacks: 1,
+            elem: None,
+        });
     }
 }

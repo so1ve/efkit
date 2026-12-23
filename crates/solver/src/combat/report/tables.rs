@@ -1,7 +1,7 @@
 use crate::combat::api::{
     ChargeGearTierRowReport, CombatError, CombatErrorCode, CombatTablesRequest,
-    CombatTablesResponse, PotentialLadderRowReport, ScenarioMode, SuitTableRowReport,
-    WeaponPotentialTierReport, WeaponTableRowReport,
+    CombatTablesResponse, PotentialLadderRowReport, SuitTableRowReport, WeaponPotentialTierReport,
+    WeaponTableRowReport,
 };
 use crate::combat::build::domain::{
     EquipTupleQuery, count_charge_pieces, enumerate_equip_tuples_for_suit,
@@ -15,6 +15,7 @@ use crate::combat::engine::scheduler::{execute_program, execute_program_observed
 use crate::combat::engine::world::compile_squad_static;
 use crate::combat::equipment::SlotDamageSensitivity;
 use crate::combat::operators::find_op_idx_by_char_id;
+use crate::combat::plan::scenario_horizon_ms;
 use crate::combat::report::energy::compute_slot_charge_reports;
 
 pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResponse {
@@ -29,11 +30,7 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
     };
     let op_idx = find_op_idx_by_char_id(&cat_op.id).unwrap();
 
-    let horizon_ms = if req.scenario == ScenarioMode::Timed {
-        Some((req.timed_seconds.max(3.0) * 1000.0).round() as u64)
-    } else {
-        None
-    };
+    let horizon_ms = scenario_horizon_ms(req.scenario, req.timed_seconds);
 
     // Baseline evaluation on current squad & program
     let base_panels = compute_squad_panels(&req.squad);
@@ -69,8 +66,13 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
         &req.program,
         &mut SimObservers::with_sensitivity(&mut base_sens),
     );
-    let charge_reports =
-        compute_slot_charge_reports(&base_squad, &base_sim.world, &req.program, req.scenario);
+    let charge_reports = compute_slot_charge_reports(
+        &base_squad,
+        &base_sim.world,
+        &req.program,
+        req.scenario,
+        crate::combat::api::TierKey::Standard.charge_cushion(),
+    );
     let req_charge_eff = charge_reports
         .get(focus_static_pos)
         .map(|c| c.required_eff)

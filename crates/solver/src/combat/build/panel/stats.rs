@@ -180,17 +180,11 @@ pub(super) fn apply_weapon_permanent_stats(
         if let Some(v) = get_perm("mainattr") {
             sink.add_raw_attr(op.main_attr, v);
         }
-        if let Some(v) = get_perm("primary_attr_up") {
+        if let Some(v) = get_perm("primary_attr_up").or_else(|| get_perm("all_attr_up")) {
             sink.add_pct_attr(op.main_attr, v);
         }
         if let Some(v) = get_perm("second_attr_up") {
             sink.add_pct_attr(op.sub_attr, v);
-        }
-        if let Some(v) = get_perm("all_attr_up") {
-            sink.add_pct_attr(AttrKey::Str, v);
-            sink.add_pct_attr(AttrKey::Agi, v);
-            sink.add_pct_attr(AttrKey::Wisd, v);
-            sink.add_pct_attr(AttrKey::Will, v);
         }
         for k in ["atk", "atk_up", "atk_up1"] {
             if let Some(v) = get_perm(k) {
@@ -211,7 +205,7 @@ pub(super) fn apply_weapon_permanent_stats(
                 sink.add_ult_charge_eff(v);
             }
         }
-        if let Some(v) = get_perm("hp_up") {
+        if let Some(v) = get_perm("hp").or_else(|| get_perm("hp_up")) {
             sink.add_hp_pct(v);
         }
         for k in ["heal", "heal_up"] {
@@ -230,25 +224,10 @@ pub(super) fn apply_weapon_permanent_stats(
         if let Some(v) = get_perm("poise_up") {
             sink.add_poise_bonus(v);
         }
-        if let Some(v) = get_perm("phydam") {
-            sink.add_elem_dmg(Elem::Physical, v);
-        }
-        if let Some(v) = get_perm("phy_dmg_up") {
-            if let Some(pol) = policy
-                && pol.battle_and_ult_phys_only
-            {
-                if op.battle_deals_phys {
-                    sink.add_battle_skill_dmg(v);
-                }
-                if op.ult_deals_phys {
-                    sink.add_ult_skill_dmg(v);
-                }
-            } else {
+        for k in ["phydam", "phy_dmg_up", "phy_damage_up"] {
+            if let Some(v) = get_perm(k) {
                 sink.add_elem_dmg(Elem::Physical, v);
             }
-        }
-        if let Some(v) = get_perm("phy_damage_up") {
-            sink.add_elem_dmg(Elem::Physical, v);
         }
         for k in ["firedam", "fire_dmg_up"] {
             if let Some(v) = get_perm(k) {
@@ -854,14 +833,12 @@ pub fn compute_single_slot_panel(
     let bc = &catalog.raw.battle_const;
     let ability_atk_scalar =
         (main_stat_val as f64) * bc.atk_rate_of_main + (sub_stat_val as f64) * bc.atk_rate_of_sub;
-    let raw_ability_atk_scalar = st.raw_attrs[op.main_attr.idx()] * bc.atk_rate_of_main
-        + st.raw_attrs[op.sub_attr.idx()] * bc.atk_rate_of_sub;
     let base_atk_total = st.base_op_atk + st.base_weapon_atk;
     let panel_atk =
         (base_atk_total * (1.0 + st.permanent_atk_pct) + st.flat_atk) * (1.0 + ability_atk_scalar);
 
     st.hp += (final_attrs[0] as f64) * bc.efficiency_of_str;
-    let total_def = equip_def + (st.extra_def.round() as i32);
+    let total_def = equip_def + ((st.extra_def + passives.defense).round() as i32);
     let max_res_frac = (bc.max_resistance / 100.0).clamp(0.0, 0.99);
     let phys_res = ((final_attrs[1] as f64) * bc.efficiency_of_agi).clamp(0.0, max_res_frac);
     let spell_res = ((final_attrs[2] as f64) * bc.efficiency_of_wisd).clamp(0.0, max_res_frac);
@@ -935,10 +912,14 @@ pub fn compute_single_slot_panel(
     };
 
     Some(CompiledSlotPanel {
+        cold_crit_dmg: passives.cold_crit_dmg,
+        immunity: passives.immunity,
+        damage_taken_pct: passives.damage_taken_pct,
+        low_hp_dmg_bonus: passives.low_hp_dmg_bonus,
         op_idx: st.op_idx,
         report,
         raw_attrs: st.raw_attrs,
-        raw_ability_atk_scalar,
+        pct_attrs: st.pct_attrs,
         arts_intensity_f64: st.arts_intensity,
         ult_cost_milli,
         weapon_passive,

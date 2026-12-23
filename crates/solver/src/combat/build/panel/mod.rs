@@ -2,7 +2,7 @@ mod gear_contrib;
 mod stats;
 
 pub use self::gear_contrib::populate_panel_gear_contributions;
-pub(crate) use self::stats::SlotPreGearBase;
+pub(crate) use self::stats::{FastTuplePanel, SlotPreGearBase};
 pub use self::stats::{collect_team_panel_auras, compute_single_slot_panel, compute_squad_panels};
 
 use crate::combat::api::{OperatorPanelReport, ResolvedRole};
@@ -12,14 +12,34 @@ use crate::combat::operators::DiscoveredOpIdx;
 
 #[derive(Clone, Debug)]
 pub struct CompiledSlotPanel {
+    pub cold_crit_dmg: f64,
+    pub immunity: [f64; 2],
+    pub damage_taken_pct: [f64; 5],
+    pub low_hp_dmg_bonus: f64,
     pub op_idx: DiscoveredOpIdx,
     pub report: OperatorPanelReport,
     pub raw_attrs: [f64; 4],
-    pub raw_ability_atk_scalar: f64,
+    pct_attrs: [f64; 4],
     pub arts_intensity_f64: f64,
     pub ult_cost_milli: i64,
     pub weapon_passive: CompiledWeaponPassive,
     pub suit_passive: CompiledSuitPassive,
+}
+
+impl CompiledSlotPanel {
+    pub fn runtime_attr(&self, key: crate::combat::api::AttrKey, extra_pct: f64) -> i32 {
+        let idx = key.idx();
+        (self.raw_attrs[idx] * (1.0 + self.pct_attrs[idx] + extra_pct)).floor() as i32
+    }
+
+    pub fn ability_scalar(&self, extra_pct: f64) -> f64 {
+        if extra_pct == 0.0 {
+            return self.report.ability_atk_scalar;
+        }
+        let rates = &crate::combat::catalog::CATALOG.raw.battle_const;
+        f64::from(self.runtime_attr(self.report.main_attr, extra_pct)) * rates.atk_rate_of_main
+            + f64::from(self.runtime_attr(self.report.sub_attr, extra_pct)) * rates.atk_rate_of_sub
+    }
 }
 
 /// Lightweight panel-only proxy retained strictly for pre-simulation UI role tie-breaking

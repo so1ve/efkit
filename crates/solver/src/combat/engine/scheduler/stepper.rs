@@ -3,7 +3,7 @@ use std::collections::BinaryHeap;
 
 use crate::combat::api::{ChainStageSpan, Elem, ProgramInstruction, ScenarioMode, TargetInput};
 use crate::combat::engine::damage::{
-    FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage,
+    DamageKind, FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage, upsert_buff,
 };
 use crate::combat::engine::observers::{SimObservers, TraceSink};
 use crate::combat::engine::world::{MAX_SP_MILLI, SquadSlotStatic, WorldState};
@@ -12,14 +12,24 @@ use crate::combat::operators::{
 };
 
 use super::SimulationResult;
-use super::effects::CueEffectBatch;
+use super::effects::{CastContext, CueEffectBatch};
 use super::instruction::make_plunge_move_descriptor;
+
+const ENEMY_ATTACK_PERIOD_MS: u64 = 3_000;
 
 #[derive(Clone, Debug)]
 pub(super) enum EventPayload {
+    EnemyAttack,
+    TeamHeal {
+        healer: usize,
+        amount: f64,
+    },
+    EnemyCharge,
     AttackStageHit {
         chain_gen: u32,
         slot: u8,
+        enhanced_stage: Option<u8>,
+        next_stage_index: u8,
         is_final_strike: bool,
         elem: Elem,
         mult: f64,
@@ -31,13 +41,13 @@ pub(super) enum EventPayload {
     },
     AttackStageEnd {
         chain_gen: u32,
-        next_stage_index: u8,
     },
     OperatorCue {
         slot: u8,
         cue: LocalCueEnum,
         program_index: Option<usize>,
-        cast_kind: HitSkillKind,
+        cast: CastContext,
+        opens_damage_pool: bool,
         pending_sp_convert_milli: i64,
         drains_tail: bool,
         named_timer: Option<(u8, u16)>,
@@ -102,7 +112,9 @@ pub(super) struct SchedulerCtx<'a> {
     pub(super) controller_stage_idx: u8,
     pub(super) controller_swing_in_flight: bool,
     pub(super) active_chain_span_idx: Option<usize>,
-    pub(super) active_chain_hit_landed: bool,
+    pub(super) stage_hit_settled: bool,
+    pub(super) guard_until_ms: [u64; 4],
+    pub(super) counters: Vec<(usize, EventPayload)>,
     pub(super) final_strikes_completed: u32,
     pub(super) pools_settled_completed: u32,
     pub(super) next_input_ready_elapsed_ms: u64,
@@ -110,6 +122,25 @@ pub(super) struct SchedulerCtx<'a> {
 }
 
 impl<'a> SchedulerCtx<'a> {
+    pub(super) fn finish_named_cue(&mut self, owner: usize, timer_slot: u8) -> CastContext {
+        let generation = &mut self.named_timer_gen[owner][timer_slot as usize];
+        let cast = self
+            .queue
+            .iter()
+            .find_map(|ev| match &ev.payload {
+                EventPayload::OperatorCue {
+                    slot,
+                    cast,
+                    named_timer: Some(timer),
+                    ..
+                } if *slot as usize == owner && *timer == (timer_slot, *generation) => Some(*cast),
+                _ => None,
+            })
+            .expect("active named timer must have a scheduled cue");
+        *generation = generation.wrapping_add(1);
+        cast
+    }
+
     pub(super) fn push_event(&mut self, at_combat_ms: u64, priority: u8, payload: EventPayload) {
         let seq = self.next_seq;
         self.next_seq += 1;
@@ -132,13 +163,13 @@ impl<'a> SchedulerCtx<'a> {
             self.controller_stage_idx = 0;
         }
         if let Some(span_idx) = self.active_chain_span_idx.take()
-            && !self.active_chain_hit_landed
+            && !self.stage_hit_settled
             && let Some(trace) = trace
             && span_idx + 1 == trace.controller_chains.len()
         {
             trace.controller_chains.pop();
         }
-        self.active_chain_hit_landed = false;
+        self.stage_hit_settled = false;
     }
 
     pub(super) fn ensure_controller_attacking(
@@ -169,7 +200,10 @@ impl<'a> SchedulerCtx<'a> {
                 .kit
                 .attack_chain_spec(&world.active_slots()[ctrl_slot].local_state, view)
         };
-        let count = spec.stage_count.clamp(1, 6);
+        if spec.stage_count == 0 {
+            return;
+        }
+        let count = spec.stage_count;
         let s_idx = self.controller_stage_idx % count;
         let stage = spec.stages[s_idx as usize];
         let dur = stage.duration_combat_ms.max(120) as u64;
@@ -197,7 +231,7 @@ impl<'a> SchedulerCtx<'a> {
 
         self.controller_swing_in_flight = true;
         self.active_chain_span_idx = span_trace_idx;
-        self.active_chain_hit_landed = false;
+        self.stage_hit_settled = false;
         let cgen = self.controller_chain_gen;
 
         self.push_event(
@@ -206,6 +240,8 @@ impl<'a> SchedulerCtx<'a> {
             EventPayload::AttackStageHit {
                 chain_gen: cgen,
                 slot: ctrl_slot as u8,
+                enhanced_stage: spec.is_enhanced_form.then_some(s_idx + 1),
+                next_stage_index: (s_idx + 1) % count,
                 is_final_strike: stage.is_final_strike,
                 elem: stage.elem,
                 mult: stage.mult,
@@ -219,10 +255,7 @@ impl<'a> SchedulerCtx<'a> {
         self.push_event(
             now + dur,
             30,
-            EventPayload::AttackStageEnd {
-                chain_gen: cgen,
-                next_stage_index: (s_idx + 1) % count,
-            },
+            EventPayload::AttackStageEnd { chain_gen: cgen },
         );
     }
 
@@ -240,13 +273,18 @@ impl<'a> SchedulerCtx<'a> {
             && let Some(span) = trace.controller_chains.get_mut(span_idx)
         {
             span.end_elapsed_ms += add_el;
-            if !self.active_chain_hit_landed {
+            if !self.stage_hit_settled {
                 span.hit_elapsed_ms += add_el;
             }
         }
         for sp in &mut trace.buff_spans {
             if sp.end_combat_ms > press_cb {
                 sp.end_elapsed_ms += add_el;
+            }
+        }
+        for record in &mut trace.cue_records {
+            if record.release_combat_ms > press_cb {
+                record.release_elapsed_ms += add_el;
             }
         }
         for sp in &mut trace.actor_spans {
@@ -274,6 +312,24 @@ impl<'a> SchedulerCtx<'a> {
         }
     }
 
+    pub(super) fn has_pending_pool(&self) -> bool {
+        self.queue.iter().any(|ev| {
+            matches!(
+                ev.payload,
+                EventPayload::OperatorCue {
+                    opens_damage_pool: true,
+                    ..
+                }
+            )
+        })
+    }
+
+    pub(super) fn end_takeover(&mut self, world: &mut WorldState, trace: Option<&mut TraceSink>) {
+        if world.forced_controller.take().is_some() {
+            self.cancel_controller_swing(true, trace);
+        }
+    }
+
     pub(super) fn has_pending_active_cues(&self) -> bool {
         self.queue.iter().any(|ev| {
             self.is_event_live(&ev.payload)
@@ -293,15 +349,108 @@ impl<'a> SchedulerCtx<'a> {
         observers: &mut SimObservers<'_>,
     ) {
         let now = world.clock.combat_ms;
+        if world
+            .forced_controller
+            .is_some_and(|(_, until)| until <= now)
+        {
+            self.end_takeover(world, observers.trace_mut());
+        }
+        if let Some(burn) = world.target.burning
+            && burn.next_tick_ms.get() == now
+        {
+            let level = world.target.primary.burning_level;
+            world.target.burning = (now + 1_000 <= world.target.primary.burning_until_ms)
+                .then_some(crate::combat::engine::world::Burning {
+                    next_tick_ms: std::num::NonZeroU64::new(now + 1_000).unwrap(),
+                    ..burn
+                });
+            let hit = HitOrder::new(
+                Elem::Fire,
+                0.12 * (1.0 + f64::from(level)) * burn.enh_rate,
+                HitSkillKind::Other,
+                "reaction_burning_tick",
+                0.0,
+            );
+            let mut facts = Vec::new();
+            if let Some(trace) = observers.trace_mut() {
+                trace.active_program_index = trace.burning_program_index;
+                trace.active_press_slot = Some(burn.source_slot);
+            }
+            deal_hit_damage(
+                world,
+                burn.source_slot as usize,
+                self.squad,
+                &hit,
+                DamageKind::Arts,
+                &mut facts,
+                observers,
+            );
+            if let Some(trace) = observers.trace_mut() {
+                trace.active_program_index = None;
+                trace.active_press_slot = None;
+            }
+        }
         while let Some(top) = self.queue.peek() {
             if top.at_combat_ms > now {
                 break;
             }
             let ev = self.queue.pop().unwrap();
             match ev.payload {
+                EventPayload::TeamHeal { healer, amount } => {
+                    let mut facts = Vec::new();
+                    for recipient in 0..self.squad.len() {
+                        self.heal(
+                            world,
+                            super::healing::Heal {
+                                healer,
+                                recipient,
+                                amount,
+                                source: None,
+                            },
+                            &mut facts,
+                            observers,
+                        );
+                    }
+                    self.broadcast_facts(world, facts, observers);
+                }
+                EventPayload::EnemyCharge => {
+                    self.push_event(now + ENEMY_ATTACK_PERIOD_MS, 15, EventPayload::EnemyCharge);
+                    if world.target.can_attack(now) {
+                        world.target.charging = true;
+                        self.broadcast_facts(world, vec![CombatFact::EnemyCharging], observers);
+                    } else {
+                        world.target.interrupted = true;
+                    }
+                }
+                EventPayload::EnemyAttack => {
+                    self.push_event(now + ENEMY_ATTACK_PERIOD_MS, 15, EventPayload::EnemyAttack);
+                    world.target.charging = false;
+                    if !std::mem::take(&mut world.target.interrupted)
+                        && world.target.can_attack(now)
+                    {
+                        let blocked = self.guard_until_ms.iter().any(|&end| end > now);
+                        while let Some((slot, counter)) = self.counters.pop() {
+                            if self.guard_until_ms[slot] > now {
+                                self.push_event(now, 16, counter);
+                            }
+                        }
+                        let mut facts = Vec::new();
+                        let damaged = !blocked && world.take_enemy_hit(self.squad, &mut facts);
+                        if damaged {
+                            self.after_enemy_damage(world, &mut facts, observers);
+                        }
+                        facts.push(CombatFact::ControllerAttacked { blocked, damaged });
+                        self.broadcast_facts(world, facts, observers);
+                        if let Some(trace) = observers.trace_mut() {
+                            world.record_hud_keyframe(self.squad, trace);
+                        }
+                    }
+                }
                 EventPayload::AttackStageHit {
                     chain_gen,
                     slot,
+                    enhanced_stage,
+                    next_stage_index,
                     is_final_strike,
                     elem,
                     mult,
@@ -314,11 +463,25 @@ impl<'a> SchedulerCtx<'a> {
                     if chain_gen != self.controller_chain_gen {
                         continue;
                     }
-                    self.active_chain_hit_landed = true;
+                    // Advance at impact so cancelling recovery cannot replay a settled stage.
+                    self.stage_hit_settled = true;
+                    self.controller_stage_idx = next_stage_index;
                     let slot_idx = slot as usize;
-                    let target_was_clean =
-                        world.target.break_stacks == 0 && world.target.primary.inflict_stacks == 0;
 
+                    let attacker = &self.squad[slot_idx];
+                    let finisher = attacker
+                        .finisher_mult
+                        .filter(|_| world.target.finisher_ready);
+                    let (elem, mult, poise, is_final_strike, sp_gain_milli) =
+                        if let Some(power) = finisher {
+                            world.target.finisher_ready = false;
+                            let enemy = world.target.enemy;
+                            let scale = enemy.and_then(|e| e.finisher_scale).unwrap_or(1.0);
+                            let sp = enemy.map_or(0, |e| (e.break_atb * 1000.0).round() as i64);
+                            (attacker.plunge_elem, power * scale, 0.0, false, sp)
+                        } else {
+                            (elem, mult, poise, is_final_strike, sp_gain_milli)
+                        };
                     if sp_gain_milli > 0 {
                         let next_sp = world.sp_milli + sp_gain_milli;
                         if next_sp > MAX_SP_MILLI {
@@ -334,7 +497,9 @@ impl<'a> SchedulerCtx<'a> {
                         elem,
                         mult,
                         HitSkillKind::Attack,
-                        if is_final_strike {
+                        if finisher.is_some() {
+                            "attack_finisher"
+                        } else if is_final_strike {
                             "attack_final_strike"
                         } else {
                             "attack_chain"
@@ -342,27 +507,36 @@ impl<'a> SchedulerCtx<'a> {
                         poise,
                     );
                     hit.is_final_strike = is_final_strike;
-                    hit.extra_dmg_bonus = extra_dmg_bonus;
-                    hit.hit_segments = hit_segments.max(1);
+                    if finisher.is_none() {
+                        hit.extra_dmg_bonus = extra_dmg_bonus;
+                        hit.hit_segments = hit_segments.max(1);
+                    }
 
                     let mut facts = Vec::new();
                     let dmg = deal_hit_damage(
-                        world, slot_idx, self.squad, &hit, false, &mut facts, observers,
+                        world,
+                        slot_idx,
+                        self.squad,
+                        &hit,
+                        DamageKind::Direct,
+                        &mut facts,
+                        observers,
                     );
                     if let Some(sidx) = span_trace_idx
                         && let Some(trace) = observers.trace_mut()
                         && let Some(span) = trace.controller_chains.get_mut(sidx)
                     {
+                        span.is_final_strike = is_final_strike;
                         span.damage = dmg;
                     }
 
                     if is_final_strike {
                         world.active_slots_mut()[slot_idx].stats.attack_chains += 1;
                         self.final_strikes_completed += 1;
-                        facts.push(CombatFact::FinalStrikeImpact {
-                            controller_slot: slot,
-                            target_was_clean,
-                        });
+                    } else if finisher.is_some() {
+                        facts.push(CombatFact::FinisherImpact);
+                    } else if let Some(stage) = enhanced_stage {
+                        facts.push(CombatFact::EnhancedAttackImpact { slot, stage });
                     }
                     if !facts.is_empty() {
                         self.broadcast_facts(world, facts, observers);
@@ -371,24 +545,20 @@ impl<'a> SchedulerCtx<'a> {
                         world.record_hud_keyframe(self.squad, trace);
                     }
                 }
-                EventPayload::AttackStageEnd {
-                    chain_gen,
-                    next_stage_index,
-                } => {
+                EventPayload::AttackStageEnd { chain_gen } => {
                     if chain_gen != self.controller_chain_gen {
                         continue;
                     }
                     self.controller_swing_in_flight = false;
                     self.active_chain_span_idx = None;
-                    self.active_chain_hit_landed = false;
-                    self.controller_stage_idx = next_stage_index;
+                    self.stage_hit_settled = false;
                     self.ensure_controller_attacking(world, observers.trace_mut());
                 }
                 EventPayload::OperatorCue {
                     slot,
                     cue,
                     program_index,
-                    cast_kind,
+                    cast,
                     pending_sp_convert_milli,
                     named_timer,
                     ..
@@ -406,7 +576,8 @@ impl<'a> SchedulerCtx<'a> {
                     let slot_idx = slot as usize;
                     let mut effects = Vec::new();
                     {
-                        let view = world.make_world_view(slot_idx, self.squad);
+                        let mut view = world.make_world_view(slot_idx, self.squad);
+                        view.cast_link_stacks = cast.link_stacks;
                         let mut local_state = world.active_slots()[slot_idx].local_state.clone();
                         let mut emitter = EffectEmitter::new(&mut effects);
                         self.squad[slot_idx].kit.resolve_cue(
@@ -422,7 +593,7 @@ impl<'a> SchedulerCtx<'a> {
                         CueEffectBatch {
                             origin_slot: slot_idx,
                             program_index,
-                            cast_kind,
+                            cast,
                             pending_sp_convert_milli,
                             effects,
                         },
@@ -439,7 +610,7 @@ impl<'a> SchedulerCtx<'a> {
                 } => {
                     let slot_idx = slot as usize;
                     let s = &self.squad[slot_idx];
-                    let consumed_field_key = world.consume_plunge_field();
+                    let consumed_field_key = world.plunge_field();
                     if let Some(fkey) = consumed_field_key
                         && let Some(trace) = observers.trace_mut()
                     {
@@ -470,9 +641,18 @@ impl<'a> SchedulerCtx<'a> {
                         };
                     let mut facts = vec![CombatFact::PlungeImpact { consumed_field_key }];
                     deal_hit_damage(
-                        world, slot_idx, self.squad, &hit, false, &mut facts, observers,
+                        world,
+                        slot_idx,
+                        self.squad,
+                        &hit,
+                        DamageKind::Direct,
+                        &mut facts,
+                        observers,
                     );
                     self.broadcast_facts(world, facts, observers);
+                    if let Some(key) = consumed_field_key {
+                        world.close_field(key);
+                    }
 
                     if let (Some((prev_prog, prev_slot)), Some(trace)) =
                         (prev_trace_ctx, observers.trace_mut())
@@ -490,17 +670,21 @@ impl<'a> SchedulerCtx<'a> {
                     key,
                     opened_combat_ms,
                 } => {
-                    if let Some(pos) = world.active_fields.iter().position(|f| {
+                    if world.active_fields.iter().any(|f| {
                         f.owner_slot == owner_slot
                             && f.key == key
                             && f.opened_combat_ms == opened_combat_ms
                     }) {
-                        world.active_fields.remove(pos);
                         self.broadcast_facts(
                             world,
                             vec![CombatFact::FieldExpired { owner_slot, key }],
                             observers,
                         );
+                        world.active_fields.retain(|f| {
+                            !(f.owner_slot == owner_slot
+                                && f.key == key
+                                && f.opened_combat_ms == opened_combat_ms)
+                        });
                         if let Some(trace) = observers.trace_mut() {
                             world.record_hud_keyframe(self.squad, trace);
                         }
@@ -523,8 +707,8 @@ impl<'a> SchedulerCtx<'a> {
                             self.squad,
                             FixedTrueDamageOrder {
                                 amount: pool.accumulated,
-                                poise: 5.0,
-                                hit_key: "pool_natural_settle",
+                                poise: pool.expiry_poise,
+                                hit_key: pool.expiry_hit_key,
                             },
                             &mut facts,
                             observers,
@@ -563,6 +747,9 @@ impl<'a> SchedulerCtx<'a> {
             return false;
         }
 
+        if let Some(burn) = world.target.burning {
+            target_ms = target_ms.min(burn.next_tick_ms.get());
+        }
         if let Some(top) = self.queue.peek() {
             target_ms = target_ms.min(top.at_combat_ms);
         }
@@ -612,10 +799,10 @@ impl<'a> SchedulerCtx<'a> {
 pub struct SimStepper<'a> {
     pub world: WorldState,
     pub(super) ctx: SchedulerCtx<'a>,
-    pub scenario: ScenarioMode,
     pub button_press_count: u32,
     pub any_blocked: bool,
     pub last_instruction_was_takeover_ult: bool,
+    pub last_policy_start: Option<&'static str>,
 }
 
 impl<'a> SimStepper<'a> {
@@ -644,7 +831,7 @@ impl<'a> SimStepper<'a> {
         base_controller_slot: u8,
         observers: &mut SimObservers<'_>,
     ) -> Self {
-        let world = WorldState::new(squad, target, scenario, base_controller_slot);
+        let mut world = WorldState::new(squad, target, scenario, base_controller_slot);
         if let Some(trace) = observers.trace_mut() {
             world.record_hud_keyframe(squad, trace);
         }
@@ -658,27 +845,56 @@ impl<'a> SimStepper<'a> {
             controller_stage_idx: 0,
             controller_swing_in_flight: false,
             active_chain_span_idx: None,
-            active_chain_hit_landed: false,
+            stage_hit_settled: false,
+            guard_until_ms: [0; 4],
+            counters: Vec::new(),
             final_strikes_completed: 0,
             pools_settled_completed: 0,
             next_input_ready_elapsed_ms: 0,
             named_timer_gen: [[0; 4]; 4],
         };
+        if let Some(heal) = crate::combat::equipment::hooks::on_enter_combat(
+            squad.iter().map(|member| member.panel.weapon_passive),
+            |owner, req| upsert_buff(&mut world, owner, &req, observers.trace_mut()),
+        ) {
+            ctx.push_event(
+                heal.delay_ms,
+                6,
+                EventPayload::TeamHeal {
+                    healer: heal.healer,
+                    amount: heal.amount,
+                },
+            );
+        }
+        if target.conditions.enemy_attacks {
+            if let Some(ms) = target.conditions.enemy_charge_ms.filter(|&t| t > 0) {
+                ctx.push_event(
+                    ENEMY_ATTACK_PERIOD_MS.saturating_sub(u64::from(ms)).max(1),
+                    15,
+                    EventPayload::EnemyCharge,
+                );
+            }
+            ctx.push_event(ENEMY_ATTACK_PERIOD_MS, 15, EventPayload::EnemyAttack);
+        }
         ctx.ensure_controller_attacking(&world, observers.trace_mut());
 
         Self {
             world,
             ctx,
-            scenario,
             button_press_count: 0,
             any_blocked: false,
             last_instruction_was_takeover_ult: false,
+            last_policy_start: None,
         }
     }
 
     #[inline]
     pub fn squad(&self) -> &'a [SquadSlotStatic] {
         self.ctx.squad
+    }
+
+    pub fn horizon_combat_ms(&self) -> Option<u64> {
+        self.ctx.horizon_combat_ms
     }
 
     #[inline]

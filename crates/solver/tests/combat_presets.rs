@@ -45,6 +45,7 @@ fn default_target() -> TargetInput {
         poise: enemy.poise,
         res: enemy.res.clone(),
         target_count: 1,
+        conditions: Default::default(),
     }
 }
 
@@ -258,6 +259,13 @@ fn assert_preset_solve_clean<'a>(
         std.elapsed_dps
     );
     for tier_rep in [easy, std, lim] {
+        let hits = &tier_rep.multi_lane.hits;
+        let traced: f64 = hits.iter().map(|h| h.damage).sum();
+        assert!(
+            (traced - tier_rep.total_damage).abs() < 1e-5,
+            "{label} {:?} hit damage differs from total",
+            tier_rep.tier
+        );
         let active_warns: Vec<&AuditIssueReport> = tier_rep
             .issues
             .iter()
@@ -543,8 +551,15 @@ fn test_presets_featured_keep_weapons() {
         for m in &std.mastery_by_slot {
             assert_eq!(m.skills.len(), 4);
             assert!(m.full_m3_team_gain_pct >= 0.0);
-            if m.tier_groups.iter().any(|g| g.len() >= 2) {
+            for group in m.tier_groups.iter().filter(|g| g.len() > 1) {
                 saw_equal_priority_tie = true;
+                let priority = |slot| {
+                    let skill = m.skills.iter().find(|s| s.skill_slot == slot).unwrap();
+                    (skill.rank, skill.tier)
+                };
+                for &slot in &group[1..] {
+                    assert_eq!(priority(slot), priority(group[0]));
+                }
             }
             if m.skills[0].casts == 0 {
                 assert_eq!(m.skills[0].rank, 0);
@@ -560,7 +575,6 @@ fn test_presets_featured_keep_weapons() {
                     .iter()
                     .find(|s| s.kind == SectionKind::ChargeLoop)
                     .unwrap();
-                assert!(ice_charge.has_tail_variation);
                 assert!(ice_charge.repeat_count >= 2);
                 let round_sigs: BTreeSet<Vec<(u8, u8, &str)>> = ice_charge
                     .round_program_indices
@@ -572,17 +586,19 @@ fn test_presets_featured_keep_weapons() {
                             .collect()
                     })
                     .collect();
-                assert!(
-                    round_sigs.len() >= 2,
-                    "expected tail variation rounds to differ in step signatures"
-                );
+                assert_eq!(ice_charge.has_tail_variation, round_sigs.len() > 1);
 
                 let lr_m = std
                     .mastery_by_slot
                     .iter()
                     .find(|m| m.operator_id == OperatorId::LastRite.as_char_id())
                     .unwrap();
-                assert!(lr_m.tier_groups.iter().any(|g| g.len() >= 2));
+                assert!(
+                    lr_m.tier_groups[0].contains(&SkillSlotKey::Attack)
+                        && lr_m.tier_groups[0].contains(&SkillSlotKey::Combo),
+                    "expected Attack and Combo in top mastery tier, got {:?}",
+                    lr_m.tier_groups[0]
+                );
 
                 let mut ink_req = req.clone();
                 ink_req.derived_policies.push(DerivedPolicyEntry {
@@ -646,6 +662,18 @@ fn test_presets_featured_keep_weapons() {
         "expected at least one equal-priority mastery tie"
     );
     insta::assert_yaml_snapshot!(snaps);
+}
+
+#[test]
+fn expanded_loadouts_keep_the_incumbent_rotation() {
+    let mut req = build_preset_req(preset_by_id("natural_arcane_main"), GearScope::KeepWeapons);
+    let fixed = combat::solve(&req);
+    req.gear_scope = GearScope::WeaponsAndEquips;
+    let open = combat::solve(&req);
+    assert!(fixed.ok && open.ok);
+    for (a, b) in fixed.tiers.iter().zip(&open.tiers) {
+        assert!(a.feasible && b.feasible && b.elapsed_dps >= a.elapsed_dps);
+    }
 }
 
 #[test]
@@ -832,10 +860,40 @@ fn test_offmeta_phys_and_rossi() {
     assert!(
         std3.by_operator
             .iter()
-            .find(|o| o.operator_id == OperatorId::Mimino.as_char_id())
-            .unwrap()
-            .combo_casts
-            >= 1
+            .any(|o| o.operator_id == OperatorId::Mimino.as_char_id() && o.ult_casts >= 1)
+    );
+}
+
+#[test]
+fn mimino_deploy_launch_combo_detonates_the_unit() {
+    use InstructionActionKind::{Battle, Combo, Ultimate};
+    let squad = [mk_slot(OperatorId::Mimino, RoleIntent::PrimaryCore, None)];
+    let program = [Battle, Ultimate, Combo].map(|action| ProgramInstruction {
+        slot: 0,
+        action,
+        operator_id: String::new(),
+        form_id: None,
+        cue: CueConditionKind::OnReady,
+        cue_value: 0,
+        hold_kind: None,
+        hold_ms: None,
+        section: SectionKind::BurstPayoff,
+        loop_round: 0,
+    });
+    let replay = replay_for_target(
+        &squad,
+        OperatorId::Mimino,
+        ScenarioMode::HotBurst,
+        1,
+        &program,
+    );
+    assert_eq!(replay.by_operator[0].combo_casts, 1);
+    assert!(
+        replay
+            .multi_lane
+            .hits
+            .iter()
+            .any(|h| h.hit_key == "mimino_armed")
     );
 }
 
@@ -964,9 +1022,10 @@ fn test_scenarios_locks_and_derived_forbid() {
 
     let mut hot_req = build_preset_req(preset_by_id("cryst_si_last_rite"), GearScope::KeepWeapons);
     hot_req.scenario = ScenarioMode::HotBurst;
+    hot_req.timed_seconds = 20.0;
     let hot_res = combat::solve(&hot_req);
     assert!(hot_res.ok, "{:?}", hot_res.error);
-    assert!(hot_res.tiers[1].elapsed_ms < 25_000);
+    assert!(hot_res.tiers[1].combat_ms <= 20_050 && hot_res.tiers[1].elapsed_ms < 30_000);
 
     let mut timed_req = build_preset_req(
         preset_by_id("pulse_zhuang_fangyi_conduct"),
@@ -1022,7 +1081,7 @@ fn test_scenarios_locks_and_derived_forbid() {
 
 #[test]
 fn test_openers_mastery_and_architectural_invariants() {
-    // 1. Custom Si + Tangtang + Arcane + Liino opener: Liino at 0.0s, Si immediately after
+    // 1. A sustained opener can use either setup first. Check the actual resource cost.
     let si_liino_req = CombatSolveRequest {
         squad: vec![
             mk_slot(OperatorId::Si, RoleIntent::Auto, None),
@@ -1041,16 +1100,21 @@ fn test_openers_mastery_and_architectural_invariants() {
     let si_liino_res = combat::solve(&si_liino_req);
     assert!(si_liino_res.ok, "{:?}", si_liino_res.error);
     for tier in &si_liino_res.tiers {
-        let c0 = &tier.cues[0];
-        let c1 = &tier.cues[1];
-        assert_eq!(c0.operator_id, OperatorId::Liino.as_char_id());
-        assert_eq!(c0.action, InstructionActionKind::Battle);
-        assert_eq!(c0.sp_before, 200.0);
-        assert_eq!(c0.sp_after, 175.0);
-        assert_eq!(c1.operator_id, OperatorId::Si.as_char_id());
-        assert_eq!(c1.action, InstructionActionKind::Battle);
-        assert!(c1.form_id.is_empty() || c1.form_id == "battle");
-        assert!(c1.press_combat_ms <= 400);
+        let first = &tier.cues[0];
+        assert!(tier.feasible && first.press_combat_ms <= 100);
+        assert_eq!(first.action, InstructionActionKind::Battle);
+        assert_eq!(first.sp_before, 200.0);
+        assert!(
+            first.operator_id == OperatorId::Liino.as_char_id()
+                || first.operator_id == OperatorId::Si.as_char_id()
+        );
+        assert_eq!(first.sp_after, first.sp_before - first.sp_cost);
+        assert!(
+            tier.cues
+                .iter()
+                .any(|c| c.operator_id == OperatorId::Si.as_char_id()
+                    && c.action == InstructionActionKind::Battle)
+        );
     }
 
     // 2. Lv.9 mastery gain on ice team

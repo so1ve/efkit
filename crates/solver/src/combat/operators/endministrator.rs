@@ -1,15 +1,14 @@
 use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttachmentConsumeOn, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView,
+    AttachmentConsumeOn, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
+    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId,
+    OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect,
+    WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct State {
-    pub crystal_active: bool,
-}
+pub struct State;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
@@ -27,6 +26,8 @@ pub struct Kit {
     combo_ally_break_mult: f64,
     combo_usp: f64,
     crystal_break_atk: f64,
+    crystal_duration_ms: u64,
+    crystal_taken: f64,
     ult_cd_ms: u64,
     ult_mult: f64,
     ult_crystal_bonus_mult: f64,
@@ -42,7 +43,7 @@ impl OperatorKit for Kit {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
-        let atk_up = view.talent_val(0, "atk_up", 0.30);
+        let atk_up = view.talent_val(0, "atk_up", 0.0);
 
         Self {
             attack_chain: view.standard_attack_chain(Elem::Physical),
@@ -52,6 +53,8 @@ impl OperatorKit for Kit {
             combo_ally_break_mult: bb_val(&cbb, "atk_scale_trigger", 4.0),
             combo_usp: bb_val(&cbb, "usp", 10.0),
             crystal_break_atk: atk_up,
+            crystal_duration_ms: (bb_val(&cbb, "duration", 5.0) * 1000.0).round() as u64,
+            crystal_taken: view.talent_val(1, "dmg", 0.0),
             ult_cd_ms: view.ult_cd_ms(),
             ult_mult: bb_val(&ubb, "atk_scale", 8.0),
             ult_crystal_bonus_mult: bb_val(&ubb, "originum_ult_break_scale", 6.0),
@@ -72,7 +75,7 @@ impl OperatorKit for Kit {
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State::default()
+        State
     }
 
     fn describe_moves(
@@ -129,21 +132,25 @@ impl OperatorKit for Kit {
 
     fn resolve_cue(
         &self,
-        state: &mut Self::State,
+        _state: &mut Self::State,
         cue: Self::Cue,
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
             Cue::BattleCrush => {
-                let mut mult = self.battle_mult;
                 if view.has_target_attachment("originium_crystal") {
-                    state.crystal_active = false;
-                    fx.emit(WorldEffect::RemoveTargetAttachment {
+                    fx.emit(WorldEffect::ConsumeTargetAttachment {
                         key: "originium_crystal",
                     });
                     self.emit_crystal_break_atk(fx);
-                    mult += 4.0;
+                    fx.emit(WorldEffect::DealHit(HitOrder::new(
+                        Elem::Physical,
+                        self.combo_ally_break_mult,
+                        HitSkillKind::Combo,
+                        "endministrator_crystal_shatter",
+                        0.0,
+                    )));
                     if self.potential >= 1 {
                         fx.emit(WorldEffect::RefundCastSp { sp_milli: 50_000 });
                     }
@@ -156,24 +163,23 @@ impl OperatorKit for Kit {
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
-                    mult,
+                    self.battle_mult,
                     HitSkillKind::Battle,
                     "battle",
                     10.0,
                 )));
             }
             Cue::ComboCrystal => {
-                state.crystal_active = true;
                 fx.emit(WorldEffect::AttachToTarget {
                     key: "originium_crystal",
                     visual_tag: "originium_crystal",
                     consume_on: AttachmentConsumeOn::PhysAnomaly,
-                    linked_buff: Some(BuffRequest::enemy_vuln(
-                        "originium_crystal_vuln",
-                        ElemFilter::Exact(Elem::Physical),
-                        0.20,
-                        600_000,
+                    dur_combat_ms: self.crystal_duration_ms,
+                    status_taken: Some((
+                        super::ElemFilter::Exact(Elem::Physical),
+                        self.crystal_taken,
                     )),
+                    immobilizes: true,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
@@ -189,14 +195,18 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltBombard => {
-                let mut mult = self.ult_mult;
                 if view.has_target_attachment("originium_crystal") {
-                    state.crystal_active = false;
-                    fx.emit(WorldEffect::RemoveTargetAttachment {
+                    fx.emit(WorldEffect::ConsumeTargetAttachment {
                         key: "originium_crystal",
                     });
                     self.emit_crystal_break_atk(fx);
-                    mult += self.ult_crystal_bonus_mult;
+                    fx.emit(WorldEffect::DealHit(HitOrder::new(
+                        Elem::Physical,
+                        self.ult_crystal_bonus_mult,
+                        HitSkillKind::Ultimate,
+                        "endministrator_crystal_shatter",
+                        0.0,
+                    )));
                     if self.potential >= 3 {
                         fx.emit(WorldEffect::GrantSelfEnergy {
                             amount_milli: 15_000,
@@ -207,12 +217,13 @@ impl OperatorKit for Kit {
                 }
                 let mut hit = HitOrder::new(
                     Elem::Physical,
-                    mult,
+                    self.ult_mult,
                     HitSkillKind::Ultimate,
                     "ultimate",
                     25.0,
                 );
                 hit.is_anchor_payoff = true;
+                hit.finishes_ultimate = true;
                 fx.emit(WorldEffect::DealHit(hit));
             }
         }
@@ -220,7 +231,7 @@ impl OperatorKit for Kit {
 
     fn on_fact(
         &self,
-        state: &mut Self::State,
+        _state: &mut Self::State,
         fact: &CombatFact,
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
@@ -238,29 +249,21 @@ impl OperatorKit for Kit {
                 key: "originium_crystal",
                 owner_slot,
                 consumer_slot,
-            } if owner_slot == view.my_slot => {
-                state.crystal_active = false;
+            } if owner_slot == view.my_slot && consumer_slot != view.my_slot => {
                 self.emit_crystal_break_atk(fx);
-                if consumer_slot != view.my_slot {
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
-                        Elem::Physical,
-                        self.combo_ally_break_mult,
-                        HitSkillKind::Combo,
-                        "endministrator_crystal_shatter",
-                        0.0,
-                    )));
-                }
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    Elem::Physical,
+                    self.combo_ally_break_mult,
+                    HitSkillKind::Combo,
+                    "endministrator_crystal_shatter",
+                    0.0,
+                )));
             }
             _ => {}
         }
     }
 
-    fn hud_badges(
-        &self,
-        _state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
+    fn hud_badges(&self, _state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         if view.has_target_attachment("originium_crystal") {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
@@ -273,7 +276,7 @@ impl OperatorKit for Kit {
                 secondary_stacks: None,
                 remain_sec: None,
                 total_sec: None,
-                value: Some(0.20),
+                value: Some(self.crystal_taken),
             });
         }
     }
@@ -281,6 +284,9 @@ impl OperatorKit for Kit {
 
 impl Kit {
     fn emit_crystal_break_atk(&self, fx: &mut ScopedEffectEmitter<'_, Cue>) {
+        if self.crystal_break_atk <= 0.0 {
+            return;
+        }
         fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
             "endministrator_crystal_atk",
             self.crystal_break_atk,

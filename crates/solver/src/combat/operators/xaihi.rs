@@ -1,7 +1,10 @@
-use crate::combat::api::{ComboTriggerKind, AttrKey, Elem, HudBadgeSpec};
+use crate::combat::api::{AttrKey, ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HealTarget, HitOrder, HitSkillKind, KitBuildProfile,
+    LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
+    TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -12,6 +15,7 @@ pub struct State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     BattleArmCrystals,
+    Expire,
     ComboCrystPulse,
     UltAmpField,
 }
@@ -19,6 +23,10 @@ pub enum Cue {
 #[derive(Clone)]
 pub struct Kit {
     attack_chain: AttackChainSpec,
+    crystal_ms: u64,
+    heal: f64,
+    heal_will: f64,
+    bounce: bool,
     battle_amp: f64,
     battle_amp_dur_ms: u64,
     combo_cd_ms: u64,
@@ -47,7 +55,11 @@ impl OperatorKit for Kit {
         Self {
             attack_chain: view.standard_attack_chain(Elem::Cryst),
             battle_amp: bb_val(&bbb, "atk_up", 0.15),
-            battle_amp_dur_ms: (bb_val(&bbb, "duration", 20.0) * 1000.0).round() as u64,
+            heal: bbb["heal_value"],
+            heal_will: bbb["will_up"],
+            bounce: cbb.contains_key("potential_3"),
+            crystal_ms: (bbb["duration"] * 1000.0) as u64,
+            battle_amp_dur_ms: (bbb["buff_duration"] * 1000.0).round() as u64,
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "atk_scale", 4.5),
             combo_usp: bb_val(&cbb, "usp", 10.0),
@@ -144,21 +156,29 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleArmCrystals => {
                 state.crystal_charges = 2;
+                fx.schedule_named_passive_cue(0, self.crystal_ms, Cue::Expire);
             }
+            Cue::Expire => state.crystal_charges = 0,
             Cue::ComboCrystPulse => {
                 if self.combo_cryst_vuln > 0.0
                     && (view.target_inflict_elem == Some(Elem::Cryst) || view.target_frozen)
                 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("xaihi_cryst_vuln",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
+                        "xaihi_cryst_vuln",
                         ElemFilter::Exact(Elem::Cryst),
                         self.combo_cryst_vuln,
                         5_000,
                     )));
                 }
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem: Elem::Cryst,
                     from_battle: false,
-                    scope: TargetScope::Single,
+                    scope: if self.bounce {
+                        TargetScope::AllTargets
+                    } else {
+                        TargetScope::PrimaryOnly
+                    },
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Cryst,
@@ -174,15 +194,16 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltAmpField => {
-                let amp_v = (self.ult_amp_base
-                    + (view.runtime_wisd as f64) * self.ult_amp_per_wisd)
-                    .min(self.ult_amp_cap);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_ult_cryst_amp",
+                let amp_v = self.ult_amp_base
+                    + ((view.runtime_wisd as f64) * self.ult_amp_per_wisd).min(self.ult_amp_cap);
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
+                    "xaihi_ult_cryst_amp",
                     ElemFilter::Exact(Elem::Cryst),
                     amp_v,
                     self.ult_dur_ms,
                 )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_ult_nat_amp",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
+                    "xaihi_ult_nat_amp",
                     ElemFilter::Exact(Elem::Natural),
                     amp_v,
                     self.ult_dur_ms,
@@ -195,19 +216,26 @@ impl OperatorKit for Kit {
         &self,
         state: &mut Self::State,
         fact: &CombatFact,
-        _view: WorldView<'_>,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         if matches!(fact, CombatFact::FinalStrikeImpact { .. }) && state.crystal_charges > 0 {
             state.crystal_charges -= 1;
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp("xaihi_spell_amp",
-                ElemFilter::AllSpell,
-                self.battle_amp,
-                self.battle_amp_dur_ms,
-            )));
-            fx.emit(WorldEffect::TriggerHealProc {
-                is_combo: false,
-                target_controller_only: true,
+            if view.controller_hp_ratio == 1.0 {
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "xaihi_spell_amp",
+                    BuffTarget::Slot(view.controller_slot),
+                    BuffStat::Amp,
+                    ElemFilter::AllSpell,
+                    self.battle_amp,
+                    self.battle_amp_dur_ms,
+                )));
+            }
+            fx.emit(WorldEffect::Heal {
+                target: HealTarget::Controller,
+                amount: self.heal + self.heal_will * f64::from(view.runtime_will),
+                extra_ratio: 0.0,
+                source: super::HitSkillKind::Battle,
             });
             if state.crystal_charges == 0 {
                 fx.emit(WorldEffect::OpenComboOpportunity {
@@ -220,12 +248,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         if state.crystal_charges > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,

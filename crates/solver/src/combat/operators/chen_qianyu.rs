@@ -1,7 +1,10 @@
-use crate::combat::api::{TargetStateReq, ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag,
+    HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit,
+    PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView,
+    hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -14,7 +17,7 @@ pub struct State {
 pub enum Cue {
     BattleUppercut,
     ComboRiver,
-    UltFlurry,
+    UltFlurry(bool),
     UltFinisher,
 }
 
@@ -26,7 +29,9 @@ pub struct Kit {
     combo_mult: f64,
     combo_usp: f64,
     slash_atk_per_stack: f64,
-    p1_bonus: f64,
+    interrupt_poise: f64,
+    airborne_ms: u64,
+    ult_poise: [f64; 2],
     ult_cd_ms: u64,
     ult_flurry_mult: f64,
     ult_final_mult: f64,
@@ -36,6 +41,12 @@ impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::ChenQianyu;
     type State = State;
     type Cue = Cue;
+
+    fn modify_panel(view: super::SelfPanelView<'_>, panel: &mut super::PanelAccum) {
+        if view.potential >= 1 {
+            panel.low_hp_dmg_bonus += 0.20;
+        }
+    }
 
     fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
@@ -51,9 +62,11 @@ impl OperatorKit for Kit {
             combo_mult: bb_val(&cbb, "atk_scale", 2.7),
             combo_usp: bb_val(&cbb, "usp", 10.0),
             slash_atk_per_stack: slash_atk,
-            p1_bonus: if view.potential >= 1 { 0.10 } else { 0.0 },
+            interrupt_poise: view.talent_val(1, "poise", 0.0),
+            airborne_ms: (bbb["airborne_initial"] * 1000.0) as u64,
+            ult_poise: [ubb["poise_start"], ubb["poise_final"]],
             ult_cd_ms: view.ult_cd_ms(),
-            ult_flurry_mult: bb_val(&ubb, "atk_scale1", 0.81) * 6.0,
+            ult_flurry_mult: bb_val(&ubb, "atk_scale1", 0.81),
             ult_final_mult: bb_val(&ubb, "atk_scale2", 10.23),
         }
     }
@@ -110,17 +123,7 @@ impl OperatorKit for Kit {
         battle.elem_hint = Some(Elem::Physical);
         out.push(battle);
 
-        let can_combo = view.active_combo_prompt.is_some() || view.target_break_stacks >= 1;
-        let combo_block = if let Some(cd) = view.combo_cd_block() {
-            Some(cd)
-        } else if !can_combo {
-            Some(MoveBlock::NeedsTargetState {
-                state: TargetStateReq::ArmorBreak,
-                min_stacks: Some(1),
-            })
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(self.combo_trigger(), 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
             "combo",
@@ -130,7 +133,6 @@ impl OperatorKit for Kit {
             Cue::ComboRiver,
             combo_block,
         );
-        combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
         combo.cue_hint_key = "followup_stack_break";
         combo.visual_tag = "break";
         combo.elem_hint = Some(Elem::Physical);
@@ -142,7 +144,15 @@ impl OperatorKit for Kit {
             self.ult_cd_ms,
             1300,
             960,
-            [(240, Cue::UltFlurry), (700, Cue::UltFinisher)],
+            [
+                (240, Cue::UltFlurry(true)),
+                (315, Cue::UltFlurry(false)),
+                (390, Cue::UltFlurry(false)),
+                (465, Cue::UltFlurry(false)),
+                (540, Cue::UltFlurry(false)),
+                (615, Cue::UltFlurry(false)),
+                (700, Cue::UltFinisher),
+            ],
             view.ult_block(),
         );
         ult.cue_hint_key = "seven_slash_burst";
@@ -158,39 +168,35 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleUppercut => {
-                self.stack_slash(state, view.combat_ms, view.target_count, false, fx);
-                fx.emit(WorldEffect::ApplyPhysAnomaly {
-                    kind: PhysAnomalyKind::Break,
-                    applied_cc: true,
+                fx.emit(WorldEffect::PhysicalControl {
+                    kind: super::PhysicalControl::Launch,
+                    duration_ms: self.airborne_ms,
+                    forced: false,
                     from_battle: true,
-                    crush_mult_scale: 1.0,
                 });
-                let mut hit = HitOrder::new(
+                let hit = HitOrder::new(
                     Elem::Physical,
                     self.battle_mult,
                     HitSkillKind::Battle,
                     "battle",
                     10.0,
                 );
-                hit.extra_dmg_bonus = self.p1_bonus;
                 fx.emit(WorldEffect::DealHit(hit));
             }
             Cue::ComboRiver => {
-                self.stack_slash(state, view.combat_ms, view.target_count, false, fx);
-                fx.emit(WorldEffect::ApplyPhysAnomaly {
-                    kind: PhysAnomalyKind::Break,
-                    applied_cc: true,
+                fx.emit(WorldEffect::PhysicalControl {
+                    kind: super::PhysicalControl::Launch,
+                    duration_ms: 0,
+                    forced: false,
                     from_battle: false,
-                    crush_mult_scale: 1.0,
                 });
-                let mut hit = HitOrder::new(
+                let hit = HitOrder::new(
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
                     "combo",
-                    8.0,
+                    0.0,
                 );
-                hit.extra_dmg_bonus = self.p1_bonus;
                 fx.emit(WorldEffect::DealHit(hit));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
@@ -198,17 +204,14 @@ impl OperatorKit for Kit {
                     source: EnergySourceTag::Combo,
                 });
             }
-            Cue::UltFlurry => {
-                self.stack_slash(state, view.combat_ms, view.target_count, true, fx);
-                let mut hit = HitOrder::new(
+            Cue::UltFlurry(first) => {
+                let hit = HitOrder::new(
                     Elem::Physical,
                     self.ult_flurry_mult,
                     HitSkillKind::Ultimate,
                     "chen_qianyu_ult_flurry",
-                    15.0,
+                    if first { self.ult_poise[0] } else { 0.0 },
                 );
-                hit.hit_segments = 6;
-                hit.extra_dmg_bonus = self.p1_bonus;
                 fx.emit(WorldEffect::DealHit(hit));
             }
             Cue::UltFinisher => {
@@ -217,13 +220,27 @@ impl OperatorKit for Kit {
                     self.ult_final_mult,
                     HitSkillKind::Ultimate,
                     "chen_qianyu_ult_final",
-                    20.0,
+                    self.ult_poise[1],
                 );
                 hit.is_anchor_payoff = true;
-                hit.extra_dmg_bonus = self.p1_bonus;
+                hit.finishes_ultimate = true;
                 fx.emit(WorldEffect::DealHit(hit));
             }
         }
+        if view.target_charging
+            && view.target_break_stacks > 0
+            && matches!(cue, Cue::BattleUppercut | Cue::ComboRiver)
+            && self.interrupt_poise > 0.0
+        {
+            fx.emit(WorldEffect::DealHit(HitOrder::new(
+                Elem::Physical,
+                0.0,
+                HitSkillKind::Other,
+                "interrupt",
+                self.interrupt_poise,
+            )));
+        }
+        self.stack_slash(state, view.combat_ms, view.target_count, fx);
     }
 
     fn on_fact(
@@ -249,12 +266,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         if state.slash_stacks > 0 && state.slash_expires_ms > view.combat_ms {
             let rem = (state.slash_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
@@ -280,22 +292,20 @@ impl Kit {
         state: &mut State,
         now_ms: u64,
         hit_targets: u8,
-        force_max: bool,
         fx: &mut ScopedEffectEmitter<'_, Cue>,
     ) {
         if self.slash_atk_per_stack <= 0.0 {
             return;
         }
         let add = hit_targets.max(1);
-        state.slash_stacks = if force_max {
-            5
-        } else if state.slash_expires_ms > now_ms {
+        state.slash_stacks = if state.slash_expires_ms > now_ms {
             state.slash_stacks.saturating_add(add).min(5)
         } else {
             add.min(5)
         };
         state.slash_expires_ms = now_ms + 10_000;
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("chen_qianyu_slashing_edge_atk",
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
+            "chen_qianyu_slashing_edge_atk",
             self.slash_atk_per_stack * (state.slash_stacks as f64),
             10_000,
         )));

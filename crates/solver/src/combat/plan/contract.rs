@@ -4,10 +4,9 @@ use crate::combat::api::{
     Elem, GearScope, InstructionActionKind, OperatorPaletteReport, PaletteMoveSpecReport,
     ResolvedRole, RoleBadgeKey, RoleIntent, SlotLoadoutInput, StanceId,
 };
-use crate::combat::build::domain::{SlotChargeEnvelope, SlotEquipUniverse};
+use crate::combat::build::domain::{SlotEquipUniverse, enumerate_weapon_candidates};
 use crate::combat::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel,
-    score_panel_damage_proxy,
 };
 use crate::combat::build::roles::resolve_slot_role;
 use crate::combat::catalog::CATALOG;
@@ -15,7 +14,7 @@ use crate::combat::engine::world::{
     PreCompiledSquadTemplate, SquadSlotStatic, compile_squad_static,
 };
 use crate::combat::operators::{
-    MoveList, MoveTacticalRole, PaletteExtraMove, StartView, TeamStaticView,
+    DefaultRoleClass, MoveList, MoveTacticalRole, PaletteExtraMove, StartView, TeamStaticView,
 };
 
 #[derive(Clone)]
@@ -24,302 +23,118 @@ pub struct TacticalHypothesis {
     pub stances: [StanceId; 4],
     pub seed_inputs: Vec<SlotLoadoutInput>,
     pub universes: [Option<Arc<SlotEquipUniverse>>; 4],
-    pub envelopes: [SlotChargeEnvelope; 4],
 }
 
-/// Enumerates up to 2 canonical `(StanceId, ResolvedRole)` squad hypotheses strictly from
-/// operator metadata, user `RoleIntent` locks, and reachable lossless 18D Pareto gear universes.
-/// Zero adhoc cross-element or slot-index bans: unlocked dual-stance or dual-core candidates
-/// compete fairly under real simulation in `solve_combat`.
+/// Each branch fixes a reachable stance and the role implied by its weapons.
+/// Squad-level primary selection happens only after all slots are combined.
 pub fn enumerate_tactical_hypotheses(
     squad_template: &PreCompiledSquadTemplate,
     raw_inputs: &[SlotLoadoutInput],
     gear_scope: GearScope,
 ) -> Vec<TacticalHypothesis> {
-    let catalog = &*CATALOG;
-    #[derive(Clone)]
-    struct SlotStanceOption {
-        stance_id: StanceId,
-        base_role: ResolvedRole,
-        universe: Arc<SlotEquipUniverse>,
-    }
-
     let team_auras = collect_team_panel_auras(raw_inputs);
-    let mut slot_options: [Vec<SlotStanceOption>; 4] =
-        [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-
-    for idx in 0..4 {
-        let Some(tmpl) = squad_template.slots[idx].as_ref() else {
-            continue;
-        };
-        let Some(inp) = raw_inputs.get(idx) else {
-            continue;
-        };
+    let tv = TeamStaticView {
+        slot0_elem: squad_template.slot0_elem,
+    };
+    let mut combos = vec![TacticalHypothesis {
+        roles: [ResolvedRole::PureSupport; 4],
+        stances: [StanceId::Default; 4],
+        seed_inputs: raw_inputs.to_vec(),
+        universes: [None, None, None, None],
+    }];
+    for (idx, inp) in raw_inputs.iter().take(4).enumerate() {
         if inp.is_empty_slot() {
             continue;
         }
-        if catalog.resolve_operator(inp.operator_key()).is_none() {
-            continue;
-        }
-
-        let base_panel = compute_single_slot_panel(inp, &team_auras);
-        let inp_weapon_passive = base_panel
-            .as_ref()
-            .map(|p| p.weapon_passive)
-            .unwrap_or_default();
-
+        let Some(tmpl) = &squad_template.slots[idx] else {
+            return Vec::new();
+        };
+        let op = &CATALOG.raw.operators[tmpl.operator_id];
+        let weapons = enumerate_weapon_candidates(op, inp, gear_scope);
+        let mut next = Vec::new();
         for &(sid, ref kit) in &tmpl.kits_by_stance {
-            let tv = TeamStaticView {
-                slot0_elem: squad_template.slot0_elem,
-            };
-            let candidate_role = resolve_slot_role(kit, tv, &inp_weapon_passive, inp.role_intent);
-
-            if tmpl.kits_by_stance.len() > 1 && inp.role_intent != RoleIntent::Auto {
-                if candidate_role == ResolvedRole::PureSupport && sid == StanceId::WisdDominant {
-                    continue;
-                }
-                if candidate_role != ResolvedRole::PureSupport && sid == StanceId::WillDominant {
-                    continue;
-                }
-            }
-
-            let Some(univ) =
-                SlotEquipUniverse::build(inp, candidate_role, gear_scope, &team_auras, Some(sid))
-            else {
-                continue;
-            };
-
-            // Verify that this stance is actually reachable under the slot's locks
-            if sid != StanceId::Default && !univ.has_reachable_stance {
+            let support_stance = kit.default_role_class(tv) == DefaultRoleClass::PureSupport;
+            if tmpl.kits_by_stance.len() > 1
+                && inp.role_intent != RoleIntent::Auto
+                && (inp.role_intent == RoleIntent::PureSupport) != support_stance
+            {
                 continue;
             }
-
-            slot_options[idx].push(SlotStanceOption {
-                stance_id: sid,
-                base_role: candidate_role,
-                universe: Arc::new(univ),
-            });
-        }
-
-        if slot_options[idx].is_empty()
-            && let Some(univ) =
-                SlotEquipUniverse::build(inp, ResolvedRole::SubCore, gear_scope, &team_auras, None)
-        {
-            slot_options[idx].push(SlotStanceOption {
-                stance_id: StanceId::Default,
-                base_role: ResolvedRole::SubCore,
-                universe: Arc::new(univ),
-            });
-        }
-    }
-
-    // Build Cartesian product across active slots
-    let mut combos: Vec<[Option<SlotStanceOption>; 4]> = vec![[None, None, None, None]];
-    for idx in 0..4 {
-        if slot_options[idx].is_empty() {
-            continue;
-        }
-        let mut next = Vec::with_capacity(combos.len() * slot_options[idx].len());
-        for prev in &combos {
-            for opt in &slot_options[idx] {
-                let mut arr = prev.clone();
-                arr[idx] = Some(opt.clone());
-                next.push(arr);
+            let mut groups: Vec<(ResolvedRole, Vec<String>)> = Vec::new();
+            let mut trial = inp.clone();
+            for wid in &weapons {
+                trial.weapon_id.clone_from(wid);
+                let Some(panel) = compute_single_slot_panel(&trial, &team_auras) else {
+                    continue;
+                };
+                let role = resolve_slot_role(kit, tv, &panel.weapon_passive, inp.role_intent);
+                if let Some((_, ids)) = groups.iter_mut().find(|(r, _)| *r == role) {
+                    if support_stance
+                        && panel.weapon_passive.is_team_aura()
+                        && ids[0] != inp.weapon_id
+                    {
+                        ids.insert(0, wid.clone());
+                    } else {
+                        ids.push(wid.clone());
+                    }
+                } else {
+                    groups.push((role, vec![wid.clone()]));
+                }
             }
+            for (role, ids) in groups {
+                let Some(universe) =
+                    SlotEquipUniverse::build(inp, role, gear_scope, &team_auras, sid, ids)
+                else {
+                    continue;
+                };
+                let universe = Arc::new(universe);
+                for prev in &combos {
+                    let mut hyp = prev.clone();
+                    hyp.roles[idx] = role;
+                    hyp.stances[idx] = sid;
+                    hyp.seed_inputs[idx].clone_from(&universe.baseline_0charge_loadout);
+                    hyp.universes[idx] = Some(Arc::clone(&universe));
+                    next.push(hyp);
+                }
+            }
+        }
+        if next.is_empty() {
+            return Vec::new();
         }
         combos = next;
     }
 
-    let explicit_primary_exists = (0..4).any(|i| {
-        raw_inputs
-            .get(i)
-            .is_some_and(|inp| !inp.is_empty_slot() && inp.role_intent == RoleIntent::PrimaryCore)
-    });
-
-    let mut ranked: Vec<(i32, TacticalHypothesis)> = Vec::new();
-    for combo in combos {
-        let mut base_roles = [ResolvedRole::PureSupport; 4];
-        let mut stances = [StanceId::Default; 4];
-        let mut seed_inputs = raw_inputs.to_vec();
-        let mut universes: [Option<Arc<SlotEquipUniverse>>; 4] = [None, None, None, None];
-        let mut envelopes = [SlotChargeEnvelope::default(); 4];
-
-        for idx in 0..4 {
-            if let Some(ref opt) = combo[idx] {
-                base_roles[idx] = opt.base_role;
-                stances[idx] = opt.stance_id;
-                seed_inputs[idx] = opt.universe.baseline_0charge_loadout.clone();
-                envelopes[idx] = opt.universe.charge_envelope;
-                universes[idx] = Some(Arc::clone(&opt.universe));
+    let auto: Vec<_> = raw_inputs
+        .iter()
+        .take(4)
+        .enumerate()
+        .filter(|(_, inp)| !inp.is_empty_slot() && inp.role_intent == RoleIntent::Auto)
+        .map(|(i, _)| i)
+        .collect();
+    let explicit_primary = raw_inputs
+        .iter()
+        .take(4)
+        .any(|inp| !inp.is_empty_slot() && inp.role_intent == RoleIntent::PrimaryCore);
+    let mut out = Vec::new();
+    for mut hyp in combos {
+        let mut primaries = Vec::new();
+        for &idx in &auto {
+            if hyp.roles[idx] == ResolvedRole::PrimaryCore {
+                primaries.push(idx);
+                hyp.roles[idx] = ResolvedRole::SubCore;
             }
         }
-
-        if explicit_primary_exists {
-            let mut roles = base_roles;
-            for idx in 0..4 {
-                if combo[idx].is_some()
-                    && roles[idx] == ResolvedRole::PrimaryCore
-                    && raw_inputs
-                        .get(idx)
-                        .is_some_and(|inp| inp.role_intent == RoleIntent::Auto)
-                {
-                    roles[idx] = ResolvedRole::SubCore;
-                }
-            }
-            ranked.push((
-                200,
-                TacticalHypothesis {
-                    roles,
-                    stances,
-                    seed_inputs,
-                    universes,
-                    envelopes,
-                },
-            ));
-            continue;
-        }
-
-        // No explicit PrimaryCore lock (`Auto`):
-        // If the squad already has at least one dedicated single-stance PrimaryCore in an Auto slot,
-        // keep PrimaryCore among dedicated PrimaryCore slots rather than demoting a dedicated main carry
-        // behind a dual-stance flex support; otherwise explore all Auto PrimaryCore / top-2 SubCore candidates!
-        let dedicated_auto_primaries: Vec<usize> = (0..4)
-            .filter(|&i| {
-                combo[i].is_some()
-                    && base_roles[i] == ResolvedRole::PrimaryCore
-                    && squad_template.slots[i]
-                        .as_ref()
-                        .is_some_and(|t| t.kits_by_stance.len() == 1)
-            })
-            .collect();
-        let any_dedicated_primary_in_squad = (0..4).any(|i| {
-            squad_template.slots[i]
-                .as_ref()
-                .is_some_and(|t| t.kits_by_stance.len() == 1)
-                && raw_inputs
-                    .get(i)
-                    .is_some_and(|inp| inp.role_intent == RoleIntent::Auto)
-                && slot_options[i]
-                    .iter()
-                    .any(|o| o.base_role == ResolvedRole::PrimaryCore)
-        });
-        let auto_primaries: Vec<usize> = if !dedicated_auto_primaries.is_empty() {
-            dedicated_auto_primaries
-        } else {
-            (0..4)
-                .filter(|&i| combo[i].is_some() && base_roles[i] == ResolvedRole::PrimaryCore)
-                .collect()
-        };
-
-        if any_dedicated_primary_in_squad
-            && (0..4).any(|i| {
-                combo[i].is_some()
-                    && squad_template.slots[i]
-                        .as_ref()
-                        .is_some_and(|t| t.kits_by_stance.len() > 1)
-                    && base_roles[i] == ResolvedRole::PrimaryCore
-            })
-        {
-            // Skip combo where a dual-stance flex operator chose its carry stance alongside an Auto dedicated main carry
-            continue;
-        }
-
-        let primary_candidates: Vec<(usize, i32)> = if !auto_primaries.is_empty() {
-            auto_primaries
-                .iter()
-                .map(|&p_idx| {
-                    let is_dedicated = squad_template.slots[p_idx]
-                        .as_ref()
-                        .is_some_and(|t| t.kits_by_stance.len() == 1);
-                    let bonus = if is_dedicated { 120 } else { 95 } - (p_idx as i32) * 2;
-                    (p_idx, bonus)
-                })
-                .collect()
-        } else {
-            let mut sub_scores: Vec<(usize, u8, f64)> = Vec::new();
-            for idx in 0..4 {
-                if combo[idx].is_none() {
-                    continue;
-                }
-                if raw_inputs
-                    .get(idx)
-                    .is_some_and(|inp| inp.role_intent == RoleIntent::PureSupport)
-                {
-                    continue;
-                }
-                if let Some(panel) = compute_single_slot_panel(&seed_inputs[idx], &team_auras) {
-                    let tier = u8::from(base_roles[idx] == ResolvedRole::SubCore);
-                    let sc = score_panel_damage_proxy(&panel, ResolvedRole::PrimaryCore);
-                    sub_scores.push((idx, tier, sc));
-                }
-            }
-            sub_scores.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.total_cmp(&a.2)));
-            sub_scores
-                .into_iter()
-                .take(2)
-                .enumerate()
-                .map(|(ord, (idx, tier, _))| (idx, 80 + (tier as i32) * 15 - (ord as i32) * 10))
-                .collect()
-        };
-
-        if primary_candidates.is_empty() {
-            ranked.push((
-                10,
-                TacticalHypothesis {
-                    roles: base_roles,
-                    stances,
-                    seed_inputs,
-                    universes,
-                    envelopes,
-                },
-            ));
-        } else {
-            for (win_p, prio) in primary_candidates {
-                let mut roles = base_roles;
-                for idx in 0..4 {
-                    if combo[idx].is_some() {
-                        if idx == win_p {
-                            roles[idx] = ResolvedRole::PrimaryCore;
-                        } else if roles[idx] == ResolvedRole::PrimaryCore {
-                            roles[idx] = ResolvedRole::SubCore;
-                        }
-                    }
-                }
-                // Slight preference when a dual-stance operator pairs its support stance with a dedicated carry,
-                // while keeping its carry stance as Hypothesis #2 so real simulation decides!
-                let support_stance_bonus = (0..4)
-                    .filter(|&i| {
-                        combo[i].is_some()
-                            && stances[i] == StanceId::WillDominant
-                            && roles[i] == ResolvedRole::PureSupport
-                    })
-                    .count() as i32
-                    * 12;
-                ranked.push((
-                    prio + support_stance_bonus,
-                    TacticalHypothesis {
-                        roles,
-                        stances,
-                        seed_inputs: seed_inputs.clone(),
-                        universes: universes.clone(),
-                        envelopes,
-                    },
-                ));
-            }
-        }
-    }
-
-    ranked.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-    let mut out: Vec<TacticalHypothesis> = Vec::with_capacity(2);
-    for (_, hyp) in ranked {
-        if out.len() >= 2 {
-            break;
-        }
-        if !out
-            .iter()
-            .any(|h| h.roles == hyp.roles && h.stances == hyp.stances)
-        {
+        if explicit_primary || auto.is_empty() {
             out.push(hyp);
+            continue;
+        }
+        if primaries.is_empty() {
+            primaries = auto.clone();
+        }
+        for idx in primaries {
+            let mut branch = hyp.clone();
+            branch.roles[idx] = ResolvedRole::PrimaryCore;
+            out.push(branch);
         }
     }
     out
@@ -432,10 +247,6 @@ pub fn select_controller_candidates(
     squad: &[SquadSlotStatic],
     pinned_main_control: Option<&str>,
 ) -> Vec<u8> {
-    if squad.is_empty() {
-        return vec![0];
-    }
-
     if let Some(pin_raw) = pinned_main_control
         && !pin_raw.trim().is_empty()
         && let Some(pos) = squad.iter().position(|s| {
@@ -447,68 +258,5 @@ pub fn select_controller_candidates(
         return vec![pos as u8];
     }
 
-    let slot0_elem = squad
-        .iter()
-        .find(|x| x.slot == 0)
-        .map(|x| x.panel.report.element)
-        .unwrap_or(Elem::Physical);
-
-    let mut scored: Vec<(u8, bool, f64)> = Vec::with_capacity(squad.len());
-    let mut move_scratch = MoveList {
-        items: Vec::with_capacity(8),
-    };
-
-    for (i, s) in squad.iter().enumerate() {
-        let st = s.kit.initial_state(StartView { hot_start: false });
-        let dummy_view = s.probe_world_view(i as u8, slot0_elem);
-        let chain = s.kit.attack_chain_spec(&st, dummy_view);
-        let cnt = chain.stage_count.clamp(1, 6) as usize;
-        let mut dur_ms = 0u32;
-        let mut sp_milli = 0i64;
-        let mut mult_sum = 0.0;
-        for stg in chain.stages.iter().take(cnt) {
-            dur_ms += stg.duration_combat_ms;
-            sp_milli += stg.sp_gain_milli;
-            mult_sum += stg.mult;
-        }
-        let dur_sec = (dur_ms.max(1000) as f64) / 1000.0;
-        let sp_per_sec = (sp_milli as f64 / 1000.0) / dur_sec;
-        let atk_dps_proxy = (s.panel.report.panel_atk * mult_sum) / dur_sec;
-
-        move_scratch.items.clear();
-        s.kit.describe_moves(&st, dummy_view, &mut move_scratch);
-        let requires_onfield_ult = s.role == ResolvedRole::PrimaryCore
-            && move_scratch
-                .items
-                .iter()
-                .any(|m| m.action == InstructionActionKind::Ultimate && !m.can_off_field);
-
-        let mut score = sp_per_sec * 40.0 + atk_dps_proxy * 0.04;
-        if i == 0 {
-            // Respect the player's Slot 0 squad-leader placement as a top-2 main-control candidate
-            score += 32.0;
-        }
-        match s.role {
-            ResolvedRole::PrimaryCore => score += 95.0,
-            ResolvedRole::SubCore => score += 45.0,
-            ResolvedRole::PureSupport => {}
-        }
-        if requires_onfield_ult {
-            score += 110.0;
-        }
-        scored.push((i as u8, requires_onfield_ult, score));
-    }
-
-    scored.sort_by(|a, b| b.2.total_cmp(&a.2));
-    if scored.len() >= 2 {
-        let (idx0, takeover0, sc0) = scored[0];
-        let (idx1, _, sc1) = scored[1];
-        let keep_second = !takeover0
-            || squad[idx1 as usize].role == ResolvedRole::PrimaryCore
-            || sc1 + 85.0 >= sc0;
-        if !keep_second {
-            return vec![idx0];
-        }
-    }
-    scored.into_iter().take(2).map(|(idx, _, _)| idx).collect()
+    (0..squad.len() as u8).collect()
 }

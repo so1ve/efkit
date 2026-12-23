@@ -1,16 +1,15 @@
 use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor,
-    MoveTacticalRole, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
-    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
+    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, MoveTacticalRole,
+    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
+    WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub vortices: u8,
-    pub vortex_expires_ms: u64,
+    vortex_ends: [u64; 2],
     pub graphic_expires_ms: u64,
 }
 
@@ -19,6 +18,8 @@ pub enum Cue {
     BattleTornado,
     ComboVortex,
     UltOpenField,
+    FieldTick,
+    Tornado { count: u8, plunge: bool, left: u8 },
 }
 
 #[derive(Clone)]
@@ -42,7 +43,8 @@ pub struct Kit {
     plunge_poise: f64,
     graphic_dur_ms: u64,
     plunge_tornado_scale: f64,
-    potential: u8,
+    slow_linger: u64,
+    tornado_ms: u64,
 }
 
 impl OperatorKit for Kit {
@@ -54,12 +56,13 @@ impl OperatorKit for Kit {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
-        let talent_wave_up = view.talent_val(1, "dmg_up_water_ult", 0.0);
+        let talent_wave_up = view.modified_talent(1, SkillSlotKey::Ultimate, "dmg_up_water_ult");
+        let tornado = view.bb(SkillSlotKey::Battle, 1);
 
         Self {
             attack_chain: view.standard_attack_chain(Elem::Cryst),
-            water_mult: bb_val(&bbb, "display_atk_scale1", 1.8),
-            tornado_mult: bb_val(&bbb, "display_atk_scale2", 3.0),
+            water_mult: bbb["atk_scale_1"] * 5.0,
+            tornado_mult: tornado["normalskill_atk_scale01"],
             sp_return_1: bb_val(&bbb, "atb_return", 20.0),
             sp_return_2: bb_val(&bbb, "atb_return_02", 40.0)
                 + if view.potential >= 1 { 10.0 } else { 0.0 },
@@ -71,17 +74,18 @@ impl OperatorKit for Kit {
             combo_usp: bb_val(&cbb, "usp", 10.0),
             vortex_dur_ms: (bb_val(&cbb, "duration_water", 30.0) * 1000.0).round() as u64,
             ult_cd_ms: view.ult_cd_ms(),
-            ult_field_mult: bb_val(&ubb, "display_atk_scale", 3.2),
+            ult_field_mult: ubb["atk_scale_1"],
             natural_wave_mult: bb_val(&ubb, "atk_scale_2", 4.0),
             plunge_wave_mult: bb_val(&ubb, "atk_scale_3", 7.0),
             plunge_poise: bb_val(&ubb, "poise3", 20.0),
             graphic_dur_ms: (bb_val(&ubb, "display_duration", 4.0) * 1000.0).round() as u64,
-            plunge_tornado_scale: if view.potential >= 5 {
-                2.4
-            } else {
+            plunge_tornado_scale: if talent_wave_up > 0.0 {
                 1.0 + talent_wave_up
+            } else {
+                0.0
             },
-            potential: view.potential,
+            tornado_ms: (bbb["duration_tornado"] * 1000.0) as u64,
+            slow_linger: (view.talent_val(0, "duration_talent1buff", 0.0) * 1000.0) as u64,
         }
     }
 
@@ -107,14 +111,9 @@ impl OperatorKit for Kit {
         now_ms: u64,
         hasher: &mut rustc_hash::FxHasher,
     ) {
-        use std::hash::Hash;
-        let live_vortices = if state.vortex_expires_ms > now_ms {
-            state.vortices
-        } else {
-            0
-        };
-        live_vortices.hash(hasher);
-        hash_remain_bucket(state.vortex_expires_ms, now_ms, hasher);
+        for end in state.vortex_ends {
+            hash_remain_bucket(end, now_ms, hasher);
+        }
         hash_remain_bucket(state.graphic_expires_ms, now_ms, hasher);
     }
 
@@ -124,11 +123,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let live_vortex = if state.vortex_expires_ms > view.combat_ms {
-            state.vortices
-        } else {
-            0
-        };
+        let live_vortex = state.count(view.combat_ms);
         let mut battle = MoveDescriptor::battle(
             "battle",
             "battle",
@@ -185,55 +180,62 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleTornado => {
-                let v_cnt = if state.vortex_expires_ms > view.combat_ms {
-                    state.vortices
-                } else {
-                    0
-                };
-                state.vortices = 0;
-                state.vortex_expires_ms = 0;
-
-                let p3 = if self.potential >= 3 { 1.1 } else { 1.0 };
-                let mult = (self.water_mult + (1.0 + v_cnt as f64) * self.tornado_mult) * p3;
-                if v_cnt > 0 {
-                    let refund = if v_cnt >= 2 {
-                        self.sp_return_2
-                    } else {
-                        self.sp_return_1
-                    };
-                    fx.emit(WorldEffect::RefundCastSp {
-                        sp_milli: (refund * 1000.0).round() as i64,
-                    });
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
-                        "tangtang_spell_vuln",
-                        ElemFilter::AllSpell,
-                        if v_cnt >= 2 { self.vuln_2 } else { self.vuln_1 },
-                        self.vuln_dur_ms,
-                    )));
-                }
-                fx.emit(WorldEffect::ApplyArtsInfliction {
-                    elem: Elem::Cryst,
-                    from_battle: true,
-                    scope: TargetScope::Aoe,
-                });
                 let mut hit = HitOrder::new(
                     Elem::Cryst,
-                    mult,
+                    self.water_mult,
                     HitSkillKind::Battle,
                     "battle",
                     10.0,
                 );
-                hit.hit_segments = 1 + v_cnt;
+                hit.hit_segments = 5;
                 fx.emit(WorldEffect::DealHit(hit));
+                self.start_tornadoes(state, view, false, fx);
+            }
+            Cue::Tornado {
+                count,
+                plunge,
+                left,
+            } => {
+                let mult = self.tornado_mult
+                    * f64::from(count)
+                    * if plunge {
+                        self.plunge_tornado_scale
+                    } else {
+                        1.0
+                    };
+                let mut hit = HitOrder::new(
+                    Elem::Cryst,
+                    mult,
+                    HitSkillKind::Battle,
+                    if plunge {
+                        "tangtang_plunge_tornado"
+                    } else {
+                        "tangtang_tornado"
+                    },
+                    0.0,
+                );
+                hit.hit_segments = count;
+                fx.emit(WorldEffect::DealHit(hit));
+                if left > 1 {
+                    fx.schedule_cue(
+                        self.tornado_ms / 12,
+                        Cue::Tornado {
+                            count,
+                            plunge,
+                            left: left - 1,
+                        },
+                    );
+                }
             }
             Cue::ComboVortex => {
-                let cur = if state.vortex_expires_ms > view.combat_ms {
-                    state.vortices
-                } else {
-                    0
-                };
-                state.vortices = (cur + 1).min(2);
-                state.vortex_expires_ms = view.combat_ms + self.vortex_dur_ms;
+                state.vortex_ends.rotate_left(1);
+                state.vortex_ends[1] = view.combat_ms + self.vortex_dur_ms;
+                if self.slow_linger > 0 {
+                    fx.emit(WorldEffect::SetTargetControl {
+                        immobilize_ms: 0,
+                        slow_ms: self.vortex_dur_ms + self.slow_linger,
+                    });
+                }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Cryst,
                     self.combo_mult,
@@ -260,15 +262,14 @@ impl OperatorKit for Kit {
                     immobilize_ms: 3000,
                     slow_ms: 0,
                 });
-                let mut field_hit = HitOrder::new(
-                    Elem::Cryst,
-                    self.ult_field_mult,
-                    HitSkillKind::Ultimate,
-                    "tangtang_ult_field",
-                    0.0,
-                );
-                field_hit.hit_segments = 4;
-                fx.emit(WorldEffect::DealHit(field_hit));
+                fx.schedule_named_cue(0, self.graphic_dur_ms / 8, Cue::FieldTick);
+            }
+            Cue::FieldTick => {
+                self.field_hit(fx);
+                let interval = self.graphic_dur_ms / 8;
+                if view.combat_ms + interval < state.graphic_expires_ms {
+                    fx.schedule_named_cue(0, interval, Cue::FieldTick);
+                }
             }
         }
     }
@@ -299,33 +300,7 @@ impl OperatorKit for Kit {
                     && state.graphic_expires_ms > 0
                 {
                     state.graphic_expires_ms = 0;
-                    fx.emit(WorldEffect::CloseField { key: "water_field" });
-                    let v_cnt = if state.vortex_expires_ms > view.combat_ms {
-                        state.vortices
-                    } else {
-                        0
-                    };
-                    state.vortices = 0;
-                    state.vortex_expires_ms = 0;
-
-                    let p3 = if self.potential >= 3 { 1.1 } else { 1.0 };
-                    let tornado_m = (1.0 + v_cnt as f64)
-                        * self.tornado_mult
-                        * p3
-                        * self.plunge_tornado_scale;
-                    if v_cnt >= 1 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
-                            "tangtang_spell_vuln",
-                            ElemFilter::AllSpell,
-                            if v_cnt >= 2 { self.vuln_2 } else { self.vuln_1 },
-                            self.vuln_dur_ms,
-                        )));
-                    }
-                    fx.emit(WorldEffect::ApplyArtsInfliction {
-                        elem: Elem::Cryst,
-                        from_battle: false,
-                        scope: TargetScope::Single,
-                    });
+                    fx.cancel_named_cue(0);
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Cryst,
                         self.plunge_wave_mult,
@@ -333,16 +308,9 @@ impl OperatorKit for Kit {
                         "tangtang_ult_plunge_wave",
                         self.plunge_poise,
                     )));
-                    // Per official talent 呼风唤浪 & 踏潮卷浪！: water tornadoes deal Battle skill damage.
-                    let mut tornado_hit = HitOrder::new(
-                        Elem::Cryst,
-                        tornado_m,
-                        HitSkillKind::Battle,
-                        "tangtang_plunge_tornado",
-                        0.0,
-                    );
-                    tornado_hit.hit_segments = 1 + v_cnt;
-                    fx.emit(WorldEffect::DealHit(tornado_hit));
+                    if self.plunge_tornado_scale > 0.0 {
+                        self.start_tornadoes(state, view, true, fx);
+                    }
                 }
             }
             CombatFact::FieldExpired {
@@ -350,6 +318,7 @@ impl OperatorKit for Kit {
                 key: "water_field",
             } if owner_slot == view.my_slot && state.graphic_expires_ms > 0 => {
                 state.graphic_expires_ms = 0;
+                self.field_hit(fx);
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Cryst,
                     self.natural_wave_mult,
@@ -362,21 +331,17 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
-        if state.vortices > 0 && state.vortex_expires_ms > view.combat_ms {
-            let rem = (state.vortex_expires_ms - view.combat_ms) as f64 / 1000.0;
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
+        let count = state.count(view.combat_ms);
+        if count > 0 {
+            let rem = (state.vortex_ends[2 - usize::from(count)] - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Cryst,
                 badge_key: "tangtang_vortex".to_string(),
                 icon_slot: "combo".to_string(),
-                stacks: Some(state.vortices),
+                stacks: Some(count),
                 max_stacks: Some(2),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
@@ -407,5 +372,75 @@ impl OperatorKit for Kit {
             key: "tangtang_plunge".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
         });
+    }
+}
+
+impl State {
+    fn count(&self, now: u64) -> u8 {
+        self.vortex_ends.iter().filter(|&&end| end > now).count() as u8
+    }
+}
+
+impl Kit {
+    fn field_hit(&self, fx: &mut ScopedEffectEmitter<'_, Cue>) {
+        fx.emit(WorldEffect::DealHit(HitOrder::new(
+            Elem::Cryst,
+            self.ult_field_mult,
+            HitSkillKind::Ultimate,
+            "tangtang_ult_field",
+            0.0,
+        )));
+    }
+    fn start_tornadoes(
+        &self,
+        state: &mut State,
+        view: WorldView<'_>,
+        plunge: bool,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
+    ) {
+        let count = state.count(view.combat_ms);
+        state.vortex_ends = [0; 2];
+        if count > 0 {
+            if self.slow_linger > 0 {
+                fx.emit(WorldEffect::ClearTargetControl {
+                    slow: true,
+                    immobilize: false,
+                });
+                fx.emit(WorldEffect::SetTargetControl {
+                    immobilize_ms: 0,
+                    slow_ms: self.slow_linger,
+                });
+            }
+            if !plunge {
+                let refund = if count == 2 {
+                    self.sp_return_2
+                } else {
+                    self.sp_return_1
+                };
+                fx.emit(WorldEffect::RefundCastSp {
+                    sp_milli: (refund * 1000.0) as i64,
+                });
+            }
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
+                "tangtang_spell_vuln",
+                ElemFilter::AllSpell,
+                if count == 2 { self.vuln_2 } else { self.vuln_1 },
+                self.vuln_dur_ms,
+            )));
+        }
+        fx.emit(WorldEffect::ApplyArtsInfliction {
+            reaction_override: None,
+            elem: Elem::Cryst,
+            from_battle: !plunge,
+            scope: TargetScope::AllTargets,
+        });
+        fx.schedule_cue(
+            self.tornado_ms / 12,
+            Cue::Tornado {
+                count: count + 1,
+                plunge,
+                left: 12,
+            },
+        );
     }
 }

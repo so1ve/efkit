@@ -1,19 +1,19 @@
-use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::api::{
+    ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
-    MoveBlock, MoveDescriptor, MoveTacticalRole, OperatorId, OperatorKit, PaletteExtraMove,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
+    EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
+    MoveDescriptor, MoveTacticalRole, OperatorId, OperatorKit, PaletteExtraMove,
     ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
     hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    /// 0 = no mark, 1 = mark open (battle offers 起墨 15 SP), 2 = soul out (battle offers 收笔 0 SP)
     pub stage: u8,
     pub ink_expires_ms: u64,
-    pub last_combo_layers: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,7 +21,7 @@ pub enum Cue {
     BattleMark,
     BattleInkOpen,
     BattleInkClose,
-    ComboHit,
+    ComboHit(u8),
     UltStroke,
     UltFinisher,
 }
@@ -31,6 +31,7 @@ pub struct Kit {
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     ink_rate: f64,
+    immobilize_ms: u64,
     ink_dur_ms: u64,
     combo_cd_ms: u64,
     combo_base_mult: f64,
@@ -61,7 +62,8 @@ impl OperatorKit for Kit {
 
         Self {
             attack_chain: view.standard_attack_chain(Elem::Cryst),
-            battle_mult: bb_val(&bbb, "display_atk_scale", bb_val(&bbb, "atk_scale", 1.0)),
+            battle_mult: bbb["atk_scale"],
+            immobilize_ms: (bbb["static_duration"] * 1000.0) as u64,
             ink_rate: bb_val(&bbb, "ink_damage_rate", 0.13),
             ink_dur_ms: (bb_val(&bbb, "duration", 20.0) * 1000.0).round() as u64,
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -119,7 +121,6 @@ impl OperatorKit for Kit {
         };
         live_stage.hash(hasher);
         hash_remain_bucket(state.ink_expires_ms, now_ms, hasher);
-        state.last_combo_layers.hash(hasher);
     }
 
     fn describe_moves(
@@ -129,9 +130,8 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let mark_alive =
-            view.target_has_damage_pool_owned_by_me && state.ink_expires_ms > view.combat_ms;
+            view.target_damage_pool_remain_ms > 0 && state.ink_expires_ms > view.combat_ms;
 
-        // Primary Battle Skill: 河山共影 (always available to apply/refresh 20s 笔意)
         let mut mark_move = MoveDescriptor::battle(
             "battle",
             "battle",
@@ -139,8 +139,13 @@ impl OperatorKit for Kit {
             320,
             920,
             Cue::BattleMark,
-            view.sp_block(100_000),
+            if mark_alive {
+                Some(MoveBlock::AlreadyInStance { key: "si_ink_pool" })
+            } else {
+                view.sp_block(100_000)
+            },
         );
+        mark_move.opens_damage_pool = true;
         let mark_elem = if view.slot0_elem == Elem::Fire {
             Elem::Fire
         } else {
@@ -163,9 +168,7 @@ impl OperatorKit for Kit {
         let open_block = if !mark_alive {
             Some(MoveBlock::NeedsDamagePool)
         } else if state.stage >= 2 {
-            Some(MoveBlock::AlreadyInStance {
-                key: "si_ink_soul",
-            })
+            Some(MoveBlock::AlreadyInStance { key: "si_ink_soul" })
         } else {
             view.sp_block(15_000)
         };
@@ -186,9 +189,7 @@ impl OperatorKit for Kit {
         out.push(open_soul);
 
         let close_block = if !mark_alive || state.stage != 2 {
-            Some(MoveBlock::NeedsPriorState {
-                key: "si_ink_soul",
-            })
+            Some(MoveBlock::NeedsPriorState { key: "si_ink_soul" })
         } else {
             None
         };
@@ -204,12 +205,12 @@ impl OperatorKit for Kit {
         close_soul.variant_key = Some("si_ink_close");
         close_soul.icon_kind = "battle_sub1";
         close_soul.cue_hint_key = "early_settle_pool";
+        close_soul.tactical_role = MoveTacticalRole::ChainContinuation;
         close_soul.derived_policy_key = Some("si_ink_soul");
         close_soul.ergonomics_cost = 4;
         close_soul.waits_for_inflight_damage = true;
         out.push(close_soul);
 
-        // Combo Skill: 成竹在胸 (strictly requires an unconsumed Cryo/Fire consumption prompt!)
         let combo_block = view.combo_prompt_block(ComboTriggerKind::CrystOrFireInflictConsumed, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
@@ -217,13 +218,12 @@ impl OperatorKit for Kit {
             self.combo_cd_ms,
             340,
             880,
-            Cue::ComboHit,
+            Cue::ComboHit(view.active_combo_prompt.map_or(0, |p| p.consumed_stacks)),
             combo_block,
         );
         combo.cue_hint_key = "high_mult_followup";
         out.push(combo);
 
-        // Ultimate: 谁都不许扫兴
         let mut ult = MoveDescriptor::ultimate(
             "ult",
             "ultimate",
@@ -246,21 +246,17 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleMark => {
-                if view.target_has_damage_pool_owned_by_me {
-                    fx.emit(WorldEffect::CloseDamageRecordingPool {
-                        poise: 5.0,
-                        hit_key: "si_ink_overwrite_settle",
-                    });
-                }
                 state.stage = 1;
                 state.ink_expires_ms = view.combat_ms + self.ink_dur_ms;
                 fx.emit(WorldEffect::OpenDamageRecordingPool {
                     rate: self.ink_rate,
                     dur_combat_ms: self.ink_dur_ms,
                     key: "si_ink_pool",
+                    expiry_hit_key: "pool_natural_settle",
+                    expiry_poise: 5.0,
                 });
                 fx.emit(WorldEffect::SetTargetControl {
-                    immobilize_ms: 1000,
+                    immobilize_ms: self.immobilize_ms,
                     slow_ms: 0,
                 });
                 let apply_elem = if view.slot0_elem == Elem::Fire {
@@ -269,9 +265,10 @@ impl OperatorKit for Kit {
                     Elem::Cryst
                 };
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem: apply_elem,
                     from_battle: true,
-                    scope: TargetScope::Single,
+                    scope: TargetScope::PrimaryOnly,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Cryst,
@@ -294,8 +291,7 @@ impl OperatorKit for Kit {
                     hit_key: "si_ink_close_settle",
                 });
             }
-            Cue::ComboHit => {
-                let base_l = state.last_combo_layers.clamp(1, 4);
+            Cue::ComboHit(base_l) => {
                 let eff_l = (base_l + u8::from(self.potential >= 5)).min(5);
                 let mult = self.combo_base_mult + self.combo_per_layer_mult * (eff_l as f64);
                 if self.p2_base_atk > 0.0 || self.p2_per_layer_atk > 0.0 {
@@ -308,14 +304,8 @@ impl OperatorKit for Kit {
                         )));
                     }
                 }
-                let mut hit = HitOrder::new(
-                    Elem::Cryst,
-                    mult,
-                    HitSkillKind::Combo,
-                    "combo",
-                    10.0,
-                );
-                hit.hit_segments = 3;
+                let mut hit = HitOrder::new(Elem::Cryst, mult, HitSkillKind::Combo, "combo", 10.0);
+                hit.hit_segments = 11;
                 fx.emit(WorldEffect::DealHit(hit));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
@@ -368,16 +358,19 @@ impl OperatorKit for Kit {
         &self,
         state: &mut Self::State,
         fact: &CombatFact,
-        _view: WorldView<'_>,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
+        if matches!(fact, CombatFact::TargetDefeated) && view.target_damage_pool_remain_ms > 0 {
+            // The linked soul shares the original pool and its remaining lifetime.
+            state.stage = 2;
+        }
         if let CombatFact::ArtsInflictionConsumed {
             elem: elem @ (Elem::Cryst | Elem::Fire),
             consumed_stacks,
             ..
         } = *fact
         {
-            state.last_combo_layers = consumed_stacks.clamp(1, 4);
             fx.emit(WorldEffect::OpenComboOpportunity {
                 trigger: ComboTriggerKind::CrystOrFireInflictConsumed,
                 dur_combat_ms: 4000,
@@ -387,18 +380,18 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
-        if view.target_has_damage_pool_owned_by_me && view.target_damage_pool_remain_ms > 0 {
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
+        if view.target_damage_pool_remain_ms > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Cryst,
-                badge_key: if state.stage == 2 { "si_ink_soul" } else { "si_ink_pool" }.to_string(),
+                badge_key: if state.stage == 2 {
+                    "si_ink_soul"
+                } else {
+                    "si_ink_pool"
+                }
+                .to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: None,
                 max_stacks: None,

@@ -1,13 +1,17 @@
 use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget,
+    CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter,
+    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub swords: u8,
-    pub first_paid_battle_done: bool,
+    sword_expiries: Box<[u64; 9]>,
+    first_battle_done: bool,
+    heal_ready_ms: u64,
     pub ult_expires_ms: u64,
     pub free_battle_ready: bool,
 }
@@ -15,6 +19,12 @@ pub struct State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     BattleSwords(bool),
+    Lightning {
+        enhanced: bool,
+        level: u8,
+        index: u8,
+        count: u8,
+    },
     ComboConvert,
     UltEnterForm,
 }
@@ -39,6 +49,13 @@ pub struct Kit {
     ult_cd_ms: u64,
     ult_dur_ms: u64,
     potential: u8,
+    sword_ms: u64,
+    refund: i64,
+    dodge: f64,
+    dodge_per_sword: f64,
+    heal: f64,
+    heal_cd: u64,
+    amp_ms: u64,
 }
 
 impl OperatorKit for Kit {
@@ -89,8 +106,8 @@ impl OperatorKit for Kit {
             };
         }
 
-        let amp_base = view.talent_val(0, "base_rate", 0.09);
-        let amp_per_sword = view.talent_val(0, "enhance_rate", 0.01);
+        let amp_base = view.talent_val(0, "base_rate", 0.0);
+        let amp_per_sword = view.talent_val(0, "enhance_rate", 0.0);
 
         Self {
             base_chain: view.standard_attack_chain(Elem::Pulse),
@@ -115,6 +132,13 @@ impl OperatorKit for Kit {
             ult_cd_ms: view.ult_cd_ms(),
             ult_dur_ms: (bb_val(&ubb, "duration", 25.0) * 1000.0).round() as u64,
             potential: view.potential,
+            sword_ms: (bbb["sword_duration"] * 1000.0) as u64,
+            refund: (bb_val(&bbb, "atb_return", 0.0) * 1000.0) as i64,
+            dodge: view.talent_val(1, "base_rate", 0.0),
+            dodge_per_sword: view.talent_val(1, "sword_rate", 0.0),
+            heal: view.talent_val(1, "heal", 0.0),
+            heal_cd: (view.talent_val(1, "duration", 0.0) * 1000.0) as u64,
+            amp_ms: (view.talent_val(0, "duration", 0.0) * 1000.0) as u64,
         }
     }
 
@@ -145,8 +169,13 @@ impl OperatorKit for Kit {
         hasher: &mut rustc_hash::FxHasher,
     ) {
         use std::hash::Hash;
-        state.swords.hash(hasher);
-        state.first_paid_battle_done.hash(hasher);
+        for &end in state.sword_expiries.iter() {
+            if end > now_ms {
+                hash_remain_bucket(end, now_ms, hasher);
+            }
+        }
+        hash_remain_bucket(state.heal_ready_ms, now_ms, hasher);
+        state.first_battle_done.hash(hasher);
         hash_remain_bucket(state.ult_expires_ms, now_ms, hasher);
         state.free_battle_ready.hash(hasher);
     }
@@ -170,7 +199,7 @@ impl OperatorKit for Kit {
                 "battle"
             },
             cost,
-            320,
+            0,
             920,
             Cue::BattleSwords(is_free),
             view.sp_block(cost),
@@ -236,109 +265,103 @@ impl OperatorKit for Kit {
                 if was_free {
                     state.free_battle_ready = false;
                 }
-                let c_lv = view.target_conduct_level;
-                let had_conduct = c_lv > 0;
-                let is_first_paid = !state.first_paid_battle_done && !was_free;
-                if !was_free {
-                    state.first_paid_battle_done = true;
-                }
-                let p1_extra = u8::from(is_first_paid && self.potential >= 1);
-                let base_gen = if was_free {
-                    3
-                } else if had_conduct {
-                    (c_lv + 1).min(3)
-                } else if state.swords < 3 {
-                    1
-                } else {
+                let level = if was_free {
                     0
+                } else {
+                    view.target_conduct_level
                 };
-                // Paid battle consumes Conduct; free first battle during Ultimate preserves Conduct!
-                if had_conduct && !was_free {
+                let active = usize::from(state.count(view.combat_ms));
+                let extra = usize::from(!state.first_battle_done && self.potential >= 1);
+                state.first_battle_done = true;
+                let generated = if was_free {
+                    3
+                } else if level > 0 {
+                    usize::from((level + 1).min(3))
+                } else {
+                    usize::from(active < 3)
+                };
+                if level > 0 {
                     fx.emit(WorldEffect::ConsumeArtsAnomalies {
+                        scope: TargetScope::PrimaryOnly,
                         burning: false,
                         conduct: true,
                         frozen: false,
                         corrupt: false,
                     });
+                    if self.refund > 0 {
+                        fx.emit(WorldEffect::RefundCastSp {
+                            sp_milli: self.refund,
+                        });
+                    }
                 }
-                state.swords = (state.swords + base_gen + p1_extra).min(9);
-
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-                    "zhuang_fangyi_self_pulse_amp",
-                    BuffTarget::SelfOnly, BuffStat::Amp,
-                    ElemFilter::Exact(Elem::Pulse),
-                    self.amp_base + self.amp_per_sword * (state.swords as f64),
-                    5_000,
-                )));
-
-                let per_base = if in_ult {
-                    self.ult_per_hit_mult
-                } else {
-                    self.per_hit_mult
-                };
-                let c_bonus = if in_ult {
-                    self.ult_conduct_bonus
-                } else {
-                    self.conduct_bonus
-                };
-                let c_mult = if had_conduct {
-                    1.0 + c_bonus * (c_lv.max(1) as f64)
-                } else {
-                    1.0
-                };
-                let per_hit = per_base * c_mult;
-                let swords = state.swords.max(1);
-                let mult = per_hit * (swords.saturating_sub(1) as f64) + per_hit * self.final_rate;
-
-                if !in_ult {
-                    let usp = ((swords as f64) * self.usp_per_sword).min(54.0);
-                    fx.emit(WorldEffect::GrantSelfEnergy {
-                        amount_milli: (usp * 1000.0).round() as i64,
-                        flat: false,
-                        source: EnergySourceTag::Battle,
-                    });
-                } else {
-                    fx.emit(WorldEffect::ApplyArtsInfliction {
-                        elem: Elem::Pulse,
-                        from_battle: true,
-                        scope: TargetScope::Single,
-                    });
+                for end in state
+                    .sword_expiries
+                    .iter_mut()
+                    .filter(|end| **end <= view.combat_ms)
+                    .take(generated + extra)
+                {
+                    *end = view.combat_ms + self.sword_ms;
                 }
-
+                // Oldest swords strike first. A sword may expire during the windup.
+                state.sword_expiries.sort_unstable();
+                let count = state.sword_expiries.iter().fold(0u8, |index, &end| {
+                    index + u8::from(end > view.combat_ms + lightning_delay(index))
+                });
+                self.amplify(0, 0, fx);
+                for index in 0..count {
+                    fx.schedule_cue(
+                        lightning_delay(index),
+                        Cue::Lightning {
+                            enhanced: in_ult,
+                            level,
+                            index,
+                            count,
+                        },
+                    );
+                }
+            }
+            Cue::Lightning {
+                enhanced,
+                level,
+                index,
+                count,
+            } => {
+                let last = index + 1 == count;
+                let (base, bonus) = if enhanced {
+                    (self.ult_per_hit_mult, self.ult_conduct_bonus)
+                } else {
+                    (self.per_hit_mult, self.conduct_bonus)
+                };
+                let mult =
+                    (base + bonus * f64::from(level)) * if last { self.final_rate } else { 1.0 };
                 let mut hit = HitOrder::new(
                     Elem::Pulse,
                     mult,
                     HitSkillKind::Battle,
                     "zhuang_fangyi_battle_sword",
-                    15.0,
+                    if last { 15.0 } else { 0.0 },
                 );
-                hit.hit_segments = swords.min(6);
-                hit.is_anchor_payoff = in_ult;
-                if in_ult && self.potential >= 5 {
-                    hit.ignore_res = 15.0;
-                }
+                hit.is_anchor_payoff = enhanced && last;
                 fx.emit(WorldEffect::DealHit(hit));
+                self.amplify(index + 1, lightning_delay(index), fx);
+                if !enhanced {
+                    fx.emit(WorldEffect::GrantSelfEnergy {
+                        amount_milli: (self.usp_per_sword * 1000.0) as i64,
+                        flat: false,
+                        source: EnergySourceTag::Battle,
+                    });
+                } else if last {
+                    fx.emit(WorldEffect::ApplyArtsInfliction {
+                        reaction_override: None,
+                        elem: Elem::Pulse,
+                        from_battle: true,
+                        scope: TargetScope::AllTargets,
+                    });
+                }
             }
             Cue::ComboConvert => {
                 let in_ult = state.ult_expires_ms > view.combat_ms;
-                let mut usp = self.combo_base_usp;
-                if view.target_inflict_elem == Some(Elem::Pulse) && view.target_inflict_stacks > 0 {
-                    usp += (view.target_inflict_stacks as f64) * self.usp_per_pulse;
-                    fx.emit(WorldEffect::ConsumeArtsInfliction {
-                        filter: Some(Elem::Pulse),
-                        emit_consume_fact: true,
-                        scope: TargetScope::Single,
-                    });
-                }
-                fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
-                    kind: ArtsAnomalyKind::Conduct,
-                    dur_ms: 10_000,
-                    enh_rate: 1.0,
-                    extra_levels: 0,
-                    from_battle: false,
-                    scope: TargetScope::Single,
-                });
-                let mut hit = HitOrder::new(
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Pulse,
                     if in_ult {
                         self.ult_combo_mult
@@ -348,14 +371,33 @@ impl OperatorKit for Kit {
                     HitSkillKind::Combo,
                     "combo",
                     10.0,
-                );
-                if in_ult && self.potential >= 5 {
-                    hit.ignore_res = 15.0;
+                )));
+                let mut usp = self.combo_base_usp;
+                if view.target_inflict_elem == Some(Elem::Pulse) {
+                    usp += f64::from(view.target_inflict_stacks) * self.usp_per_pulse;
+                    let scope = if in_ult {
+                        TargetScope::AllTargets
+                    } else {
+                        TargetScope::PrimaryOnly
+                    };
+                    fx.emit(WorldEffect::ConsumeArtsInfliction {
+                        max_stacks: 0,
+                        filter: Some(Elem::Pulse),
+                        emit_consume_fact: true,
+                        scope,
+                    });
+                    fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
+                        kind: ArtsAnomalyKind::Conduct,
+                        duration: None,
+                        enh_rate: 1.0,
+                        level: 1 + u8::from(view.target_conduct_level > 0),
+                        from_battle: false,
+                        scope,
+                    });
                 }
-                fx.emit(WorldEffect::DealHit(hit));
                 if !in_ult {
                     fx.emit(WorldEffect::GrantSelfEnergy {
-                        amount_milli: (usp * 1000.0).round() as i64,
+                        amount_milli: (usp * 1000.0) as i64,
                         flat: false,
                         source: EnergySourceTag::Combo,
                     });
@@ -365,6 +407,16 @@ impl OperatorKit for Kit {
                 let until = view.combat_ms + self.ult_dur_ms;
                 state.ult_expires_ms = until;
                 state.free_battle_ready = true;
+                if self.potential >= 5 {
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "zhuang_fangyi_ignore",
+                        BuffTarget::SelfOnly,
+                        BuffStat::IgnoreRes,
+                        ElemFilter::Exact(Elem::Pulse),
+                        15.0,
+                        self.ult_dur_ms,
+                    )));
+                }
                 fx.emit(WorldEffect::SetForcedController {
                     until_combat_ms: until,
                 });
@@ -387,46 +439,56 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
-        if let CombatFact::FinalStrikeImpact { controller_slot, .. } = *fact {
-            let in_ult = state.ult_expires_ms > view.combat_ms;
-            if in_ult && controller_slot == view.my_slot {
-                fx.emit(WorldEffect::ApplyArtsInfliction {
-                    elem: Elem::Pulse,
-                    from_battle: false,
-                    scope: TargetScope::Single,
-                });
-                fx.emit(WorldEffect::OpenComboOpportunity {
-                    trigger: ComboTriggerKind::FinalStrikeThunderBody,
-                    dur_combat_ms: 4000,
-                    consumed_stacks: 1,
-                    elem: Some(Elem::Pulse),
-                });
-            } else if view.target_inflict_elem == Some(Elem::Pulse) && view.target_inflict_stacks > 0
-            {
-                fx.emit(WorldEffect::OpenComboOpportunity {
-                    trigger: ComboTriggerKind::FinalStrikePulseInflict,
-                    dur_combat_ms: 4000,
-                    consumed_stacks: view.target_inflict_stacks,
-                    elem: Some(Elem::Pulse),
-                });
-            }
+        let hit_pulse = match *fact {
+            CombatFact::FinalStrikeImpact { infliction, .. } => infliction == Some(Elem::Pulse),
+            CombatFact::FinisherImpact => view.target_inflict_elem == Some(Elem::Pulse),
+            _ => false,
+        };
+        if hit_pulse {
+            fx.emit(WorldEffect::OpenComboOpportunity {
+                trigger: ComboTriggerKind::FinalStrikePulseInflict,
+                dur_combat_ms: 4000,
+                consumed_stacks: view.target_inflict_stacks,
+                elem: Some(Elem::Pulse),
+            });
+        }
+        if let CombatFact::AttackEvaded { slot } = *fact
+            && slot == view.my_slot
+            && self.heal > 0.0
+            && view.combat_ms >= state.heal_ready_ms
+        {
+            state.heal_ready_ms = view.combat_ms + self.heal_cd;
+            fx.emit(WorldEffect::Heal {
+                target: super::HealTarget::Slot(slot),
+                amount: f64::from(view.max_hp) * self.heal,
+                extra_ratio: 0.0,
+                source: super::HitSkillKind::Other,
+            });
         }
     }
 
-    fn hud_badges(
+    fn incoming_modifiers(
         &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
+        state: &State,
+        now: u64,
+        recipient: bool,
+        m: &mut super::IncomingModifiers,
     ) {
-        if state.swords > 0 {
+        if recipient {
+            m.immunity += self.dodge + self.dodge_per_sword * f64::from(state.count(now));
+        }
+    }
+
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
+        let swords = state.count(view.combat_ms);
+        if swords > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Pulse,
                 badge_key: "zhuang_fangyi_swords".to_string(),
                 icon_slot: "battle".to_string(),
-                stacks: Some(state.swords),
+                stacks: Some(swords),
                 max_stacks: Some(9),
                 secondary_stacks: None,
                 remain_sec: None,
@@ -449,6 +511,31 @@ impl OperatorKit for Kit {
                 total_sec: Some(self.ult_dur_ms as f64 / 1000.0),
                 value: None,
             });
+        }
+    }
+}
+
+impl State {
+    fn count(&self, now: u64) -> u8 {
+        self.sword_expiries.iter().filter(|&&end| end > now).count() as u8
+    }
+}
+
+fn lightning_delay(index: u8) -> u64 {
+    320 + 60 * u64::from(index)
+}
+
+impl Kit {
+    fn amplify(&self, hits: u8, elapsed: u64, fx: &mut ScopedEffectEmitter<'_, Cue>) {
+        if self.amp_base > 0.0 {
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                "zhuang_fangyi_self_pulse_amp",
+                BuffTarget::SelfOnly,
+                BuffStat::Amp,
+                ElemFilter::Exact(Elem::Pulse),
+                self.amp_base + self.amp_per_sword * f64::from(hits),
+                self.amp_ms - elapsed,
+            )));
         }
     }
 }

@@ -48,11 +48,15 @@ fn run_hot_burst(ctx: &BeamCtx<'_>) -> Vec<SynthesizedProgram> {
         TierKey::Standard => 16,
         TierKey::Limit => 20,
     };
+    let max_steps = ctx
+        .horizon_ms
+        .map(|h| ((h / 1_300) as usize).clamp(10, 24))
+        .unwrap_or(14);
     let full_ctx = RolloutCtx {
         scenario: ctx.scenario,
         tier: ctx.tier,
         beam_width: bw,
-        max_burst_steps: 13,
+        max_burst_steps: max_steps,
         allowed_ult_mask: ctx.full_mask,
         envelopes: ctx.envelopes,
         calib: &ctx.calib,
@@ -64,7 +68,7 @@ fn run_hot_burst(ctx: &BeamCtx<'_>) -> Vec<SynthesizedProgram> {
             scenario: ctx.scenario,
             tier: ctx.tier,
             beam_width: (bw / 2).max(8),
-            max_burst_steps: 12,
+            max_burst_steps: max_steps.saturating_sub(2).max(8),
             allowed_ult_mask: ctx.core_mask,
             envelopes: ctx.envelopes,
             calib: &ctx.calib,
@@ -110,6 +114,7 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
         calib,
         policy_map,
         include_plunge,
+        opening_priorities: state::squad_opening_setup_priorities(input.squad),
         zsp_forms,
         n_slots,
         full_mask,
@@ -121,7 +126,7 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
         return run_hot_burst(&ctx);
     }
 
-    // 2. Easy Tier (`省心循环`): compact repeating 1-round loop search + burst beam
+    // 2. Easy tier uses a compact one-round loop followed by a burst beam.
     //    Only falls back to the free-form charging beam if NO feasible repeating template exists.
     if ctx.tier == TierKey::Easy && ctx.scenario == ScenarioMode::Sustained {
         let mut max_effs = [1.0; 4];

@@ -15,25 +15,9 @@ use super::suits::{
     SUIT_BUFF_LYNX_DMG_RED, SuitProcKind,
 };
 
-fn try_trigger_eternal_xiranite(
-    owner_slot: u8,
-    sp: &CompiledSuitPassive,
-    state: &mut SuitLocalState,
-    out: &mut GearBuffBuf,
-) {
+fn try_trigger_eternal_xiranite(owner_slot: u8, sp: &CompiledSuitPassive, out: &mut GearBuffBuf) {
     if sp.kind != SuitProcKind::EternalXiranite {
         return;
-    }
-    if !matches!(state, SuitLocalState::EternalXiranite { .. }) {
-        *state = SuitLocalState::EternalXiranite {
-            cast_triggered: false,
-        };
-    }
-    if let SuitLocalState::EternalXiranite { cast_triggered } = state {
-        if *cast_triggered {
-            return;
-        }
-        *cast_triggered = true;
     }
     out.push(
         owner_slot,
@@ -53,11 +37,7 @@ pub(super) fn on_skill_cast_start(
     state: &mut SuitLocalState,
     out: &mut GearBuffBuf,
 ) {
-    if let SuitLocalState::EternalXiranite { cast_triggered } = state {
-        *cast_triggered = false;
-    }
-
-    // Team-wide suit on-cast trigger: 50式应龙
+    // Type 50 Yinglung can trigger on a teammate's cast.
     if ctx.cast_kind == HitSkillKind::Battle {
         for &(member_slot, member_suit) in ctx.squad_suits {
             if member_suit.kind == SuitProcKind::Type50Yinglung {
@@ -69,10 +49,10 @@ pub(super) fn on_skill_cast_start(
                         BuffStat::DmgBonus(SkillMask::COMBO),
                         ElemFilter::All,
                         member_suit.val1,
-                        20_000,
+                        u64::from(u32::MAX),
                     )
                     .with_stack_mode(BuffStackMode::OwnerStack { max_stacks: 3 })
-                    .with_consume_on(BuffConsumeOn::NextComboHit),
+                    .with_consume_on(BuffConsumeOn::NextCast(HitSkillKind::Combo)),
                 );
             }
         }
@@ -80,28 +60,19 @@ pub(super) fn on_skill_cast_start(
 
     let sp = ctx.suit_passive;
     match sp.kind {
-        SuitProcKind::Bonekrusha
-            if matches!(ctx.cast_kind, HitSkillKind::Battle | HitSkillKind::Combo) =>
-        {
-            let (stat, consume_on) = if ctx.cast_kind == HitSkillKind::Battle {
-                (
-                    BuffStat::DmgBonus(SkillMask::COMBO),
-                    BuffConsumeOn::NextComboHit,
-                )
-            } else {
-                (BuffStat::DmgBonus(SkillMask::BATTLE), BuffConsumeOn::Never)
-            };
+        SuitProcKind::Bonekrusha if ctx.cast_kind == HitSkillKind::Combo => {
             out.push(
                 ctx.caster_slot,
                 BuffRequest::new(
                     "suit_bonekrusha_cross_skill",
                     BuffTarget::SelfOnly,
-                    stat,
+                    BuffStat::DmgBonus(SkillMask::BATTLE),
                     ElemFilter::All,
                     sp.val1,
-                    15_000,
+                    u64::from(u32::MAX),
                 )
-                .with_consume_on(consume_on),
+                .with_stack_mode(BuffStackMode::OwnerStack { max_stacks: 2 })
+                .with_consume_on(BuffConsumeOn::NextCast(HitSkillKind::Battle)),
             );
         }
         SuitProcKind::Qingbo if ctx.cast_kind == HitSkillKind::Combo => {
@@ -111,7 +82,7 @@ pub(super) fn on_skill_cast_start(
                 };
             }
             if let SuitLocalState::Qingbo { stacks } = state {
-                stacks.add_stack(2, ctx.now_ms, ctx.now_ms + 15_000);
+                stacks.add_stack(2, ctx.event.now_ms, ctx.event.now_ms + 15_000);
             }
         }
         _ => {}
@@ -122,27 +93,16 @@ pub(super) fn on_status_effect(
     owner_slot: u8,
     kind: StatusEffectKind,
     sp: &CompiledSuitPassive,
-    state: &mut SuitLocalState,
     out: &mut GearBuffBuf,
 ) {
     if matches!(kind, StatusEffectKind::Shelter | StatusEffectKind::Weaken) {
-        try_trigger_eternal_xiranite(owner_slot, sp, state, out);
+        try_trigger_eternal_xiranite(owner_slot, sp, out);
     }
 }
 
-pub(super) fn on_buff_applied(
-    ctx: &GearBuffAppliedCtx<'_>,
-    state: &mut SuitLocalState,
-    out: &mut GearBuffBuf,
-) {
-    if matches!(
-        (ctx.req.target, ctx.req.stat),
-        (
-            BuffTarget::AllAllies | BuffTarget::OtherAllies,
-            BuffStat::Amp
-        ) | (BuffTarget::Enemy, BuffStat::Vuln)
-    ) {
-        try_trigger_eternal_xiranite(ctx.owner_slot, ctx.suit_passive, state, out);
+pub(super) fn on_buff_applied(ctx: &GearBuffAppliedCtx<'_>, out: &mut GearBuffBuf) {
+    if matches!(ctx.req.stat, BuffStat::Amp | BuffStat::Vuln) {
+        try_trigger_eternal_xiranite(ctx.owner_slot, ctx.suit_passive, out);
     }
 }
 
@@ -169,13 +129,16 @@ pub(super) fn on_skill_sp_recovered(
 pub(super) fn on_heal_proc(ctx: &GearHealCtx<'_>, out: &mut GearBuffBuf) {
     let sp = ctx.suit_passive;
     if sp.kind == SuitProcKind::Lynx && sp.val1 > 0.0 {
-        let cr = ctx.healer_crit_rate;
-        let red = (1.0 - cr) * sp.val1 + cr * sp.val2;
+        let red = if ctx.event.conditions.assume_overheal {
+            sp.val2
+        } else {
+            sp.val1
+        };
         out.push(
             ctx.healer_slot,
             BuffRequest::shared_gear(
                 SUIT_BUFF_LYNX_DMG_RED,
-                BuffTarget::AllAllies,
+                BuffTarget::Slot(ctx.recipient),
                 BuffStat::DmgReduction,
                 ElemFilter::All,
                 red,
@@ -213,10 +176,10 @@ pub(super) fn on_arts_burst(
             stacks,
             icd_until_ms,
         } = state
-            && clamp_ms(ctx.now_ms) >= *icd_until_ms
+            && clamp_ms(ctx.event.now_ms) >= *icd_until_ms
         {
-            *icd_until_ms = clamp_ms(ctx.now_ms + 100);
-            stacks.add_stack(3, ctx.now_ms, ctx.now_ms + 20_000);
+            *icd_until_ms = clamp_ms(ctx.event.now_ms + 100);
+            stacks.add_stack(3, ctx.event.now_ms, ctx.event.now_ms + 20_000);
         }
     }
 }
@@ -268,9 +231,7 @@ pub(super) fn on_arts_consumed(ctx: &GearArtsConsumedCtx<'_>, state: &mut SuitLo
     if ctx.suit_passive.kind != SuitProcKind::Xiranflow {
         return;
     }
-    let Some((kind, lv)) = ctx.consumed_anomaly else {
-        return;
-    };
+    let (kind, lv) = ctx.consumed_anomaly;
     if !matches!(kind, ArtsAnomalyKind::Conduct | ArtsAnomalyKind::Corrupt) {
         return;
     }
@@ -281,13 +242,14 @@ pub(super) fn on_arts_consumed(ctx: &GearArtsConsumedCtx<'_>, state: &mut SuitLo
     }
     if let SuitLocalState::Xiranflow { stacks } = state {
         for _ in 0..lv {
-            stacks.add_stack(3, ctx.now_ms, ctx.now_ms + 25_000);
+            stacks.add_stack(3, ctx.event.now_ms, ctx.event.now_ms + 25_000);
         }
     }
 }
 
 pub(super) fn on_phys_break_applied(
     now_ms: u64,
+    new_stacks: u8,
     sp: &CompiledSuitPassive,
     state: &mut SuitLocalState,
 ) {
@@ -300,8 +262,15 @@ pub(super) fn on_phys_break_applied(
             extra_until_ms: 0,
         };
     }
-    if let SuitLocalState::Aethertech { stacks, .. } = state {
-        stacks.add_stack(4, now_ms, now_ms + 15_000);
+    if let SuitLocalState::Aethertech {
+        stacks,
+        extra_until_ms,
+    } = state
+    {
+        stacks.add_stack(4, now_ms, now_ms + sp.dur_ms);
+        if new_stacks == 4 {
+            *extra_until_ms = clamp_ms(now_ms + 10_000);
+        }
     }
 }
 
@@ -345,7 +314,7 @@ pub(super) fn on_phys_anomaly_extra_hits(
     if let SuitLocalState::Swordmancer { cd_until_ms } = state
         && clamp_ms(now_ms) >= *cd_until_ms
     {
-        *cd_until_ms = clamp_ms(now_ms + 8_000);
+        *cd_until_ms = clamp_ms(now_ms + sp.dur_ms);
         out.push(HitOrder::new(
             Elem::Physical,
             sp.val1,
@@ -353,30 +322,6 @@ pub(super) fn on_phys_anomaly_extra_hits(
             "suit_heavy_shockwave",
             sp.val2,
         ));
-    }
-}
-
-pub(super) fn on_target_staggered(
-    now_ms: u64,
-    sp: &CompiledSuitPassive,
-    state: &mut SuitLocalState,
-) {
-    if sp.kind != SuitProcKind::Aethertech {
-        return;
-    }
-    if !matches!(state, SuitLocalState::Aethertech { .. }) {
-        *state = SuitLocalState::Aethertech {
-            stacks: FixedStacks::default(),
-            extra_until_ms: 0,
-        };
-    }
-    if let SuitLocalState::Aethertech {
-        stacks,
-        extra_until_ms,
-    } = state
-    {
-        stacks.add_stack(4, now_ms, now_ms + 15_000);
-        *extra_until_ms = (*extra_until_ms).max(clamp_ms(now_ms + 10_000));
     }
 }
 
@@ -389,10 +334,7 @@ pub(super) fn runtime_crit_rate_bonus(
     if sp.kind == SuitProcKind::MiSecurity
         && let SuitLocalState::MiSecurity { stacks } = state
     {
-        let w = stacks.weighted_stacks(now_ms, 5);
-        if w > 4.0 {
-            return sp.val2 * (w - 4.0).clamp(0.0, 1.0);
-        }
+        return sp.val2 * stacks.full_probability(now_ms);
     }
     0.0
 }
@@ -423,9 +365,7 @@ pub(super) fn pre_buff_hit_stats(
     {
         let w = stacks.weighted_stacks(now_ms, 5);
         out.atk_pct += sp.val1 * w;
-        if w > 4.0 {
-            out.crit_rate += sp.val2 * (w - 4.0).clamp(0.0, 1.0);
-        }
+        out.crit_rate += sp.val2 * stacks.full_probability(now_ms);
     }
 }
 
@@ -444,7 +384,7 @@ pub(super) fn post_buff_hit_dmg_mods(
                 ) =>
         {
             if let SuitLocalState::Qingbo { stacks } = state {
-                let st = stacks.count(ctx.now_ms) as f64;
+                let st = stacks.count(ctx.event.now_ms) as f64;
                 if st > 0.0 {
                     out.add_traced("suit_qingbo_stacks", sp.val1 * st);
                 }
@@ -456,9 +396,9 @@ pub(super) fn post_buff_hit_dmg_mods(
                 extra_until_ms,
             } = state
             {
-                let st = stacks.count(ctx.now_ms) as f64;
+                let st = stacks.count(ctx.event.now_ms) as f64;
                 let mut add = sp.val1 * st;
-                if *extra_until_ms > clamp_ms(ctx.now_ms) {
+                if *extra_until_ms > clamp_ms(ctx.event.now_ms) {
                     add += sp.val2;
                 }
                 if add > 0.0 {
@@ -468,7 +408,7 @@ pub(super) fn post_buff_hit_dmg_mods(
         }
         SuitProcKind::Xiranflow if matches!(ctx.hit_elem, Elem::Pulse | Elem::Natural) => {
             if let SuitLocalState::Xiranflow { stacks } = state {
-                let st = stacks.count(ctx.now_ms) as f64;
+                let st = stacks.count(ctx.event.now_ms) as f64;
                 if st > 0.0 {
                     out.add_traced("suit_xiranflow_stacks", sp.val1 * st);
                 }
@@ -488,11 +428,12 @@ pub(super) fn on_post_hit_crit(ctx: &GearPostHitCritCtx<'_>, state: &mut SuitLoc
         };
     }
     if let SuitLocalState::MiSecurity { stacks } = state {
-        let mut rem = (ctx.hits as f64) * ctx.c_rate;
-        while rem > 1e-6 {
-            let w = rem.min(1.0);
-            stacks.add_weighted_stack(5, ctx.now_ms, ctx.now_ms + 5_000, w);
-            rem -= w;
+        for _ in 0..ctx.hits {
+            stacks.add_weighted_stack(
+                ctx.event.now_ms,
+                ctx.event.now_ms + ctx.suit_passive.dur_ms,
+                ctx.c_rate,
+            );
         }
     }
 }

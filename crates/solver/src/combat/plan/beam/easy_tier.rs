@@ -12,8 +12,8 @@ use super::charge_loop::{evaluate_charge_node, evaluate_settled_charge_node};
 use super::state::{
     ChargeBeamNode, CompletedTrajectory, EasyTierCtx, RawActionStep, RolloutCtx,
     any_primary_core_ready, make_inflight_probes, make_program_instruction,
-    merge_probed_inflight_moves, missing_opening_setup_with_priority, prune_pareto_trajectories,
-    squad_participation_counts, squad_zero_sp_cancel_forms,
+    merge_probed_inflight_moves, missing_opening_setup_with_priority, once_policy,
+    prune_pareto_trajectories, squad_participation_counts, squad_zero_sp_cancel_forms,
 };
 
 struct EasyScratch {
@@ -66,7 +66,9 @@ fn run_easy_stance_prelude(
             hold_ms: None,
             press_combat_ms: root.world.clock.combat_ms,
             section: SectionKind::ChargeLoop,
-            is_preferred_policy: false,
+            template_round: 0,
+            once_policy: None,
+            preferred_policy: None,
         };
         let pidx = prelude_steps.len();
         let inst = make_program_instruction(ctx.squad, &step, 1);
@@ -97,8 +99,6 @@ fn search_one_round_templates<'a>(
         participation_score: root_ps,
         combo_active_count: root_cc,
         last_zero_sp_ms: [0; 4],
-        zero_sp_count_window: 0,
-        window_anchor_ms: 0,
     }];
 
     let mut one_round_templates: Vec<(usize, f64, Vec<RawActionStep>)> = Vec::new();
@@ -113,11 +113,6 @@ fn search_one_round_templates<'a>(
             if cur_st.world.clock.combat_ms > 22_000 {
                 continue;
             }
-            let pool_opener = if depth == 1 {
-                missing_opening_setup_with_priority(&cur_st, ctx.squad, |p| p >= 2)
-            } else {
-                None
-            };
             let opener_base_battle = node.steps.first().and_then(|s0| {
                 (s0.action == InstructionActionKind::Battle && s0.form_id.is_none())
                     .then_some(s0.slot_idx)
@@ -125,11 +120,6 @@ fn search_one_round_templates<'a>(
             let (mut probe_380, mut probe_950) = make_inflight_probes(&cur_st);
 
             for (slot_idx, slot_static) in ctx.squad.iter().enumerate().take(ctx.n_slots) {
-                if let Some((req_slot, _, _)) = pool_opener
-                    && slot_idx != req_slot
-                {
-                    continue;
-                }
                 cur_st.describe_slot_moves(slot_idx, ctx.include_plunge, &mut scratch.move_scratch);
                 merge_probed_inflight_moves(
                     slot_idx,
@@ -140,12 +130,6 @@ fn search_one_round_templates<'a>(
                 );
 
                 for mv in &scratch.move_scratch.items {
-                    if let Some((req_slot, req_act, req_fid)) = pool_opener
-                        && slot_idx == req_slot
-                        && !(mv.action == req_act && mv.form_id == req_fid)
-                    {
-                        continue;
-                    }
                     if slot_static.role == ResolvedRole::PureSupport
                         && mv.consumes_team_reaction_for_self
                     {
@@ -153,6 +137,11 @@ fn search_one_round_templates<'a>(
                     }
                     if let Some(pk) = mv.derived_policy_key
                         && ctx.policy_map.get(pk) == Some(&DerivedMovePolicyMode::Forbid)
+                    {
+                        continue;
+                    }
+                    if let Some(key) = once_policy(mv, ctx.policy_map)
+                        && node.steps.iter().any(|s| s.once_policy == Some(key))
                     {
                         continue;
                     }
@@ -255,7 +244,9 @@ fn search_one_round_templates<'a>(
                             hold_ms: None,
                             press_combat_ms: cur_st.world.clock.combat_ms,
                             section: SectionKind::ChargeLoop,
-                            is_preferred_policy: false,
+                            template_round: 0,
+                            once_policy: once_policy(mv, ctx.policy_map),
+                            preferred_policy: mv.derived_policy_key.filter(|_| is_pref),
                         };
                         let mut child_st = cur_st.clone();
                         let prog_idx = prelude_len + node.steps.len();
@@ -281,8 +272,6 @@ fn search_one_round_templates<'a>(
                             participation_score: ps,
                             combo_active_count: cc,
                             last_zero_sp_ms: [0; 4],
-                            zero_sp_count_window: 0,
-                            window_anchor_ms: 0,
                         };
                         if let Some(&eidx) = seen.get(&sig) {
                             if cnode.potential_score > next_layer[eidx].potential_score {
@@ -386,6 +375,7 @@ fn evaluate_repeating_templates(
         let mut prelude_ok = true;
         for pre in prelude_steps {
             let mut sc = pre.clone();
+            sc.template_round = 1;
             let pidx = acc_steps.len();
             let inst = make_program_instruction(ctx.squad, &sc, 1);
             if st.step_instruction(pidx, &inst, &mut scratch.exec_scratch) && !st.any_blocked {
@@ -406,6 +396,7 @@ fn evaluate_repeating_templates(
             let mut round_all_ok = true;
             for raw in tmpl {
                 let mut step_copy = raw.clone();
+                step_copy.template_round = k;
                 let prog_idx = acc_steps.len() + round_steps.len();
                 let inst = make_program_instruction(ctx.squad, &step_copy, k);
                 if round_st.step_instruction(prog_idx, &inst, &mut scratch.exec_scratch)
@@ -467,6 +458,7 @@ fn evaluate_single_round_fallback(
         let mut ok = true;
         for raw in prelude_steps.iter().chain(tmpl.iter()) {
             let mut sc = raw.clone();
+            sc.template_round = 1;
             let pidx = acc_steps.len();
             let inst = make_program_instruction(ctx.squad, &sc, 1);
             if st.step_instruction(pidx, &inst, &mut scratch.exec_scratch) && !st.any_blocked {
@@ -484,9 +476,7 @@ fn evaluate_single_round_fallback(
     results
 }
 
-/// Synthesizes human-friendly repeating 1-round charging templates (`Easy` / `省心循环`)
-/// by running a focused 1-round `SimStepper` beam of length 3..7, repeating `k in 1..=4` rounds,
-/// and finishing each feasible `(template, k)` with `RolloutBurstBeam`.
+/// Compare repeating loops both with and without a one-time stance prelude.
 pub(super) fn search_easy_repeating_trajectories(
     ctx: &EasyTierCtx<'_>,
 ) -> Vec<CompletedTrajectory> {
@@ -500,13 +490,21 @@ pub(super) fn search_easy_repeating_trajectories(
     root.world.virtual_max_charge_eff = Some(ctx.max_effs);
     let mut scratch = EasyScratch::new();
 
-    let prelude_steps = run_easy_stance_prelude(ctx, &mut root, &mut scratch);
-    let one_round_templates =
-        search_one_round_templates(ctx, root, prelude_steps.len(), &mut scratch);
-    let uniq_tmpls = select_diverse_templates(&one_round_templates);
-    let mut results = evaluate_repeating_templates(ctx, &prelude_steps, &uniq_tmpls, &mut scratch);
-    if results.is_empty() {
-        results = evaluate_single_round_fallback(ctx, &prelude_steps, uniq_tmpls, &mut scratch);
+    let mut with_stance = root.clone();
+    let prelude_steps = run_easy_stance_prelude(ctx, &mut with_stance, &mut scratch);
+    let mut evaluate = |start, prelude: &[RawActionStep]| {
+        let templates = search_one_round_templates(ctx, start, prelude.len(), &mut scratch);
+        let unique = select_diverse_templates(&templates);
+        let results = evaluate_repeating_templates(ctx, prelude, &unique, &mut scratch);
+        if results.is_empty() {
+            evaluate_single_round_fallback(ctx, prelude, unique, &mut scratch)
+        } else {
+            results
+        }
+    };
+    let mut results = evaluate(with_stance, &prelude_steps);
+    if !prelude_steps.is_empty() {
+        results.extend(evaluate(root, &[]));
     }
 
     let zsp_forms = squad_zero_sp_cancel_forms(ctx.squad);

@@ -1,7 +1,10 @@
-use crate::combat::api::{TargetStateReq, ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec, TargetStateReq};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock,
+    MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
+    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -12,7 +15,9 @@ pub struct State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     BattleArm,
+    ComboSpike,
     ComboShatter,
+    UltGuard,
     UltSlash1,
     UltSlash2,
     UltSlash3,
@@ -26,10 +31,11 @@ pub struct Kit {
     battle_usp: f64,
     infuse_dur_ms: u64,
     combo_cd_ms: u64,
+    combo_spike: f64,
     combo_base_mult: f64,
     combo_per_layer_mult: f64,
     combo_usp_base: f64,
-    combo_usp_per_extra: f64,
+    combo_usp_per_layer: f64,
     vuln_per_layer: f64,
     vuln_dur_ms: u64,
     ult_vuln_rate: f64,
@@ -38,7 +44,8 @@ pub struct Kit {
     ult_slash3_mult: f64,
     ult_poise12: f64,
     ult_poise3: f64,
-    potential: u8,
+    heavy_bonus: f64,
+    heavy_poise: u8,
 }
 
 impl OperatorKit for Kit {
@@ -57,16 +64,16 @@ impl OperatorKit for Kit {
 
         Self {
             attack_chain: view.standard_attack_chain(Elem::Cryst),
-            battle_mirage_mult: bb_val(&bbb, "atk_scale", 3.2)
-                + if view.potential >= 1 { 0.2 } else { 0.0 },
+            battle_mirage_mult: bb_val(&bbb, "atk_scale", 3.2),
             battle_sp_refund: bb_val(&bbb, "atb", 30.0),
             battle_usp: bb_val(&bbb, "usp", 16.0),
             infuse_dur_ms: (bb_val(&bbb, "duration", 15.0) * 1000.0).round() as u64,
             combo_cd_ms: view.combo_base_cd_ms(),
-            combo_base_mult: bb_val(&cbb, "atk_scale", 1.6) + bb_val(&cbb, "atk_scale2", 1.6),
+            combo_spike: bb_val(&cbb, "atk_scale", 1.6),
+            combo_base_mult: bb_val(&cbb, "atk_scale2", 1.6),
             combo_per_layer_mult: bb_val(&cbb, "atk_scale3", 2.4),
             combo_usp_base: bb_val(&cbb, "usp_base", 40.0),
-            combo_usp_per_extra: bb_val(&cbb, "usp", 15.0),
+            combo_usp_per_layer: bb_val(&cbb, "usp", 15.0),
             vuln_per_layer,
             vuln_dur_ms: (vuln_dur_sec * 1000.0).round() as u64,
             ult_vuln_rate,
@@ -75,7 +82,8 @@ impl OperatorKit for Kit {
             ult_slash3_mult: bb_val(&ubb, "atk_scale2", 8.0),
             ult_poise12: bb_val(&ubb, "poise1", 5.0),
             ult_poise3: bb_val(&ubb, "poise2", 10.0),
-            potential: view.potential,
+            heavy_bonus: bb_val(&bbb, "atk_up", 0.0),
+            heavy_poise: bb_val(&bbb, "poise", 0.0) as u8,
         }
     }
 
@@ -125,6 +133,7 @@ impl OperatorKit for Kit {
             view.sp_block(100_000),
         );
         battle.preserves_controller_chain = true;
+        battle.continues_controller_swing = true;
         battle.cue_hint_key = "infused_inflict_cryst";
         battle.visual_tag = "inflict";
         battle.elem_hint = Some(Elem::Cryst);
@@ -151,7 +160,7 @@ impl OperatorKit for Kit {
             self.combo_cd_ms,
             320,
             840,
-            Cue::ComboShatter,
+            Cue::ComboSpike,
             combo_block,
         );
         combo.consumes_combo_prompt = false;
@@ -166,6 +175,7 @@ impl OperatorKit for Kit {
             1500,
             2020,
             [
+                (0, Cue::UltGuard),
                 (360, Cue::UltSlash1),
                 (960, Cue::UltSlash2),
                 (1720, Cue::UltSlash3),
@@ -186,6 +196,18 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleArm => {
                 state.infusion_expires_ms = view.combat_ms + self.infuse_dur_ms;
+                if self.heavy_bonus > 0.0 {
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "last_rite_infusion",
+                        BuffTarget::AllAllies,
+                        BuffStat::FinalStrike {
+                            poise: self.heavy_poise,
+                        },
+                        ElemFilter::All,
+                        self.heavy_bonus,
+                        self.infuse_dur_ms,
+                    )));
+                }
                 fx.emit(WorldEffect::RefundCastSp {
                     sp_milli: (self.battle_sp_refund * 1000.0).round() as i64,
                 });
@@ -195,19 +217,39 @@ impl OperatorKit for Kit {
                     source: EnergySourceTag::Battle,
                 });
             }
+            Cue::UltGuard => fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                "last_rite_guard",
+                BuffTarget::SelfOnly,
+                BuffStat::DmgReduction,
+                ElemFilter::All,
+                1.0,
+                2020,
+            ))),
+            Cue::ComboSpike => {
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    Elem::Cryst,
+                    self.combo_spike,
+                    HitSkillKind::Combo,
+                    "last_rite_spike",
+                    0.0,
+                )));
+                fx.schedule_cue(320, Cue::ComboShatter);
+            }
             Cue::ComboShatter => {
                 let layers = if view.target_inflict_elem == Some(Elem::Cryst) {
-                    view.target_inflict_stacks.max(3)
+                    view.target_inflict_stacks
                 } else {
-                    3
+                    0
                 };
                 fx.emit(WorldEffect::ConsumeArtsInfliction {
+                    max_stacks: 0,
                     filter: Some(Elem::Cryst),
                     emit_consume_fact: true,
-                    scope: TargetScope::Single,
+                    scope: TargetScope::PrimaryOnly,
                 });
-                if self.vuln_per_layer > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("last_rite_cryst_vuln",
+                if layers > 0 && self.vuln_per_layer > 0.0 {
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
+                        "last_rite_cryst_vuln",
                         ElemFilter::Exact(Elem::Cryst),
                         self.vuln_per_layer * (layers as f64),
                         self.vuln_dur_ms,
@@ -221,8 +263,7 @@ impl OperatorKit for Kit {
                     "combo",
                     15.0,
                 )));
-                let usp = self.combo_usp_base
-                    + ((layers.saturating_sub(2)) as f64) * self.combo_usp_per_extra;
+                let usp = self.combo_usp_base + f64::from(layers) * self.combo_usp_per_layer;
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (usp * 1000.0).round() as i64,
                     flat: false,
@@ -231,13 +272,27 @@ impl OperatorKit for Kit {
             }
             Cue::UltSlash1 | Cue::UltSlash2 | Cue::UltSlash3 => {
                 let (mult, poise, label) = match cue {
-                    Cue::UltSlash1 => (self.ult_slash12_mult, self.ult_poise12, "last_rite_ult_slash_1"),
-                    Cue::UltSlash2 => (self.ult_slash12_mult, self.ult_poise12, "last_rite_ult_slash_2"),
-                    Cue::UltSlash3 => (self.ult_slash3_mult, self.ult_poise3, "last_rite_ult_slash_3"),
+                    Cue::UltSlash1 => (
+                        self.ult_slash12_mult,
+                        self.ult_poise12,
+                        "last_rite_ult_slash_1",
+                    ),
+                    Cue::UltSlash2 => (
+                        self.ult_slash12_mult,
+                        self.ult_poise12,
+                        "last_rite_ult_slash_2",
+                    ),
+                    Cue::UltSlash3 => (
+                        self.ult_slash3_mult,
+                        self.ult_poise3,
+                        "last_rite_ult_slash_3",
+                    ),
                     _ => unreachable!(),
                 };
-                let mut hit = HitOrder::new(Elem::Cryst, mult, HitSkillKind::Ultimate, label, poise);
+                let mut hit =
+                    HitOrder::new(Elem::Cryst, mult, HitSkillKind::Ultimate, label, poise);
                 hit.is_anchor_payoff = true;
+                hit.finishes_ultimate = cue == Cue::UltSlash3;
                 if self.ult_vuln_rate > 1.0 {
                     hit.elem_vuln_amp = Some((Elem::Cryst, self.ult_vuln_rate));
                 }
@@ -257,28 +312,38 @@ impl OperatorKit for Kit {
             && state.infusion_expires_ms > view.combat_ms
         {
             state.infusion_expires_ms = 0;
-            fx.emit(WorldEffect::ApplyArtsInfliction {
-                elem: Elem::Cryst,
-                from_battle: false,
-                scope: TargetScope::Single,
-            });
-            let poise = if self.potential >= 1 { 5.0 } else { 0.0 };
+            if self.heavy_bonus > 0.0 {
+                fx.emit(WorldEffect::RemoveBuff {
+                    key: "last_rite_infusion",
+                });
+            }
             fx.emit(WorldEffect::DealHit(HitOrder::new(
                 Elem::Cryst,
                 self.battle_mirage_mult,
                 HitSkillKind::Battle,
                 "last_rite_battle_mirage",
-                poise,
+                0.0,
             )));
+            fx.emit(WorldEffect::ApplyArtsInfliction {
+                reaction_override: None,
+                elem: Elem::Cryst,
+                from_battle: false,
+                scope: TargetScope::PrimaryOnly,
+            });
+            if self.vuln_per_layer > 0.0
+                && view.target_inflict_elem.is_some_and(|e| e != Elem::Cryst)
+            {
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
+                    "last_rite_cryst_vuln",
+                    ElemFilter::Exact(Elem::Cryst),
+                    self.vuln_per_layer * f64::from(view.target_inflict_stacks),
+                    self.vuln_dur_ms,
+                )));
+            }
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         if state.infusion_expires_ms > view.combat_ms {
             let rem = (state.infusion_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {

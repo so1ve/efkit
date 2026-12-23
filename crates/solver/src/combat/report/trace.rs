@@ -15,9 +15,11 @@ use crate::combat::report::audit::audit_coverage_and_slack;
 use crate::combat::report::energy::compute_slot_charge_reports;
 use crate::combat::report::mastery::{MasteryPriorityCtx, compute_squad_mastery_priorities};
 
-pub fn build_cue_sections(
+fn build_cue_sections(
     program: &[ProgramInstruction],
     cues: &[CueInstructionReport],
+    hits: &[crate::combat::api::HitTickReport],
+    clock: crate::combat::engine::clock::DualClock,
 ) -> (Vec<CueSectionReport>, u8, bool) {
     if program.is_empty() || cues.is_empty() {
         return (Vec::new(), 0, false);
@@ -30,8 +32,15 @@ pub fn build_cue_sections(
 
     while idx < program.len() {
         let kind = program[idx].section;
-        if matches!(kind, SectionKind::ChargeLoop | SectionKind::ChargeTail) {
-            let start_i = idx;
+        let start_i = idx;
+        let (
+            key,
+            kind,
+            repeat_count,
+            has_tail_variation,
+            template_program_indices,
+            round_program_indices,
+        ) = if matches!(kind, SectionKind::ChargeLoop | SectionKind::ChargeTail) {
             while idx < program.len()
                 && matches!(
                     program[idx].section,
@@ -70,6 +79,8 @@ pub fn build_cue_sections(
                             && a.form_id == b.form_id
                             && a.cue == b.cue
                             && a.cue_value == b.cue_value
+                            && a.hold_kind == b.hold_kind
+                            && a.hold_ms == b.hold_ms
                     })
             });
             let has_round_variation = repeat_count > 1 && (has_tail || !rounds_identical);
@@ -84,52 +95,64 @@ pub fn build_cue_sections(
             let round_program_indices: Vec<Vec<usize>> =
                 rounds_map.into_iter().map(|(_, v)| v).collect();
 
-            let start_el = cues[start_i].press_elapsed_ms;
-            let end_el = cues[end_i - 1].release_elapsed_ms;
-            let start_cb = cues[start_i].press_combat_ms;
-            let end_cb = cues[end_i - 1].release_combat_ms;
-            let total_damage: f64 = cues[start_i..end_i].iter().map(|c| c.total_damage).sum();
-
-            sections.push(CueSectionReport {
-                key: format!("sec_charge_{}", sections.len()),
-                kind: SectionKind::ChargeLoop,
+            (
+                format!("sec_charge_{}", sections.len()),
+                SectionKind::ChargeLoop,
                 repeat_count,
-                has_tail_variation: has_round_variation,
-                start_elapsed_ms: start_el,
-                end_elapsed_ms: end_el,
-                start_combat_ms: start_cb,
-                end_combat_ms: end_cb,
-                total_damage,
-                template_program_indices: template_indices,
+                has_round_variation,
+                template_indices,
                 round_program_indices,
-            });
+            )
         } else {
-            let start_i = idx;
             while idx < program.len() && program[idx].section == kind {
                 idx += 1;
             }
             let end_i = idx;
             let indices: Vec<usize> = (start_i..end_i).collect();
-            let start_el = cues[start_i].press_elapsed_ms;
-            let end_el = cues[end_i - 1].release_elapsed_ms;
-            let start_cb = cues[start_i].press_combat_ms;
-            let end_cb = cues[end_i - 1].release_combat_ms;
-            let total_damage: f64 = cues[start_i..end_i].iter().map(|c| c.total_damage).sum();
 
-            sections.push(CueSectionReport {
-                key: format!("sec_{:?}_{}", kind, sections.len()),
+            (
+                format!("sec_{:?}_{}", kind, sections.len()),
                 kind,
-                repeat_count: 1,
-                has_tail_variation: false,
-                start_elapsed_ms: start_el,
-                end_elapsed_ms: end_el,
-                start_combat_ms: start_cb,
-                end_combat_ms: end_cb,
-                total_damage,
-                template_program_indices: indices.clone(),
-                round_program_indices: vec![indices],
-            });
-        }
+                1,
+                false,
+                indices.clone(),
+                vec![indices],
+            )
+        };
+        // A section starts at its first successful press. The final section
+        // includes the full tail, including hits exactly at simulation end.
+        let next = cues[idx..].iter().find(|c| c.blocked_reason.is_none());
+        let end_elapsed_ms = next.map_or(clock.elapsed_ms, |c| c.press_elapsed_ms);
+        let end_combat_ms = next.map_or(clock.combat_ms, |c| c.press_combat_ms);
+        let start = cues[start_i..idx]
+            .iter()
+            .find(|c| c.blocked_reason.is_none());
+        let start_elapsed_ms = start.map_or(end_elapsed_ms, |c| c.press_elapsed_ms);
+        let start_combat_ms = start.map_or(end_combat_ms, |c| c.press_combat_ms);
+        let total_damage = if start.is_some() {
+            hits.iter()
+                .filter(|h| {
+                    h.elapsed_ms >= start_elapsed_ms
+                        && next.is_none_or(|n| h.elapsed_ms < n.press_elapsed_ms)
+                })
+                .map(|h| h.damage)
+                .sum()
+        } else {
+            0.0
+        };
+        sections.push(CueSectionReport {
+            key,
+            kind,
+            repeat_count,
+            has_tail_variation,
+            start_elapsed_ms,
+            end_elapsed_ms,
+            start_combat_ms,
+            end_combat_ms,
+            total_damage,
+            template_program_indices,
+            round_program_indices,
+        });
     }
 
     (sections, max_charge_repeats, any_tail_var)
@@ -176,7 +199,8 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         &mut SimObservers::with_trace(&mut trace),
     );
 
-    let charge_by_slot = compute_slot_charge_reports(squad, &sim.world, &program, scenario);
+    let charge_by_slot =
+        compute_slot_charge_reports(squad, &sim.world, &program, scenario, tier.charge_cushion());
     let mastery_by_slot = if evaluate_res_curve {
         compute_squad_mastery_priorities(&MasteryPriorityCtx {
             squad,
@@ -257,16 +281,17 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         sp_overflow,
     );
 
-    let (sections, charge_repeat_count, has_tail_variation) = build_cue_sections(&program, &cues);
+    let (sections, charge_repeat_count, has_tail_variation) =
+        build_cue_sections(&program, &cues, &hits, sim.world.clock);
 
     let elapsed_ms = sim.world.clock.elapsed_ms.max(500);
     let combat_ms = sim.world.clock.combat_ms.max(500);
     let total_damage = sim.world.total_damage;
-    let burst_damage = if sim.world.burst_damage > 0.0 {
-        sim.world.burst_damage
-    } else {
-        total_damage
-    };
+    let burst_damage: f64 = sections
+        .iter()
+        .filter(|s| s.kind == SectionKind::BurstPayoff)
+        .map(|s| s.total_damage)
+        .sum();
     let elapsed_dps = total_damage / ((elapsed_ms as f64) / 1000.0);
     let combat_dps = total_damage / ((combat_ms as f64) / 1000.0);
 
@@ -275,12 +300,11 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         .filter(|s| s.kind == SectionKind::BurstPayoff)
         .map(|s| s.end_elapsed_ms.saturating_sub(s.start_elapsed_ms))
         .sum();
-    let burst_elapsed_ms = if burst_sum_ms > 0 {
-        burst_sum_ms.max(1000)
+    let burst_elapsed_dps = if burst_sum_ms > 0 {
+        burst_damage * 1000.0 / burst_sum_ms as f64
     } else {
-        elapsed_ms
+        0.0
     };
-    let burst_elapsed_dps = burst_damage / ((burst_elapsed_ms as f64) / 1000.0);
 
     let enemy_hp = CATALOG.enemy_hp(&target.enemy_id, target.level);
     let hp_cut_pct = if enemy_hp > 0.0 {
@@ -447,6 +471,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         enemy_hp,
         hp_cut_pct,
         sp_consumed_total: (sim.world.sp_consumed_total_milli as f64) / 1000.0,
+        expected_extra_sp: sim.world.expected_extra_sp_milli as f64 / 1000.0,
         sp_recovered_total: (sim.world.sp_recovered_total_milli as f64) / 1000.0,
         sp_overflow_total: sp_overflow,
         button_press_count: sim.button_press_count,

@@ -9,15 +9,16 @@ use crate::combat::api::{
 pub use crate::combat::build::domain::SlotChargeEnvelope;
 use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::engine::world::{NATURAL_SP_PER_COMBAT_MS, SquadSlotStatic, WorldState};
-use crate::combat::operators::{MoveBlock, MoveList, MoveTacticalRole, StartView};
+use crate::combat::operators::{MoveBlock, MoveDescriptor, MoveList, MoveTacticalRole, StartView};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SynthesizedProgram {
+    pub eval_score: f64,
     pub program: Vec<ProgramInstruction>,
     pub charge_repeat_count: u8,
     pub has_tail_variation: bool,
     pub has_zero_sp_cancel: bool,
-    pub has_preferred_policy: bool,
+    pub preferred_count: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,7 +40,9 @@ pub(super) struct RawActionStep {
     pub hold_ms: Option<u32>,
     pub press_combat_ms: u64,
     pub section: SectionKind,
-    pub is_preferred_policy: bool,
+    pub once_policy: Option<&'static str>,
+    pub template_round: u8,
+    pub preferred_policy: Option<&'static str>,
 }
 
 #[derive(Clone)]
@@ -70,8 +73,6 @@ pub(super) struct ChargeBeamNode<'a> {
     pub participation_score: u8,
     pub combo_active_count: u8,
     pub last_zero_sp_ms: [u64; 4],
-    pub zero_sp_count_window: u8,
-    pub window_anchor_ms: u64,
 }
 
 pub(super) struct BeamCtx<'a> {
@@ -84,6 +85,7 @@ pub(super) struct BeamCtx<'a> {
     pub envelopes: &'a [SlotChargeEnvelope; 4],
     pub calib: SquadPotentialCalibration,
     pub policy_map: FxHashMap<&'a str, DerivedMovePolicyMode>,
+    pub opening_priorities: [Option<u8>; 4],
     pub include_plunge: bool,
     pub zsp_forms: [&'static str; 4],
     pub n_slots: usize,
@@ -115,15 +117,6 @@ pub(super) struct EasyTierCtx<'a> {
     pub n_slots: usize,
     pub max_effs: [f64; 4],
 }
-
-pub(super) type ProgStepSig = (
-    u8,
-    InstructionActionKind,
-    Option<String>,
-    CueConditionKind,
-    u8,
-    Option<HoldKind>,
-);
 
 pub(super) fn make_program_instruction(
     squad: &[SquadSlotStatic],
@@ -167,6 +160,7 @@ pub(super) fn squad_zero_sp_cancel_forms(squad: &[SquadSlotStatic]) -> [&'static
         poise: 280.0,
         res: Default::default(),
         target_count: 1,
+        conditions: Default::default(),
     };
     let st = SimStepper::new(squad, &dummy_target, ScenarioMode::Sustained, None, 0);
     let mut scratch = MoveList {
@@ -306,68 +300,20 @@ pub(super) fn missing_opening_setup_with_priority(
     best.map(|(_, idx, action, form_id)| (idx, action, form_id))
 }
 
-pub(super) fn next_required_opening_setup(
-    stepper: &SimStepper<'_>,
-    squad: &[SquadSlotStatic],
-    steps: &[RawActionStep],
-) -> Option<(usize, InstructionActionKind, &'static str)> {
-    let now = stepper.world.clock.combat_ms;
-    let mut scratch = MoveList {
-        items: Vec::with_capacity(6),
-    };
-    let mut best: Option<(u8, usize, InstructionActionKind, &'static str)> = None;
+pub(super) fn once_policy(
+    mv: &MoveDescriptor,
+    policies: &FxHashMap<&str, DerivedMovePolicyMode>,
+) -> Option<&'static str> {
+    mv.policy_start()
+        .filter(|key| policies.get(key) == Some(&DerivedMovePolicyMode::OncePerRound))
+}
 
-    for (idx, s) in squad.iter().enumerate().take(4) {
-        stepper.describe_slot_moves(idx, false, &mut scratch);
-        for mv in &scratch.items {
-            let MoveTacticalRole::OpeningSetup { priority, active } = mv.tactical_role else {
-                continue;
-            };
-            let form_opt = if matches!(mv.form_id, "" | "battle" | "combo" | "ult") {
-                None
-            } else {
-                Some(mv.form_id)
-            };
-            let just_pressed = steps.iter().rev().take(4).any(|recent| {
-                recent.slot_idx as usize == idx
-                    && recent.action == mv.action
-                    && recent.form_id == form_opt
-                    && now <= recent.press_combat_ms.saturating_add(600)
-            });
-            if just_pressed {
-                continue;
-            }
-            let pool_dying_soon = stepper.world.sp_milli >= 75_000
-                && stepper.world.target.damage_pools.iter().any(|p| {
-                    p.owner_slot == s.slot
-                        && p.expires_combat_ms > now
-                        && p.expires_combat_ms <= now + 2_200
-                });
-            if active && !pool_dying_soon {
-                continue;
-            }
-            let can_open_now = match mv.block {
-                None => {
-                    stepper
-                        .world
-                        .slot(idx)
-                        .is_none_or(|sw| sw.actor_busy_until_ms <= now)
-                        || priority >= 2
-                }
-                Some(MoveBlock::InsufficientSp { .. }) => {
-                    priority >= 2 && (steps.is_empty() || stepper.world.sp_milli >= 45_000)
-                }
-                _ => false,
-            };
-            if !can_open_now {
-                continue;
-            }
-            if best.is_none_or(|(bp, _, _, _)| priority < bp) {
-                best = Some((priority, idx, mv.action, mv.form_id));
-            }
-        }
-    }
-    best.map(|(_, idx, action, form_id)| (idx, action, form_id))
+pub(super) fn used_in_burst(steps: &[RawActionStep], key: &'static str) -> bool {
+    steps
+        .iter()
+        .rev()
+        .take_while(|s| s.section == SectionKind::BurstPayoff)
+        .any(|s| s.once_policy == Some(key))
 }
 
 pub(super) fn count_active_opening_setups_without_pool(
@@ -417,6 +363,7 @@ pub(super) fn estimate_controller_sp_per_sec(squad: &[SquadSlotStatic], ctrl_slo
             poise: 100.0,
             res: Default::default(),
             target_count: 1,
+            conditions: Default::default(),
         },
         ScenarioMode::Sustained,
         idx as u8,
@@ -482,7 +429,7 @@ pub(super) fn current_open_interval_req_eff(stepper: &SimStepper<'_>, slot_idx: 
 pub(super) fn preferred_steps_bonus(steps: &[RawActionStep], ref_dps: f64) -> f64 {
     let cnt = steps
         .iter()
-        .filter(|s| s.is_preferred_policy)
+        .filter(|s| s.preferred_policy.is_some())
         .count()
         .min(3);
     (cnt as f64) * (ref_dps * 2.4)
@@ -700,7 +647,7 @@ pub(super) fn finalize_synthesized_programs(
     zsp_forms: &[&'static str; 4],
 ) -> Vec<SynthesizedProgram> {
     let mut out = Vec::with_capacity(trajectories.len().max(1));
-    let mut seen_sigs: FxHashSet<Vec<ProgStepSig>> = FxHashSet::default();
+    let mut seen_sigs = FxHashSet::default();
 
     for traj in trajectories {
         if traj.steps.is_empty() {
@@ -708,31 +655,25 @@ pub(super) fn finalize_synthesized_programs(
         }
         let has_zsp_cancel = traj.steps.iter().any(|s| {
             let zf = zsp_forms[s.slot_idx as usize];
-            !zf.is_empty() && s.form_id == Some(zf)
+            !zf.is_empty() && s.form_id == Some(zf) && s.once_policy.is_none()
         });
-        let has_pref = traj.steps.iter().any(|s| s.is_preferred_policy);
+        // Repeating one preferred action cannot satisfy a second policy.
+        let preferred_count = traj
+            .steps
+            .iter()
+            .filter_map(|s| s.preferred_policy)
+            .collect::<FxHashSet<_>>()
+            .len();
         let (prog, repeat_cnt, has_var) =
             format_raw_steps_into_program(squad, scenario, &traj.steps);
-        let sig: Vec<ProgStepSig> = prog
-            .iter()
-            .map(|p| {
-                (
-                    p.slot,
-                    p.action,
-                    p.form_id.clone(),
-                    p.cue,
-                    p.cue_value,
-                    p.hold_kind,
-                )
-            })
-            .collect();
-        if seen_sigs.insert(sig) {
+        if seen_sigs.insert(prog.clone()) {
             out.push(SynthesizedProgram {
+                eval_score: traj.eval_score,
                 program: prog,
                 charge_repeat_count: repeat_cnt,
                 has_tail_variation: has_var,
                 has_zero_sp_cancel: has_zsp_cancel,
-                has_preferred_policy: has_pref,
+                preferred_count,
             });
         }
     }
@@ -740,6 +681,7 @@ pub(super) fn finalize_synthesized_programs(
     if out.is_empty() {
         let s0 = &squad[0];
         out.push(SynthesizedProgram {
+            eval_score: 0.0,
             program: vec![ProgramInstruction {
                 slot: s0.slot,
                 operator_id: s0.operator_id.to_string(),
@@ -759,162 +701,125 @@ pub(super) fn finalize_synthesized_programs(
             charge_repeat_count: 0,
             has_tail_variation: false,
             has_zero_sp_cancel: false,
-            has_preferred_policy: false,
+            preferred_count: 0,
         });
     }
 
     out
 }
 
-/// Converts raw steps into `Vec<ProgramInstruction>` with clean round numbering (`1..=k`)
-/// and `ChargeLoop` vs `BurstPayoff` section markers.
+/// Template rounds are known at generation time. For a free-form prefix, use
+/// the opening battle's recasts, or display groups when there is no cycle.
+pub(super) fn charge_rounds(steps: &[RawActionStep], priorities: &[Option<u8>; 4]) -> Vec<u8> {
+    if steps.is_empty() || steps.last().is_some_and(|s| s.template_round != 0) {
+        return steps.iter().map(|s| s.template_round).collect();
+    }
+    let base = |s: &RawActionStep| s.action == InstructionActionKind::Battle && s.form_id.is_none();
+    let prelude = steps
+        .iter()
+        .take_while(|s| base(s) && priorities[s.slot_idx as usize] == Some(1))
+        .count();
+    let body = &steps[prelude..];
+    let mut rounds = vec![1; steps.len()];
+    for len in 1..=body.len() / 2 {
+        if body.len().is_multiple_of(len)
+            && body[len..].iter().zip(body).all(|(a, b)| a.same_move(b))
+        {
+            for (i, round) in rounds[prelude..].iter_mut().enumerate() {
+                *round = (i / len + 1) as u8;
+            }
+            return rounds;
+        }
+    }
+    if let Some(first) = body.first().filter(|s| base(s)) {
+        let anchor = |s: &RawActionStep| base(s) && s.slot_idx == first.slot_idx;
+        let count = body.iter().filter(|s| anchor(s)).count();
+        if count >= 2 && (count <= 4 || priorities[first.slot_idx as usize].is_some_and(|p| p >= 2))
+        {
+            let mut round = 0;
+            for (s, r) in body.iter().zip(&mut rounds[prelude..]) {
+                round += u8::from(anchor(s));
+                *r = round;
+            }
+            return rounds;
+        }
+    }
+    let cap = steps.len().div_ceil(4).max(7);
+    let mut round = 1;
+    let mut start = 0;
+    for (i, s) in steps.iter().enumerate() {
+        if round < 4
+            && (i - start >= cap
+                || (i - start >= 4 && s.press_combat_ms >= steps[start].press_combat_ms + 16_000))
+        {
+            round += 1;
+            start = i;
+        }
+        rounds[i] = round;
+    }
+    rounds
+}
+
+impl RawActionStep {
+    fn same_move(&self, other: &Self) -> bool {
+        self.slot_idx == other.slot_idx
+            && self.action == other.action
+            && self.form_id == other.form_id
+            && self.cue == other.cue
+            && self.cue_value == other.cue_value
+            && self.hold_kind == other.hold_kind
+            && self.hold_ms == other.hold_ms
+    }
+}
+
+pub(super) fn charge_policies_allow(steps: &[RawActionStep], priorities: &[Option<u8>; 4]) -> bool {
+    if steps
+        .iter()
+        .filter(|s| s.once_policy.is_some())
+        .nth(1)
+        .is_none()
+    {
+        return true;
+    }
+    // An additional press can establish a repeated block. Check the same
+    // partition that this prefix would receive if selected as a checkpoint.
+    let rounds = charge_rounds(steps, priorities);
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(key) = step.once_policy
+            && steps[..i]
+                .iter()
+                .zip(&rounds)
+                .any(|(s, &r)| r == rounds[i] && s.once_policy == Some(key))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 fn format_raw_steps_into_program(
     squad: &[SquadSlotStatic],
     scenario: ScenarioMode,
     steps: &[RawActionStep],
 ) -> (Vec<ProgramInstruction>, u8, bool) {
-    if scenario == ScenarioMode::HotBurst {
-        let prog = steps
-            .iter()
-            .map(|st| {
-                let mut b = st.clone();
-                b.section = SectionKind::BurstPayoff;
-                make_program_instruction(squad, &b, 0)
-            })
-            .collect();
-        return (prog, 0, false);
-    }
-
-    let first_burst_pos = steps
-        .iter()
-        .position(|s| s.section == SectionKind::BurstPayoff)
-        .unwrap_or(steps.len());
-
-    let charge_slice = &steps[..first_burst_pos];
-    let burst_slice = &steps[first_burst_pos..];
-
-    let opener_prios = squad_opening_setup_priorities(squad);
-    // Detect leading one-time priority-1 OpeningSetup preludes (e.g. 60s singing aura opened at t=0.0s)
-    let stance_prelude_len = charge_slice
-        .iter()
-        .take_while(|s| {
-            s.action == InstructionActionKind::Battle
-                && s.form_id.is_none()
-                && opener_prios.get(s.slot_idx as usize).copied().flatten() == Some(1)
-        })
-        .count();
-    let loop_body = &charge_slice[stance_prelude_len..];
-
-    // Detect exact repeating block first (e.g. Easy tier templates, optionally after a 1-time stance prelude)
-    let mut exact_block_len: Option<(usize, u8)> = None;
-    if loop_body.len() >= 2 {
-        for k in (2..=4usize).rev() {
-            if loop_body.len().is_multiple_of(k) {
-                let blen = loop_body.len() / k;
-                if (2..=10).contains(&blen) {
-                    let first = &loop_body[..blen];
-                    let all_match = (1..k).all(|r| {
-                        let sub = &loop_body[r * blen..(r + 1) * blen];
-                        first.iter().zip(sub.iter()).all(|(a, b)| {
-                            a.slot_idx == b.slot_idx
-                                && a.action == b.action
-                                && a.form_id == b.form_id
-                                && a.cue == b.cue
-                                && a.cue_value == b.cue_value
-                        })
-                    });
-                    if all_match {
-                        exact_block_len = Some((blen, k as u8));
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    let mut prog = Vec::with_capacity(steps.len());
-    let (repeat_count, has_variation) = if let Some((blen, k)) = exact_block_len {
-        for (idx, raw) in charge_slice.iter().enumerate() {
-            let round = if idx < stance_prelude_len {
-                1
-            } else {
-                (((idx - stance_prelude_len) / blen) as u8) + 1
-            };
-            prog.push(make_program_instruction(squad, raw, round));
-        }
-        (k, stance_prelude_len > 0)
-    } else if charge_slice.is_empty() {
-        (0, false)
+    let end = if scenario == ScenarioMode::HotBurst {
+        0
     } else {
-        // If R1 opens with a cycle-anchoring base Battle skill (after any 1-time persistent team-stance opener)
-        // that recurs across charging cycles, slice visual rounds directly on its re-casts!
-        let anchor_opener = loop_body.first().and_then(|s0| {
-            if s0.action == InstructionActionKind::Battle && s0.form_id.is_none() {
-                let occ = loop_body
-                    .iter()
-                    .filter(|s| {
-                        s.slot_idx == s0.slot_idx
-                            && s.action == InstructionActionKind::Battle
-                            && s.form_id.is_none()
-                    })
-                    .count();
-                let is_pool_opener = opener_prios
-                    .get(s0.slot_idx as usize)
-                    .copied()
-                    .flatten()
-                    .is_some_and(|p| p >= 2);
-                if (is_pool_opener && occ >= 2) || (2..=4).contains(&occ) {
-                    Some(s0.slot_idx)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        });
-
-        if let Some(anchor_slot) = anchor_opener {
-            let mut cur_round = 1u8;
-            for (idx, raw) in charge_slice.iter().enumerate() {
-                if idx > stance_prelude_len
-                    && cur_round < 6
-                    && raw.slot_idx == anchor_slot
-                    && raw.action == InstructionActionKind::Battle
-                    && raw.form_id.is_none()
-                {
-                    cur_round = cur_round.saturating_add(1);
-                }
-                prog.push(make_program_instruction(squad, raw, cur_round));
-            }
-            (cur_round, cur_round > 1)
-        } else {
-            // Group into <=4 visual rounds (~15s / ~8 steps per round) so vertical timeline rows stay readable
-            let target_step_cap = (charge_slice.len().div_ceil(4)).max(7);
-            let mut cur_round = 1u8;
-            let mut round_start_ms = charge_slice[0].press_combat_ms;
-            let mut steps_in_round = 0usize;
-            for raw in charge_slice {
-                if cur_round < 4
-                    && (steps_in_round >= target_step_cap
-                        || (steps_in_round >= 4
-                            && raw.press_combat_ms >= round_start_ms.saturating_add(16_000)))
-                {
-                    cur_round = cur_round.saturating_add(1);
-                    round_start_ms = raw.press_combat_ms;
-                    steps_in_round = 0;
-                }
-                prog.push(make_program_instruction(squad, raw, cur_round));
-                steps_in_round += 1;
-            }
-            (cur_round, cur_round > 1)
-        }
+        steps.partition_point(|s| s.section == SectionKind::ChargeLoop)
     };
-
-    for raw in burst_slice {
-        let mut b = raw.clone();
-        b.section = SectionKind::BurstPayoff;
-        prog.push(make_program_instruction(squad, &b, 0));
-    }
-
-    (prog, repeat_count, has_variation)
+    let charge = &steps[..end];
+    let rounds = charge_rounds(charge, &squad_opening_setup_priorities(squad));
+    let count = rounds.last().copied().unwrap_or(0);
+    let first_len = rounds.partition_point(|&r| r == 1);
+    let varied = count > 1
+        && (first_len * count as usize != end
+            || charge.iter().enumerate().any(|(i, a)| {
+                usize::from(rounds[i]) != i / first_len + 1 || !a.same_move(&charge[i % first_len])
+            }));
+    let program = steps
+        .iter()
+        .zip(rounds.into_iter().chain(std::iter::repeat(0)))
+        .map(|(s, r)| make_program_instruction(squad, s, r))
+        .collect();
+    (program, count, varied)
 }

@@ -1,13 +1,14 @@
-use crate::combat::api::{RoleBadgeKey, ComboTriggerKind, 
-    AttrKey, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, StanceId,
+use crate::combat::api::{
+    AttrKey, ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind,
+    RoleBadgeKey, StanceId,
 };
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile,
-    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove,
-    ScopedEffectEmitter, StanceCondition, StanceSpec, StartView, TargetScope, TeamStaticView,
-    WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
+    EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
+    MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter,
+    StanceCondition, StanceSpec, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    hash_remain_bucket,
 };
 
 const TIMER_PRISON: u8 = 0;
@@ -15,6 +16,7 @@ const TIMER_PRISON: u8 = 0;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub prison_expires_ms: u64,
+    echo: Option<Elem>,
     pub array_expires_ms: u64,
     pub cluster_hits: u8,
     pub p2_expires_ms: u64,
@@ -24,7 +26,8 @@ pub struct State {
 pub enum Cue {
     BattleStrike,
     BattleDetonatePrison,
-    ComboOpenPrison,
+    ComboOpenPrison(Option<Elem>),
+    PrisonLaser(u8),
     ComboNaturalExpire,
     UltP1OpenArray,
     UltP2Slash,
@@ -39,7 +42,14 @@ pub struct Kit {
     combo_cd_ms: u64,
     touch_mult: f64,
     boom_mult: f64,
-    prison_det_mult: f64,
+    laser: [f64; 2],
+    extra_vuln_ms: u64,
+    boom_poise: f64,
+    touch_poise: f64,
+    cluster_hits: u8,
+    forced_corrupt_ms: u64,
+    will_ult_per_point: f64,
+    will_ult_cap: f64,
     wisd_sp_return: f64,
     prison_dur_ms: u64,
     vuln_base: f64,
@@ -83,7 +93,9 @@ impl OperatorKit for Kit {
         let is_wisd = view.wisd >= view.will;
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
-        let ubb = view.bb(SkillSlotKey::Ultimate, 0);
+        let ubb = view
+            .op
+            .skill_bb(SkillSlotKey::Ultimate, 0, view.skill_levels[3], 0);
         let ubb2 = view.bb(SkillSlotKey::Ultimate, 1);
 
         let mut combo_cd_ms = view.combo_base_cd_ms();
@@ -96,8 +108,9 @@ impl OperatorKit for Kit {
         } else {
             bb_val(&cbb, "duration_will", 6.0)
         };
-        let corrupt_add_sec = view.talent_val(1, "duration_add", 0.0);
-        let corrupt_rate = view.talent_val(1, "corrupt_rate", 0.0);
+        let p3 = view.potential >= 3 && view.elite >= 1;
+        let corrupt_add_sec = view.talent_val(1, "duration_add", 0.0) + if p3 { 5.0 } else { 0.0 };
+        let corrupt_rate = view.talent_val(1, "corrupt_rate", 0.0) + if p3 { 0.2 } else { 0.0 };
 
         Self {
             attack_chain: view.standard_attack_chain(Elem::Natural),
@@ -107,11 +120,22 @@ impl OperatorKit for Kit {
             combo_cd_ms,
             touch_mult: bb_val(&cbb, "atk_scale_touch", 0.8),
             boom_mult: bb_val(&cbb, "atk_scale_boom", 1.2),
-            prison_det_mult: bb_val(&cbb, "atk_scale_boom", 1.2)
-                + bb_val(&cbb, "display_atk_scale_laser_wisd", 5.0),
+            laser: [cbb["atk_scale_laser1"], cbb["atk_scale_laser2"]],
+            extra_vuln_ms: (cbb["duration_wisd"] * 1000.0) as u64,
+            boom_poise: cbb["poise_boom"],
+            touch_poise: cbb["poise_touch"],
+            cluster_hits: ubb["laser_count"] as u8,
+            forced_corrupt_ms: (ubb["duration2"] * 1000.0) as u64,
+            will_ult_per_point: view.talent_val(0, "spell_vul_rate_per_will", 0.0),
+            will_ult_cap: view.talent_val(0, "spell_vul_rate", 0.0),
             wisd_sp_return: bb_val(&cbb, "atb_return_wisd", 30.0),
             prison_dur_ms: (dur_sec * 1000.0).round() as u64,
-            vuln_base: bb_val(&cbb, "rate_pre", 0.04),
+            vuln_base: if is_wisd {
+                view.op
+                    .skill_bb(SkillSlotKey::Combo, 0, view.skill_levels[2], 0)["rate_pre"]
+            } else {
+                cbb["rate_pre"]
+            },
             vuln_per_will: bb_val(&cbb, "spell_vul_per_will", 0.00013),
             vuln_will_cap: bb_val(&cbb, "max_spell_vul_will", 0.08),
             combo_usp: bb_val(&cbb, "usp", 10.0),
@@ -126,7 +150,12 @@ impl OperatorKit for Kit {
             p2_wisd_mult: bb_val(&ubb2, "atk_scale", 14.4),
             p2_will_mult: bb_val(&ubb2, "atk_scale_will", 3.6),
             p2_poise: bb_val(&ubb2, "poise", 10.0),
-            wisd_ult_amp: if view.potential >= 5 { 0.40 } else { 0.24 },
+            wisd_ult_amp: view.talent_val(0, "enhance_rate", 0.0)
+                + if view.elite >= 2 && view.potential >= 5 {
+                    0.16
+                } else {
+                    0.0
+                },
             corrupt_add_ms: (corrupt_add_sec.max(0.0) * 1000.0).round() as u64,
             corrupt_rate_mult: 1.0 + corrupt_rate.max(0.0),
             potential: view.potential,
@@ -153,7 +182,11 @@ impl OperatorKit for Kit {
     }
 
     fn combo_trigger(&self) -> ComboTriggerKind {
-        if self.is_wisd_stance { ComboTriggerKind::NaturalOrTwoArtsInflict } else { ComboTriggerKind::ArtsInflictApplied }
+        if self.is_wisd_stance {
+            ComboTriggerKind::NaturalOrTwoArtsInflict
+        } else {
+            ComboTriggerKind::ArtsInflictApplied
+        }
     }
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
@@ -173,6 +206,7 @@ impl OperatorKit for Kit {
         use std::hash::Hash;
         hash_remain_bucket(state.prison_expires_ms, now_ms, hasher);
         hash_remain_bucket(state.array_expires_ms, now_ms, hasher);
+        state.echo.hash(hasher);
         state.cluster_hits.hash(hasher);
         hash_remain_bucket(state.p2_expires_ms, now_ms, hasher);
     }
@@ -194,6 +228,7 @@ impl OperatorKit for Kit {
                 Cue::BattleDetonatePrison,
                 view.sp_block(100_000),
             );
+            det.form_aliases = &["detonate"];
             det.variant_key = Some("arcane_detonate");
             det.icon_kind = "battle_sub1";
             det.cue_hint_key = "detonate_prison_sp";
@@ -235,6 +270,7 @@ impl OperatorKit for Kit {
                 Cue::BattleDetonatePrison,
                 det_block,
             );
+            det.form_aliases = &["detonate"];
             det.variant_key = Some("arcane_detonate");
             det.icon_kind = "battle_sub1";
             det.cue_hint_key = "detonate_prison_sp";
@@ -252,7 +288,7 @@ impl OperatorKit for Kit {
             self.combo_cd_ms,
             280,
             780,
-            Cue::ComboOpenPrison,
+            Cue::ComboOpenPrison(state.echo),
             combo_block,
         );
         combo.cue_hint_key = if self.is_wisd_stance {
@@ -314,72 +350,77 @@ impl OperatorKit for Kit {
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
-            Cue::BattleStrike => {
+            Cue::BattleStrike | Cue::BattleDetonatePrison => {
+                let detonate = self.is_wisd_stance && state.prison_expires_ms > view.combat_ms;
                 let mult = if self.is_wisd_stance {
                     self.wisd_battle_mult
                 } else {
                     self.will_battle_mult
                 };
-                self.emit_natural_infliction_with_corrupt_talent(view, true, fx);
+                self.emit_natural_infliction_with_corrupt_talent(true, fx);
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Natural,
                     mult,
                     HitSkillKind::Battle,
-                    "battle",
+                    if detonate {
+                        "arcane_detonate"
+                    } else {
+                        "battle"
+                    },
                     10.0,
                 )));
-            }
-            Cue::BattleDetonatePrison => {
-                let mut mult = self.wisd_battle_mult;
-                if state.prison_expires_ms > view.combat_ms {
+                if detonate {
+                    let remaining = state.prison_expires_ms - view.combat_ms;
                     state.prison_expires_ms = 0;
-                    fx.cancel_named_cue(TIMER_PRISON);
-                    mult += self.prison_det_mult;
+                    fx.emit(WorldEffect::ClearTargetControl {
+                        slow: true,
+                        immobilize: false,
+                    });
                     fx.emit(WorldEffect::RefundCastSp {
                         sp_milli: (self.wisd_sp_return * 1000.0).round() as i64,
                     });
-                    self.emit_prison_vuln(view, fx);
+                    fx.finish_named_cue(TIMER_PRISON, |fx| {
+                        self.explode(fx);
+                        self.emit_prison_vuln(view, remaining + self.extra_vuln_ms, fx);
+                        for i in 0..5 {
+                            fx.schedule_cue(180 + u64::from(i) * 60, Cue::PrisonLaser(i));
+                        }
+                    });
                 }
-                self.emit_natural_infliction_with_corrupt_talent(view, true, fx);
+            }
+            Cue::ComboOpenPrison(echo) => {
+                state.prison_expires_ms = view.combat_ms + self.prison_dur_ms;
+                fx.emit(WorldEffect::SetTargetControl {
+                    slow_ms: self.prison_dur_ms,
+                    immobilize_ms: 0,
+                });
+                self.emit_prison_vuln(view, self.prison_dur_ms, fx);
+                if !self.is_wisd_stance
+                    && let Some(elem) = echo
+                {
+                    if elem == Elem::Natural {
+                        self.emit_natural_infliction_with_corrupt_talent(false, fx);
+                    } else {
+                        fx.emit(WorldEffect::ApplyArtsInfliction {
+                            reaction_override: None,
+                            elem,
+                            from_battle: false,
+                            scope: TargetScope::AllTargets,
+                        });
+                    }
+                }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Natural,
-                    mult,
-                    HitSkillKind::Battle,
-                    "arcane_detonate",
-                    10.0,
+                    self.touch_mult,
+                    HitSkillKind::Combo,
+                    if self.is_wisd_stance {
+                        "combo"
+                    } else {
+                        "arcane_combo_pull"
+                    },
+                    self.touch_poise,
                 )));
-            }
-            Cue::ComboOpenPrison => {
-                let exp = view.combat_ms + self.prison_dur_ms;
-                state.prison_expires_ms = exp;
-                self.emit_prison_vuln(view, fx);
-                if !self.is_wisd_stance {
-                    let copy_elem = view
-                        .target_inflict_elem
-                        .or(view.target_last_arts_elem)
-                        .unwrap_or(Elem::Natural);
-                    fx.emit(WorldEffect::ApplyArtsInfliction {
-                        elem: copy_elem,
-                        from_battle: false,
-                        scope: TargetScope::Single,
-                    });
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
-                        Elem::Natural,
-                        self.touch_mult + self.boom_mult,
-                        HitSkillKind::Combo,
-                        "arcane_combo_pull",
-                        10.0,
-                    )));
-                } else {
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
-                        Elem::Natural,
-                        self.touch_mult,
-                        HitSkillKind::Combo,
-                        "combo",
-                        5.0,
-                    )));
-                    fx.schedule_named_passive_cue(TIMER_PRISON, self.prison_dur_ms, Cue::ComboNaturalExpire);
-                }
+                fx.schedule_named_cue(TIMER_PRISON, self.prison_dur_ms, Cue::ComboNaturalExpire);
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
                     flat: false,
@@ -387,17 +428,16 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::ComboNaturalExpire => {
-                if self.is_wisd_stance && state.prison_expires_ms > 0 {
-                    state.prison_expires_ms = 0;
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
-                        Elem::Natural,
-                        self.boom_mult,
-                        HitSkillKind::Combo,
-                        "arcane_combo_collapse",
-                        5.0,
-                    )));
-                }
+                state.prison_expires_ms = 0;
+                self.explode(fx);
             }
+            Cue::PrisonLaser(i) => fx.emit(WorldEffect::DealHit(HitOrder::new(
+                Elem::Natural,
+                self.laser[usize::from(i == 4)],
+                HitSkillKind::Combo,
+                "arcane_prison_laser",
+                0.0,
+            ))),
             Cue::UltP1OpenArray => {
                 state.array_expires_ms = view.combat_ms + self.array_dur_ms;
                 state.cluster_hits = 0;
@@ -408,14 +448,16 @@ impl OperatorKit for Kit {
                     dur_combat_ms: self.array_dur_ms,
                     consume_on_plunge: false,
                 });
-                if self.is_wisd_stance {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
+                if self.is_wisd_stance && self.wisd_ult_amp > 0.0 {
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                         "arcane_wisd_ult_amp",
+                        super::BuffTarget::SelfOnly,
+                        super::BuffStat::Amp,
                         ElemFilter::AllSpell,
                         self.wisd_ult_amp,
-                        15_000,
+                        self.array_dur_ms,
                     )));
-                } else {
+                } else if !self.is_wisd_stance {
                     self.emit_will_ult_vuln(view, fx);
                 }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
@@ -425,6 +467,15 @@ impl OperatorKit for Kit {
                     "ultimate",
                     10.0,
                 )));
+                // The catalog specifies a forced duration but no per-cluster application.
+                fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
+                    kind: super::ArtsAnomalyKind::Corrupt,
+                    duration: Some(self.forced_corrupt_ms + self.corrupt_add_ms),
+                    enh_rate: self.corrupt_rate_mult,
+                    level: 1,
+                    from_battle: false,
+                    scope: TargetScope::AllTargets,
+                });
             }
             Cue::UltP2Slash => {
                 state.p2_expires_ms = 0;
@@ -451,7 +502,11 @@ impl OperatorKit for Kit {
                     self.p2_poise,
                 );
                 hit.is_anchor_payoff = self.is_wisd_stance;
+                hit.finishes_ultimate = true;
                 fx.emit(WorldEffect::DealHit(hit));
+                fx.emit(WorldEffect::RemoveBuff {
+                    key: "arcane_wisd_ult_amp",
+                });
             }
         }
     }
@@ -473,6 +528,7 @@ impl OperatorKit for Kit {
                     true
                 };
                 if triggers {
+                    state.echo = Some(elem);
                     fx.emit(WorldEffect::OpenComboOpportunity {
                         trigger: self.combo_trigger(),
                         dur_combat_ms: 4000,
@@ -481,7 +537,7 @@ impl OperatorKit for Kit {
                     });
                 }
             }
-            CombatFact::FinalStrikeImpact { .. }
+            CombatFact::FinisherImpact | CombatFact::FinalStrikeImpact { .. }
                 if state.array_expires_ms > view.combat_ms && state.cluster_hits < 2 =>
             {
                 state.cluster_hits += 1;
@@ -498,19 +554,14 @@ impl OperatorKit for Kit {
                     "arcane_ult_cluster",
                     0.0,
                 );
-                hit.hit_segments = 4;
+                hit.hit_segments = self.cluster_hits;
                 fx.emit(WorldEffect::DealHit(hit));
             }
             _ => {}
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         if state.p2_expires_ms > view.combat_ms {
             let rem = (state.p2_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
@@ -572,47 +623,38 @@ impl OperatorKit for Kit {
 }
 
 impl Kit {
+    fn explode(&self, fx: &mut ScopedEffectEmitter<'_, Cue>) {
+        fx.emit(WorldEffect::DealHit(HitOrder::new(
+            Elem::Natural,
+            self.boom_mult,
+            HitSkillKind::Combo,
+            "arcane_combo_collapse",
+            self.boom_poise,
+        )));
+    }
+
     fn emit_natural_infliction_with_corrupt_talent(
         &self,
-        view: WorldView<'_>,
         from_battle: bool,
         fx: &mut ScopedEffectEmitter<'_, Cue>,
     ) {
-        let triggers_cross_corrupt = self.corrupt_add_ms > 0
-            && view.target_inflict_stacks > 0
-            && view
-                .target_inflict_elem
-                .is_some_and(|e| e.is_spell() && e != Elem::Natural);
-        if triggers_cross_corrupt {
-            fx.emit(WorldEffect::ConsumeArtsInfliction {
-                filter: None,
-                emit_consume_fact: true,
-                scope: TargetScope::Aoe,
-            });
-            fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
-                kind: ArtsAnomalyKind::Corrupt,
-                dur_ms: 12_000 + self.corrupt_add_ms,
+        fx.emit(WorldEffect::ApplyArtsInfliction {
+            elem: Elem::Natural,
+            scope: TargetScope::AllTargets,
+            from_battle,
+            reaction_override: Some(super::ReactionOverride {
+                duration_ms: 15_000 + self.corrupt_add_ms,
                 enh_rate: self.corrupt_rate_mult,
-                extra_levels: 0,
-                from_battle,
-                scope: TargetScope::Aoe,
-            });
-            fx.emit(WorldEffect::OpenComboOpportunity {
-                trigger: self.combo_trigger(),
-                dur_combat_ms: 4000,
-                consumed_stacks: 1,
-                elem: Some(Elem::Natural),
-            });
-        } else {
-            fx.emit(WorldEffect::ApplyArtsInfliction {
-                elem: Elem::Natural,
-                from_battle,
-                scope: TargetScope::Aoe,
-            });
-        }
+            }),
+        });
     }
 
-    fn emit_prison_vuln(&self, view: WorldView<'_>, fx: &mut ScopedEffectEmitter<'_, Cue>) {
+    fn emit_prison_vuln(
+        &self,
+        view: WorldView<'_>,
+        duration: u64,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
+    ) {
         let vul = if !self.is_wisd_stance {
             self.vuln_base
                 + ((view.runtime_will as f64) * self.vuln_per_will).min(self.vuln_will_cap)
@@ -623,18 +665,21 @@ impl Kit {
             "arcane_prison_cryst_vuln",
             ElemFilter::Exact(Elem::Cryst),
             vul,
-            8_000,
+            duration,
         )));
         fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
             "arcane_prison_nat_vuln",
             ElemFilter::Exact(Elem::Natural),
             vul,
-            8_000,
+            duration,
         )));
     }
 
     fn emit_will_ult_vuln(&self, view: WorldView<'_>, fx: &mut ScopedEffectEmitter<'_, Cue>) {
-        let vul = ((view.runtime_will as f64) * 0.0002).min(0.128)
+        if self.will_ult_cap == 0.0 {
+            return;
+        }
+        let vul = ((view.runtime_will as f64) * self.will_ult_per_point).min(self.will_ult_cap)
             + if self.potential >= 5 { 0.07 } else { 0.0 };
         fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
             "arcane_ult_cryst_vuln",

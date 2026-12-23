@@ -153,7 +153,7 @@ pub fn resolve_squad_roles(
     if !has_primary {
         let mut best_slot: Option<(usize, u8, f64)> = None;
         for (idx, (inp, opt_panel)) in inputs.iter().zip(panels.iter()).take(4).enumerate() {
-            if inp.role_intent == RoleIntent::PureSupport {
+            if inp.role_intent != RoleIntent::Auto {
                 continue;
             }
             if let Some(panel) = opt_panel.as_ref() {

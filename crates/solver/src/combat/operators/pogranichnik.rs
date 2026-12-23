@@ -1,29 +1,38 @@
 use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor,
+    OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView,
+    WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub oath_charges: u8,
     pub sp_bank_milli: i64,
-    pub banner_stacks: u8,
-    pub banner_expires_ms: u64,
-    pub last_consumed_break: u8,
+    oath_end: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
+    BattleStart,
     BattleFracture,
-    ComboBanner,
+    ComboBanner(u8, u8),
     UltOathRush,
 }
 
 #[derive(Clone)]
 pub struct Kit {
     attack_chain: AttackChainSpec,
-    battle_mult: f64,
+    battle_mult: [f64; 2],
+    battle_sp: [f64; 4],
+    battle_poise: f64,
+    combo_poise: [f64; 4],
+    oath_ms: u64,
+    oath_sp: [f64; 2],
+    rush_poise: f64,
+    final_poise: f64,
     battle_sp_return: f64,
     combo_cd_ms: u64,
     combo_layer_mults: [f64; 4],
@@ -50,34 +59,26 @@ impl OperatorKit for Kit {
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let s1 = bb_val(&cbb, "atk_scale", 0.95);
-        let s2 = s1 + bb_val(&cbb, "atk_scale2", 1.22);
-        let s3 = s2 + bb_val(&cbb, "atk_scale3", 1.49);
-        let s4 = s1 + bb_val(&cbb, "atk_scale2", 1.22) + bb_val(&cbb, "atk_scale4", 2.97);
-        let p5_atb = if view.potential >= 5 { 1.2 } else { 1.0 };
-
+        let p5_atb = bb_val(&cbb, "atb_ratio", 1.0);
         let banner_atk = view.talent_val(0, "atk_up", 0.0);
         let banner_em = view.talent_val(0, "physpell_up", 0.0);
         let teach_dur = view.talent_val(1, "duration", 0.0);
 
         Self {
             attack_chain: view.standard_attack_chain(Elem::Physical),
-            battle_mult: bb_val(&bbb, "atk_scale", 1.92) + bb_val(&bbb, "atk_scale2", 2.38),
+            battle_mult: [bbb["atk_scale"], bbb["atk_scale2"]],
+            battle_poise: bbb["poise"],
+            battle_sp: ["atb1", "atb2", "atb3", "atb4"].map(|k| bbb[k]),
             battle_sp_return: bb_val(&bbb, "atb_return", 0.0),
             combo_cd_ms: view.combo_base_cd_ms(),
-            combo_layer_mults: [s1, s2, s3, s4],
-            combo_layer_atbs: [
-                bb_val(&cbb, "atb1", 5.0) * p5_atb,
-                (bb_val(&cbb, "atb1", 5.0) + bb_val(&cbb, "atb2", 7.0)) * p5_atb,
-                (bb_val(&cbb, "atb1", 5.0)
-                    + bb_val(&cbb, "atb2", 7.0)
-                    + bb_val(&cbb, "atb3", 13.0))
-                    * p5_atb,
-                (bb_val(&cbb, "atb1", 5.0)
-                    + bb_val(&cbb, "atb2", 7.0)
-                    + bb_val(&cbb, "atb4", 23.0))
-                    * p5_atb,
-            ],
+            combo_layer_mults: ["atk_scale", "atk_scale2", "atk_scale3", "atk_scale4"]
+                .map(|k| cbb[k]),
+            combo_layer_atbs: ["atb1", "atb2", "atb3", "atb4"].map(|k| cbb[k] * p5_atb),
+            combo_poise: ["poise1", "poise1", "poise3", "poise4"].map(|k| cbb[k]),
+            oath_ms: (ubb["duration"] * 1000.0) as u64,
+            oath_sp: [ubb["atb_trigger"], ubb["atb_final"]],
+            rush_poise: ubb["poise_rush"],
+            final_poise: ubb["poise_final"],
             combo_usp: bb_val(&cbb, "usp", 10.0),
             ult_cd_ms: view.ult_cd_ms(),
             ult_rush_mult: bb_val(&ubb, "atk_scale_rush", 3.0),
@@ -116,14 +117,7 @@ impl OperatorKit for Kit {
         use std::hash::Hash;
         state.oath_charges.hash(hasher);
         state.sp_bank_milli.hash(hasher);
-        let live_banner = if state.banner_expires_ms > now_ms {
-            state.banner_stacks
-        } else {
-            0
-        };
-        live_banner.hash(hasher);
-        hash_remain_bucket(state.banner_expires_ms, now_ms, hasher);
-        state.last_consumed_break.hash(hasher);
+        hash_remain_bucket(state.oath_end, now_ms, hasher);
     }
 
     fn describe_moves(
@@ -138,7 +132,7 @@ impl OperatorKit for Kit {
             100_000,
             300,
             840,
-            Cue::BattleFracture,
+            Cue::BattleStart,
             view.sp_block(100_000),
         );
         battle.cue_hint_key = if view.target_break_stacks >= 3 {
@@ -157,7 +151,7 @@ impl OperatorKit for Kit {
             self.combo_cd_ms,
             260,
             740,
-            Cue::ComboBanner,
+            Cue::ComboBanner(view.active_combo_prompt.map_or(0, |p| p.consumed_stacks), 1),
             combo_block,
         );
         combo.cue_hint_key = "followup_sp_gain";
@@ -184,69 +178,77 @@ impl OperatorKit for Kit {
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
-            Cue::BattleFracture => {
-                if self.battle_sp_return > 0.0 {
+            Cue::BattleStart => {
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    Elem::Physical,
+                    self.battle_mult[0],
+                    HitSkillKind::Battle,
+                    "pogranichnik_slash",
+                    self.battle_poise,
+                )));
+                if view.target_count >= 2 && self.battle_sp_return > 0.0 {
                     fx.emit(WorldEffect::RefundCastSp {
-                        sp_milli: (self.battle_sp_return * 1000.0).round() as i64,
+                        sp_milli: (self.battle_sp_return * 1000.0) as i64,
                     });
                 }
-                let brk = view.target_break_stacks.min(4) as usize;
-                if brk > 0 {
-                    let sp_milli = [0, 5_000, 15_000, 25_000, 35_000][brk];
-                    fx.emit(WorldEffect::RecoverSkillSp { sp_milli });
-                    self.credit_sp_bank(state, view.combat_ms, sp_milli, fx);
-                }
+                fx.schedule_cue(300, Cue::BattleFracture);
+            }
+            Cue::BattleFracture => {
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    Elem::Physical,
+                    self.battle_mult[1],
+                    HitSkillKind::Battle,
+                    "battle",
+                    self.battle_poise,
+                )));
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
                     kind: PhysAnomalyKind::Fracture,
                     applied_cc: false,
                     from_battle: true,
                     crush_mult_scale: 1.0,
                 });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
-                    Elem::Physical,
-                    self.battle_mult,
-                    HitSkillKind::Battle,
-                    "battle",
-                    5.0,
-                )));
-            }
-            Cue::ComboBanner => {
-                let idx = (state.last_consumed_break.clamp(1, 4) - 1) as usize;
-                let mut mult = self.combo_layer_mults[idx];
-                let mut sp_milli = (self.combo_layer_atbs[idx] * 1000.0).round() as i64;
-                if state.oath_charges > 0 {
-                    state.oath_charges -= 1;
-                    let is_final = state.oath_charges == 0;
-                    mult += if is_final {
-                        self.oath_final_mult
-                    } else {
-                        self.oath_hit_mult
-                    };
-                    sp_milli += if is_final { 40_000 } else { 10_000 };
+                if view.target_break_stacks > 0 {
+                    self.recover(
+                        state,
+                        self.battle_sp[usize::from(view.target_break_stacks - 1)],
+                        fx,
+                    );
                 }
+            }
+            Cue::ComboBanner(layers, n) => {
+                let i = if n == 3 && layers == 4 {
+                    3
+                } else {
+                    usize::from(n - 1)
+                };
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
-                    mult,
+                    self.combo_layer_mults[i],
                     HitSkillKind::Combo,
                     "combo",
-                    9.0,
+                    self.combo_poise[i],
                 )));
-                fx.emit(WorldEffect::RecoverSkillSp { sp_milli });
-                self.credit_sp_bank(state, view.combat_ms, sp_milli, fx);
-                fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
-                    source: EnergySourceTag::Combo,
-                });
+                self.recover(state, self.combo_layer_atbs[i], fx);
+                self.trigger_oath(state, view.my_slot, view, fx);
+                if n < layers.min(3) {
+                    fx.schedule_cue(180, Cue::ComboBanner(layers, n + 1));
+                } else {
+                    fx.emit(WorldEffect::GrantSelfEnergy {
+                        amount_milli: (self.combo_usp * 1000.0) as i64,
+                        flat: false,
+                        source: EnergySourceTag::Combo,
+                    });
+                }
             }
             Cue::UltOathRush => {
                 state.oath_charges = 5;
+                state.oath_end = view.combat_ms + self.oath_ms;
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
                     self.ult_rush_mult,
                     HitSkillKind::Ultimate,
                     "ultimate",
-                    15.0,
+                    self.rush_poise,
                 )));
             }
         }
@@ -254,10 +256,10 @@ impl OperatorKit for Kit {
 
     fn on_fact(
         &self,
-        state: &mut Self::State,
+        state: &mut State,
         fact: &CombatFact,
         view: WorldView<'_>,
-        fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
     ) {
         if let CombatFact::PhysAnomalyApplied {
             source_slot,
@@ -266,7 +268,6 @@ impl OperatorKit for Kit {
         } = *fact
         {
             if consumed_break_stacks > 0 {
-                state.last_consumed_break = consumed_break_stacks;
                 fx.emit(WorldEffect::OpenComboOpportunity {
                     trigger: ComboTriggerKind::ArmorBreakConsumed,
                     dur_combat_ms: 4000,
@@ -274,40 +275,12 @@ impl OperatorKit for Kit {
                     elem: None,
                 });
             }
-            if state.oath_charges > 0 && source_slot != view.my_slot {
-                state.oath_charges -= 1;
-                let is_final = state.oath_charges == 0;
-                let sp_milli = if is_final { 40_000 } else { 10_000 };
-                fx.emit(WorldEffect::RecoverSkillSp { sp_milli });
-                self.credit_sp_bank(state, view.combat_ms, sp_milli, fx);
-                if self.teach_ally_buff_ms > 0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::other_allies_atk("pogranichnik_oath_team_atk",
-                        0.08,
-                        self.teach_ally_buff_ms,
-                    )));
-                }
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
-                    Elem::Physical,
-                    if is_final {
-                        self.oath_final_mult
-                    } else {
-                        self.oath_hit_mult
-                    },
-                    HitSkillKind::Ultimate,
-                    "pogranichnik_ult_oath",
-                    0.0,
-                )));
-            }
+            self.trigger_oath(state, source_slot, view, fx);
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
-        if state.oath_charges > 0 {
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
+        if state.oath_charges > 0 && state.oath_end > view.combat_ms {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_id: Self::OP.as_char_id().to_string(),
@@ -326,40 +299,75 @@ impl OperatorKit for Kit {
 }
 
 impl Kit {
-    fn credit_sp_bank(
+    fn trigger_oath(
         &self,
         state: &mut State,
-        now_ms: u64,
-        sp_milli: i64,
+        source: u8,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Cue>,
     ) {
-        if self.banner_atk_per_stack <= 0.0 || sp_milli <= 0 {
+        if state.oath_charges == 0 || state.oath_end <= view.combat_ms {
             return;
         }
-        state.sp_bank_milli += sp_milli;
-        let gained = (state.sp_bank_milli / self.banner_threshold_milli) as u8;
-        if gained == 0 {
-            return;
-        }
-        state.sp_bank_milli -= (gained as i64) * self.banner_threshold_milli;
-        let prev = if state.banner_expires_ms > now_ms {
-            state.banner_stacks
+        state.oath_charges -= 1;
+        let last = state.oath_charges == 0;
+        let (mult, poise, key) = if last {
+            (
+                self.oath_final_mult,
+                self.final_poise,
+                "pogranichnik_oath_final",
+            )
         } else {
-            0
+            (self.oath_hit_mult, 0.0, "pogranichnik_oath_hit")
         };
-        let next = (prev + gained).min(self.banner_max_stacks);
-        state.banner_stacks = next;
-        state.banner_expires_ms = now_ms + 20_000;
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("pogranichnik_banner_atk",
-            self.banner_atk_per_stack * (next as f64),
-            20_000,
-        )));
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
-            "pogranichnik_banner_arts",
-            BuffTarget::SelfOnly, BuffStat::ArtsIntensity,
-            ElemFilter::All,
-            self.banner_arts_per_stack * (next as f64),
-            20_000,
-        )));
+        let mut hit = HitOrder::new(Elem::Physical, mult, HitSkillKind::Ultimate, key, poise);
+        hit.finishes_ultimate = last;
+        fx.emit(WorldEffect::DealHit(hit));
+        self.recover(state, self.oath_sp[usize::from(last)], fx);
+        if self.teach_ally_buff_ms > 0 {
+            self.morale(super::BuffTarget::Slot(source), self.teach_ally_buff_ms, fx);
+        }
+    }
+    fn recover(&self, state: &mut State, amount: f64, fx: &mut ScopedEffectEmitter<'_, Cue>) {
+        let sp_milli = (amount * 1000.0).round() as i64;
+        fx.emit(WorldEffect::RecoverSkillSp { sp_milli });
+        if self.banner_atk_per_stack > 0.0 {
+            state.sp_bank_milli += sp_milli;
+            while state.sp_bank_milli >= self.banner_threshold_milli {
+                state.sp_bank_milli -= self.banner_threshold_milli;
+                self.morale(BuffTarget::SelfOnly, 20000, fx);
+            }
+        }
+    }
+    fn morale(&self, target: BuffTarget, duration: u64, fx: &mut ScopedEffectEmitter<'_, Cue>) {
+        let own = target == BuffTarget::SelfOnly;
+        for (key, stat, value) in [
+            (
+                if own {
+                    "pogranichnik_banner_atk"
+                } else {
+                    "pogranichnik_ally_atk"
+                },
+                BuffStat::AtkPct,
+                self.banner_atk_per_stack,
+            ),
+            (
+                if own {
+                    "pogranichnik_banner_arts"
+                } else {
+                    "pogranichnik_ally_arts"
+                },
+                BuffStat::ArtsIntensity,
+                self.banner_arts_per_stack,
+            ),
+        ] {
+            let mut buff = BuffRequest::new(key, target, stat, ElemFilter::All, value, duration);
+            if own {
+                buff.stack_mode = super::BuffStackMode::Independent {
+                    max_stacks: self.banner_max_stacks,
+                };
+            }
+            fx.emit(WorldEffect::ApplyBuff(buff));
+        }
     }
 }

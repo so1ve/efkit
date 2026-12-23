@@ -5,13 +5,13 @@ use crate::combat::api::{
     SectionKind, TargetInput,
 };
 use crate::combat::engine::scheduler::{SimStepper, SimulationResult};
-use crate::combat::engine::world::SquadSlotStatic;
+use crate::combat::engine::world::{MAX_SP_MILLI, SquadSlotStatic};
 use crate::combat::operators::{MoveBlock, MoveList};
 
 use super::state::{
     RawActionStep, SquadPotentialCalibration, estimate_controller_sp_per_sec, make_inflight_probes,
     make_program_instruction, merge_probed_inflight_moves, missing_opening_setup_with_priority,
-    squad_supports_plunge,
+    once_policy, squad_supports_plunge, used_in_burst,
 };
 
 /// Detects slots whose Ultimate is an on-field takeover (`can_off_field == false`)
@@ -94,6 +94,8 @@ struct RolloutPickCfg<'a> {
     policy_map: &'a FxHashMap<&'a str, DerivedMovePolicyMode>,
     active_takeover: Option<(u8, u64)>,
     step_iter: usize,
+    prefix: &'a [RawActionStep],
+    tail: &'a [RawActionStep],
 }
 
 fn pick_rollout_step(
@@ -113,6 +115,7 @@ fn pick_rollout_step(
         }
     };
 
+    let has_horizon = stepper.horizon_combat_ms().is_some();
     let in_special_window = cfg.active_takeover.is_some()
         || !stepper.world.target.damage_pools.is_empty()
         || stepper.world.has_any_active_field();
@@ -129,6 +132,11 @@ fn pick_rollout_step(
 
         for mv in &move_scratch.items {
             if slot_static.role == ResolvedRole::PureSupport && mv.consumes_team_reaction_for_self {
+                continue;
+            }
+            if once_policy(mv, cfg.policy_map)
+                .is_some_and(|key| used_in_burst(cfg.prefix, key) || used_in_burst(cfg.tail, key))
+            {
                 continue;
             }
             let is_pref = mv
@@ -165,7 +173,9 @@ fn pick_rollout_step(
                     hold_ms: None,
                     press_combat_ms: stepper.world.clock.combat_ms,
                     section: SectionKind::BurstPayoff,
-                    is_preferred_policy: is_pref,
+                    template_round: 0,
+                    once_policy: once_policy(mv, cfg.policy_map),
+                    preferred_policy: mv.derived_policy_key.filter(|_| is_pref),
                 }
             };
 
@@ -259,7 +269,7 @@ fn pick_rollout_step(
                             .is_some_and(|p| p.remain_combat_ms <= 1_800);
                         let prio = if is_fc_self {
                             2
-                        } else if urgent_prompt {
+                        } else if urgent_prompt || form_opt.is_some() {
                             1
                         } else {
                             4
@@ -279,7 +289,7 @@ fn pick_rollout_step(
                         && !is_pref
                     {
                         // Inside an active takeover window, do not fire off-field ally Battle skills
-                        // (except pool-closing finishers like 收笔 or explicit user-preferred moves).
+                        // (except pool-closing finishers or explicit user-preferred moves).
                         continue;
                     }
                     let is_derived_payoff = form_opt.is_some();
@@ -320,9 +330,16 @@ fn pick_rollout_step(
                                 &mut best_cand,
                             );
                         }
-                    } else if in_special_window
+                    } else if (in_special_window || has_horizon)
                         && mv.sp_cost_milli > 0
-                        && cfg.step_iter < if cfg.active_takeover.is_some() { 10 } else { 8 }
+                        && cfg.step_iter
+                            < if has_horizon {
+                                18
+                            } else if cfg.active_takeover.is_some() {
+                                10
+                            } else {
+                                8
+                            }
                     {
                         if let Some((fc, _)) = cfg.active_takeover
                             && slot_idx as u8 != fc
@@ -335,11 +352,31 @@ fn pick_rollout_step(
                                 None | Some(MoveBlock::ActorBusy { .. })
                                     | Some(MoveBlock::InsufficientSp { .. })
                             ) && until > stepper.world.clock.combat_ms.saturating_add(3_200)
+                        } else if has_horizon {
+                            matches!(
+                                mv.block,
+                                None | Some(MoveBlock::ActorBusy { .. })
+                                    | Some(MoveBlock::InsufficientSp { .. })
+                            )
                         } else {
                             mv.block.is_none() && stepper.world.sp_milli >= mv.sp_cost_milli
                         };
                         if can_fire_or_wait {
-                            let prio = if is_fc_slot { 3 } else { 7 };
+                            let prio = if is_fc_slot {
+                                3
+                            } else if mv.block.is_none()
+                                || matches!(mv.block, Some(MoveBlock::ActorBusy { .. }))
+                            {
+                                if slot_static.role == ResolvedRole::PureSupport {
+                                    8
+                                } else {
+                                    7
+                                }
+                            } else if slot_static.role == ResolvedRole::PureSupport {
+                                11
+                            } else {
+                                10
+                            };
                             consider(
                                 prio,
                                 mk_step(
@@ -369,6 +406,7 @@ pub(super) fn rollout_burst_completion(
     include_plunge: bool,
     tier_allows_pool_weave: bool,
     policy_map: &FxHashMap<&str, DerivedMovePolicyMode>,
+    prefix: &[RawActionStep],
 ) -> (SimulationResult, Vec<RawActionStep>) {
     let mut roll_steps = Vec::with_capacity(8);
     let mut move_scratch = MoveList {
@@ -381,7 +419,11 @@ pub(super) fn rollout_burst_completion(
     let n_slots = squad.len().min(4);
     let takeover_ult_slots = detect_takeover_ult_slots(&stepper, n_slots);
 
-    for step_iter in 0..12 {
+    let max_iters = stepper
+        .horizon_combat_ms()
+        .map(|h| ((h / 1_200) as usize).clamp(12, 24))
+        .unwrap_or(12);
+    for step_iter in 0..max_iters {
         if stepper.any_blocked {
             break;
         }
@@ -396,6 +438,8 @@ pub(super) fn rollout_burst_completion(
             policy_map,
             active_takeover,
             step_iter,
+            prefix,
+            tail: &roll_steps,
         };
         let Some(mut chosen) =
             pick_rollout_step(&stepper, &cfg, &mut move_scratch, &mut probe_list)
@@ -403,7 +447,15 @@ pub(super) fn rollout_burst_completion(
             break;
         };
         let inst = make_program_instruction(squad, &chosen, 0);
-        if !stepper.step_instruction(step_iter, &inst, &mut move_scratch) || stepper.any_blocked {
+        if stepper.horizon_combat_ms().is_some() {
+            let mut trial = stepper.clone();
+            if !trial.step_instruction(step_iter, &inst, &mut move_scratch) || trial.any_blocked {
+                break;
+            }
+            stepper = trial;
+        } else if !stepper.step_instruction(step_iter, &inst, &mut move_scratch)
+            || stepper.any_blocked
+        {
             break;
         }
         chosen.press_combat_ms = stepper.world.clock.combat_ms;
@@ -462,7 +514,9 @@ fn run_cold_start_pilot<'a>(
                     hold_ms: None,
                     press_combat_ms: cold_stepper.world.clock.combat_ms,
                     section: SectionKind::ChargeLoop,
-                    is_preferred_policy: false,
+                    template_round: 0,
+                    once_policy: None,
+                    preferred_policy: None,
                 });
                 break;
             }
@@ -486,7 +540,9 @@ fn run_cold_start_pilot<'a>(
                 hold_ms: None,
                 press_combat_ms: cold_stepper.world.clock.combat_ms,
                 section: SectionKind::ChargeLoop,
-                is_preferred_policy: false,
+                template_round: 0,
+                once_policy: None,
+                preferred_policy: None,
             });
         }
         if picked.is_none() {
@@ -515,7 +571,9 @@ fn run_cold_start_pilot<'a>(
                     hold_ms: None,
                     press_combat_ms: cold_stepper.world.clock.combat_ms,
                     section: SectionKind::ChargeLoop,
-                    is_preferred_policy: false,
+                    template_round: 0,
+                    once_policy: None,
+                    preferred_policy: None,
                 });
             }
         }
@@ -547,16 +605,23 @@ pub(super) fn calibrate_squad_potential(
     let n = squad.len().min(4);
     let full_mask = (1u8 << n) - 1;
 
-    let base_hot = SimStepper::new(squad, target, ScenarioMode::HotBurst, None, ctrl_slot);
+    let mut base_hot = SimStepper::new(squad, target, ScenarioMode::HotBurst, None, ctrl_slot);
+    base_hot.world.sp_milli = MAX_SP_MILLI;
     let (full_res, _) =
-        rollout_burst_completion(base_hot, full_mask, include_plunge, true, policy_map);
+        rollout_burst_completion(base_hot, full_mask, include_plunge, true, policy_map, &[]);
     let burst_total_dmg = full_res.world.total_damage.max(10_000.0);
     let burst_sec = (full_res.world.clock.elapsed_ms.max(4_000) as f64) / 1000.0;
 
     // Quick cold-start pilot to estimate baseline Sustained DPS
     let cold_stepper = run_cold_start_pilot(squad, target, ctrl_slot, include_plunge);
-    let (pilot_res, _) =
-        rollout_burst_completion(cold_stepper, full_mask, include_plunge, true, policy_map);
+    let (pilot_res, _) = rollout_burst_completion(
+        cold_stepper,
+        full_mask,
+        include_plunge,
+        true,
+        policy_map,
+        &[],
+    );
     let pilot_sec = (pilot_res.world.clock.elapsed_ms.max(8_000) as f64) / 1000.0;
     let ref_dps = (pilot_res.world.total_damage / pilot_sec)
         .max(burst_total_dmg / (burst_sec + 18.0))
@@ -566,9 +631,10 @@ pub(super) fn calibrate_squad_potential(
     let mut slot_ult_value = [0.0; 4];
     for (i, ult_slot) in slot_ult_value.iter_mut().enumerate().take(n) {
         let mask_without = full_mask & !(1u8 << i);
-        let sub_hot = SimStepper::new(squad, target, ScenarioMode::HotBurst, None, ctrl_slot);
+        let mut sub_hot = SimStepper::new(squad, target, ScenarioMode::HotBurst, None, ctrl_slot);
+        sub_hot.world.sp_milli = MAX_SP_MILLI;
         let (sub_res, _) =
-            rollout_burst_completion(sub_hot, mask_without, include_plunge, true, policy_map);
+            rollout_burst_completion(sub_hot, mask_without, include_plunge, true, policy_map, &[]);
         let sub_sec = (sub_res.world.clock.elapsed_ms.max(4_000) as f64) / 1000.0;
         let net_gain = (full_res.world.total_damage - sub_res.world.total_damage)
             - ref_dps * (burst_sec - sub_sec);

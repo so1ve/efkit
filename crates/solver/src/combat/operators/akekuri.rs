@@ -1,7 +1,10 @@
-use crate::combat::api::{TargetStateReq, ComboTriggerKind, AttrKey, Elem};
+use crate::combat::api::{AttrKey, ComboTriggerKind, Elem, TargetStateReq};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, BuffStackMode, CombatFact, CompileView, DefaultRoleClass,
+    EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
+    MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
+    TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -11,6 +14,7 @@ pub struct State;
 pub enum Cue {
     BattleFire,
     ComboCheer,
+    StartChannel,
     UltPulse(u8),
 }
 
@@ -26,8 +30,13 @@ pub struct Kit {
     wisd_cap: f64,
     ult_cd_ms: u64,
     ult_pulses: [f64; 3],
+    link_extension_ms: u64,
+    channel_atk: f64,
+    grants_link: bool,
     potential: u8,
 }
+
+const CHANNEL_MS: u32 = 900;
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Akekuri;
@@ -57,6 +66,9 @@ impl OperatorKit for Kit {
                 bb_val(&ubb, "atb_2", 27.0),
                 bb_val(&ubb, "atb_3", 27.0),
             ],
+            link_extension_ms: (bb_val(&ubb, "potential_5_duration", 0.0) * 1000.0) as u64,
+            channel_atk: bb_val(&ubb, "atk", 0.0),
+            grants_link: view.talent_val(1, "combo", 0.0) > 0.0,
             potential: view.potential,
         }
     }
@@ -106,7 +118,7 @@ impl OperatorKit for Kit {
 
         let combo_block = if let Some(cd) = view.combo_cd_block() {
             Some(cd)
-        } else if !view.target_staggered {
+        } else if !view.target_staggered && view.active_combo_prompt.is_none() {
             Some(MoveBlock::NeedsTargetState {
                 state: TargetStateReq::Staggered,
                 min_stacks: None,
@@ -123,7 +135,7 @@ impl OperatorKit for Kit {
             Cue::ComboCheer,
             combo_block,
         );
-        combo.consumes_combo_prompt = false;
+        combo.cues.push((480, Cue::ComboCheer));
         combo.cue_hint_key = "combo_sp_gain";
         out.push(combo);
 
@@ -132,8 +144,9 @@ impl OperatorKit for Kit {
             "ultimate",
             self.ult_cd_ms,
             1150,
-            900,
+            CHANNEL_MS,
             [
+                (0, Cue::StartChannel),
                 (160, Cue::UltPulse(0)),
                 (480, Cue::UltPulse(1)),
                 (800, Cue::UltPulse(2)),
@@ -142,6 +155,23 @@ impl OperatorKit for Kit {
         );
         ult.cue_hint_key = "ult_sp_gain";
         out.push(ult);
+    }
+
+    fn on_fact(
+        &self,
+        _state: &mut Self::State,
+        fact: &CombatFact,
+        _view: WorldView<'_>,
+        fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
+    ) {
+        if matches!(fact, CombatFact::StaggerNodeReached) {
+            fx.emit(WorldEffect::OpenComboOpportunity {
+                trigger: self.combo_trigger(),
+                dur_combat_ms: 4_000,
+                consumed_stacks: 1,
+                elem: None,
+            });
+        }
     }
 
     fn resolve_cue(
@@ -154,9 +184,10 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleFire => {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem: Elem::Fire,
                     from_battle: true,
-                    scope: TargetScope::Aoe,
+                    scope: TargetScope::AllTargets,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Fire,
@@ -189,18 +220,32 @@ impl OperatorKit for Kit {
                     source: EnergySourceTag::Combo,
                 });
             }
-            Cue::UltPulse(idx) => {
-                if idx == 0 && self.potential >= 3 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk("akekuri_ult_team_atk",
-                        0.10,
-                        8_000,
+            Cue::StartChannel => {
+                if self.grants_link {
+                    fx.emit(WorldEffect::GainLink {
+                        duration_ms: u64::from(CHANNEL_MS) + self.link_extension_ms,
+                    });
+                }
+                if self.channel_atk > 0.0 {
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk(
+                        "akekuri_ult_team_atk",
+                        self.channel_atk,
+                        u64::from(CHANNEL_MS),
                     )));
                 }
+            }
+            Cue::UltPulse(idx) => {
                 let pulse = self.ult_pulses[idx as usize];
                 fx.emit(WorldEffect::RecoverSkillSp {
                     sp_milli: (pulse * 1000.0).round() as i64,
                 });
             }
+        }
+        if self.potential >= 1 && matches!(cue, Cue::ComboCheer | Cue::UltPulse(_)) {
+            fx.emit(WorldEffect::ApplyBuff(
+                BuffRequest::self_atk("akekuri_recovery_atk", 0.1, 10_000)
+                    .with_stack_mode(BuffStackMode::OwnerStack { max_stacks: 5 }),
+            ));
         }
     }
 }

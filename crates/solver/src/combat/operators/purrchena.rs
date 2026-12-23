@@ -1,15 +1,23 @@
-use crate::combat::api::{DummyTriggerKind, ComboTriggerKind, Elem};
+use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter,
+    StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct State;
+pub struct State {
+    guard_end: u64,
+    bonus_stacks: u8,
+    blocks: u8,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     BattleGuard,
+    Block,
+    Headbutt,
     ComboGift,
     UltPunish,
 }
@@ -23,7 +31,25 @@ pub struct Kit {
     combo_mult: f64,
     combo_usp: f64,
     ult_cd_ms: u64,
-    ult_mult: f64,
+    guard_ms: u64,
+    extend_ms: u64,
+    refund: i64,
+    head: f64,
+    head_poise: f64,
+    shelter: [f64; 4],
+    combo_poise: f64,
+    heal: (f64, f64),
+    snack: (f64, f64),
+    guard_rate: f64,
+    guard_cd: u64,
+    regular: f64,
+    special: f64,
+    prob: f64,
+    bonus: f64,
+    max_stacks: u8,
+    poise: [f64; 2],
+    vuln: f64,
+    vuln_ms: u64,
 }
 
 impl OperatorKit for Kit {
@@ -36,18 +62,42 @@ impl OperatorKit for Kit {
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
+        let head = view.bb(SkillSlotKey::Battle, 1);
         let usp_t1 = view.talent_val(0, "talent_1_usp", 0.0);
 
         Self {
             attack_chain: view.standard_attack_chain(Elem::Physical),
-            guard_sp_return: bb_val(&bbb, "atb_return_1", 20.0) + bb_val(&bbb, "atb_return_2", 20.0),
+            guard_sp_return: bbb["atb_return_1"],
             guard_usp: usp_t1,
             combo_cd_ms: view.combo_base_cd_ms(),
-            combo_mult: bb_val(&cbb, "atk_scale_boom", 3.0)
-                + bb_val(&cbb, "display_atk_scale_blackhole", 1.5),
+            combo_mult: (cbb["atk_scale_boom"] + cbb["display_atk_scale_blackhole"]) / 3.0,
+            combo_poise: cbb["poise"] / 3.0,
+            heal: (cbb["heal_static_value"], cbb["heal_scale"]),
+            snack: (cbb["heal_static_value_fish"], cbb["heal_scale_fish"]),
             combo_usp: bb_val(&cbb, "usp", 10.0),
             ult_cd_ms: view.ult_cd_ms(),
-            ult_mult: bb_val(&ubb, "atk_scale", 3.0) * 2.0 + bb_val(&ubb, "atk_scale_ult", 6.0) * 0.5,
+            guard_ms: (bbb["display_time_1"] * 1000.0) as u64,
+            extend_ms: (bbb["display_time_2"] * 1000.0) as u64,
+            refund: (bbb["atb_return_2"] * 1000.0) as i64,
+            head: head["atk_scale"],
+            head_poise: head["poise"],
+            shelter: [
+                "dmg_taken_down_1",
+                "dmg_taken_down_2",
+                "dmg_taken_down_3",
+                "dmg_taken_down_4",
+            ]
+            .map(|k| bbb[k]),
+            guard_rate: view.talent_val(1, "dmg_down", 0.0),
+            guard_cd: (view.talent_val(1, "cd", 0.0) * 1000.0) as u64,
+            regular: (ubb["atk_scale"] + ubb["display_atk_scale_blackhole"]) / 2.0,
+            special: ubb["atk_scale_ult"],
+            prob: ubb["prob"],
+            bonus: view.talent_val(0, "talent1_prob_up", 0.0),
+            max_stacks: view.talent_val(0, "talent_1_stack", 0.0) as u8,
+            poise: [ubb["poise_1"] / 2.0, ubb["poise_2"]],
+            vuln: ubb["rate_vul"],
+            vuln_ms: (ubb["duration_vul"] * 1000.0) as u64,
         }
     }
 
@@ -64,28 +114,50 @@ impl OperatorKit for Kit {
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State
+        State::default()
     }
 
     fn describe_moves(
         &self,
-        _state: &Self::State,
+        state: &Self::State,
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
+        let active = state.guard_end > view.combat_ms;
         let mut battle = MoveDescriptor::battle(
             "battle",
             "battle",
-            100_000,
-            240,
+            100000,
+            0,
             720,
             Cue::BattleGuard,
-            view.sp_block(100_000),
+            if active {
+                Some(MoveBlock::AlreadyInStance {
+                    key: "purrchena_guard",
+                })
+            } else {
+                view.sp_block(100000)
+            },
         );
+        battle.guards_controller = true;
+        battle.counter = Some(Cue::Block);
         battle.cue_hint_key = "open_shelter_sp";
         out.push(battle);
-
-        // Stationary dummy supplies no incoming enemy attack to trigger Purrchena's defensive combo!
+        let mut head = MoveDescriptor::battle(
+            "purrchena_headbutt",
+            "purrchena_headbutt",
+            0,
+            240,
+            720,
+            Cue::Headbutt,
+            (!active).then_some(MoveBlock::NeedsPriorState {
+                key: "purrchena_guard",
+            }),
+        );
+        head.variant_key = Some("purrchena_headbutt");
+        head.icon_kind = "battle_sub1";
+        head.elem_hint = Some(Elem::Natural);
+        out.push(head);
         let mut combo = MoveDescriptor::combo(
             "combo",
             "combo",
@@ -93,9 +165,13 @@ impl OperatorKit for Kit {
             260,
             700,
             Cue::ComboGift,
-            Some(MoveBlock::DummyUnsupportedTrigger {
-                trigger: DummyTriggerKind::EnemyAttack,
-            }),
+            if view.conditions.enemy_attacks {
+                view.combo_prompt_block(self.combo_trigger(), 0)
+            } else {
+                Some(MoveBlock::DummyUnsupportedTrigger {
+                    trigger: DummyTriggerKind::EnemyAttack,
+                })
+            },
         );
         combo.cue_hint_key = "counter_stack_break";
         combo.visual_tag = "break";
@@ -117,9 +193,9 @@ impl OperatorKit for Kit {
 
     fn resolve_cue(
         &self,
-        _state: &mut Self::State,
+        state: &mut Self::State,
         cue: Self::Cue,
-        _view: WorldView<'_>,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
@@ -127,49 +203,154 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::RefundCastSp {
                     sp_milli: (self.guard_sp_return * 1000.0).round() as i64,
                 });
+                state.guard_end = view.combat_ms + self.guard_ms;
+                state.blocks = 0;
+                fx.emit(WorldEffect::SetGuard {
+                    until_ms: state.guard_end,
+                });
+                fx.emit(WorldEffect::ApplyStatusEffect {
+                    kind: StatusEffectKind::Shelter,
+                });
+                self.shelter(state, view, fx);
+            }
+            Cue::Block => {
+                state.guard_end += self.extend_ms;
+                fx.emit(WorldEffect::SetGuard {
+                    until_ms: state.guard_end,
+                });
+                fx.emit(WorldEffect::RefundCastSp {
+                    sp_milli: self.refund,
+                });
                 if self.guard_usp > 0.0 {
+                    state.bonus_stacks = (state.bonus_stacks + 1).min(self.max_stacks);
                     fx.emit(WorldEffect::GrantSelfEnergy {
-                        amount_milli: (self.guard_usp * 1000.0).round() as i64,
+                        amount_milli: (self.guard_usp * 1000.0) as i64,
                         flat: false,
                         source: EnergySourceTag::Battle,
                     });
                 }
-                fx.emit(WorldEffect::ApplyStatusEffect {
-                    kind: StatusEffectKind::Shelter,
+                self.shelter(state, view, fx);
+            }
+            Cue::Headbutt => {
+                state.guard_end = 0;
+                fx.emit(WorldEffect::SetGuard { until_ms: 0 });
+                fx.emit(WorldEffect::RemoveBuff {
+                    key: "purrchena_guard",
+                });
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    Elem::Natural,
+                    self.head,
+                    HitSkillKind::Battle,
+                    "purrchena_headbutt",
+                    self.head_poise,
+                )));
+                fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
+                    elem: Elem::Natural,
+                    from_battle: true,
+                    scope: super::TargetScope::PrimaryOnly,
                 });
             }
             Cue::ComboGift => {
-                fx.emit(WorldEffect::TriggerHealProc {
-                    is_combo: true,
-                    target_controller_only: false,
+                let will = f64::from(view.runtime_will);
+                fx.emit(WorldEffect::Heal {
+                    target: super::HealTarget::Team,
+                    amount: self.heal.0 + self.heal.1 * will,
+                    extra_ratio: 0.0,
+                    source: super::HitSkillKind::Combo,
+                });
+                fx.emit(WorldEffect::Heal {
+                    target: super::HealTarget::Controller,
+                    amount: (self.snack.0 + self.snack.1 * will) / 3.0,
+                    extra_ratio: 0.0,
+                    source: super::HitSkillKind::Combo,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
                     "combo",
-                    10.0,
+                    self.combo_poise,
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (self.combo_usp * 1000.0).round() as i64,
+                    amount_milli: (self.combo_usp * 1000.0) as i64,
                     flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
             Cue::UltPunish => {
-                fx.emit(WorldEffect::ApplyStatusEffect {
-                    kind: StatusEffectKind::Weaken,
-                });
+                // Each box has one outcome. Ordinary gifts share the remaining probability.
+                let p = self.prob + self.bonus * f64::from(state.bonus_stacks);
+                state.bonus_stacks = 0;
                 let mut hit = HitOrder::new(
                     Elem::Physical,
-                    self.ult_mult,
+                    3.0 * ((1.0 - p) * self.regular + p * self.special),
                     HitSkillKind::Ultimate,
                     "ultimate",
-                    25.0,
+                    3.0 * ((1.0 - p) * self.poise[0] + p * self.poise[1]),
                 );
                 hit.hit_segments = 3;
+                hit.finishes_ultimate = true;
                 fx.emit(WorldEffect::DealHit(hit));
+                fx.emit(WorldEffect::ApplyBuff(super::BuffRequest::enemy_vuln(
+                    "purrchena_special",
+                    super::ElemFilter::AllSpell,
+                    self.vuln * (1.0 - (1.0 - p).powi(3)),
+                    self.vuln_ms,
+                )));
             }
         }
+    }
+    fn on_fact(
+        &self,
+        state: &mut State,
+        fact: &super::CombatFact,
+        view: WorldView<'_>,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
+    ) {
+        if let super::CombatFact::ControllerAttacked { blocked, .. } = *fact {
+            if blocked && state.guard_end > view.combat_ms {
+                state.blocks = (state.blocks + 1).min(3);
+                self.shelter(state, view, fx);
+            }
+            fx.emit(WorldEffect::OpenComboOpportunity {
+                trigger: self.combo_trigger(),
+                dur_combat_ms: 4000,
+                consumed_stacks: 0,
+                elem: None,
+            });
+        }
+    }
+    fn incoming_modifiers(
+        &self,
+        _state: &State,
+        _now: u64,
+        _recipient: bool,
+        m: &mut super::IncomingModifiers,
+    ) {
+        if self.guard_rate > 0.0 {
+            m.full_hp_guard = Some((self.guard_rate, self.guard_cd));
+        }
+    }
+    fn extra_palette_moves(&self, _view: TeamStaticView, out: &mut Vec<super::PaletteExtraMove>) {
+        out.push(super::PaletteExtraMove {
+            action: crate::combat::api::InstructionActionKind::Battle,
+            form_id: "purrchena_headbutt",
+            variant_key: "purrchena_headbutt",
+            cue_hint_key: "free_followup",
+        });
+    }
+}
+
+impl Kit {
+    fn shelter(&self, state: &State, view: WorldView<'_>, fx: &mut ScopedEffectEmitter<'_, Cue>) {
+        fx.emit(WorldEffect::ApplyBuff(super::BuffRequest::new(
+            "purrchena_guard",
+            super::BuffTarget::AllAllies,
+            super::BuffStat::Shelter,
+            super::ElemFilter::All,
+            self.shelter[usize::from(state.blocks)],
+            state.guard_end - view.combat_ms,
+        )));
     }
 }

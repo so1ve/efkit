@@ -1,15 +1,22 @@
 use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AuraSourceView, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamPanelAura, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, AuraSourceView, BuffRequest, BuffStackMode, CombatFact,
+    CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
+    TargetScope, TeamPanelAura, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct State;
+pub struct State {
+    gravity_until_ms: u64,
+    extra_break: u8,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     BattlePull,
+    BattleExplosion,
     ComboAirborne,
     UltGravityField,
 }
@@ -18,6 +25,9 @@ pub enum Cue {
 pub struct Kit {
     attack_chain: AttackChainSpec,
     battle_mult: f64,
+    pull_mult: f64,
+    heal: f64,
+    heal_scale: f64,
     combo_cd_ms: u64,
     combo_mult: f64,
     combo_usp: f64,
@@ -27,6 +37,28 @@ pub struct Kit {
     vuln_per_break: f64,
     vuln_dur_ms: u64,
     potential: u8,
+}
+
+impl Kit {
+    fn refresh_vulnerability(
+        &self,
+        state: &State,
+        view: WorldView<'_>,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
+    ) {
+        let layers = (view.target_break_stacks + state.extra_break).min(4);
+        let per_break = self.vuln_per_break * (1.0 + f64::from(state.extra_break));
+        let value = self.vuln_base * (1.0 + f64::from(layers) * per_break);
+        fx.emit(WorldEffect::ApplyBuff(
+            BuffRequest::enemy_vuln(
+                "gilberta_gravity_vuln",
+                ElemFilter::AllSpell,
+                value,
+                state.gravity_until_ms - view.combat_ms,
+            )
+            .with_stack_mode(BuffStackMode::Recalculate),
+        ));
+    }
 }
 
 impl OperatorKit for Kit {
@@ -63,8 +95,10 @@ impl OperatorKit for Kit {
 
         Self {
             attack_chain: view.standard_attack_chain(Elem::Natural),
-            battle_mult: bb_val(&bbb, "display_atk_scale_pull", 2.19)
-                + bb_val(&bbb, "atk_scale_explosion", 1.3),
+            battle_mult: bbb["atk_scale_explosion"],
+            pull_mult: bbb["display_atk_scale_pull"] / 4.0,
+            heal: view.talent_val(1, "heal_const", 0.0),
+            heal_scale: view.talent_val(1, "heal_scale", 0.0),
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "atk_scale", 3.15),
             combo_usp: bb_val(&cbb, "usp", 10.0),
@@ -90,8 +124,11 @@ impl OperatorKit for Kit {
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State
+        State::default()
     }
+
+    // Field timers do not distinguish rotation search candidates.
+    fn state_dedup_hash(&self, _: &State, _: u64, _: &mut rustc_hash::FxHasher) {}
 
     fn describe_moves(
         &self,
@@ -108,6 +145,14 @@ impl OperatorKit for Kit {
             Cue::BattlePull,
             view.sp_block(100_000),
         );
+        battle.cues = [
+            (140, Cue::BattlePull),
+            (280, Cue::BattlePull),
+            (420, Cue::BattlePull),
+            (560, Cue::BattlePull),
+            (760, Cue::BattleExplosion),
+        ]
+        .into();
         battle.cue_hint_key = "gather_inflict_natural";
         battle.visual_tag = "inflict";
         battle.elem_hint = Some(Elem::Natural);
@@ -144,17 +189,27 @@ impl OperatorKit for Kit {
 
     fn resolve_cue(
         &self,
-        _state: &mut Self::State,
+        state: &mut Self::State,
         cue: Self::Cue,
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
             Cue::BattlePull => {
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    Elem::Natural,
+                    self.pull_mult,
+                    HitSkillKind::Battle,
+                    "battle",
+                    0.0,
+                )));
+            }
+            Cue::BattleExplosion => {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem: Elem::Natural,
                     from_battle: true,
-                    scope: TargetScope::Aoe,
+                    scope: TargetScope::AllTargets,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Natural,
@@ -165,11 +220,11 @@ impl OperatorKit for Kit {
                 )));
             }
             Cue::ComboAirborne => {
-                fx.emit(WorldEffect::ApplyPhysAnomaly {
-                    kind: PhysAnomalyKind::Break,
-                    applied_cc: true,
+                fx.emit(WorldEffect::PhysicalControl {
+                    kind: super::PhysicalControl::Launch,
+                    duration_ms: 0,
                     from_battle: false,
-                    crush_mult_scale: 1.0,
+                    forced: true,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Natural,
@@ -185,49 +240,85 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltGravityField => {
-                let eff_stacks = if self.potential >= 2 {
-                    (view.target_break_stacks + 1).min(4)
-                } else {
-                    view.target_break_stacks.min(4)
-                };
-                let per_stack = if self.potential >= 2 {
-                    self.vuln_per_break * 2.0
-                } else {
-                    self.vuln_per_break
-                };
-                let vul = self.vuln_base * (1.0 + (eff_stacks as f64) * per_stack);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("gilberta_gravity_vuln",
+                state.gravity_until_ms = view.combat_ms + self.vuln_dur_ms;
+                state.extra_break = u8::from(self.potential >= 2);
+                if view.target_airborne {
+                    fx.emit(WorldEffect::ExtendAirborne {
+                        until_ms: state.gravity_until_ms,
+                    });
+                }
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
+                    "gilberta_gravity_vuln",
                     ElemFilter::AllSpell,
-                    vul,
+                    self.vuln_base,
                     self.vuln_dur_ms,
                 )));
+                if view.target_break_stacks + state.extra_break > 0 {
+                    self.refresh_vulnerability(state, view, fx);
+                }
                 fx.emit(WorldEffect::SetTargetControl {
                     immobilize_ms: 0,
                     slow_ms: self.vuln_dur_ms,
                 });
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem: Elem::Natural,
                     from_battle: false,
-                    scope: TargetScope::Aoe,
+                    scope: TargetScope::AllTargets,
                 });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let mut hit = HitOrder::new(
                     Elem::Natural,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
                     "ultimate",
                     20.0,
-                )));
+                );
+                hit.finishes_ultimate = true;
+                fx.emit(WorldEffect::DealHit(hit));
             }
         }
+        if matches!(cue, Cue::BattleExplosion | Cue::ComboAirborne)
+            && view.target_count >= 2
+            && self.heal > 0.0
+        {
+            fx.emit(WorldEffect::Heal {
+                target: super::HealTarget::ControllerOrLowest,
+                amount: self.heal + self.heal_scale * f64::from(view.runtime_wisd),
+                extra_ratio: 0.0,
+                source: if cue == Cue::ComboAirborne {
+                    super::HitSkillKind::Combo
+                } else {
+                    super::HitSkillKind::Battle
+                },
+            });
+        }
+    }
+
+    fn reacts_immediately(&self, fact: &CombatFact) -> bool {
+        matches!(
+            fact,
+            CombatFact::PhysAnomalyApplied { .. } | CombatFact::TargetLaunched
+        )
     }
 
     fn on_fact(
         &self,
-        _state: &mut Self::State,
+        state: &mut Self::State,
         fact: &CombatFact,
-        _view: WorldView<'_>,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
+        if state.gravity_until_ms > view.combat_ms {
+            match fact {
+                CombatFact::PhysAnomalyApplied { .. } => {
+                    self.refresh_vulnerability(state, view, fx)
+                }
+                CombatFact::TargetLaunched => fx.emit(WorldEffect::ExtendAirborne {
+                    until_ms: state.gravity_until_ms,
+                }),
+                _ => {}
+            }
+        }
         if let CombatFact::ArtsAnomalyApplied { kind, .. } = *fact
             && !matches!(kind, ArtsAnomalyKind::NaturalBurst)
         {

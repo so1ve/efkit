@@ -374,8 +374,10 @@ pub(crate) enum CompiledKitEnum {
     Kay(Box<kay::Kit>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum LocalStateEnum {
+    #[default]
+    Empty,
     Endministrator(<endministrator::Kit as OperatorKit>::State),
     Perlica(<perlica::Kit as OperatorKit>::State),
     ChenQianyu(<chen_qianyu::Kit as OperatorKit>::State),
@@ -743,6 +745,48 @@ impl CompiledKitEnum {
             (Self::Purrchena(k), LocalStateEnum::Purrchena(s)) => k.attack_chain_spec(s, view),
             (Self::Mimino(k), LocalStateEnum::Mimino(s)) => k.attack_chain_spec(s, view),
             (Self::Kay(k), LocalStateEnum::Kay(s)) => k.attack_chain_spec(s, view),
+            _ => unreachable!("mismatched kit/state variant"),
+        }
+    }
+
+    pub(crate) fn incoming_modifiers(&self, state: &LocalStateEnum, now: u64, is_recipient: bool, modifiers: &mut IncomingModifiers) {
+        match (self, state) {
+            (Self::Endministrator(k), LocalStateEnum::Endministrator(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Perlica(k), LocalStateEnum::Perlica(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::ChenQianyu(k), LocalStateEnum::ChenQianyu(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Wulfgard(k), LocalStateEnum::Wulfgard(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Arclight(k), LocalStateEnum::Arclight(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Ember(k), LocalStateEnum::Ember(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Xaihi(k), LocalStateEnum::Xaihi(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Avywenna(k), LocalStateEnum::Avywenna(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Gilberta(k), LocalStateEnum::Gilberta(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Snowshine(k), LocalStateEnum::Snowshine(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Lifeng(k), LocalStateEnum::Lifeng(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Laevatain(k), LocalStateEnum::Laevatain(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Yvonne(k), LocalStateEnum::Yvonne(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::DaPan(k), LocalStateEnum::DaPan(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Akekuri(k), LocalStateEnum::Akekuri(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Catcher(k), LocalStateEnum::Catcher(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Estella(k), LocalStateEnum::Estella(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Fluorite(k), LocalStateEnum::Fluorite(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Antal(k), LocalStateEnum::Antal(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Alesh(k), LocalStateEnum::Alesh(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Ardelia(k), LocalStateEnum::Ardelia(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::LastRite(k), LocalStateEnum::LastRite(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Tangtang(k), LocalStateEnum::Tangtang(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Rossi(k), LocalStateEnum::Rossi(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Pogranichnik(k), LocalStateEnum::Pogranichnik(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::ZhuangFangyi(k), LocalStateEnum::ZhuangFangyi(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Mifu(k), LocalStateEnum::Mifu(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Arcane(k), LocalStateEnum::Arcane(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Camille(k), LocalStateEnum::Camille(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Typhoeus(k), LocalStateEnum::Typhoeus(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Liino(k), LocalStateEnum::Liino(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Si(k), LocalStateEnum::Si(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::ArgentFlow(k), LocalStateEnum::ArgentFlow(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Purrchena(k), LocalStateEnum::Purrchena(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Mimino(k), LocalStateEnum::Mimino(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
+            (Self::Kay(k), LocalStateEnum::Kay(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),
             _ => unreachable!("mismatched kit/state variant"),
         }
     }
@@ -1127,6 +1171,47 @@ impl CompiledKitEnum {
                 k.resolve_cue(s, c, view, &mut scoped);
             }
             _ => unreachable!("mismatched kit/state/cue variant"),
+        }
+    }
+
+    pub(crate) fn reacts_immediately(&self, fact: &CombatFact) -> bool {
+        match self {
+            Self::Endministrator(k) => k.reacts_immediately(fact),
+            Self::Perlica(k) => k.reacts_immediately(fact),
+            Self::ChenQianyu(k) => k.reacts_immediately(fact),
+            Self::Wulfgard(k) => k.reacts_immediately(fact),
+            Self::Arclight(k) => k.reacts_immediately(fact),
+            Self::Ember(k) => k.reacts_immediately(fact),
+            Self::Xaihi(k) => k.reacts_immediately(fact),
+            Self::Avywenna(k) => k.reacts_immediately(fact),
+            Self::Gilberta(k) => k.reacts_immediately(fact),
+            Self::Snowshine(k) => k.reacts_immediately(fact),
+            Self::Lifeng(k) => k.reacts_immediately(fact),
+            Self::Laevatain(k) => k.reacts_immediately(fact),
+            Self::Yvonne(k) => k.reacts_immediately(fact),
+            Self::DaPan(k) => k.reacts_immediately(fact),
+            Self::Akekuri(k) => k.reacts_immediately(fact),
+            Self::Catcher(k) => k.reacts_immediately(fact),
+            Self::Estella(k) => k.reacts_immediately(fact),
+            Self::Fluorite(k) => k.reacts_immediately(fact),
+            Self::Antal(k) => k.reacts_immediately(fact),
+            Self::Alesh(k) => k.reacts_immediately(fact),
+            Self::Ardelia(k) => k.reacts_immediately(fact),
+            Self::LastRite(k) => k.reacts_immediately(fact),
+            Self::Tangtang(k) => k.reacts_immediately(fact),
+            Self::Rossi(k) => k.reacts_immediately(fact),
+            Self::Pogranichnik(k) => k.reacts_immediately(fact),
+            Self::ZhuangFangyi(k) => k.reacts_immediately(fact),
+            Self::Mifu(k) => k.reacts_immediately(fact),
+            Self::Arcane(k) => k.reacts_immediately(fact),
+            Self::Camille(k) => k.reacts_immediately(fact),
+            Self::Typhoeus(k) => k.reacts_immediately(fact),
+            Self::Liino(k) => k.reacts_immediately(fact),
+            Self::Si(k) => k.reacts_immediately(fact),
+            Self::ArgentFlow(k) => k.reacts_immediately(fact),
+            Self::Purrchena(k) => k.reacts_immediately(fact),
+            Self::Mimino(k) => k.reacts_immediately(fact),
+            Self::Kay(k) => k.reacts_immediately(fact),
         }
     }
 

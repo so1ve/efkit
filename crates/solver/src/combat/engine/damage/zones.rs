@@ -29,26 +29,62 @@ pub fn upsert_buff(
     let now = world.clock.combat_ms;
     let exp = now + req.dur_combat_ms;
     let elapsed_now = world.clock.elapsed_ms;
-    let collapse_across_owners = matches!(
-        req.stack_mode,
-        BuffStackMode::SharedAura | BuffStackMode::SharedStack { .. }
-    ) && req.target != BuffTarget::OtherAllies;
 
+    let independent = if let BuffStackMode::Independent { max_stacks } = req.stack_mode {
+        let mut count = 0;
+        let oldest = world
+            .buffs
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| {
+                b.key == req.key && b.owner_slot == owner_slot && b.expires_combat_ms > now
+            })
+            .inspect(|_| count += 1)
+            .min_by_key(|(_, b)| b.expires_combat_ms)
+            .map(|(i, _)| i);
+        if count >= max_stacks {
+            world.buffs.remove(oldest.unwrap());
+        }
+        Some(count.min(max_stacks - 1))
+    } else {
+        None
+    };
     let eff_value: f64;
-    if let Some(existing) = world
-        .buffs
-        .iter_mut()
-        .find(|b| b.key == req.key && (collapse_across_owners || b.owner_slot == owner_slot))
-    {
+    if let Some(existing) = world.buffs.iter_mut().find(|b| {
+        independent.is_none()
+            && b.key == req.key
+            && b.owner_slot == owner_slot
+            && (!matches!(req.target, BuffTarget::Slot(_)) || b.target == req.target)
+            && (req.stack_mode != BuffStackMode::SharedAura
+                || (b.target == req.target && b.elem_filter == req.elem_filter))
+    }) {
         let alive = existing.expires_combat_ms > now;
         match req.stack_mode {
-            BuffStackMode::OwnerRefresh => {
+            BuffStackMode::Independent { .. } => unreachable!(),
+            BuffStackMode::Recalculate => {
+                existing.value = req.value;
+                existing.expires_combat_ms = exp;
+                let recalc_val = existing.value;
+                if let Some(trace) = trace {
+                    let owner_fslot = world.formation_slot(owner_slot);
+                    let span_key = format!("{}_{}", req.key, owner_fslot);
+                    if let Some(live_span) = trace
+                        .buff_spans
+                        .iter_mut()
+                        .rev()
+                        .find(|sp| sp.key == span_key && sp.end_combat_ms >= now)
+                    {
+                        live_span.value = recalc_val;
+                    }
+                }
+                return;
+            }
+            BuffStackMode::OwnerRefresh | BuffStackMode::SharedAura => {
                 existing.stacks = 1;
                 existing.value = req.value;
                 existing.owner_slot = owner_slot;
             }
-            BuffStackMode::OwnerStack { max_stacks }
-            | BuffStackMode::SharedStack { max_stacks } => {
+            BuffStackMode::OwnerStack { max_stacks } => {
                 existing.stacks = if alive {
                     (existing.stacks + 1).min(max_stacks.max(1))
                 } else {
@@ -57,15 +93,13 @@ pub fn upsert_buff(
                 existing.value = req.value * (existing.stacks as f64);
                 existing.owner_slot = owner_slot;
             }
-            BuffStackMode::SharedAura => {
-                if !collapse_across_owners || !alive || req.value >= existing.value {
-                    existing.value = req.value;
-                    existing.owner_slot = owner_slot;
-                }
-                existing.stacks = 1;
-            }
         }
+        existing.stat = req.stat;
+        existing.target = req.target;
+        existing.stack_mode = req.stack_mode;
+        existing.consume_on = req.consume_on;
         existing.elem_filter = req.elem_filter;
+        existing.duration_combat_ms = req.dur_combat_ms.min(u32::MAX as u64) as u32;
         existing.expires_combat_ms = if alive {
             existing.expires_combat_ms.max(exp)
         } else {
@@ -73,6 +107,7 @@ pub fn upsert_buff(
         };
         eff_value = existing.value;
     } else {
+        assert_ne!(req.stack_mode, BuffStackMode::Recalculate);
         eff_value = req.value;
         world.buffs.push(BuffEntry {
             key: req.key,
@@ -84,21 +119,27 @@ pub fn upsert_buff(
             stacks: 1,
             stack_mode: req.stack_mode,
             consume_on: req.consume_on,
+            duration_combat_ms: req.dur_combat_ms.min(u32::MAX as u64) as u32,
             expires_combat_ms: exp,
         });
     }
 
     if let Some(trace) = trace {
         let owner_fslot = world.formation_slot(owner_slot);
-        let span_key = if collapse_across_owners {
-            req.key.to_string()
+        let span_key = if let Some(index) = independent {
+            format!("{}_{}_{}_{}", req.key, owner_fslot, now, index)
+        } else if let BuffTarget::Slot(i) = req.target {
+            format!("{}_{}_to_{}", req.key, owner_fslot, world.formation_slot(i))
+        } else if let ElemFilter::Exact(e) = req.elem_filter
+            && req.stack_mode == BuffStackMode::SharedAura
+        {
+            format!("{}_{}_{}", req.key, owner_fslot, e.idx())
         } else {
             format!("{}_{}", req.key, owner_fslot)
         };
         let cat = match req.stat {
             BuffStat::Vuln | BuffStat::ConductOmni => BuffCategory::Vuln,
             BuffStat::Amp => BuffCategory::Amp,
-            BuffStat::ResShred => BuffCategory::Shred,
             _ => BuffCategory::Buff,
         };
         if let Some(live_span) = trace
@@ -111,6 +152,9 @@ pub fn upsert_buff(
                 live_span.end_combat_ms = exp;
                 live_span.end_elapsed_ms = elapsed_now + (exp - now);
             }
+            live_span.stat = req.stat.api_kind();
+            live_span.category = cat;
+            live_span.scope = req.target.scope();
             live_span.value = eff_value;
         } else {
             trace.buff_spans.push(BuffCoverageSpan {
@@ -174,8 +218,17 @@ pub(super) fn accumulate_hit_zones(
     clear_expired_weapon_state(&mut world.active_slots_mut()[slot_idx].weapon_rt, now);
 
     let mut runtime_atk_pct = r.permanent_atk_pct;
+    let sw = world.health(slot_idx);
+    if sw.shield_until_ms > now && sw.shield > 0.0 {
+        runtime_atk_pct += sw.shield_atk;
+    }
     let mut extra_crit_rate = hit.extra_crit_rate;
     let mut extra_crit_dmg = hit.extra_crit_dmg;
+    if world.target.primary.is_frozen(now) {
+        extra_crit_dmg += 2.0 * panel.cold_crit_dmg;
+    } else if world.target.primary.active_inflict_elem() == Some(Elem::Cryst) {
+        extra_crit_dmg += panel.cold_crit_dmg;
+    }
 
     let mut team_slots = [None; 4];
     let team_len = squad.len().min(4);
@@ -191,9 +244,11 @@ pub(super) fn accumulate_hit_zones(
         len: team_len,
         slots: team_slots,
     };
+    let event = world.gear_event();
     let pre_gear = gear_pre_buff_hit_stats(&GearPreBuffCtx {
+        event,
         attacker_slot: slot_idx,
-        now_ms: now,
+        hit_elem,
         weapon_passive: &panel.weapon_passive,
         weapon_state: &world.active_slots()[slot_idx].weapon_rt,
         suit_passive: &panel.suit_passive,
@@ -212,6 +267,14 @@ pub(super) fn accumulate_hit_zones(
     let is_staggered = world.target.stagger_until_ms > now;
     let mut trace = HitZoneTrace::default();
 
+    if world.target.conditions.target_below_half_hp && panel.low_hp_dmg_bonus > 0.0 {
+        dmg_bonus += panel.low_hp_dmg_bonus;
+        if trace_enabled {
+            trace
+                .dmg_sources
+                .push(mod_src("low_hp_dmg", panel.low_hp_dmg_bonus));
+        }
+    }
     if is_staggered && r.broken_dmg_bonus > 0.0 {
         dmg_bonus += r.broken_dmg_bonus;
         if trace_enabled {
@@ -291,26 +354,22 @@ pub(super) fn accumulate_hit_zones(
             .res_sources
             .push(mod_src("ignore_res", -hit.ignore_res));
     }
-    let mut gear_team_others_atk = 0.0_f64;
-    let mut team_others_dmg = 0.0_f64;
-    let mut team_others_key: Option<&'static str> = None;
-    let mut consumed_next_combo = false;
+    if let Some((key, value)) = hit.cast_bonus {
+        dmg_bonus += value;
+        if trace_enabled {
+            trace.dmg_sources.push(mod_src(key, value));
+            trace.active_coverages.push(key.to_string());
+        }
+    }
     let mut has_conduct_omni = false;
 
-    for b in &world.buffs {
-        if b.expires_combat_ms <= now || !b.target.applies_to_slot(b.owner_slot, slot_u8) {
+    for b in world.effective_buffs(slot_u8) {
+        if matches!(b.consume_on, BuffConsumeOn::NextCast(_)) {
             continue;
         }
         let elem_ok = b.elem_filter.matches(hit_elem);
         match b.stat {
-            BuffStat::AtkPct => {
-                if b.target == BuffTarget::OtherAllies && b.stack_mode == BuffStackMode::SharedAura
-                {
-                    gear_team_others_atk = gear_team_others_atk.max(b.value);
-                } else {
-                    runtime_atk_pct += b.value;
-                }
-            }
+            BuffStat::AtkPct => runtime_atk_pct += b.value,
             BuffStat::CritRate => {
                 extra_crit_rate += b.value;
             }
@@ -320,31 +379,19 @@ pub(super) fn accumulate_hit_zones(
             BuffStat::DmgBonus(mask) => {
                 let skill_ok = mask == SkillMask::ALL || (!is_reaction && mask.matches(hit.kind));
                 if elem_ok && skill_ok {
-                    if b.target == BuffTarget::OtherAllies
-                        && b.stack_mode == BuffStackMode::SharedAura
-                    {
-                        if b.value > team_others_dmg {
-                            team_others_dmg = b.value;
-                            team_others_key = Some(b.key);
-                        }
-                    } else {
-                        dmg_bonus += b.value;
-                        if b.consume_on == BuffConsumeOn::NextComboHit {
-                            consumed_next_combo = true;
-                        }
-                        if trace_enabled {
-                            trace.dmg_sources.push(ModifierSourceEntry {
-                                key: b.key.to_string(),
-                                value: b.value,
-                                stacks: (b.stacks > 1).then_some(b.stacks),
-                                elem: match b.elem_filter {
-                                    ElemFilter::Exact(e) => Some(e),
-                                    _ => None,
-                                },
-                            });
-                            if b.target == BuffTarget::AllAllies {
-                                trace.active_coverages.push(b.key.to_string());
-                            }
+                    dmg_bonus += b.value;
+                    if trace_enabled {
+                        trace.dmg_sources.push(ModifierSourceEntry {
+                            key: b.key.to_string(),
+                            value: b.value,
+                            stacks: (b.stacks > 1).then_some(b.stacks),
+                            elem: match b.elem_filter {
+                                ElemFilter::Exact(e) => Some(e),
+                                _ => None,
+                            },
+                        });
+                        if matches!(b.target, BuffTarget::AllAllies | BuffTarget::OtherAllies) {
+                            trace.active_coverages.push(b.key.to_string());
                         }
                     }
                 }
@@ -367,32 +414,16 @@ pub(super) fn accumulate_hit_zones(
                 }
             }
             BuffStat::Vuln => {
+                let value = b.value;
                 if elem_ok {
-                    vuln += b.value;
+                    vuln += value;
                     if let ElemFilter::Exact(e) = b.elem_filter {
-                        elem_specific_vuln[e.idx()] += b.value;
+                        elem_specific_vuln[e.idx()] += value;
                     }
                     if trace_enabled {
                         trace.vuln_sources.push(ModifierSourceEntry {
                             key: b.key.to_string(),
-                            value: b.value,
-                            stacks: (b.stacks > 1).then_some(b.stacks),
-                            elem: match b.elem_filter {
-                                ElemFilter::Exact(e) => Some(e),
-                                _ => None,
-                            },
-                        });
-                        trace.active_coverages.push(b.key.to_string());
-                    }
-                }
-            }
-            BuffStat::ResShred => {
-                if elem_ok {
-                    shred += b.value;
-                    if trace_enabled {
-                        trace.res_sources.push(ModifierSourceEntry {
-                            key: b.key.to_string(),
-                            value: -b.value,
+                            value,
                             stacks: (b.stacks > 1).then_some(b.stacks),
                             elem: match b.elem_filter {
                                 ElemFilter::Exact(e) => Some(e),
@@ -406,45 +437,52 @@ pub(super) fn accumulate_hit_zones(
             BuffStat::ConductOmni => {
                 has_conduct_omni = true;
             }
-            BuffStat::ArtsIntensity
+            BuffStat::IgnoreRes => {
+                if elem_ok {
+                    shred += b.value;
+                    if trace_enabled {
+                        trace.res_sources.push(mod_src(b.key, -b.value));
+                    }
+                }
+            }
+            BuffStat::FinalStrike { .. }
+            | BuffStat::BurstTaken
+            | BuffStat::ArtsIntensity
             | BuffStat::AllAttrPct
+            | BuffStat::DefensePct
+            | BuffStat::HealOutput
+            | BuffStat::Shelter
             | BuffStat::DmgReduction
             | BuffStat::CrushScale => {}
         }
     }
 
-    runtime_atk_pct += gear_team_others_atk;
-    if team_others_dmg > 0.0 {
-        dmg_bonus += team_others_dmg;
-        if trace_enabled && let Some(key) = team_others_key {
-            trace.dmg_sources.push(mod_src(key, team_others_dmg));
-            trace.active_coverages.push(key.to_string());
-        }
-    }
-    if consumed_next_combo {
-        world
-            .buffs
-            .retain(|b| !(b.owner_slot == slot_u8 && b.consume_on == BuffConsumeOn::NextComboHit));
-    }
-
+    let cold = world.target.primary.active_inflict_elem() == Some(Elem::Cryst)
+        || world.target.primary.is_frozen(now);
     let target_break_stacks = world.target.break_stacks;
     let sw = &mut world.active_slots_mut()[slot_idx];
     let hit_gear = gear_post_buff_hit_dmg_mods(
         &GearHitCtx {
-            now_ms: now,
+            event,
             hit_elem,
             hit_kind: hit.kind,
             is_reaction,
             target_break_stacks,
+            cold,
+            weapon_stacks: hit.weapon_stacks,
             weapon_passive: &panel.weapon_passive,
             suit_passive: &panel.suit_passive,
         },
         &mut sw.weapon_rt,
         &sw.suit_rt,
     );
-    dmg_bonus += hit_gear.dmg_bonus;
+    dmg_bonus += hit_gear.dmg_bonus + pre_gear.damage.dmg_bonus;
     if trace_enabled {
-        for &(key, add) in hit_gear.trace_entries() {
+        for &(key, add) in hit_gear
+            .trace_entries()
+            .iter()
+            .chain(pre_gear.damage.trace_entries())
+        {
             trace.dmg_sources.push(mod_src(key, add));
         }
     }
@@ -468,6 +506,17 @@ pub(super) fn accumulate_hit_zones(
     }
 
     let mut status_taken = 0.0;
+    for att in &world.target.attachments {
+        if let Some((filter, value)) = att.status_taken
+            && filter.matches(hit_elem)
+        {
+            status_taken += value;
+            if trace_enabled && value > 0.0 {
+                trace.vuln_sources.push(mod_src(att.key, value));
+                trace.active_coverages.push(att.key.to_string());
+            }
+        }
+    }
     if hit_elem == Elem::Physical && world.target.fracture_until_ms > now {
         status_taken += world.target.fracture_vuln;
         if trace_enabled {
@@ -483,27 +532,19 @@ pub(super) fn accumulate_hit_zones(
             trace.vuln_sources.push(ModifierSourceEntry {
                 key: "status_conduct".to_string(),
                 value: world.target.conduct_vuln,
-                stacks: Some(world.target.conduct_level),
+                stacks: Some(world.target.primary.conduct_level),
                 elem: None,
             });
             trace.active_coverages.push("status_conduct".to_string());
         }
     }
-    if hit_elem == Elem::Fire && world.target.primary.is_burning(now) {
-        status_taken += world.target.burning_vuln;
-        if trace_enabled {
-            trace
-                .vuln_sources
-                .push(mod_src("status_burning", world.target.burning_vuln));
-            trace.active_coverages.push("status_burning".to_string());
-        }
-    }
-    if world.target.primary.is_corrupt(now) && world.target.corrupt_shred > 0.0 {
-        shred += world.target.corrupt_shred;
+    let corrupt_shred = world.target.corrupt_shred(now);
+    if corrupt_shred > 0.0 {
+        shred += corrupt_shred;
         if trace_enabled {
             trace
                 .res_sources
-                .push(mod_src("status_corrupt", -world.target.corrupt_shred));
+                .push(mod_src("status_corrupt", -corrupt_shred));
             trace.active_coverages.push("status_corrupt".to_string());
         }
     }

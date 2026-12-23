@@ -25,7 +25,7 @@ pub(super) fn snapshot_enemy_badges(world: &WorldState) -> Vec<EnemyBadgeEntry> 
     }
     if primary.is_conduct(now) {
         out.push(EnemyBadgeEntry::Conduct {
-            level: world.target.conduct_level,
+            level: world.target.primary.conduct_level,
         });
     }
     if primary.is_frozen(now) {
@@ -33,7 +33,7 @@ pub(super) fn snapshot_enemy_badges(world: &WorldState) -> Vec<EnemyBadgeEntry> 
     }
     if primary.is_corrupt(now) {
         out.push(EnemyBadgeEntry::Corrupt {
-            shred: world.target.corrupt_shred,
+            shred: world.target.corrupt_shred(now),
         });
     }
     if world.target.fracture_until_ms > now {
@@ -81,13 +81,18 @@ pub(super) fn snapshot_covered_buffs(world: &WorldState, slot_u8: u8, elem: Elem
                 | BuffStat::Amp
                 | BuffStat::CritRate
                 | BuffStat::CritDmg
-                | BuffStat::Vuln
-                | BuffStat::ResShred => {
+                | BuffStat::IgnoreRes
+                | BuffStat::FinalStrike { .. }
+                | BuffStat::BurstTaken
+                | BuffStat::Vuln => {
                     b.target.applies_to_slot(b.owner_slot, slot_u8) && b.elem_filter.matches(elem)
                 }
                 BuffStat::ConductOmni => world.target.primary.is_conduct(now),
                 BuffStat::ArtsIntensity
                 | BuffStat::AllAttrPct
+                | BuffStat::HealOutput
+                | BuffStat::DefensePct
+                | BuffStat::Shelter
                 | BuffStat::DmgReduction
                 | BuffStat::CrushScale => false,
             }
@@ -140,7 +145,8 @@ impl<'a> SimStepper<'a> {
                 ("hold_custom_duration", dur)
             }
             HoldKind::EndTakeover => {
-                self.world.forced_controller = None;
+                self.ctx
+                    .end_takeover(&mut self.world, observers.trace_mut());
                 ("hold_end_takeover", 0u64)
             }
         };
@@ -160,22 +166,15 @@ impl<'a> SimStepper<'a> {
                 HoldKind::MaxStacks => {
                     world.target.primary.inflict_stacks >= 4 || world.target.break_stacks >= 4
                 }
-                HoldKind::PoolSettle => {
-                    had_active_pool
-                        && (pools_done > base_pools
-                            || world
-                                .target
-                                .damage_pools
-                                .iter()
-                                .all(|p| p.expires_combat_ms <= world.clock.combat_ms))
-                }
+                HoldKind::PoolSettle => pools_done > base_pools,
                 HoldKind::CustomDuration => false,
                 HoldKind::EndTakeover => true,
             }
         };
 
         let mut satisfied = matches!(hk, HoldKind::CustomDuration | HoldKind::EndTakeover);
-        let immediate_no_pool = matches!(hk, HoldKind::PoolSettle) && !had_active_pool;
+        let immediate_no_pool =
+            matches!(hk, HoldKind::PoolSettle) && !had_active_pool && !self.ctx.has_pending_pool();
         while !immediate_no_pool && self.world.clock.combat_ms < cap_ms {
             if check_hold_done(&self.world, self.ctx.pools_settled_completed) {
                 satisfied = true;

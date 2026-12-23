@@ -87,6 +87,7 @@ pub(super) fn record_hit_trace(
                 runtime_atk: ctx.runtime_atk,
                 skill_multiplier: ctx.hit.mult,
                 level_coeff: ctx.level_coeff,
+                link_mult: ctx.hit.link_mult,
                 arts_intensity_mult: ctx.arts_mult,
                 crit_mult: ctx.crit_mult,
                 dmg_bonus_mult: ctx.dmg_bonus_mult,

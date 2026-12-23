@@ -1,14 +1,14 @@
 use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PanelAccum, ScopedEffectEmitter, SelfPanelView, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
+    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId,
+    OperatorKit, PanelAccum, ScopedEffectEmitter, SelfPanelView, StartView, TargetScope,
+    TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct State {
-    pub p3_stacks: u8,
-    pub p3_expires_ms: u64,
-}
+pub struct State;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
@@ -26,7 +26,7 @@ pub struct Kit {
     combo_usp: f64,
     conduct_dur_ms: u64,
     conduct_enh: f64,
-    elite: u8,
+    bounce: bool,
     potential: u8,
     ult_cd_ms: u64,
     ult_mult: f64,
@@ -39,8 +39,8 @@ impl OperatorKit for Kit {
     type Cue = Cue;
 
     fn modify_panel(view: SelfPanelView<'_>, accum: &mut PanelAccum) {
-        if view.elite >= 1 {
-            accum.broken_dmg_bonus += if view.elite >= 2 { 0.30 } else { 0.20 };
+        if let Some(talent) = view.catalog_op.talent_bb(0, view.elite) {
+            accum.broken_dmg_bonus += talent["dmg"];
         }
     }
 
@@ -57,7 +57,7 @@ impl OperatorKit for Kit {
             combo_usp: bb_val(&cbb, "usp", 10.0),
             conduct_dur_ms: (bb_val(&cbb, "duration", 5.0) * 1000.0).round() as u64,
             conduct_enh: bb_val(&cbb, "extra_scaling", 1.0),
-            elite: view.elite,
+            bounce: view.op.talent_bb(1, view.elite).is_some(),
             potential: view.potential,
             ult_cd_ms: view.ult_cd_ms(),
             ult_mult: bb_val(&ubb, "atk_scale", 10.0),
@@ -78,23 +78,7 @@ impl OperatorKit for Kit {
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State::default()
-    }
-
-    fn state_dedup_hash(
-        &self,
-        state: &Self::State,
-        now_ms: u64,
-        hasher: &mut rustc_hash::FxHasher,
-    ) {
-        use std::hash::Hash;
-        let live_stacks = if state.p3_expires_ms > now_ms {
-            state.p3_stacks
-        } else {
-            0
-        };
-        live_stacks.hash(hasher);
-        hash_remain_bucket(state.p3_expires_ms, now_ms, hasher);
+        State
     }
 
     fn describe_moves(
@@ -147,7 +131,7 @@ impl OperatorKit for Kit {
 
     fn resolve_cue(
         &self,
-        state: &mut Self::State,
+        _state: &mut Self::State,
         cue: Self::Cue,
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
@@ -155,9 +139,10 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattlePulse => {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem: Elem::Pulse,
                     from_battle: true,
-                    scope: TargetScope::Aoe,
+                    scope: TargetScope::AllTargets,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Pulse,
@@ -168,34 +153,21 @@ impl OperatorKit for Kit {
                 )));
             }
             Cue::ComboFlash => {
-                let mut mult = self.combo_mult;
-                if view.target_break_stacks > 0 && self.elite >= 2 {
-                    mult *= 1.5;
-                }
-                if self.potential >= 3 {
-                    let prev = if state.p3_expires_ms > view.combat_ms {
-                        state.p3_stacks
-                    } else {
-                        0
-                    };
-                    state.p3_stacks = (prev + 1).min(2);
-                    state.p3_expires_ms = view.combat_ms + 5_000;
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("perlica_p3_atk",
-                        0.20 * (state.p3_stacks as f64),
-                        5_000,
-                    )));
-                }
                 fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                     kind: ArtsAnomalyKind::Conduct,
-                    dur_ms: self.conduct_dur_ms,
+                    duration: Some(self.conduct_dur_ms),
                     enh_rate: self.conduct_enh,
-                    extra_levels: 0,
+                    level: 1,
                     from_battle: false,
-                    scope: TargetScope::Single,
+                    scope: if self.bounce && view.target_break_stacks > 0 {
+                        TargetScope::AllTargets
+                    } else {
+                        TargetScope::PrimaryOnly
+                    },
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Pulse,
-                    mult,
+                    self.combo_mult,
                     HitSkillKind::Combo,
                     "combo",
                     10.0,
@@ -215,6 +187,7 @@ impl OperatorKit for Kit {
                     20.0,
                 );
                 hit.is_anchor_payoff = true;
+                hit.finishes_ultimate = true;
                 hit.extra_crit_rate = self.ult_extra_crit;
                 fx.emit(WorldEffect::DealHit(hit));
             }
@@ -225,9 +198,22 @@ impl OperatorKit for Kit {
         &self,
         _state: &mut Self::State,
         fact: &CombatFact,
-        _view: WorldView<'_>,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
+        if let CombatFact::ArtsAnomalyApplied {
+            source_slot,
+            kind: ArtsAnomalyKind::Conduct,
+            ..
+        } = *fact
+            && source_slot == view.my_slot
+            && self.potential >= 3
+        {
+            fx.emit(WorldEffect::ApplyBuff(
+                BuffRequest::self_atk("perlica_p3_atk", 0.2, 5000)
+                    .with_stack_mode(super::BuffStackMode::OwnerStack { max_stacks: 2 }),
+            ));
+        }
         if matches!(fact, CombatFact::FinalStrikeImpact { .. }) {
             fx.emit(WorldEffect::OpenComboOpportunity {
                 trigger: ComboTriggerKind::FinalStrike,

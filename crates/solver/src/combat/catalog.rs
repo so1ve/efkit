@@ -14,6 +14,16 @@ pub enum BbModOp {
     Set,
 }
 
+impl BbModOp {
+    pub fn apply(self, base: f64, value: f64) -> f64 {
+        match self {
+            Self::Add => base + value,
+            Self::Mul => base * value,
+            Self::Set => value,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BattleConst {
@@ -193,30 +203,16 @@ impl CatalogOperator {
         }
         let idx = (level.saturating_sub(1) as usize).min(sub.levels.len() - 1);
         let mut out = sub.levels[idx].clone();
-        if potential > 0 {
-            for p in &self.potentials {
-                if p.level > potential {
-                    continue;
-                }
-                for m in &p.bb_mods {
-                    if m.slot != slot {
-                        continue;
-                    }
-                    match m.op {
-                        BbModOp::Add => {
-                            let cur = out.get(&m.key).copied().unwrap_or(0.0);
-                            out.insert(m.key.clone(), cur + m.value);
-                        }
-                        BbModOp::Mul => {
-                            if let Some(val) = out.get_mut(&m.key) {
-                                *val *= m.value;
-                            }
-                        }
-                        BbModOp::Set => {
-                            out.insert(m.key.clone(), m.value);
-                        }
-                    }
-                }
+        for m in self
+            .potentials
+            .iter()
+            .filter(|p| p.level <= potential)
+            .flat_map(|p| &p.bb_mods)
+            .filter(|m| m.slot == slot)
+        {
+            if m.op != BbModOp::Mul || out.contains_key(&m.key) {
+                let value = out.entry(m.key.clone()).or_default();
+                *value = m.op.apply(*value, m.value);
             }
         }
         out
@@ -252,50 +248,102 @@ impl CatalogOperator {
         chosen.map(|t| &t.bb)
     }
 
+    pub fn finisher_mult(&self, level: u8) -> Option<f64> {
+        let power = self
+            .skills
+            .attack
+            .sub_skills
+            .iter()
+            .find(|s| s.id == "power_attack")?;
+        let index = usize::from(level.saturating_sub(1)).min(11);
+        power.levels.get(index)?.get("atk_scale").copied()
+    }
+
+    pub fn attack_stages(&self, level: u8) -> impl Iterator<Item = (f64, u8, f64, f64)> + '_ {
+        let index = usize::from(level.saturating_sub(1)).min(11);
+        let skills = &self.skills.attack.sub_skills;
+        skills.iter().filter_map(move |sub| {
+            sub.id.strip_prefix("attack")?.parse::<u8>().ok()?;
+            let bb = &sub.levels[index];
+            let get = |key: &str| bb.get(key).copied();
+            // A suffixed variant is another projectile in the same stage.
+            // Only one of these projectiles can hit the same target.
+            let variants = skills
+                .iter()
+                .any(|s| s.id.split_once('_').is_some_and(|(id, _)| id == sub.id));
+            let scales = |level: &FxHashMap<String, f64>| {
+                let val = |key: &str| level.get(key).copied();
+                let first = val("atk_scale")
+                    .or_else(|| val("atk_scale_1"))
+                    .or_else(|| val("atk_scale1"));
+                let total = if variants {
+                    first.unwrap()
+                } else {
+                    val("atk_scale_display")
+                        .or_else(|| val("display_atk_scale"))
+                        .or(first)
+                        .unwrap()
+                };
+                (
+                    total,
+                    first,
+                    val("atk_scale_2").or_else(|| val("atk_scale2")),
+                )
+            };
+            let (total, first, _) = scales(bb);
+            // A displayed aggregate cannot be smaller than its first hit.
+            let mult = total.max(first.unwrap_or_default());
+            // Rounded single-hit scales vary in precision by rank. Infer the
+            // number of hits once from the highest rank for every skill level.
+            let hits = match scales(sub.levels.last().unwrap()) {
+                (total, Some(a), Some(b)) => 1 + ((total - a) / b).round().max(1.0) as u8,
+                (total, Some(a), None) => (total / a).round().max(1.0) as u8,
+                _ => 1,
+            };
+            Some((
+                mult,
+                hits,
+                get("poise")
+                    .or_else(|| get("attack_poise"))
+                    .unwrap_or_default(),
+                get("atb").unwrap_or_default(),
+            ))
+        })
+    }
+
     pub fn standard_attack_compile(&self, level: u8) -> (f64, f64, f64, u8, f64, bool) {
-        let lv_idx = (level.saturating_sub(1) as usize).min(11);
         let mut mult = 0.0;
         let mut poise = 17.0;
         let mut atb = 19.0;
-        let mut segments = 0u8;
-        let mut plunge_mult = 1.8;
-        for sub in &self.skills.attack.sub_skills {
-            let sbb = sub.levels.get(lv_idx);
-            let get = |k: &str| sbb.and_then(|m| m.get(k)).copied();
-            if sub.id.contains("plunging") {
-                plunge_mult = get("display_atk_scale")
-                    .or_else(|| get("atk_scale"))
-                    .unwrap_or(1.8);
-                continue;
-            }
-            if sub.id.contains("power") {
-                continue;
-            }
-            if sub.id.starts_with("attack") {
-                segments = segments.saturating_add(1);
-            }
-            mult += get("display_atk_scale")
-                .or_else(|| get("atk_scale"))
-                .unwrap_or(0.0);
-            if let Some(p) = get("poise").or_else(|| get("attack_poise"))
-                && p > 0.0
-            {
+        let mut segments = 0;
+        for (scale, _, p, a) in self.attack_stages(level) {
+            mult += scale;
+            segments += 1;
+            if p > 0.0 {
                 poise = p;
             }
-            if let Some(a) = get("atb")
-                && a > 0.0
-            {
+            if a > 0.0 {
                 atb = a;
             }
         }
-        if segments == 0 {
-            segments = 4;
-        }
-        if mult <= 0.0 {
-            mult = 3.2;
-        }
-        let is_phys = self.skills.attack.deals_phys;
-        (mult, poise, atb, segments, plunge_mult, is_phys)
+        let plunge_mult = self
+            .skills
+            .attack
+            .sub_skills
+            .iter()
+            .find(|s| s.id.contains("plunging"))
+            .and_then(|sub| sub.levels.get(usize::from(level.saturating_sub(1)).min(11)))
+            .and_then(|bb| bb.get("display_atk_scale").or_else(|| bb.get("atk_scale")))
+            .copied()
+            .unwrap_or(1.8);
+        (
+            mult,
+            poise,
+            atb,
+            segments,
+            plunge_mult,
+            self.skills.attack.deals_phys,
+        )
     }
 }
 
@@ -555,6 +603,10 @@ pub struct CatalogEnemy {
     pub def: f64,
     pub poise: f64,
     pub break_atb: f64,
+    #[serde(default)]
+    pub poise_knots: Vec<f64>,
+    pub stagger_seconds: Option<f64>,
+    pub finisher_scale: Option<f64>,
     pub res: ElemResMap,
     pub hp_by_level: Vec<f64>,
 }

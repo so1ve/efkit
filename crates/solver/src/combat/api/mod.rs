@@ -141,6 +141,14 @@ pub enum TierKey {
 }
 
 impl TierKey {
+    pub const fn charge_cushion(self) -> f64 {
+        match self {
+            Self::Easy => 0.09,
+            Self::Standard => 0.04,
+            Self::Limit => 0.0,
+        }
+    }
+
     pub const fn safety_margin_ms(self) -> u64 {
         match self {
             TierKey::Easy => 1000,
@@ -259,6 +267,8 @@ pub enum BuffStatKind {
     DmgBonus,
     Amp,
     DmgReduction,
+    DefensePct,
+    HealOutput,
     Vuln,
     ResShred,
     CritRate,
@@ -269,6 +279,7 @@ pub enum BuffStatKind {
     CrushScale,
     DamagePool,
     Field,
+    Link,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

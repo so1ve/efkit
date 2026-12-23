@@ -2,13 +2,15 @@ use crate::combat::api::Elem;
 use crate::combat::engine::damage::upsert_buff;
 use crate::combat::engine::observers::TraceSink;
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
-use crate::combat::equipment::hooks;
+use crate::combat::equipment::hooks::{self, WeaponContext, WeaponEvent};
 use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::equipment::{
     GearArtsAnomalyCtx, GearArtsBurstCtx, GearArtsConsumedCtx, GearBuffAppliedCtx, GearBuffBuf,
     GearCastStartCtx, GearExtraHits, GearHealCtx,
 };
-use crate::combat::operators::{ArtsAnomalyKind, BuffRequest, HitSkillKind, StatusEffectKind};
+use crate::combat::operators::{
+    ArtsAnomalyKind, BuffRequest, BuffStat, BuffTarget, HitSkillKind, StatusEffectKind,
+};
 
 #[inline]
 fn flush_gear_buffs(world: &mut WorldState, buf: &GearBuffBuf, mut trace: Option<&mut TraceSink>) {
@@ -17,40 +19,63 @@ fn flush_gear_buffs(world: &mut WorldState, buf: &GearBuffBuf, mut trace: Option
     }
 }
 
+pub fn weapon_event(
+    world: &mut WorldState,
+    idx: usize,
+    squad: &[SquadSlotStatic],
+    event: WeaponEvent,
+    trace: Option<&mut TraceSink>,
+) {
+    let panel = &squad[idx].panel;
+    let weapon = panel.weapon_passive;
+    let now = world.clock.combat_ms;
+    if !weapon.accepts_event(
+        event,
+        now,
+        world.active_slots().iter().map(|slot| &slot.weapon_rt),
+    ) {
+        return;
+    }
+    let sw = &mut world.active_slots_mut()[idx];
+    let mut buffs = GearBuffBuf::default();
+    hooks::trigger_weapon(
+        WeaponContext {
+            now,
+            owner: idx as u8,
+            cast: sw.active_cast_kind,
+            weapon,
+            wisdom_stance: panel.report.wisd_val >= panel.report.will_val,
+            element: panel.report.element,
+            elements: squad.iter().map(|member| member.panel.report.element),
+        },
+        event,
+        &mut sw.weapon_rt,
+        &mut buffs,
+    );
+    flush_gear_buffs(world, &buffs, trace);
+}
+
 pub fn on_skill_cast_start(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     cast_kind: HitSkillKind,
-    trace: Option<&mut TraceSink>,
+    mut trace: Option<&mut TraceSink>,
 ) {
-    let now_ms = world.clock.combat_ms;
-    let caster_wisd_will = if cast_kind == HitSkillKind::Ultimate {
-        world.runtime_wisd_will(slot_idx, squad)
-    } else {
-        (0, 0)
-    };
     let mut squad_suits = [(0u8, CompiledSuitPassive::default()); 4];
-    let suit_len = squad.len().min(4);
-    for (i, member) in squad.iter().take(suit_len).enumerate() {
+    for (i, member) in squad.iter().enumerate() {
         squad_suits[i] = (i as u8, member.panel.suit_passive);
     }
-
-    let panel = &squad[slot_idx].panel;
-    let sw = &mut world.active_slots_mut()[slot_idx];
-    sw.active_cast_kind = Some(cast_kind);
-
     let ctx = GearCastStartCtx {
-        now_ms,
+        event: world.gear_event(),
         caster_slot: slot_idx as u8,
         cast_kind,
-        caster_wisd_will,
-        weapon_passive: &panel.weapon_passive,
-        suit_passive: &panel.suit_passive,
-        squad_suits: &squad_suits[..suit_len],
+        suit_passive: &squad[slot_idx].panel.suit_passive,
+        squad_suits: &squad_suits[..squad.len()],
     };
-    let buffs = hooks::on_skill_cast_start(&ctx, &mut sw.weapon_rt, &mut sw.suit_rt);
-    flush_gear_buffs(world, &buffs, trace);
+    let buffs = hooks::on_skill_cast_start(&ctx, &mut world.active_slots_mut()[slot_idx].suit_rt);
+    flush_gear_buffs(world, &buffs, trace.as_deref_mut());
+    weapon_event(world, slot_idx, squad, WeaponEvent::Cast(cast_kind), trace);
 }
 
 pub fn on_status_effect_gear_hooks(
@@ -58,19 +83,14 @@ pub fn on_status_effect_gear_hooks(
     owner_slot: u8,
     squad: &[SquadSlotStatic],
     kind: StatusEffectKind,
-    trace: Option<&mut TraceSink>,
+    mut trace: Option<&mut TraceSink>,
 ) {
     let idx = owner_slot as usize;
-    let Some(s) = squad.get(idx) else {
-        return;
-    };
-    let buffs = hooks::on_status_effect(
-        owner_slot,
-        kind,
-        &s.panel.suit_passive,
-        &mut world.active_slots_mut()[idx].suit_rt,
-    );
-    flush_gear_buffs(world, &buffs, trace);
+    let buffs = hooks::on_status_effect(owner_slot, kind, &squad[idx].panel.suit_passive);
+    flush_gear_buffs(world, &buffs, trace.as_deref_mut());
+    if kind == StatusEffectKind::Weaken {
+        weapon_event(world, idx, squad, WeaponEvent::Weaken, trace);
+    }
 }
 
 pub fn on_buff_applied_gear_hooks(
@@ -78,222 +98,226 @@ pub fn on_buff_applied_gear_hooks(
     owner_slot: u8,
     squad: &[SquadSlotStatic],
     req: &BuffRequest,
-    trace: Option<&mut TraceSink>,
+    mut trace: Option<&mut TraceSink>,
 ) {
     let idx = owner_slot as usize;
-    let Some(s) = squad.get(idx) else {
-        return;
-    };
-    let now_ms = world.clock.combat_ms;
-    let sw = &mut world.active_slots_mut()[idx];
     let ctx = GearBuffAppliedCtx {
-        now_ms,
         owner_slot,
-        active_cast: sw.active_cast_kind,
         req,
-        weapon_passive: &s.panel.weapon_passive,
-        suit_passive: &s.panel.suit_passive,
+        suit_passive: &squad[idx].panel.suit_passive,
     };
-    let buffs = hooks::on_buff_applied(&ctx, &mut sw.weapon_rt, &mut sw.suit_rt);
-    flush_gear_buffs(world, &buffs, trace);
+    let buffs = hooks::on_buff_applied(&ctx);
+    flush_gear_buffs(world, &buffs, trace.as_deref_mut());
+    match req.stat {
+        BuffStat::Vuln if req.target == BuffTarget::Enemy => weapon_event(
+            world,
+            idx,
+            squad,
+            WeaponEvent::Vulnerability(req.elem_filter),
+            trace.as_deref_mut(),
+        ),
+        BuffStat::Amp
+            if req.elem_filter.matches_any_spell()
+                && (0..squad.len() as u8)
+                    .any(|i| i != owner_slot && req.target.applies_to_slot(owner_slot, i)) =>
+        {
+            weapon_event(
+                world,
+                idx,
+                squad,
+                WeaponEvent::SpellAmpToAlly,
+                trace.as_deref_mut(),
+            );
+        }
+        _ => {}
+    }
+    if req.stat == BuffStat::Amp {
+        for i in 0..squad.len() {
+            if req.target.applies_to_slot(owner_slot, i as u8) {
+                weapon_event(
+                    world,
+                    i,
+                    squad,
+                    WeaponEvent::AmpReceived(req.elem_filter),
+                    trace.as_deref_mut(),
+                );
+            }
+        }
+    }
 }
 
 pub fn on_skill_sp_recovered_gear_hooks(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
-    trace: Option<&mut TraceSink>,
+    mut trace: Option<&mut TraceSink>,
 ) {
-    let Some(s) = squad.get(slot_idx) else {
-        return;
-    };
-    let buffs = hooks::on_skill_sp_recovered(
-        slot_idx as u8,
-        &s.panel.weapon_passive,
-        &s.panel.suit_passive,
-    );
-    flush_gear_buffs(world, &buffs, trace);
+    let buffs = hooks::on_skill_sp_recovered(slot_idx as u8, &squad[slot_idx].panel.suit_passive);
+    flush_gear_buffs(world, &buffs, trace.as_deref_mut());
+    weapon_event(world, slot_idx, squad, WeaponEvent::SkillSp, trace);
 }
 
 pub fn on_heal_proc_gear_hooks(
     world: &mut WorldState,
-    healer_slot: usize,
+    healer: usize,
     squad: &[SquadSlotStatic],
-    is_combo: bool,
-    target_controller_only: bool,
-    trace: Option<&mut TraceSink>,
+    source: Option<HitSkillKind>,
+    recipient: u8,
+    mut trace: Option<&mut TraceSink>,
 ) {
-    let Some(s) = squad.get(healer_slot) else {
-        return;
-    };
-    let now_ms = world.clock.combat_ms;
-    let healer_crit_rate = world.runtime_crit_rate(healer_slot, squad);
-    let controller_slot = world.current_controller_slot();
     let ctx = GearHealCtx {
-        now_ms,
-        healer_slot: healer_slot as u8,
-        healer_crit_rate,
-        is_combo,
-        target_controller_only,
-        controller_slot,
-        squad_len: squad.len(),
-        weapon_passive: &s.panel.weapon_passive,
-        suit_passive: &s.panel.suit_passive,
+        event: world.gear_event(),
+        healer_slot: healer as u8,
+        recipient,
+        suit_passive: &squad[healer].panel.suit_passive,
     };
-    let buffs = hooks::on_heal_proc(&ctx, &mut world.active_slots_mut()[healer_slot].weapon_rt);
-    flush_gear_buffs(world, &buffs, trace);
-}
-
-pub(super) fn trigger_arts_infliction_gear(
-    world: &mut WorldState,
-    slot_idx: usize,
-    squad: &[SquadSlotStatic],
-    trace: Option<&mut TraceSink>,
-) {
-    let now_ms = world.clock.combat_ms;
-    let sw = &mut world.active_slots_mut()[slot_idx];
-    let buffs = hooks::on_arts_infliction_applied(
-        now_ms,
-        slot_idx as u8,
-        sw.active_cast_kind,
-        &squad[slot_idx].panel.weapon_passive,
-        &mut sw.weapon_rt,
-    );
-    flush_gear_buffs(world, &buffs, trace);
+    flush_gear_buffs(world, &hooks::on_heal_proc(&ctx), trace.as_deref_mut());
+    if let Some(kind) = source {
+        weapon_event(
+            world,
+            healer,
+            squad,
+            WeaponEvent::Healed {
+                recipient,
+                combo: kind == HitSkillKind::Combo,
+            },
+            trace,
+        );
+    }
 }
 
 pub(super) fn trigger_arts_burst_gear(
     world: &mut WorldState,
-    slot_idx: usize,
+    slot: usize,
     squad: &[SquadSlotStatic],
     elem: Elem,
     same_elem_new_stacks: u8,
-    trace: Option<&mut TraceSink>,
+    mut trace: Option<&mut TraceSink>,
 ) {
-    let now_ms = world.clock.combat_ms;
-    let panel = &squad[slot_idx].panel;
     let ctx = GearArtsBurstCtx {
-        now_ms,
-        owner_slot: slot_idx as u8,
+        event: world.gear_event(),
+        owner_slot: slot as u8,
         elem,
         same_elem_new_stacks,
-        weapon_passive: &panel.weapon_passive,
-        suit_passive: &panel.suit_passive,
+        suit_passive: &squad[slot].panel.suit_passive,
     };
-    let buffs = hooks::on_arts_burst(&ctx, &mut world.active_slots_mut()[slot_idx].suit_rt);
-    flush_gear_buffs(world, &buffs, trace);
+    let buffs = hooks::on_arts_burst(&ctx, &mut world.active_slots_mut()[slot].suit_rt);
+    flush_gear_buffs(world, &buffs, trace.as_deref_mut());
+    weapon_event(world, slot, squad, WeaponEvent::Burst(elem), trace);
 }
 
-pub(super) fn trigger_arts_anomaly_gear(
+pub fn trigger_arts_anomaly_gear(
     world: &mut WorldState,
-    slot_idx: usize,
+    slot: usize,
     squad: &[SquadSlotStatic],
     kind: ArtsAnomalyKind,
     from_battle: bool,
-    trace: Option<&mut TraceSink>,
+    mut trace: Option<&mut TraceSink>,
 ) {
-    let now_ms = world.clock.combat_ms;
-    let panel = &squad[slot_idx].panel;
     let ctx = GearArtsAnomalyCtx {
-        now_ms,
-        owner_slot: slot_idx as u8,
+        owner_slot: slot as u8,
         kind,
-        from_battle,
-        weapon_passive: &panel.weapon_passive,
-        suit_passive: &panel.suit_passive,
+        suit_passive: &squad[slot].panel.suit_passive,
     };
-    let buffs =
-        hooks::on_arts_anomaly_applied(&ctx, &mut world.active_slots_mut()[slot_idx].weapon_rt);
-    flush_gear_buffs(world, &buffs, trace);
+    flush_gear_buffs(
+        world,
+        &hooks::on_arts_anomaly_applied(&ctx),
+        trace.as_deref_mut(),
+    );
+    weapon_event(
+        world,
+        slot,
+        squad,
+        WeaponEvent::Anomaly(kind, from_battle),
+        trace.as_deref_mut(),
+    );
+    for i in 0..squad.len() {
+        weapon_event(
+            world,
+            i,
+            squad,
+            WeaponEvent::FieldAnomaly(kind, i == slot),
+            trace.as_deref_mut(),
+        );
+    }
 }
 
-pub(super) fn trigger_arts_consumed_gear(
+pub fn trigger_arts_consumed_gear(
     world: &mut WorldState,
-    slot_idx: usize,
+    slot: usize,
     squad: &[SquadSlotStatic],
-    consumed_anomaly: Option<(ArtsAnomalyKind, u8)>,
+    consumed: (ArtsAnomalyKind, u8),
     trace: Option<&mut TraceSink>,
 ) {
-    let now_ms = world.clock.combat_ms;
-    let panel = &squad[slot_idx].panel;
-    let sw = &mut world.active_slots_mut()[slot_idx];
     let ctx = GearArtsConsumedCtx {
-        now_ms,
-        owner_slot: slot_idx as u8,
-        active_cast: sw.active_cast_kind,
-        consumed_anomaly,
-        weapon_passive: &panel.weapon_passive,
-        suit_passive: &panel.suit_passive,
+        event: world.gear_event(),
+        consumed_anomaly: consumed,
+        suit_passive: &squad[slot].panel.suit_passive,
     };
-    let buffs = hooks::on_arts_consumed(&ctx, &mut sw.weapon_rt, &mut sw.suit_rt);
-    flush_gear_buffs(world, &buffs, trace);
-}
-
-pub(super) fn trigger_phys_anomaly_start_gear(
-    world: &mut WorldState,
-    slot_idx: usize,
-    squad: &[SquadSlotStatic],
-) {
-    let now_ms = world.clock.combat_ms;
-    hooks::on_phys_anomaly_start(
-        now_ms,
-        &squad[slot_idx].panel.weapon_passive,
-        &mut world.active_slots_mut()[slot_idx].weapon_rt,
+    hooks::on_arts_consumed(&ctx, &mut world.active_slots_mut()[slot].suit_rt);
+    weapon_event(
+        world,
+        slot,
+        squad,
+        WeaponEvent::ConsumeAnomaly(consumed.0),
+        trace,
     );
 }
 
-pub(super) fn trigger_phys_break_applied_gear(
+pub fn apply_break_stacks(
     world: &mut WorldState,
-    slot_idx: usize,
+    slot: usize,
     squad: &[SquadSlotStatic],
+    count: u8,
     from_battle: bool,
     trace: Option<&mut TraceSink>,
 ) {
-    let now_ms = world.clock.combat_ms;
-    let panel = &squad[slot_idx].panel;
-    let buffs = hooks::on_phys_break_applied(
-        now_ms,
-        slot_idx as u8,
-        from_battle,
-        &panel.weapon_passive,
-        &panel.suit_passive,
-        &mut world.active_slots_mut()[slot_idx].suit_rt,
+    let before = world.target.break_stacks;
+    let new_stacks = (before + count).min(4);
+    world.target.break_stacks = new_stacks;
+    if before == new_stacks {
+        return;
+    }
+    hooks::on_phys_break_applied(
+        world.clock.combat_ms,
+        new_stacks,
+        &squad[slot].panel.suit_passive,
+        &mut world.active_slots_mut()[slot].suit_rt,
     );
-    flush_gear_buffs(world, &buffs, trace);
+    weapon_event(
+        world,
+        slot,
+        squad,
+        WeaponEvent::Break {
+            first: before == 0,
+            from_battle,
+        },
+        trace,
+    );
 }
 
 pub(super) fn trigger_phys_break_consumed_gear(
     world: &mut WorldState,
-    slot_idx: usize,
+    slot: usize,
     squad: &[SquadSlotStatic],
     consumed: u8,
-    has_stagger_or_phys_vuln: bool,
-    trace: Option<&mut TraceSink>,
+    enhanced: bool,
+    mut trace: Option<&mut TraceSink>,
 ) {
-    let panel = &squad[slot_idx].panel;
     let buffs = hooks::on_phys_break_consumed(
-        slot_idx as u8,
+        slot as u8,
         consumed,
-        has_stagger_or_phys_vuln,
-        &panel.weapon_passive,
-        &panel.suit_passive,
+        enhanced,
+        &squad[slot].panel.suit_passive,
     );
-    flush_gear_buffs(world, &buffs, trace);
-}
-
-pub(super) fn trigger_phys_crush_gear(
-    world: &mut WorldState,
-    slot_idx: usize,
-    squad: &[SquadSlotStatic],
-    consumed: u8,
-    trace: Option<&mut TraceSink>,
-) {
-    let buffs = hooks::on_phys_crush(
-        slot_idx as u8,
-        consumed,
-        &squad[slot_idx].panel.weapon_passive,
+    flush_gear_buffs(world, &buffs, trace.as_deref_mut());
+    weapon_event(
+        world,
+        slot,
+        squad,
+        WeaponEvent::ConsumeBreak(consumed),
+        trace,
     );
-    flush_gear_buffs(world, &buffs, trace);
 }
 
 pub(super) fn collect_phys_anomaly_extra_hits(

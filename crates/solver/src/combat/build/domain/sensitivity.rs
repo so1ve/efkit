@@ -1,11 +1,13 @@
 use crate::combat::api::{ResolvedRole, SlotLoadoutInput, StanceId};
-use crate::combat::build::panel::{CompiledSlotPanel, SlotPreGearBase, score_panel_damage_proxy};
+use crate::combat::build::panel::{
+    CompiledSlotPanel, FastTuplePanel, SlotPreGearBase, score_panel_damage_proxy,
+};
 use crate::combat::catalog::{CATALOG, CatalogOperator, SuitStaticBonus};
 use crate::combat::equipment::SlotDamageSensitivity;
 use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::operators::{TeamPanelAura, query_operator_stances};
 
-use super::candidates::{EQUIP_VEC_DIMS, SlotEquipUniverse};
+use super::candidates::{EQUIP_VEC_DIMS, SlotEquipUniverse, weapon_has_wisd_will_threshold};
 
 /// Scores a candidate `CompiledSlotPanel` using the EXACT first-order partial derivatives
 /// (`SlotDamageSensitivity`) measured on the current candidate trajectory!
@@ -126,6 +128,19 @@ pub(super) fn eval_fast_tuple_sum(
             .pre
             .eval_fast_equip_vec(ctx.op, ctx.has_multi_stance, &suit_adj.static_bonus, v);
 
+    let bonus =
+        suit_adj
+            .suit_passive
+            .estimate_sensitivity_bonus(ctx.sens, ctx.role, ctx.team_total_damage);
+    score_fast_panel(ctx, bonus, &p)
+}
+
+#[inline]
+pub(super) fn score_fast_panel(
+    ctx: &FastEvalCtx<'_>,
+    suit_bonus: f64,
+    p: &FastTuplePanel,
+) -> FastEvalOut {
     let crit_mult = 1.0 + p.crit_rate * p.crit_dmg;
     let my_elem_bonus = p.elem_dmg[ctx.base.pre.element.idx()];
     let spell_b = if ctx.base.pre.element.is_spell() {
@@ -168,9 +183,7 @@ pub(super) fn eval_fast_tuple_sum(
         val += (ctx.team_total_damage * 0.035) * enh * (ctx.anomaly_procs.min(3) as f64 / 3.0);
     }
 
-    val += suit_adj
-        .suit_passive
-        .estimate_sensitivity_bonus(sens, ctx.role, ctx.team_total_damage);
+    val += suit_bonus;
     let sens_score = if val.abs() < 1.0 {
         proxy_score * 1e-3
     } else {
@@ -221,15 +234,9 @@ impl SlotEquipUniverse {
         };
         let has_multi_stance = query_operator_stances(self.op_idx).len() > 1;
 
-        let mut chosen_arrs: Vec<[u16; 4]> = Vec::with_capacity(self.compact_by_suit.len() * 3);
-        let push_uniq = |arr: [u16; 4], out: &mut Vec<[u16; 4]>| {
-            if !out.contains(&arr) {
-                out.push(arr);
-            }
-        };
-
+        let mut chosen = Vec::with_capacity(self.compact_by_suit.len() * 3);
         let mut best_deficit_fallback: Option<(f64, f64, [u16; 4])> = None;
-        let mut suit_feasible: Vec<(f64, i32, i32, [u16; 4])> = Vec::with_capacity(512);
+        let mut best_global_will_over_wisd: Option<(f64, [u16; 4])> = None;
 
         let eval_ctx = FastEvalCtx {
             op,
@@ -243,52 +250,109 @@ impl SlotEquipUniverse {
         for bucket in &self.compact_by_suit {
             let suit_adj = &bucket.suit_adj;
             let tuples = &bucket.tuples;
-            suit_feasible.clear();
-            for (arr, sum_v) in tuples {
-                let ev = eval_fast_tuple_sum(&eval_ctx, suit_adj, sum_v);
-                if let Some(req_st) = query.force_stance
-                    && req_st != StanceId::Default
-                    && ev.stance_id != req_st
-                {
-                    continue;
-                }
+            let mut leaders = Vec::with_capacity(query.per_suit_cap + 3);
+            let mut max_will = None;
+            let mut max_wisd = None;
+            let mut best_will_over_wisd: Option<(f64, [u16; 4])> = None;
+            let mut consider = |arr: &[u16; 4], ev: FastEvalOut| {
                 if ev.ult_charge_eff + 1e-4 >= query.req_eff {
-                    suit_feasible.push((ev.sens_score, ev.will_val, ev.wisd_val, *arr));
+                    let entry = (ev.sens_score, *arr);
+                    let pos = leaders.partition_point(|&(score, _)| score >= ev.sens_score);
+                    if pos < query.per_suit_cap {
+                        leaders.insert(pos, entry);
+                        leaders.truncate(query.per_suit_cap);
+                    }
+                    if max_will.is_none_or(|(value, (score, _))| {
+                        ev.will_val > value || (ev.will_val == value && ev.sens_score > score)
+                    }) {
+                        max_will = Some((ev.will_val, entry));
+                    }
+                    if has_multi_stance
+                        && max_wisd.is_none_or(|(value, (score, _))| {
+                            ev.wisd_val > value || (ev.wisd_val == value && ev.sens_score > score)
+                        })
+                    {
+                        max_wisd = Some((ev.wisd_val, entry));
+                    }
+                    if ev.will_val > ev.wisd_val
+                        && best_will_over_wisd.is_none_or(|(score, _)| ev.sens_score > score)
+                    {
+                        best_will_over_wisd = Some(entry);
+                    }
                 } else if best_deficit_fallback
                     .as_ref()
                     .is_none_or(|&(be, bs, _)| (ev.ult_charge_eff, ev.sens_score) > (be, bs))
                 {
                     best_deficit_fallback = Some((ev.ult_charge_eff, ev.sens_score, *arr));
                 }
-            }
-
-            if suit_feasible.is_empty() {
-                continue;
-            }
-            suit_feasible.sort_by(|a, b| b.0.total_cmp(&a.0));
-
-            for item in suit_feasible.iter().take(query.per_suit_cap.max(1)) {
-                push_uniq(item.3, &mut chosen_arrs);
-            }
-            if let Some(max_will) = suit_feasible.iter().max_by_key(|x| x.1) {
-                push_uniq(max_will.3, &mut chosen_arrs);
-            }
-            if has_multi_stance && let Some(max_wisd) = suit_feasible.iter().max_by_key(|x| x.2) {
-                push_uniq(max_wisd.3, &mut chosen_arrs);
-            }
-        }
-
-        if chosen_arrs.is_empty() {
-            if let Some((_, _, arr)) = best_deficit_fallback {
-                chosen_arrs.push(arr);
+            };
+            let bonus = suit_adj.suit_passive.estimate_sensitivity_bonus(
+                query.sens,
+                query.role,
+                query.team_total_damage,
+            );
+            if query.weapon_id == self.baseline_0charge_loadout.weapon_id {
+                for (arr, panel) in &bucket.seed_panels {
+                    consider(arr, score_fast_panel(&eval_ctx, bonus, panel));
+                }
             } else {
-                return vec![query.base_slot.equip_ids.clone()];
+                for (arr, sum_v) in tuples {
+                    let panel = fast_base.pre.eval_fast_equip_vec(
+                        op,
+                        has_multi_stance,
+                        &suit_adj.static_bonus,
+                        sum_v,
+                    );
+                    let ev = score_fast_panel(&eval_ctx, bonus, &panel);
+                    if query
+                        .force_stance
+                        .is_none_or(|stance| ev.stance_id == stance)
+                    {
+                        consider(arr, ev);
+                    }
+                }
             }
+
+            if let Some(entry) = best_will_over_wisd
+                && best_global_will_over_wisd.is_none_or(|(score, _)| entry.0 > score)
+            {
+                best_global_will_over_wisd = Some(entry);
+            }
+            for entry in [
+                max_will.map(|(_, e)| e),
+                max_wisd.map(|(_, e)| e),
+                best_will_over_wisd,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if !leaders.contains(&entry) {
+                    leaders.push(entry);
+                }
+            }
+            chosen.extend(leaders);
         }
 
-        chosen_arrs
+        if chosen.is_empty() {
+            if let Some((_, score, arr)) = best_deficit_fallback {
+                chosen.push((score, arr));
+            } else {
+                return Vec::new();
+            }
+        }
+        if query.weapon_id != query.base_slot.weapon_id {
+            chosen.sort_by(|a, b| b.0.total_cmp(&a.0));
+            if weapon_has_wisd_will_threshold(query.weapon_id)
+                && let Some(entry) = best_global_will_over_wisd
+                && chosen.first().is_none_or(|first| first.1 != entry.1)
+            {
+                chosen.retain(|c| c.1 != entry.1);
+                chosen.insert(chosen.len().min(1), entry);
+            }
+        }
+        chosen
             .into_iter()
-            .map(|arr| {
+            .map(|(_, arr)| {
                 [
                     catalog.raw.t4_equips[arr[0] as usize].id.clone(),
                     catalog.raw.t4_equips[arr[1] as usize].id.clone(),

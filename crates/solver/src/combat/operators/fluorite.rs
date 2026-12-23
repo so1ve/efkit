@@ -1,10 +1,9 @@
-use crate::combat::api::{TargetStateReq, ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec};
+use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, TargetStateReq};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
-    hash_remain_bucket,
+    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter,
+    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 const TIMER_BOMB: u8 = 0;
@@ -12,6 +11,7 @@ const TIMER_BOMB: u8 = 0;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub bomb_expires_ms: u64,
+    cd_ready_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -19,7 +19,7 @@ pub enum Cue {
     BattleStickBomb,
     BombNaturalExplode,
     ComboSnipe,
-    UltBarrage,
+    UltBarrage(u8),
 }
 
 #[derive(Clone)]
@@ -33,7 +33,13 @@ pub struct Kit {
     combo_atb: f64,
     combo_usp: f64,
     ult_cd_ms: u64,
-    ult_mult: f64,
+    ult_mult: [f64; 4],
+    ult_poise: f64,
+    bomb_poise: f64,
+    spread_ms: u64,
+    reduce_cd: bool,
+    evade_atk: f64,
+    evade_ms: u64,
     boom_bonus: f64,
 }
 
@@ -42,6 +48,11 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
+    fn modify_panel(view: super::SelfPanelView<'_>, panel: &mut super::PanelAccum) {
+        if let Some(t) = view.catalog_op.talent_bb(1, view.elite) {
+            panel.immunity[1] = t["probability"] + if view.potential >= 2 { 0.1 } else { 0.0 };
+        }
+    }
     fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
         let cbb = view.bb(SkillSlotKey::Combo, 0);
@@ -51,17 +62,25 @@ impl OperatorKit for Kit {
         Self {
             attack_chain: view.standard_attack_chain(Elem::Natural),
             bomb_mult: bb_val(&bbb, "atk_scale", 4.2),
-            bomb_dur_ms: ((bb_val(&bbb, "duration", 3.0) + 1.0) * 1000.0).round() as u64,
+            bomb_dur_ms: (bb_val(&bbb, "duration", 3.0) * 1000.0).round() as u64,
             slow_dmg_bonus: slow_bonus,
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "atk_scale", 3.8),
             combo_atb: bb_val(&cbb, "atb", 10.0),
             combo_usp: bb_val(&cbb, "usp", 10.0),
             ult_cd_ms: view.ult_cd_ms(),
-            ult_mult: bb_val(&ubb, "atk_scale1", 2.5)
-                + bb_val(&ubb, "atk_scale2", 2.5)
-                + bb_val(&ubb, "atk_scale3", 2.5)
-                + bb_val(&ubb, "atk_scale4", 2.5),
+            ult_mult: [
+                ubb["atk_scale1"],
+                ubb["atk_scale2"],
+                ubb["atk_scale3"],
+                ubb["atk_scale4"],
+            ],
+            ult_poise: ubb["poise"],
+            bomb_poise: bbb["poise"],
+            spread_ms: (bb_val(&bbb, "duration_potential", 0.0) * 1000.0) as u64,
+            reduce_cd: view.potential >= 5,
+            evade_atk: view.talent_val(1, "atk_up", 0.0),
+            evade_ms: (view.talent_val(1, "duration", 0.0) * 1000.0) as u64,
             boom_bonus: bb_val(&ubb, "boom_up", 0.30),
         }
     }
@@ -88,6 +107,7 @@ impl OperatorKit for Kit {
         now_ms: u64,
         hasher: &mut rustc_hash::FxHasher,
     ) {
+        hash_remain_bucket(state.cd_ready_ms, now_ms, hasher);
         hash_remain_bucket(state.bomb_expires_ms, now_ms, hasher);
     }
 
@@ -143,7 +163,12 @@ impl OperatorKit for Kit {
             self.ult_cd_ms,
             1250,
             880,
-            [(300, Cue::UltBarrage)],
+            [
+                (240, Cue::UltBarrage(0)),
+                (400, Cue::UltBarrage(1)),
+                (560, Cue::UltBarrage(2)),
+                (720, Cue::UltBarrage(3)),
+            ],
             view.ult_block(),
         );
         if bomb_live {
@@ -169,58 +194,19 @@ impl OperatorKit for Kit {
         };
         match cue {
             Cue::BattleStickBomb => {
-                // Single bomb ownership: close previous bomb if still ticking
                 if state.bomb_expires_ms > view.combat_ms {
-                    fx.cancel_named_cue(TIMER_BOMB);
-                    fx.emit(WorldEffect::ApplyArtsInfliction {
-                        elem: Elem::Natural,
-                        from_battle: true,
-                        scope: TargetScope::Aoe,
-                    });
-                    let mut hit = HitOrder::new(
-                        Elem::Natural,
-                        self.bomb_mult,
-                        HitSkillKind::Battle,
-                        "fluorite_battle_replace",
-                        10.0,
-                    );
-                    hit.extra_dmg_bonus = slow_bonus;
-                    fx.emit(WorldEffect::DealHit(hit));
+                    self.explode(1.0, slow_bonus, fx);
                 }
                 state.bomb_expires_ms = view.combat_ms + self.bomb_dur_ms;
                 fx.emit(WorldEffect::SetTargetControl {
                     immobilize_ms: 0,
-                    slow_ms: 6_000,
+                    slow_ms: self.bomb_dur_ms,
                 });
-                let mut attach = HitOrder::new(
-                    Elem::Natural,
-                    0.4,
-                    HitSkillKind::Battle,
-                    "fluorite_battle_attach",
-                    0.0,
-                );
-                attach.extra_dmg_bonus = self.slow_dmg_bonus;
-                fx.emit(WorldEffect::DealHit(attach));
                 fx.schedule_named_cue(TIMER_BOMB, self.bomb_dur_ms, Cue::BombNaturalExplode);
             }
             Cue::BombNaturalExplode => {
-                if state.bomb_expires_ms > 0 {
-                    state.bomb_expires_ms = 0;
-                    fx.emit(WorldEffect::ApplyArtsInfliction {
-                        elem: Elem::Natural,
-                        from_battle: true,
-                        scope: TargetScope::Aoe,
-                    });
-                    let mut hit = HitOrder::new(
-                        Elem::Natural,
-                        self.bomb_mult,
-                        HitSkillKind::Battle,
-                        "fluorite_battle_explode",
-                        10.0,
-                    );
-                    hit.extra_dmg_bonus = slow_bonus;
-                    fx.emit(WorldEffect::DealHit(hit));
-                }
+                state.bomb_expires_ms = 0;
+                self.explode(1.0, self.slow_dmg_bonus, fx);
             }
             Cue::ComboSnipe => {
                 let elem = if view.target_inflict_elem == Some(Elem::Cryst) {
@@ -229,9 +215,10 @@ impl OperatorKit for Kit {
                     Elem::Natural
                 };
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem,
                     from_battle: false,
-                    scope: TargetScope::Single,
+                    scope: TargetScope::PrimaryOnly,
                 });
                 let mut hit = HitOrder::new(
                     Elem::Natural,
@@ -251,48 +238,70 @@ impl OperatorKit for Kit {
                     source: EnergySourceTag::Combo,
                 });
             }
-            Cue::UltBarrage => {
-                let mut mult = self.ult_mult;
+            Cue::UltBarrage(i) => {
+                let mut hit = HitOrder::new(
+                    Elem::Natural,
+                    self.ult_mult[i as usize],
+                    HitSkillKind::Ultimate,
+                    "ultimate",
+                    self.ult_poise,
+                );
+                hit.is_anchor_payoff = i == 3;
+                hit.finishes_ultimate = i == 3;
+                hit.extra_dmg_bonus = slow_bonus;
+                fx.emit(WorldEffect::DealHit(hit));
                 if state.bomb_expires_ms > view.combat_ms {
                     state.bomb_expires_ms = 0;
-                    fx.cancel_named_cue(TIMER_BOMB);
-                    mult += self.bomb_mult * (1.0 + self.boom_bonus);
-                    fx.emit(WorldEffect::ApplyArtsInfliction {
-                        elem: Elem::Natural,
-                        from_battle: false,
-                        scope: TargetScope::Aoe,
+                    fx.finish_named_cue(TIMER_BOMB, |fx| {
+                        self.explode(1.0 + self.boom_bonus, slow_bonus, fx)
                     });
                 }
-                if let Some(elem @ (Elem::Cryst | Elem::Natural)) = view.target_inflict_elem
+                if i == 3
+                    && let Some(elem @ (Elem::Cryst | Elem::Natural)) = view.target_inflict_elem
                     && view.target_inflict_stacks >= 2
                 {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
+                        reaction_override: None,
                         elem,
                         from_battle: false,
-                        scope: TargetScope::Single,
+                        scope: TargetScope::PrimaryOnly,
                     });
                 }
-                let mut hit = HitOrder::new(
-                    Elem::Natural,
-                    mult,
-                    HitSkillKind::Ultimate,
-                    "ultimate",
-                    15.0,
-                );
-                hit.hit_segments = 4;
-                hit.is_anchor_payoff = true;
-                hit.extra_dmg_bonus = slow_bonus;
-                fx.emit(WorldEffect::DealHit(hit));
             }
         }
     }
 
-    fn hud_badges(
+    fn on_fact(
         &self,
-        state: &Self::State,
+        state: &mut State,
+        fact: &super::CombatFact,
         view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
     ) {
+        match *fact {
+            super::CombatFact::ArtsInflictionApplied {
+                elem: Elem::Natural | Elem::Cryst,
+                ..
+            } if self.reduce_cd && view.combat_ms >= state.cd_ready_ms => {
+                state.cd_ready_ms = view.combat_ms + 1000;
+                fx.emit(WorldEffect::ReduceSelfComboCd { amount_ms: 1000 });
+            }
+            super::CombatFact::AttackEvaded { slot } if slot == view.my_slot => {
+                fx.emit(WorldEffect::ApplyBuff(super::BuffRequest::self_atk(
+                    "fluorite_evade",
+                    self.evade_atk,
+                    self.evade_ms,
+                )));
+            }
+            super::CombatFact::TargetDefeated if state.bomb_expires_ms > view.combat_ms => {
+                state.bomb_expires_ms = 0;
+                fx.finish_named_cue(TIMER_BOMB, |fx| self.explode(1.0, self.slow_dmg_bonus, fx));
+            }
+            _ => {}
+        }
+    }
+
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         if state.bomb_expires_ms > view.combat_ms {
             let rem = (state.bomb_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
@@ -316,5 +325,35 @@ impl OperatorKit for Kit {
             key: "fluorite_early_bomb".to_string(),
             operator_id: Self::OP.as_char_id().to_string(),
         });
+    }
+}
+
+impl Kit {
+    fn explode(&self, scale: f64, bonus: f64, fx: &mut ScopedEffectEmitter<'_, Cue>) {
+        let mut hit = HitOrder::new(
+            Elem::Natural,
+            self.bomb_mult * scale,
+            HitSkillKind::Battle,
+            "fluorite_battle_explode",
+            self.bomb_poise,
+        );
+        hit.extra_dmg_bonus = bonus;
+        fx.emit(WorldEffect::DealHit(hit));
+        fx.emit(WorldEffect::ApplyArtsInfliction {
+            reaction_override: None,
+            elem: Elem::Natural,
+            from_battle: true,
+            scope: TargetScope::AllTargets,
+        });
+        fx.emit(WorldEffect::ClearTargetControl {
+            slow: true,
+            immobilize: false,
+        });
+        if self.spread_ms > 0 {
+            fx.emit(WorldEffect::SetTargetControl {
+                immobilize_ms: 0,
+                slow_ms: self.spread_ms,
+            });
+        }
     }
 }

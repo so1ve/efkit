@@ -48,6 +48,7 @@ pub struct StepDamageBucket {
 #[derive(Clone, Debug, Default)]
 pub struct TraceSink {
     pub active_program_index: Option<usize>,
+    pub burning_program_index: Option<usize>,
     pub active_press_slot: Option<u8>,
     pub cue_records: Vec<ExecutedCueRecord>,
     pub step_buckets: Vec<StepDamageBucket>,
@@ -60,6 +61,22 @@ pub struct TraceSink {
 }
 
 impl TraceSink {
+    pub fn close_buff_span(
+        &mut self,
+        key: &str,
+        owner: Option<u8>,
+        clock: super::clock::DualClock,
+    ) {
+        if let Some(span) = self.buff_spans.iter_mut().rev().find(|s| {
+            s.buff_key == key
+                && (owner.is_none() || s.owner_slot == owner)
+                && s.end_combat_ms > clock.combat_ms
+        }) {
+            span.end_combat_ms = clock.combat_ms;
+            span.end_elapsed_ms = clock.elapsed_ms;
+        }
+    }
+
     pub fn with_program_len(program_len: usize) -> Self {
         let mut step_buckets = Vec::with_capacity(program_len);
         step_buckets.resize_with(program_len, StepDamageBucket::default);

@@ -2,7 +2,9 @@ mod breakdown;
 mod hit_pipeline;
 mod zones;
 
-pub use self::hit_pipeline::{FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage};
+pub use self::hit_pipeline::{
+    DamageKind, FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage,
+};
 pub use self::zones::upsert_buff;
 
 #[cfg(test)]
@@ -80,6 +82,7 @@ mod tests {
             poise: 300.0,
             res: ElemResMap::default(),
             target_count: 1,
+            conditions: Default::default(),
         };
         let hit = HitOrder::new(Elem::Pulse, 1.0, HitSkillKind::Other, "test_hit", 0.0);
         let mut facts = Vec::new();
@@ -92,7 +95,7 @@ mod tests {
             0,
             &squad,
             &hit,
-            false,
+            DamageKind::Direct,
             &mut facts,
             &mut SimObservers::with_sensitivity(&mut sens_un),
         );
@@ -110,7 +113,7 @@ mod tests {
             0,
             &squad,
             &hit,
-            false,
+            DamageKind::Direct,
             &mut facts,
             &mut SimObservers {
                 trace: Some(&mut trace_st),

@@ -1,8 +1,9 @@
 use crate::combat::api::{
-    CombatError, CombatErrorCode, CombatSolveRequest, DerivedPolicyMeta, GearScope, ResolvedRole,
-    ScenarioMode, SlotLoadoutInput, SlotRoleReport,
+    CombatError, CombatErrorCode, CombatSolveRequest, DerivedPolicyMeta, GearScope,
+    SlotLoadoutInput,
 };
-use crate::combat::build::panel::{CompiledSlotPanel, compute_squad_panels};
+use crate::combat::build::domain::SlotChargeEnvelope;
+use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::build::roles::resolve_squad_roles;
 use crate::combat::catalog::CATALOG;
 use crate::combat::engine::world::{PreCompiledSquadTemplate, SquadSlotStatic};
@@ -10,9 +11,13 @@ use crate::combat::plan::beam::squad_has_zero_sp_cancel_toggle;
 use crate::combat::plan::contract::{
     TacticalHypothesis, enumerate_tactical_hypotheses, select_controller_candidates,
 };
+use crate::combat::plan::scenario_horizon_ms;
 
+#[derive(Clone)]
 pub(super) struct PreparedHypothesis {
     pub seed_squad: Vec<SquadSlotStatic>,
+    pub envelopes: [SlotChargeEnvelope; 4],
+    pub seed_envelopes: [SlotChargeEnvelope; 4],
     pub ctrl_candidates: Vec<u8>,
     pub has_zsp_cancel: bool,
 }
@@ -20,9 +25,6 @@ pub(super) struct PreparedHypothesis {
 pub(super) struct SolveContext<'a> {
     pub req: &'a CombatSolveRequest,
     pub horizon_ms: Option<u64>,
-    pub base_panels: Vec<Option<CompiledSlotPanel>>,
-    pub base_roles: [ResolvedRole; 4],
-    pub base_role_reports: Vec<SlotRoleReport>,
     pub derived_policies: Vec<DerivedPolicyMeta>,
     pub squad_template: PreCompiledSquadTemplate,
     pub hypotheses: Vec<TacticalHypothesis>,
@@ -30,6 +32,31 @@ pub(super) struct SolveContext<'a> {
 }
 
 impl<'a> SolveContext<'a> {
+    /// The incumbent is the first weapon in its role group. Reuse the same
+    /// tuple tables and hypothesis indices, but only its reachable stances
+    /// and charge ceilings may compete for the fixed-weapon shortlist.
+    pub(super) fn keep_weapons(&self, req: &'a CombatSolveRequest) -> Self {
+        let mut prepared_hyps = self.prepared_hyps.clone();
+        for (prep, hyp) in prepared_hyps.iter_mut().zip(&self.hypotheses) {
+            for (dense, member) in prep.seed_squad.iter().enumerate() {
+                let slot = member.slot as usize;
+                if hyp.seed_inputs[slot].weapon_id != req.squad[slot].weapon_id {
+                    prep.ctrl_candidates.clear();
+                    break;
+                }
+                prep.envelopes[dense] = hyp.universes[slot].as_ref().unwrap().incumbent_envelope;
+            }
+        }
+        Self {
+            req,
+            horizon_ms: self.horizon_ms,
+            derived_policies: self.derived_policies.clone(),
+            squad_template: self.squad_template.clone(),
+            hypotheses: self.hypotheses.clone(),
+            prepared_hyps,
+        }
+    }
+
     pub(super) fn build(req: &'a CombatSolveRequest) -> Result<Self, CombatError> {
         let catalog = &*CATALOG;
         let active_count = req
@@ -42,11 +69,7 @@ impl<'a> SolveContext<'a> {
             return Err(CombatError::simple(CombatErrorCode::EmptySquad));
         }
 
-        let horizon_ms = if req.scenario == ScenarioMode::Timed {
-            Some((req.timed_seconds.max(3.0) * 1000.0).round() as u64)
-        } else {
-            None
-        };
+        let horizon_ms = scenario_horizon_ms(req.scenario, req.timed_seconds);
 
         let canon_squad: Vec<SlotLoadoutInput> = req
             .squad
@@ -77,12 +100,7 @@ impl<'a> SolveContext<'a> {
             })
             .collect();
         let base_panels = compute_squad_panels(&canon_squad);
-        let (raw_base_roles, base_role_reports, derived_policies) =
-            resolve_squad_roles(&canon_squad, &base_panels);
-        let mut base_roles = [ResolvedRole::PureSupport; 4];
-        for (idx, (r, _)) in raw_base_roles.iter().take(4).enumerate() {
-            base_roles[idx] = *r;
-        }
+        let (_, _, derived_policies) = resolve_squad_roles(&canon_squad, &base_panels);
         let squad_template = PreCompiledSquadTemplate::build(&canon_squad, &base_panels);
 
         let hypotheses =
@@ -95,8 +113,26 @@ impl<'a> SolveContext<'a> {
                 let ctrl_candidates =
                     select_controller_candidates(&seed_squad, req.pinned_main_control.as_deref());
                 let has_zsp_cancel = squad_has_zero_sp_cancel_toggle(&seed_squad);
+                // Beam and world state are dense. Only the loadout API uses original slots.
+                let mut envelopes = [SlotChargeEnvelope::default(); 4];
+                let mut seed_envelopes = envelopes;
+                for (dense, member) in seed_squad.iter().enumerate() {
+                    let universe = hyp.universes[member.slot as usize].as_ref().unwrap();
+                    envelopes[dense] = universe.charge_envelope;
+                    seed_envelopes[dense] = if req.gear_scope == GearScope::LockedOnly {
+                        SlotChargeEnvelope {
+                            max_eff: 1.0,
+                            max_3pc_eff: 1.0,
+                            ..universe.seed_envelope
+                        }
+                    } else {
+                        universe.seed_envelope
+                    };
+                }
                 PreparedHypothesis {
                     seed_squad,
+                    envelopes,
+                    seed_envelopes,
                     ctrl_candidates,
                     has_zsp_cancel,
                 }
@@ -106,9 +142,6 @@ impl<'a> SolveContext<'a> {
         Ok(Self {
             req,
             horizon_ms,
-            base_panels,
-            base_roles,
-            base_role_reports,
             derived_policies,
             squad_template,
             hypotheses,

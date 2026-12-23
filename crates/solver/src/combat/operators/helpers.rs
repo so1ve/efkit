@@ -16,14 +16,12 @@ pub(crate) fn instruction_matches_operator(inst: &ProgramInstruction, op_id: &st
 }
 
 pub fn standard_attack_chain(
-    weapon_type: u8,
-    segments: u8,
-    total_mult: f64,
-    final_poise: f64,
-    final_atb: f64,
+    op: &crate::combat::catalog::CatalogOperator,
+    level: u8,
     elem: Elem,
 ) -> AttackChainSpec {
-    let n = segments.clamp(3, 5);
+    let (_, final_poise, final_atb, n, _, _) = op.standard_attack_compile(level);
+    let weapon_type = op.weapon_type;
     let total_ms: u32 = match weapon_type {
         3 => {
             if n <= 3 {
@@ -77,16 +75,14 @@ pub fn standard_attack_chain(
         hit_segments: 1,
     };
     let mut stages = [dummy; 6];
-    // Weight final heavy stage slightly longer and heavier (~38% of chain damage & ~34% of time)
+    // Timing is estimated independently of the catalog damage distribution.
     let light_cnt = (n - 1) as u32;
     let final_dur = (total_ms * 34) / 100;
     let rem_dur = total_ms.saturating_sub(final_dur);
     let per_light_dur = rem_dur / light_cnt.max(1);
-    let final_mult = total_mult * 0.38;
-    let per_light_mult = (total_mult - final_mult) / (light_cnt.max(1) as f64);
 
     let mut used_dur = 0u32;
-    for (i, stage) in stages.iter_mut().enumerate().take(n as usize) {
+    for (i, (mult, hit_segments, _, _)) in op.attack_stages(level).enumerate() {
         let is_last = i + 1 == (n as usize);
         let dur = if is_last {
             total_ms.saturating_sub(used_dur)
@@ -99,11 +95,11 @@ pub fn standard_attack_chain(
         } else {
             ((dur * 55) / 100).max(90)
         };
-        *stage = AttackStageSpec {
+        stages[i] = AttackStageSpec {
             duration_combat_ms: dur,
             hit_offset_combat_ms: hit_off.min(dur.saturating_sub(20)),
             elem,
-            mult: if is_last { final_mult } else { per_light_mult },
+            mult,
             poise: if is_last { final_poise } else { 0.0 },
             sp_gain_milli: if is_last {
                 (final_atb * 1000.0).round() as i64
@@ -112,7 +108,7 @@ pub fn standard_attack_chain(
             },
             is_final_strike: is_last,
             extra_dmg_bonus: 0.0,
-            hit_segments: 1,
+            hit_segments,
         };
     }
     AttackChainSpec {

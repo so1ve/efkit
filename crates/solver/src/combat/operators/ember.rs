@@ -1,14 +1,21 @@
-use crate::combat::api::{DummyTriggerKind, ComboTriggerKind, Elem};
+use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag,
+    HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
+    ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct State;
+pub struct State {
+    charging: bool,
+    was_hit: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
+    BeginBattle,
+    BeginCombo,
     BattleCharge,
     ComboAid,
     UltOathShield,
@@ -18,7 +25,17 @@ pub enum Cue {
 pub struct Kit {
     attack_chain: AttackChainSpec,
     battle_mult: f64,
-    has_shelter_talent: bool,
+    shelter: f64,
+    extension_ms: u64,
+    hit_atk: f64,
+    hit_ms: u64,
+    poise: f64,
+    extra_poise: f64,
+    heal: f64,
+    heal_per_will: f64,
+    extra_heal: f64,
+    shield_ratio: f64,
+    shield_ms: u64,
     combo_cd_ms: u64,
     combo_mult: f64,
     combo_usp: f64,
@@ -40,13 +57,27 @@ impl OperatorKit for Kit {
         Self {
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "display_atk_scale", 3.9),
-            has_shelter_talent: view.elite >= 1,
+            shelter: if view.elite >= 1 {
+                view.talent_val(0, "shelterrate", 0.0) + bb_val(&bbb, "extrashelter", 0.0)
+            } else {
+                0.0
+            },
+            extension_ms: (bb_val(&bbb, "extratime", 0.0) * 1000.0) as u64,
+            hit_atk: view.talent_val(1, "attack", 0.0),
+            hit_ms: (view.talent_val(1, "duration", 0.0) * 1000.0) as u64,
+            poise: bbb["poise"],
+            extra_poise: bbb["extrapoise"],
+            heal: cbb["heal_base"],
+            heal_per_will: cbb["will_additive"],
+            extra_heal: bb_val(&cbb, "extracure", 0.0),
+            shield_ratio: ubb["hp_percent"] * bb_val(&ubb, "extrashield", 1.0),
+            shield_ms: (ubb["duration"] * 1000.0) as u64,
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "atk_scale", 2.3),
             combo_usp: bb_val(&cbb, "usp", 10.0),
             ult_cd_ms: view.ult_cd_ms(),
             ult_mult: bb_val(&ubb, "atk_scale", 6.5),
-            p5_shield_atk: if view.potential >= 5 { 0.10 } else { 0.0 },
+            p5_shield_atk: bb_val(&ubb, "extraattack", 0.0),
         }
     }
 
@@ -63,7 +94,7 @@ impl OperatorKit for Kit {
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State
+        State::default()
     }
 
     fn describe_moves(
@@ -81,6 +112,7 @@ impl OperatorKit for Kit {
             Cue::BattleCharge,
             view.sp_block(100_000),
         );
+        battle.cues = [(0, Cue::BeginBattle), (320, Cue::BattleCharge)].into();
         battle.cue_hint_key = "break_shelter";
         battle.visual_tag = "break";
         battle.elem_hint = Some(Elem::Physical);
@@ -93,10 +125,15 @@ impl OperatorKit for Kit {
             260,
             720,
             Cue::ComboAid,
-            Some(MoveBlock::DummyUnsupportedTrigger {
-                trigger: DummyTriggerKind::AllyHit,
-            }),
+            if view.conditions.enemy_attacks {
+                view.combo_prompt_block(self.combo_trigger(), 0)
+            } else {
+                Some(MoveBlock::DummyUnsupportedTrigger {
+                    trigger: DummyTriggerKind::AllyHit,
+                })
+            },
         );
+        combo.cues = [(0, Cue::BeginCombo), (260, Cue::ComboAid)].into();
         combo.cue_hint_key = "knockdown_heal";
         combo.visual_tag = "knockdown";
         combo.elem_hint = Some(Elem::Physical);
@@ -115,43 +152,90 @@ impl OperatorKit for Kit {
         out.push(ult);
     }
 
+    fn on_fact(
+        &self,
+        state: &mut Self::State,
+        fact: &CombatFact,
+        view: WorldView<'_>,
+        fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
+    ) {
+        if let CombatFact::ControllerAttacked {
+            blocked: false,
+            damaged,
+        } = *fact
+        {
+            if damaged && view.is_controlled() {
+                state.was_hit |= state.charging;
+                if self.hit_atk > 0.0 {
+                    fx.emit(WorldEffect::ApplyBuff(
+                        BuffRequest::self_atk("ember_hit_atk", self.hit_atk, self.hit_ms)
+                            .with_stack_mode(super::BuffStackMode::OwnerStack { max_stacks: 3 }),
+                    ));
+                }
+            }
+            fx.emit(WorldEffect::OpenComboOpportunity {
+                trigger: self.combo_trigger(),
+                dur_combat_ms: 4_000,
+                consumed_stacks: 1,
+                elem: None,
+            });
+        }
+    }
+
     fn resolve_cue(
         &self,
-        _state: &mut Self::State,
+        state: &mut Self::State,
         cue: Self::Cue,
-        _view: WorldView<'_>,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
-            Cue::BattleCharge => {
-                if self.has_shelter_talent {
+            Cue::BeginBattle | Cue::BeginCombo => {
+                state.charging = cue == Cue::BeginBattle;
+                state.was_hit = false;
+                if self.shelter > 0.0 {
+                    let duration = if state.charging { 320 } else { 260 };
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                        "ember_shelter",
+                        super::BuffTarget::SelfOnly,
+                        super::BuffStat::Shelter,
+                        super::ElemFilter::All,
+                        self.shelter,
+                        duration + self.extension_ms,
+                    )));
                     fx.emit(WorldEffect::ApplyStatusEffect {
                         kind: StatusEffectKind::Shelter,
                     });
                 }
-                fx.emit(WorldEffect::ApplyPhysAnomaly {
-                    kind: PhysAnomalyKind::Break,
-                    applied_cc: true,
+            }
+            Cue::BattleCharge => {
+                state.charging = false;
+                fx.emit(WorldEffect::PhysicalControl {
+                    kind: super::PhysicalControl::Knockdown,
+                    forced: false,
+                    duration_ms: 0,
                     from_battle: true,
-                    crush_mult_scale: 1.0,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Fire,
                     self.battle_mult,
                     HitSkillKind::Battle,
                     "battle",
-                    20.0,
+                    self.poise + if state.was_hit { self.extra_poise } else { 0.0 },
                 )));
             }
             Cue::ComboAid => {
-                if self.has_shelter_talent {
-                    fx.emit(WorldEffect::ApplyStatusEffect {
-                        kind: StatusEffectKind::Shelter,
-                    });
-                }
-                fx.emit(WorldEffect::TriggerHealProc {
-                    is_combo: true,
-                    target_controller_only: true,
+                fx.emit(WorldEffect::PhysicalControl {
+                    kind: super::PhysicalControl::Knockdown,
+                    forced: false,
+                    duration_ms: 0,
+                    from_battle: false,
+                });
+                fx.emit(WorldEffect::Heal {
+                    target: super::HealTarget::Controller,
+                    amount: self.heal + self.heal_per_will * f64::from(view.runtime_will),
+                    extra_ratio: self.extra_heal,
+                    source: super::HitSkillKind::Combo,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
@@ -167,19 +251,21 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltOathShield => {
-                if self.p5_shield_atk > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk("ember_p5_shield_atk",
-                        self.p5_shield_atk,
-                        10_000,
-                    )));
-                }
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.emit(WorldEffect::Shield {
+                    amount: f64::from(view.max_hp) * self.shield_ratio,
+                    duration_ms: self.shield_ms,
+                    attack: self.p5_shield_atk,
+                    target: super::ShieldTarget::Team,
+                });
+                let mut hit = HitOrder::new(
                     Elem::Fire,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
                     "ultimate",
                     25.0,
-                )));
+                );
+                hit.finishes_ultimate = true;
+                fx.emit(WorldEffect::DealHit(hit));
             }
         }
     }

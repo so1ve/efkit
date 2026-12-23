@@ -1,15 +1,15 @@
 use crate::combat::api::Elem;
-use crate::combat::engine::damage::deal_hit_damage;
+use crate::combat::engine::damage::{DamageKind, deal_hit_damage};
 use crate::combat::engine::observers::{SimObservers, TraceSink};
-use crate::combat::engine::world::{InflictOutcome, SquadSlotStatic, WorldState};
+use crate::combat::engine::world::{Burning, InflictOutcome, SquadSlotStatic, WorldState};
 use crate::combat::operators::{
     ArtsAnomalyKind, BuffStat, CombatFact, HitOrder, HitSkillKind, TargetScope,
 };
 
 use super::procs::{
-    trigger_arts_anomaly_gear, trigger_arts_burst_gear, trigger_arts_consumed_gear,
-    trigger_arts_infliction_gear,
+    trigger_arts_anomaly_gear, trigger_arts_burst_gear, trigger_arts_consumed_gear, weapon_event,
 };
+use crate::combat::equipment::hooks::WeaponEvent;
 
 #[inline]
 pub fn arts_anomaly_enhance(em: f64) -> f64 {
@@ -22,17 +22,19 @@ pub fn arts_anomaly_enhance(em: f64) -> f64 {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ApplyInflictionArgs {
+    pub duration: Option<u64>,
+    pub enh_rate: f64,
     pub elem: Elem,
     pub from_battle: bool,
     pub scope: TargetScope,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct ForcedArtsAnomalyArgs {
+pub struct ArtsAnomalyArgs {
     pub kind: ArtsAnomalyKind,
-    pub dur_ms: u64,
+    pub duration: Option<u64>,
     pub enh_rate: f64,
-    pub extra_levels: u8,
+    pub level: u8,
     pub from_battle: bool,
     pub scope: TargetScope,
 }
@@ -47,284 +49,351 @@ pub struct ConsumeInflictionArgs {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ConsumeAnomaliesArgs {
+    pub scope: TargetScope,
     pub burning: bool,
     pub conduct: bool,
     pub frozen: bool,
     pub corrupt: bool,
 }
 
-pub fn trigger_forced_arts_anomaly(
+fn spell_burst(
     world: &mut WorldState,
-    slot_idx: usize,
+    slot: usize,
     squad: &[SquadSlotStatic],
-    args: ForcedArtsAnomalyArgs,
-    pending_facts: &mut Vec<CombatFact>,
+    burst: (Elem, u8, f64),
+    facts: &mut Vec<CombatFact>,
     observers: &mut SimObservers<'_>,
 ) -> f64 {
-    let ForcedArtsAnomalyArgs {
+    let (elem, stacks, rate) = burst;
+    trigger_arts_burst_gear(world, slot, squad, elem, stacks, observers.trace_mut());
+    facts.push(CombatFact::SpellBurstTriggered { elem });
+    let hit = HitOrder::new(
+        elem,
+        1.6 * rate
+            * (1.0
+                + world
+                    .buffs
+                    .iter()
+                    .filter(|b| {
+                        b.stat == BuffStat::BurstTaken
+                            && b.elem_filter.matches(elem)
+                            && b.expires_combat_ms > world.clock.combat_ms
+                    })
+                    .map(|b| b.value)
+                    .sum::<f64>()),
+        HitSkillKind::Other,
+        "reaction_spell_burst",
+        0.0,
+    );
+    deal_hit_damage(world, slot, squad, &hit, DamageKind::Arts, facts, observers)
+}
+
+fn anomaly_facts(
+    facts: &mut Vec<CombatFact>,
+    source_slot: u8,
+    kind: ArtsAnomalyKind,
+    levels: u8,
+    primary: bool,
+) {
+    if kind == ArtsAnomalyKind::Frozen {
+        facts.push(CombatFact::TargetControlApplied);
+    }
+    facts.push(CombatFact::ArtsAnomalyApplied {
+        primary,
+        source_slot,
         kind,
-        dur_ms,
-        enh_rate,
-        extra_levels,
-        from_battle,
-        scope,
-    } = args;
+        levels,
+    });
+}
+
+fn apply_status(
+    world: &mut WorldState,
+    slot: usize,
+    squad: &[SquadSlotStatic],
+    args: ArtsAnomalyArgs,
+    facts: &mut Vec<CombatFact>,
+    observers: &mut SimObservers<'_>,
+) {
     let now = world.clock.combat_ms;
-    if scope == TargetScope::Aoe
-        && let Some(sec) = world.target.secondary.as_mut()
+    let kind = args.kind;
+    let source_slot = slot as u8;
+    let strength =
+        (1.0 + arts_anomaly_enhance(world.runtime_arts_intensity(slot, squad))) * args.enh_rate;
+    let target = &mut world.target;
+    let old_shred = target.corrupt_shred(now);
+    let level = target
+        .primary
+        .apply_anomaly(kind, now, args.level, args.duration);
+    if args.scope == TargetScope::AllTargets
+        && let Some(sec) = &mut target.secondary
     {
-        sec.apply_anomaly_timer(kind, now, dur_ms);
+        sec.apply_anomaly(kind, now, level, args.duration);
     }
-
-    let slot_u8 = slot_idx as u8;
-    let em = world.runtime_arts_intensity(slot_idx, squad);
-    let enh = arts_anomaly_enhance(em);
-
-    if kind == ArtsAnomalyKind::NaturalBurst {
-        trigger_arts_burst_gear(
-            world,
-            slot_idx,
-            squad,
-            Elem::Natural,
-            0,
-            observers.trace_mut(),
-        );
-        pending_facts.push(CombatFact::ArtsAnomalyApplied {
-            source_slot: slot_u8,
-            kind: ArtsAnomalyKind::NaturalBurst,
-            levels: 1,
-        });
-        let hit = HitOrder::new(
-            Elem::Natural,
-            1.6 * enh_rate,
-            HitSkillKind::Other,
-            "reaction_spell_burst",
-            0.0,
-        );
-        return deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers);
-    }
-
     match kind {
         ArtsAnomalyKind::Burning => {
-            world.active_slots_mut()[slot_idx].stats.anomaly_procs += 1;
-            world
-                .target
-                .primary
-                .apply_anomaly_timer(ArtsAnomalyKind::Burning, now, dur_ms);
-            world.target.burning_vuln = 0.12 * (1.0 + enh);
-            trigger_arts_anomaly_gear(
-                world,
-                slot_idx,
-                squad,
-                ArtsAnomalyKind::Burning,
-                from_battle,
-                observers.trace_mut(),
-            );
-            pending_facts.push(CombatFact::ArtsAnomalyApplied {
-                source_slot: slot_u8,
-                kind: ArtsAnomalyKind::Burning,
-                levels: 1,
+            target.burning = Some(Burning {
+                source_slot,
+                next_tick_ms: std::num::NonZeroU64::new(now + 1_000).unwrap(),
+                enh_rate: args.enh_rate,
             });
-            let hit = HitOrder::new(
-                Elem::Fire,
-                2.2 * enh_rate,
-                HitSkillKind::Other,
-                "reaction_burning",
-                0.0,
-            );
-            deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers)
+            if let Some(trace) = observers.trace_mut() {
+                trace.burning_program_index = trace.active_program_index;
+            }
         }
         ArtsAnomalyKind::Conduct => {
-            world.active_slots_mut()[slot_idx].stats.anomaly_procs += 1;
-            let step_lv = (1 + extra_levels).max(1);
-            let was_active = world.target.primary.is_conduct(now);
-            world.target.conduct_level = if was_active {
-                (world.target.conduct_level + step_lv).min(4)
+            world.buffs.retain(|b| b.stat != BuffStat::ConductOmni);
+            target.conduct_vuln = (0.08 + 0.04 * f64::from(level)) * strength;
+        }
+        ArtsAnomalyKind::Corrupt => {
+            let cap = (8.0 + 4.0 * f64::from(level)) * strength;
+            target.corrupt_cap = cap.max(old_shred);
+            target.corrupt_initial = (cap * 0.3).max(old_shred);
+            target.corrupt_started_ms = now;
+        }
+        ArtsAnomalyKind::Frozen => {}
+        ArtsAnomalyKind::NaturalBurst => unreachable!(),
+    }
+    world.active_slots_mut()[slot].stats.anomaly_procs += 1;
+    trigger_arts_anomaly_gear(
+        world,
+        slot,
+        squad,
+        kind,
+        args.from_battle,
+        observers.trace_mut(),
+    );
+    anomaly_facts(facts, source_slot, kind, level, true);
+}
+
+pub fn trigger_forced_arts_anomaly(
+    world: &mut WorldState,
+    slot: usize,
+    squad: &[SquadSlotStatic],
+    args: ArtsAnomalyArgs,
+    facts: &mut Vec<CombatFact>,
+    observers: &mut SimObservers<'_>,
+) {
+    if args.scope == TargetScope::SecondaryOnly {
+        if let Some(secondary) = &mut world.target.secondary {
+            if args.kind == ArtsAnomalyKind::NaturalBurst {
+                trigger_arts_burst_gear(
+                    world,
+                    slot,
+                    squad,
+                    Elem::Natural,
+                    0,
+                    observers.trace_mut(),
+                );
             } else {
-                step_lv.min(4)
-            };
-            world
-                .target
-                .primary
-                .apply_anomaly_timer(ArtsAnomalyKind::Conduct, now, dur_ms);
-            world.target.conduct_vuln =
-                (0.12 + 0.04 * ((world.target.conduct_level - 1) as f64)) * (1.0 + enh);
-            trigger_arts_anomaly_gear(
-                world,
-                slot_idx,
-                squad,
-                ArtsAnomalyKind::Conduct,
-                from_battle,
-                observers.trace_mut(),
-            );
-            pending_facts.push(CombatFact::ArtsAnomalyApplied {
-                source_slot: slot_u8,
-                kind: ArtsAnomalyKind::Conduct,
-                levels: world.target.conduct_level,
-            });
-            let hit = HitOrder::new(
-                Elem::Pulse,
-                1.4,
-                HitSkillKind::Other,
-                "reaction_conduct",
-                0.0,
-            );
-            deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers)
-        }
-        ArtsAnomalyKind::Frozen => {
-            world
-                .target
-                .primary
-                .apply_anomaly_timer(ArtsAnomalyKind::Frozen, now, dur_ms);
-            trigger_arts_anomaly_gear(
-                world,
-                slot_idx,
-                squad,
-                ArtsAnomalyKind::Frozen,
-                from_battle,
-                observers.trace_mut(),
-            );
-            pending_facts.push(CombatFact::TargetControlApplied);
-            pending_facts.push(CombatFact::ArtsAnomalyApplied {
-                source_slot: slot_u8,
-                kind: ArtsAnomalyKind::Frozen,
-                levels: 1,
-            });
-            let hit = HitOrder::new(
-                Elem::Cryst,
-                1.5,
-                HitSkillKind::Other,
-                "reaction_frozen",
-                0.0,
-            );
-            deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers)
-        }
-        ArtsAnomalyKind::Corrupt | ArtsAnomalyKind::NaturalBurst => {
-            world.active_slots_mut()[slot_idx].stats.anomaly_procs += 1;
-            let step_lv = (1 + extra_levels).max(1);
-            let was_active = world.target.primary.is_corrupt(now);
-            if !was_active {
-                world.target.corrupt_shred = 0.0;
+                secondary.apply_anomaly(
+                    args.kind,
+                    world.clock.combat_ms,
+                    args.level,
+                    args.duration,
+                );
+                trigger_arts_anomaly_gear(
+                    world,
+                    slot,
+                    squad,
+                    args.kind,
+                    args.from_battle,
+                    observers.trace_mut(),
+                );
             }
-            world.target.corrupt_level = if was_active {
-                (world.target.corrupt_level + step_lv).min(4)
-            } else {
-                step_lv.min(4)
-            };
-            world
-                .target
-                .primary
-                .apply_anomaly_timer(ArtsAnomalyKind::Corrupt, now, dur_ms);
-            world.target.corrupt_shred = world
-                .target
-                .corrupt_shred
-                .max((12.0 * (1.0 + enh) * enh_rate).round());
-            trigger_arts_anomaly_gear(
-                world,
-                slot_idx,
-                squad,
-                ArtsAnomalyKind::Corrupt,
-                from_battle,
-                observers.trace_mut(),
-            );
-            pending_facts.push(CombatFact::ArtsAnomalyApplied {
-                source_slot: slot_u8,
-                kind: ArtsAnomalyKind::Corrupt,
-                levels: world.target.corrupt_level,
-            });
-            let hit = HitOrder::new(
-                Elem::Natural,
-                1.4,
-                HitSkillKind::Other,
-                "reaction_corrupt",
-                0.0,
-            );
-            deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers)
         }
+    } else if args.kind == ArtsAnomalyKind::NaturalBurst {
+        spell_burst(
+            world,
+            slot,
+            squad,
+            (Elem::Natural, 0, args.enh_rate),
+            facts,
+            observers,
+        );
+    } else {
+        apply_status(world, slot, squad, args, facts, observers);
     }
 }
 
 pub fn apply_arts_infliction(
     world: &mut WorldState,
-    slot_idx: usize,
+    slot: usize,
     squad: &[SquadSlotStatic],
     args: ApplyInflictionArgs,
-    pending_facts: &mut Vec<CombatFact>,
+    facts: &mut Vec<CombatFact>,
     observers: &mut SimObservers<'_>,
 ) -> f64 {
     let ApplyInflictionArgs {
         elem,
         from_battle,
         scope,
+        duration,
+        enh_rate,
     } = args;
     let now = world.clock.combat_ms;
-    if scope == TargetScope::Aoe
-        && let Some(sec) = world.target.secondary.as_mut()
-        && let InflictOutcome::CrossElement {
-            anomaly_kind,
-            dur_ms,
-            ..
-        } = sec.apply_inflict(elem)
+    let primary = (scope != TargetScope::SecondaryOnly)
+        .then(|| world.target.primary.apply_inflict(elem, now));
+    let secondary = world
+        .target
+        .secondary
+        .as_mut()
+        .filter(|_| scope != TargetScope::PrimaryOnly)
+        .map(|sec| {
+            let outcome = sec.apply_inflict(elem, now);
+            if let InflictOutcome::CrossElement {
+                anomaly_kind,
+                consumed_stacks,
+                ..
+            } = outcome
+            {
+                sec.apply_anomaly(anomaly_kind, now, consumed_stacks, duration);
+            }
+            outcome
+        });
+    // Reacting targets lose their infliction, while untouched targets can retain one.
+    let mut count = u8::from(world.target.primary.active_inflict_elem() == Some(elem));
+    if world
+        .target
+        .secondary
+        .as_ref()
+        .is_some_and(|a| a.active_inflict_elem() == Some(elem))
     {
-        sec.apply_anomaly_timer(anomaly_kind, now, dur_ms);
+        count += world.target.target_count - 1;
     }
-
-    world.target.last_arts_elem = Some(elem);
-    trigger_arts_infliction_gear(world, slot_idx, squad, observers.trace_mut());
-
-    match world.target.primary.apply_inflict(elem) {
-        InflictOutcome::AppliedFirst => {
-            pending_facts.push(CombatFact::ArtsInflictionApplied {
-                elem,
-                new_stacks: 1,
-            });
-            0.0
+    weapon_event(
+        world,
+        slot,
+        squad,
+        WeaponEvent::Infliction(elem, count, from_battle),
+        observers.trace_mut(),
+    );
+    // Identical outcomes are one team trigger. Divergent secondary auras still
+    // notify the squad, without adding secondary damage to the primary DPS.
+    if let Some(secondary) = secondary.filter(|&outcome| Some(outcome) != primary) {
+        infliction_facts(facts, elem, secondary, false);
+        match secondary {
+            InflictOutcome::CrossElement {
+                anomaly_kind,
+                consumed_stacks,
+                ..
+            } => {
+                weapon_event(
+                    world,
+                    slot,
+                    squad,
+                    WeaponEvent::ConsumeInfliction(consumed_stacks),
+                    observers.trace_mut(),
+                );
+                trigger_arts_anomaly_gear(
+                    world,
+                    slot,
+                    squad,
+                    anomaly_kind,
+                    from_battle,
+                    observers.trace_mut(),
+                );
+                anomaly_facts(facts, slot as u8, anomaly_kind, consumed_stacks, false);
+            }
+            InflictOutcome::Stacked { new_stacks } => {
+                facts.push(CombatFact::SpellBurstTriggered { elem });
+                trigger_arts_burst_gear(
+                    world,
+                    slot,
+                    squad,
+                    elem,
+                    new_stacks,
+                    observers.trace_mut(),
+                );
+            }
+            InflictOutcome::AppliedFirst => {}
         }
-        InflictOutcome::Stacked { new_stacks } => {
-            pending_facts.push(CombatFact::ArtsInflictionApplied { elem, new_stacks });
-            pending_facts.push(CombatFact::SpellBurstTriggered { elem });
-            trigger_arts_burst_gear(
-                world,
-                slot_idx,
-                squad,
-                elem,
-                new_stacks,
-                observers.trace_mut(),
-            );
-            let hit = HitOrder::new(elem, 1.6, HitSkillKind::Other, "reaction_spell_burst", 0.0);
-            deal_hit_damage(world, slot_idx, squad, &hit, true, pending_facts, observers)
-        }
+    }
+    let Some(primary) = primary else {
+        return 0.0;
+    };
+    infliction_facts(facts, elem, primary, true);
+    match primary {
+        InflictOutcome::AppliedFirst => 0.0,
+        InflictOutcome::Stacked { new_stacks } => spell_burst(
+            world,
+            slot,
+            squad,
+            (elem, new_stacks, 1.0),
+            facts,
+            observers,
+        ),
         InflictOutcome::CrossElement {
-            prev_elem,
             consumed_stacks,
             anomaly_kind,
-            dur_ms,
+            ..
         } => {
-            pending_facts.push(CombatFact::ArtsInflictionApplied {
-                elem,
-                new_stacks: 0,
-            });
-            pending_facts.push(CombatFact::ArtsInflictionConsumed {
-                elem: prev_elem,
-                consumed_stacks,
-            });
-            trigger_arts_consumed_gear(world, slot_idx, squad, None, observers.trace_mut());
-            trigger_forced_arts_anomaly(
+            weapon_event(
                 world,
-                slot_idx,
+                slot,
                 squad,
-                ForcedArtsAnomalyArgs {
+                WeaponEvent::ConsumeInfliction(consumed_stacks),
+                observers.trace_mut(),
+            );
+            apply_status(
+                world,
+                slot,
+                squad,
+                ArtsAnomalyArgs {
                     kind: anomaly_kind,
-                    dur_ms,
-                    enh_rate: 1.0,
-                    extra_levels: consumed_stacks.saturating_sub(1),
+                    duration,
+                    enh_rate,
+                    level: consumed_stacks,
                     from_battle,
-                    scope: TargetScope::Single,
+                    scope: TargetScope::PrimaryOnly,
                 },
-                pending_facts,
+                facts,
                 observers,
-            )
+            );
+            let key = match anomaly_kind {
+                ArtsAnomalyKind::Burning => "reaction_burning",
+                ArtsAnomalyKind::Conduct => "reaction_conduct",
+                ArtsAnomalyKind::Frozen => "reaction_frozen",
+                ArtsAnomalyKind::Corrupt => "reaction_corrupt",
+                ArtsAnomalyKind::NaturalBurst => unreachable!(),
+            };
+            let hit = HitOrder::new(
+                elem,
+                0.8 * (1.0 + f64::from(consumed_stacks)),
+                HitSkillKind::Other,
+                key,
+                0.0,
+            );
+            deal_hit_damage(world, slot, squad, &hit, DamageKind::Arts, facts, observers)
         }
+    }
+}
+
+fn infliction_facts(
+    facts: &mut Vec<CombatFact>,
+    elem: Elem,
+    outcome: InflictOutcome,
+    primary: bool,
+) {
+    let new_stacks = match outcome {
+        InflictOutcome::AppliedFirst => 1,
+        InflictOutcome::Stacked { new_stacks } => new_stacks,
+        InflictOutcome::CrossElement { .. } => 0,
+    };
+    facts.push(CombatFact::ArtsInflictionApplied {
+        elem,
+        new_stacks,
+        primary,
+    });
+    if let InflictOutcome::CrossElement {
+        prev_elem,
+        consumed_stacks,
+        ..
+    } = outcome
+    {
+        facts.push(CombatFact::ArtsInflictionConsumed {
+            elem: prev_elem,
+            consumed_stacks,
+        });
     }
 }
 
@@ -342,33 +411,41 @@ pub fn consume_arts_infliction(
         emit_consume_fact,
         scope,
     } = args;
-    let secondary_res = if scope == TargetScope::Aoe {
+    let secondary_res = if scope != TargetScope::PrimaryOnly {
         world
             .target
             .secondary
             .as_mut()
-            .and_then(|sec| sec.consume_inflict(filter, 0))
+            .and_then(|sec| sec.consume_inflict(filter, max_stacks))
     } else {
         None
     };
-    let secondary_consumed = secondary_res
-        .map(|(_, c)| c.saturating_mul(world.target.target_count.saturating_sub(1)))
-        .unwrap_or(0);
+    let secondary_consumed = secondary_res.map(|(_, c)| c).unwrap_or(0);
     let secondary_elem_consumed = secondary_res.map(|(e, _)| e);
 
-    let primary_res = world.target.primary.consume_inflict(filter, max_stacks);
+    let primary_res = if scope != TargetScope::SecondaryOnly {
+        world.target.primary.consume_inflict(filter, max_stacks)
+    } else {
+        None
+    };
     let primary_consumed = primary_res.map(|(_, c)| c).unwrap_or(0);
     let primary_elem_consumed = primary_res.map(|(e, _)| e);
 
-    let total_consumed = primary_consumed.saturating_add(secondary_consumed);
-    if total_consumed == 0 {
+    let highest = primary_consumed.max(secondary_consumed);
+    if highest == 0 {
         return;
     }
-    trigger_arts_consumed_gear(world, slot_idx, squad, None, trace);
+    weapon_event(
+        world,
+        slot_idx,
+        squad,
+        WeaponEvent::ConsumeInfliction(highest),
+        trace,
+    );
     if emit_consume_fact && let Some(elem) = primary_elem_consumed.or(secondary_elem_consumed) {
         pending_facts.push(CombatFact::ArtsInflictionConsumed {
             elem,
-            consumed_stacks: total_consumed.min(4),
+            consumed_stacks: highest,
         });
     }
 }
@@ -381,71 +458,55 @@ pub fn consume_arts_anomalies(
     pending_facts: &mut Vec<CombatFact>,
     mut trace: Option<&mut TraceSink>,
 ) {
-    let ConsumeAnomaliesArgs {
-        burning,
-        conduct,
-        frozen,
-        corrupt,
-    } = args;
     let now = world.clock.combat_ms;
-
-    if burning && world.target.primary.is_burning(now) {
-        world.target.primary.burning_until_ms = 0;
-        trigger_arts_consumed_gear(
-            world,
-            slot_idx,
-            squad,
-            Some((ArtsAnomalyKind::Burning, 1)),
-            trace.as_deref_mut(),
-        );
-        pending_facts.push(CombatFact::ArtsAnomalyConsumed {
-            kind: ArtsAnomalyKind::Burning,
-        });
-    }
-    if conduct && world.target.primary.is_conduct(now) {
-        let lv = world.target.conduct_level.max(1);
-        world.target.primary.conduct_until_ms = 0;
-        world.target.conduct_level = 0;
-        world.buffs.retain(|b| b.stat != BuffStat::ConductOmni);
-        trigger_arts_consumed_gear(
-            world,
-            slot_idx,
-            squad,
-            Some((ArtsAnomalyKind::Conduct, lv)),
-            trace.as_deref_mut(),
-        );
-        pending_facts.push(CombatFact::ArtsAnomalyConsumed {
-            kind: ArtsAnomalyKind::Conduct,
-        });
-    }
-    if frozen && world.target.primary.is_frozen(now) {
-        world.target.primary.frozen_until_ms = 0;
-        trigger_arts_consumed_gear(
-            world,
-            slot_idx,
-            squad,
-            Some((ArtsAnomalyKind::Frozen, 1)),
-            trace.as_deref_mut(),
-        );
-        pending_facts.push(CombatFact::ArtsAnomalyConsumed {
-            kind: ArtsAnomalyKind::Frozen,
-        });
-    }
-    if corrupt && world.target.primary.is_corrupt(now) {
-        let lv = world.target.corrupt_level.max(1);
-        world.target.primary.corrupt_until_ms = 0;
-        world.target.corrupt_level = 0;
-        world.target.corrupt_shred = 0.0;
-        trigger_arts_consumed_gear(
-            world,
-            slot_idx,
-            squad,
-            Some((ArtsAnomalyKind::Corrupt, lv)),
-            trace,
-        );
-        pending_facts.push(CombatFact::ArtsAnomalyConsumed {
-            kind: ArtsAnomalyKind::Corrupt,
-        });
+    for (enabled, kind) in [
+        (args.burning, ArtsAnomalyKind::Burning),
+        (args.conduct, ArtsAnomalyKind::Conduct),
+        (args.frozen, ArtsAnomalyKind::Frozen),
+        (args.corrupt, ArtsAnomalyKind::Corrupt),
+    ] {
+        if !enabled {
+            continue;
+        }
+        for primary in [true, false] {
+            let aura = match (args.scope, primary) {
+                (TargetScope::PrimaryOnly, false) | (TargetScope::SecondaryOnly, true) => continue,
+                (_, true) => &mut world.target.primary,
+                (_, false) => {
+                    let Some(secondary) = &mut world.target.secondary else {
+                        continue;
+                    };
+                    secondary
+                }
+            };
+            let level = match kind {
+                ArtsAnomalyKind::Burning if aura.is_burning(now) => {
+                    aura.burning_until_ms = 0;
+                    if primary {
+                        world.target.burning = None;
+                    }
+                    aura.burning_level
+                }
+                ArtsAnomalyKind::Conduct if aura.is_conduct(now) => {
+                    aura.conduct_until_ms = 0;
+                    if primary {
+                        world.buffs.retain(|b| b.stat != BuffStat::ConductOmni);
+                    }
+                    std::mem::take(&mut aura.conduct_level).max(1)
+                }
+                ArtsAnomalyKind::Frozen if aura.is_frozen(now) => {
+                    aura.frozen_until_ms = 0;
+                    aura.frozen_level
+                }
+                ArtsAnomalyKind::Corrupt if aura.is_corrupt(now) => {
+                    aura.corrupt_until_ms = 0;
+                    std::mem::take(&mut aura.corrupt_level).max(1)
+                }
+                _ => continue,
+            };
+            trigger_arts_consumed_gear(world, slot_idx, squad, (kind, level), trace.as_deref_mut());
+            pending_facts.push(CombatFact::ArtsAnomalyConsumed { kind });
+        }
     }
 }
 
@@ -508,6 +569,7 @@ mod tests {
             poise: 300.0,
             res: ElemResMap::default(),
             target_count: 1,
+            conditions: Default::default(),
         };
         let mut w = WorldState::new(&squad, &target, ScenarioMode::Sustained, 0);
         let mut facts = Vec::new();
@@ -516,11 +578,16 @@ mod tests {
             let sw = &mut world.active_slots_mut()[0];
             let mods = crate::combat::equipment::hooks::gear_post_buff_hit_dmg_mods(
                 &crate::combat::equipment::GearHitCtx {
-                    now_ms,
+                    event: crate::combat::equipment::hooks::GearEvent {
+                        now_ms,
+                        ..Default::default()
+                    },
                     hit_elem: Elem::Pulse,
                     hit_kind: HitSkillKind::Battle,
                     is_reaction: false,
                     target_break_stacks: 0,
+                    cold: false,
+                    weapon_stacks: 0,
                     weapon_passive:
                         &crate::combat::equipment::weapons::CompiledWeaponPassive::default(),
                     suit_passive: &squad[0].panel.suit_passive,
@@ -542,7 +609,7 @@ mod tests {
                 filter: None,
                 max_stacks: 0,
                 emit_consume_fact: true,
-                scope: TargetScope::Single,
+                scope: TargetScope::PrimaryOnly,
             },
             &mut facts,
             None,
@@ -573,13 +640,15 @@ mod tests {
             &squad,
             ApplyInflictionArgs {
                 elem: Elem::Natural,
+                enh_rate: 1.0,
+                duration: None,
                 from_battle: false,
-                scope: TargetScope::Single,
+                scope: TargetScope::PrimaryOnly,
             },
             &mut facts,
             &mut SimObservers::none(),
         );
-        assert_eq!(w.target.corrupt_level, 2);
+        assert_eq!(w.target.primary.corrupt_level, 2);
         assert_eq!(xiranflow_stacks(&mut w), 0);
 
         // Consuming level-2 Corrupt grants 2 Xiranflow stacks and resets corrupt_level.
@@ -594,7 +663,7 @@ mod tests {
             &mut facts,
             None,
         );
-        assert_eq!(w.target.corrupt_level, 0);
+        assert_eq!(w.target.primary.corrupt_level, 0);
         assert_eq!(xiranflow_stacks(&mut w), 2);
 
         // 4. Consuming level-3 Conduct adds up to cap (3 stacks).
@@ -602,18 +671,18 @@ mod tests {
             &mut w,
             0,
             &squad,
-            ForcedArtsAnomalyArgs {
+            ArtsAnomalyArgs {
                 kind: ArtsAnomalyKind::Conduct,
-                dur_ms: 10_000,
+                duration: None,
                 enh_rate: 1.0,
-                extra_levels: 2,
+                level: 3,
                 from_battle: false,
-                scope: TargetScope::Single,
+                scope: TargetScope::PrimaryOnly,
             },
             &mut facts,
             &mut SimObservers::none(),
         );
-        assert_eq!(w.target.conduct_level, 3);
+        assert_eq!(w.target.primary.conduct_level, 3);
         consume_arts_anomalies(
             &mut w,
             0,

@@ -1,7 +1,10 @@
-use crate::combat::api::{DummyTriggerKind, ComboTriggerKind, Elem};
+use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, StatusEffectKind, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder,
+    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
+    ScopedEffectEmitter, StartView, StatusEffectKind, TargetScope, TeamStaticView, WorldEffect,
+    WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -10,7 +13,9 @@ pub struct State;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     BattleFrostShield,
-    ComboRescue,
+    Counter,
+    ComboRescue(u8),
+    BlizzardTick(u8),
     UltBlizzard,
 }
 
@@ -23,6 +28,21 @@ pub struct Kit {
     combo_usp: f64,
     ult_cd_ms: u64,
     ult_mult: f64,
+    ult_poise: f64,
+    tick: f64,
+    count: u8,
+    interval: u64,
+    freeze_after: u8,
+    freeze_duration: u64,
+    shield_usp: f64,
+    extra_sp: i64,
+    shield_poise: f64,
+    heal: [(f64, f64); 2],
+    heal_count: u8,
+    heal_interval: u64,
+    heal_up: f64,
+    low_hp: f64,
+    trigger_hp: f64,
 }
 
 impl OperatorKit for Kit {
@@ -35,7 +55,8 @@ impl OperatorKit for Kit {
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let ticks = (bb_val(&ubb, "duration", 5.0) / bb_val(&ubb, "interval", 0.5).max(0.1)).round();
+        let ticks =
+            (bb_val(&ubb, "duration", 5.0) / bb_val(&ubb, "interval", 0.5).max(0.1)).round();
 
         Self {
             attack_chain: view.standard_attack_chain(Elem::Physical),
@@ -44,7 +65,25 @@ impl OperatorKit for Kit {
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_usp: bb_val(&cbb, "usp", 10.0),
             ult_cd_ms: view.ult_cd_ms(),
-            ult_mult: bb_val(&ubb, "atk_scale", 4.5) + bb_val(&ubb, "atk_scale_loop", 0.65) * ticks,
+            ult_mult: ubb["atk_scale"],
+            ult_poise: ubb["poise"],
+            tick: ubb["atk_scale_loop"],
+            count: ticks as u8,
+            interval: (ubb["interval"] * 1000.0) as u64,
+            freeze_after: ubb["forst_allow_count"] as u8,
+            freeze_duration: 6000 + (bb_val(&ubb, "extra_duration", 0.0) * 1000.0) as u64,
+            shield_usp: view.talent_val(1, "talent_2_sup", 0.0),
+            extra_sp: (bb_val(&bbb, "potential_5_atb", 0.0) * 1000.0) as i64,
+            shield_poise: bbb["poise"],
+            heal: [
+                (cbb["heal_static_value"], cbb["heal_scale"]),
+                (cbb["heal_static_value_loop"], cbb["heal_scale_loop"]),
+            ],
+            heal_count: (cbb["duration"] / cbb["interval"]) as u8,
+            heal_interval: (cbb["interval"] * 1000.0) as u64,
+            heal_up: view.talent_val(0, "heal_up", 0.0),
+            low_hp: view.talent_val(0, "rate", 0.0),
+            trigger_hp: cbb["trigger_hp_ratio"],
         }
     }
 
@@ -74,7 +113,7 @@ impl OperatorKit for Kit {
             "battle",
             "battle",
             100_000,
-            300,
+            0,
             840,
             Cue::BattleFrostShield,
             view.sp_block(100_000),
@@ -82,6 +121,8 @@ impl OperatorKit for Kit {
         battle.cue_hint_key = "inflict_cryst_shelter";
         battle.visual_tag = "inflict";
         battle.elem_hint = Some(Elem::Cryst);
+        battle.guards_controller = true;
+        battle.counter = Some(Cue::Counter);
         out.push(battle);
 
         let mut combo = MoveDescriptor::combo(
@@ -90,10 +131,14 @@ impl OperatorKit for Kit {
             self.combo_cd_ms,
             240,
             680,
-            Cue::ComboRescue,
-            Some(MoveBlock::DummyUnsupportedTrigger {
-                trigger: DummyTriggerKind::AllyLowHp,
-            }),
+            Cue::ComboRescue(0),
+            if view.conditions.enemy_attacks {
+                view.combo_prompt_block(self.combo_trigger(), 0)
+            } else {
+                Some(MoveBlock::DummyUnsupportedTrigger {
+                    trigger: DummyTriggerKind::AllyLowHp,
+                })
+            },
         );
         combo.cue_hint_key = "emergency_heal";
         out.push(combo);
@@ -117,7 +162,7 @@ impl OperatorKit for Kit {
         &self,
         _state: &mut Self::State,
         cue: Self::Cue,
-        _view: WorldView<'_>,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
@@ -128,49 +173,109 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::ApplyStatusEffect {
                     kind: StatusEffectKind::Shelter,
                 });
+            }
+            Cue::Counter => {
+                if self.extra_sp > 0 {
+                    fx.emit(WorldEffect::RefundCastSp {
+                        sp_milli: self.extra_sp,
+                    });
+                }
+                if self.shield_usp > 0.0 {
+                    fx.emit(WorldEffect::GrantSelfEnergy {
+                        amount_milli: (self.shield_usp * 1000.0) as i64,
+                        flat: false,
+                        source: EnergySourceTag::Battle,
+                    });
+                }
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem: Elem::Cryst,
                     from_battle: true,
-                    scope: TargetScope::Single,
+                    scope: TargetScope::PrimaryOnly,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Cryst,
                     self.battle_mult,
                     HitSkillKind::Battle,
                     "battle",
-                    20.0,
+                    self.shield_poise,
                 )));
             }
-            Cue::ComboRescue => {
-                fx.emit(WorldEffect::TriggerHealProc {
-                    is_combo: true,
-                    target_controller_only: false,
+            Cue::ComboRescue(n) => {
+                let (base, scale) = self.heal[usize::from(n > 0)];
+                let amount = base + scale * f64::from(view.runtime_will);
+                fx.emit(WorldEffect::Heal {
+                    target: super::HealTarget::TeamWithLowHpBonus {
+                        threshold: self.low_hp,
+                        bonus: self.heal_up,
+                    },
+                    amount,
+                    extra_ratio: 0.0,
+                    source: super::HitSkillKind::Combo,
                 });
-                fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
-                    source: EnergySourceTag::Combo,
-                });
+                if n == 0 {
+                    fx.emit(WorldEffect::GrantSelfEnergy {
+                        amount_milli: (self.combo_usp * 1000.0) as i64,
+                        flat: false,
+                        source: EnergySourceTag::Combo,
+                    });
+                }
+                if n < self.heal_count {
+                    fx.schedule_passive_expiry_cue(self.heal_interval, Cue::ComboRescue(n + 1));
+                }
             }
             Cue::UltBlizzard => {
-                fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
-                    kind: ArtsAnomalyKind::Frozen,
-                    dur_ms: 6_000,
-                    enh_rate: 1.0,
-                    extra_levels: 0,
-                    from_battle: false,
-                    scope: TargetScope::Aoe,
-                });
-                let mut hit = HitOrder::new(
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Cryst,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
                     "ultimate",
-                    20.0,
-                );
-                hit.hit_segments = 5;
-                fx.emit(WorldEffect::DealHit(hit));
+                    self.ult_poise,
+                )));
+                fx.schedule_cue(self.interval, Cue::BlizzardTick(1));
             }
+            Cue::BlizzardTick(n) => {
+                let mut hit = HitOrder::new(
+                    Elem::Cryst,
+                    self.tick,
+                    HitSkillKind::Ultimate,
+                    "snowshine_blizzard",
+                    0.0,
+                );
+                hit.finishes_ultimate = n == self.count;
+                fx.emit(WorldEffect::DealHit(hit));
+                if n == self.freeze_after {
+                    fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
+                        kind: ArtsAnomalyKind::Frozen,
+                        duration: Some(self.freeze_duration),
+                        enh_rate: 1.0,
+                        level: 1,
+                        from_battle: false,
+                        scope: TargetScope::AllTargets,
+                    });
+                }
+                if n < self.count {
+                    fx.schedule_cue(self.interval, Cue::BlizzardTick(n + 1));
+                }
+            }
+        }
+    }
+    fn on_fact(
+        &self,
+        _state: &mut State,
+        fact: &super::CombatFact,
+        view: WorldView<'_>,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
+    ) {
+        if matches!(fact, super::CombatFact::ControllerAttacked { .. })
+            && view.controller_hp_ratio < self.trigger_hp
+        {
+            fx.emit(WorldEffect::OpenComboOpportunity {
+                trigger: self.combo_trigger(),
+                dur_combat_ms: 4000,
+                consumed_stacks: 0,
+                elem: None,
+            });
         }
     }
 }

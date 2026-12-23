@@ -4,7 +4,6 @@ mod suit_kits;
 pub mod suits;
 mod weapon_hit;
 mod weapon_kits;
-mod weapon_reactions;
 pub mod weapons;
 
 pub use self::hooks::{

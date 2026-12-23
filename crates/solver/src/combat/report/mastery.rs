@@ -278,7 +278,13 @@ pub fn compute_squad_mastery_priorities(
     };
     let ref_sim: &SimulationResult = owned_m3_sim.as_ref().unwrap_or(base_sim);
 
-    let ref_charge = compute_slot_charge_reports(&m3_squad, &ref_sim.world, program, scenario);
+    let ref_charge = compute_slot_charge_reports(
+        &m3_squad,
+        &ref_sim.world,
+        program,
+        scenario,
+        crate::combat::api::TierKey::Standard.charge_cushion(),
+    );
     let ref_any_deficit = ref_charge
         .iter()
         .any(|c| c.status == ChargeStatusCode::Deficit);
@@ -499,8 +505,13 @@ pub fn compute_squad_mastery_priorities(
                 0.0
             };
 
-            let drop_charge =
-                compute_slot_charge_reports(&m3_squad, &drop_sim.world, program, scenario);
+            let drop_charge = compute_slot_charge_reports(
+                &m3_squad,
+                &drop_sim.world,
+                program,
+                scenario,
+                crate::combat::api::TierKey::Standard.charge_cushion(),
+            );
             let drop_any_deficit = drop_charge
                 .iter()
                 .any(|c| c.status == ChargeStatusCode::Deficit);

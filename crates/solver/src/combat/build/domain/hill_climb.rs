@@ -10,7 +10,7 @@ use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::operators::query_operator_stances;
 
 use super::candidates::{
-    SlotEquipUniverse, active_suit_of_indices, add_vecs4, satisfies_suit_lock_fast,
+    SlotEquipUniverse, active_suit_of_indices, add_vecs4, satisfies_suit_lock,
 };
 use super::sensitivity::{FastEvalCtx, FastNoEquipBase, eval_fast_tuple_sum};
 
@@ -31,28 +31,27 @@ pub struct HillClimbCtx<'a> {
     pub team_total_damage: f64,
     pub force_stances: &'a [Option<StanceId>; 4],
     pub req_charge_effs: &'a [f64; 4],
-    pub slot_mask: u8,
 }
 
 /// Runs Exact 1-Piece Swap + Suit-Preserving Off-Piece-Shift Hill Climbing across all 4 slots
 /// using real `eval_fn` (`execute_program`) until reaching a strict local fixed point!
 /// Guarantees 0 single-piece swap misses and 0 off-piece-slot placement misses.
-pub fn hill_climb_equips_exact<F>(
+pub fn hill_climb_equips_exact<S: Copy + PartialOrd, F>(
     ctx: &HillClimbCtx<'_>,
     cur_inputs: &mut [SlotLoadoutInput],
-    best_score: &mut f64,
+    best_score: &mut S,
     mut eval_fn: F,
 ) where
-    F: FnMut(usize, &[SlotLoadoutInput], CompiledSlotPanel) -> Option<f64>,
+    F: FnMut(usize, &[SlotLoadoutInput], CompiledSlotPanel) -> Option<S>,
 {
     let catalog = &*CATALOG;
     let n_slots = cur_inputs.len().min(4);
-    let mut active_mask = ctx.slot_mask;
+    let mut active_mask = 0x0f;
     // Exact deterministic memoization of `eval_fn` per slot while the other 3 teammates' gear is unchanged!
-    let mut slot_eval_memo: [FxHashMap<[u16; 4], Option<f64>>; 4] =
+    let mut slot_eval_memo: [FxHashMap<[u16; 4], Option<S>>; 4] =
         std::array::from_fn(|_| FxHashMap::default());
     let invalidate_other_memos =
-        |changed_slot: usize, memos: &mut [FxHashMap<[u16; 4], Option<f64>>; 4]| {
+        |changed_slot: usize, memos: &mut [FxHashMap<[u16; 4], Option<S>>; 4]| {
             for (i, m) in memos.iter_mut().enumerate() {
                 if i != changed_slot {
                     m.clear();
@@ -147,7 +146,7 @@ pub fn hill_climb_equips_exact<F>(
                             }
                             let t_suit = active_suit_of_indices(trial_idx);
                             if t_suit != Some(active_sid)
-                                || !satisfies_suit_lock_fast(&cur_inputs[slot_idx], t_suit)
+                                || !satisfies_suit_lock(&cur_inputs[slot_idx], t_suit)
                             {
                                 continue;
                             }
@@ -216,7 +215,7 @@ pub fn hill_climb_equips_exact<F>(
                         res
                     };
                     if let Some(sc) = sc_opt
-                        && sc > *best_score + 1e-5
+                        && sc > *best_score
                     {
                         *best_score = sc;
                         best_shift_eqs = Some([
@@ -295,7 +294,7 @@ pub fn hill_climb_equips_exact<F>(
                     let mut trial_idx = cur_idx;
                     trial_idx[pos] = cand_idx;
                     let t_suit = active_suit_of_indices(trial_idx);
-                    if !satisfies_suit_lock_fast(&cur_inputs[slot_idx], t_suit) {
+                    if !satisfies_suit_lock(&cur_inputs[slot_idx], t_suit) {
                         continue;
                     }
                     let suit_adj = match t_suit {
@@ -375,7 +374,7 @@ pub fn hill_climb_equips_exact<F>(
                         res
                     };
                     if let Some(sc) = sc_opt
-                        && sc > *best_score + 1e-5
+                        && sc > *best_score
                     {
                         *best_score = sc;
                         best_pos_id = Some(cand_id.clone());
@@ -411,7 +410,7 @@ pub fn hill_climb_equips_exact<F>(
             break;
         }
         if !pass_changed_team_aura {
-            active_mask = ctx.slot_mask & pass_changed_mask;
+            active_mask = pass_changed_mask;
             if active_mask == 0 {
                 break;
             }

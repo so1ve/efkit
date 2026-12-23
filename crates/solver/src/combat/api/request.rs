@@ -5,6 +5,26 @@ use super::{
     ProgramComparisonReport, RoleIntent, ScenarioMode, SlotRoleReport, TierSolutionReport,
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct TargetConditions {
+    pub enemy_attacks: bool,
+    // Optional damage per unblocked attack, before shelter and shields.
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub enemy_hit_damage: Option<u32>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub enemy_hit_element: Option<super::Elem>,
+    // Wind-up within the three-second attack cycle.
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub enemy_charge_ms: Option<u32>,
+    pub target_below_half_hp: bool,
+    pub allow_target_kill: bool,
+    pub assume_overheal: bool,
+    // Replace the first basic hit during each full stagger with a finisher.
+    pub enable_finisher: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(default, rename_all = "camelCase")]
@@ -15,6 +35,9 @@ pub struct TargetInput {
     pub poise: f64,
     pub res: ElemResMap,
     pub target_count: u8,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(as = "Option<TargetConditions>", optional))]
+    pub conditions: TargetConditions,
 }
 
 impl Default for TargetInput {
@@ -26,6 +49,7 @@ impl Default for TargetInput {
             poise: 0.0,
             res: ElemResMap::default(),
             target_count: 1,
+            conditions: TargetConditions::default(),
         }
     }
 }
@@ -179,7 +203,7 @@ pub enum SectionKind {
     BurstPayoff,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ProgramInstruction {

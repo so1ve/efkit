@@ -1,7 +1,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::combat::api::{AttrKey, Elem, GearScope, ResolvedRole, SlotLoadoutInput, StanceId};
-use crate::combat::build::panel::{CompiledSlotPanel, compute_single_slot_panel};
+use crate::combat::build::panel::{CompiledSlotPanel, FastTuplePanel, compute_single_slot_panel};
 use crate::combat::catalog::{CATALOG, CatalogEquip, CatalogOperator, EquipStatKind};
 use crate::combat::equipment::SlotDamageSensitivity;
 use crate::combat::equipment::weapons::CompiledWeaponPassive;
@@ -10,9 +10,9 @@ use crate::combat::operators::{
     query_operator_stances,
 };
 
-use super::sensitivity::{FastEvalCtx, FastNoEquipBase, FastSuitAdjust, eval_fast_tuple_sum};
+use super::sensitivity::{FastEvalCtx, FastNoEquipBase, FastSuitAdjust, score_fast_panel};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SlotChargeEnvelope {
     /// Charge efficiency already available with 0 charge pieces on an offensive 3pc set.
     pub free_0chg_eff: f64,
@@ -82,6 +82,20 @@ pub fn count_charge_pieces(equip_ids: &[String; 4]) -> u8 {
     cnt
 }
 
+pub(crate) fn weapon_has_wisd_will_threshold(weapon_id: &str) -> bool {
+    CATALOG
+        .raw
+        .weapons
+        .get(weapon_id)
+        .and_then(|w| w.skills.last())
+        .and_then(|sk| {
+            sk.ranks
+                .first()
+                .map(|r| CompiledWeaponPassive::compile(&sk.id, r))
+        })
+        .is_some_and(|p| p.has_wisd_will_threshold())
+}
+
 fn operator_active_attr_mask(
     op: &'static CatalogOperator,
     op_idx: Option<DiscoveredOpIdx>,
@@ -89,6 +103,15 @@ fn operator_active_attr_mask(
     let mut mask = [false; 4];
     mask[op.main_attr.idx()] = true;
     mask[op.sub_attr.idx()] = true;
+    if CATALOG
+        .raw
+        .weapons
+        .values()
+        .any(|w| w.weapon_type == op.weapon_type && weapon_has_wisd_will_threshold(&w.id))
+    {
+        mask[AttrKey::Wisd.idx()] = true;
+        mask[AttrKey::Will.idx()] = true;
+    }
     if let Some(idx) = op_idx {
         if query_operator_stances(idx).len() > 1 {
             mask[AttrKey::Wisd.idx()] = true;
@@ -162,26 +185,12 @@ fn compute_exact_piece_vector_with_mask(
                 dims[11] += v;
                 dims[12] += v;
             }
-            EquipStatKind::SpellDmg => {
-                if op.element.is_spell() {
-                    dims[13] += v;
-                }
-            }
-            EquipStatKind::FireAndNaturalDmg => {
-                if matches!(op.element, Elem::Fire | Elem::Natural) {
-                    dims[14] += v;
-                }
-            }
-            EquipStatKind::CrystAndPulseDmg => {
-                if matches!(op.element, Elem::Cryst | Elem::Pulse) {
-                    dims[15] += v;
-                }
-            }
-            EquipStatKind::PhysicalDmg => {
-                if op.element == Elem::Physical || op.battle_deals_phys || op.ult_deals_phys {
-                    dims[16] += v;
-                }
-            }
+            // The catalog describes the four skills, but not every derived hit.
+            // Keep every damage axis until the simulated trajectory supplies its sensitivity.
+            EquipStatKind::SpellDmg => dims[13] += v,
+            EquipStatKind::FireAndNaturalDmg => dims[14] += v,
+            EquipStatKind::CrystAndPulseDmg => dims[15] += v,
+            EquipStatKind::PhysicalDmg => dims[16] += v,
             EquipStatKind::BrokenDmg => dims[17] += v,
             EquipStatKind::AtkFlat => dims[18] += v,
             EquipStatKind::AtkPct => dims[19] += v,
@@ -217,9 +226,40 @@ fn add_vecs3(
     out
 }
 
+// Stance depends on the final rounded attributes. A partial sum can dominate
+// another only if it contributes the same flat and percentage terms to both.
+fn stance_terms(v: &[f64; EQUIP_VEC_DIMS]) -> [u64; 4] {
+    [
+        v[2].to_bits(),
+        v[3].to_bits(),
+        v[4].to_bits(),
+        v[5].to_bits(),
+    ]
+}
+
+fn pareto_frontier<T: Copy>(
+    items: Vec<(T, [f64; EQUIP_VEC_DIMS])>,
+    relative_stance: bool,
+) -> Vec<(T, [f64; EQUIP_VEC_DIMS])> {
+    if !relative_stance {
+        return pareto_prune_vectors(items);
+    }
+    let mut buckets = FxHashMap::default();
+    for item in items {
+        buckets
+            .entry(stance_terms(&item.1))
+            .or_insert_with(Vec::new)
+            .push(item);
+    }
+    buckets
+        .into_values()
+        .flat_map(pareto_prune_vectors)
+        .collect()
+}
+
 /// Sort-first Skyline / Pareto filter in R^20: drops strictly dominated items and exact-vector duplicates.
-/// Uses active-dimension compaction (`max_k > min_k + 1e-6`) + exact `u32` support-bitmask rejection
-/// so >92% of non-dominating pairs reject in a single bitwise AND while returning the 100% identical frontier.
+/// Group the frontier by minimum-valued dimensions so one mask comparison
+/// can rule out a whole group without reading its stat vectors.
 fn pareto_prune_vectors<T: Copy>(
     mut items: Vec<(T, [f64; EQUIP_VEC_DIMS])>,
 ) -> Vec<(T, [f64; EQUIP_VEC_DIMS])> {
@@ -287,7 +327,7 @@ fn pareto_prune_vectors<T: Copy>(
 
     let cap = items.len().min(256);
     let mut frontier: Vec<(T, [f64; EQUIP_VEC_DIMS])> = Vec::with_capacity(cap);
-    let mut frontier_meta: Vec<(u32, [f64; EQUIP_VEC_DIMS])> = Vec::with_capacity(cap);
+    let mut by_mask = FxHashMap::<u32, Vec<[f64; EQUIP_VEC_DIMS]>>::default();
 
     'outer: for (payload, v) in items {
         let mut v_pos_mask = 0u32;
@@ -303,24 +343,20 @@ fn pareto_prune_vectors<T: Copy>(
             }
         }
 
-        for &(fv_min_mask, ref fv_comp) in &frontier_meta {
+        for (&fv_min_mask, group) in &by_mask {
             // If `v[k] > min + 2.0001e-6` while `fv[k] <= min + 0.5e-6`, then `fv[k] + 1e-6 < v[k]` holds strictly.
             if (v_pos_mask & fv_min_mask) != 0 {
                 continue;
             }
-            let mut all_ge = true;
-            for j in 0..m {
-                if fv_comp[j] + 1e-6 < v_comp[j] {
-                    all_ge = false;
-                    break;
-                }
-            }
-            if all_ge {
+            if group
+                .iter()
+                .any(|fv| (0..m).all(|j| fv[j] + 1e-6 >= v_comp[j]))
+            {
                 continue 'outer;
             }
         }
         frontier.push((payload, v));
-        frontier_meta.push((v_min_mask, v_comp));
+        by_mask.entry(v_min_mask).or_default().push(v_comp);
     }
     frontier
 }
@@ -372,16 +408,11 @@ fn pareto_pieces_for_part(
         })
         .collect();
 
-    if items.is_empty() {
-        return Vec::new();
-    }
-    let first_idx = items[0].0;
-    let kept = pareto_prune_vectors(items);
-    if kept.is_empty() {
-        vec![first_idx]
-    } else {
-        kept.into_iter().map(|(idx, _)| idx).collect()
-    }
+    let relative_stance = op_idx.is_some_and(|idx| query_operator_stances(idx).len() > 1);
+    pareto_frontier(items, relative_stance)
+        .into_iter()
+        .map(|(idx, _)| idx)
+        .collect()
 }
 
 pub struct EquipTupleQuery<'a> {
@@ -421,6 +452,7 @@ pub fn enumerate_compact_equip_tuples_for_suit(
     });
     enumerate_compact_equip_tuples_with_precomputed_parts(
         query.equip_locked,
+        query_operator_stances(query.op_idx).len() > 1,
         &off_parts,
         suit_parts.as_ref(),
         all_piece_vecs,
@@ -429,6 +461,7 @@ pub fn enumerate_compact_equip_tuples_for_suit(
 
 fn enumerate_compact_equip_tuples_with_precomputed_parts(
     equip_locked: [bool; 4],
+    relative_stance: bool,
     off_parts: &[Vec<usize>; 4],
     suit_parts: Option<&[Vec<usize>; 4]>,
     all_piece_vecs: &[[f64; EQUIP_VEC_DIMS]],
@@ -493,6 +526,18 @@ fn enumerate_compact_equip_tuples_with_precomputed_parts(
                         out.push(i);
                     }
                 }
+                if relative_stance {
+                    // Preserve both sides of the threshold in the compact scatter
+                    // sample. The full per-part frontiers remain available to swaps.
+                    for (high, low) in [(2, 3), (3, 2)] {
+                        if let Some(&(idx, _)) = vecs.iter().max_by(|a, b| {
+                            (a.1[high] - a.1[low]).total_cmp(&(b.1[high] - b.1[low]))
+                        }) && !out.contains(&idx)
+                        {
+                            out.push(idx);
+                        }
+                    }
+                }
                 out
             };
             let sb = cap_part(off_b, 6);
@@ -547,7 +592,7 @@ fn enumerate_compact_equip_tuples_with_precomputed_parts(
                     }
                 }
             }
-            let tri_ha = pareto_prune_vectors(tri_ha);
+            let tri_ha = pareto_frontier(tri_ha, relative_stance);
 
             let mut tri_ba = Vec::new();
             for &b in sb {
@@ -563,7 +608,7 @@ fn enumerate_compact_equip_tuples_with_precomputed_parts(
                     }
                 }
             }
-            let tri_ba = pareto_prune_vectors(tri_ba);
+            let tri_ba = pareto_frontier(tri_ba, relative_stance);
 
             let mut tri_bha2 = Vec::new();
             for &b in sb {
@@ -576,7 +621,7 @@ fn enumerate_compact_equip_tuples_with_precomputed_parts(
                     }
                 }
             }
-            let tri_bha2 = pareto_prune_vectors(tri_bha2);
+            let tri_bha2 = pareto_frontier(tri_bha2, relative_stance);
 
             // Pattern 0: off-piece on body
             for &b in off_b {
@@ -616,7 +661,7 @@ fn enumerate_compact_equip_tuples_with_precomputed_parts(
                         }
                     }
                 }
-                let tri_bha1 = pareto_prune_vectors(tri_bha1);
+                let tri_bha1 = pareto_frontier(tri_bha1, relative_stance);
                 for &a2 in off_a2 {
                     let va2 = &all_piece_vecs[a2];
                     for ((b, h, a1), v3) in &tri_bha1 {
@@ -627,7 +672,7 @@ fn enumerate_compact_equip_tuples_with_precomputed_parts(
         }
     }
 
-    let mut pruned = pareto_prune_vectors(raw_tuples);
+    let mut pruned = pareto_frontier(raw_tuples, relative_stance);
     pruned.sort_by_key(|x| x.0);
     pruned
 }
@@ -665,77 +710,31 @@ pub fn enumerate_weapon_candidates(
     op: &CatalogOperator,
     slot: &SlotLoadoutInput,
     gear_scope: GearScope,
-    include_support_5star: bool,
 ) -> Vec<String> {
-    let catalog = &*CATALOG;
-    let mut ids = Vec::new();
     if gear_scope != GearScope::WeaponsAndEquips || slot.weapon_locked {
-        if !slot.weapon_id.is_empty() && catalog.raw.weapons.contains_key(&slot.weapon_id) {
-            ids.push(slot.weapon_id.clone());
-        }
-        if ids.is_empty() && !op.default_weapon_id.is_empty() {
-            ids.push(op.default_weapon_id.clone());
-        }
-        return ids;
+        return vec![slot.weapon_id.clone()];
     }
-
-    let push_wpn = |ids: &mut Vec<String>, wid: &str| {
-        if let Some(w) = catalog.raw.weapons.get(wid)
-            && w.weapon_type == op.weapon_type
-            && !ids.iter().any(|x| x == wid)
-        {
-            ids.push(wid.to_string());
-        }
-    };
-
-    // Always put the user's current / default weapon FIRST as the monotonic incumbent baseline!
-    if !slot.weapon_id.is_empty() {
-        push_wpn(&mut ids, &slot.weapon_id);
-    }
-    for rec in &op.recommended_weapons {
-        push_wpn(&mut ids, rec);
-    }
-    if !op.default_weapon_id.is_empty() {
-        push_wpn(&mut ids, &op.default_weapon_id);
-    }
-
-    let mut pool: Vec<&str> = catalog
+    let mut ids: Vec<_> = CATALOG
         .raw
         .weapons
         .values()
-        .filter(|w| {
-            if w.weapon_type != op.weapon_type {
-                return false;
-            }
-            if w.rarity >= 6 {
-                return true;
-            }
-            if w.rarity == 5 {
-                if let Some(last_sk) = w.skills.last()
-                    && let Some(r0) = last_sk.ranks.first()
-                {
-                    let passive = CompiledWeaponPassive::compile(&last_sk.id, r0);
-                    if passive.is_team_aura() || include_support_5star {
-                        return true;
-                    }
-                }
-                return w.skills.iter().any(|sk| {
-                    sk.ranks.first().is_some_and(|b| {
-                        b.contains_key("usgs")
-                            || b.contains_key("usp")
-                            || b.contains_key("ultimate_gain_up")
-                    })
-                });
-            }
-            false
-        })
-        .map(|w| w.id.as_str())
+        .filter(|w| w.weapon_type == op.weapon_type)
+        .map(|w| w.id.clone())
         .collect();
-    pool.sort();
-    for wid in pool {
-        push_wpn(&mut ids, wid);
-    }
+    ids.sort_by(|a, b| (a != &slot.weapon_id, a).cmp(&(b != &slot.weapon_id, b)));
     ids
+}
+
+fn deals_physical_damage(op: &CatalogOperator) -> bool {
+    op.element == Elem::Physical
+        || [
+            &op.skills.attack,
+            &op.skills.battle,
+            &op.skills.combo,
+            &op.skills.ultimate,
+        ]
+        .iter()
+        .any(|skill| skill.deals_phys)
 }
 
 pub fn candidate_relevant_suits(
@@ -759,9 +758,7 @@ pub fn candidate_relevant_suits(
             "suit_generaltype" => false,
             "suit_heal01" => role == ResolvedRole::PureSupport,
             "suit_usp02" | "suit_atb01" => role != ResolvedRole::PrimaryCore,
-            "suit_phy01" | "suit_poise01" | "suit_crush_fracture" => {
-                op.element == Elem::Physical || op.battle_deals_phys || op.ult_deals_phys
-            }
+            "suit_phy01" | "suit_poise01" | "suit_crush_fracture" => deals_physical_damage(op),
             "suit_fire_natr01" => {
                 matches!(op.element, Elem::Fire | Elem::Natural)
                     || role == ResolvedRole::PureSupport
@@ -782,30 +779,33 @@ pub fn candidate_relevant_suits(
     out
 }
 
-pub fn normalized_locked_suit(slot: &SlotLoadoutInput) -> Option<&str> {
-    slot.locked_suit_id
+fn locked_suit(slot: &SlotLoadoutInput) -> Option<&str> {
+    if let Some(sid) = slot
+        .locked_suit_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "__auto__" && *s != "__custom__")
+    {
+        return Some(sid);
+    }
+    let locked: [Option<&str>; 4] = std::array::from_fn(|i| {
+        if !slot.equip_locked[i] {
+            return None;
+        }
+        CATALOG
+            .equip_by_id(&slot.equip_ids[i])
+            .map(|eq| eq.suit_id.as_str())
+            .filter(|s| !s.is_empty())
+    });
+    locked
+        .iter()
+        .flatten()
+        .copied()
+        .find(|sid| locked.iter().filter(|s| s.as_ref() == Some(sid)).count() >= 3)
 }
 
 pub fn panel_satisfies_suit_lock(slot: &SlotLoadoutInput, panel: &CompiledSlotPanel) -> bool {
-    match normalized_locked_suit(slot) {
-        None => {
-            if panel.report.active_suit_id.as_deref() != Some("suit_generaltype") {
-                return true;
-            }
-            let locked_general_cnt = slot
-                .equip_locked
-                .iter()
-                .zip(slot.equip_ids.iter())
-                .filter(|&(&lk, id)| lk && id.contains("suit_generaltype"))
-                .count();
-            locked_general_cnt >= 3
-        }
-        Some("scatter" | "__scatter__") => panel.report.active_suit_id.is_none(),
-        Some(lsid) => panel.report.active_suit_id.as_deref() == Some(lsid),
-    }
+    satisfies_suit_lock(slot, panel.report.active_suit_id.as_deref())
 }
 
 #[inline]
@@ -839,20 +839,9 @@ pub(super) fn active_suit_of_indices(idx: [u16; 4]) -> Option<&'static str> {
 }
 
 #[inline]
-pub(super) fn satisfies_suit_lock_fast(slot: &SlotLoadoutInput, active_suit: Option<&str>) -> bool {
-    match normalized_locked_suit(slot) {
-        None => {
-            if active_suit != Some("suit_generaltype") {
-                return true;
-            }
-            let locked_general_cnt = slot
-                .equip_locked
-                .iter()
-                .zip(slot.equip_ids.iter())
-                .filter(|&(&lk, id)| lk && id.contains("suit_generaltype"))
-                .count();
-            locked_general_cnt >= 3
-        }
+pub(super) fn satisfies_suit_lock(slot: &SlotLoadoutInput, active_suit: Option<&str>) -> bool {
+    match locked_suit(slot) {
+        None => active_suit != Some("suit_generaltype"),
         Some("scatter" | "__scatter__") => active_suit.is_none(),
         Some(lsid) => active_suit == Some(lsid),
     }
@@ -864,6 +853,7 @@ pub(super) struct SuitTupleBucket {
     pub(super) suit_id: Option<&'static str>,
     pub(super) suit_adj: FastSuitAdjust,
     pub(super) tuples: Vec<CompactEquipTuple>,
+    pub(super) seed_panels: Vec<([u16; 4], FastTuplePanel)>,
 }
 
 /// Precomputed per-slot equipment universe for fast exact trajectory-informed adaptation
@@ -872,7 +862,10 @@ pub struct SlotEquipUniverse {
     pub op_id: &'static str,
     pub op_idx: DiscoveredOpIdx,
     pub is_fully_locked: bool,
-    pub has_reachable_stance: bool,
+    pub weapon_ids: Vec<String>,
+    pub max_charge_loadout: SlotLoadoutInput,
+    pub seed_envelope: SlotChargeEnvelope,
+    pub incumbent_envelope: SlotChargeEnvelope,
     pub(super) pareto_idx_by_part: [Vec<u16>; 4],
     pub(super) in_suit_pareto_idx_by_part: FxHashMap<&'static str, [Vec<u16>; 4]>,
     pub(super) all_piece_vecs: Vec<[f64; EQUIP_VEC_DIMS]>,
@@ -889,7 +882,8 @@ impl SlotEquipUniverse {
         role: ResolvedRole,
         gear_scope: GearScope,
         team_auras: &[(usize, TeamPanelAura)],
-        force_stance: Option<StanceId>,
+        stance: StanceId,
+        weapon_ids: Vec<String>,
     ) -> Option<Self> {
         let catalog = &*CATALOG;
         let op = catalog.resolve_operator(slot.operator_key())?;
@@ -932,7 +926,7 @@ impl SlotEquipUniverse {
             to_u16(&raw_parts[3]),
         ];
 
-        let locked_suit = normalized_locked_suit(slot);
+        let locked_suit = locked_suit(slot);
         let suits = if is_fully_locked {
             Vec::new()
         } else {
@@ -969,6 +963,7 @@ impl SlotEquipUniverse {
                 });
                 let tuples = enumerate_compact_equip_tuples_with_precomputed_parts(
                     slot.equip_locked,
+                    has_multi_stance,
                     &raw_parts,
                     suit_parts_opt.as_ref(),
                     &all_piece_vecs,
@@ -985,6 +980,7 @@ impl SlotEquipUniverse {
                         suit_id: target_suit,
                         suit_adj,
                         tuples,
+                        seed_panels: Vec::new(),
                     });
                 }
             }
@@ -993,18 +989,66 @@ impl SlotEquipUniverse {
         let mut free_0chg_eff = 1.0_f64;
         let mut max_eff = 1.0_f64;
         let mut max_3pc_eff = 1.0_f64;
-        let mut best_base_score = f64::NEG_INFINITY;
-        let mut best_base_arr: Option<[u16; 4]> = None;
-        let mut has_reachable_stance =
-            force_stance.is_none() || force_stance == Some(StanceId::Default);
-
+        let mut baseline = None;
+        let mut max_charge_loadout = slot.clone();
         let dummy_sens = SlotDamageSensitivity::default();
-        if !is_fully_locked
-            && let Some(fast_base) =
-                FastNoEquipBase::from_slot(op, slot, &slot.weapon_id, team_auras)
-        {
-            free_0chg_eff = fast_base.pre.ult_charge_eff.max(1.0);
-            for bucket in &compact_by_suit {
+        let mut trial = slot.clone();
+        let mut best_base_eff = f64::NEG_INFINITY;
+        // Keep a second charge target for trajectories that can retain
+        // stat-efficient gear. Threshold crossings remain in the full search.
+        let mut efficient_pieces = FxHashSet::default();
+        if has_multi_stance && !is_fully_locked {
+            for part in &raw_parts {
+                let pieces = part
+                    .iter()
+                    .map(|&i| (i as u16, all_piece_vecs[i]))
+                    .collect();
+                efficient_pieces.extend(pareto_prune_vectors(pieces).into_iter().map(|(i, _)| i));
+            }
+        }
+        let mut efficient_max = 1.0_f64;
+        let mut seed_maxima = None;
+        for wid in &weapon_ids {
+            trial.weapon_id.clone_from(wid);
+            if is_fully_locked || slot.equip_locked.contains(&true) {
+                let panel = compute_single_slot_panel(&trial, team_auras)?;
+                if panel.report.stance_id == stance
+                    && ((gear_scope == GearScope::LockedOnly && locked_suit.is_none())
+                        || panel_satisfies_suit_lock(&trial, &panel))
+                {
+                    if panel.report.ult_charge_eff > max_eff {
+                        max_eff = panel.report.ult_charge_eff;
+                        max_charge_loadout.clone_from(&trial);
+                    }
+                    if panel.report.active_suit_id.is_some() {
+                        max_3pc_eff = max_3pc_eff.max(panel.report.ult_charge_eff);
+                    }
+                    if baseline.is_none() {
+                        baseline = Some(trial.clone());
+                    }
+                }
+                if is_fully_locked {
+                    if baseline.is_some() {
+                        seed_maxima.get_or_insert((max_eff, max_3pc_eff));
+                    }
+                    continue;
+                }
+            }
+            let fast_base = FastNoEquipBase::from_slot(op, slot, wid, team_auras)?;
+            // Without a stance threshold, weapon charge is an additive offset
+            // shared by every tuple. Only scan a new maximum or the first weapon.
+            if !has_multi_stance && fast_base.pre.ult_charge_eff <= best_base_eff {
+                continue;
+            }
+            best_base_eff = fast_base.pre.ult_charge_eff;
+            let seed_weapon = baseline.as_ref().is_none_or(|b| b.weapon_id == *wid);
+            let mut best_base_score = f64::NEG_INFINITY;
+            let mut best_base_arr = None;
+            let mut max_arr = None;
+            if seed_weapon {
+                free_0chg_eff = fast_base.pre.ult_charge_eff.max(1.0);
+            }
+            for bucket in &mut compact_by_suit {
                 let suit_opt = &bucket.suit_id;
                 let suit_adj = &bucket.suit_adj;
                 let tuples = &bucket.tuples;
@@ -1022,32 +1066,51 @@ impl SlotEquipUniverse {
                     team_total_damage: 1.0,
                 };
                 for (arr, sum_v) in tuples {
-                    let ev = eval_fast_tuple_sum(&eval_ctx, suit_adj, sum_v);
-                    if let Some(req_st) = force_stance
-                        && req_st != StanceId::Default
-                        && ev.stance_id != req_st
-                    {
+                    let panel = fast_base.pre.eval_fast_equip_vec(
+                        op,
+                        has_multi_stance,
+                        &suit_adj.static_bonus,
+                        sum_v,
+                    );
+                    if panel.stance_id != stance {
                         continue;
                     }
-                    has_reachable_stance = true;
-                    if ev.ult_charge_eff > max_eff {
-                        max_eff = ev.ult_charge_eff;
+                    if panel.ult_charge_eff > max_eff {
+                        max_eff = panel.ult_charge_eff;
+                        max_arr = Some(*arr);
                     }
                     let cp = (piece_is_charge[arr[0] as usize] as u8)
                         + (piece_is_charge[arr[1] as usize] as u8)
                         + (piece_is_charge[arr[2] as usize] as u8)
                         + (piece_is_charge[arr[3] as usize] as u8);
-                    if cp == 0 && is_role_fit_3pc && ev.ult_charge_eff > free_0chg_eff {
-                        free_0chg_eff = ev.ult_charge_eff;
+                    if seed_weapon
+                        && cp == 0
+                        && is_role_fit_3pc
+                        && panel.ult_charge_eff > free_0chg_eff
+                    {
+                        free_0chg_eff = panel.ult_charge_eff;
                     }
                     let counts_as_mild_3pc = if role == ResolvedRole::PureSupport {
                         has_3pc
                     } else {
                         is_role_fit_3pc && cp <= 1
                     };
-                    if counts_as_mild_3pc && ev.ult_charge_eff > max_3pc_eff {
-                        max_3pc_eff = ev.ult_charge_eff;
+                    if counts_as_mild_3pc && panel.ult_charge_eff > max_3pc_eff {
+                        max_3pc_eff = panel.ult_charge_eff;
                     }
+                    if !seed_weapon {
+                        continue;
+                    }
+                    if has_multi_stance
+                        && panel.ult_charge_eff > efficient_max
+                        && arr.iter().all(|i| efficient_pieces.contains(i))
+                    {
+                        efficient_max = panel.ult_charge_eff;
+                    }
+                    // Reuse the seed weapon's panels across trajectories. Other
+                    // weapons only contribute to the charge bounds in this pass.
+                    bucket.seed_panels.push((*arr, panel));
+                    let ev = score_fast_panel(&eval_ctx, 0.0, &panel);
                     let mut sc = ev.proxy_score;
                     if role == ResolvedRole::PureSupport {
                         if suit_adj.suit_passive.is_dmg_support_suit() {
@@ -1068,57 +1131,28 @@ impl SlotEquipUniverse {
                     }
                 }
             }
+            let with_equips = |arr: [u16; 4]| {
+                let mut loadout = trial.clone();
+                loadout.equip_ids = arr.map(|idx| catalog.raw.t4_equips[idx as usize].id.clone());
+                loadout
+            };
+            if let Some(arr) = best_base_arr {
+                baseline = Some(with_equips(arr));
+            }
+            if baseline.is_some() {
+                seed_maxima.get_or_insert((max_eff, max_3pc_eff));
+            }
+            if let Some(arr) = max_arr {
+                max_charge_loadout = with_equips(arr);
+            }
         }
+        let baseline_0charge_loadout = baseline?;
 
         let (mild_slope, steep_slope) = match role {
             ResolvedRole::PrimaryCore => (0.28, 0.85),
             ResolvedRole::SubCore => (0.12, 0.38),
             ResolvedRole::PureSupport => (0.03, 0.16),
         };
-
-        let mut baseline_0charge_loadout = slot.clone();
-        if let Some(arr) = best_base_arr {
-            baseline_0charge_loadout.equip_ids = [
-                catalog.raw.t4_equips[arr[0] as usize].id.clone(),
-                catalog.raw.t4_equips[arr[1] as usize].id.clone(),
-                catalog.raw.t4_equips[arr[2] as usize].id.clone(),
-                catalog.raw.t4_equips[arr[3] as usize].id.clone(),
-            ];
-        } else if !is_fully_locked && !slot.equip_locked.iter().any(|&b| b) {
-            baseline_0charge_loadout.equip_ids = [
-                catalog.raw.t4_equips[pareto_idx_by_part[0][0] as usize]
-                    .id
-                    .clone(),
-                catalog.raw.t4_equips[pareto_idx_by_part[1][0] as usize]
-                    .id
-                    .clone(),
-                catalog.raw.t4_equips[pareto_idx_by_part[2][0] as usize]
-                    .id
-                    .clone(),
-                catalog.raw.t4_equips[pareto_idx_by_part[3][0] as usize]
-                    .id
-                    .clone(),
-            ];
-        }
-
-        let has_any_piece_lock = is_fully_locked || slot.equip_locked.iter().any(|&b| b);
-        if has_any_piece_lock
-            && let Some(inc_p) = compute_single_slot_panel(slot, team_auras)
-            && panel_satisfies_suit_lock(slot, &inc_p)
-        {
-            if let Some(req_st) = force_stance
-                && req_st != StanceId::Default
-                && inc_p.report.stance_id == req_st
-            {
-                has_reachable_stance = true;
-            }
-            if inc_p.report.ult_charge_eff > max_eff {
-                max_eff = inc_p.report.ult_charge_eff;
-            }
-            if inc_p.report.active_suit_id.is_some() {
-                max_3pc_eff = max_3pc_eff.max(inc_p.report.ult_charge_eff);
-            }
-        }
 
         let max_eff_clamped = max_eff.max(1.0);
         let free_0chg = free_0chg_eff.clamp(1.0, max_eff_clamped);
@@ -1130,11 +1164,30 @@ impl SlotEquipUniverse {
             steep_slope,
         };
 
+        let (seed_max, seed_3pc) = seed_maxima.unwrap_or((max_eff_clamped, max_3pc_eff));
+        let incumbent_envelope = SlotChargeEnvelope {
+            max_eff: seed_max,
+            max_3pc_eff: seed_3pc.clamp(free_0chg, seed_max),
+            ..charge_envelope
+        };
+        let seed_max = if efficient_max > 1.0 {
+            efficient_max.max(free_0chg)
+        } else {
+            seed_max
+        };
+        let seed_envelope = SlotChargeEnvelope {
+            max_eff: seed_max,
+            max_3pc_eff: seed_3pc.clamp(free_0chg, seed_max),
+            ..charge_envelope
+        };
         Some(Self {
             op_id: op.id.as_str(),
             op_idx,
             is_fully_locked,
-            has_reachable_stance,
+            weapon_ids,
+            max_charge_loadout,
+            seed_envelope,
+            incumbent_envelope,
             pareto_idx_by_part,
             in_suit_pareto_idx_by_part,
             all_piece_vecs,

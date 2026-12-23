@@ -1,17 +1,24 @@
-use crate::combat::api::{TargetStateReq, ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::api::{
+    ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, TargetStateReq,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove,
-    PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
-    WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock,
+    MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind,
+    ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    hash_remain_bucket,
 };
 
 const TIMER_CLAW: u8 = 0;
+const FIRST_IMPACT_MS: u32 = 220;
+const FIRST_RECOVERY_MS: u32 = 620;
+const FOLLOWUP_MS: u64 = 4500;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub combo2_expires_ms: u64,
+    boil_ready_ms: u64,
     pub claw_expires_ms: u64,
 }
 
@@ -19,9 +26,9 @@ pub struct State {
 pub enum Cue {
     BattleSlash,
     ComboStage1,
-    ComboStage2,
-    ClawBleedTick(u8),
-    UltCrimson,
+    ComboStage2(bool),
+    ClawBleedTick,
+    UltCrimson(u8),
 }
 
 #[derive(Clone)]
@@ -36,6 +43,9 @@ pub struct Kit {
     claw_dur_ms: u64,
     claw_vuln: f64,
     boil_mult: f64,
+    boil_interval: u64,
+    boil_heal: f64,
+    poise: f64,
     combo_cd_ms: u64,
     combo1_mult: f64,
     combo2_base_mult: f64,
@@ -43,7 +53,7 @@ pub struct Kit {
     combo2_crit_rate: f64,
     combo2_crit_dmg: f64,
     ult_cd_ms: u64,
-    ult_mult: f64,
+    ult_mult: [f64; 3],
     ult_crit_dmg: f64,
 }
 
@@ -61,7 +71,6 @@ impl OperatorKit for Kit {
         let claw_dot = view.talent_val(0, "atk_scale_bleed", 0.0);
         let claw_dur = view.talent_val(0, "duration_bleed", 15.0);
         let claw_vuln = view.talent_val(0, "damage_up", 0.0);
-        let boil_base = view.talent_val(1, "bleed_critical_damage_scale", 0.0);
         let u_p5_scale = bb_val(&ubb, "potential_5_damage_scale", 1.0);
 
         Self {
@@ -70,11 +79,22 @@ impl OperatorKit for Kit {
             break_bonus_mult: bb_val(&bbb, "atk_scale_3", 2.88),
             base_usp: bb_val(&bbb, "usp_1", 15.0),
             break_usp: bb_val(&bbb, "usp_2", 10.0),
-            sp_return: bb_val(&bbb, "atb_return", if view.potential >= 1 { 10.0 } else { 0.0 }),
+            sp_return: bb_val(
+                &bbb,
+                "atb_return",
+                if view.potential >= 1 { 10.0 } else { 0.0 },
+            ),
             claw_dot_mult: claw_dot,
             claw_dur_ms: (claw_dur * 1000.0).round() as u64,
             claw_vuln,
-            boil_mult: boil_base + if view.potential >= 3 && boil_base > 0.0 { 0.08 } else { 0.0 },
+            boil_mult: view.modified_talent(1, SkillSlotKey::Battle, "bleed_critical_damage_scale"),
+            boil_interval: (view.modified_talent(
+                1,
+                SkillSlotKey::Battle,
+                "bleed_critical_damage_interval",
+            ) * 1000.0) as u64,
+            boil_heal: view.modified_talent(1, SkillSlotKey::Battle, "heal_scale"),
+            poise: bbb["poise_2"],
             combo_cd_ms: view.combo_base_cd_ms(),
             combo1_mult: bb_val(&c1, "atk_scale", 1.5),
             combo2_base_mult: bb_val(&c2, "atk_scale_s", 3.0),
@@ -82,10 +102,12 @@ impl OperatorKit for Kit {
             combo2_crit_rate: bb_val(&c2, "crit_increase_rate", 0.25),
             combo2_crit_dmg: bb_val(&c2, "crit_damage_increase_rate", 0.50),
             ult_cd_ms: view.ult_cd_ms(),
-            ult_mult: (bb_val(&ubb, "display_atk_scale_1_max", 6.0)
-                + bb_val(&ubb, "atk_scale_2", 2.5)
-                + bb_val(&ubb, "atk_scale_3", 7.5))
-                * u_p5_scale,
+            ult_mult: [
+                ubb["display_atk_scale_1_max"],
+                ubb["atk_scale_2"],
+                ubb["atk_scale_3"],
+            ]
+            .map(|m| m * u_p5_scale),
             ult_crit_dmg: bb_val(&ubb, "crit_damage_up_to_bleed", 0.60)
                 + bb_val(&ubb, "potential_5_critical_damage", 0.0),
         }
@@ -115,6 +137,7 @@ impl OperatorKit for Kit {
     ) {
         hash_remain_bucket(state.combo2_expires_ms, now_ms, hasher);
         hash_remain_bucket(state.claw_expires_ms, now_ms, hasher);
+        hash_remain_bucket(state.boil_ready_ms, now_ms, hasher);
     }
 
     fn describe_moves(
@@ -160,8 +183,8 @@ impl OperatorKit for Kit {
             "combo",
             "combo",
             self.combo_cd_ms,
-            220,
-            620,
+            FIRST_IMPACT_MS,
+            FIRST_RECOVERY_MS,
             Cue::ComboStage1,
             combo_block,
         );
@@ -175,7 +198,11 @@ impl OperatorKit for Kit {
             0,
             260,
             740,
-            Cue::ComboStage2,
+            // The earliest legal follow-up is the end of the first action's recovery.
+            Cue::ComboStage2(
+                view.combat_ms + FOLLOWUP_MS - u64::from(FIRST_RECOVERY_MS - FIRST_IMPACT_MS)
+                    == state.combo2_expires_ms,
+            ),
             if in_p2 {
                 None
             } else {
@@ -200,7 +227,11 @@ impl OperatorKit for Kit {
             self.ult_cd_ms,
             1400,
             1080,
-            [(380, Cue::UltCrimson)],
+            [
+                (300, Cue::UltCrimson(0)),
+                (660, Cue::UltCrimson(1)),
+                (920, Cue::UltCrimson(2)),
+            ],
             view.ult_block(),
         );
         ult.cue_hint_key = "high_crit_fire_burst";
@@ -218,20 +249,37 @@ impl OperatorKit for Kit {
             Cue::BattleSlash => {
                 let had_break = view.target_break_stacks > 0;
                 let mut usp = self.base_usp;
-                fx.emit(WorldEffect::ApplyPhysAnomaly {
-                    kind: PhysAnomalyKind::Break,
-                    applied_cc: true,
+                fx.emit(WorldEffect::PhysicalControl {
+                    kind: super::PhysicalControl::Launch,
+                    duration_ms: 0,
+                    forced: false,
                     from_battle: true,
-                    crush_mult_scale: 1.0,
                 });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
-                    Elem::Physical,
-                    self.base_mult,
-                    HitSkillKind::Battle,
-                    "battle",
-                    5.0,
-                )));
+                self.skill_hit(
+                    state,
+                    view,
+                    HitOrder::new(
+                        Elem::Physical,
+                        self.base_mult,
+                        HitSkillKind::Battle,
+                        "battle",
+                        5.0,
+                    ),
+                    fx,
+                );
                 if had_break {
+                    self.skill_hit(
+                        state,
+                        view,
+                        HitOrder::new(
+                            Elem::Fire,
+                            self.break_bonus_mult,
+                            HitSkillKind::Battle,
+                            "rossi_battle_wolf",
+                            self.poise,
+                        ),
+                        fx,
+                    );
                     usp += self.break_usp;
                     if self.sp_return > 0.0 {
                         fx.emit(WorldEffect::RefundCastSp {
@@ -253,22 +301,9 @@ impl OperatorKit for Kit {
                             self.claw_dur_ms,
                         )));
                         if self.claw_dot_mult > 0.0 {
-                            fx.schedule_named_cue(TIMER_CLAW, 1000, Cue::ClawBleedTick(1));
+                            fx.schedule_named_passive_cue(TIMER_CLAW, 1000, Cue::ClawBleedTick);
                         }
                     }
-                    let mut wolf_m = self.break_bonus_mult;
-                    if state.claw_expires_ms > view.combat_ms && self.boil_mult > 0.0 {
-                        wolf_m += view.runtime_crit_rate
-                            * self.boil_mult
-                            * if view.target_burning { 1.5 } else { 1.0 };
-                    }
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
-                        Elem::Fire,
-                        wolf_m,
-                        HitSkillKind::Battle,
-                        "rossi_battle_wolf",
-                        15.0,
-                    )));
                 }
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (usp * 1000.0).round() as i64,
@@ -276,46 +311,74 @@ impl OperatorKit for Kit {
                     source: EnergySourceTag::Battle,
                 });
             }
-            Cue::ClawBleedTick(tick_idx) => {
-                if state.claw_expires_ms > view.combat_ms {
+            Cue::ClawBleedTick => {
+                if state.claw_expires_ms >= view.combat_ms {
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Physical,
                         self.claw_dot_mult,
-                        HitSkillKind::Battle,
+                        HitSkillKind::Other,
                         "rossi_bleed",
                         0.0,
                     )));
-                    if tick_idx < 8 && view.combat_ms + 1000 <= state.claw_expires_ms {
-                        fx.schedule_named_cue(TIMER_CLAW, 1000, Cue::ClawBleedTick(tick_idx + 1));
+                    if view.combat_ms + 1000 <= state.claw_expires_ms {
+                        fx.schedule_named_passive_cue(TIMER_CLAW, 1000, Cue::ClawBleedTick);
                     }
                 }
             }
             Cue::ComboStage1 => {
-                // Stage 1 leaves Arts intact and opens 4.5s timed continuation!
-                state.combo2_expires_ms = view.combat_ms + 4500;
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
-                    Elem::Physical,
-                    self.combo1_mult,
-                    HitSkillKind::Combo,
-                    "combo",
-                    0.0,
-                )));
+                state.combo2_expires_ms = view.combat_ms + FOLLOWUP_MS;
+                self.skill_hit(
+                    state,
+                    view,
+                    HitOrder::new(
+                        Elem::Physical,
+                        self.combo1_mult,
+                        HitSkillKind::Combo,
+                        "combo",
+                        0.0,
+                    ),
+                    fx,
+                );
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: 10_000,
                     flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
-            Cue::ComboStage2 => {
+            Cue::ComboStage2(precise) => {
                 state.combo2_expires_ms = 0;
-                let layers = view.target_inflict_stacks.max(1);
+                let layers = view.target_inflict_stacks;
                 if view.target_inflict_stacks > 0 {
                     fx.emit(WorldEffect::ConsumeArtsInfliction {
+                        max_stacks: 0,
                         filter: None,
                         emit_consume_fact: true,
-                        scope: TargetScope::Single,
+                        scope: TargetScope::PrimaryOnly,
                     });
                 }
+                fx.emit(WorldEffect::PhysicalControl {
+                    kind: super::PhysicalControl::Launch,
+                    duration_ms: 0,
+                    forced: false,
+                    from_battle: false,
+                });
+                if precise {
+                    fx.emit(WorldEffect::AddBreakStacksDirectly { count: 1 });
+                }
+
+                let mult = self.combo2_base_mult + (layers as f64) * self.combo2_per_layer_mult;
+                self.skill_hit(
+                    state,
+                    view,
+                    HitOrder::new(
+                        Elem::Physical,
+                        mult,
+                        HitSkillKind::Combo,
+                        "rossi_combo_p2",
+                        if precise { 10.0 } else { 5.0 },
+                    ),
+                    fx,
+                );
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                     "rossi_combo2_crit",
                     BuffTarget::SelfOnly,
@@ -332,71 +395,32 @@ impl OperatorKit for Kit {
                     self.combo2_crit_dmg,
                     15_000,
                 )));
-                // Precision link adds +2 Break total (1 normal PhysAnomaly::Break + 1 extra Break)
-                fx.emit(WorldEffect::ApplyPhysAnomaly {
-                    kind: PhysAnomalyKind::Break,
-                    applied_cc: true,
-                    from_battle: false,
-                    crush_mult_scale: 1.0,
-                });
-                fx.emit(WorldEffect::AddBreakStacksDirectly { count: 1 });
-
-                let mult =
-                    self.combo2_base_mult + (layers as f64) * self.combo2_per_layer_mult;
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
-                    Elem::Physical,
-                    mult,
-                    HitSkillKind::Combo,
-                    "rossi_combo_p2",
-                    10.0,
-                )));
-                if state.claw_expires_ms > view.combat_ms && self.boil_mult > 0.0 {
-                    let eff_c = (view.runtime_crit_rate + self.combo2_crit_rate).clamp(0.0, 1.0);
-                    let bm = eff_c
-                        * self.boil_mult
-                        * if view.target_burning { 1.5 } else { 1.0 };
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
-                        Elem::Fire,
-                        bm,
-                        HitSkillKind::Combo,
-                        "rossi_ult_followup",
-                        0.0,
-                    )));
-                }
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: 10_000,
                     flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
-            Cue::UltCrimson => {
-                fx.emit(WorldEffect::ApplyArtsInfliction {
-                    elem: Elem::Fire,
-                    from_battle: false,
-                    scope: TargetScope::Single,
-                });
+            Cue::UltCrimson(n) => {
                 let mut hit = HitOrder::new(
                     Elem::Fire,
-                    self.ult_mult,
+                    self.ult_mult[usize::from(n)],
                     HitSkillKind::Ultimate,
                     "ultimate",
-                    25.0,
+                    if n == 2 { 25.0 } else { 0.0 },
                 );
-                hit.hit_segments = 4;
-                hit.is_anchor_payoff = true;
+                hit.hit_segments = if n == 0 { 25 } else { 1 };
+                hit.is_anchor_payoff = n == 2;
+                hit.finishes_ultimate = n == 2;
                 hit.extra_crit_dmg = self.ult_crit_dmg;
-                fx.emit(WorldEffect::DealHit(hit));
-                if state.claw_expires_ms > view.combat_ms && self.boil_mult > 0.0 {
-                    let bm = view.runtime_crit_rate
-                        * self.boil_mult
-                        * if view.target_burning { 1.5 } else { 1.0 };
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
-                        Elem::Fire,
-                        bm,
-                        HitSkillKind::Ultimate,
-                        "rossi_ult_finale",
-                        0.0,
-                    )));
+                self.skill_hit(state, view, hit, fx);
+                if n == 2 {
+                    fx.emit(WorldEffect::ApplyArtsInfliction {
+                        reaction_override: None,
+                        elem: Elem::Fire,
+                        from_battle: false,
+                        scope: TargetScope::PrimaryOnly,
+                    });
                 }
             }
         }
@@ -436,12 +460,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         if state.combo2_expires_ms > view.combat_ms {
             let rem = (state.combo2_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
@@ -473,6 +492,42 @@ impl OperatorKit for Kit {
             form_id: "rossi_combo_p2",
             variant_key: "rossi_combo_p2",
             cue_hint_key: "combo_p2_2_break",
+        });
+    }
+}
+
+impl Kit {
+    fn skill_hit(
+        &self,
+        state: &mut State,
+        view: WorldView<'_>,
+        hit: HitOrder,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
+    ) {
+        let segments = hit.hit_segments;
+        fx.emit(WorldEffect::DealHit(hit));
+        if self.boil_mult == 0.0
+            || state.claw_expires_ms <= view.combat_ms
+            || state.boil_ready_ms > view.combat_ms
+            || view.runtime_crit_rate == 0.0
+        {
+            return;
+        }
+        state.boil_ready_ms = view.combat_ms + self.boil_interval;
+        let chance = 1.0 - (1.0 - view.runtime_crit_rate).powi(i32::from(segments));
+        let weight = chance * if view.target_burning { 1.5 } else { 1.0 };
+        fx.emit(WorldEffect::DealHit(HitOrder::new(
+            Elem::Fire,
+            weight * self.boil_mult,
+            HitSkillKind::Other,
+            "rossi_boil",
+            0.0,
+        )));
+        fx.emit(WorldEffect::Heal {
+            target: super::HealTarget::Slot(view.my_slot),
+            amount: weight * self.boil_heal * f64::from(view.runtime_wisd),
+            extra_ratio: 0.0,
+            source: super::HitSkillKind::Other,
         });
     }
 }

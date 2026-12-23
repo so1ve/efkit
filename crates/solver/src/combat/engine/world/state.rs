@@ -1,4 +1,5 @@
-use crate::combat::api::{Elem, ScenarioMode, TargetInput};
+use crate::combat::api::{Elem, ScenarioMode, TargetConditions, TargetInput};
+use crate::combat::catalog::{CATALOG, CatalogEnemy};
 use crate::combat::engine::clock::DualClock;
 use crate::combat::equipment::{SuitLocalState, WeaponLocalState};
 use crate::combat::operators::{
@@ -31,6 +32,7 @@ impl SpendIntervalAcc {
 
 #[derive(Clone, Debug)]
 pub struct CompletedSpendInterval {
+    pub blocked: bool,
     pub cast_number: u8,
     pub acc: SpendIntervalAcc,
     pub ult_cost_milli: i64,
@@ -60,8 +62,8 @@ pub struct SlotWorldState {
     pub ult_cd_until_ms: u64,
     pub actor_busy_until_ms: u64,
     pub spend_acc: SpendIntervalAcc,
-    pub completed_intervals: Vec<CompletedSpendInterval>,
-    pub blocked_ult_intervals: Vec<CompletedSpendInterval>,
+    pub ult_intervals: Vec<CompletedSpendInterval>,
+    pub combo_hit_pending: bool,
     pub active_cast_kind: Option<HitSkillKind>,
     pub weapon_rt: WeaponLocalState,
     pub suit_rt: SuitLocalState,
@@ -71,7 +73,7 @@ pub struct SlotWorldState {
 impl SlotWorldState {
     fn empty() -> Self {
         Self {
-            local_state: LocalStateEnum::Endministrator(Default::default()),
+            local_state: LocalStateEnum::Empty,
             energy_milli: 0,
             ult_cost_milli: 0,
             energy_lock_until_ms: 0,
@@ -81,11 +83,11 @@ impl SlotWorldState {
             ult_cd_until_ms: 0,
             actor_busy_until_ms: 0,
             spend_acc: SpendIntervalAcc::default(),
-            completed_intervals: Vec::new(),
-            blocked_ult_intervals: Vec::new(),
+            ult_intervals: Vec::new(),
+            combo_hit_pending: false,
             active_cast_kind: None,
-            weapon_rt: WeaponLocalState::None,
-            suit_rt: SuitLocalState::None,
+            weapon_rt: WeaponLocalState::default(),
+            suit_rt: SuitLocalState::default(),
             stats: SlotAccumStats::default(),
         }
     }
@@ -101,7 +103,6 @@ pub enum InflictOutcome {
         prev_elem: Elem,
         consumed_stacks: u8,
         anomaly_kind: ArtsAnomalyKind,
-        dur_ms: u64,
     },
 }
 
@@ -109,6 +110,11 @@ pub enum InflictOutcome {
 pub struct TargetAuraState {
     pub inflict_elem: Option<Elem>,
     pub inflict_stacks: u8,
+    pub inflict_until_ms: u64,
+    pub burning_level: u8,
+    pub frozen_level: u8,
+    pub conduct_level: u8,
+    pub corrupt_level: u8,
     pub burning_until_ms: u64,
     pub conduct_until_ms: u64,
     pub frozen_until_ms: u64,
@@ -155,31 +161,44 @@ impl TargetAuraState {
 
     #[inline]
     pub fn clear_inflict(&mut self) {
+        self.inflict_until_ms = 0;
         self.inflict_elem = None;
         self.inflict_stacks = 0;
     }
 
     #[inline]
-    pub fn apply_anomaly_timer(&mut self, kind: ArtsAnomalyKind, now: u64, dur_ms: u64) {
+    pub fn apply_anomaly(
+        &mut self,
+        kind: ArtsAnomalyKind,
+        now: u64,
+        level: u8,
+        duration: Option<u64>,
+    ) -> u8 {
+        let level = level.clamp(1, 4);
         match kind {
             ArtsAnomalyKind::Burning => {
-                self.burning_until_ms = self.burning_until_ms.max(now + dur_ms);
+                self.burning_level = level;
+                self.burning_until_ms = now + duration.unwrap_or(10_000);
             }
             ArtsAnomalyKind::Conduct => {
-                self.conduct_until_ms = self.conduct_until_ms.max(now + dur_ms);
+                self.conduct_level = level;
+                self.conduct_until_ms = now + duration.unwrap_or(6_000 * (u64::from(level) + 1));
             }
             ArtsAnomalyKind::Frozen => {
-                self.frozen_until_ms = self.frozen_until_ms.max(now + dur_ms.max(6_000));
+                self.frozen_level = level;
+                self.frozen_until_ms = now + duration.unwrap_or(5_000 + 1_000 * u64::from(level));
             }
             ArtsAnomalyKind::Corrupt => {
-                self.corrupt_until_ms = self.corrupt_until_ms.max(now + dur_ms);
+                self.corrupt_level = level;
+                self.corrupt_until_ms = now + duration.unwrap_or(15_000);
             }
-            ArtsAnomalyKind::NaturalBurst => {}
+            ArtsAnomalyKind::NaturalBurst => unreachable!(),
         }
+        level
     }
 
-    #[inline]
-    pub fn apply_inflict(&mut self, elem: Elem) -> InflictOutcome {
+    pub fn apply_inflict(&mut self, elem: Elem, now: u64) -> InflictOutcome {
+        self.inflict_until_ms = now + 20_000;
         if self.inflict_stacks == 0 || self.inflict_elem.is_none() {
             self.inflict_elem = Some(elem);
             self.inflict_stacks = 1;
@@ -193,17 +212,16 @@ impl TargetAuraState {
         let prev_elem = self.inflict_elem.unwrap_or(elem);
         let consumed_stacks = self.inflict_stacks;
         self.clear_inflict();
-        let (anomaly_kind, dur_ms) = match elem {
-            Elem::Fire => (ArtsAnomalyKind::Burning, 10_000),
-            Elem::Pulse => (ArtsAnomalyKind::Conduct, 10_000),
-            Elem::Cryst => (ArtsAnomalyKind::Frozen, 6_000),
-            _ => (ArtsAnomalyKind::Corrupt, 12_000),
+        let anomaly_kind = match elem {
+            Elem::Fire => ArtsAnomalyKind::Burning,
+            Elem::Pulse => ArtsAnomalyKind::Conduct,
+            Elem::Cryst => ArtsAnomalyKind::Frozen,
+            _ => ArtsAnomalyKind::Corrupt,
         };
         InflictOutcome::CrossElement {
             prev_elem,
             consumed_stacks,
             anomaly_kind,
-            dur_ms,
         }
     }
 
@@ -238,8 +256,18 @@ impl TargetAuraState {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Burning {
+    pub source_slot: u8,
+    pub next_tick_ms: std::num::NonZeroU64,
+    pub enh_rate: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct TargetWorldState {
+    pub conditions: TargetConditions,
+    pub enemy: Option<&'static CatalogEnemy>,
+    pub finisher_ready: bool,
     pub target_count: u8,
     pub def: f64,
     pub base_res: [f64; 5],
@@ -248,26 +276,66 @@ pub struct TargetWorldState {
     pub stagger_until_ms: u64,
     pub primary: TargetAuraState,
     pub secondary: Option<TargetAuraState>,
-    pub last_arts_elem: Option<Elem>,
     pub break_stacks: u8,
-    pub burning_vuln: f64,
-    pub conduct_level: u8,
+    pub burning: Option<Burning>,
     pub conduct_vuln: f64,
-    pub corrupt_level: u8,
-    pub corrupt_shred: f64,
+    pub corrupt_started_ms: u64,
+    pub corrupt_initial: f64,
+    pub corrupt_cap: f64,
     pub fracture_until_ms: u64,
     pub fracture_vuln: f64,
+    pub charging: bool,
+    pub interrupted: bool,
+    pub weaken_rate: f64,
+    pub weaken_until_ms: u64,
+    pub airborne_until_ms: u64,
     pub immobilized_until_ms: u64,
-    pub slowed_until_ms: u64,
+    pub slowed_until_ms: Option<Box<[u64; 4]>>,
     pub attachments: Vec<TargetAttachment>,
     pub damage_pools: Vec<DamagePoolInstance>,
 }
 
+impl TargetWorldState {
+    pub fn can_attack(&self, now: u64) -> bool {
+        self.stagger_until_ms <= now
+            && !self.primary.is_frozen(now)
+            && self.airborne_until_ms <= now
+            && self.immobilized_until_ms <= now
+            && !self
+                .attachments
+                .iter()
+                .any(|a| a.immobilizes && a.expires_combat_ms > now)
+    }
+    pub fn corrupt_shred(&self, now: u64) -> f64 {
+        if !self.primary.is_corrupt(now) {
+            return 0.0;
+        }
+        let seconds = (now - self.corrupt_started_ms) as f64 / 1000.0;
+        (self.corrupt_initial + self.corrupt_cap * 0.07 * seconds).min(self.corrupt_cap)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Health {
+    pub missing_hp: f64,
+    pub shield: f64,
+    pub shield_until_ms: u64,
+    pub shield_atk: f64,
+    evade_progress: f64,
+    full_hp_guard_ready_ms: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct WorldState {
+    // Ordinary dummy runs without incoming attacks or shields need no health storage.
+    health: Option<Box<[Health; 4]>>,
+    pub refunded_sp_milli: i64,
+    pub link_stacks: u8,
+    pub link_expiries: [u64; 4],
     pub clock: DualClock,
     pub sp_milli: i64,
     pub sp_consumed_total_milli: i64,
+    pub expected_extra_sp_milli: i64,
     pub sp_recovered_total_milli: i64,
     pub sp_overflow_total_milli: i64,
     pub base_controller_slot: u8,
@@ -282,12 +350,100 @@ pub struct WorldState {
     pub sp_coupons: Vec<OneShotSpRefundCoupon>,
     pub target: TargetWorldState,
     pub total_damage: f64,
-    pub burst_damage: f64,
-    pub in_burst_section: bool,
     pub virtual_max_charge_eff: Option<[f64; 4]>,
 }
 
 impl WorldState {
+    pub fn health(&self, idx: usize) -> Health {
+        self.health
+            .as_ref()
+            .map_or_else(Health::default, |slots| slots[idx])
+    }
+    pub fn health_mut(&mut self, idx: usize) -> &mut Health {
+        &mut self.health.get_or_insert_default()[idx]
+    }
+
+    pub fn incoming_modifiers(
+        &self,
+        squad: &[SquadSlotStatic],
+        recipient: usize,
+    ) -> crate::combat::operators::IncomingModifiers {
+        let mut modifiers = Default::default();
+        for (i, (slot, state)) in squad.iter().zip(self.active_slots()).enumerate() {
+            slot.kit.incoming_modifiers(
+                &state.local_state,
+                self.clock.combat_ms,
+                i == recipient,
+                &mut modifiers,
+            );
+        }
+        modifiers
+    }
+
+    pub fn take_enemy_hit(
+        &mut self,
+        squad: &[SquadSlotStatic],
+        facts: &mut Vec<crate::combat::operators::CombatFact>,
+    ) -> bool {
+        use crate::combat::operators::{BuffStat, CombatFact};
+        let slot = self.current_controller_slot();
+        let now = self.clock.combat_ms;
+        let conditions = self.target.conditions;
+        let element = conditions.enemy_hit_element.unwrap_or(Elem::Physical);
+        let panel = &squad[slot as usize].panel;
+        let reduction = self
+            .buffs
+            .iter()
+            .filter(|b| {
+                b.expires_combat_ms > now
+                    && matches!(b.stat, BuffStat::DmgReduction | BuffStat::Shelter)
+                    && b.target.applies_to_slot(b.owner_slot, slot)
+            })
+            .map(|b| b.value)
+            .fold(0.0, f64::max);
+        let weaken = if self.target.weaken_until_ms > now {
+            self.target.weaken_rate
+        } else {
+            0.0
+        };
+        let incoming = self.incoming_modifiers(squad, slot as usize);
+        let defense = f64::from(panel.report.def);
+        let defense_bonus = self.stat_bonus(slot as usize, BuffStat::DefensePct);
+        let sw = self.health_mut(slot as usize);
+        // Deterministic frequency keeps identical rotations reproducible.
+        sw.evade_progress += incoming.immunity + panel.immunity[usize::from(element.is_spell())];
+        if sw.evade_progress >= 1.0 - 1e-9 {
+            sw.evade_progress -= 1.0;
+            facts.push(CombatFact::AttackEvaded { slot });
+            return false;
+        }
+        let Some(raw) = conditions.enemy_hit_damage else {
+            return sw.shield_until_ms <= now || sw.shield <= 0.0;
+        };
+        // The scenario hit amount already includes the base panel mitigation.
+        let mut amount = f64::from(raw) * (100.0 + defense)
+            / (100.0 + defense * (1.0 + defense_bonus))
+            * (1.0 - panel.report.dmg_taken_reduction)
+            * (1.0 - reduction)
+            * (1.0 - weaken)
+            * (1.0 + panel.damage_taken_pct[element.idx()]);
+        if let Some((rate, cd)) = incoming.full_hp_guard
+            && sw.missing_hp == 0.0
+            && sw.full_hp_guard_ready_ms <= now
+            && amount > 0.0
+        {
+            amount *= 1.0 - rate;
+            sw.full_hp_guard_ready_ms = now + cd;
+        }
+        if sw.shield_until_ms > now {
+            let absorbed = sw.shield.min(amount);
+            amount -= absorbed;
+            sw.shield -= absorbed;
+        }
+        sw.missing_hp = (sw.missing_hp + amount).min(f64::from(panel.report.hp));
+        amount > 0.0
+    }
+
     pub fn new(
         squad: &[SquadSlotStatic],
         target_in: &TargetInput,
@@ -295,11 +451,7 @@ impl WorldState {
         base_controller_slot: u8,
     ) -> Self {
         let hot_start = scenario == ScenarioMode::HotBurst;
-        let sp_milli = if hot_start {
-            MAX_SP_MILLI
-        } else {
-            COLD_START_SP_MILLI
-        };
+        let sp_milli = COLD_START_SP_MILLI;
         let slot0_elem = squad
             .iter()
             .find(|s| s.slot == 0)
@@ -331,8 +483,8 @@ impl WorldState {
                     start_milli: start_energy,
                     ..SpendIntervalAcc::default()
                 },
-                completed_intervals: Vec::new(),
-                blocked_ult_intervals: Vec::new(),
+                ult_intervals: Vec::new(),
+                combo_hit_pending: false,
                 active_cast_kind: None,
                 weapon_rt: WeaponLocalState::for_passive(&s.panel.weapon_passive),
                 suit_rt: SuitLocalState::for_passive(&s.panel.suit_passive),
@@ -349,8 +501,13 @@ impl WorldState {
 
         Self {
             clock: DualClock::default(),
+            refunded_sp_milli: 0,
+            link_stacks: 0,
+            link_expiries: [0; 4],
             sp_milli,
             sp_consumed_total_milli: 0,
+            health: None,
+            expected_extra_sp_milli: 0,
             sp_recovered_total_milli: 0,
             sp_overflow_total_milli: 0,
             base_controller_slot,
@@ -364,6 +521,9 @@ impl WorldState {
             active_fields: Vec::new(),
             sp_coupons: Vec::new(),
             target: TargetWorldState {
+                conditions: target_in.conditions,
+                enemy: CATALOG.enemy_by_id(&target_in.enemy_id),
+                finisher_ready: false,
                 target_count,
                 def: target_in.def.max(0.0),
                 base_res: target_in.res.to_array(),
@@ -372,23 +532,25 @@ impl WorldState {
                 stagger_until_ms: 0,
                 primary: TargetAuraState::default(),
                 secondary: (target_count > 1).then(TargetAuraState::default),
-                last_arts_elem: None,
                 break_stacks: 0,
-                burning_vuln: 0.0,
-                conduct_level: 0,
+                burning: None,
                 conduct_vuln: 0.0,
-                corrupt_level: 0,
-                corrupt_shred: 0.0,
+                corrupt_started_ms: 0,
+                corrupt_initial: 0.0,
+                corrupt_cap: 0.0,
                 fracture_until_ms: 0,
                 fracture_vuln: 0.0,
+                charging: false,
+                interrupted: false,
+                weaken_rate: 0.0,
+                weaken_until_ms: 0,
+                airborne_until_ms: 0,
                 immobilized_until_ms: 0,
-                slowed_until_ms: 0,
+                slowed_until_ms: None,
                 attachments: Vec::new(),
                 damage_pools: Vec::new(),
             },
             total_damage: 0.0,
-            burst_damage: 0.0,
-            in_burst_section: hot_start,
             virtual_max_charge_eff: None,
         }
     }
@@ -431,6 +593,45 @@ impl WorldState {
         self.base_controller_slot
     }
 
+    pub fn gear_event(&self) -> crate::combat::equipment::hooks::GearEvent {
+        crate::combat::equipment::hooks::GearEvent {
+            now_ms: self.clock.combat_ms,
+            conditions: self.target.conditions,
+        }
+    }
+
+    pub fn refund_sp(&mut self, amount: i64) {
+        let credited = amount.min(MAX_SP_MILLI - self.sp_milli);
+        self.refunded_sp_milli += credited;
+        self.sp_milli += credited;
+        self.sp_overflow_total_milli += amount - credited;
+        self.sp_consumed_total_milli = (self.sp_consumed_total_milli - amount).max(0);
+    }
+
+    pub fn spend_sp(&mut self, cost: i64) -> i64 {
+        let refund = cost.min(self.refunded_sp_milli);
+        self.refunded_sp_milli -= refund;
+        self.sp_milli -= cost;
+        self.sp_consumed_total_milli += cost;
+        cost - refund
+    }
+
+    pub fn apply_cinematic_stop(&mut self, stop_ms: u32) -> Option<(u64, u64)> {
+        let span = self.clock.apply_cinematic_stop(stop_ms)?;
+        let now = self.clock.combat_ms;
+        for slot in self.active_slots_mut() {
+            let rate = if now < slot.combo_cd_rate_until_ms {
+                slot.combo_cd_rate_x100
+            } else {
+                100
+            };
+            slot.combo_cd_work_remain_x100 = slot
+                .combo_cd_work_remain_x100
+                .saturating_sub(u64::from(stop_ms) * u64::from(rate));
+        }
+        Some(span)
+    }
+
     pub fn advance_combat_time(&mut self, delta_ms: u64) {
         if delta_ms == 0 {
             return;
@@ -450,7 +651,7 @@ impl WorldState {
         }
         self.sp_recovered_total_milli += nat_gain;
 
-        // Combo cooldown work integration (supports dynamic rate_x100 windows like 洁尔佩塔 P5 / 弧光)
+        // Acceleration windows use combat time even though cooldowns run during cinematics.
         for sw in self.active_slots_mut() {
             if sw.combo_cd_work_remain_x100 == 0 {
                 continue;
@@ -469,7 +670,7 @@ impl WorldState {
             }
         }
 
-        // Expire old combo prompts, fields & stagger recovery
+        // Fields expire in the scheduler after their callbacks.
         for prompt in &mut self.combo_prompts {
             if let Some(p) = prompt
                 && p.expires_combat_ms <= now_ms
@@ -477,16 +678,24 @@ impl WorldState {
                 *prompt = None;
             }
         }
-        self.active_fields.retain(|f| f.expires_combat_ms > now_ms);
+        while self.link_stacks > 0 && self.link_expiries[self.link_stacks as usize - 1] <= now_ms {
+            self.link_stacks -= 1;
+        }
+        self.target
+            .attachments
+            .retain(|a| a.expires_combat_ms > now_ms);
+        for aura in
+            std::iter::once(&mut self.target.primary).chain(self.target.secondary.iter_mut())
+        {
+            if aura.inflict_stacks > 0 && aura.inflict_until_ms <= now_ms {
+                aura.clear_inflict();
+            }
+        }
         self.sp_coupons.retain(|c| c.expires_combat_ms > now_ms);
         if self.target.stagger_until_ms > 0 && now_ms >= self.target.stagger_until_ms {
+            self.target.finisher_ready = false;
             self.target.stagger_until_ms = 0;
             self.target.poise_current = 0.0;
-        }
-        if let Some((_, until)) = self.forced_controller
-            && now_ms >= until
-        {
-            self.forced_controller = None;
         }
     }
 
@@ -497,12 +706,16 @@ impl WorldState {
         if sw.combo_cd_work_remain_x100 == 0 {
             return 0;
         }
-        let rate = if self.clock.combat_ms < sw.combo_cd_rate_until_ms {
-            sw.combo_cd_rate_x100.max(10) as u64
+        let boosted = sw
+            .combo_cd_rate_until_ms
+            .saturating_sub(self.clock.combat_ms);
+        let rate = u64::from(sw.combo_cd_rate_x100);
+        let work = sw.combo_cd_work_remain_x100;
+        if work <= boosted.saturating_mul(rate) {
+            work.div_ceil(rate)
         } else {
-            100
-        };
-        sw.combo_cd_work_remain_x100.div_ceil(rate)
+            boosted + (work - boosted * rate).div_ceil(100)
+        }
     }
 
     pub fn grant_energy(
@@ -547,12 +760,18 @@ impl WorldState {
         let Some(sw) = self.slot_mut(slot_idx) else {
             return;
         };
-        let cast_num = (sw.completed_intervals.len() as u8).saturating_add(1);
-        sw.completed_intervals.push(CompletedSpendInterval {
-            cast_number: cast_num,
-            acc: sw.spend_acc,
-            ult_cost_milli: sw.ult_cost_milli,
-        });
+        // Keep completed casts before blocked attempts for equal-efficiency report ties.
+        let completed = sw.ult_intervals.partition_point(|iv| !iv.blocked);
+        let cast_num = (completed as u8).saturating_add(1);
+        sw.ult_intervals.insert(
+            completed,
+            CompletedSpendInterval {
+                blocked: false,
+                cast_number: cast_num,
+                acc: sw.spend_acc,
+                ult_cost_milli: sw.ult_cost_milli,
+            },
+        );
         sw.energy_milli = 0;
         sw.spend_acc = SpendIntervalAcc {
             start_milli: 0,
@@ -581,11 +800,7 @@ impl WorldState {
             return 1.0;
         };
         let mut peak = 1.0_f64;
-        for iv in sw
-            .completed_intervals
-            .iter()
-            .chain(sw.blocked_ult_intervals.iter())
-        {
+        for iv in &sw.ult_intervals {
             let needed = (iv.ult_cost_milli - iv.acc.start_milli - iv.acc.flat_milli).max(0);
             let base = iv.acc.total_base_milli();
             let req = if needed == 0 {
@@ -606,9 +821,9 @@ impl WorldState {
         let Some(sw) = self.slot_mut(slot_idx) else {
             return;
         };
-        let cast_num = ((sw.completed_intervals.len() + sw.blocked_ult_intervals.len()) as u8)
-            .saturating_add(1);
-        sw.blocked_ult_intervals.push(CompletedSpendInterval {
+        let cast_num = (sw.ult_intervals.len() as u8).saturating_add(1);
+        sw.ult_intervals.push(CompletedSpendInterval {
+            blocked: true,
             cast_number: cast_num,
             acc: sw.spend_acc,
             ult_cost_milli: sw.ult_cost_milli,
@@ -622,14 +837,29 @@ impl WorldState {
     ) -> WorldView<'a> {
         let now = self.clock.combat_ms;
         let sw = &self.active_slots()[slot_idx];
-        let (wisd, will) = self.runtime_wisd_will(slot_idx, squad);
-        let slot_id = squad[slot_idx].slot;
+        use crate::combat::api::AttrKey;
+        let attr_pct = self.runtime_all_attr_pct(slot_idx);
         let my_pool = self
             .target
             .damage_pools
             .iter()
-            .find(|p| p.owner_slot == slot_id && p.expires_combat_ms > now);
+            .find(|p| p.owner_slot == slot_idx as u8 && p.expires_combat_ms > now);
+        let panel = &squad[slot_idx].panel;
+        let ctrl = self.current_controller_slot() as usize;
+        let health = self.health(slot_idx);
         WorldView {
+            runtime_str: panel.runtime_attr(AttrKey::Str, attr_pct),
+            runtime_agi: panel.runtime_attr(AttrKey::Agi, attr_pct),
+            defense: (f64::from(panel.report.def)
+                * (1.0 + self.stat_bonus(slot_idx, crate::combat::operators::BuffStat::DefensePct)))
+            .round() as i32,
+            max_hp: panel.report.hp,
+            target_charging: self.target.charging,
+            controller_hp_ratio: 1.0
+                - self.health(ctrl).missing_hp / f64::from(squad[ctrl].panel.report.hp),
+            shielded: health.shield_until_ms > now && health.shield > 0.0,
+            target_vuln_elem_mask: self.target_vuln_elem_mask(),
+            target_airborne: self.target.airborne_until_ms > now,
             my_slot: slot_idx as u8,
             controller_slot: self.current_controller_slot(),
             slot0_elem: self.slot0_elem,
@@ -640,19 +870,22 @@ impl WorldState {
             my_combo_cd_remain_ms: self.combo_cd_remain_ms(slot_idx),
             my_ult_cd_remain_ms: sw.ult_cd_until_ms.saturating_sub(now),
             my_actor_busy_remain_ms: sw.actor_busy_until_ms.saturating_sub(now),
-            runtime_wisd: wisd,
-            runtime_will: will,
+            runtime_wisd: panel.runtime_attr(AttrKey::Wisd, attr_pct),
+            runtime_will: panel.runtime_attr(AttrKey::Will, attr_pct),
             runtime_crit_rate: self.runtime_crit_rate(slot_idx, squad),
             runtime_arts_intensity: self.runtime_arts_intensity(slot_idx, squad),
             target_count: self.target.target_count,
+            conditions: self.target.conditions,
+            link_stacks: self.link_stacks,
+            cast_link_stacks: 0,
             target_inflict_elem: self.target.primary.active_inflict_elem(),
             target_inflict_stacks: self.target.primary.inflict_stacks,
-            target_last_arts_elem: self.target.last_arts_elem,
+            conduct_remaining_ms: self.target.primary.conduct_until_ms.saturating_sub(now),
             target_break_stacks: self.target.break_stacks,
             target_staggered: self.target.stagger_until_ms > now,
             target_burning: self.target.primary.is_burning(now),
             target_conduct_level: if self.target.primary.is_conduct(now) {
-                self.target.conduct_level
+                self.target.primary.conduct_level
             } else {
                 0
             },
@@ -660,12 +893,13 @@ impl WorldState {
             target_corrupt: self.target.primary.is_corrupt(now),
             secondary_aura: self.target.secondary.map(|a| a.to_view(now)),
             target_fracture: self.target.fracture_until_ms > now,
-            target_immobilized: self.target.immobilized_until_ms > now,
-            target_slowed: self.target.slowed_until_ms > now,
-            target_has_phys_vuln: self.has_phys_vuln_active(),
+            target_slowed: self
+                .target
+                .slowed_until_ms
+                .as_ref()
+                .is_some_and(|ends| ends.iter().any(|&end| end > now)),
             target_attachments: &self.target.attachments,
             active_fields: &self.active_fields,
-            target_has_damage_pool_owned_by_me: my_pool.is_some(),
             target_damage_pool_remain_ms: my_pool
                 .map(|p| p.expires_combat_ms.saturating_sub(now))
                 .unwrap_or(0),
@@ -681,33 +915,35 @@ mod tests {
     #[test]
     fn target_aura_state_transitions() {
         let mut aura = TargetAuraState::default();
-        assert_eq!(aura.apply_inflict(Elem::Fire), InflictOutcome::AppliedFirst);
+        assert_eq!(
+            aura.apply_inflict(Elem::Fire, 0),
+            InflictOutcome::AppliedFirst
+        );
         assert_eq!(aura.active_inflict_elem(), Some(Elem::Fire));
         assert_eq!(aura.inflict_stacks, 1);
 
         assert_eq!(
-            aura.apply_inflict(Elem::Fire),
+            aura.apply_inflict(Elem::Fire, 0),
             InflictOutcome::Stacked { new_stacks: 2 }
         );
         assert_eq!(
-            aura.apply_inflict(Elem::Cryst),
+            aura.apply_inflict(Elem::Cryst, 0),
             InflictOutcome::CrossElement {
                 prev_elem: Elem::Fire,
                 consumed_stacks: 2,
                 anomaly_kind: ArtsAnomalyKind::Frozen,
-                dur_ms: 6_000,
             }
         );
         assert_eq!(aura.inflict_stacks, 0);
         assert_eq!(aura.active_inflict_elem(), None);
 
-        aura.apply_anomaly_timer(ArtsAnomalyKind::Frozen, 1_000, 3_000);
+        aura.apply_anomaly(ArtsAnomalyKind::Frozen, 1_000, 1, None);
         assert!(aura.is_frozen(6_999));
         assert!(!aura.is_frozen(7_000));
         assert_eq!(aura.active_anomaly_count(2_000), 1);
 
-        aura.apply_inflict(Elem::Pulse);
-        aura.apply_inflict(Elem::Pulse);
+        aura.apply_inflict(Elem::Pulse, 0);
+        aura.apply_inflict(Elem::Pulse, 0);
         assert_eq!(aura.consume_inflict(Some(Elem::Fire), 0), None);
         assert_eq!(
             aura.consume_inflict(Some(Elem::Pulse), 1),

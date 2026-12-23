@@ -1,7 +1,6 @@
 use rustc_hash::FxHashMap;
 
 use crate::combat::api::RoleBadgeKey;
-use crate::combat::catalog::bb_val;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum WeaponDmgTarget {
@@ -17,24 +16,22 @@ pub enum WeaponDmgTarget {
 pub struct WeaponPassiveStaticPolicy {
     pub permanent_keys: &'static [&'static str],
     pub dmg_target: WeaponDmgTarget,
-    pub battle_and_ult_phys_only: bool,
 }
 
 pub fn weapon_passive_static_policy_exact(skill_id: &str) -> Option<WeaponPassiveStaticPolicy> {
     let mk = |permanent_keys: &'static [&'static str]| WeaponPassiveStaticPolicy {
         permanent_keys,
         dmg_target: WeaponDmgTarget::AllSkill,
-        battle_and_ult_phys_only: false,
     };
     Some(match skill_id {
         "sk_wpn_claym_0003" => mk(&[]),
         "sk_wpn_claym_0004" => mk(&["phy_damage_up"]),
         "sk_wpn_claym_0006" => mk(&["heal_up"]),
-        "sk_wpn_claym_0007" => mk(&["shield_up"]),
+        "sk_wpn_claym_0007" => mk(&[]),
         "sk_wpn_claym_0008" | "sk_wpn_claym_0009" => mk(&[]),
         "sk_wpn_claym_0010" => mk(&["atk_up"]),
         "sk_wpn_claym_0011" => mk(&["primary_attr_up"]),
-        "sk_wpn_claym_0012" => mk(&["second_attr_up", "heal_up"]),
+        "sk_wpn_claym_0012" => mk(&["second_attr_up"]),
         "sk_wpn_claym_0013" => mk(&["dmg_up"]),
         "sk_wpn_claym_0014" => mk(&["phy_spell_up"]),
         "sk_wpn_claym_0015" => mk(&["second_attr_up"]),
@@ -68,7 +65,6 @@ pub fn weapon_passive_static_policy_exact(skill_id: &str) -> Option<WeaponPassiv
         "sk_wpn_lance_0006" => WeaponPassiveStaticPolicy {
             permanent_keys: &["dmg_up"],
             dmg_target: WeaponDmgTarget::ComboSkill,
-            battle_and_ult_phys_only: false,
         },
         "sk_wpn_lance_0007" => mk(&["fire_dmg_up"]),
         "sk_wpn_lance_0009" | "sk_wpn_lance_0010" => mk(&["atk_up"]),
@@ -83,7 +79,6 @@ pub fn weapon_passive_static_policy_exact(skill_id: &str) -> Option<WeaponPassiv
         "sk_wpn_pistol_0004" => WeaponPassiveStaticPolicy {
             permanent_keys: &["dmg_up"],
             dmg_target: WeaponDmgTarget::BattleSkill,
-            battle_and_ult_phys_only: false,
         },
         "sk_wpn_pistol_0005" | "sk_wpn_pistol_0006" => mk(&["crit_up"]),
         "sk_wpn_pistol_0007" => mk(&["atk_up"]),
@@ -99,16 +94,14 @@ pub fn weapon_passive_static_policy_exact(skill_id: &str) -> Option<WeaponPassiv
         "sk_wpn_sword_0008" | "sk_wpn_sword_0009" => mk(&[]),
         "sk_wpn_sword_0010" => mk(&["atk_up"]),
         "sk_wpn_sword_0011" => WeaponPassiveStaticPolicy {
-            permanent_keys: &["phy_dmg_up", "dmg_up"],
+            permanent_keys: &["dmg_up"],
             dmg_target: WeaponDmgTarget::BrokenEnemy,
-            battle_and_ult_phys_only: true,
         },
         "sk_wpn_sword_0012" | "sk_wpn_sword_0013" => mk(&["atk_up"]),
         "sk_wpn_sword_0014" => mk(&["spell_dmg_up"]),
         "sk_wpn_sword_0015" => WeaponPassiveStaticPolicy {
             permanent_keys: &["dmg_up"],
             dmg_target: WeaponDmgTarget::UltSkill,
-            battle_and_ult_phys_only: false,
         },
         "sk_wpn_sword_0016" => mk(&["phy_dmg_up"]),
         "sk_wpn_sword_0017" => mk(&["atk_up"]),
@@ -128,327 +121,580 @@ pub fn weapon_passive_static_policy(skill_id: &str) -> WeaponPassiveStaticPolicy
     weapon_passive_static_policy_exact(skill_id).unwrap_or(WeaponPassiveStaticPolicy {
         permanent_keys: &[],
         dmg_target: WeaponDmgTarget::AllSkill,
-        battle_and_ult_phys_only: false,
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub(super) enum WeaponProcKind {
+/// Rank-dependent effects. Trigger windows and stack limits are fixed across ranks.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum CompiledWeaponPassive {
     #[default]
     None,
-    Jet,                       // sk_wpn_lance_0011
-    BedazzlingNightDebut,      // sk_wpn_lance_0014
-    GoldenAge,                 // sk_wpn_lance_0016
-    UmbraOfFrigidEventide,     // sk_wpn_funnel_0019
-    Type42SolemnPhalanx,       // sk_wpn_funnel_0016
-    JunctionPoint,             // sk_wpn_funnel_0018
-    Oblivion,                  // sk_wpn_funnel_0009
-    JadeVessel,                // sk_wpn_claym_0018
-    Khravengger,               // sk_wpn_claym_0013
-    BrigandsCalling,           // sk_wpn_pistol_0011
-    LoneBarge,                 // sk_wpn_funnel_0015
-    ForgebornScathe,           // sk_wpn_sword_0006
-    GrandVision,               // sk_wpn_sword_0021
-    DeliveryGuaranteed,        // sk_wpn_funnel_0011
-    DreamsOfTheStarryBeach,    // sk_wpn_funnel_0013
-    StarOfTomorrow,            // sk_wpn_pistol_0013
-    SweetDeal,                 // sk_wpn_lance_0017
-    RaidComet,                 // sk_wpn_lance_0018
-    BlessingOfLustrousCarmine, // sk_wpn_lance_0015
-    NeverRest,                 // sk_wpn_sword_0016
-    SufferingsEnd,             // sk_wpn_funnel_0020
-    DetonationUnit,            // sk_wpn_funnel_0008
-    PhantomPain,               // sk_wpn_claym_0016
-    WildWanderer,              // sk_wpn_funnel_0004
-    Farsight,                  // sk_wpn_sword_0026
-    ThermiteCutter,            // sk_wpn_sword_0012
-    Finchaser30,               // sk_wpn_sword_0020
-    SunderingSteel,            // sk_wpn_sword_0005
-    LupineScarlet,             // sk_wpn_sword_0022
-    ArtzyTyrannical,           // sk_wpn_pistol_0010
-    ChivalricVirtues,          // sk_wpn_funnel_0010
-    AmaranthineTassel,         // sk_wpn_claym_0017
-    Valiant,                   // sk_wpn_lance_0010
-    MountainBearer,            // sk_wpn_lance_0012
-    WhiteNightNova,            // sk_wpn_sword_0014
-    LunarCalling,              // sk_wpn_sword_0025
-    EminentRepute,             // sk_wpn_sword_0013
-    ObjArtsIdentifier,         // sk_wpn_funnel_0014
-    Clannibal,                 // sk_wpn_pistol_0009
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct CompiledWeaponPassive {
-    pub(super) kind: WeaponProcKind,
-    pub vals: [f64; 6],
-}
-
-impl Default for CompiledWeaponPassive {
-    fn default() -> Self {
-        Self {
-            kind: WeaponProcKind::None,
-            vals: [0.0; 6],
-        }
-    }
+    Exemplar {
+        damage: f64,
+    },
+    FormerFinery {
+        base: f64,
+        scale: f64,
+    },
+    Thunderberge {
+        shield: f64,
+        ratio: f64,
+    },
+    SunderedPrince {
+        attack: f64,
+        poise: f64,
+    },
+    Seeker {
+        attack: f64,
+    },
+    FinishingCall {
+        healing: f64,
+    },
+    Khravengger {
+        battle: f64,
+        combo: f64,
+    },
+    AncientCanal {
+        damage: f64,
+    },
+    HeavyBurden {
+        defense: f64,
+    },
+    PhantomPain {
+        damage: f64,
+    },
+    AmaranthineTassel {
+        arts: f64,
+        base: f64,
+        per_stack: f64,
+    },
+    JadeVessel {
+        taken: f64,
+        damage: f64,
+    },
+    LongHeritage {
+        frost: f64,
+        spell: f64,
+    },
+    WildWanderer {
+        damage: f64,
+    },
+    Stanza {
+        attack: f64,
+    },
+    EtchFigure {
+        base: f64,
+        per_target: f64,
+    },
+    DetonationUnit {
+        taken: f64,
+    },
+    Oblivion {
+        ultimate: f64,
+        combo: f64,
+    },
+    ChivalricVirtues {
+        attack: f64,
+    },
+    DeliveryGuaranteed {
+        base: f64,
+        per_target: f64,
+    },
+    Proselytize {
+        base: f64,
+        scale: f64,
+    },
+    StarryBeach {
+        taken: f64,
+    },
+    ArtsIdentifier {
+        damage: f64,
+    },
+    LoneBarge {
+        damage: f64,
+        ultimate: f64,
+    },
+    SolemnPhalanx {
+        spell: f64,
+        attack: f64,
+        burst: f64,
+        vulnerable: f64,
+    },
+    Flickers {
+        damage: f64,
+    },
+    JunctionPoint {
+        attack: f64,
+        other: f64,
+    },
+    FrigidEventide {
+        arts: f64,
+        damage: f64,
+    },
+    SufferingsEnd {
+        damage: f64,
+        full: f64,
+    },
+    ChimericJustice {
+        attack: f64,
+    },
+    CohesiveTraction {
+        damage: f64,
+    },
+    BeaconOfDuty {
+        damage: f64,
+        team: f64,
+    },
+    Valiant {
+        scale: f64,
+    },
+    Jet {
+        battle: f64,
+        combo: f64,
+    },
+    MountainBearer {
+        damage: f64,
+        on_break: f64,
+        vulnerable: f64,
+    },
+    Razorhorn {
+        damage: f64,
+        attack: f64,
+    },
+    NightDebut {
+        attack: f64,
+    },
+    Carmine {
+        attack: f64,
+        fire: f64,
+    },
+    GoldenAge {
+        healing: f64,
+        spell: f64,
+    },
+    SweetDeal {
+        attack: f64,
+        spell: f64,
+    },
+    RaidComet {
+        spell: f64,
+        nature: f64,
+    },
+    RationalFarewell {
+        attack: f64,
+    },
+    Navigator {
+        damage: f64,
+        crit: f64,
+    },
+    Living {
+        attack: f64,
+    },
+    HomeLonging {
+        damage: f64,
+    },
+    Wedge {
+        battle: f64,
+        anomaly: f64,
+    },
+    Clannibal {
+        taken: f64,
+    },
+    ArtzyTyrannical {
+        damage: f64,
+    },
+    BrigandsCalling {
+        frost: f64,
+        taken: f64,
+    },
+    Velocitous {
+        damage: f64,
+    },
+    StarOfTomorrow {
+        damage: f64,
+    },
+    SunderingSteel {
+        attack: f64,
+    },
+    ForgebornScathe {
+        damage: f64,
+    },
+    UmbralTorch {
+        damage: f64,
+    },
+    RapidAscent {
+        damage: f64,
+    },
+    ThermiteCutter {
+        attack: f64,
+    },
+    EminentRepute {
+        base: f64,
+        per_stack: f64,
+    },
+    WhiteNightNova {
+        spell: f64,
+        arts: f64,
+    },
+    Aspirant {
+        damage: f64,
+    },
+    NeverRest {
+        damage: f64,
+        other: f64,
+    },
+    GloriousMemory {
+        damage: f64,
+    },
+    TwelveQuestions {
+        attack: f64,
+    },
+    EdgeOfLightness {
+        damage: f64,
+    },
+    Finchaser {
+        taken: f64,
+    },
+    GrandVision {
+        damage: f64,
+    },
+    LupineScarlet {
+        damage: f64,
+        full: f64,
+    },
+    DessertMoment {
+        arts: f64,
+        spell: f64,
+    },
+    ComplexedIndustry {
+        arts: f64,
+        pulse: f64,
+    },
+    LunarCalling {
+        attack: f64,
+        pulse: f64,
+    },
+    Farsight {
+        damage: f64,
+        arts: f64,
+        defense: f64,
+        heal: f64,
+    },
 }
 
 impl CompiledWeaponPassive {
     pub fn compile(skill_id: &str, b: &FxHashMap<String, f64>) -> Self {
-        let mut vals = [0.0; 6];
-        let kind = match skill_id {
-            "sk_wpn_lance_0011" => {
-                vals[0] = bb_val(b, "spell_dmg_up2", 0.0);
-                vals[1] = bb_val(b, "spell_dmg_up3", 0.0);
-                WeaponProcKind::Jet
-            }
-            "sk_wpn_lance_0014" => {
-                vals[0] = bb_val(b, "atk_up", 0.0);
-                vals[1] = bb_val(b, "duration", 20.0);
-                vals[2] = bb_val(b, "max_stack", 4.0);
-                WeaponProcKind::BedazzlingNightDebut
-            }
-            "sk_wpn_lance_0016" => {
-                vals[0] = bb_val(b, "spell_dmg_up", 0.0);
-                vals[1] = bb_val(b, "duration2", 20.0);
-                WeaponProcKind::GoldenAge
-            }
-            "sk_wpn_funnel_0019" => {
-                vals[0] = bb_val(b, "phy_spell_up", 0.0);
-                vals[1] = bb_val(b, "spell_dmg_up2", 0.08);
-                WeaponProcKind::UmbraOfFrigidEventide
-            }
-            "sk_wpn_funnel_0016" => {
-                vals[0] = bb_val(b, "spell_dmg_up", 0.0);
-                vals[1] = bb_val(b, "atk_up2", 0.0);
-                vals[2] = bb_val(b, "spell_dmg_taken_up", 0.1);
-                vals[3] = bb_val(b, "spell_dmg_taken_up2", 0.0);
-                WeaponProcKind::Type42SolemnPhalanx
-            }
-            "sk_wpn_funnel_0018" => {
-                vals[0] = bb_val(b, "atk_up", 0.0);
-                vals[1] = bb_val(b, "atk_up2", 0.0);
-                WeaponProcKind::JunctionPoint
-            }
-            "sk_wpn_funnel_0009" => {
-                vals[0] = bb_val(b, "spell_dmg_up", 0.0);
-                vals[1] = bb_val(b, "spell_dmg_up2", 0.0);
-                WeaponProcKind::Oblivion
-            }
-            "sk_wpn_claym_0018" => {
-                vals[0] = bb_val(b, "dmg_taken_up", 0.0);
-                vals[1] = bb_val(b, "combo_dmg_up", 0.0);
-                WeaponProcKind::JadeVessel
-            }
-            "sk_wpn_claym_0013" => {
-                vals[0] = bb_val(b, "cryst_dmg_up", 0.0);
-                vals[1] = bb_val(b, "cryst_dmg_up2", 0.0);
-                WeaponProcKind::Khravengger
-            }
-            "sk_wpn_pistol_0011" => {
-                vals[0] = bb_val(b, "cryst_dmg_up2", 0.0);
-                vals[1] = bb_val(b, "spell_damage_taken_up", 0.0);
-                WeaponProcKind::BrigandsCalling
-            }
-            "sk_wpn_funnel_0015" => {
-                vals[0] = bb_val(b, "pulse_dmg_up2", 0.0);
-                vals[1] = bb_val(b, "pulse_dmg_up3", 0.0);
-                vals[2] = bb_val(b, "duration", 20.0);
-                vals[3] = bb_val(b, "duration2", 25.0);
-                WeaponProcKind::LoneBarge
-            }
-            "sk_wpn_sword_0006" => {
-                vals[0] = bb_val(b, "normal_atk_up", 0.0);
-                WeaponProcKind::ForgebornScathe
-            }
-            "sk_wpn_sword_0021" => {
-                vals[0] = bb_val(b, "phy_dmg_up", 0.0);
-                vals[1] = bb_val(b, "duration", 20.0);
-                WeaponProcKind::GrandVision
-            }
-            "sk_wpn_funnel_0011" => {
-                vals[0] = bb_val(b, "spell_dmg_up", 0.0);
-                vals[1] = bb_val(b, "spell_dmg_up2", 0.0);
-                WeaponProcKind::DeliveryGuaranteed
-            }
-            "sk_wpn_funnel_0013" => {
-                vals[0] = bb_val(b, "spell_dmg_taken_up", 0.0);
-                WeaponProcKind::DreamsOfTheStarryBeach
-            }
-            "sk_wpn_pistol_0013" => {
-                vals[0] = bb_val(b, "dmg_up", 0.0);
-                WeaponProcKind::StarOfTomorrow
-            }
-            "sk_wpn_lance_0017" => {
-                vals[0] = bb_val(b, "atk_up", 0.0);
-                vals[1] = bb_val(b, "spell_dmg_up", 0.0);
-                vals[2] = bb_val(b, "duration", 30.0);
-                vals[3] = bb_val(b, "max_stack", 3.0);
-                vals[4] = bb_val(b, "duration_spell", 15.0);
-                WeaponProcKind::SweetDeal
-            }
-            "sk_wpn_lance_0018" => {
-                vals[1] = bb_val(b, "spell_dmg_up", 0.0);
-                vals[2] = bb_val(b, "nature_dmg_up2", 0.0);
-                WeaponProcKind::RaidComet
-            }
-            "sk_wpn_lance_0015" => {
-                vals[0] = bb_val(b, "atk_up", 0.0);
-                vals[1] = bb_val(b, "fire_dmg_up", 0.0);
-                WeaponProcKind::BlessingOfLustrousCarmine
-            }
-            "sk_wpn_sword_0016" => {
-                vals[0] = bb_val(b, "phy_dmg_up2", 0.0);
-                vals[1] = bb_val(b, "phy_dmg_up3", 0.0);
-                WeaponProcKind::NeverRest
-            }
-            "sk_wpn_funnel_0020" => {
-                vals[0] = bb_val(b, "nature_dmg_up", 0.0);
-                vals[1] = bb_val(b, "nature_dmg_up2", 0.12);
-                WeaponProcKind::SufferingsEnd
-            }
-            "sk_wpn_funnel_0008" => {
-                vals[0] = bb_val(b, "spell_damage_taken_up", 0.0);
-                WeaponProcKind::DetonationUnit
-            }
-            "sk_wpn_claym_0016" => {
-                vals[0] = bb_val(b, "phy_dmg_up2", 0.0);
-                vals[1] = bb_val(b, "duration", 20.0);
-                vals[2] = bb_val(b, "max_stack", 3.0);
-                WeaponProcKind::PhantomPain
-            }
-            "sk_wpn_funnel_0004" => {
-                vals[0] = bb_val(b, "dmg_up", 0.0);
-                WeaponProcKind::WildWanderer
-            }
-            "sk_wpn_sword_0026" => {
-                vals[0] = bb_val(b, "dmg_up", 0.0);
-                vals[1] = bb_val(b, "phy_spell_up", 0.0);
-                WeaponProcKind::Farsight
-            }
-            "sk_wpn_sword_0012" => {
-                vals[0] = bb_val(b, "atk_up2", 0.0);
-                WeaponProcKind::ThermiteCutter
-            }
-            "sk_wpn_sword_0020" => {
-                vals[0] = bb_val(b, "cryst_dmg_up", 0.0);
-                WeaponProcKind::Finchaser30
-            }
-            "sk_wpn_sword_0005" => {
-                vals[0] = bb_val(b, "atk_up2", 0.0);
-                vals[1] = bb_val(b, "duration", 20.0);
-                vals[2] = bb_val(b, "max_stack", 2.0);
-                vals[3] = bb_val(b, "cd", 0.1);
-                WeaponProcKind::SunderingSteel
-            }
-            "sk_wpn_sword_0022" => {
-                vals[0] = bb_val(b, "dmg_up", 0.0);
-                vals[1] = bb_val(b, "dmg_up2", 0.0);
-                vals[2] = bb_val(b, "max_stack", 16.0);
-                vals[3] = bb_val(b, "duration", 20.0);
-                WeaponProcKind::LupineScarlet
-            }
-            "sk_wpn_pistol_0010" => {
-                vals[0] = bb_val(b, "cryst_dmg_up2", 0.0);
-                WeaponProcKind::ArtzyTyrannical
-            }
-            "sk_wpn_funnel_0010" => {
-                vals[0] = bb_val(b, "atk_up", 0.0);
-                vals[1] = bb_val(b, "duration", 15.0);
-                WeaponProcKind::ChivalricVirtues
-            }
-            "sk_wpn_claym_0017" => {
-                vals[0] = bb_val(b, "phy_spell_up", 0.0);
-                vals[1] = bb_val(b, "duration", 20.0);
-                vals[2] = bb_val(b, "phy_dmg_up2", 0.0);
-                vals[3] = bb_val(b, "atk_up_mult", 0.0);
-                vals[4] = bb_val(b, "duration2", 30.0);
-                WeaponProcKind::AmaranthineTassel
-            }
-            "sk_wpn_lance_0010" => {
-                vals[0] = bb_val(b, "atk_scale", 0.0);
-                WeaponProcKind::Valiant
-            }
-            "sk_wpn_lance_0012" => {
-                vals[0] = bb_val(b, "dmg_up", 0.0);
-                vals[1] = bb_val(b, "all_attr_up", 0.0);
-                vals[2] = bb_val(b, "all_attr_up2", 0.0);
-                vals[3] = bb_val(b, "duration", 15.0);
-                WeaponProcKind::MountainBearer
-            }
-            "sk_wpn_sword_0014" => {
-                vals[0] = bb_val(b, "spell_dmg_up2", 0.0);
-                vals[1] = bb_val(b, "phy_spell_up", 0.0);
-                vals[2] = bb_val(b, "duration", 15.0);
-                WeaponProcKind::WhiteNightNova
-            }
-            "sk_wpn_sword_0025" => {
-                vals[0] = bb_val(b, "atk_up", 0.0);
-                vals[1] = bb_val(b, "pulse_dmg_up", 0.0);
-                vals[2] = bb_val(b, "duration", 20.0);
-                vals[3] = bb_val(b, "duration2", 20.0);
-                WeaponProcKind::LunarCalling
-            }
-            "sk_wpn_sword_0013" => {
-                vals[0] = bb_val(b, "atk_up_add", 0.0);
-                vals[1] = bb_val(b, "atk_up_mult", 0.0);
-                vals[2] = bb_val(b, "duration", 20.0);
-                WeaponProcKind::EminentRepute
-            }
-            "sk_wpn_funnel_0014" => {
-                vals[0] = bb_val(b, "dmg_up", 0.0);
-                vals[1] = bb_val(b, "duration", 15.0);
-                WeaponProcKind::ObjArtsIdentifier
-            }
-            "sk_wpn_pistol_0009" => {
-                vals[0] = bb_val(b, "dmg_taken_up", 0.0);
-                vals[1] = bb_val(b, "duration", 15.0);
-                vals[2] = bb_val(b, "cd", 25.0);
-                WeaponProcKind::Clannibal
-            }
-            _ => WeaponProcKind::None,
-        };
-        Self { kind, vals }
-    }
-
-    #[inline]
-    pub fn promotes_flex_support_to_sub_core(&self) -> bool {
-        self.kind == WeaponProcKind::Jet
-    }
-
-    #[inline]
-    pub fn flex_role_badge(&self) -> Option<RoleBadgeKey> {
-        match self.kind {
-            WeaponProcKind::Jet => Some(RoleBadgeKey::JetSubCore),
-            _ => None,
+        match skill_id {
+            "sk_wpn_claym_0004" => Self::Exemplar {
+                damage: b["phy_damage_up2"],
+            },
+            "sk_wpn_claym_0006" => Self::FormerFinery {
+                base: b["heal_will_add"],
+                scale: b["heal_will_mult"],
+            },
+            "sk_wpn_claym_0007" => Self::Thunderberge {
+                shield: b["shield_up"],
+                ratio: b["hp_ratio"],
+            },
+            "sk_wpn_claym_0008" => Self::SunderedPrince {
+                attack: b["atk_up"],
+                poise: b["poise_up"],
+            },
+            "sk_wpn_claym_0011" => Self::Seeker {
+                attack: b["atk_up"],
+            },
+            "sk_wpn_claym_0012" => Self::FinishingCall {
+                healing: b["heal_up"],
+            },
+            "sk_wpn_claym_0013" => Self::Khravengger {
+                battle: b["cryst_dmg_up"],
+                combo: b["cryst_dmg_up2"],
+            },
+            "sk_wpn_claym_0014" => Self::AncientCanal {
+                damage: b["phy_dmg_up_mult"],
+            },
+            "sk_wpn_claym_0015" => Self::HeavyBurden {
+                defense: b["def_up"],
+            },
+            "sk_wpn_claym_0016" => Self::PhantomPain {
+                damage: b["phy_dmg_up2"],
+            },
+            "sk_wpn_claym_0017" => Self::AmaranthineTassel {
+                arts: b["phy_spell_up"],
+                base: b["phy_dmg_up2"],
+                per_stack: b["atk_up_mult"],
+            },
+            "sk_wpn_claym_0018" => Self::JadeVessel {
+                taken: b["dmg_taken_up"],
+                damage: b["combo_dmg_up"],
+            },
+            "sk_wpn_claym_0019" => Self::LongHeritage {
+                frost: b["cryst_dmg_up"],
+                spell: b["spell_dmg_up"],
+            },
+            "sk_wpn_funnel_0004" => Self::WildWanderer {
+                damage: b["dmg_up"],
+            },
+            "sk_wpn_funnel_0005" => Self::Stanza {
+                attack: b["atk_up"],
+            },
+            "sk_wpn_funnel_0006" => Self::EtchFigure {
+                base: b["spell_dmg_up"],
+                per_target: b["spell_dmg_up2"],
+            },
+            "sk_wpn_funnel_0008" => Self::DetonationUnit {
+                taken: b["spell_damage_taken_up"],
+            },
+            "sk_wpn_funnel_0009" => Self::Oblivion {
+                ultimate: b["spell_dmg_up"],
+                combo: b["spell_dmg_up2"],
+            },
+            "sk_wpn_funnel_0010" => Self::ChivalricVirtues {
+                attack: b["atk_up"],
+            },
+            "sk_wpn_funnel_0011" => Self::DeliveryGuaranteed {
+                base: b["spell_dmg_up"],
+                per_target: b["spell_dmg_up2"],
+            },
+            "sk_wpn_funnel_0012" => Self::Proselytize {
+                base: b["hp_will_add"],
+                scale: b["hp_will_mult"],
+            },
+            "sk_wpn_funnel_0013" => Self::StarryBeach {
+                taken: b["spell_dmg_taken_up"],
+            },
+            "sk_wpn_funnel_0014" => Self::ArtsIdentifier {
+                damage: b["dmg_up"],
+            },
+            "sk_wpn_funnel_0015" => Self::LoneBarge {
+                damage: b["pulse_dmg_up2"],
+                ultimate: b["pulse_dmg_up3"],
+            },
+            "sk_wpn_funnel_0016" => Self::SolemnPhalanx {
+                spell: b["spell_dmg_up"],
+                attack: b["atk_up2"],
+                burst: b["spell_dmg_taken_up"],
+                vulnerable: b["spell_dmg_taken_up2"],
+            },
+            "sk_wpn_funnel_0017" => Self::Flickers {
+                damage: b["pulse_dmg_up2"],
+            },
+            "sk_wpn_funnel_0018" => Self::JunctionPoint {
+                attack: b["atk_up"],
+                other: b["atk_up2"],
+            },
+            "sk_wpn_funnel_0019" => Self::FrigidEventide {
+                arts: b["phy_spell_up"],
+                damage: b["spell_dmg_up2"],
+            },
+            "sk_wpn_funnel_0020" => Self::SufferingsEnd {
+                damage: b["nature_dmg_up"],
+                full: b["nature_dmg_up2"],
+            },
+            "sk_wpn_lance_0004" => Self::ChimericJustice {
+                attack: b["atk_up"],
+            },
+            "sk_wpn_lance_0006" => Self::CohesiveTraction {
+                damage: b["pulse_dmg_up"],
+            },
+            "sk_wpn_lance_0007" => Self::BeaconOfDuty {
+                damage: b["dmg_up"],
+                team: b["dmg_up2"],
+            },
+            "sk_wpn_lance_0010" => Self::Valiant {
+                scale: b["atk_scale"],
+            },
+            "sk_wpn_lance_0011" => Self::Jet {
+                battle: b["spell_dmg_up2"],
+                combo: b["spell_dmg_up3"],
+            },
+            "sk_wpn_lance_0012" => Self::MountainBearer {
+                damage: b["dmg_up"],
+                on_break: b["all_attr_up"],
+                vulnerable: b["all_attr_up2"],
+            },
+            "sk_wpn_lance_0013" => Self::Razorhorn {
+                damage: b["dmg_up"],
+                attack: b["atk_up"],
+            },
+            "sk_wpn_lance_0014" => Self::NightDebut {
+                attack: b["atk_up"],
+            },
+            "sk_wpn_lance_0015" => Self::Carmine {
+                attack: b["atk_up"],
+                fire: b["fire_dmg_up"],
+            },
+            "sk_wpn_lance_0016" => Self::GoldenAge {
+                healing: b["heal_up"],
+                spell: b["spell_dmg_up"],
+            },
+            "sk_wpn_lance_0017" => Self::SweetDeal {
+                attack: b["atk_up"],
+                spell: b["spell_dmg_up"],
+            },
+            "sk_wpn_lance_0018" => Self::RaidComet {
+                spell: b["spell_dmg_up"],
+                nature: b["nature_dmg_up2"],
+            },
+            "sk_wpn_pistol_0004" => Self::RationalFarewell {
+                attack: b["atk_up"],
+            },
+            "sk_wpn_pistol_0005" => Self::Navigator {
+                damage: b["dmg_up"],
+                crit: b["crit_up2"],
+            },
+            "sk_wpn_pistol_0006" => Self::Living {
+                attack: b["atk_up"],
+            },
+            "sk_wpn_pistol_0007" => Self::HomeLonging {
+                damage: b["dmg_up"],
+            },
+            "sk_wpn_pistol_0008" => Self::Wedge {
+                battle: b["spell_dmg_up2"],
+                anomaly: b["spell_dmg_up3"],
+            },
+            "sk_wpn_pistol_0009" => Self::Clannibal {
+                taken: b["dmg_taken_up"],
+            },
+            "sk_wpn_pistol_0010" => Self::ArtzyTyrannical {
+                damage: b["cryst_dmg_up2"],
+            },
+            "sk_wpn_pistol_0011" => Self::BrigandsCalling {
+                frost: b["cryst_dmg_up2"],
+                taken: b["spell_damage_taken_up"],
+            },
+            "sk_wpn_pistol_0012" => Self::Velocitous {
+                damage: b["nature_dmg_up_mult"],
+            },
+            "sk_wpn_pistol_0013" => Self::StarOfTomorrow {
+                damage: b["dmg_up"],
+            },
+            "sk_wpn_sword_0005" => Self::SunderingSteel {
+                attack: b["atk_up2"],
+            },
+            "sk_wpn_sword_0006" => Self::ForgebornScathe {
+                damage: b["normal_atk_up"],
+            },
+            "sk_wpn_sword_0010" => Self::UmbralTorch {
+                damage: b["dmg_up"],
+            },
+            "sk_wpn_sword_0011" => Self::RapidAscent {
+                damage: b["phy_dmg_up"],
+            },
+            "sk_wpn_sword_0012" => Self::ThermiteCutter {
+                attack: b["atk_up2"],
+            },
+            "sk_wpn_sword_0013" => Self::EminentRepute {
+                base: b["atk_up_add"],
+                per_stack: b["atk_up_mult"],
+            },
+            "sk_wpn_sword_0014" => Self::WhiteNightNova {
+                spell: b["spell_dmg_up2"],
+                arts: b["phy_spell_up"],
+            },
+            "sk_wpn_sword_0015" => Self::Aspirant {
+                damage: b["phy_dmg_up"],
+            },
+            "sk_wpn_sword_0016" => Self::NeverRest {
+                damage: b["phy_dmg_up2"],
+                other: b["phy_dmg_up3"],
+            },
+            "sk_wpn_sword_0017" => Self::GloriousMemory {
+                damage: b["dmg_up"],
+            },
+            "sk_wpn_sword_0018" => Self::TwelveQuestions {
+                attack: b["atk_up"],
+            },
+            "sk_wpn_sword_0019" => Self::EdgeOfLightness {
+                damage: b["dmg_up"],
+            },
+            "sk_wpn_sword_0020" => Self::Finchaser {
+                taken: b["cryst_dmg_up"],
+            },
+            "sk_wpn_sword_0021" => Self::GrandVision {
+                damage: b["phy_dmg_up"],
+            },
+            "sk_wpn_sword_0022" => Self::LupineScarlet {
+                damage: b["dmg_up"],
+                full: b["dmg_up2"],
+            },
+            "sk_wpn_sword_0023" => Self::DessertMoment {
+                arts: b["phy_spell_up"],
+                spell: b["spell_dmg_up"],
+            },
+            "sk_wpn_sword_0024" => Self::ComplexedIndustry {
+                arts: b["phy_spell_up"],
+                pulse: b["pulse_dmg_up"],
+            },
+            "sk_wpn_sword_0025" => Self::LunarCalling {
+                attack: b["atk_up"],
+                pulse: b["pulse_dmg_up"],
+            },
+            "sk_wpn_sword_0026" => Self::Farsight {
+                damage: b["dmg_up"],
+                arts: b["phy_spell_up"],
+                defense: b["def_up"],
+                heal: b["hp_up_c"],
+            },
+            _ => Self::None,
         }
+    }
+
+    pub fn shield_bonus(self) -> f64 {
+        match self {
+            Self::Thunderberge { shield, .. } => shield,
+            _ => 0.0,
+        }
+    }
+
+    pub fn promotes_flex_support_to_sub_core(&self) -> bool {
+        matches!(self, Self::Jet { .. })
+    }
+
+    pub fn flex_role_badge(&self) -> Option<RoleBadgeKey> {
+        self.promotes_flex_support_to_sub_core()
+            .then_some(RoleBadgeKey::JetSubCore)
+    }
+
+    pub fn has_wisd_will_threshold(&self) -> bool {
+        matches!(self, Self::SolemnPhalanx { .. })
     }
 
     pub fn is_team_aura(&self) -> bool {
         matches!(
-            self.kind,
-            WeaponProcKind::BedazzlingNightDebut
-                | WeaponProcKind::GoldenAge
-                | WeaponProcKind::Type42SolemnPhalanx
-                | WeaponProcKind::JunctionPoint
-                | WeaponProcKind::JadeVessel
-                | WeaponProcKind::BrigandsCalling
-                | WeaponProcKind::DeliveryGuaranteed
-                | WeaponProcKind::DreamsOfTheStarryBeach
-                | WeaponProcKind::StarOfTomorrow
-                | WeaponProcKind::SweetDeal
-                | WeaponProcKind::RaidComet
-                | WeaponProcKind::ObjArtsIdentifier
-                | WeaponProcKind::Clannibal
-                | WeaponProcKind::BlessingOfLustrousCarmine
-                | WeaponProcKind::NeverRest
-                | WeaponProcKind::DetonationUnit
-                | WeaponProcKind::WildWanderer
-                | WeaponProcKind::Farsight
-                | WeaponProcKind::ThermiteCutter
-                | WeaponProcKind::Finchaser30
-                | WeaponProcKind::ChivalricVirtues
-                | WeaponProcKind::LunarCalling
-                | WeaponProcKind::EminentRepute
+            self,
+            Self::FormerFinery { .. }
+                | Self::Thunderberge { .. }
+                | Self::JadeVessel { .. }
+                | Self::LongHeritage { .. }
+                | Self::WildWanderer { .. }
+                | Self::Stanza { .. }
+                | Self::EtchFigure { .. }
+                | Self::DetonationUnit { .. }
+                | Self::ChivalricVirtues { .. }
+                | Self::DeliveryGuaranteed { .. }
+                | Self::Proselytize { .. }
+                | Self::StarryBeach { .. }
+                | Self::ArtsIdentifier { .. }
+                | Self::SolemnPhalanx { .. }
+                | Self::JunctionPoint { .. }
+                | Self::BeaconOfDuty { .. }
+                | Self::NightDebut { .. }
+                | Self::Carmine { .. }
+                | Self::GoldenAge { .. }
+                | Self::SweetDeal { .. }
+                | Self::RaidComet { .. }
+                | Self::Clannibal { .. }
+                | Self::BrigandsCalling { .. }
+                | Self::StarOfTomorrow { .. }
+                | Self::ThermiteCutter { .. }
+                | Self::EminentRepute { .. }
+                | Self::NeverRest { .. }
+                | Self::EdgeOfLightness { .. }
+                | Self::Finchaser { .. }
+                | Self::DessertMoment { .. }
+                | Self::LunarCalling { .. }
+                | Self::Farsight { .. }
         )
     }
 }

@@ -1,13 +1,24 @@
 use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
+    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId,
+    OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
+    WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub lances: u8,
-    pub strong_lance: bool,
+    batches: [u64; 2],
+    strong_until: u64,
+}
+impl State {
+    fn active(&self, now: u64) -> (u8, bool) {
+        (
+            3 * self.batches.iter().filter(|&&end| end > now).count() as u8,
+            self.strong_until > now,
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,6 +41,9 @@ pub struct Kit {
     ult_cd_ms: u64,
     ult_mult: f64,
     ult_vuln: f64,
+    durations: [u64; 2],
+    recall_scale: f64,
+    poise: [f64; 4],
 }
 
 impl OperatorKit for Kit {
@@ -42,7 +56,7 @@ impl OperatorKit for Kit {
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let usp_per_l = view.talent_val(0, "talent0_usp", 0.0);
+        let usp_per_l = view.modified_talent(0, SkillSlotKey::Battle, "talent0_usp");
         let ult_vul = view.talent_val(1, "pulse_vul_rate", 0.0);
 
         Self {
@@ -57,6 +71,17 @@ impl OperatorKit for Kit {
             ult_cd_ms: view.ult_cd_ms(),
             ult_mult: bb_val(&ubb, "atk_scale", 9.5),
             ult_vuln: ult_vul,
+            durations: [
+                ((cbb["lance_duration"] + bb_val(&cbb, "potential_2", 0.0)) * 1000.0) as u64,
+                ((ubb["lance_duration_ult"] + bb_val(&ubb, "potential_2", 0.0)) * 1000.0) as u64,
+            ],
+            recall_scale: bb_val(&bbb, "potential_5_rate", 1.0),
+            poise: [
+                bbb["poise"],
+                bbb["poise_lance"],
+                bbb["poise_lance_ult"],
+                ubb["poise"],
+            ],
         }
     }
 
@@ -91,14 +116,15 @@ impl OperatorKit for Kit {
             Cue::BattleRecall,
             view.sp_block(100_000),
         );
-        battle.cue_hint_key = if state.strong_lance || state.lances >= 3 {
+        battle.cue_hint_key = if state.active(view.combat_ms) != (0, false) {
             "recall_spears"
         } else {
             "throw_spear"
         };
         out.push(battle);
 
-        let combo_block = view.combo_prompt_block(ComboTriggerKind::FinalStrikePulseInflictOrConduct, 1);
+        let combo_block =
+            view.combo_prompt_block(ComboTriggerKind::FinalStrikePulseInflictOrConduct, 1);
         let mut combo = MoveDescriptor::combo(
             "combo",
             "combo",
@@ -130,12 +156,13 @@ impl OperatorKit for Kit {
         &self,
         state: &mut Self::State,
         cue: Self::Cue,
-        _view: WorldView<'_>,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
             Cue::BattleRecall => {
-                let total_recalled = state.lances + u8::from(state.strong_lance);
+                let (ordinary, strong) = state.active(view.combat_ms);
+                let total_recalled = ordinary + u8::from(strong);
                 if self.usp_per_lance > 0.0 && total_recalled > 0 {
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: ((total_recalled as f64) * self.usp_per_lance * 1000.0)
@@ -144,33 +171,47 @@ impl OperatorKit for Kit {
                         source: EnergySourceTag::Battle,
                     });
                 }
-                let lances = state.lances.max(1) as f64;
-                let mult = self.base_mult
-                    + lances * self.per_lance_mult
-                    + if state.strong_lance {
-                        self.strong_lance_mult
-                    } else {
-                        0.0
-                    };
-                if state.strong_lance {
-                    fx.emit(WorldEffect::ApplyArtsInfliction {
-                        elem: Elem::Pulse,
-                        from_battle: true,
-                        scope: TargetScope::Single,
-                    });
-                }
-                state.lances = 0;
-                state.strong_lance = false;
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Pulse,
-                    mult,
+                    self.base_mult,
                     HitSkillKind::Battle,
                     "battle",
-                    10.0,
+                    self.poise[0],
                 )));
+                let scale = if view.target_has_vuln(Elem::Pulse) {
+                    self.recall_scale
+                } else {
+                    1.0
+                };
+                for _ in 0..ordinary {
+                    fx.emit(WorldEffect::DealHit(HitOrder::new(
+                        Elem::Pulse,
+                        self.per_lance_mult * scale,
+                        HitSkillKind::Battle,
+                        "avywenna_lance",
+                        self.poise[1],
+                    )));
+                }
+                if strong {
+                    fx.emit(WorldEffect::DealHit(HitOrder::new(
+                        Elem::Pulse,
+                        self.strong_lance_mult * scale,
+                        HitSkillKind::Battle,
+                        "avywenna_strong_lance",
+                        self.poise[2],
+                    )));
+                    fx.emit(WorldEffect::ApplyArtsInfliction {
+                        reaction_override: None,
+                        elem: Elem::Pulse,
+                        from_battle: true,
+                        scope: TargetScope::PrimaryOnly,
+                    });
+                }
+                *state = State::default();
             }
             Cue::ComboDeploy => {
-                state.lances = (state.lances + 3).min(6);
+                state.batches.rotate_left(1);
+                state.batches[1] = view.combat_ms + self.durations[0];
                 let extra = if self.usp_per_lance > 0.0 {
                     3.0 * self.usp_per_lance
                 } else {
@@ -190,7 +231,7 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltDropLance => {
-                state.strong_lance = true;
+                state.strong_until = view.combat_ms + self.durations[1];
                 if self.usp_per_lance > 0.0 {
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.usp_per_lance * 1000.0).round() as i64,
@@ -199,25 +240,23 @@ impl OperatorKit for Kit {
                     });
                 }
                 if self.ult_vuln > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("avywenna_pulse_vuln",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
+                        "avywenna_pulse_vuln",
                         ElemFilter::Exact(Elem::Pulse),
                         self.ult_vuln,
                         10_000,
                     )));
                 }
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_res_shred("avywenna_pulse_shred",
-                    ElemFilter::Exact(Elem::Pulse),
-                    20.0,
-                    8_000,
-                )));
+
                 let mut hit = HitOrder::new(
                     Elem::Pulse,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
                     "ultimate",
-                    20.0,
+                    self.poise[3],
                 );
                 hit.is_anchor_payoff = true;
+                hit.finishes_ultimate = true;
                 fx.emit(WorldEffect::DealHit(hit));
             }
         }
@@ -242,13 +281,9 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
-        let total = state.lances + u8::from(state.strong_lance);
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
+        let (ordinary, strong) = state.active(view.combat_ms);
+        let total = ordinary + u8::from(strong);
         if total > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,

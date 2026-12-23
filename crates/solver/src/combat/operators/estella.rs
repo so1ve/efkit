@@ -1,11 +1,17 @@
-use crate::combat::api::{TargetStateReq, ComboTriggerKind, Elem};
+use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor,
+    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
+    WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct State;
+pub struct State {
+    refund: bool,
+    freeze_ready_ms: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
@@ -20,19 +26,28 @@ pub struct Kit {
     battle_mult: f64,
     combo_cd_ms: u64,
     combo_base_mult: f64,
-    combo_frozen_bonus_mult: f64,
+    combo_frozen_mult: f64,
     combo_vuln: f64,
     combo_vuln_dur_ms: u64,
     combo_usp: f64,
     shatter_sp_gain: f64,
     ult_cd_ms: u64,
     ult_mult: f64,
+    ult_poise: f64,
+    freeze_energy: bool,
+    first_bonus: f64,
 }
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Estella;
     type State = State;
     type Cue = Cue;
+
+    fn modify_panel(view: super::SelfPanelView<'_>, panel: &mut super::PanelAccum) {
+        if let Some(bb) = view.catalog_op.talent_bb(1, view.elite) {
+            panel.damage_taken_pct[Elem::Cryst.idx()] = bb["dmg_down"];
+        }
+    }
 
     fn compile(view: CompileView) -> Self {
         let bbb = view.bb(SkillSlotKey::Battle, 0);
@@ -46,12 +61,17 @@ impl OperatorKit for Kit {
             battle_mult: bb_val(&bbb, "atk_scale", 3.5),
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_base_mult: bb_val(&cbb, "atk_scale", 3.6),
-            combo_frozen_bonus_mult: bb_val(&cbb, "atk_scale2", 6.3),
+            combo_frozen_mult: bb_val(&cbb, "atk_scale2", 6.3),
             combo_vuln: bb_val(&cbb, "rate", 0.15),
-            combo_vuln_dur_ms: (bb_val(&cbb, "duration", 6.0) * 1000.0).round() as u64,
+            combo_vuln_dur_ms: ((bb_val(&cbb, "duration", 6.0) + bb_val(&cbb, "rate_plus", 0.0))
+                * 1000.0)
+                .round() as u64,
             combo_usp: bb_val(&cbb, "usp", 10.0),
             shatter_sp_gain: sp_on_shatter,
             ult_cd_ms: view.ult_cd_ms(),
+            ult_poise: ubb["poise"],
+            freeze_energy: view.potential >= 5,
+            first_bonus: bb_val(&bbb, "dmg_up", 0.0),
             ult_mult: bb_val(&ubb, "atk_scale", 11.0),
         }
     }
@@ -69,7 +89,7 @@ impl OperatorKit for Kit {
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State
+        State::default()
     }
 
     fn describe_moves(
@@ -92,17 +112,7 @@ impl OperatorKit for Kit {
         battle.elem_hint = Some(Elem::Cryst);
         out.push(battle);
 
-        let can_combo = view.active_combo_prompt.is_some() || view.target_frozen;
-        let combo_block = if let Some(cd) = view.combo_cd_block() {
-            Some(cd)
-        } else if !can_combo {
-            Some(MoveBlock::NeedsTargetState {
-                state: TargetStateReq::Frozen,
-                min_stacks: None,
-            })
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(self.combo_trigger(), 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
             "combo",
@@ -112,7 +122,6 @@ impl OperatorKit for Kit {
             Cue::ComboShatterThrust,
             combo_block,
         );
-        combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
         combo.consumes_team_reaction_for_self = true;
         combo.cue_hint_key = "shatter_phys_vuln";
         combo.visual_tag = "shatter";
@@ -134,53 +143,55 @@ impl OperatorKit for Kit {
 
     fn resolve_cue(
         &self,
-        _state: &mut Self::State,
+        state: &mut Self::State,
         cue: Self::Cue,
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
             Cue::BattleIceLance => {
+                if std::mem::take(&mut state.refund) {
+                    fx.emit(WorldEffect::RefundCastSp {
+                        sp_milli: (self.shatter_sp_gain * 1000.0) as i64,
+                    });
+                }
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem: Elem::Cryst,
                     from_battle: true,
-                    scope: TargetScope::Aoe,
+                    scope: TargetScope::AllTargets,
                 });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let mut hit = HitOrder::new(
                     Elem::Cryst,
                     self.battle_mult,
                     HitSkillKind::Battle,
                     "battle",
                     10.0,
-                )));
+                );
+                hit.extra_dmg_bonus = self.first_bonus;
+                fx.emit(WorldEffect::DealHit(hit));
             }
             Cue::ComboShatterThrust => {
-                // Official rule: applies Physical Vulnerability & bonus SP only when hitting a Frozen target!
                 let frozen_at_impact = view.target_frozen;
                 if frozen_at_impact {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("estella_phys_vuln",
+                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
+                        "estella_phys_vuln",
                         ElemFilter::Exact(Elem::Physical),
                         self.combo_vuln,
                         self.combo_vuln_dur_ms,
                     )));
-                    if self.shatter_sp_gain > 0.0 {
-                        fx.emit(WorldEffect::RecoverSkillSp {
-                            sp_milli: (self.shatter_sp_gain * 1000.0).round() as i64,
-                        });
-                    }
                 }
-                fx.emit(WorldEffect::ApplyPhysAnomaly {
-                    kind: PhysAnomalyKind::Break,
-                    applied_cc: true,
+                fx.emit(WorldEffect::PhysicalControl {
+                    kind: super::PhysicalControl::Launch,
+                    forced: true,
+                    duration_ms: 0,
                     from_battle: false,
-                    crush_mult_scale: 1.0,
                 });
-                let mult = self.combo_base_mult
-                    + if frozen_at_impact {
-                        self.combo_frozen_bonus_mult
-                    } else {
-                        0.0
-                    };
+                let mult = if frozen_at_impact {
+                    self.combo_frozen_mult
+                } else {
+                    self.combo_base_mult
+                };
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
                     mult,
@@ -200,21 +211,35 @@ impl OperatorKit for Kit {
                     self.ult_mult,
                     HitSkillKind::Ultimate,
                     "ultimate",
-                    20.0,
+                    self.ult_poise,
                 );
                 hit.is_anchor_payoff = true;
+                hit.finishes_ultimate = true;
                 fx.emit(WorldEffect::DealHit(hit));
+                if view.target_has_vuln(Elem::Physical) {
+                    fx.emit(WorldEffect::PhysicalControl {
+                        kind: super::PhysicalControl::Launch,
+                        forced: true,
+                        duration_ms: 0,
+                        from_battle: false,
+                    });
+                }
             }
         }
     }
 
     fn on_fact(
         &self,
-        _state: &mut Self::State,
+        state: &mut Self::State,
         fact: &CombatFact,
-        _view: WorldView<'_>,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
+        if matches!(*fact,CombatFact::Shattered { source_slot } if source_slot == view.my_slot)
+            && self.shatter_sp_gain > 0.0
+        {
+            state.refund = true;
+        }
         if matches!(
             fact,
             CombatFact::ArtsAnomalyApplied {
@@ -222,6 +247,14 @@ impl OperatorKit for Kit {
                 ..
             }
         ) {
+            if self.freeze_energy && view.combat_ms >= state.freeze_ready_ms {
+                state.freeze_ready_ms = view.combat_ms + 1000;
+                fx.emit(WorldEffect::GrantSelfEnergy {
+                    amount_milli: 5000,
+                    flat: false,
+                    source: EnergySourceTag::TalentFlat,
+                });
+            }
             fx.emit(WorldEffect::OpenComboOpportunity {
                 trigger: ComboTriggerKind::TargetFrozen,
                 dur_combat_ms: 4000,

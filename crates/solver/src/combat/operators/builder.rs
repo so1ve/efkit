@@ -34,10 +34,9 @@ impl<C: Copy> InlineCues<C> {
     #[inline]
     pub fn push(&mut self, item: (u32, C)) {
         let idx = self.len as usize;
-        if idx < 8 {
-            self.buf[idx] = Some(item);
-            self.len += 1;
-        }
+
+        self.buf[idx] = Some(item);
+        self.len += 1;
     }
 
     #[inline]
@@ -82,6 +81,7 @@ impl<C: Copy, const N: usize> From<[(u32, C); N]> for InlineCues<C> {
 pub struct MoveDescriptor<C: Copy = LocalCueEnum> {
     pub action: InstructionActionKind,
     pub form_id: &'static str,
+    pub form_aliases: &'static [&'static str],
     pub action_key: &'static str,
     pub variant_key: Option<&'static str>,
     pub icon_kind: &'static str,
@@ -95,6 +95,7 @@ pub struct MoveDescriptor<C: Copy = LocalCueEnum> {
     pub starts_ult_cd_ms: Option<u64>,
     pub can_off_field: bool,
     pub preserves_controller_chain: bool,
+    pub continues_controller_swing: bool,
     pub cinematic_stop_ms: u32,
     pub actor_occupy_combat_ms: u32,
     pub input_lock_elapsed_ms: u32,
@@ -102,12 +103,22 @@ pub struct MoveDescriptor<C: Copy = LocalCueEnum> {
     pub ergonomics_cost: u16,
     pub consumes_team_reaction_for_self: bool,
     pub waits_for_inflight_damage: bool,
+    pub opens_damage_pool: bool,
+    pub guards_controller: bool,
+    pub counter: Option<C>,
+    pub counts_as_combo: bool,
     pub tactical_role: MoveTacticalRole,
     pub block: Option<MoveBlock>,
     pub cues: InlineCues<C>,
 }
 
 impl<C: Copy> MoveDescriptor<C> {
+    /// A follow-up completes the chain already started by its first derived move.
+    pub fn policy_start(&self) -> Option<&'static str> {
+        self.derived_policy_key
+            .filter(|_| self.tactical_role != MoveTacticalRole::ChainContinuation)
+    }
+
     pub fn battle(
         form_id: &'static str,
         action_key: &'static str,
@@ -120,6 +131,7 @@ impl<C: Copy> MoveDescriptor<C> {
         Self {
             action: InstructionActionKind::Battle,
             form_id,
+            form_aliases: &[],
             action_key,
             variant_key: None,
             icon_kind: "battle",
@@ -139,6 +151,7 @@ impl<C: Copy> MoveDescriptor<C> {
             starts_ult_cd_ms: None,
             can_off_field: true,
             preserves_controller_chain: false,
+            continues_controller_swing: false,
             cinematic_stop_ms: 0,
             actor_occupy_combat_ms: occupy_ms,
             input_lock_elapsed_ms: 170,
@@ -146,6 +159,10 @@ impl<C: Copy> MoveDescriptor<C> {
             ergonomics_cost: 0,
             consumes_team_reaction_for_self: false,
             waits_for_inflight_damage: false,
+            opens_damage_pool: false,
+            guards_controller: false,
+            counter: None,
+            counts_as_combo: false,
             tactical_role: MoveTacticalRole::Normal,
             block,
             cues: InlineCues::single(hit_offset_ms, cue),
@@ -164,6 +181,7 @@ impl<C: Copy> MoveDescriptor<C> {
         Self {
             action: InstructionActionKind::Combo,
             form_id,
+            form_aliases: &[],
             action_key,
             variant_key: None,
             icon_kind: "combo",
@@ -177,6 +195,7 @@ impl<C: Copy> MoveDescriptor<C> {
             starts_ult_cd_ms: None,
             can_off_field: true,
             preserves_controller_chain: true,
+            continues_controller_swing: false,
             cinematic_stop_ms: 0,
             actor_occupy_combat_ms: occupy_ms,
             input_lock_elapsed_ms: 150,
@@ -184,6 +203,10 @@ impl<C: Copy> MoveDescriptor<C> {
             ergonomics_cost: 0,
             consumes_team_reaction_for_self: false,
             waits_for_inflight_damage: false,
+            opens_damage_pool: false,
+            guards_controller: false,
+            counter: None,
+            counts_as_combo: false,
             tactical_role: MoveTacticalRole::Normal,
             block,
             cues: InlineCues::single(hit_offset_ms, cue),
@@ -202,6 +225,7 @@ impl<C: Copy> MoveDescriptor<C> {
         Self {
             action: InstructionActionKind::Ultimate,
             form_id,
+            form_aliases: &[],
             action_key,
             variant_key: None,
             icon_kind: "ult",
@@ -215,6 +239,7 @@ impl<C: Copy> MoveDescriptor<C> {
             starts_ult_cd_ms: Some(ult_cd_ms),
             can_off_field: true,
             preserves_controller_chain: false,
+            continues_controller_swing: false,
             cinematic_stop_ms,
             actor_occupy_combat_ms: occupy_combat_ms,
             input_lock_elapsed_ms: 180,
@@ -222,6 +247,10 @@ impl<C: Copy> MoveDescriptor<C> {
             ergonomics_cost: 0,
             consumes_team_reaction_for_self: false,
             waits_for_inflight_damage: false,
+            opens_damage_pool: false,
+            guards_controller: false,
+            counter: None,
+            counts_as_combo: false,
             tactical_role: MoveTacticalRole::Normal,
             block,
             cues: cues.into(),
@@ -233,6 +262,7 @@ impl<C: Copy> MoveDescriptor<C> {
         MoveDescriptor {
             action: self.action,
             form_id: self.form_id,
+            form_aliases: self.form_aliases,
             action_key: self.action_key,
             variant_key: self.variant_key,
             icon_kind: self.icon_kind,
@@ -246,6 +276,7 @@ impl<C: Copy> MoveDescriptor<C> {
             starts_ult_cd_ms: self.starts_ult_cd_ms,
             can_off_field: self.can_off_field,
             preserves_controller_chain: self.preserves_controller_chain,
+            continues_controller_swing: self.continues_controller_swing,
             cinematic_stop_ms: self.cinematic_stop_ms,
             actor_occupy_combat_ms: self.actor_occupy_combat_ms,
             input_lock_elapsed_ms: self.input_lock_elapsed_ms,
@@ -253,6 +284,10 @@ impl<C: Copy> MoveDescriptor<C> {
             ergonomics_cost: self.ergonomics_cost,
             consumes_team_reaction_for_self: self.consumes_team_reaction_for_self,
             waits_for_inflight_damage: self.waits_for_inflight_damage,
+            opens_damage_pool: self.opens_damage_pool,
+            guards_controller: self.guards_controller,
+            counter: self.counter.map(wrap),
+            counts_as_combo: self.counts_as_combo,
             tactical_role: self.tactical_role,
             block: self.block,
             cues: self.cues.map_into(wrap),

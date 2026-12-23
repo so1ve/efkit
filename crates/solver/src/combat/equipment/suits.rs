@@ -43,16 +43,8 @@ impl CompiledSuitPassive {
     pub fn compile(suit_id: &str, bb: &FxHashMap<String, f64>) -> Self {
         let dur_ms = (bb_val(bb, "duration", 15.0) * 1000.0).round() as u64;
         let (kind, val1, val2) = match suit_id {
-            "suit_atk02" => (
-                SuitProcKind::Type50Yinglung,
-                bb_val(bb, "combo_dmg_up", 0.2),
-                0.0,
-            ),
-            "suit_attri01" => (
-                SuitProcKind::Bonekrusha,
-                bb_val(bb, "skill_dmg_up", 0.3),
-                0.0,
-            ),
+            "suit_atk02" => (SuitProcKind::Type50Yinglung, bb_val(bb, "dmg_up", 0.2), 0.0),
+            "suit_attri01" => (SuitProcKind::Bonekrusha, bb_val(bb, "dmg_up", 0.3), 0.0),
             "suit_burst01" => (
                 SuitProcKind::TideSurge,
                 bb_val(bb, "skill_dmg_up", 0.16),
@@ -79,7 +71,7 @@ impl CompiledSuitPassive {
                 0.0,
             ),
             "suit_atb01" => (SuitProcKind::Frontiers, bb_val(bb, "dmg_up", 0.16), 0.0),
-            "suit_combo_cd01" => (SuitProcKind::Qingbo, bb_val(bb, "skill_dmg_up", 0.2), 0.0),
+            "suit_combo_cd01" => (SuitProcKind::Qingbo, bb_val(bb, "spell_up", 0.2), 0.0),
             "suit_poise01" => (
                 SuitProcKind::Aethertech,
                 bb_val(bb, "phy_dmg_up", 0.08),
@@ -178,7 +170,7 @@ impl CompiledSuitPassive {
                     + sens.d_elem_dmg[Elem::Cryst.idx()] * self.val2 * 0.70
             }
             SuitProcKind::TideSurge => sens.d_spell_dmg * self.val2 * 0.65,
-            SuitProcKind::Bonekrusha => (sens.d_battle_dmg + sens.d_combo_dmg) * self.val1 * 0.65,
+            SuitProcKind::Bonekrusha => sens.d_battle_dmg * self.val1 * 0.65,
             SuitProcKind::Type50Yinglung => sens.d_combo_dmg * self.val1 * 1.35,
             SuitProcKind::Qingbo => {
                 (sens.d_battle_dmg + sens.d_combo_dmg + sens.d_ult_dmg) * self.val1 * 1.10

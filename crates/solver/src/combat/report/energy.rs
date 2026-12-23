@@ -5,6 +5,26 @@ use crate::combat::api::{
 use crate::combat::engine::world::{CompletedSpendInterval, SquadSlotStatic, WorldState};
 use crate::combat::operators::instruction_matches_operator;
 
+/// Baseline charge needs no extra gear. A tier's reserve is a scoring
+/// target above baseline, separate from whether the cast can execute.
+pub fn charge_target(required: f64, cushion: f64) -> f64 {
+    if required > 1.0005 {
+        required + cushion
+    } else {
+        1.0
+    }
+}
+
+pub fn reserve_factor(charges: &[SlotChargeReport], cushion: f64) -> f64 {
+    let penalty = if cushion > 0.04 { 0.88_f64 } else { 0.94_f64 };
+    penalty.powi(
+        charges
+            .iter()
+            .filter(|cr| cr.status == ChargeStatusCode::Tight)
+            .count() as i32,
+    )
+}
+
 fn interval_required_eff(iv: &CompletedSpendInterval) -> f64 {
     let needed_milli = (iv.ult_cost_milli - iv.acc.start_milli - iv.acc.flat_milli).max(0);
     let base_milli = iv.acc.total_base_milli();
@@ -22,6 +42,7 @@ pub fn compute_slot_charge_reports(
     world: &WorldState,
     program: &[ProgramInstruction],
     scenario: ScenarioMode,
+    cushion: f64,
 ) -> Vec<SlotChargeReport> {
     let mut reports = Vec::with_capacity(squad.len());
 
@@ -38,12 +59,13 @@ pub fn compute_slot_charge_reports(
             })
             .count();
 
-        let total_intervals = sw.completed_intervals.len() + sw.blocked_ult_intervals.len();
+        let total_intervals = sw.ult_intervals.len();
+        let had_blocked_ult = sw.ult_intervals.last().is_some_and(|iv| iv.blocked);
 
         if scenario == ScenarioMode::HotBurst
             && scheduled_ults <= 1
             && total_intervals <= 1
-            && sw.blocked_ult_intervals.is_empty()
+            && !had_blocked_ult
         {
             reports.push(SlotChargeReport {
                 slot: s.slot,
@@ -68,11 +90,7 @@ pub fn compute_slot_charge_reports(
             let mut max_req_eff = 1.0_f64;
             let mut limiting: Option<&CompletedSpendInterval> = None;
 
-            for iv in sw
-                .completed_intervals
-                .iter()
-                .chain(sw.blocked_ult_intervals.iter())
-            {
+            for iv in &sw.ult_intervals {
                 let req = interval_required_eff(iv);
                 if limiting.is_none() || req >= max_req_eff {
                     max_req_eff = req;
@@ -80,11 +98,13 @@ pub fn compute_slot_charge_reports(
                 }
             }
             let limiting = limiting.expect("total_intervals > 0");
-            let had_blocked_ult = !sw.blocked_ult_intervals.is_empty();
             let margin_pp = (actual_eff - max_req_eff) * 100.0;
             let status = if had_blocked_ult || margin_pp < -0.05 {
                 ChargeStatusCode::Deficit
-            } else if max_req_eff > 1.0005 && margin_pp < 5.0 {
+            } else if cushion > 0.0
+                && max_req_eff > 1.0005
+                && actual_eff + 1e-4 < charge_target(max_req_eff, cushion)
+            {
                 ChargeStatusCode::Tight
             } else {
                 ChargeStatusCode::Surplus

@@ -16,7 +16,8 @@ pub(crate) fn resolve_clue_weights(policy: &CluePolicy) -> [f64; 7] {
 }
 
 /// Evaluate exact Clue 1..=7 daily distribution & balance metrics for Reception Room.
-/// Game rule: "进驻即生效，同类不可叠加" (base weight 1.0 per clue; α = +0.5, β = +1.0, max per clue within shift).
+/// Bonuses apply on assignment. Each clue starts at 1.0 and uses the highest
+/// bonus in the shift (α adds 0.5, β adds 1.0).
 pub(crate) fn evaluate_clue_distribution(
     ops: &[ResolvedOperator],
     spec: &RoomSpec,

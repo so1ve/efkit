@@ -1,266 +1,262 @@
-use crate::combat::api::Elem;
-use crate::combat::operators::HitSkillKind;
-
 use super::hooks::{
     GearHitCtx, GearHitDmgMods, GearPostHitCritCtx, GearPreBuffCtx, GearPreBuffStats,
 };
-use super::state::{WeaponLocalState, WeightedStacks10, clamp_ms};
-use super::weapons::{CompiledWeaponPassive, WeaponProcKind};
+use super::state::{WeaponLocalState, clamp_ms};
+use super::weapons::CompiledWeaponPassive as Weapon;
+use crate::combat::api::Elem;
+use crate::combat::operators::HitSkillKind;
 
-#[inline]
 pub(super) fn clear_expired_state(state: &mut WeaponLocalState, now_ms: u64) {
-    let now32 = clamp_ms(now_ms);
-    match state {
-        WeaponLocalState::LupineScarlet {
-            stacks,
-            crit_milli,
-            fury_until_ms,
-        } if *fury_until_ms > 0 && now32 >= *fury_until_ms => {
-            *stacks = 0;
-            *crit_milli = 0;
-            *fury_until_ms = 0;
-        }
-        WeaponLocalState::GrandVision {
-            armed,
-            until_ms,
-            armed_at_ms,
-            ..
-        } if *until_ms > 0 && now32 >= *until_ms => {
-            *armed = false;
-            *until_ms = 0;
-            *armed_at_ms = 0;
-        }
-        WeaponLocalState::JadeVessel {
-            armed, until_ms, ..
-        } if *until_ms > 0 && now32 >= *until_ms => {
-            *armed = false;
-            *until_ms = 0;
-        }
-        _ => {}
+    if let WeaponLocalState::LupineScarlet {
+        stacks,
+        crit_milli,
+        fury_until_ms,
+    } = state
+        && *fury_until_ms > 0
+        && *fury_until_ms <= clamp_ms(now_ms)
+    {
+        *stacks = 0;
+        *crit_milli = 0;
+        *fury_until_ms = 0;
     }
 }
 
+impl Weapon {
+    pub fn take_cast_stacks(
+        self,
+        state: &mut WeaponLocalState,
+        kind: HitSkillKind,
+        now: u64,
+    ) -> u8 {
+        use HitSkillKind::{Battle, Combo, Ultimate};
+        if matches!(
+            (self, kind),
+            (Self::GrandVision { .. }, Battle | Ultimate)
+                | (Self::JadeVessel { .. }, Combo)
+                | (Self::CohesiveTraction { .. }, Battle)
+                | (
+                    Self::Aspirant { .. } | Self::GloriousMemory { .. },
+                    Ultimate
+                )
+        ) && let WeaponLocalState::Stacks { stacks, .. } = state
+        {
+            return std::mem::take(stacks).count(now);
+        }
+        0
+    }
+
+    pub fn final_strike_poise(self) -> f64 {
+        match self {
+            Self::SunderedPrince { poise, .. } => poise,
+            _ => 0.0,
+        }
+    }
+}
+
+// Each owner keeps its own expiries. Rank live contributions for this recipient
+// so a weaker source can resume when a stronger one expires.
+fn team_stacks(
+    wp: Weapon,
+    state: &WeaponLocalState,
+    owner: usize,
+    recipient: usize,
+    now: u64,
+) -> Option<(f64, u8, u8)> {
+    let own = owner == recipient;
+    let (value, cap) = match wp {
+        Weapon::JunctionPoint { attack, other } => (if own { attack } else { other }, 2),
+        Weapon::NeverRest { damage, other } => (if own { damage } else { other }, 5),
+        Weapon::ThermiteCutter { attack } => (attack, 2),
+        Weapon::SweetDeal { attack, .. } => (attack, 3),
+        Weapon::EdgeOfLightness { damage } => (damage, 3),
+        Weapon::NightDebut { attack } => {
+            let WeaponLocalState::NightDebut { recipients } = state else {
+                unreachable!()
+            };
+            return Some((attack, recipients[recipient].count(now), 4));
+        }
+        _ => return None,
+    };
+    Some((value, state.count(now), cap))
+}
+
 pub(super) fn pre_buff_hit_stats(ctx: &GearPreBuffCtx<'_>, out: &mut GearPreBuffStats) {
-    let wp = ctx.weapon_passive;
-    if wp.kind == WeaponProcKind::SunderingSteel
-        && wp.vals[0] > 0.0
-        && let WeaponLocalState::SunderingSteel { stacks, .. } = ctx.weapon_state
+    let now = ctx.event.now_ms;
+    if let Weapon::SunderingSteel { attack }
+    | Weapon::Living { attack }
+    | Weapon::Seeker { attack }
+    | Weapon::TwelveQuestions { attack } = *ctx.weapon_passive
     {
-        out.atk_pct += wp.vals[0] * (stacks.count(ctx.now_ms) as f64);
+        out.atk_pct += attack * f64::from(ctx.weapon_state.count(now));
     }
-
-    let len = ctx.team_weapons.len.min(4);
-    for (other_idx, entry) in ctx.team_weapons.slots[..len].iter().enumerate() {
-        let Some((other_wp, other_st)) = entry else {
+    let slots = &ctx.team_weapons.slots[..ctx.team_weapons.len];
+    for (owner, &(wp, state)) in slots.iter().flatten().enumerate() {
+        let Some((value, count, mut cap)) = team_stacks(*wp, state, owner, ctx.attacker_slot, now)
+        else {
             continue;
         };
-        if other_wp.kind == WeaponProcKind::JunctionPoint
-            && let WeaponLocalState::JunctionPoint { stacks, .. } = other_st
-        {
-            let st = stacks.count(ctx.now_ms) as f64;
-            if st > 0.0 {
-                out.atk_pct += if other_idx == ctx.attacker_slot {
-                    other_wp.vals[0] * st
-                } else {
-                    other_wp.vals[1] * st
-                };
-            }
-        }
-    }
-
-    let mut bnd_step_val = 0.0_f64;
-    let mut bnd_max_st = 4u8;
-    let mut bnd_active_st = 0u8;
-    for entry in &ctx.team_weapons.slots[..len] {
-        let Some((other_wp, other_st)) = entry else {
+        if count == 0 {
             continue;
-        };
-        if other_wp.kind == WeaponProcKind::BedazzlingNightDebut
-            && let WeaponLocalState::BedazzlingNightDebut { per_slot_stacks } = other_st
-            && ctx.attacker_slot < 4
-        {
-            let c = per_slot_stacks[ctx.attacker_slot].count(ctx.now_ms);
-            if c > 0 {
-                bnd_step_val = bnd_step_val.max(other_wp.vals[0]);
-                bnd_max_st = (other_wp.vals[2].round() as u8).clamp(1, 4);
-                bnd_active_st = bnd_active_st.saturating_add(c);
+        }
+        for (i, &(other, state)) in slots.iter().flatten().enumerate() {
+            if i != owner
+                && std::mem::discriminant(wp) == std::mem::discriminant(other)
+                && let Some((other_value, layers, _)) =
+                    team_stacks(*other, state, i, ctx.attacker_slot, now)
+                && (other_value > value || (other_value == value && i < owner))
+            {
+                cap = cap.saturating_sub(layers);
             }
         }
-    }
-    if bnd_step_val > 0.0 && bnd_active_st > 0 {
-        out.atk_pct += bnd_step_val * (bnd_active_st.min(bnd_max_st) as f64);
+        let total = value * f64::from(count.min(cap));
+        if total == 0.0 {
+            continue;
+        }
+        match wp {
+            Weapon::NeverRest { .. } => {
+                if ctx.hit_elem == Elem::Physical {
+                    out.damage.add_traced(
+                        if owner == ctx.attacker_slot {
+                            "wpn_never_rest_self"
+                        } else {
+                            "wpn_never_rest_others"
+                        },
+                        total,
+                    );
+                }
+            }
+            Weapon::EdgeOfLightness { .. } => {
+                if matches!(ctx.hit_elem, Elem::Fire | Elem::Pulse) {
+                    out.damage.add_traced("wpn_edge_of_lightness", total);
+                }
+            }
+            _ => out.atk_pct += total,
+        }
     }
 }
 
 pub(super) fn post_buff_hit_dmg_mods(
     ctx: &GearHitCtx<'_>,
-    state: &mut WeaponLocalState,
+    state: &WeaponLocalState,
     out: &mut GearHitDmgMods,
 ) {
-    let wp = ctx.weapon_passive;
-    let now32 = clamp_ms(ctx.now_ms);
-    match wp.kind {
-        WeaponProcKind::ArtzyTyrannical if ctx.hit_elem == Elem::Cryst && wp.vals[0] > 0.0 => {
-            if let WeaponLocalState::ArtzyTyrannical { stacks, .. } = state {
-                let w = stacks.weighted_stacks(ctx.now_ms, 3);
-                if w > 0.0 {
-                    out.add_traced("wpn_artzy_tyrannical", wp.vals[0] * w);
-                }
-            }
+    use Elem::{Cryst, Fire, Natural, Physical, Pulse};
+    use HitSkillKind::{Battle, Ultimate};
+    use Weapon::*;
+    let elem = ctx.hit_elem;
+    let battle = !ctx.is_reaction && ctx.hit_kind == Battle;
+    let now = ctx.event.now_ms;
+    let count = f64::from(state.count(now));
+    let cast = f64::from(ctx.weapon_stacks);
+    let (key, value) = match *ctx.weapon_passive {
+        ArtzyTyrannical { damage } if elem == Cryst => {
+            let WeaponLocalState::ArtzyTyrannical { stacks, .. } = state else {
+                unreachable!()
+            };
+            (
+                "wpn_artzy_tyrannical",
+                damage * stacks.weighted_stacks(now, 3),
+            )
         }
-        WeaponProcKind::PhantomPain if ctx.hit_elem == Elem::Physical && wp.vals[0] > 0.0 => {
-            if let WeaponLocalState::PhantomPain { stacks } = state {
-                let st = stacks.count(ctx.now_ms) as f64;
-                if st > 0.0 {
-                    out.add_traced("wpn_phantom_pain", wp.vals[0] * st);
-                }
-            }
+        MountainBearer { damage, .. } if ctx.target_break_stacks > 0 => {
+            ("wpn_mountain_bearer_break", damage)
         }
-        WeaponProcKind::LoneBarge
-            if !ctx.is_reaction
-                && ctx.hit_kind == HitSkillKind::Battle
-                && ctx.hit_elem == Elem::Pulse
-                && wp.vals[0] > 0.0 =>
+        Razorhorn { damage, .. } if ctx.cold => ("wpn_razorhorn", damage),
+        RapidAscent { damage }
+            if elem == Physical
+                && !ctx.is_reaction
+                && matches!(ctx.hit_kind, Battle | Ultimate) =>
         {
-            if let WeaponLocalState::LoneBarge { stacks } = state {
-                let st = stacks.count(ctx.now_ms) as f64;
-                if st > 0.0 {
-                    out.add_traced("wpn_lone_barge", wp.vals[0] * st);
-                }
-            }
+            ("wpn_rapid_ascent", damage)
         }
-        WeaponProcKind::MountainBearer if ctx.target_break_stacks > 0 && wp.vals[0] > 0.0 => {
-            out.add_traced("wpn_mountain_bearer_break", wp.vals[0]);
+        Exemplar { damage } if elem == Physical => ("wpn_exemplar", damage * count),
+        PhantomPain { damage } if elem == Physical => ("wpn_phantom_pain", damage * count),
+        LoneBarge { damage, .. } if battle && elem == Pulse => ("wpn_lone_barge", damage * count),
+        HomeLonging { damage } if battle && matches!(elem, Cryst | Natural) => {
+            ("wpn_home_longing", damage * count)
         }
-        WeaponProcKind::JadeVessel if !ctx.is_reaction && ctx.hit_kind == HitSkillKind::Combo => {
-            if let WeaponLocalState::JadeVessel {
-                armed,
-                until_ms,
-                active_cast_armed,
-                ..
-            } = state
-            {
-                if *active_cast_armed && wp.vals[1] > 0.0 {
-                    out.dmg_bonus += wp.vals[1];
-                } else if *armed && *until_ms > now32 && wp.vals[1] > 0.0 {
-                    out.dmg_bonus += wp.vals[1];
-                    *armed = false;
-                    *until_ms = 0;
-                }
-            }
+        FrigidEventide { damage, .. } if elem.is_spell() => {
+            ("wpn_umbra_of_frigid_eventide_spell", damage * count)
         }
-        WeaponProcKind::GrandVision
-            if !ctx.is_reaction
-                && matches!(ctx.hit_kind, HitSkillKind::Battle | HitSkillKind::Ultimate)
-                && ctx.hit_elem == Elem::Physical =>
-        {
-            if let WeaponLocalState::GrandVision {
-                armed,
-                until_ms,
-                armed_at_ms,
-                active_cast_armed,
-            } = state
-            {
-                if *active_cast_armed && wp.vals[0] > 0.0 {
-                    out.dmg_bonus += wp.vals[0];
-                } else if *armed && *until_ms > now32 && now32 > *armed_at_ms && wp.vals[0] > 0.0 {
-                    out.dmg_bonus += wp.vals[0];
-                    *armed = false;
-                    *until_ms = 0;
-                    *armed_at_ms = 0;
-                }
-            }
+        SufferingsEnd { damage, full } if elem == Natural => (
+            "wpn_sufferings_end_nat",
+            damage * count + if count == 4.0 { full } else { 0.0 },
+        ),
+        Flickers { damage } if elem == Pulse => ("wpn_flickers", damage * count),
+        UmbralTorch { damage } if matches!(elem, Fire | Natural) => {
+            ("wpn_umbral_torch", damage * count)
         }
-        _ => {}
+        GrandVision { damage } if elem == Physical => ("wpn_grand_vision", damage * cast),
+        JadeVessel { damage, .. } => ("wpn_jade_vessel_combo", damage * cast),
+        CohesiveTraction { damage } if elem == Pulse => ("wpn_cohesive_traction", damage * cast),
+        Aspirant { damage } if elem == Physical => ("wpn_aspirant", damage * cast),
+        GloriousMemory { damage } => ("wpn_glorious_memory", damage * cast),
+        _ => return,
+    };
+    if value > 0.0 {
+        out.add_traced(key, value);
     }
 }
 
-#[inline]
 pub(super) fn hit_segment_dmg_bonus(
-    wp: &CompiledWeaponPassive,
+    wp: &Weapon,
     state: &WeaponLocalState,
     hit_elem: Elem,
     now_ms: u64,
 ) -> f64 {
-    if wp.kind == WeaponProcKind::LupineScarlet
-        && hit_elem == Elem::Physical
+    if let Weapon::LupineScarlet { damage, full } = *wp
+        && matches!(hit_elem, Elem::Physical | Elem::Fire)
         && let WeaponLocalState::LupineScarlet {
             stacks,
             fury_until_ms,
             ..
         } = state
     {
-        let max_st = (wp.vals[2].round() as u8).max(1);
-        let mut b = wp.vals[0] * ((*stacks).min(max_st) as f64);
-        if *fury_until_ms > clamp_ms(now_ms) {
-            b += wp.vals[1];
-        }
-        return b;
+        return damage * f64::from(*stacks)
+            + if *fury_until_ms > clamp_ms(now_ms) {
+                full
+            } else {
+                0.0
+            };
     }
     0.0
 }
 
-#[inline]
 pub(super) fn hit_segment_post(
-    wp: &CompiledWeaponPassive,
+    wp: &Weapon,
     state: &mut WeaponLocalState,
     c_rate: f64,
     now_ms: u64,
 ) {
-    if wp.kind != WeaponProcKind::LupineScarlet {
-        return;
-    }
-    if !matches!(state, WeaponLocalState::LupineScarlet { .. }) {
-        *state = WeaponLocalState::LupineScarlet {
-            stacks: 0,
-            crit_milli: 0,
-            fury_until_ms: 0,
-        };
-    }
-    if let WeaponLocalState::LupineScarlet {
-        stacks,
-        crit_milli,
-        fury_until_ms,
-    } = state
+    if matches!(wp, Weapon::LupineScarlet { .. })
+        && let WeaponLocalState::LupineScarlet {
+            stacks,
+            crit_milli,
+            fury_until_ms,
+        } = state
+        && *fury_until_ms == 0
     {
-        let max_st = (wp.vals[2].round() as u8).max(1);
-        let dur_ms = (wp.vals[3].max(5.0) * 1000.0).round() as u64;
-        let now32 = clamp_ms(now_ms);
         *crit_milli += (c_rate * 1000.0).round() as u32;
-        while *crit_milli >= 1000 {
+        if *crit_milli >= 1000 {
             *crit_milli -= 1000;
-            if *stacks < max_st {
-                *stacks += 1;
-            }
-            if *stacks >= max_st && *fury_until_ms <= now32 {
-                *fury_until_ms = clamp_ms(now_ms + dur_ms);
+            *stacks += 1;
+            if *stacks == 16 {
+                *fury_until_ms = clamp_ms(now_ms + 20_000);
             }
         }
     }
 }
 
 pub(super) fn on_post_hit_crit(ctx: &GearPostHitCritCtx<'_>, state: &mut WeaponLocalState) {
-    let wp = ctx.weapon_passive;
-    if wp.kind != WeaponProcKind::ArtzyTyrannical
-        || !matches!(ctx.hit_kind, HitSkillKind::Battle | HitSkillKind::Combo)
-        || wp.vals[0] <= 0.0
+    if matches!(ctx.hit_kind, HitSkillKind::Battle | HitSkillKind::Combo)
+        && let WeaponLocalState::ArtzyTyrannical {
+            stacks,
+            icd_until_ms,
+        } = state
+        && clamp_ms(ctx.event.now_ms) >= *icd_until_ms
     {
-        return;
-    }
-    if !matches!(state, WeaponLocalState::ArtzyTyrannical { .. }) {
-        *state = WeaponLocalState::ArtzyTyrannical {
-            stacks: WeightedStacks10::default(),
-            icd_until_ms: 0,
-        };
-    }
-    if let WeaponLocalState::ArtzyTyrannical {
-        stacks,
-        icd_until_ms,
-    } = state
-        && clamp_ms(ctx.now_ms) >= *icd_until_ms
-    {
-        *icd_until_ms = clamp_ms(ctx.now_ms + 100);
+        *icd_until_ms = clamp_ms(ctx.event.now_ms + 100);
         let proc_prob = 1.0 - (1.0 - ctx.c_rate).powi(ctx.hits as i32);
-        stacks.add_weighted_stack(3, ctx.now_ms, ctx.now_ms + 30_000, proc_prob);
+        stacks.add_weighted_stack(ctx.event.now_ms, ctx.event.now_ms + 30_000, proc_prob);
     }
 }

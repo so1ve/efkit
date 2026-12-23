@@ -2,7 +2,7 @@ use crate::combat::engine::observers::SimObservers;
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
 use crate::combat::equipment::GearPostHitCritCtx;
 use crate::combat::equipment::hooks::{
-    on_post_hit_crit, on_target_staggered, weapon_hit_segment_dmg_bonus, weapon_hit_segment_post,
+    WeaponEvent, on_post_hit_crit, weapon_hit_segment_dmg_bonus, weapon_hit_segment_post,
 };
 use crate::combat::operators::{CombatFact, HitOrder, HitSkillKind};
 
@@ -32,22 +32,27 @@ pub fn apply_poise_and_check_stagger(
     if world.target.stagger_until_ms > now {
         return;
     }
+    let before = world.target.poise_current;
     let poise_bonus = squad
         .get(source_slot as usize)
         .map(|s| s.panel.report.poise_bonus)
         .unwrap_or(0.0);
     let added = raw_poise * (1.0 + poise_bonus);
     world.target.poise_current += added;
+    let enemy = world.target.enemy;
+    if let Some(enemy) = enemy {
+        for pct in &enemy.poise_knots {
+            let threshold = pct * world.target.poise_max;
+            if before < threshold && world.target.poise_current >= threshold {
+                pending_facts.push(CombatFact::StaggerNodeReached);
+            }
+        }
+    }
     if world.target.poise_current + 1e-6 >= world.target.poise_max {
         world.target.poise_current = world.target.poise_max;
-        world.target.stagger_until_ms = now + 8_000;
-        if let Some(s) = squad.get(source_slot as usize) {
-            on_target_staggered(
-                now,
-                &s.panel.suit_passive,
-                &mut world.active_slots_mut()[source_slot as usize].suit_rt,
-            );
-        }
+        let duration = enemy.and_then(|e| e.stagger_seconds).unwrap_or(8.0);
+        world.target.stagger_until_ms = now + (duration * 1000.0).round() as u64;
+        world.target.finisher_ready = world.target.conditions.enable_finisher;
         pending_facts.push(CombatFact::TargetStaggered);
     }
 }
@@ -60,17 +65,16 @@ fn apply_post_hit_crit_procs(
     hit: &HitOrder,
     hits: usize,
     c_rate: f64,
-    now: u64,
 ) {
     let panel = &slot_static.panel;
+    let event = world.gear_event();
     let sw = &mut world.active_slots_mut()[slot_idx];
     on_post_hit_crit(
         &GearPostHitCritCtx {
-            now_ms: now,
+            event,
             hit_kind: hit.kind,
             hits,
             c_rate,
-            weapon_passive: &panel.weapon_passive,
             suit_passive: &panel.suit_passive,
         },
         &mut sw.weapon_rt,
@@ -78,22 +82,53 @@ fn apply_post_hit_crit_procs(
     );
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DamageKind {
+    Direct,
+    Physical,
+    Arts,
+}
+
 pub fn deal_hit_damage(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     hit: &HitOrder,
-    is_reaction: bool,
+    kind: DamageKind,
     pending_facts: &mut Vec<CombatFact>,
     observers: &mut SimObservers<'_>,
 ) -> f64 {
-    if hit.mult <= 0.0 {
+    if hit.mult <= 0.0 && hit.flat_damage <= 0.0 {
         if hit.poise > 0.0 {
             apply_poise_and_check_stagger(world, slot_idx as u8, squad, hit.poise, pending_facts);
         }
         return 0.0;
     }
 
+    let mut boosted;
+    let hit = if hit.is_final_strike && world.current_controller_slot() == slot_idx as u8 {
+        pending_facts.push(CombatFact::FinalStrikeImpact {
+            controller_slot: slot_idx as u8,
+            infliction: world.target.primary.active_inflict_elem(),
+            frozen: world.target.primary.is_frozen(world.clock.combat_ms),
+            target_was_clean: world.target.break_stacks == 0
+                && world.target.primary.inflict_stacks == 0,
+        });
+        boosted = hit.clone();
+        boosted.poise *= 1.0 + squad[slot_idx].panel.weapon_passive.final_strike_poise();
+        for buff in &world.buffs {
+            if let crate::combat::operators::BuffStat::FinalStrike { poise } = buff.stat
+                && buff.expires_combat_ms > world.clock.combat_ms
+                && buff.target.applies_to_slot(buff.owner_slot, slot_idx as u8)
+            {
+                boosted.mult += buff.value;
+                boosted.poise += f64::from(poise);
+            }
+        }
+        &boosted
+    } else {
+        hit
+    };
     let now = world.clock.combat_ms;
     let elapsed_now = world.clock.elapsed_ms;
     let slot_u8 = slot_idx as u8;
@@ -102,23 +137,31 @@ pub fn deal_hit_damage(
     let r = &panel.report;
     let hit_elem = hit.elem;
     let is_spell = hit_elem.is_spell();
+    let is_reaction = kind != DamageKind::Direct;
     let trace_enabled = observers.trace_enabled();
 
     let (zones, mut zone_trace) =
         accumulate_hit_zones(world, slot_idx, squad, hit, is_reaction, trace_enabled);
 
+    if zones.amp > 0.0
+        && matches!(
+            hit.kind,
+            HitSkillKind::Battle | HitSkillKind::Combo | HitSkillKind::Ultimate
+        )
+    {
+        pending_facts.push(CombatFact::AmplifiedSkillHit {
+            source_slot: slot_u8,
+        });
+    }
     let attr_pct = world.runtime_all_attr_pct(slot_idx);
-    let ability_scalar = r.ability_atk_scalar + panel.raw_ability_atk_scalar * attr_pct;
+    let ability_scalar = panel.ability_scalar(attr_pct);
     let runtime_atk = ((r.base_atk_total as f64) * (1.0 + zones.runtime_atk_pct) + r.flat_atk)
         * (1.0 + ability_scalar);
-    let level_coeff = if is_reaction {
-        if is_spell {
-            1.0 + ((slot_static.level as f64) - 1.0) / 196.0
-        } else {
-            1.0 + ((slot_static.level as f64) - 1.0) / 392.0
-        }
-    } else {
-        1.0
+    let level = f64::from(slot_static.level) - 1.0;
+    let level_coeff = match kind {
+        DamageKind::Direct => 1.0,
+        DamageKind::Arts => 1.0 + level / 196.0,
+        DamageKind::Physical => 1.0 + level / 392.0,
     };
     let arts_mult = if is_reaction {
         1.0 + world.runtime_arts_intensity(slot_idx, squad) / 100.0
@@ -136,9 +179,8 @@ pub fn deal_hit_damage(
     let res_mult = (1.0 - eff_res / 100.0).max(0.1);
 
     let hits = hit.hit_segments.max(1) as usize;
-    let per_hit_mult = hit.mult / (hits as f64);
-    let base_expected = runtime_atk
-        * per_hit_mult
+    let base_expected = (runtime_atk * hit.mult + hit.flat_damage) / hits as f64
+        * hit.link_mult
         * level_coeff
         * arts_mult
         * crit_mult
@@ -162,7 +204,7 @@ pub fn deal_hit_damage(
         let seg_dmg = base_expected * (1.0 + zones.dmg_bonus + wb_bonus);
         total_expected += seg_dmg;
 
-        // Non-recursive DamageRecordingPool accumulation (e.g. 祀 笔意真伤池)
+        // Exclude subsequent true damage settlements from the pool.
         for pool in &mut world.target.damage_pools {
             if pool.expires_combat_ms > now && pool.rate > 0.0 {
                 pool.accumulated += seg_dmg * pool.rate;
@@ -191,9 +233,24 @@ pub fn deal_hit_damage(
         apply_poise_and_check_stagger(world, slot_u8, squad, hit.poise, pending_facts);
     }
 
-    // Post-hit crit stack procs: M.I.警用 & 艺术暴君
+    if !is_reaction && panel.weapon_passive.listens_to_hit() {
+        crate::combat::engine::reactions::weapon_event(
+            world,
+            slot_idx,
+            squad,
+            WeaponEvent::Hit {
+                kind: hit.kind,
+                final_strike: hit.is_final_strike,
+                controller: world.current_controller_slot() == slot_u8,
+                cold: world.target.primary.active_inflict_elem()
+                    == Some(crate::combat::api::Elem::Cryst),
+            },
+            observers.trace_mut(),
+        );
+    }
+    // Apply crit stacks after damage.
     if !is_reaction && c_rate > 0.0 {
-        apply_post_hit_crit_procs(world, slot_idx, slot_static, hit, hits, c_rate, now);
+        apply_post_hit_crit_procs(world, slot_idx, slot_static, hit, hits, c_rate);
     }
 
     // Optional first-order partial derivatives for gear adaptation (skipped on beam hot path!)
@@ -211,7 +268,7 @@ pub fn deal_hit_damage(
         let team_total_expected = total_expected * pool_amp;
         let dmg_base_sum = (hits as f64) * base_expected * pool_amp;
 
-        if runtime_atk > 1e-6 {
+        if runtime_atk > 1e-6 && hit.flat_damage == 0.0 {
             let atk_ratio = team_total_expected / runtime_atk;
             sens.d_flat_atk += (1.0 + ability_scalar) * atk_ratio;
             sens.d_atk_pct += (r.base_atk_total as f64) * (1.0 + ability_scalar) * atk_ratio;
@@ -248,9 +305,6 @@ pub fn deal_hit_damage(
     }
 
     world.total_damage += total_expected;
-    if world.in_burst_section {
-        world.burst_damage += total_expected;
-    }
     if is_reaction {
         world.active_slots_mut()[slot_idx].stats.reaction_damage += total_expected;
     } else {
@@ -304,9 +358,6 @@ pub fn settle_fixed_true_damage(
     }
     // IMPORTANT: True damage pool settlement does NOT recursively re-record into any DamageRecordingPool!
     world.total_damage += order.amount;
-    if world.in_burst_section {
-        world.burst_damage += order.amount;
-    }
     world.active_slots_mut()[slot_idx].stats.true_damage += order.amount;
 
     if let Some(trace_sink) = observers.trace_mut() {

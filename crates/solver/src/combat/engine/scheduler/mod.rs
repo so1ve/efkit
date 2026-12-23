@@ -1,4 +1,7 @@
 mod effects;
+#[cfg(test)]
+mod gear_tests;
+mod healing;
 mod hold;
 mod instruction;
 mod stepper;

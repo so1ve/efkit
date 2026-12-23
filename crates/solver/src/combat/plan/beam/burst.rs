@@ -6,7 +6,8 @@ use crate::combat::api::{
 };
 use crate::combat::engine::scheduler::{SimStepper, SimulationResult};
 use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::operators::{MoveBlock, MoveList};
+use crate::combat::operators::{BuffStat, BuffTarget, MoveBlock, MoveList};
+use crate::combat::plan::scenario_primary_metric;
 
 use super::rollout::{
     active_takeover_window, calibrate_squad_potential, detect_takeover_ult_slots,
@@ -15,9 +16,9 @@ use super::rollout::{
 use super::state::{
     BurstBeamNode, CompletedTrajectory, RawActionStep, RolloutCtx, SlotChargeEnvelope,
     build_policy_map, charge_borrow_cost_damage, compute_charge_profile_bucket,
-    make_inflight_probes, make_program_instruction, merge_probed_inflight_moves,
+    make_inflight_probes, make_program_instruction, merge_probed_inflight_moves, once_policy,
     preferred_steps_bonus, prune_pareto_trajectories, squad_supports_plunge,
-    squad_zero_sp_cancel_forms,
+    squad_zero_sp_cancel_forms, used_in_burst,
 };
 
 fn burst_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
@@ -27,6 +28,8 @@ fn burst_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
     let mut h = rustc_hash::FxHasher::default();
     (now_ms / 250).hash(&mut h);
     (stepper.world.sp_milli / 20_000).hash(&mut h);
+    stepper.world.link_stacks.hash(&mut h);
+    (stepper.world.refunded_sp_milli / 1_000).hash(&mut h);
     stepper.world.target.primary.inflict_elem.hash(&mut h);
     stepper.world.target.primary.inflict_stacks.hash(&mut h);
     stepper.world.target.break_stacks.hash(&mut h);
@@ -51,6 +54,28 @@ fn burst_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
     h.finish()
 }
 
+fn short_window_team_buff_area(stepper: &SimStepper<'_>) -> f64 {
+    let now_ms = stepper.world.clock.combat_ms;
+    let mut area = 0.0;
+    for b in &stepper.world.buffs {
+        if b.expires_combat_ms > now_ms
+            && b.duration_combat_ms > 0
+            && b.duration_combat_ms <= 8_000
+            && matches!(
+                b.target,
+                BuffTarget::AllAllies | BuffTarget::OtherAllies | BuffTarget::Enemy
+            )
+            && matches!(
+                b.stat,
+                BuffStat::Amp | BuffStat::Vuln | BuffStat::IgnoreRes | BuffStat::BurstTaken
+            )
+        {
+            area += b.value.abs() * ((b.expires_combat_ms - now_ms) as f64 / 1000.0);
+        }
+    }
+    area
+}
+
 fn score_burst_sim(
     ctx: &RolloutCtx<'_>,
     sim_stepper_after: &SimStepper<'_>,
@@ -70,12 +95,7 @@ fn score_burst_sim(
         charge_borrow_cost_damage(squad, ctx.envelopes, &req_effs, sim.world.total_damage);
     let pref_bonus = preferred_steps_bonus(steps, ctx.calib.ref_dps) * 10.0;
     let eff_dmg = (sim.world.total_damage + pref_bonus - borrow_pen).max(0.0);
-    let raw_sec = (sim.world.clock.elapsed_ms.max(1000) as f64) / 1000.0;
-
-    let obj = match ctx.scenario {
-        ScenarioMode::Timed => eff_dmg,
-        ScenarioMode::HotBurst | ScenarioMode::Sustained => eff_dmg / raw_sec,
-    };
+    let obj = scenario_primary_metric(ctx.scenario, eff_dmg, sim.world.clock.elapsed_ms);
     (obj, req_effs)
 }
 
@@ -84,10 +104,7 @@ fn primary_ult_requirement_met(
     squad: &[SquadSlotStatic],
     world: &crate::combat::engine::world::WorldState,
 ) -> bool {
-    if !matches!(
-        ctx.scenario,
-        ScenarioMode::Sustained | ScenarioMode::HotBurst
-    ) {
+    if ctx.scenario != ScenarioMode::Sustained {
         return true;
     }
     let n_slots = squad.len().min(4);
@@ -162,7 +179,9 @@ fn record_burst_terminal(
             hold_ms: None,
             press_combat_ms: st.world.clock.combat_ms,
             section: SectionKind::BurstPayoff,
-            is_preferred_policy: false,
+            template_round: 0,
+            once_policy: None,
+            preferred_policy: None,
         };
         let mut early_st = st.clone();
         let prog_idx = steps.len();
@@ -246,40 +265,19 @@ fn collect_burst_candidates(
             if slot_static.role == ResolvedRole::PureSupport && mv.consumes_team_reaction_for_self {
                 continue;
             }
-            let mut is_pref = false;
-            let mut is_once_per_round = false;
-            if let Some(pk) = mv.derived_policy_key {
-                match ctx
-                    .policy_map
-                    .get(pk)
-                    .copied()
-                    .unwrap_or(DerivedMovePolicyMode::Auto)
-                {
-                    DerivedMovePolicyMode::Forbid => continue,
-                    DerivedMovePolicyMode::OncePerRound => {
-                        is_once_per_round = true;
-                        if ctx.tier == TierKey::Easy
-                            && mv.sp_cost_milli == 0
-                            && mv.action == InstructionActionKind::Battle
-                            && mv.ergonomics_cost >= 18
-                        {
-                            continue;
-                        }
-                    }
-                    DerivedMovePolicyMode::Auto => {
-                        if ctx.tier == TierKey::Easy
-                            && mv.sp_cost_milli == 0
-                            && mv.action == InstructionActionKind::Battle
-                            && mv.ergonomics_cost >= 18
-                        {
-                            continue;
-                        }
-                    }
-                    DerivedMovePolicyMode::Prefer => {
-                        is_pref = true;
-                    }
-                }
+            let mode = mv
+                .derived_policy_key
+                .and_then(|k| ctx.policy_map.get(k))
+                .copied()
+                .unwrap_or_default();
+            if mode == DerivedMovePolicyMode::Forbid
+                || once_policy(mv, ctx.policy_map)
+                    .is_some_and(|key| used_in_burst(&node.steps, key))
+            {
+                continue;
             }
+            let is_pref = mode == DerivedMovePolicyMode::Prefer;
+            let is_once_per_round = mode == DerivedMovePolicyMode::OncePerRound;
             let is_zero_sp_battle =
                 mv.action == InstructionActionKind::Battle && mv.sp_cost_milli == 0;
             let is_cancel_toggle = is_zero_sp_battle && mv.ergonomics_cost >= 18;
@@ -312,7 +310,7 @@ fn collect_burst_candidates(
                  zsp: bool,
                  ergo: u16,
                  list: &mut Vec<(RawActionStep, bool, u16)>| {
-                    step.is_preferred_policy = is_pref;
+                    step.preferred_policy = mv.derived_policy_key.filter(|_| is_pref);
                     if !list.iter().any(|(x, _, _)| {
                         x.slot_idx == step.slot_idx
                             && x.action == step.action
@@ -335,7 +333,9 @@ fn collect_burst_candidates(
                     hold_ms: None,
                     press_combat_ms: cur_st.world.clock.combat_ms,
                     section: SectionKind::BurstPayoff,
-                    is_preferred_policy: is_pref,
+                    template_round: 0,
+                    once_policy: once_policy(mv, ctx.policy_map),
+                    preferred_policy: mv.derived_policy_key.filter(|_| is_pref),
                 }
             };
 
@@ -514,7 +514,9 @@ fn collect_burst_candidates(
                             | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
                         ) => remain_combat_ms <= 2_500,
                         Some(MoveBlock::InsufficientSp { required_milli }) => {
-                            let max_sp_wait = if is_fc_slot || is_low_cost_pool_prep {
+                            let max_sp_wait = if cur_st.horizon_combat_ms().is_some() {
+                                100_000
+                            } else if is_fc_slot || is_low_cost_pool_prep {
                                 95_000
                             } else if depth == 0 {
                                 60_000
@@ -574,7 +576,9 @@ fn collect_burst_candidates(
                     hold_ms: Some(2_500),
                     press_combat_ms: cur_st.world.clock.combat_ms,
                     section: SectionKind::BurstPayoff,
-                    is_preferred_policy: false,
+                    template_round: 0,
+                    once_policy: None,
+                    preferred_policy: None,
                 },
                 false,
                 0,
@@ -600,7 +604,7 @@ fn expand_burst_layer<'a>(
     completed: &mut Vec<CompletedTrajectory>,
 ) -> Vec<BurstBeamNode<'a>> {
     let mut next_layer: Vec<BurstBeamNode<'a>> = Vec::with_capacity(beam.len() * 6);
-    let mut seen_states: FxHashMap<u64, (usize, f64)> = FxHashMap::default();
+    let mut seen_states: FxHashMap<u64, (usize, f64, f64)> = FxHashMap::default();
 
     for node in beam {
         let mut cur_st = node.stepper.clone();
@@ -634,26 +638,28 @@ fn expand_burst_layer<'a>(
             child_steps.extend_from_slice(&node.steps);
             child_steps.push(raw_step);
 
-            // Pre-rollout state deduplication across commuting burst prefixes
-            // (use a settled +950ms preview when active cues are still in flight so newly opened
-            // stages like 起墨->墨魂 or 追形->开天 get their true post-cue signature and damage!)
-            let (sig, partial_val) = if child_st.has_pending_active_cues() {
+            // Let pending hits resolve for 950 ms before comparing burst prefixes.
+            // This includes follow-up moves unlocked by Si and Mifu.
+            let (sig, partial_val, buff_area) = if child_st.has_pending_active_cues() {
                 let mut bprev = child_st.clone();
                 bprev.advance_by_combat_ms(950);
                 (
                     burst_state_dedup_key(&bprev),
                     bprev.world.total_damage
                         - ctx.calib.ref_dps * ((bprev.world.clock.elapsed_ms as f64) / 1000.0),
+                    short_window_team_buff_area(&bprev),
                 )
             } else {
                 (
                     burst_state_dedup_key(&child_st),
                     child_st.world.total_damage
                         - ctx.calib.ref_dps * ((child_st.world.clock.elapsed_ms as f64) / 1000.0),
+                    short_window_team_buff_area(&child_st),
                 )
             };
-            if let Some(&(_existing_idx, prev_partial)) = seen_states.get(&sig)
+            if let Some(&(_existing_idx, prev_partial, prev_buff_area)) = seen_states.get(&sig)
                 && partial_val <= prev_partial + 1.0
+                && buff_area <= prev_buff_area + 0.30
             {
                 continue;
             }
@@ -665,6 +671,7 @@ fn expand_burst_layer<'a>(
                 cfg.include_plunge,
                 cfg.allow_pool_weave,
                 ctx.policy_map,
+                &child_steps,
             );
             let mut full_roll_steps = Vec::with_capacity(child_steps.len() + rsteps.len());
             full_roll_steps.extend_from_slice(&child_steps);
@@ -695,13 +702,20 @@ fn expand_burst_layer<'a>(
                 ally_takeover_combo_mask: next_ally_tc_mask,
             };
 
-            if let Some(&(existing_idx, _)) = seen_states.get(&sig) {
+            if let Some(&(existing_idx, prev_partial, prev_buff_area)) = seen_states.get(&sig) {
                 if cand_node.rollout_score > next_layer[existing_idx].rollout_score {
                     next_layer[existing_idx] = cand_node;
-                    seen_states.insert(sig, (existing_idx, partial_val));
                 }
+                seen_states.insert(
+                    sig,
+                    (
+                        existing_idx,
+                        prev_partial.max(partial_val),
+                        prev_buff_area.max(buff_area),
+                    ),
+                );
             } else {
-                seen_states.insert(sig, (next_layer.len(), partial_val));
+                seen_states.insert(sig, (next_layer.len(), partial_val, buff_area));
                 next_layer.push(cand_node);
             }
         }
@@ -738,6 +752,7 @@ pub(super) fn run_rollout_burst_beam<'a>(
         include_plunge,
         allow_pool_weave,
         ctx.policy_map,
+        &prefix_steps,
     );
     let mut init_full = prefix_steps.clone();
     init_full.extend(init_rsteps);
@@ -791,8 +806,8 @@ pub struct BurstPolishInput<'a> {
     pub existing_program: &'a [ProgramInstruction],
 }
 
-/// Re-optimizes ONLY the `BurstPayoff` suffix of an existing program on updated gear panels
-/// (used in Phase 3 joint fixed-point polish!).
+/// Rebuilds the burst on the equipped squad. In sustained loops, allies can
+/// move their ultimates into the charge phase if replay improves DPS.
 pub fn polish_program_burst_on_squad(
     input: &BurstPolishInput<'_>,
 ) -> Option<Vec<ProgramInstruction>> {
@@ -864,7 +879,9 @@ pub fn polish_program_burst_on_squad(
             hold_ms: inst.hold_ms,
             press_combat_ms: stepper.world.clock.combat_ms,
             section: inst.section,
-            is_preferred_policy: false,
+            template_round: 0,
+            once_policy: None,
+            preferred_policy: None,
         });
     }
 
@@ -873,7 +890,14 @@ pub fn polish_program_burst_on_squad(
         scenario: input.scenario,
         tier: input.tier,
         beam_width: 12,
-        max_burst_steps: 11,
+        max_burst_steps: if input.scenario == ScenarioMode::HotBurst {
+            input
+                .horizon_ms
+                .map(|h| ((h / 1_300) as usize).clamp(10, 24))
+                .unwrap_or(14)
+        } else {
+            11
+        },
         allowed_ult_mask: full_mask,
         envelopes: &locked_envelopes,
         calib: &calib,
@@ -894,5 +918,84 @@ pub fn polish_program_burst_on_squad(
         b.section = SectionKind::BurstPayoff;
         new_prog.push(make_program_instruction(squad, &b, 0));
     }
+    if input.scenario == ScenarioMode::Sustained {
+        return Some(advance_ally_ultimates(
+            input,
+            new_prog,
+            first_burst,
+            &policy_map,
+        ));
+    }
     Some(new_prog)
+}
+
+/// Reconsider the charge/burst boundary on the actual loadout. A buff may
+/// cover more damage by starting before the last few charging actions.
+fn advance_ally_ultimates(
+    input: &BurstPolishInput<'_>,
+    mut program: Vec<ProgramInstruction>,
+    end: usize,
+    policies: &FxHashMap<&str, DerivedMovePolicyMode>,
+) -> Vec<ProgramInstruction> {
+    let mut scratch = MoveList {
+        items: Vec::with_capacity(8),
+    };
+    let mut evaluate = |p: &[ProgramInstruction]| {
+        let mut sim = SimStepper::new(
+            input.squad,
+            input.target,
+            input.scenario,
+            input.horizon_ms,
+            input.ctrl_slot,
+        );
+        let mut used = rustc_hash::FxHashSet::default();
+        for (i, inst) in p.iter().enumerate() {
+            if !sim.step_instruction(i, inst, &mut scratch) {
+                return 0.0;
+            }
+            // Moving an ultimate can change the derived form resolved at cast time.
+            if let Some(key) = sim.last_policy_start {
+                match policies.get(key) {
+                    Some(DerivedMovePolicyMode::Forbid) => return 0.0,
+                    Some(DerivedMovePolicyMode::OncePerRound)
+                        if !used.insert((inst.loop_round, key)) =>
+                    {
+                        return 0.0;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let sim = sim.finish(Vec::new());
+        sim.world.total_damage / sim.world.clock.elapsed_ms.max(1) as f64
+    };
+    let mut best = evaluate(&program);
+    for i in end..program.len() {
+        if program[i].action != InstructionActionKind::Ultimate
+            || !input
+                .squad
+                .iter()
+                .any(|s| s.slot == program[i].slot && s.role != ResolvedRole::PrimaryCore)
+        {
+            continue;
+        }
+        let mut trial = program.clone();
+        let mut improved = None;
+        for j in (0..end).rev() {
+            let round = program[j].loop_round;
+            trial[j..=i].rotate_right(1);
+            trial[j].section = SectionKind::ChargeLoop;
+            trial[j].loop_round = round;
+            let dps = evaluate(&trial);
+            if dps > best {
+                improved = Some(trial.clone());
+                best = dps;
+            }
+            trial[j..=i].rotate_left(1);
+        }
+        if let Some(p) = improved {
+            program = p;
+        }
+    }
+    program
 }

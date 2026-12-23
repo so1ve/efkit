@@ -8,3 +8,5 @@ pub use self::candidates::{
 };
 pub use self::hill_climb::{HillClimbCtx, hill_climb_equips_exact};
 pub use self::sensitivity::{ShortlistQuery, score_panel_with_sensitivity};
+
+pub(crate) use candidates::weapon_has_wisd_will_threshold;

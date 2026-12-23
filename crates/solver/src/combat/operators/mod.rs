@@ -43,6 +43,15 @@ pub(crate) trait OperatorKit: Sized {
 
     fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec;
 
+    fn incoming_modifiers(
+        &self,
+        _state: &Self::State,
+        _now: u64,
+        _is_recipient: bool,
+        _modifiers: &mut IncomingModifiers,
+    ) {
+    }
+
     fn initial_state(&self, start: StartView) -> Self::State;
 
     fn state_dedup_hash(
@@ -68,6 +77,11 @@ pub(crate) trait OperatorKit: Sized {
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     );
+
+    /// Synchronous listeners update ongoing effects before the next hit in a cue.
+    fn reacts_immediately(&self, _fact: &CombatFact) -> bool {
+        false
+    }
 
     fn on_fact(
         &self,

@@ -1,21 +1,26 @@
-use crate::combat::api::{GearScope, ProgramInstruction, TierKey, TierSolutionReport};
+use crate::combat::api::{
+    GearScope, ProgramInstruction, SlotLoadoutInput, TierKey, TierSolutionReport,
+};
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::plan::beam::{
     BeamSearchInput, BurstPolishInput, SynthesizedProgram, polish_program_burst_on_squad,
     synthesize_beam_programs,
 };
+use crate::combat::plan::report_primary_metric;
 use crate::combat::report::trace::{TierReportInput, build_tier_solution_report};
 
 use super::context::SolveContext;
 use super::finalize::{
-    ProgSigKey, WinningNative, build_prog_sig, is_clean_report, role_reports_for_squad,
-    tier_objective_score,
+    ProgSigKey, WinningNative, is_clean_report, role_reports_for_squad, tier_objective_score,
 };
-use super::loadout_opt::{LoadoutOptOutcome, LoadoutOptRequest, optimize_loadout_for_program};
+use super::loadout_opt::{
+    LoadoutOptOutcome, LoadoutOptRequest, LoadoutPass, optimize_loadout_for_program,
+};
 
 pub(super) struct FastScreenJob {
+    pub beam_score: f64,
     pub skey: ProgSigKey,
-    pub raw_program: Vec<ProgramInstruction>,
+    pub tier: TierKey,
 }
 
 pub(super) struct FastScreenOutcome {
@@ -28,9 +33,9 @@ pub(super) struct DeepFinalistJob<'a> {
     pub tier: TierKey,
     pub hyp_idx: usize,
     pub ctrl_slot: u8,
-    pub cushion_milli: u16,
     pub dkey: ProgSigKey,
     pub cand_prog: &'a [ProgramInstruction],
+    pub preferred_count: usize,
     pub precomputed_base: Option<LoadoutOptOutcome>,
 }
 
@@ -43,15 +48,15 @@ pub(super) struct DeepFinalistOutcome {
 
 pub(super) fn eval_pinned_hypothesis(
     ctx: &SolveContext<'_>,
+    incumbent: &[SlotLoadoutInput],
     hyp_idx: usize,
-) -> (bool, f64, TierSolutionReport, u32) {
+    ctrl: u8,
+) -> (TierSolutionReport, u32) {
     let req = ctx.req;
     let hyp = &ctx.hypotheses[hyp_idx];
-    let prep = &ctx.prepared_hyps[hyp_idx];
-    let ctrl = prep.ctrl_candidates.first().copied().unwrap_or(0);
-    let pinned_prog = req.pinned_program.as_deref().unwrap_or(&[]);
+    let pinned_prog = req.pinned_program.as_deref().unwrap();
     let mut sims = 0u32;
-    let (opt_inputs, exact_prog, _, _) = optimize_loadout_for_program(
+    let (opt_inputs, exact_prog, _) = optimize_loadout_for_program(
         &LoadoutOptRequest {
             squad_template: &ctx.squad_template,
             hyp,
@@ -62,20 +67,19 @@ pub(super) fn eval_pinned_hypothesis(
             controller_slot: ctrl,
             raw_program: pinned_prog,
             charge_cushion: 0.0,
-            preserve_exact_program: true,
-            deep_polish: true,
+            pass: LoadoutPass::ExactProgram,
         },
         &mut sims,
     );
     let opt_panels = compute_squad_panels(&opt_inputs);
-    let opt_squad = ctx
-        .squad_template
-        .instantiate_with_roles(&opt_panels, &hyp.roles);
-    let opt_role_reports = role_reports_for_squad(&opt_squad, &opt_inputs);
+    let (roles, opt_role_reports, _) =
+        crate::combat::build::roles::resolve_squad_roles(&opt_inputs, &opt_panels);
+    let opt_squad =
+        crate::combat::engine::world::compile_squad_static(&opt_inputs, &opt_panels, &roles);
     let rep = build_tier_solution_report(TierReportInput {
         tier: TierKey::Standard,
         squad: &opt_squad,
-        incumbent_inputs: &req.squad,
+        incumbent_inputs: incumbent,
         chosen_inputs: &opt_inputs,
         role_reports: &opt_role_reports,
         target: &req.target,
@@ -86,9 +90,7 @@ pub(super) fn eval_pinned_hypothesis(
         evaluate_res_curve: true,
         require_primary_ult_closure: false,
     });
-    let feasible = rep.feasible;
-    let dps = rep.elapsed_dps;
-    (feasible, dps, rep, sims)
+    (rep, sims)
 }
 
 pub(super) fn eval_beam_spec(
@@ -96,26 +98,49 @@ pub(super) fn eval_beam_spec(
     hyp_idx: usize,
     ctrl_slot: u8,
     synth_tier: TierKey,
+    extending: bool,
 ) -> ((u8, u8, u8), Vec<SynthesizedProgram>) {
-    let hyp = &ctx.hypotheses[hyp_idx];
     let prep = &ctx.prepared_hyps[hyp_idx];
-    let programs = synthesize_beam_programs(&BeamSearchInput {
+    let input = BeamSearchInput {
         squad: &prep.seed_squad,
         target: &ctx.req.target,
         scenario: ctx.req.scenario,
         horizon_ms: ctx.horizon_ms,
         ctrl_slot,
         tier: synth_tier,
-        envelopes: &hyp.envelopes,
+        envelopes: &prep.envelopes,
         derived_policies: &ctx.req.derived_policies,
-    });
+    };
+    let mut ceilings = vec![&prep.envelopes];
+    // Earlier checkpoints can displace longer loops. Also evaluate trajectories
+    // that close without borrowing charge from a weapon swap or locked bonuses.
+    if !extending
+        && ctx.req.scenario == crate::combat::api::ScenarioMode::Sustained
+        && (ctx.req.gear_scope == GearScope::LockedOnly
+            || prep.ctrl_candidates.len() == 1
+            || prep.seed_squad[ctrl_slot as usize].role
+                != crate::combat::api::ResolvedRole::PureSupport)
+        && prep
+            .envelopes
+            .iter()
+            .zip(prep.seed_envelopes)
+            .any(|(a, b)| a.max_eff > b.max_eff + 1e-4)
+    {
+        ceilings.push(&prep.seed_envelopes);
+    }
+    let programs = crate::par_map(&ceilings, |&envelopes| {
+        synthesize_beam_programs(&BeamSearchInput { envelopes, ..input })
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     ((hyp_idx as u8, ctrl_slot, synth_tier as u8), programs)
 }
 
 pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> FastScreenOutcome {
     let hyp_idx = job.skey.hyp_idx as usize;
     let hyp = &ctx.hypotheses[hyp_idx];
-    let cushion = (job.skey.cushion_milli as f64) / 1000.0;
+    let cushion = job.tier.charge_cushion();
     let mut sims = 0u32;
     let loadout = optimize_loadout_for_program(
         &LoadoutOptRequest {
@@ -126,10 +151,9 @@ pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> F
             scenario: ctx.req.scenario,
             horizon_ms: ctx.horizon_ms,
             controller_slot: job.skey.ctrl_slot,
-            raw_program: &job.raw_program,
+            raw_program: &job.skey.program,
             charge_cushion: cushion,
-            preserve_exact_program: false,
-            deep_polish: false,
+            pass: LoadoutPass::Screen,
         },
         &mut sims,
     );
@@ -146,29 +170,23 @@ pub(super) fn eval_deep_finalist(
 ) -> DeepFinalistOutcome {
     let req = ctx.req;
     let hyp = &ctx.hypotheses[job.hyp_idx];
-    let cushion = (job.cushion_milli as f64) / 1000.0;
+    let cushion = job.tier.charge_cushion();
     let mut sims = 0u32;
-    let base_eq_scope = if req.gear_scope == GearScope::LockedOnly {
-        GearScope::LockedOnly
-    } else {
-        GearScope::KeepWeapons
-    };
     let (base_opt, mut opt_inputs, mut clean_prog) = match &job.precomputed_base {
-        Some((inps, prg, _, _)) => (None, inps.clone(), prg.clone()),
+        Some((inps, prg, _)) => (None, inps.clone(), prg.clone()),
         None => {
             let res = optimize_loadout_for_program(
                 &LoadoutOptRequest {
                     squad_template: &ctx.squad_template,
                     hyp,
-                    gear_scope: base_eq_scope,
+                    gear_scope: req.gear_scope,
                     target: &req.target,
                     scenario: req.scenario,
                     horizon_ms: ctx.horizon_ms,
                     controller_slot: job.ctrl_slot,
                     raw_program: job.cand_prog,
                     charge_cushion: cushion,
-                    preserve_exact_program: false,
-                    deep_polish: true,
+                    pass: LoadoutPass::Finalist,
                 },
                 &mut sims,
             );
@@ -209,23 +227,22 @@ pub(super) fn eval_deep_finalist(
         tier: job.tier,
         derived_policies: &req.derived_policies,
         existing_program: &clean_prog,
-    }) && build_prog_sig(&polished_prog) != build_prog_sig(&clean_prog)
+    }) && polished_prog != clean_prog
     {
         let mut warm_hyp = hyp.clone();
         warm_hyp.seed_inputs.clone_from(&opt_inputs);
-        let (pol_inputs, pol_clean, _, _) = optimize_loadout_for_program(
+        let (pol_inputs, pol_clean, _) = optimize_loadout_for_program(
             &LoadoutOptRequest {
                 squad_template: &ctx.squad_template,
                 hyp: &warm_hyp,
-                gear_scope: base_eq_scope,
+                gear_scope: req.gear_scope,
                 target: &req.target,
                 scenario: req.scenario,
                 horizon_ms: ctx.horizon_ms,
                 controller_slot: job.ctrl_slot,
                 raw_program: &polished_prog,
                 charge_cushion: cushion,
-                preserve_exact_program: false,
-                deep_polish: true,
+                pass: LoadoutPass::Finalist,
             },
             &mut sims,
         );
@@ -261,6 +278,7 @@ pub(super) fn eval_deep_finalist(
         dkey: job.dkey.clone(),
         base_opt,
         winner: WinningNative {
+            preferred_count: job.preferred_count,
             obj,
             report,
             hyp_idx: job.hyp_idx,
@@ -283,7 +301,7 @@ pub(super) fn try_weapon_upgrade_for_winner(
     let hyp = &ctx.hypotheses[keep.hyp_idx];
     let mut warm_hyp = hyp.clone();
     warm_hyp.seed_inputs.clone_from(&keep.inputs);
-    let (wpn_inputs, wpn_prog, _, _) = optimize_loadout_for_program(
+    let (wpn_inputs, wpn_prog, _) = optimize_loadout_for_program(
         &LoadoutOptRequest {
             squad_template: &ctx.squad_template,
             hyp: &warm_hyp,
@@ -294,8 +312,7 @@ pub(super) fn try_weapon_upgrade_for_winner(
             controller_slot: keep.ctrl_slot,
             raw_program: &keep.program,
             charge_cushion: cushion,
-            preserve_exact_program: false,
-            deep_polish: true,
+            pass: LoadoutPass::UpgradeWeapons,
         },
         sims_evaluated,
     );
@@ -330,7 +347,8 @@ pub(super) fn try_weapon_upgrade_for_winner(
     let wpn_clean = is_clean_report(&wpn_rep);
     if wpn_rep.feasible
         && (wpn_clean || !keep_clean)
-        && wpn_rep.elapsed_dps + 1e-4 >= keep.report.elapsed_dps
+        && report_primary_metric(req.scenario, &wpn_rep) + 1e-4
+            >= report_primary_metric(req.scenario, &keep.report)
         && wpn_obj + 1e-3 >= keep.obj
     {
         keep.obj = wpn_obj;

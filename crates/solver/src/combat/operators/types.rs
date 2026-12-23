@@ -9,6 +9,7 @@ use super::helpers::standard_attack_chain;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ElemFilter {
     Exact(Elem),
+    Pair(Elem, Elem),
     AllSpell,
     All,
 }
@@ -17,17 +18,18 @@ impl ElemFilter {
     #[inline]
     pub const fn matches(self, elem: Elem) -> bool {
         match self {
+            ElemFilter::Pair(a, b) => a as u8 == elem as u8 || b as u8 == elem as u8,
             ElemFilter::Exact(e) => e as u8 == elem as u8,
             ElemFilter::AllSpell => elem.is_spell(),
             ElemFilter::All => true,
         }
     }
 
-    #[inline]
     pub const fn matches_any_spell(self) -> bool {
         match self {
-            ElemFilter::Exact(e) => e.is_spell(),
-            ElemFilter::AllSpell | ElemFilter::All => true,
+            Self::Exact(e) => e.is_spell(),
+            Self::Pair(a, b) => a.is_spell() || b.is_spell(),
+            Self::AllSpell | Self::All => true,
         }
     }
 }
@@ -44,8 +46,9 @@ pub enum HitSkillKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum TargetScope {
     #[default]
-    Single,
-    Aoe,
+    PrimaryOnly,
+    SecondaryOnly,
+    AllTargets,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -55,6 +58,28 @@ pub enum ArtsAnomalyKind {
     Frozen,
     Corrupt,
     NaturalBurst,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ShieldTarget {
+    SelfOnly,
+    SelfAndAlly,
+    Team,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum HealTarget {
+    Team,
+    TeamWithLowHpBonus { threshold: f64, bonus: f64 },
+    Controller,
+    ControllerOrLowest,
+    Slot(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PhysicalControl {
+    Launch,
+    Knockdown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,6 +99,7 @@ pub enum EnergySourceTag {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BuffTarget {
+    Slot(u8),
     SelfOnly,
     AllAllies,
     OtherAllies,
@@ -84,7 +110,7 @@ impl BuffTarget {
     #[inline]
     pub const fn scope(self) -> BuffScope {
         match self {
-            Self::SelfOnly => BuffScope::SelfOnly,
+            Self::Slot(_) | Self::SelfOnly => BuffScope::SelfOnly,
             Self::AllAllies | Self::OtherAllies => BuffScope::Team,
             Self::Enemy => BuffScope::Enemy,
         }
@@ -93,6 +119,7 @@ impl BuffTarget {
     #[inline]
     pub const fn applies_to_slot(self, owner_slot: u8, slot: u8) -> bool {
         match self {
+            Self::Slot(recipient) => recipient == slot,
             Self::SelfOnly => owner_slot == slot,
             Self::AllAllies | Self::Enemy => true,
             Self::OtherAllies => owner_slot != slot,
@@ -132,14 +159,19 @@ pub enum BuffStat {
     DmgBonus(SkillMask),
     Amp,
     DmgReduction,
+    Shelter,
+    DefensePct,
+    HealOutput,
     Vuln,
-    ResShred,
     CritRate,
     CritDmg,
     ArtsIntensity,
     AllAttrPct,
     ConductOmni,
     CrushScale,
+    IgnoreRes,
+    FinalStrike { poise: u8 },
+    BurstTaken,
 }
 
 impl BuffStat {
@@ -149,15 +181,19 @@ impl BuffStat {
             Self::AtkPct => BuffStatKind::AtkPct,
             Self::DmgBonus(_) => BuffStatKind::DmgBonus,
             Self::Amp => BuffStatKind::Amp,
-            Self::DmgReduction => BuffStatKind::DmgReduction,
+            Self::DefensePct => BuffStatKind::DefensePct,
+            Self::HealOutput => BuffStatKind::HealOutput,
+            Self::DmgReduction | Self::Shelter => BuffStatKind::DmgReduction,
             Self::Vuln => BuffStatKind::Vuln,
-            Self::ResShred => BuffStatKind::ResShred,
             Self::CritRate => BuffStatKind::CritRate,
             Self::CritDmg => BuffStatKind::CritDmg,
             Self::ArtsIntensity => BuffStatKind::ArtsIntensity,
             Self::AllAttrPct => BuffStatKind::AllAttrPct,
             Self::ConductOmni => BuffStatKind::ConductOmni,
             Self::CrushScale => BuffStatKind::CrushScale,
+            Self::IgnoreRes => BuffStatKind::ResShred,
+            Self::FinalStrike { .. } => BuffStatKind::DmgBonus,
+            Self::BurstTaken => BuffStatKind::Vuln,
         }
     }
 }
@@ -166,7 +202,7 @@ impl BuffStat {
 pub enum BuffConsumeOn {
     #[default]
     Never,
-    NextComboHit,
+    NextCast(HitSkillKind),
     NextCrush,
 }
 
@@ -174,13 +210,15 @@ pub enum BuffConsumeOn {
 pub enum BuffStackMode {
     #[default]
     OwnerRefresh,
+    /// Recompute a live modifier without another application or gear proc.
+    Recalculate,
+    Independent {
+        max_stacks: u8,
+    },
     OwnerStack {
         max_stacks: u8,
     },
     SharedAura,
-    SharedStack {
-        max_stacks: u8,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -188,21 +226,27 @@ pub enum AttachmentConsumeOn {
     PhysAnomaly,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug)]
 pub struct TargetAttachment {
     pub key: &'static str,
     pub visual_tag: &'static str,
     pub owner_slot: u8,
     pub consume_on: AttachmentConsumeOn,
-    pub linked_buff_key: Option<&'static str>,
+    pub expires_combat_ms: u64,
+    pub status_taken: Option<(ElemFilter, f64)>,
+    pub immobilizes: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug)]
 pub struct ActiveFieldInstance {
     pub owner_slot: u8,
     pub key: &'static str,
     pub visual_tag: &'static str,
     pub consume_on_plunge: bool,
+    pub cast_kind: HitSkillKind,
+    pub cast_bonus: Option<(&'static str, f64)>,
+    pub weapon_stacks: u8,
+    pub link_stacks: u8,
     pub opened_combat_ms: u64,
     pub expires_combat_ms: u64,
 }
@@ -282,6 +326,11 @@ pub struct SelfPanelView<'a> {
 
 #[derive(Clone, Debug, Default)]
 pub struct PanelAccum {
+    pub cold_crit_dmg: f64,
+    pub immunity: [f64; 2],
+    pub damage_taken_pct: [f64; 5],
+    pub defense: f64,
+    pub low_hp_dmg_bonus: f64,
     pub permanent_atk_pct: f64,
     pub broken_dmg_bonus: f64,
     pub crit_rate: f64,
@@ -310,9 +359,7 @@ impl CompileView {
     }
 
     pub fn standard_attack_chain(&self, elem: Elem) -> AttackChainSpec {
-        let (atk_m, atk_p, atk_atb, segs, _, _) =
-            self.op.standard_attack_compile(self.skill_levels[0]);
-        standard_attack_chain(self.op.weapon_type, segs, atk_m, atk_p, atk_atb, elem)
+        standard_attack_chain(self.op, self.skill_levels[0], elem)
     }
 
     pub fn talent_val(&self, group_idx: usize, key: &str, default: f64) -> f64 {
@@ -321,6 +368,23 @@ impl CompileView {
             .and_then(|t| t.get(key))
             .copied()
             .unwrap_or(default)
+    }
+
+    pub fn modified_talent(&self, group: usize, slot: SkillSlotKey, key: &str) -> f64 {
+        let Some(&base) = self
+            .op
+            .talent_bb(group, self.elite)
+            .and_then(|bb| bb.get(key))
+        else {
+            return 0.0;
+        };
+        self.op
+            .potentials
+            .iter()
+            .filter(|p| p.level <= self.potential)
+            .flat_map(|p| &p.bb_mods)
+            .filter(|m| m.slot == slot && m.key == key)
+            .fold(base, |value, m| m.op.apply(value, m.value))
     }
 
     pub fn combo_base_cd_ms(&self) -> u64 {
@@ -340,6 +404,13 @@ impl CompileView {
         let base = self.op.skills.ultimate.cd.max(5.0);
         (base * 1000.0).round() as u64
     }
+}
+
+#[derive(Default)]
+pub struct IncomingModifiers {
+    pub immunity: f64,
+    pub full_hp_guard: Option<(f64, u64)>,
+    pub healing_received: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -374,6 +445,7 @@ pub struct AttackChainSpec {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ComboPromptSummary {
+    pub consumed_stacks: u8,
     pub remain_combat_ms: u64,
 }
 
@@ -504,14 +576,26 @@ pub struct WorldView<'a> {
     pub my_combo_cd_remain_ms: u64,
     pub my_ult_cd_remain_ms: u64,
     pub my_actor_busy_remain_ms: u64,
+    pub runtime_str: i32,
+    pub runtime_agi: i32,
+    pub defense: i32,
+    pub max_hp: i32,
+    pub shielded: bool,
+    pub controller_hp_ratio: f64,
+    pub target_charging: bool,
+    pub target_vuln_elem_mask: u8,
+    pub target_airborne: bool,
     pub runtime_wisd: i32,
     pub runtime_will: i32,
     pub runtime_crit_rate: f64,
     pub runtime_arts_intensity: f64,
     pub target_count: u8,
+    pub conditions: crate::combat::api::TargetConditions,
+    pub link_stacks: u8,
+    pub cast_link_stacks: u8,
     pub target_inflict_elem: Option<Elem>,
     pub target_inflict_stacks: u8,
-    pub target_last_arts_elem: Option<Elem>,
+    pub conduct_remaining_ms: u64,
     pub target_break_stacks: u8,
     pub target_staggered: bool,
     pub target_burning: bool,
@@ -520,17 +604,19 @@ pub struct WorldView<'a> {
     pub target_corrupt: bool,
     pub secondary_aura: Option<TargetAuraView>,
     pub target_fracture: bool,
-    pub target_immobilized: bool,
     pub target_slowed: bool,
-    pub target_has_phys_vuln: bool,
     pub target_attachments: &'a [TargetAttachment],
     pub active_fields: &'a [ActiveFieldInstance],
-    pub target_has_damage_pool_owned_by_me: bool,
     pub target_damage_pool_remain_ms: u64,
     pub active_combo_prompt: Option<ComboPromptSummary>,
 }
 
 impl<'a> WorldView<'a> {
+    #[inline]
+    pub const fn target_has_vuln(&self, elem: Elem) -> bool {
+        self.target_vuln_elem_mask & (1 << elem.idx()) != 0
+    }
+
     #[inline]
     pub const fn is_controlled(&self) -> bool {
         self.my_slot == self.controller_slot
@@ -558,21 +644,6 @@ impl<'a> WorldView<'a> {
         primary.saturating_add(secondary_per.saturating_mul(self.extra_target_count()))
     }
 
-    /// Number of targets currently afflicted with Burning or Corrupt (`0..=target_count`).
-    #[inline]
-    pub const fn burning_or_corrupt_target_count(&self) -> u8 {
-        let primary: u8 = if self.target_burning || self.target_corrupt {
-            1
-        } else {
-            0
-        };
-        let secondary = match self.secondary_aura {
-            Some(sec) if sec.burning || sec.corrupt => self.extra_target_count(),
-            _ => 0,
-        };
-        primary.saturating_add(secondary)
-    }
-
     #[inline]
     pub fn has_target_attachment(&self, key: &str) -> bool {
         self.target_attachments.iter().any(|a| a.key == key)
@@ -580,9 +651,7 @@ impl<'a> WorldView<'a> {
 
     #[inline]
     pub fn has_field(&self, key: &str) -> bool {
-        self.active_fields
-            .iter()
-            .any(|f| f.key == key && f.expires_combat_ms > self.combat_ms)
+        self.active_fields.iter().any(|f| f.key == key)
     }
 
     #[inline]
@@ -656,6 +725,8 @@ pub enum MoveTacticalRole {
         active: bool,
     },
     PlungeEnabler,
+    /// Completes a chain whose first derived press spent its per-round allowance.
+    ChainContinuation,
 }
 
 #[derive(Clone, Copy, Debug)]

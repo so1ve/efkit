@@ -1,12 +1,17 @@
-use crate::combat::api::{TargetStateReq, ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::api::{
+    ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, TargetStateReq,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag,
+    HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, MoveTacticalRole,
+    OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter, StartView,
+    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct State {
-    /// 1 = 断云 (100 SP, refunds 50), 2 = 追形 (50 SP Crush), 3 = 开天 (50 SP Finisher)
+    shield_ready_ms: u64,
     pub stage: u8,
     pub stage_expires_ms: u64,
 }
@@ -14,6 +19,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            shield_ready_ms: 0,
             stage: 1,
             stage_expires_ms: 0,
         }
@@ -43,6 +49,10 @@ pub struct Kit {
     vuln_rate: f64,
     vuln_dur_ms: u64,
     p3_atk_up: f64,
+    shield_ratio: f64,
+    shield_ms: u64,
+    shield_cd: u64,
+    ult_poise: f64,
     ult_cd_ms: u64,
     ult_hit1_mult: f64,
     ult_hit2_mult: f64,
@@ -65,8 +75,7 @@ impl OperatorKit for Kit {
         Self {
             attack_chain: view.standard_attack_chain(Elem::Physical),
             s1_mult: bb_val(&b1, "atk_scale", 1.5),
-            s2_mult: bb_val(&b2, "display_atk_scale", 2.0)
-                * if view.potential >= 5 { 1.1 } else { 1.0 },
+            s2_mult: 2.0 * b2["atk_scale"] + b2["atk_scale2"],
             s3_mult: bb_val(&b3, "atk_scale", 6.0),
             s3_vuln_mult: 1.0 + crush_add,
             combo_cd_ms: view.combo_base_cd_ms(),
@@ -76,6 +85,12 @@ impl OperatorKit for Kit {
             vuln_dur_ms: ((bb_val(&cbb, "duration", 16.0) + bb_val(&cbb, "extra_time", 0.0))
                 * 1000.0)
                 .round() as u64,
+            shield_ratio: view.talent_val(1, "talent_shield_hppercent", 0.0),
+            shield_ms: (view.modified_talent(1, SkillSlotKey::Combo, "talent_shield_duration")
+                * 1000.0) as u64,
+            shield_cd: (view.modified_talent(1, SkillSlotKey::Combo, "talent_shield_cd") * 1000.0)
+                as u64,
+            ult_poise: ubb["poise2"],
             p3_atk_up: bb_val(
                 &cbb,
                 "potential_addattack_effect",
@@ -116,6 +131,7 @@ impl OperatorKit for Kit {
             0
         };
         live_stage.hash(hasher);
+        hash_remain_bucket(state.shield_ready_ms, now_ms, hasher);
         hash_remain_bucket(state.stage_expires_ms, now_ms, hasher);
     }
 
@@ -195,6 +211,7 @@ impl OperatorKit for Kit {
         );
         s3.variant_key = Some("mifu_s3");
         s3.icon_kind = "battle_sub2";
+        s3.tactical_role = MoveTacticalRole::ChainContinuation;
         s3.derived_policy_key = Some("mifu_battle_chain");
         s3.ergonomics_cost = 6;
         s3.cue_hint_key = "half_sp_s3_slash";
@@ -286,32 +303,38 @@ impl OperatorKit for Kit {
             Cue::BattleStage3 => {
                 state.stage = 1;
                 state.stage_expires_ms = 0;
-                let has_vuln =
-                    view.target_staggered || view.target_fracture || view.target_has_phys_vuln;
+                let has_vuln = view.target_staggered || view.target_has_vuln(Elem::Physical);
                 let mult = self.s3_mult * if has_vuln { self.s3_vuln_mult } else { 1.0 };
-                // Classified as Other/Crush damage per official Mifu talent!
-                let hit = HitOrder::new(
-                    Elem::Physical,
-                    mult,
-                    HitSkillKind::Other,
-                    "mifu_s3",
-                    10.0,
-                );
-                fx.emit(WorldEffect::DealHit(hit));
+                let hit = HitOrder::new(Elem::Physical, mult, HitSkillKind::Other, "mifu_s3", 10.0);
+                fx.emit(WorldEffect::DealPhysicalReaction {
+                    kind: PhysAnomalyKind::Crush,
+                    hit,
+                });
             }
             Cue::ComboPunch => {
                 state.stage = 2;
                 state.stage_expires_ms = view.combat_ms + 12_000;
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln("mifu_phys_vuln",
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
+                    "mifu_phys_vuln",
                     ElemFilter::Exact(Elem::Physical),
                     self.vuln_rate,
                     self.vuln_dur_ms,
                 )));
-                if self.p3_atk_up > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk("mifu_p3_atk",
-                        self.p3_atk_up,
-                        20_000,
-                    )));
+                if self.shield_ratio > 0.0 && view.combat_ms >= state.shield_ready_ms {
+                    state.shield_ready_ms = view.combat_ms + self.shield_cd;
+                    fx.emit(WorldEffect::Shield {
+                        target: super::ShieldTarget::SelfOnly,
+                        attack: 0.0,
+                        amount: f64::from(view.max_hp) * self.shield_ratio,
+                        duration_ms: self.shield_ms,
+                    });
+                    if self.p3_atk_up > 0.0 {
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
+                            "mifu_p3_atk",
+                            self.p3_atk_up,
+                            20_000,
+                        )));
+                    }
                 }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
@@ -334,42 +357,43 @@ impl OperatorKit for Kit {
                     "mifu_ult_dash",
                     0.0,
                 )));
+                fx.emit(WorldEffect::PhysicalControl {
+                    kind: super::PhysicalControl::Launch,
+                    duration_ms: 420,
+                    forced: true,
+                    from_battle: false,
+                });
             }
             Cue::UltStrike2 => {
                 state.stage = 2;
                 state.stage_expires_ms = view.combat_ms + 12_000;
-                fx.emit(WorldEffect::ApplyPhysAnomaly {
-                    kind: PhysAnomalyKind::Break,
-                    applied_cc: true,
-                    from_battle: false,
-                    crush_mult_scale: 1.0,
-                });
                 let mut hit = HitOrder::new(
                     Elem::Physical,
                     self.ult_hit2_mult,
                     HitSkillKind::Ultimate,
                     "mifu_ult_slam",
-                    20.0,
+                    self.ult_poise,
                 );
+                hit.finishes_ultimate = true;
                 hit.is_anchor_payoff = true;
                 fx.emit(WorldEffect::DealHit(hit));
             }
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         if state.stage > 1 && state.stage_expires_ms > view.combat_ms {
             let rem = (state.stage_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Physical,
-                badge_key: if state.stage == 3 { "mifu_s3" } else { "mifu_s2" }.to_string(),
+                badge_key: if state.stage == 3 {
+                    "mifu_s3"
+                } else {
+                    "mifu_s2"
+                }
+                .to_string(),
                 icon_slot: "battle".to_string(),
                 stacks: Some(state.stage),
                 max_stacks: Some(3),

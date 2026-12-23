@@ -16,6 +16,7 @@ pub struct SquadSlotStatic {
     pub panel: CompiledSlotPanel,
     pub kit: CompiledKitEnum,
     pub plunge_mult: f64,
+    pub finisher_mult: Option<f64>,
     pub plunge_elem: Elem,
     pub accepts_sp_convert: bool,
 }
@@ -33,14 +34,26 @@ impl SquadSlotStatic {
             my_combo_cd_remain_ms: 0,
             my_ult_cd_remain_ms: 0,
             my_actor_busy_remain_ms: 0,
+            runtime_str: self.panel.report.str_val,
+            runtime_agi: self.panel.report.agi_val,
+            defense: self.panel.report.def,
+            max_hp: self.panel.report.hp,
+            shielded: false,
+            controller_hp_ratio: 1.0,
+            target_charging: false,
+            target_vuln_elem_mask: 0,
+            target_airborne: false,
             runtime_wisd: self.panel.report.wisd_val,
             runtime_will: self.panel.report.will_val,
             runtime_crit_rate: self.panel.report.crit_rate,
             runtime_arts_intensity: self.panel.arts_intensity_f64,
             target_count: 1,
+            conditions: Default::default(),
+            link_stacks: 0,
+            cast_link_stacks: 0,
             target_inflict_elem: None,
             target_inflict_stacks: 0,
-            target_last_arts_elem: None,
+            conduct_remaining_ms: 0,
             target_break_stacks: 0,
             target_staggered: false,
             target_burning: false,
@@ -49,12 +62,9 @@ impl SquadSlotStatic {
             target_corrupt: false,
             secondary_aura: None,
             target_fracture: false,
-            target_immobilized: false,
             target_slowed: false,
-            target_has_phys_vuln: false,
             target_attachments: &[],
             active_fields: &[],
-            target_has_damage_pool_owned_by_me: false,
             target_damage_pool_remain_ms: 0,
             active_combo_prompt: None,
         }
@@ -108,6 +118,7 @@ pub fn compile_squad_static(
             panel: panel.clone(),
             kit,
             plunge_mult,
+            finisher_mult: cat_op.finisher_mult(input.skill_levels[0]),
             plunge_elem,
             accepts_sp_convert,
         });
@@ -115,12 +126,14 @@ pub fn compile_squad_static(
     out
 }
 
+#[derive(Clone)]
 pub struct PreCompiledSlotTemplate {
     pub slot: u8,
     pub level: u8,
     pub operator_id: &'static str,
     pub kits_by_stance: Vec<(StanceId, CompiledKitEnum)>,
     pub plunge_mult: f64,
+    pub finisher_mult: Option<f64>,
     pub plunge_elem: Elem,
     pub accepts_sp_convert: bool,
 }
@@ -136,6 +149,7 @@ impl PreCompiledSlotTemplate {
     }
 }
 
+#[derive(Clone)]
 pub struct PreCompiledSquadTemplate {
     pub slot0_elem: Elem,
     pub slots: [Option<PreCompiledSlotTemplate>; 4],
@@ -213,6 +227,7 @@ impl PreCompiledSquadTemplate {
                 operator_id: cat_op.id.as_str(),
                 kits_by_stance,
                 plunge_mult,
+                finisher_mult: cat_op.finisher_mult(input.skill_levels[0]),
                 plunge_elem,
                 accepts_sp_convert,
             });
@@ -246,6 +261,7 @@ impl PreCompiledSquadTemplate {
                 panel: panel.clone(),
                 kit,
                 plunge_mult: tmpl.plunge_mult,
+                finisher_mult: tmpl.finisher_mult,
                 plunge_elem: tmpl.plunge_elem,
                 accepts_sp_convert: tmpl.accepts_sp_convert,
             });

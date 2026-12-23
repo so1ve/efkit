@@ -1,7 +1,12 @@
-use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind};
+use crate::combat::api::{
+    ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
+    MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter,
+    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -17,7 +22,7 @@ pub struct State {
 pub enum Cue {
     BattleRecallSmash,
     ComboThrow,
-    UltHammer,
+    UltHammer(u8),
     PickupItems,
 }
 
@@ -34,7 +39,9 @@ pub struct Kit {
     combo_atb: f64,
     combo_usp: f64,
     ult_cd_ms: u64,
-    ult_mult: f64,
+    ult_mult: [f64; 3],
+    heal: f64,
+    heal_scale: f64,
     ult_atb: f64,
     food_atb: f64,
     honey_icd_ms: u64,
@@ -47,7 +54,7 @@ impl OperatorKit for Kit {
     type Cue = Cue;
 
     fn compile(view: CompileView) -> Self {
-                let atk_elem = if view.op.skills.attack.deals_phys {
+        let atk_elem = if view.op.skills.attack.deals_phys {
             Elem::Physical
         } else {
             Elem::Natural
@@ -56,24 +63,25 @@ impl OperatorKit for Kit {
         let cbb = view.bb(SkillSlotKey::Combo, 0);
         let ubb = view.bb(SkillSlotKey::Ultimate, 0);
 
-        let base_team_up = view.talent_val(0, "atk_up", 0.0);
-        let honey_cd_sec = view.talent_val(1, "cd", 20.0);
+        let base_team_up = view.modified_talent(0, SkillSlotKey::Battle, "atk_up");
+        let honey_cd_sec = view.talent_val(1, "cd", 0.0);
 
         Self {
             attack_chain: view.standard_attack_chain(atk_elem),
             battle_base_mult: bb_val(&bbb, "atk_scale_display", 3.0),
             battle_per_weapon_mult: bb_val(&bbb, "atk_scale_per_weapon", 1.0),
             burn_dur_ms: (bb_val(&bbb, "duration_burning", 5.0) * 1000.0).round() as u64,
-            team_buff_per_stack: base_team_up + if view.potential >= 1 { 0.02 } else { 0.0 },
-            team_buff_dur_ms: if view.potential >= 1 { 25_000 } else { 15_000 },
+            team_buff_per_stack: base_team_up,
+            team_buff_dur_ms: (view.modified_talent(0, SkillSlotKey::Battle, "duration") * 1000.0)
+                as u64,
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "atk_scale", 0.7),
             combo_atb: bb_val(&cbb, "atb", 12.0),
             combo_usp: bb_val(&cbb, "usp", 5.0),
             ult_cd_ms: view.ult_cd_ms(),
-            ult_mult: bb_val(&ubb, "atk_scale", 1.6)
-                + bb_val(&ubb, "atk_scale_2", 2.0)
-                + bb_val(&ubb, "atk_scale_3", 2.4),
+            ult_mult: [ubb["atk_scale"], ubb["atk_scale_2"], ubb["atk_scale_3"]],
+            heal: ubb["heal_base"],
+            heal_scale: ubb["heal_sub_multi"],
             ult_atb: bb_val(&ubb, "atb", 30.0),
             food_atb: bb_val(&ubb, "atb_food", 10.0),
             honey_icd_ms: (honey_cd_sec * 1000.0).round() as u64,
@@ -183,7 +191,11 @@ impl OperatorKit for Kit {
             self.ult_cd_ms,
             1350,
             960,
-            [(340, Cue::UltHammer)],
+            [
+                (200, Cue::UltHammer(0)),
+                (460, Cue::UltHammer(1)),
+                (760, Cue::UltHammer(2)),
+            ],
             view.ult_block(),
         );
         ult.cue_hint_key = "hammer_sp_gain";
@@ -223,35 +235,27 @@ impl OperatorKit for Kit {
         &self,
         state: &mut Self::State,
         cue: Self::Cue,
-        _view: WorldView<'_>,
+        view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
             Cue::BattleRecallSmash => {
-                if state.weapons_on_field > 0 {
-                    state.hot_nature = (state.hot_nature + state.weapons_on_field).min(3);
-                    state.weapons_on_field = 0;
-                }
-                state.weapons_held = 3;
-                let w_cnt = state.hot_nature.min(3);
-                state.hot_nature = 0;
-
-                if w_cnt > 0 && self.team_buff_per_stack > 0.0 {
-                    self.emit_arsenal_buff(w_cnt, fx);
-                }
+                self.recover(state, state.weapons_on_field, fx);
+                let w_cnt = std::mem::take(&mut state.hot_nature);
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem: Elem::Natural,
                     from_battle: true,
-                    scope: TargetScope::Aoe,
+                    scope: TargetScope::AllTargets,
                 });
                 if w_cnt >= 3 {
                     fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                         kind: ArtsAnomalyKind::Burning,
-                        dur_ms: self.burn_dur_ms,
+                        duration: Some(self.burn_dur_ms),
                         enh_rate: 1.0,
-                        extra_levels: 0,
+                        level: 1,
                         from_battle: true,
-                        scope: TargetScope::Aoe,
+                        scope: TargetScope::AllTargets,
                     });
                 }
                 let mult = self.battle_base_mult + self.battle_per_weapon_mult * (w_cnt as f64);
@@ -268,11 +272,11 @@ impl OperatorKit for Kit {
                 state.weapons_on_field = (state.weapons_on_field + 1).min(3);
                 fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                     kind: ArtsAnomalyKind::NaturalBurst,
-                    dur_ms: 10_000,
+                    duration: None,
                     enh_rate: 1.0,
-                    extra_levels: 0,
+                    level: 1,
                     from_battle: false,
-                    scope: TargetScope::Single,
+                    scope: TargetScope::PrimaryOnly,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Natural,
@@ -290,49 +294,47 @@ impl OperatorKit for Kit {
                     source: EnergySourceTag::Combo,
                 });
             }
-            Cue::UltHammer => {
-                state.food_on_field = (state.food_on_field + 2).min(4);
-                fx.emit(WorldEffect::ApplyArtsInfliction {
-                    elem: Elem::Natural,
-                    from_battle: false,
-                    scope: TargetScope::Aoe,
-                });
+            Cue::UltHammer(i) => {
+                let last = i == 2;
                 let mut hit = HitOrder::new(
                     Elem::Natural,
-                    self.ult_mult,
+                    self.ult_mult[i as usize],
                     HitSkillKind::Ultimate,
                     "ultimate",
-                    20.0,
+                    if last { 20.0 } else { 0.0 },
                 );
-                hit.hit_segments = 3;
-                hit.is_anchor_payoff = true;
+                hit.is_anchor_payoff = last;
+                hit.finishes_ultimate = last;
                 fx.emit(WorldEffect::DealHit(hit));
+                if !last {
+                    return;
+                }
+                state.food_on_field = (state.food_on_field + 2).min(4);
+                fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
+                    elem: Elem::Natural,
+                    from_battle: false,
+                    scope: TargetScope::AllTargets,
+                });
+
                 fx.emit(WorldEffect::RecoverSkillSp {
                     sp_milli: (self.ult_atb * 1000.0).round() as i64,
                 });
             }
             Cue::PickupItems => {
                 if state.weapons_on_field > 0 {
-                    let picked = state.weapons_on_field;
-                    state.weapons_on_field = 0;
-                    state.weapons_held = (state.weapons_held + picked).min(3);
-                    state.hot_nature = (state.hot_nature + picked).min(3);
-                    if self.team_buff_per_stack > 0.0 {
-                        self.emit_arsenal_buff(state.hot_nature, fx);
-                    }
-                }
-                if state.food_on_field > 0 {
-                    let food = state.food_on_field;
-                    state.food_on_field = 0;
+                    self.recover(state, 1, fx);
+                } else if state.food_on_field > 0 {
+                    state.food_on_field -= 1;
                     fx.emit(WorldEffect::RecoverSkillSp {
-                        sp_milli: ((food as f64) * self.food_atb * 1000.0).round() as i64,
+                        sp_milli: (self.food_atb * 1000.0).round() as i64,
                     });
-                    for _ in 0..food {
-                        fx.emit(WorldEffect::TriggerHealProc {
-                            is_combo: false,
-                            target_controller_only: true,
-                        });
-                    }
+                    fx.emit(WorldEffect::Heal {
+                        target: super::HealTarget::Controller,
+                        amount: self.heal + self.heal_scale * f64::from(view.runtime_agi),
+                        extra_ratio: 0.0,
+                        source: super::HitSkillKind::Other,
+                    });
                 }
             }
         }
@@ -364,7 +366,9 @@ impl OperatorKit for Kit {
                     });
                 }
             }
-            CombatFact::TargetStaggered if view.combat_ms >= state.honey_cd_ready_ms => {
+            CombatFact::TargetStaggered | CombatFact::StaggerNodeReached
+                if self.honey_icd_ms > 0 && view.combat_ms >= state.honey_cd_ready_ms =>
+            {
                 state.food_on_field = (state.food_on_field + 1).min(4);
                 state.honey_cd_ready_ms = view.combat_ms + self.honey_icd_ms;
             }
@@ -372,12 +376,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         out.push(HudBadgeSpec {
             slot: view.my_slot,
             operator_id: Self::OP.as_char_id().to_string(),
@@ -411,12 +410,28 @@ impl OperatorKit for Kit {
 }
 
 impl Kit {
-    fn emit_arsenal_buff(&self, stacks: u8, fx: &mut ScopedEffectEmitter<'_, Cue>) {
-        let v = self.team_buff_per_stack * (stacks.min(3) as f64);
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_dmg("kay_team_spell_dmg",
-            ElemFilter::AllSpell,
-            v,
-            self.team_buff_dur_ms,
-        )));
+    fn recover(&self, state: &mut State, count: u8, fx: &mut ScopedEffectEmitter<'_, Cue>) {
+        state.weapons_on_field -= count;
+        state.weapons_held += count;
+        state.hot_nature = (state.hot_nature + count).min(3);
+        if self.team_buff_per_stack <= 0.0 {
+            return;
+        }
+        for _ in 0..count {
+            for (key, filter) in [
+                ("kay_team_spell_dmg", ElemFilter::AllSpell),
+                ("kay_team_natural_dmg", ElemFilter::Exact(Elem::Natural)),
+            ] {
+                fx.emit(WorldEffect::ApplyBuff(
+                    BuffRequest::team_dmg(
+                        key,
+                        filter,
+                        self.team_buff_per_stack,
+                        self.team_buff_dur_ms,
+                    )
+                    .with_stack_mode(super::BuffStackMode::OwnerStack { max_stacks: 3 }),
+                ));
+            }
+        }
     }
 }

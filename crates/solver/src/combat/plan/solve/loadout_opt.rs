@@ -5,13 +5,12 @@ use crate::combat::api::{
     ScenarioMode, SlotLoadoutInput, StanceId, TargetInput,
 };
 use crate::combat::build::domain::{
-    HillClimbCtx, ShortlistQuery, SlotEquipUniverse, count_charge_pieces,
-    enumerate_weapon_candidates, hill_climb_equips_exact, panel_satisfies_suit_lock,
+    HillClimbCtx, ShortlistQuery, SlotEquipUniverse, count_charge_pieces, hill_climb_equips_exact,
+    panel_satisfies_suit_lock, weapon_has_wisd_will_threshold,
 };
 use crate::combat::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel, compute_squad_panels,
 };
-use crate::combat::catalog::CATALOG;
 use crate::combat::engine::observers::SimObservers;
 use crate::combat::engine::scheduler::{
     SimStepper, SimulationResult, execute_program, execute_program_observed,
@@ -24,9 +23,18 @@ use crate::combat::plan::beam::{
     sanitize_candidate_via_dry_run, sanitize_candidate_with_sensitivity,
 };
 use crate::combat::plan::contract::TacticalHypothesis;
-use crate::combat::report::energy::compute_slot_charge_reports;
+use crate::combat::plan::scenario_primary_metric;
+use crate::combat::report::energy::{charge_target, compute_slot_charge_reports, reserve_factor};
 
-pub(super) type LoadoutOptOutcome = (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64, bool);
+pub(super) type LoadoutOptOutcome = (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoadoutPass {
+    Screen,
+    Finalist,
+    UpgradeWeapons,
+    ExactProgram,
+}
 
 pub(super) struct LoadoutOptRequest<'a> {
     pub squad_template: &'a PreCompiledSquadTemplate,
@@ -38,8 +46,7 @@ pub(super) struct LoadoutOptRequest<'a> {
     pub controller_slot: u8,
     pub raw_program: &'a [ProgramInstruction],
     pub charge_cushion: f64,
-    pub preserve_exact_program: bool,
-    pub deep_polish: bool,
+    pub pass: LoadoutPass,
 }
 
 fn slot_triggered_team_aura_suit(
@@ -156,6 +163,41 @@ fn scheduled_ults_for(sq: &[SquadSlotStatic], prog: &[ProgramInstruction]) -> [u
     })
 }
 
+// The program is fixed within a search, so completed counts compare the
+// same fraction of its instructions. Damage cannot outweigh a missing step.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub(super) enum LoadoutScore {
+    Incomplete {
+        completed: usize,
+        negative_gap: f64,
+        damage_rate: f64,
+    },
+    Complete(f64),
+}
+
+impl LoadoutScore {
+    pub(super) fn from_execution(
+        feasible: bool,
+        completed: usize,
+        charges: &[crate::combat::api::SlotChargeReport],
+        damage_rate: f64,
+    ) -> Self {
+        if feasible {
+            Self::Complete(damage_rate)
+        } else {
+            let negative_gap = charges
+                .iter()
+                .map(|cr| (cr.actual_eff - cr.required_eff).min(0.0))
+                .sum();
+            Self::Incomplete {
+                completed,
+                negative_gap,
+                damage_rate,
+            }
+        }
+    }
+}
+
 fn score_real_sim(
     req: &LoadoutOptRequest<'_>,
     inputs: &[SlotLoadoutInput],
@@ -163,58 +205,39 @@ fn score_real_sim(
     prog: &[ProgramInstruction],
     sim: &SimulationResult,
     sched_ults: &[u32; 4],
-) -> Option<f64> {
-    if sim.any_blocked && !req.preserve_exact_program {
-        return None;
-    }
-    let crs = compute_slot_charge_reports(sq, &sim.world, prog, req.scenario);
-    let has_any_primary = sq.iter().any(|s| s.role == ResolvedRole::PrimaryCore);
-    let any_primary_cast_ult = sq.iter().enumerate().any(|(i, s)| {
-        s.role == ResolvedRole::PrimaryCore && sim.world.active_slots()[i].stats.ult_casts > 0
-    });
-    for (d_idx, _s) in sq.iter().enumerate() {
-        let need_u = sched_ults[d_idx];
-        if need_u > 0
-            && sim.world.active_slots()[d_idx].stats.ult_casts < need_u
-            && !req.preserve_exact_program
-        {
+) -> Option<LoadoutScore> {
+    let crs = compute_slot_charge_reports(sq, &sim.world, prog, req.scenario, req.charge_cushion);
+    let complete = !sim.any_blocked
+        && crs.iter().all(|cr| cr.status != ChargeStatusCode::Deficit)
+        && sim
+            .world
+            .active_slots()
+            .iter()
+            .zip(sched_ults)
+            .all(|(s, &n)| s.stats.ult_casts >= n);
+    if req.pass != LoadoutPass::ExactProgram {
+        let missing_primary = req.scenario == ScenarioMode::Sustained
+            && sq.iter().any(|s| s.role == ResolvedRole::PrimaryCore)
+            && !sq
+                .iter()
+                .zip(sim.world.active_slots())
+                .any(|(s, state)| s.role == ResolvedRole::PrimaryCore && state.stats.ult_casts > 0);
+        if !complete || missing_primary {
             return None;
         }
-        if req.scenario == ScenarioMode::Sustained
-            && has_any_primary
-            && !any_primary_cast_ult
-            && !req.preserve_exact_program
-        {
-            return None;
-        }
-        if let Some(cr) = crs.get(d_idx)
-            && !req.preserve_exact_program
-        {
-            if cr.status == ChargeStatusCode::Deficit {
-                return None;
-            }
-            if req.charge_cushion > 1e-4
-                && cr.required_eff > 1.0005
-                && cr.actual_eff + 1e-4 < cr.required_eff + req.charge_cushion
-            {
-                return None;
-            }
-        }
     }
-    let el_sec = (sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
-    let base_metric = if req.scenario == ScenarioMode::Timed {
-        sim.world.total_damage / (req.horizon_ms.unwrap_or(15_000).max(1000) as f64 / 1000.0)
-    } else {
-        sim.world.total_damage / el_sec
-    };
-    let blocked_pen = if req.preserve_exact_program && sim.any_blocked {
-        let ok_cnt = sim.executed_mask.iter().filter(|&&b| b).count() as f64;
-        let tot_cnt = prog.len().max(1) as f64;
-        0.25 + 0.55 * (ok_cnt / tot_cnt)
-    } else {
-        1.0
-    };
-    Some(base_metric * blocked_pen + squad_micro_tie_bonus(sq, inputs, sim))
+    let base_metric = scenario_primary_metric(
+        req.scenario,
+        sim.world.total_damage,
+        sim.world.clock.elapsed_ms,
+    );
+    Some(LoadoutScore::from_execution(
+        complete,
+        sim.executed_mask.iter().filter(|&&ok| ok).count(),
+        &crs,
+        base_metric * reserve_factor(&crs, req.charge_cushion)
+            + squad_micro_tie_bonus(sq, inputs, sim),
+    ))
 }
 
 struct LoadoutOptCtx<'a> {
@@ -227,7 +250,7 @@ struct LoadoutOptCtx<'a> {
     probe_team_dmg: f64,
     force_stances: [Option<StanceId>; 4],
     sched_ults: [u32; 4],
-    best_score: f64,
+    best_score: LoadoutScore,
     slot_order: Vec<usize>,
     sims_counter: &'a mut u32,
 }
@@ -239,17 +262,19 @@ impl<'a> LoadoutOptCtx<'a> {
         sim: &SimulationResult,
         sim_sens: &[SlotDamageSensitivity; 4],
     ) {
-        let crs = compute_slot_charge_reports(sq, &sim.world, &self.active_prog, self.req.scenario);
+        let crs = compute_slot_charge_reports(
+            sq,
+            &sim.world,
+            &self.active_prog,
+            self.req.scenario,
+            self.req.charge_cushion,
+        );
         self.probe_team_dmg = sim.world.total_damage.max(1.0);
         for (d_idx, s) in sq.iter().enumerate() {
             let sidx = s.slot as usize;
             if sidx < 4 {
                 let r = crs.get(d_idx).map(|c| c.required_eff).unwrap_or(1.0);
-                self.req_charge_effs[sidx] = if r > 1.0005 {
-                    r + self.req.charge_cushion
-                } else {
-                    1.0
-                };
+                self.req_charge_effs[sidx] = charge_target(r, self.req.charge_cushion);
                 self.slot_sens[sidx] = sim_sens[d_idx];
                 self.slot_anom[sidx] = sim.world.active_slots()[d_idx].stats.anomaly_procs;
             }
@@ -260,7 +285,11 @@ impl<'a> LoadoutOptCtx<'a> {
         if ascent_passes == 0 {
             return;
         }
-        let per_suit_cap = if self.req.deep_polish { 2 } else { 1 };
+        let per_suit_cap = if self.req.pass != LoadoutPass::Screen {
+            2
+        } else {
+            1
+        };
         let fixed_auras_ascent = collect_team_panel_auras(&self.best_inputs);
         let init_ascent_panels = compute_squad_panels(&self.best_inputs);
         let mut ascent_sq = self
@@ -339,7 +368,7 @@ impl<'a> LoadoutOptCtx<'a> {
                         &self.active_prog,
                         &sim,
                         &self.sched_ults,
-                    ) && sc > self.best_score + 1e-5
+                    ) && sc > self.best_score
                     {
                         self.best_score = sc;
                         win_eqs = Some((eqs, sim, trial_sens, slot_panel));
@@ -382,27 +411,30 @@ impl<'a> LoadoutOptCtx<'a> {
         }
     }
 
-    fn run_hill_climb_with_mask(&mut self, slot_mask: u8) {
-        let fixed_auras = collect_team_panel_auras(&self.best_inputs);
-        let hc_panels = compute_squad_panels(&self.best_inputs);
-        let mut working_sq = self
+    fn refresh_sensitivities(&mut self) -> Vec<SquadSlotStatic> {
+        let panels = compute_squad_panels(&self.best_inputs);
+        let squad = self
             .req
             .squad_template
-            .instantiate_with_roles(&hc_panels, &self.req.hyp.roles);
-        {
-            *self.sims_counter += 1;
-            let mut hc_sens = [SlotDamageSensitivity::default(); 4];
-            let sim = execute_program_observed(
-                &working_sq,
-                self.req.target,
-                self.req.scenario,
-                self.req.horizon_ms,
-                self.req.controller_slot,
-                &self.active_prog,
-                &mut SimObservers::with_sensitivity(&mut hc_sens),
-            );
-            self.refresh_from_sim(&working_sq, &sim, &hc_sens);
-        }
+            .instantiate_with_roles(&panels, &self.req.hyp.roles);
+        *self.sims_counter += 1;
+        let mut sens = [SlotDamageSensitivity::default(); 4];
+        let sim = execute_program_observed(
+            &squad,
+            self.req.target,
+            self.req.scenario,
+            self.req.horizon_ms,
+            self.req.controller_slot,
+            &self.active_prog,
+            &mut SimObservers::with_sensitivity(&mut sens),
+        );
+        self.refresh_from_sim(&squad, &sim, &sens);
+        squad
+    }
+
+    fn run_hill_climb(&mut self) {
+        let fixed_auras = collect_team_panel_auras(&self.best_inputs);
+        let mut working_sq = self.refresh_sensitivities();
         let mut cached_eqs: [[String; 4]; 4] = std::array::from_fn(|i| {
             self.best_inputs
                 .get(i)
@@ -425,7 +457,6 @@ impl<'a> LoadoutOptCtx<'a> {
                 team_total_damage: self.probe_team_dmg,
                 force_stances: &self.force_stances,
                 req_charge_effs: &self.req_charge_effs,
-                slot_mask,
             },
             &mut self.best_inputs,
             &mut self.best_score,
@@ -468,33 +499,10 @@ impl<'a> LoadoutOptCtx<'a> {
         );
     }
 
-    /// Monotonic Weapon + Joint Equip Re-Adaptation Search (`WeaponsAndEquips`):
-    /// starts directly from the exact 1-piece-optimal `KeepWeapons` baseline so
-    /// `WeaponsAndEquips >= KeepWeapons` is strictly guaranteed, then re-climbs ONLY slots whose weapon changed.
     fn run_weapon_upgrade_and_reclimb(&mut self) {
-        let mut changed_wpn_mask = 0u8;
+        let mut changed = false;
 
-        // Refresh sensitivities before weapon search
-        {
-            let panels = compute_squad_panels(&self.best_inputs);
-            let sq = self
-                .req
-                .squad_template
-                .instantiate_with_roles(&panels, &self.req.hyp.roles);
-            *self.sims_counter += 1;
-            let mut wpn_sens = [SlotDamageSensitivity::default(); 4];
-            let sim = execute_program_observed(
-                &sq,
-                self.req.target,
-                self.req.scenario,
-                self.req.horizon_ms,
-                self.req.controller_slot,
-                &self.active_prog,
-                &mut SimObservers::with_sensitivity(&mut wpn_sens),
-            );
-            self.refresh_from_sim(&sq, &sim, &wpn_sens);
-        }
-
+        self.refresh_sensitivities();
         let slot_order = self.slot_order.clone();
         for &slot_idx in &slot_order {
             if self.best_inputs[slot_idx].weapon_locked {
@@ -503,25 +511,18 @@ impl<'a> LoadoutOptCtx<'a> {
             let Some(univ) = self.req.hyp.universes[slot_idx].as_deref() else {
                 continue;
             };
-            let Some(cat_op) = CATALOG.resolve_operator(self.best_inputs[slot_idx].operator_key())
-            else {
-                continue;
-            };
-            let w_cands = enumerate_weapon_candidates(
-                cat_op,
-                &self.best_inputs[slot_idx],
-                self.req.gear_scope,
-                self.req.hyp.roles[slot_idx] == ResolvedRole::PureSupport,
-            );
-            if w_cands.len() <= 1 {
+            if univ.weapon_ids.len() <= 1 {
                 continue;
             }
 
             let auras = collect_team_panel_auras(&self.best_inputs);
             let orig_wid = &self.best_inputs[slot_idx].weapon_id;
             let orig_eqs = &self.best_inputs[slot_idx].equip_ids;
-            let trial_wids: Vec<String> =
-                w_cands.into_iter().filter(|wid| wid != orig_wid).collect();
+            let trial_wids: Vec<_> = univ
+                .weapon_ids
+                .iter()
+                .filter(|wid| *wid != orig_wid)
+                .collect();
 
             let base_inputs = &self.best_inputs;
             let req = self.req;
@@ -533,40 +534,48 @@ impl<'a> LoadoutOptCtx<'a> {
             let active_prog = &self.active_prog;
             let sched_ults = &self.sched_ults;
 
-            let evals = crate::par_map(&trial_wids, |wid| {
-                let mut adapted_eqs =
-                    univ.shortlist_feasible_tuples_by_sensitivity(&ShortlistQuery {
-                        base_slot: &base_inputs[slot_idx],
-                        weapon_id: wid,
-                        req_eff,
-                        role: req.hyp.roles[slot_idx],
-                        sens,
-                        anomaly_procs: anom,
-                        team_total_damage: team_dmg,
-                        team_auras: &auras,
-                        force_stance,
-                        per_suit_cap: 1,
-                    });
-                adapted_eqs.truncate(1);
-                if adapted_eqs.is_empty() {
-                    adapted_eqs.push(orig_eqs.clone());
-                }
+            let evals = crate::par_map(&trial_wids, |&wid| {
+                let adapted_eqs = univ.shortlist_feasible_tuples_by_sensitivity(&ShortlistQuery {
+                    base_slot: &base_inputs[slot_idx],
+                    weapon_id: wid,
+                    req_eff,
+                    role: req.hyp.roles[slot_idx],
+                    sens,
+                    anomaly_procs: anom,
+                    team_total_damage: team_dmg,
+                    team_auras: &auras,
+                    force_stance,
+                    per_suit_cap: 1,
+                });
+                let adapted_cap = if weapon_has_wisd_will_threshold(wid) {
+                    2
+                } else {
+                    1
+                };
+                let choices = std::iter::once(orig_eqs.clone()).chain(
+                    adapted_eqs
+                        .into_iter()
+                        .filter(|eq| eq != orig_eqs)
+                        .take(adapted_cap),
+                );
 
                 let mut trial_inputs = base_inputs.clone();
                 trial_inputs[slot_idx].weapon_id.clone_from(wid);
                 let mut local_sims = 0u32;
-                let mut scored = Vec::with_capacity(adapted_eqs.len());
-                for eqs in adapted_eqs {
+                let mut scored = Vec::with_capacity(1 + adapted_cap);
+                for eqs in choices {
                     trial_inputs[slot_idx].equip_ids = eqs.clone();
-                    if let Some(p) = compute_single_slot_panel(&trial_inputs[slot_idx], &auras) {
-                        if !panel_satisfies_suit_lock(&trial_inputs[slot_idx], &p) {
-                            continue;
-                        }
-                        if p.report.ult_charge_eff + 1e-4 < req_eff && !req.preserve_exact_program {
-                            continue;
-                        }
-                    }
                     let panels = compute_squad_panels(&trial_inputs);
+                    let Some(p) = &panels[slot_idx] else {
+                        continue;
+                    };
+                    if !panel_satisfies_suit_lock(&trial_inputs[slot_idx], p)
+                        || p.report.stance_id != req.hyp.stances[slot_idx]
+                        || (req.pass != LoadoutPass::ExactProgram
+                            && p.report.ult_charge_eff + 1e-4 < req_eff - req.charge_cushion)
+                    {
+                        continue;
+                    }
                     let sq = req
                         .squad_template
                         .instantiate_with_roles(&panels, &req.hyp.roles);
@@ -592,7 +601,7 @@ impl<'a> LoadoutOptCtx<'a> {
             for (local_sims, scored) in evals {
                 *self.sims_counter += local_sims;
                 for (sc, wid, eqs) in scored {
-                    if sc > self.best_score + 1e-5 {
+                    if sc > self.best_score {
                         self.best_score = sc;
                         best_wpn_choice = Some((wid, eqs));
                     }
@@ -602,12 +611,14 @@ impl<'a> LoadoutOptCtx<'a> {
             if let Some((w_id, w_eq)) = best_wpn_choice {
                 self.best_inputs[slot_idx].weapon_id = w_id;
                 self.best_inputs[slot_idx].equip_ids = w_eq;
-                changed_wpn_mask |= 1u8 << slot_idx;
+                changed = true;
             }
         }
 
-        if changed_wpn_mask != 0 {
-            self.run_hill_climb_with_mask(changed_wpn_mask);
+        if changed {
+            self.refresh_sensitivities();
+            self.run_coordinate_ascent_passes(2);
+            self.run_hill_climb();
         }
     }
 
@@ -626,7 +637,7 @@ impl<'a> LoadoutOptCtx<'a> {
             self.req.controller_slot,
             &self.active_prog,
         );
-        if !self.req.preserve_exact_program && fin_sim.any_blocked {
+        if self.req.pass != LoadoutPass::ExactProgram && fin_sim.any_blocked {
             let (clean_p, clean_s) = sanitize_candidate_via_dry_run(
                 &fin_sq,
                 self.req.target,
@@ -635,42 +646,44 @@ impl<'a> LoadoutOptCtx<'a> {
                 self.req.controller_slot,
                 self.active_prog,
             );
-            let dps = clean_s.world.total_damage
-                / ((clean_s.world.clock.elapsed_ms.max(500) as f64) / 1000.0);
-            return (self.best_inputs, clean_p, dps * 0.25, false);
+            let metric = scenario_primary_metric(
+                self.req.scenario,
+                clean_s.world.total_damage,
+                clean_s.world.clock.elapsed_ms,
+            );
+            return (self.best_inputs, clean_p, metric * 0.25);
         }
         let sched_ults = scheduled_ults_for(&fin_sq, &self.active_prog);
-        let fin_valid = score_real_sim(
+        let score = score_real_sim(
             self.req,
             &self.best_inputs,
             &fin_sq,
             &self.active_prog,
             &fin_sim,
             &sched_ults,
-        )
-        .is_some();
-        let raw_dps = fin_sim.world.total_damage
-            / ((fin_sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0);
-        let fin_dps = if fin_valid || self.req.preserve_exact_program {
-            raw_dps
-        } else {
-            raw_dps * 0.25
-        };
-        let prog_unmodified = self.active_prog.len() == self.req.raw_program.len();
-
+        );
         (
             self.best_inputs,
             self.active_prog,
-            fin_dps,
-            fin_valid && prog_unmodified,
+            screen_score(self.req.scenario, score, &fin_sim),
         )
     }
 }
 
-/// Optimizes equipment (and weapons when `gear_scope == WeaponsAndEquips`, with strict monotonic
-/// `KeepWeapons` lower bound!) for a candidate `raw_program`.
-/// When `deep_polish == true`, runs multi-pass coordinate ascent + exact 1-piece & off-piece-shift
-/// hill climbing to convergence.
+fn screen_score(
+    scenario: ScenarioMode,
+    score: Option<LoadoutScore>,
+    sim: &SimulationResult,
+) -> f64 {
+    match score {
+        Some(LoadoutScore::Complete(score)) => score,
+        _ => {
+            scenario_primary_metric(scenario, sim.world.total_damage, sim.world.clock.elapsed_ms)
+                * 0.25
+        }
+    }
+}
+
 pub(super) fn optimize_loadout_for_program(
     req: &LoadoutOptRequest<'_>,
     sims_counter: &mut u32,
@@ -684,7 +697,7 @@ pub(super) fn optimize_loadout_for_program(
             .squad_template
             .instantiate_with_roles(&panels, &req.hyp.roles);
         *sims_counter += 1;
-        let (prog, sim) = if req.preserve_exact_program {
+        let (prog, sim) = if req.pass == LoadoutPass::ExactProgram {
             (
                 req.raw_program.to_vec(),
                 execute_program(
@@ -706,8 +719,15 @@ pub(super) fn optimize_loadout_for_program(
                 req.raw_program.to_vec(),
             )
         };
-        let dps = sim.world.total_damage / ((sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0);
-        return (best_inputs, prog, dps, !sim.any_blocked);
+        let score = score_real_sim(
+            req,
+            &best_inputs,
+            &sq,
+            &prog,
+            &sim,
+            &scheduled_ults_for(&sq, &prog),
+        );
+        return (best_inputs, prog, screen_score(req.scenario, score, &sim));
     }
 
     // 1. Virtual-charge probe on realistic 0-charge 3pc baseline to extract exact per-slot
@@ -726,8 +746,13 @@ pub(super) fn optimize_loadout_for_program(
         req.raw_program,
         [3.0; 4],
     );
-    let probe_charge =
-        compute_slot_charge_reports(&base_sq, &probe_sim.world, req.raw_program, req.scenario);
+    let probe_charge = compute_slot_charge_reports(
+        &base_sq,
+        &probe_sim.world,
+        req.raw_program,
+        req.scenario,
+        req.charge_cushion,
+    );
 
     let mut req_charge_effs = [1.0_f64; 4];
     let mut slot_sens = [SlotDamageSensitivity::default(); 4];
@@ -739,11 +764,7 @@ pub(super) fn optimize_loadout_for_program(
                 .get(d_idx)
                 .map(|c| c.required_eff)
                 .unwrap_or(1.0);
-            req_charge_effs[sidx] = if raw_req > 1.0005 {
-                raw_req + req.charge_cushion
-            } else {
-                1.0
-            };
+            req_charge_effs[sidx] = charge_target(raw_req, req.charge_cushion);
             slot_sens[sidx] = probe_sens[d_idx];
             slot_anom[sidx] = probe_sim.world.active_slots()[d_idx].stats.anomaly_procs;
         }
@@ -758,9 +779,7 @@ pub(super) fn optimize_loadout_for_program(
         }
     });
 
-    let warm_wpn_only = req.gear_scope == GearScope::WeaponsAndEquips
-        && req.deep_polish
-        && !req.preserve_exact_program;
+    let warm_wpn_only = req.pass == LoadoutPass::UpgradeWeapons;
 
     // Pre-seed each unlocked slot with its top sensitivity-ranked charge-feasible 3+1 tuple
     // (skipped when `warm_wpn_only`, where `hyp.seed_inputs` is already the converged `KeepWeapons` winner!)
@@ -791,6 +810,28 @@ pub(super) fn optimize_loadout_for_program(
         }
     }
 
+    // Realize charge borrowed by the beam before the dry run can drop an
+    // ultimate. Keep the incumbent weapon if it already meets the requirement.
+    if req.gear_scope == GearScope::WeaponsAndEquips
+        && !warm_wpn_only
+        && req.pass != LoadoutPass::ExactProgram
+    {
+        let auras = collect_team_panel_auras(&best_inputs);
+        for (i, slot) in best_inputs.iter_mut().enumerate().take(4) {
+            let Some(u) = req.hyp.universes[i].as_ref() else {
+                continue;
+            };
+            if u.max_charge_loadout.weapon_id != slot.weapon_id
+                && req_charge_effs[i] > 1.0005
+                && let Some(panel) = compute_single_slot_panel(slot, &auras)
+                && panel.report.ult_charge_eff + 1e-4 < req_charge_effs[i]
+                && u.charge_envelope.max_eff > panel.report.ult_charge_eff
+            {
+                slot.clone_from(&u.max_charge_loadout);
+            }
+        }
+    }
+
     // Establish sanitized active program on the charge-adapted squad
     let init_panels = compute_squad_panels(&best_inputs);
     let init_sq = req
@@ -798,7 +839,7 @@ pub(super) fn optimize_loadout_for_program(
         .instantiate_with_roles(&init_panels, &req.hyp.roles);
     *sims_counter += 1;
     let mut init_sens = [SlotDamageSensitivity::default(); 4];
-    let (active_prog, init_sim) = if req.preserve_exact_program {
+    let (active_prog, init_sim) = if req.pass == LoadoutPass::ExactProgram {
         (
             req.raw_program.to_vec(),
             execute_program_observed(
@@ -832,9 +873,10 @@ pub(super) fn optimize_loadout_for_program(
         &init_sim,
         &sched_ults,
     )
-    .unwrap_or_else(|| {
-        let el_sec = (init_sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
-        (init_sim.world.total_damage / el_sec) * 0.20
+    .unwrap_or(LoadoutScore::Incomplete {
+        completed: 0,
+        negative_gap: f64::NEG_INFINITY,
+        damage_rate: 0.0,
     });
 
     // Order slots: PureSupport (back -> front) -> SubCore -> PrimaryCore
@@ -867,7 +909,7 @@ pub(super) fn optimize_loadout_for_program(
     // 2. Multi-Suit Coordinate Ascent (`KeepWeapons` baseline first!)
     let ascent_passes = if warm_wpn_only {
         0
-    } else if req.deep_polish {
+    } else if req.pass != LoadoutPass::Screen {
         2
     } else {
         1
@@ -875,12 +917,17 @@ pub(super) fn optimize_loadout_for_program(
     ctx.run_coordinate_ascent_passes(ascent_passes);
 
     // 3. Exact 1-Piece Swap & Suit-Preserving Off-Piece-Shift Hill Climbing (`KeepWeapons` baseline)
-    if req.deep_polish && !warm_wpn_only {
-        ctx.run_hill_climb_with_mask(0x0F);
+    if req.pass != LoadoutPass::Screen && !warm_wpn_only {
+        ctx.run_hill_climb();
     }
 
     // 4. Monotonic Weapon + Joint Equip Re-Adaptation Search (`WeaponsAndEquips`)
-    if req.gear_scope == GearScope::WeaponsAndEquips && req.deep_polish {
+    if req.gear_scope == GearScope::WeaponsAndEquips
+        && matches!(
+            req.pass,
+            LoadoutPass::UpgradeWeapons | LoadoutPass::ExactProgram
+        )
+    {
         ctx.run_weapon_upgrade_and_reclimb();
     }
 

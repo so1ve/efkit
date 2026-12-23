@@ -1,15 +1,15 @@
 use crate::combat::api::{
-    ActorActionSpan, CinematicSpan, CueConditionKind, InstructionActionKind, MoveBlockReason,
-    ProgramInstruction, ScenarioMode, SectionKind, TargetStateReq,
+    ActorActionSpan, CinematicSpan, ComboTriggerKind, CueConditionKind, InstructionActionKind,
+    MoveBlockReason, ProgramInstruction, TargetStateReq,
 };
 use crate::combat::engine::observers::{ExecutedCueRecord, SimObservers};
 use crate::combat::engine::reactions::on_skill_cast_start;
-use crate::combat::engine::world::{MAX_SP_MILLI, SquadSlotStatic, WorldState};
+use crate::combat::engine::world::{SquadSlotStatic, WorldState};
 use crate::combat::operators::{
-    CombatFact, HitSkillKind, InlineCues, MoveBlock, MoveDescriptor, MoveList, MoveTacticalRole,
+    HitSkillKind, InlineCues, MoveBlock, MoveDescriptor, MoveList, MoveTacticalRole,
 };
 
-use super::effects::CueEffectBatch;
+use super::effects::CastContext;
 use super::hold::{snapshot_covered_buffs, snapshot_enemy_badges, snapshot_ult_pct};
 use super::stepper::{EventPayload, SchedulerCtx, SimStepper};
 
@@ -19,7 +19,9 @@ pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveD
     let block = if !is_ctrl {
         Some(MoveBlock::RequiresOnFieldController)
     } else if !has_plunge_field {
-        Some(MoveBlock::NeedsField { key: "water_field" })
+        Some(MoveBlock::NeedsField {
+            key: "plunge_field",
+        })
     } else {
         None
     };
@@ -27,10 +29,11 @@ pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveD
     MoveDescriptor {
         action: InstructionActionKind::Plunge,
         form_id: "plunge",
+        form_aliases: &[],
         action_key: "plunge",
         variant_key: None,
         icon_kind: "plunge",
-        cue_hint_key: "plunge_water_field",
+        cue_hint_key: "plunge_field",
         visual_tag: "",
         elem_hint: None,
         sp_cost_milli: 0,
@@ -40,6 +43,7 @@ pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveD
         starts_ult_cd_ms: None,
         can_off_field: false,
         preserves_controller_chain: false,
+        continues_controller_swing: false,
         cinematic_stop_ms: 0,
         actor_occupy_combat_ms: 820,
         input_lock_elapsed_ms: 170,
@@ -47,6 +51,10 @@ pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveD
         ergonomics_cost: 6,
         consumes_team_reaction_for_self: false,
         waits_for_inflight_damage: false,
+        opens_damage_pool: false,
+        guards_controller: false,
+        counter: None,
+        counts_as_combo: false,
         tactical_role: MoveTacticalRole::Normal,
         block,
         cues: InlineCues::empty(),
@@ -74,18 +82,9 @@ fn find_matching_move(
     let is_explicit_derived =
         !raw_form.is_empty() && !matches!(raw_form, "battle" | "combo" | "ult");
     if is_explicit_derived {
-        let matches_form = |fid: &str| -> bool {
-            fid == raw_form
-                || (matches!(raw_form, "toggle" | "cancel") && fid.ends_with("_cancel"))
-                || (raw_form == "hunt" && fid.ends_with("_hunt"))
-                || (raw_form == "detonate"
-                    && (fid.ends_with("_detonate") || fid.ends_with("_cancel")))
-        };
-        return list
-            .items
-            .iter()
-            .copied()
-            .find(|m| m.action == inst.action && matches_form(m.form_id));
+        return list.items.iter().copied().find(|m| {
+            m.action == inst.action && (m.form_id == raw_form || m.form_aliases.contains(&raw_form))
+        });
     }
     let norm_form = raw_form;
 
@@ -247,9 +246,7 @@ impl<'a> SimStepper<'a> {
     ) -> bool {
         let squad = self.ctx.squad;
         let horizon_combat_ms = self.ctx.horizon_combat_ms;
-
-        self.world.in_burst_section =
-            inst.section == SectionKind::BurstPayoff || self.scenario == ScenarioMode::HotBurst;
+        self.last_policy_start = None;
 
         if let Some(h) = horizon_combat_ms
             && self.world.clock.combat_ms >= h
@@ -348,6 +345,7 @@ impl<'a> SimStepper<'a> {
                 false
             }
             Ok(mv) => {
+                self.last_policy_start = mv.policy_start();
                 self.execute_resolved_move(prog_idx, slot_idx, mv, observers);
                 true
             }
@@ -393,6 +391,10 @@ impl<'a> SimStepper<'a> {
                 .ensure_controller_attacking(&self.world, observers.trace_mut());
 
             let now_cb = self.world.clock.combat_ms;
+            if horizon_combat_ms.is_some_and(|h| now_cb >= h) {
+                chosen_move = Err(Some(MoveBlockReason::HorizonExceeded));
+                break;
+            }
             let now_el = self.world.clock.elapsed_ms;
             let input_ready = now_el >= self.ctx.next_input_ready_elapsed_ms;
             let actor_ready = now_cb >= self.world.active_slots()[slot_idx].actor_busy_until_ms;
@@ -464,7 +466,7 @@ impl<'a> SimStepper<'a> {
                 ) && !pending_active
                 {
                     let block = mv_opt.as_ref().and_then(|m| m.block);
-                    let can_just_wait_cd = (inst.action == InstructionActionKind::Combo
+                    let can_wait_for_event = (inst.action == InstructionActionKind::Combo
                         && matches!(
                             block,
                             Some(
@@ -474,9 +476,20 @@ impl<'a> SimStepper<'a> {
                             )
                         )
                         && self.world.active_prompt_for_slot(slot_idx as u8).is_some())
-                        || matches!(block, Some(MoveBlock::ActorBusy { .. }));
+                        || matches!(block, Some(MoveBlock::ActorBusy { .. }))
+                        || (self.world.target.conditions.enemy_attacks
+                            && matches!(
+                                block,
+                                Some(MoveBlock::MissingComboPrompt {
+                                    trigger: ComboTriggerKind::ReactiveAllyHit
+                                        | ComboTriggerKind::ReactiveEnemyCharge
+                                        | ComboTriggerKind::ReactiveEnemyAttack
+                                        | ComboTriggerKind::ReactiveAllyLowHp,
+                                    ..
+                                })
+                            ));
 
-                    if !can_just_wait_cd {
+                    if !can_wait_for_event {
                         let cue_waits_for_chain = if matches!(
                             inst.cue,
                             CueConditionKind::AfterFinalStrike
@@ -629,28 +642,22 @@ impl<'a> SimStepper<'a> {
         let is_ctrl = self.world.current_controller_slot() as usize == slot_idx;
         let is_off_field = !is_ctrl && mv.can_off_field;
 
-        if is_ctrl {
+        if is_ctrl && !mv.continues_controller_swing {
             self.ctx
                 .cancel_controller_swing(!mv.preserves_controller_chain, observers.trace_mut());
         }
 
-        let mut gross_minus_coupon = mv.sp_cost_milli.max(0);
-        if gross_minus_coupon > 0 {
-            self.world.sp_milli = (self.world.sp_milli - gross_minus_coupon).max(0);
-            self.world.sp_consumed_total_milli += gross_minus_coupon;
-
+        let cost = mv.sp_cost_milli.max(0);
+        let convertible_sp = self.world.spend_sp(cost);
+        if cost > 0 {
             let my_elem = squad[slot_idx].panel.report.element;
-            if let Some(cpos) = self.world.sp_coupons.iter().position(|c| {
-                c.owner_slot != slot_idx as u8
-                    && c.expires_combat_ms > press_cb
+            if let Some(pos) = self.world.sp_coupons.iter().position(|c| {
+                c.expires_combat_ms > press_cb
                     && (c.elem_mask & (1u8 << my_elem.idx())) != 0
-                    && gross_minus_coupon >= c.min_cost_milli
+                    && cost >= c.min_cost_milli
             }) {
-                let coupon = self.world.sp_coupons.remove(cpos);
-                let refund = coupon.refund_milli.min(gross_minus_coupon);
-                gross_minus_coupon -= refund;
-                self.world.sp_consumed_total_milli -= refund;
-                self.world.sp_milli = (self.world.sp_milli + refund).min(MAX_SP_MILLI);
+                let coupon = self.world.sp_coupons.remove(pos);
+                self.world.refund_sp(coupon.refund_milli.min(cost));
             }
         }
 
@@ -670,7 +677,11 @@ impl<'a> SimStepper<'a> {
                 (eff_ms * 100.0).round() as u64;
         }
 
-        let cast_kind = match mv.action {
+        let cast_kind = match if mv.counts_as_combo {
+            InstructionActionKind::Combo
+        } else {
+            mv.action
+        } {
             InstructionActionKind::Battle => {
                 self.world.active_slots_mut()[slot_idx].stats.battle_casts += 1;
                 HitSkillKind::Battle
@@ -688,6 +699,24 @@ impl<'a> SimStepper<'a> {
             InstructionActionKind::Plunge | InstructionActionKind::Pickup => HitSkillKind::Attack,
             InstructionActionKind::Hold => HitSkillKind::Other,
         };
+        let cast = CastContext::begin(
+            &mut self.world,
+            slot_idx as u8,
+            cast_kind,
+            squad[slot_idx].panel.weapon_passive,
+        );
+        if let Some(trace) = observers.trace_mut() {
+            if cast.link_stacks > 0 {
+                trace.close_buff_span("link", None, self.world.clock);
+            }
+            if let Some((key, _)) = cast.bonus {
+                trace.close_buff_span(
+                    key,
+                    Some(self.world.formation_slot(slot_idx as u8)),
+                    self.world.clock,
+                );
+            }
+        }
         if matches!(
             cast_kind,
             HitSkillKind::Battle | HitSkillKind::Combo | HitSkillKind::Ultimate
@@ -715,29 +744,12 @@ impl<'a> SimStepper<'a> {
             }
         }
 
-        if mv.action == InstructionActionKind::Combo {
-            self.ctx.process_effects_and_facts(
-                &mut self.world,
-                CueEffectBatch {
-                    origin_slot: slot_idx,
-                    program_index: Some(prog_idx),
-                    cast_kind: HitSkillKind::Combo,
-                    pending_sp_convert_milli: 0,
-                    effects: Vec::new(),
-                },
-                observers,
-            );
-            self.ctx.broadcast_facts(
-                &mut self.world,
-                vec![CombatFact::AllyComboExecuted {
-                    source_slot: slot_idx as u8,
-                }],
-                observers,
-            );
+        if cast_kind == HitSkillKind::Combo {
+            self.world.active_slots_mut()[slot_idx].combo_hit_pending = true;
         }
 
         if let Some((cin_start_el, cin_end_el)) =
-            self.world.clock.apply_cinematic_stop(mv.cinematic_stop_ms)
+            self.world.apply_cinematic_stop(mv.cinematic_stop_ms)
             && let Some(trace) = observers.trace_mut()
         {
             self.ctx
@@ -753,6 +765,25 @@ impl<'a> SimStepper<'a> {
         }
 
         let occupy_cb = mv.actor_occupy_combat_ms as u64;
+        if mv.guards_controller {
+            self.ctx.guard_until_ms[slot_idx] = press_cb + occupy_cb;
+            self.ctx.counters.retain(|(i, _)| *i != slot_idx);
+            if let Some(cue) = mv.counter {
+                self.ctx.counters.push((
+                    slot_idx,
+                    EventPayload::OperatorCue {
+                        slot: slot_idx as u8,
+                        cue,
+                        program_index: Some(prog_idx),
+                        cast,
+                        opens_damage_pool: false,
+                        pending_sp_convert_milli: 0,
+                        drains_tail: true,
+                        named_timer: None,
+                    },
+                ));
+            }
+        }
         self.world.active_slots_mut()[slot_idx].actor_busy_until_ms = press_cb + occupy_cb;
         self.ctx.next_input_ready_elapsed_ms =
             self.world.clock.elapsed_ms + (mv.input_lock_elapsed_ms as u64);
@@ -792,8 +823,9 @@ impl<'a> SimStepper<'a> {
                         slot: slot_idx as u8,
                         cue,
                         program_index: Some(prog_idx),
-                        cast_kind,
-                        pending_sp_convert_milli: if cidx == 0 { gross_minus_coupon } else { 0 },
+                        cast,
+                        opens_damage_pool: mv.opens_damage_pool && cidx == 0,
+                        pending_sp_convert_milli: if cidx == 0 { convertible_sp } else { 0 },
                         drains_tail: true,
                         named_timer: None,
                     },

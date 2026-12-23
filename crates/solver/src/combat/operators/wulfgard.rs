@@ -1,17 +1,22 @@
 use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
+    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor,
+    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
+    WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct State;
+pub struct State {
+    fang_end: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
-    BattleShot,
+    BattleShot(u8),
     ComboGrenade,
-    UltWolfRage,
+    UltWolfRage(u8),
 }
 
 #[derive(Clone)]
@@ -21,6 +26,9 @@ pub struct Kit {
     consume_battle_mult: f64,
     consume_sp_return: f64,
     fang_fire_dmg: f64,
+    fang_ms: u64,
+    shot_poise: f64,
+    ult_poise: f64,
     combo_cd_ms: u64,
     combo_mult: f64,
     combo_usp: f64,
@@ -41,20 +49,26 @@ impl OperatorKit for Kit {
 
         let fang_dmg = view.talent_val(0, "add", 0.0);
         let ret_sp = view.talent_val(1, "returnskillpower", 0.0)
-            + bb_val(&bbb, "potential_skillpower", 0.0);
+            + if view.op.talent_bb(1, view.elite).is_some() {
+                bb_val(&bbb, "potential_skillpower", 0.0)
+            } else {
+                0.0
+            };
 
         Self {
             attack_chain: view.standard_attack_chain(Elem::Fire),
-            base_battle_mult: bb_val(&bbb, "display_atk_scale", 2.3),
-            consume_battle_mult: bb_val(&bbb, "display_atk_scale", 2.3)
-                + bb_val(&bbb, "atk_scale_plus", 8.5),
+            base_battle_mult: bbb["atk_scale"],
+            consume_battle_mult: bbb["atk_scale_plus"],
+            shot_poise: bbb["poise_first_bullet"],
+            ult_poise: ubb["poise"],
+            fang_ms: (view.talent_val(0, "duration", 0.0) * 1000.0) as u64,
             consume_sp_return: ret_sp,
             fang_fire_dmg: fang_dmg,
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "atk_scale", 1.35),
             combo_usp: bb_val(&cbb, "usp", 10.0),
             ult_cd_ms: view.ult_cd_ms(),
-            ult_mult: bb_val(&ubb, "display_atk_scale", 3.6),
+            ult_mult: ubb["atk_scale"],
             potential: view.potential,
         }
     }
@@ -72,7 +86,7 @@ impl OperatorKit for Kit {
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
-        State
+        State::default()
     }
 
     fn describe_moves(
@@ -92,7 +106,7 @@ impl OperatorKit for Kit {
             100_000,
             280,
             780,
-            Cue::BattleShot,
+            Cue::BattleShot(1),
             view.sp_block(100_000),
         );
         // Critical rule: when target has Burning/Conduct, casting Wolfgard's battle consumes it!
@@ -127,7 +141,7 @@ impl OperatorKit for Kit {
             self.ult_cd_ms,
             1250,
             800,
-            [(280, Cue::UltWolfRage)],
+            [(0, Cue::UltWolfRage(0))],
             view.ult_block(),
         );
         ult.cue_hint_key = "force_burning";
@@ -138,15 +152,27 @@ impl OperatorKit for Kit {
 
     fn resolve_cue(
         &self,
-        _state: &mut Self::State,
+        state: &mut Self::State,
         cue: Self::Cue,
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         match cue {
-            Cue::BattleShot => {
+            Cue::BattleShot(n) => {
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    Elem::Fire,
+                    self.base_battle_mult,
+                    HitSkillKind::Battle,
+                    "battle",
+                    self.shot_poise,
+                )));
+                if n < 3 {
+                    fx.schedule_cue(120, Cue::BattleShot(n + 1));
+                    return;
+                }
                 if view.target_burning || view.target_conduct_level > 0 {
                     fx.emit(WorldEffect::ConsumeArtsAnomalies {
+                        scope: TargetScope::PrimaryOnly,
                         burning: view.target_burning,
                         conduct: view.target_conduct_level > 0,
                         frozen: false,
@@ -157,11 +183,13 @@ impl OperatorKit for Kit {
                             sp_milli: (self.consume_sp_return * 1000.0).round() as i64,
                         });
                     }
-                    if self.potential >= 3 && self.fang_fire_dmg > 0.0 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::other_allies_dmg("wulfgard_team_fire",
+                    if self.potential >= 3 && state.fang_end > view.combat_ms {
+                        self.refresh_fang(state, view, fx);
+                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::other_allies_dmg(
+                            "wulfgard_team_fire",
                             ElemFilter::Exact(Elem::Fire),
                             self.fang_fire_dmg * 0.5,
-                            10_000,
+                            self.fang_ms,
                         )));
                     }
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
@@ -169,28 +197,23 @@ impl OperatorKit for Kit {
                         self.consume_battle_mult,
                         HitSkillKind::Battle,
                         "wulfgard_battle_consume",
-                        10.0,
+                        5.0,
                     )));
                 } else {
                     fx.emit(WorldEffect::ApplyArtsInfliction {
+                        reaction_override: None,
                         elem: Elem::Fire,
                         from_battle: true,
-                        scope: TargetScope::Single,
+                        scope: TargetScope::PrimaryOnly,
                     });
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
-                        Elem::Fire,
-                        self.base_battle_mult,
-                        HitSkillKind::Battle,
-                        "battle",
-                        5.0,
-                    )));
                 }
             }
             Cue::ComboGrenade => {
                 fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
                     elem: Elem::Fire,
                     from_battle: false,
-                    scope: TargetScope::Aoe,
+                    scope: TargetScope::AllTargets,
                 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Fire,
@@ -205,34 +228,43 @@ impl OperatorKit for Kit {
                     source: EnergySourceTag::Combo,
                 });
             }
-            Cue::UltWolfRage => {
-                if self.potential >= 5 {
-                    fx.emit(WorldEffect::ScaleSelfComboCdRemaining { keep_ratio: 0.0 });
+            Cue::UltWolfRage(n) => {
+                if n == 0 {
+                    if self.potential >= 5 {
+                        fx.emit(WorldEffect::ScaleSelfComboCdRemaining { keep_ratio: 0.0 });
+                    }
+                    fx.schedule_cue(160, Cue::UltWolfRage(1));
+                    return;
                 }
-                fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
-                    kind: ArtsAnomalyKind::Burning,
-                    dur_ms: 5_000,
-                    enh_rate: 1.0,
-                    extra_levels: 0,
-                    from_battle: false,
-                    scope: TargetScope::Aoe,
-                });
                 let mut hit = HitOrder::new(
                     Elem::Fire,
                     self.ult_mult,
                     HitSkillKind::Ultimate,
                     "ultimate",
-                    15.0,
+                    self.ult_poise,
                 );
                 hit.is_anchor_payoff = true;
+                hit.finishes_ultimate = n == 5;
                 fx.emit(WorldEffect::DealHit(hit));
+                if n < 5 {
+                    fx.schedule_cue(140, Cue::UltWolfRage(n + 1));
+                } else {
+                    fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
+                        kind: ArtsAnomalyKind::Burning,
+                        duration: None,
+                        enh_rate: 1.0,
+                        level: 1,
+                        from_battle: false,
+                        scope: TargetScope::AllTargets,
+                    });
+                }
             }
         }
     }
 
     fn on_fact(
         &self,
-        _state: &mut Self::State,
+        state: &mut Self::State,
         fact: &CombatFact,
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
@@ -251,13 +283,26 @@ impl OperatorKit for Kit {
                 kind: ArtsAnomalyKind::Burning,
                 ..
             } if source_slot == view.my_slot && self.fang_fire_dmg > 0.0 => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg("wulfgard_self_fire",
-                    ElemFilter::Exact(Elem::Fire),
-                    self.fang_fire_dmg,
-                    10_000,
-                )));
+                self.refresh_fang(state, view, fx);
             }
             _ => {}
         }
+    }
+}
+
+impl Kit {
+    fn refresh_fang(
+        &self,
+        state: &mut State,
+        view: WorldView<'_>,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
+    ) {
+        state.fang_end = view.combat_ms + self.fang_ms;
+        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg(
+            "wulfgard_self_fire",
+            ElemFilter::Exact(Elem::Fire),
+            self.fang_fire_dmg,
+            self.fang_ms,
+        )));
     }
 }

@@ -1,10 +1,10 @@
 use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView,
-    DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock,
-    MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
-    TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
+    MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
+    TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 const TIMER_AIRBORNE: u8 = 0;
@@ -15,6 +15,7 @@ pub struct State {
     pub arrows: u8,
     pub ult_rain_charges: u8,
     pub airborne_shots_left: u8,
+    shield_ready_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -23,6 +24,7 @@ pub enum Cue {
     AirborneShot(u8),
     ComboConvertArrows,
     UltArrowStorm,
+    FieldTick(u8),
 }
 
 #[derive(Clone)]
@@ -33,7 +35,15 @@ pub struct Kit {
     shot14_mult: f64,
     shot5_mult: f64,
     shot5_atb: f64,
-    base_usp: f64,
+    fifth_poise: f64,
+    burst_bonus: f64,
+    rain_last: f64,
+    field_tick: f64,
+    field_duration: u64,
+    field_count: u8,
+    field_bonus: f64,
+    shield: f64,
+    shield_cd: u64,
     per_stack_usp: f64,
     burst_rate: f64,
     arrow_enhance: f64,
@@ -74,25 +84,27 @@ impl OperatorKit for Kit {
             shot14_mult: bb_val(&f1, "atk_scale_base", 0.65),
             shot5_mult: bb_val(&f5, "atk_scale_base", 1.0),
             shot5_atb: bb_val(&f5, "atb", 23.0),
-            base_usp: bb_val(&f5, "usp_recover", 12.0),
+            fifth_poise: f5["poise"],
+            burst_bonus: bb_val(&f1, "potential_damage_rate", 1.0),
+            rain_last: ubb["atk_scale_center"] * p5_ult_mult,
+            field_tick: cbb["atk_scale_persistent"],
+            field_duration: (cbb["persistent_time"] * 1000.0) as u64,
+            field_count: cbb["count"] as u8,
+            field_bonus: cbb["persistent_naturalburst_increase"],
+            shield: view.talent_val(1, "damage_resist", 0.0),
+            shield_cd: ((view.talent_val(1, "sheild_cd", 0.0)
+                - if view.potential >= 1 { 3.0 } else { 0.0 })
+                * 1000.0) as u64,
             per_stack_usp: bb_val(&f1, "usp_recover", 12.0),
-            burst_rate: bb_val(&f1, "enchence_burst_damage_rate", 1.3)
-                * bb_val(
-                    &f1,
-                    "potential_damage_rate",
-                    if view.potential >= 5 { 1.1 } else { 1.0 },
-                ),
+            burst_rate: f1["enchence_burst_damage_rate"],
             arrow_enhance: arrow_enh,
             float_atk_up: bb_val(&bbb, "atk_up", if view.potential >= 1 { 0.18 } else { 0.0 }),
             combo_cd_ms: view.combo_base_cd_ms(),
-            combo_mult: bb_val(&cbb, "atk_scale", 2.0)
-                + bb_val(&cbb, "atk_scale_persistent", 1.0) * 3.0,
+            combo_mult: cbb["atk_scale"],
             combo_usp: bb_val(&cbb, "usp", 10.0),
             ult_cd_ms: view.ult_cd_ms(),
-            ult_main_mult: (bb_val(&ubb, "atk_scale_main", 3.0)
-                + bb_val(&ubb, "atk_scale_center", 2.0))
-                * p5_ult_mult,
-            ult_rain_per_shot_mult: bb_val(&ubb, "atk_scale_center", 2.0) * 1.1 * p5_ult_mult,
+            ult_main_mult: ubb["atk_scale_main"] * p5_ult_mult,
+            ult_rain_per_shot_mult: ubb["atk_scale_outer"] * p5_ult_mult,
             arrows_given: (bb_val(&ubb, "arrow_num_given", 2.0).round() as u8).max(1),
         }
     }
@@ -105,8 +117,12 @@ impl OperatorKit for Kit {
         ComboTriggerKind::RevelationEightStacks
     }
 
-    fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
-        self.attack_chain
+    fn attack_chain_spec(&self, state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
+        let mut chain = self.attack_chain;
+        if state.airborne_shots_left > 0 {
+            chain.stage_count = 0;
+        }
+        chain
     }
 
     fn initial_state(&self, start: StartView) -> Self::State {
@@ -119,6 +135,7 @@ impl OperatorKit for Kit {
             arrows: if start.hot_start { 2 } else { 0 },
             ult_rain_charges: 0,
             airborne_shots_left: 0,
+            shield_ready_ms: 0,
         }
     }
 
@@ -188,14 +205,6 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleTakeoff => {
-                state.airborne_shots_left = 5;
-                if self.float_atk_up > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
-                        "typhoeus_float_atk",
-                        self.float_atk_up,
-                        4_000,
-                    )));
-                }
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Natural,
                     self.takeoff_mult,
@@ -203,150 +212,156 @@ impl OperatorKit for Kit {
                     "typhoeus_battle_takeoff",
                     0.0,
                 )));
-                fx.schedule_named_cue(TIMER_AIRBORNE, 380, Cue::AirborneShot(1));
+                self.takeoff(state, view, fx);
             }
-            Cue::AirborneShot(shot_idx) => {
-                if state.airborne_shots_left == 0 {
-                    return;
-                }
+            Cue::AirborneShot(n) => {
                 state.airborne_shots_left -= 1;
-
-                // Per catalog: only when acting as main controller does the 5th aerial shot
-                // count as a Final Strike + free Enhanced Shot without spending an arrow.
-                let is_fifth = shot_idx == 5;
-                let free_fifth = is_fifth && view.is_controlled();
-                let has_arrow = if free_fifth {
-                    true
-                } else if state.arrows > 0 {
+                let heavy = n == 5 && view.is_controlled();
+                let spend = !heavy && state.arrows > 0;
+                if spend {
                     state.arrows -= 1;
-                    true
-                } else {
-                    false
-                };
-                let consumed_one_nat = view.target_inflict_elem == Some(Elem::Natural)
-                    && view.target_inflict_stacks > 0;
-                if consumed_one_nat {
+                }
+                let consumed = view.target_inflict_elem == Some(Elem::Natural);
+                if consumed
+                    || view
+                        .secondary_aura
+                        .is_some_and(|a| a.inflict_elem == Some(Elem::Natural))
+                {
                     state.revelation = (state.revelation + 1).min(8);
                     fx.emit(WorldEffect::GrantSelfEnergy {
-                        amount_milli: (self.per_stack_usp * 1000.0).round() as i64,
+                        amount_milli: (self.per_stack_usp * 1000.0) as i64,
                         flat: false,
                         source: EnergySourceTag::Battle,
                     });
-                    fx.emit(WorldEffect::ConsumeArtsInflictionStacks {
+                    fx.emit(WorldEffect::ConsumeArtsInfliction {
+                        scope: TargetScope::AllTargets,
                         filter: Some(Elem::Natural),
                         max_stacks: 1,
                         emit_consume_fact: true,
                     });
                 }
-                let base_shot = if free_fifth {
-                    self.shot5_mult
-                } else {
-                    self.shot14_mult
-                };
-                let shot_mult = base_shot * if has_arrow { self.arrow_enhance } else { 1.0 };
-                let mut shot_hit = HitOrder::new(
+                let enhance = if spend { self.arrow_enhance } else { 1.0 };
+                let mut shot = HitOrder::new(
                     Elem::Natural,
-                    shot_mult,
+                    if heavy {
+                        self.shot5_mult
+                    } else {
+                        self.shot14_mult * enhance
+                    },
                     HitSkillKind::Attack,
-                    if free_fifth {
+                    if heavy {
                         "typhoeus_battle_fifth"
                     } else {
                         "typhoeus_battle_aerial"
                     },
-                    if free_fifth { 17.0 } else { 0.0 },
+                    if heavy { self.fifth_poise } else { 0.0 },
                 );
-                shot_hit.is_anchor_payoff = has_arrow;
-                fx.emit(WorldEffect::DealHit(shot_hit));
-
+                shot.is_final_strike = heavy;
+                shot.is_anchor_payoff = heavy || spend;
+                fx.emit(WorldEffect::DealHit(shot));
                 if state.ult_rain_charges > 0 {
-                    let is_fifth_rain = state.ult_rain_charges == 1;
                     state.ult_rain_charges -= 1;
-                    let rain_mult =
-                        self.ult_rain_per_shot_mult * if is_fifth_rain { 1.5 } else { 1.0 };
-                    let mut rain_hit = HitOrder::new(
+                    let last = state.ult_rain_charges == 0;
+                    let mut rain = HitOrder::new(
                         Elem::Natural,
-                        rain_mult,
+                        if last {
+                            self.rain_last
+                        } else {
+                            self.ult_rain_per_shot_mult
+                        },
                         HitSkillKind::Ultimate,
                         "typhoeus_ult_rain",
                         0.0,
                     );
-                    rain_hit.is_anchor_payoff = true;
-                    fx.emit(WorldEffect::DealHit(rain_hit));
+                    rain.is_anchor_payoff = true;
+                    rain.finishes_ultimate = last;
+                    fx.emit(WorldEffect::DealHit(rain));
                 }
-
-                if has_arrow {
-                    let rate = (if consumed_one_nat {
-                        self.burst_rate
-                    } else {
-                        1.0
-                    }) * self.arrow_enhance;
+                if heavy || spend {
                     fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                         kind: ArtsAnomalyKind::NaturalBurst,
-                        dur_ms: 10_000,
-                        enh_rate: rate,
-                        extra_levels: 0,
+                        duration: None,
+                        enh_rate: self.burst_bonus
+                            * enhance
+                            * if consumed { self.burst_rate } else { 1.0 },
+                        level: 1,
                         from_battle: true,
-                        scope: TargetScope::Single,
+                        scope: TargetScope::PrimaryOnly,
                     });
                 }
-                if free_fifth {
+                if heavy {
                     fx.emit(WorldEffect::RecoverSkillSp {
-                        sp_milli: (self.shot5_atb * 1000.0).round() as i64,
-                    });
-                    fx.emit(WorldEffect::GrantSelfEnergy {
-                        amount_milli: (self.base_usp * 1000.0).round() as i64,
-                        flat: false,
-                        source: EnergySourceTag::Battle,
+                        sp_milli: (self.shot5_atb * 1000.0) as i64,
                     });
                 }
-                if state.airborne_shots_left > 0 && shot_idx < 5 {
-                    let delay = if shot_idx == 4 { 400 } else { 380 };
-                    fx.schedule_named_cue(TIMER_AIRBORNE, delay, Cue::AirborneShot(shot_idx + 1));
+                if n == 5 {
+                    fx.emit(WorldEffect::RemoveBuff {
+                        key: "typhoeus_float_atk",
+                    });
+                    fx.emit(WorldEffect::RemoveBuff {
+                        key: "typhoeus_guard",
+                    });
+                } else {
+                    fx.schedule_named_cue(
+                        TIMER_AIRBORNE,
+                        if n == 4 { 400 } else { 380 },
+                        Cue::AirborneShot(n + 1),
+                    );
                 }
             }
             Cue::ComboConvertArrows => {
-                let gain = (state.revelation / 2).max(1);
-                state.arrows = (state.arrows + gain).min(4);
+                state.arrows = (state.arrows + state.revelation / 2).min(4);
                 state.revelation = 0;
-                // Per catalog: 野棘丛生 resets aerial normal attack count while airborne.
                 if state.airborne_shots_left > 0 {
-                    state.airborne_shots_left = 5;
-                    if self.float_atk_up > 0.0 {
-                        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
-                            "typhoeus_float_atk",
-                            self.float_atk_up,
-                            4_000,
-                        )));
-                    }
-                    fx.schedule_named_cue(TIMER_AIRBORNE, 380, Cue::AirborneShot(1));
+                    self.takeoff(state, view, fx);
                 }
-                let mut hit = HitOrder::new(
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Natural,
                     self.combo_mult,
                     HitSkillKind::Combo,
                     "combo",
                     10.0,
+                )));
+                fx.emit(WorldEffect::SetTargetControl {
+                    immobilize_ms: 0,
+                    slow_ms: self.field_duration,
+                });
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "typhoeus_field",
+                    BuffTarget::Enemy,
+                    BuffStat::BurstTaken,
+                    ElemFilter::Exact(Elem::Natural),
+                    self.field_bonus,
+                    self.field_duration,
+                )));
+                fx.schedule_cue(
+                    self.field_duration / u64::from(self.field_count),
+                    Cue::FieldTick(1),
                 );
-                hit.hit_segments = 4;
-                fx.emit(WorldEffect::DealHit(hit));
                 fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (self.combo_usp * 1000.0).round() as i64,
+                    amount_milli: (self.combo_usp * 1000.0) as i64,
                     flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
+            Cue::FieldTick(n) => {
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    Elem::Natural,
+                    self.field_tick,
+                    HitSkillKind::Combo,
+                    "typhoeus_field",
+                    0.0,
+                )));
+                if n < self.field_count {
+                    fx.schedule_cue(
+                        self.field_duration / u64::from(self.field_count),
+                        Cue::FieldTick(n + 1),
+                    );
+                }
+            }
             Cue::UltArrowStorm => {
                 state.arrows = (state.arrows + self.arrows_given).min(4);
                 state.ult_rain_charges = 5;
-                // Per catalog: 冰山呼告 enters airborne state and resets aerial normal attack count to 5.
-                state.airborne_shots_left = 5;
-                if self.float_atk_up > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
-                        "typhoeus_float_atk",
-                        self.float_atk_up,
-                        8_000,
-                    )));
-                }
                 let mut hit = HitOrder::new(
                     Elem::Natural,
                     self.ult_main_mult,
@@ -356,7 +371,7 @@ impl OperatorKit for Kit {
                 );
                 hit.is_anchor_payoff = true;
                 fx.emit(WorldEffect::DealHit(hit));
-                fx.schedule_named_cue(TIMER_AIRBORNE, 380, Cue::AirborneShot(1));
+                self.takeoff(state, view, fx);
             }
         }
     }
@@ -365,28 +380,29 @@ impl OperatorKit for Kit {
         &self,
         state: &mut Self::State,
         fact: &CombatFact,
-        _view: WorldView<'_>,
-        _fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
+        view: WorldView<'_>,
+        fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
-        if let CombatFact::SpellBurstTriggered {
-            elem: Elem::Natural,
-            ..
-        }
-        | CombatFact::ArtsAnomalyApplied {
-            kind: ArtsAnomalyKind::NaturalBurst,
-            ..
-        } = *fact
-        {
-            state.revelation = (state.revelation + 1).min(8);
+        match *fact {
+            CombatFact::SpellBurstTriggered {
+                elem: Elem::Natural,
+            } => state.revelation = (state.revelation + 1).min(8),
+            CombatFact::ControllerAttacked { damaged: true, .. }
+                if view.is_controlled()
+                    && state.airborne_shots_left > 0
+                    && self.shield > 0.0
+                    && view.combat_ms >= state.shield_ready_ms =>
+            {
+                state.shield_ready_ms = view.combat_ms + self.shield_cd;
+                fx.emit(WorldEffect::RemoveBuff {
+                    key: "typhoeus_guard",
+                });
+            }
+            _ => {}
         }
     }
 
-    fn hud_badges(
-        &self,
-        state: &Self::State,
-        view: WorldView<'_>,
-        out: &mut Vec<HudBadgeSpec>,
-    ) {
+    fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         out.push(HudBadgeSpec {
             slot: view.my_slot,
             operator_id: Self::OP.as_char_id().to_string(),
@@ -400,5 +416,38 @@ impl OperatorKit for Kit {
             total_sec: None,
             value: None,
         });
+    }
+}
+
+impl Kit {
+    fn takeoff(
+        &self,
+        state: &mut State,
+        view: WorldView<'_>,
+        fx: &mut ScopedEffectEmitter<'_, Cue>,
+    ) {
+        state.airborne_shots_left = 5;
+        self.air_buffs(state, view, fx);
+        fx.schedule_named_cue(TIMER_AIRBORNE, 380, Cue::AirborneShot(1));
+    }
+    fn air_buffs(&self, state: &State, view: WorldView<'_>, fx: &mut ScopedEffectEmitter<'_, Cue>) {
+        let duration = 4 * 380 + 400 + 1;
+        if self.float_atk_up > 0.0 {
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
+                "typhoeus_float_atk",
+                self.float_atk_up,
+                duration,
+            )));
+        }
+        if self.shield > 0.0 && view.combat_ms >= state.shield_ready_ms {
+            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                "typhoeus_guard",
+                BuffTarget::SelfOnly,
+                BuffStat::DmgReduction,
+                ElemFilter::All,
+                self.shield,
+                duration,
+            )));
+        }
     }
 }

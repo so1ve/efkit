@@ -1,11 +1,10 @@
-use crate::combat::api::{ComboTriggerKind, Elem};
+use crate::combat::api::{AttrKey, ComboTriggerKind, Elem};
 use crate::combat::equipment::hooks::{
     suit_runtime_arts_intensity_bonus, suit_runtime_crit_rate_bonus,
 };
 pub(crate) use crate::combat::operators::ActiveFieldInstance;
 use crate::combat::operators::{
     BuffConsumeOn, BuffStackMode, BuffStat, BuffTarget, ComboPromptSummary, ElemFilter,
-    TargetAttachment,
 };
 
 use super::state::WorldState;
@@ -21,6 +20,8 @@ pub struct ComboOpportunityInstance {
 
 #[derive(Clone, Debug)]
 pub struct DamagePoolInstance {
+    pub expiry_hit_key: &'static str,
+    pub expiry_poise: f64,
     pub owner_slot: u8,
     pub key: &'static str,
     pub rate: f64,
@@ -40,6 +41,7 @@ pub struct BuffEntry {
     pub stacks: u8,
     pub stack_mode: BuffStackMode,
     pub consume_on: BuffConsumeOn,
+    pub duration_combat_ms: u32,
     pub expires_combat_ms: u64,
 }
 
@@ -66,6 +68,7 @@ impl WorldState {
         let now = self.clock.combat_ms;
         let p = self.combo_prompts.get(slot as usize).and_then(|x| *x)?;
         (p.expires_combat_ms > now).then_some(ComboPromptSummary {
+            consumed_stacks: p.consumed_stacks,
             remain_combat_ms: p.expires_combat_ms - now,
         })
     }
@@ -91,7 +94,7 @@ impl WorldState {
             return;
         };
         let now = self.clock.combat_ms;
-        let exp = now + dur_combat_ms.max(500);
+        let exp = now + dur_combat_ms;
         // Refresh existing unexpired prompt from the same trigger reason on the same slot
         // (multiple simultaneous hits within one trigger only give 1 combo opportunity, NOT 2!)
         if let Some(existing) = entry
@@ -121,10 +124,7 @@ impl WorldState {
 
     #[inline]
     pub fn has_plunge_field(&self) -> bool {
-        let now = self.clock.combat_ms;
-        self.active_fields
-            .iter()
-            .any(|f| f.consume_on_plunge && f.expires_combat_ms > now)
+        self.plunge_field().is_some()
     }
 
     pub fn close_field(&mut self, key: &str) -> bool {
@@ -135,29 +135,25 @@ impl WorldState {
         self.active_fields.len() < before
     }
 
-    pub fn consume_plunge_field(&mut self) -> Option<&'static str> {
-        let now = self.clock.combat_ms;
-        if let Some(pos) = self
-            .active_fields
+    pub fn plunge_field(&self) -> Option<&'static str> {
+        self.active_fields
             .iter()
-            .position(|f| f.consume_on_plunge && f.expires_combat_ms > now)
-        {
-            Some(self.active_fields.remove(pos).key)
-        } else {
-            None
-        }
+            .find(|f| f.consume_on_plunge && f.expires_combat_ms > self.clock.combat_ms)
+            .map(|f| f.key)
     }
 
-    pub fn remove_target_attachment(&mut self, key: &str) -> Option<TargetAttachment> {
-        if let Some(pos) = self.target.attachments.iter().position(|a| a.key == key) {
-            let att = self.target.attachments.remove(pos);
-            if let Some(bkey) = att.linked_buff_key {
-                self.buffs.retain(|b| b.key != bkey);
-            }
-            Some(att)
-        } else {
-            None
-        }
+    pub fn consume_target_attachment(
+        &mut self,
+        key: &str,
+        consumer_slot: u8,
+    ) -> Option<crate::combat::operators::CombatFact> {
+        let pos = self.target.attachments.iter().position(|a| a.key == key)?;
+        let att = self.target.attachments.remove(pos);
+        Some(crate::combat::operators::CombatFact::AttachmentConsumed {
+            key: att.key,
+            owner_slot: att.owner_slot,
+            consumer_slot,
+        })
     }
 
     #[inline]
@@ -166,6 +162,38 @@ impl WorldState {
         self.buffs
             .iter()
             .any(|b| b.expires_combat_ms > now && b.stat == BuffStat::ConductOmni)
+    }
+
+    /// A shared aura retains each owner's lifetime. Only the strongest live
+    /// source applying to this recipient contributes, with ties by squad slot.
+    pub fn effective_buffs(&self, slot: u8) -> impl Iterator<Item = &BuffEntry> {
+        self.buffs
+            .iter()
+            .filter(move |b| self.buff_applies(b, slot))
+    }
+
+    fn buff_applies(&self, b: &BuffEntry, slot: u8) -> bool {
+        let now = self.clock.combat_ms;
+        b.expires_combat_ms > now
+            && b.target.applies_to_slot(b.owner_slot, slot)
+            && (b.stack_mode != BuffStackMode::SharedAura
+                || !self.buffs.iter().any(|other| {
+                    other.owner_slot != b.owner_slot
+                        && other.expires_combat_ms > now
+                        && other.key == b.key
+                        && other.elem_filter == b.elem_filter
+                        && other.target.applies_to_slot(other.owner_slot, slot)
+                        && (other.value > b.value
+                            || (other.value == b.value && other.owner_slot < b.owner_slot))
+                }))
+    }
+
+    pub fn stat_bonus(&self, slot: usize, stat: BuffStat) -> f64 {
+        self.buffs
+            .iter()
+            .filter(|b| b.stat == stat && self.buff_applies(b, slot as u8))
+            .map(|b| b.value)
+            .sum()
     }
 
     pub fn runtime_all_attr_pct(&self, slot_idx: usize) -> f64 {
@@ -186,13 +214,14 @@ impl WorldState {
     pub fn runtime_wisd_will(&self, slot_idx: usize, squad: &[SquadSlotStatic]) -> (i32, i32) {
         let r = &squad[slot_idx].panel.report;
         let attr_pct = self.runtime_all_attr_pct(slot_idx);
-        if attr_pct <= 0.0 {
+        if attr_pct == 0.0 {
             return (r.wisd_val, r.will_val);
         }
-        let raw = &squad[slot_idx].panel.raw_attrs;
-        let wisd = r.wisd_val + (raw[2] * attr_pct).floor() as i32;
-        let will = r.will_val + (raw[3] * attr_pct).floor() as i32;
-        (wisd, will)
+        let panel = &squad[slot_idx].panel;
+        (
+            panel.runtime_attr(AttrKey::Wisd, attr_pct),
+            panel.runtime_attr(AttrKey::Will, attr_pct),
+        )
     }
 
     pub fn runtime_crit_rate(&self, slot_idx: usize, squad: &[SquadSlotStatic]) -> f64 {
@@ -217,16 +246,8 @@ impl WorldState {
 
     pub fn runtime_arts_intensity(&self, slot_idx: usize, squad: &[SquadSlotStatic]) -> f64 {
         let now = self.clock.combat_ms;
-        let slot_u8 = slot_idx as u8;
-        let mut em = squad[slot_idx].panel.arts_intensity_f64;
-        for b in &self.buffs {
-            if b.expires_combat_ms > now
-                && b.target.applies_to_slot(b.owner_slot, slot_u8)
-                && b.stat == BuffStat::ArtsIntensity
-            {
-                em += b.value;
-            }
-        }
+        let mut em = squad[slot_idx].panel.arts_intensity_f64
+            + self.stat_bonus(slot_idx, BuffStat::ArtsIntensity);
         em += suit_runtime_arts_intensity_bonus(
             &squad[slot_idx].panel.suit_passive,
             &self.active_slots()[slot_idx].suit_rt,
@@ -235,17 +256,24 @@ impl WorldState {
         em.max(0.0)
     }
 
-    pub fn has_phys_vuln_active(&self) -> bool {
-        let now = self.clock.combat_ms;
-        if self.target.fracture_until_ms > now {
-            return true;
+    pub fn target_vuln_elem_mask(&self) -> u8 {
+        let mut mask = 0;
+        for buff in &self.buffs {
+            if buff.stat != BuffStat::Vuln
+                || buff.target != BuffTarget::Enemy
+                || buff.expires_combat_ms <= self.clock.combat_ms
+                || buff.value <= 0.0
+            {
+                continue;
+            }
+            // Spell triggers require a dedicated elemental debuff. Physical
+            // triggers also count vulnerability covering all damage types.
+            match buff.elem_filter {
+                ElemFilter::Exact(elem) => mask |= 1 << elem.idx(),
+                filter if filter.matches(Elem::Physical) => mask |= 1 << Elem::Physical.idx(),
+                _ => {}
+            }
         }
-        self.buffs.iter().any(|b| {
-            b.expires_combat_ms > now
-                && b.target == BuffTarget::Enemy
-                && b.stat == BuffStat::Vuln
-                && b.elem_filter.matches(Elem::Physical)
-                && b.value > 0.0
-        })
+        mask
     }
 }
