@@ -19,6 +19,7 @@ import {
 } from "#lib/domains/weapons/catalog";
 import { loadJsonModule } from "#lib/utils/json";
 import { clampInt } from "#lib/utils/math";
+import { registerWasmHotReload } from "#lib/wasm-hmr";
 import {
   ALL_OPERATOR_IDS,
   OPERATOR_META,
@@ -245,32 +246,40 @@ export async function computeAtlasBaseStatsAsync(
   const cached = customStatsCache.get(key);
   if (cached) return cached;
 
-  const client = await import("#lib/domains/combat/client");
-  await client.ensureWasmReady();
-  const resp = client.computeCombatPanelsSync([
-    {
-      operatorId: op.id,
-      level: lv,
-      elite: el,
-      potential: 0,
-      skillLevels: [1, 1, 1, 1],
-      weaponId: "",
-      weaponLevel: 1,
-      weaponRanks: [1, 1, 1],
-      equipIds: ["", "", "", ""],
-      equipForge: 0,
-      roleIntent: "auto",
-      weaponLocked: false,
-      equipLocked: [false, false, false, false],
-      lockedSuitId: undefined,
-      extraAtkPct: 0,
-      extraElemDmg: 0,
-      extraCritRate: 0,
-      extraCritDmg: 0,
-      extraUltCharge: 0,
-      extraArtsIntensity: 0,
-    },
-  ]);
+  const slotInput = {
+    operatorId: op.id,
+    level: lv,
+    elite: el,
+    potential: 0,
+    skillLevels: [1, 1, 1, 1] as [number, number, number, number],
+    weaponId: "",
+    weaponLevel: 1,
+    weaponRanks: [1, 1, 1] as [number, number, number],
+    equipIds: ["", "", "", ""] as [string, string, string, string],
+    equipForge: 0,
+    roleIntent: "auto" as const,
+    weaponLocked: false,
+    equipLocked: [false, false, false, false] as [boolean, boolean, boolean, boolean],
+    lockedSuitId: undefined,
+    extraAtkPct: 0,
+    extraElemDmg: 0,
+    extraCritRate: 0,
+    extraCritDmg: 0,
+    extraUltCharge: 0,
+    extraArtsIntensity: 0,
+  };
+
+  let resp;
+  if (typeof Worker !== "undefined") {
+    const { computeCombatPanelsAsync } = await import(
+      "#lib/domains/combat/combat-worker-client"
+    );
+    resp = await computeCombatPanelsAsync([slotInput]);
+  } else {
+    const client = await import("#lib/domains/combat/client");
+    await client.ensureWasmReady();
+    resp = client.computeCombatPanelsSync([slotInput]);
+  }
 
   const panel = resp.panels[0];
   if (!resp.ok || !panel) {
@@ -356,4 +365,10 @@ export function getOperatorAtlasEntry(id: OperatorId): OperatorAtlasEntry | null
     recommendedWeapons,
     matchingPresets,
   };
+}
+
+if (import.meta.hot) {
+  registerWasmHotReload(import.meta.hot, () => {
+    customStatsCache.clear();
+  });
 }

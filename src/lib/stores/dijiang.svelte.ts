@@ -27,6 +27,7 @@ import {
 } from "#lib/i18n/dijiang";
 import { profileRosterToSolverEntries, type ProfileRosterMap } from "#lib/domains/roster/profile";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
+import { registerWasmHotReload } from "#lib/wasm-hmr";
 import { rosterStore } from "./roster.svelte";
 
 function buildKeepOtherLocks(base: DijiangSolveOutput | null): DijiangRoomLock[] {
@@ -149,7 +150,12 @@ class DijiangStore {
     return this.rpc;
   }
 
-  private terminateWorker(): void {
+  private terminateWorker(reason = "排班计算线程已释放"): void {
+    try {
+      this.rpc?.$close(new Error(reason));
+    } catch {
+      // ignore close errors
+    }
     this.worker?.terminate();
     this.worker = null;
     this.rpc = null;
@@ -342,6 +348,21 @@ class DijiangStore {
     void this.runSolve(nextCfg);
   }
 
+  handleWasmHotReload(): void {
+    if (!browser) return;
+    const shouldRecompute = this.result !== null || this.solving;
+    this.scheduleSnipeSolve.cancel();
+    this.reqSeq += 1;
+    this.terminateWorker("WASM 模块已热更新");
+    this.solving = false;
+    this.baseline = null;
+    this.resultFingerprint = null;
+
+    if (!shouldRecompute) return;
+    toast.info("WASM 已热更新，正在重算", { id: "wasm-hmr", duration: 1800 });
+    void this.runSolve();
+  }
+
   dispose(): void {
     this.scheduleSnipeSolve.cancel();
     this.reqSeq += 1;
@@ -355,5 +376,8 @@ export const dijiangStore = new DijiangStore();
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     dijiangStore.dispose();
+  });
+  registerWasmHotReload(import.meta.hot, () => {
+    dijiangStore.handleWasmHotReload();
   });
 }

@@ -22,7 +22,10 @@ export async function ensureWasmReady(): Promise<void> {
   if (wasmReady) return;
   if (!initPromise) {
     initPromise = (async () => {
-      await init({ module_or_path: wasmUrl });
+      const moduleUrl = import.meta.env.DEV
+        ? `${wasmUrl}${wasmUrl.includes("?") ? "&" : "?"}t=${Date.now()}`
+        : wasmUrl;
+      await init({ module_or_path: moduleUrl });
       wasmReady = true;
     })().catch((err: unknown) => {
       initPromise = null;

@@ -83,11 +83,13 @@ import type {
 import {
   computeCombatPanelsAsync,
   computeCombatTablesAsync,
+  invalidateCombatWorkerForWasm,
   replayCombatAsync,
   solveCombatAsync,
   warmCombatWorker,
   type CombatSolveStats,
 } from "#lib/domains/combat/combat-worker-client";
+import { registerWasmHotReload } from "#lib/wasm-hmr";
 import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 import { formatCombatError } from "#lib/i18n/combat-core";
@@ -886,6 +888,46 @@ class CombatStore {
     toast.success(`已切换 ${OPERATOR_META[this.workingSquad[slotIndex].operatorId].name} 练度为 ${potential}潜`);
   }
 
+  handleWasmHotReload(version: number): void {
+    if (!browser) return;
+    const hadComputation =
+      this.lastSolve !== null ||
+      this.customReplay !== null ||
+      this.panelsResponse !== null ||
+      this.isSolving ||
+      this.isReplaying;
+    const hadTables = this.tablesResponse !== null || this.isComputingTables;
+    const focusSlot = this.tablesFocusSlot;
+
+    // Advance dispatch counters before tearing down the old worker so cancelled in-flight RPCs
+    // ignore the close error instead of flashing stale failure toasts.
+    this.solveDispatchSeq += 1;
+    this.panelsDispatchSeq += 1;
+    this.replayDispatchSeq += 1;
+    this.tablesDispatchSeq += 1;
+    this.lastTablesKey = "";
+    if (this.customOptimizedGear !== null || this.isOptimizingCustomGear) {
+      this.customGearRevision += 1;
+      this.customOptimizedGear = null;
+      this.isOptimizingCustomGear = false;
+    }
+    this.isSolving = false;
+    this.isReplaying = false;
+    this.isComputingTables = false;
+
+    invalidateCombatWorkerForWasm(version);
+
+    if (!hadComputation || !isCombatCatalogLoaded()) return;
+
+    toast.info("WASM 已热更新，正在重算", { id: "wasm-hmr", duration: 1800 });
+    void (async () => {
+      await this.syncCompute();
+      if (hadTables && this.activeSolution?.program.length) {
+        await this.loadTablesForSlot(focusSlot, true);
+      }
+    })();
+  }
+
   dispose(): void {
     this.disposeHistoryRoot?.();
     this.disposeHistoryRoot = null;
@@ -897,5 +939,8 @@ export const combatStore = new CombatStore();
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     combatStore.dispose();
+  });
+  registerWasmHotReload(import.meta.hot, ({ version }) => {
+    combatStore.handleWasmHotReload(version);
   });
 }

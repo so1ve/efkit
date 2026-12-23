@@ -1,4 +1,5 @@
 import { createBirpc, type BirpcReturn } from "birpc";
+import { registerWasmHotReload } from "#lib/wasm-hmr";
 import CombatWorker from "./combat.worker?worker";
 import type { CombatWorkerApi } from "./combat.worker";
 import type {
@@ -26,6 +27,7 @@ interface WorkerHandle {
 const RPC_TIMEOUT_MS = 120_000;
 
 let workerHandle: WorkerHandle | null = null;
+let wasmVersion = 0;
 let solveSeq = 0;
 let solveTail: Promise<void> = Promise.resolve();
 
@@ -49,9 +51,18 @@ export function disposeCombatWorker(reason = "战斗求解线程已释放"): voi
   closeHandle(handle, new Error(reason));
 }
 
+export function invalidateCombatWorkerForWasm(version: number): void {
+  if (version <= wasmVersion) return;
+  wasmVersion = version;
+  disposeCombatWorker("WASM 模块已热更新");
+}
+
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     disposeCombatWorker();
+  });
+  registerWasmHotReload(import.meta.hot, ({ version }) => {
+    invalidateCombatWorkerForWasm(version);
   });
 }
 
