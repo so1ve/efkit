@@ -406,98 +406,91 @@ fire_laevatain_ember_sustain:
     main_control: laevatain
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 79.4
-    elapsed_dps_k: 65
-    button_presses: 33
+    elapsed_sec: 80.7
+    elapsed_dps_k: 58.9
+    button_presses: 26
   standard:
     main_control: laevatain
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 79.4
-    elapsed_dps_k: 65.3
-    button_presses: 33
+    elapsed_sec: 81.2
+    elapsed_dps_k: 60.4
+    button_presses: 27
   limit:
     main_control: laevatain
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 79.4
-    elapsed_dps_k: 65.5
-    button_presses: 33
+    elapsed_sec: 78.9
+    elapsed_dps_k: 60.8
+    button_presses: 31
   std_loadout:
     - "laevatain: wpn_sword_0006 / suit_fire_natr01"
     - "si: wpn_claym_0018 / suit_atk02"
     - "camille: wpn_lance_0015 / suit_atb01"
     - "ember: wpn_claym_0007 / scatter"
   std_mastery:
-    - "laevatain: ultimate > battle > attack > combo"
-    - "si: combo = battle > ultimate"
-    - "camille: combo > ultimate > battle"
+    - "laevatain: ultimate = battle > attack > combo"
+    - "si: ultimate = battle = combo"
+    - "camille: combo > battle > ultimate"
     - "ember: ultimate"
   std_steps:
     - "#1 si battle"
-    - "#2 si si_ink_open"
+    - "#2 camille battle"
     - "#3 camille battle"
     - "#4 camille combo"
     - "#5 si combo"
-    - "#6 camille battle"
-    - "#7 camille battle"
-    - "#8 laevatain laevatain_battle_molten"
-    - "#9 camille combo"
-    - "#10 si combo"
-    - "#11 camille battle"
-    - "#12 si battle"
-    - "#13 si si_ink_open"
-    - "#14 si combo"
-    - "#15 camille combo"
-    - "#16 camille battle"
-    - "#17 camille battle"
-    - "#18 laevatain laevatain_battle_molten"
-    - "#19 camille combo"
-    - "#20 si combo"
-    - "#21 camille ultimate"
-    - "#22 si ultimate"
-    - "#23 laevatain combo"
-    - "#24 camille camille_hunt"
-    - "#25 laevatain combo"
-    - "#26 ember ultimate"
-    - "#27 si battle"
-    - "#28 laevatain ultimate"
-    - "#29 laevatain laevatain_battle_ult"
-    - "#30 laevatain laevatain_battle_ult"
-    - "[hold] hold_custom_duration"
-    - "#31 laevatain laevatain_battle_molten"
-    - "#32 camille combo"
-    - "#33 si combo"
+    - "#6 laevatain battle"
+    - "#7 laevatain laevatain_battle_molten"
+    - "#8 si battle"
+    - "#9 camille battle"
+    - "#10 camille battle"
+    - "#11 camille combo"
+    - "#12 si combo"
+    - "#13 laevatain battle"
+    - "#14 laevatain laevatain_battle_molten"
+    - "#15 camille ultimate"
+    - "#16 camille camille_hunt"
+    - "#17 laevatain combo"
+    - "#18 ember ultimate"
+    - "#19 si battle"
+    - "#20 si ultimate"
+    - "#21 si combo"
+    - "#22 laevatain combo"
+    - "#23 laevatain ultimate"
+    - "#24 camille combo"
+    - "#25 laevatain laevatain_battle_ult"
+    - "#26 laevatain laevatain_battle_ult"
+    - "#27 laevatain laevatain_battle_ult"
 fire_laevatain_liino_hyper:
   easy:
     main_control: laevatain
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 64.9
-    elapsed_dps_k: 86.6
-    button_presses: 28
+    elapsed_sec: 61.7
+    elapsed_dps_k: 92.2
+    button_presses: 24
   standard:
     main_control: laevatain
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 64.9
-    elapsed_dps_k: 90.4
-    button_presses: 27
+    elapsed_sec: 61.7
+    elapsed_dps_k: 92.2
+    button_presses: 24
   limit:
     main_control: laevatain
     cycle_kind: multi_charge_burst
     charge_repeats: 2
     elapsed_sec: 65.5
-    elapsed_dps_k: 93
-    button_presses: 29
+    elapsed_dps_k: 93.2
+    button_presses: 28
   std_loadout:
     - "laevatain: wpn_sword_0006 / suit_fire_natr01"
     - "si: wpn_claym_0018 / suit_atk02"
     - "liino: wpn_lance_0014 / suit_pulse_cryst01"
     - "arcane: wpn_funnel_0016 / suit_usp02 (arcane_will)"
   std_mastery:
-    - "laevatain: ultimate > battle > attack = combo"
-    - "si: ultimate = combo = battle"
+    - "laevatain: ultimate > battle > attack > combo"
+    - "si: combo = ultimate = battle"
     - "liino: ultimate = battle = combo"
     - "arcane: combo"
   std_steps:
@@ -524,10 +517,7 @@ fire_laevatain_liino_hyper:
     - "#21 laevatain combo"
     - "#22 laevatain ultimate"
     - "#23 laevatain laevatain_battle_ult"
-    - "#24 laevatain laevatain_battle_ult"
-    - "#25 laevatain combo"
-    - "#26 laevatain laevatain_battle_molten"
-    - "#27 si combo"
+    - "#24 si combo"
 fire_laevatain_wulfgard_gilberta:
   easy:
     main_control: laevatain

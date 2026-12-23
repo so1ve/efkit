@@ -1,5 +1,6 @@
 use crate::combat::api::{
-    GearScope, ProgramInstruction, SlotLoadoutInput, TierKey, TierSolutionReport,
+    DerivedMovePolicyMode, GearScope, InstructionActionKind, ProgramInstruction, SectionKind,
+    SlotLoadoutInput, TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::plan::beam::{
@@ -197,17 +198,17 @@ pub(super) fn eval_deep_finalist(
     };
 
     let opt_panels = compute_squad_panels(&opt_inputs);
-    let opt_squad = ctx
+    let mut win_squad = ctx
         .squad_template
         .instantiate_with_roles(&opt_panels, &hyp.roles);
-    let opt_role_reports = role_reports_for_squad(&opt_squad, &opt_inputs);
+    let mut win_roles = role_reports_for_squad(&win_squad, &opt_inputs);
 
     let mut report = build_tier_solution_report(TierReportInput {
         tier: job.tier,
-        squad: &opt_squad,
+        squad: &win_squad,
         incumbent_inputs: &req.squad,
         chosen_inputs: &opt_inputs,
-        role_reports: &opt_role_reports,
+        role_reports: &win_roles,
         target: &req.target,
         scenario: req.scenario,
         horizon_combat_ms: ctx.horizon_ms,
@@ -219,7 +220,7 @@ pub(super) fn eval_deep_finalist(
     let mut obj = tier_objective_score(job.tier, req.scenario, &report);
 
     if let Some(polished_prog) = polish_program_burst_on_squad(&BurstPolishInput {
-        squad: &opt_squad,
+        squad: &win_squad,
         target: &req.target,
         scenario: req.scenario,
         horizon_ms: ctx.horizon_ms,
@@ -268,9 +269,86 @@ pub(super) fn eval_deep_finalist(
         let pol_obj = tier_objective_score(job.tier, req.scenario, &pol_rep);
         if pol_rep.feasible && pol_obj > obj + 1e-3 {
             opt_inputs = pol_inputs;
+            win_squad = pol_squad;
+            win_roles = pol_roles;
             clean_prog = pol_clean;
             report = pol_rep;
             obj = pol_obj;
+        }
+    }
+
+    // Prune any non-Ultimate burst step whose removal preserves feasibility, cleanliness,
+    // Ultimate count, and user-preferred derived moves while strictly improving `tier_objective_score`.
+    if report.feasible {
+        let has_prefer_policy = req
+            .derived_policies
+            .iter()
+            .any(|p| p.mode == DerivedMovePolicyMode::Prefer);
+        let base_ults: u32 = report.by_operator.iter().map(|o| o.ult_casts).sum();
+        loop {
+            let base_clean = is_clean_report(&report);
+            let mut best_pruned: Option<(Vec<ProgramInstruction>, TierSolutionReport, f64)> = None;
+            for i in (0..clean_prog.len()).rev() {
+                let inst = &clean_prog[i];
+                if inst.section != SectionKind::BurstPayoff
+                    || matches!(
+                        inst.action,
+                        InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
+                    )
+                {
+                    continue;
+                }
+                if has_prefer_policy
+                    && (inst.form_id.is_some()
+                        || matches!(
+                            inst.action,
+                            InstructionActionKind::Plunge | InstructionActionKind::Pickup
+                        ))
+                {
+                    continue;
+                }
+                let mut trial = Vec::with_capacity(clean_prog.len() - 1);
+                trial.extend_from_slice(&clean_prog[..i]);
+                trial.extend_from_slice(&clean_prog[i + 1..]);
+                let cand_rep = build_tier_solution_report(TierReportInput {
+                    tier: job.tier,
+                    squad: &win_squad,
+                    incumbent_inputs: &req.squad,
+                    chosen_inputs: &opt_inputs,
+                    role_reports: &win_roles,
+                    target: &req.target,
+                    scenario: req.scenario,
+                    horizon_combat_ms: ctx.horizon_ms,
+                    controller_slot: job.ctrl_slot,
+                    program: trial.clone(),
+                    evaluate_res_curve: false,
+                    require_primary_ult_closure: true,
+                });
+                sims += 1;
+                if !cand_rep.feasible || (base_clean && !is_clean_report(&cand_rep)) {
+                    continue;
+                }
+                let cand_ults: u32 = cand_rep.by_operator.iter().map(|o| o.ult_casts).sum();
+                if cand_ults < base_ults {
+                    continue;
+                }
+                let cand_obj = tier_objective_score(job.tier, req.scenario, &cand_rep);
+                if cand_obj > obj + 1e-3
+                    && best_pruned
+                        .as_ref()
+                        .is_none_or(|(_, _, prev)| cand_obj > *prev)
+                {
+                    best_pruned = Some((trial, cand_rep, cand_obj));
+                }
+            }
+            match best_pruned {
+                Some((next_prog, next_rep, next_obj)) => {
+                    clean_prog = next_prog;
+                    report = next_rep;
+                    obj = next_obj;
+                }
+                None => break,
+            }
         }
     }
 

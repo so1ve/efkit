@@ -997,5 +997,24 @@ fn advance_ally_ultimates(
             program = p;
         }
     }
+    // Any ally Ultimate advanced into the tail of `ChargeLoop` with no subsequent
+    // `ChargeLoop` `Battle` skill is opening the burst window, not charging a new round.
+    let burst_idx = program
+        .iter()
+        .position(|inst| inst.section == SectionKind::BurstPayoff)
+        .unwrap_or(program.len());
+    let tail_start = program[..burst_idx]
+        .iter()
+        .rposition(|inst| inst.action == InstructionActionKind::Battle)
+        .map_or(0, |b| b + 1);
+    if let Some(rel_ult) = program[tail_start..burst_idx]
+        .iter()
+        .position(|inst| inst.action == InstructionActionKind::Ultimate)
+    {
+        for inst in &mut program[tail_start + rel_ult..burst_idx] {
+            inst.section = SectionKind::BurstPayoff;
+            inst.loop_round = 0;
+        }
+    }
     program
 }

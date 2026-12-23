@@ -662,3 +662,146 @@ fn hot_burst_short_window_vuln_covers_payoff_ultimates() {
         );
     }
 }
+
+#[test]
+fn mid_cast_pool_expiry_on_burst_anchor_emits_coverage_drop_warning() {
+    let mut req = request(&["si", "last_rite"], TRAINING);
+    req.scenario = ScenarioMode::HotBurst;
+    req.timed_seconds = 30.0;
+    let program = vec![
+        ProgramInstruction {
+            section: SectionKind::ChargeLoop,
+            loop_round: 1,
+            ..step(0, Battle)
+        },
+        ProgramInstruction {
+            hold_kind: Some(HoldKind::CustomDuration),
+            hold_ms: Some(10_000),
+            section: SectionKind::ChargeLoop,
+            loop_round: 1,
+            ..step(1, Hold)
+        },
+        ProgramInstruction {
+            hold_kind: Some(HoldKind::CustomDuration),
+            hold_ms: Some(9_200),
+            section: SectionKind::ChargeLoop,
+            loop_round: 1,
+            ..step(1, Hold)
+        },
+        ProgramInstruction {
+            section: SectionKind::BurstPayoff,
+            loop_round: 0,
+            ..step(1, Ultimate)
+        },
+    ];
+    let rep = replay(&req, "last_rite", &program);
+    let ult_cue = rep
+        .cues
+        .iter()
+        .find(|c| c.slot == 1 && c.action == Ultimate)
+        .expect("last_rite ultimate cue must exist");
+    assert!(
+        ult_cue.blocked_reason.is_none(),
+        "last_rite ultimate should not be blocked: {:?}",
+        ult_cue.blocked_reason
+    );
+    let has_pool_drop = rep.issues.iter().any(|iss| {
+        iss.code == AuditIssueCode::BuffCoverageDropped
+            && iss.slot == Some(1)
+            && matches!(
+                &iss.coverage_warning,
+                Some(CoverageWarning::DroppedBuffs { entries })
+                    if entries.iter().any(|e| e.buff_key == "si_ink_pool" && !e.expired_before_press)
+            )
+    });
+    assert!(
+        has_pool_drop,
+        "expected mid-cast si_ink_pool drop warning on Last Rite Ultimate, got issues={:?}",
+        rep.issues
+    );
+}
+
+#[test]
+fn cryst_si_last_rite_keeps_burst_ultimates_out_of_charge_loop_and_prunes_dead_ink_open() {
+    let squad = ["si", "last_rite", "tangtang", "arcane"]
+        .into_iter()
+        .map(|slug| mk_op(slug, RoleIntent::Auto))
+        .collect();
+    let req = CombatSolveRequest {
+        squad,
+        target: {
+            let enemy = &CATALOG.raw.enemies[0];
+            TargetInput {
+                enemy_id: enemy.id.clone(),
+                level: 90,
+                def: enemy.def,
+                poise: enemy.poise,
+                res: enemy.res.clone(),
+                target_count: 1,
+                conditions: Default::default(),
+            }
+        },
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 45.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    };
+    let result = solve(&req);
+    for t in &result.tiers {
+        assert!(t.feasible, "tier {:?} must be feasible", t.tier);
+        assert!(
+            !t.issues
+                .iter()
+                .any(|i| i.code == AuditIssueCode::BuffCoverageDropped),
+            "tier {:?} should have no BuffCoverageDropped warnings: {:?}",
+            t.tier,
+            t.issues
+        );
+        assert!(
+            !t.cues
+                .iter()
+                .any(|c| c.section == SectionKind::ChargeLoop && c.action == Ultimate),
+            "tier {:?} mislabeled burst-opening Ultimate into ChargeLoop: {:?}",
+            t.tier,
+            t.cues
+                .iter()
+                .map(|c| format!(
+                    "#{}[{:?}{}] {}:{}",
+                    c.press_number.unwrap_or(0),
+                    c.section,
+                    c.loop_round,
+                    c.operator_id,
+                    c.action_key
+                ))
+                .collect::<Vec<_>>()
+        );
+        let burst_opens = t
+            .cues
+            .iter()
+            .filter(|c| c.section == SectionKind::BurstPayoff && c.form_id == "si_ink_open")
+            .count();
+        let burst_closes = t
+            .cues
+            .iter()
+            .filter(|c| c.section == SectionKind::BurstPayoff && c.form_id == "si_ink_close")
+            .count();
+        assert!(
+            burst_opens == 0 || burst_closes > 0,
+            "tier {:?} left unclosed si_ink_open in BurstPayoff",
+            t.tier
+        );
+        for pair in t.sections.windows(2) {
+            assert!(
+                pair[0].end_elapsed_ms <= pair[1].start_elapsed_ms,
+                "tier {:?} sections overlap: {}..{} vs {}..{}",
+                t.tier,
+                pair[0].start_elapsed_ms,
+                pair[0].end_elapsed_ms,
+                pair[1].start_elapsed_ms,
+                pair[1].end_elapsed_ms
+            );
+        }
+    }
+}

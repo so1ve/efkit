@@ -315,7 +315,15 @@ fn pick_rollout_step(
                         } else if is_fc_slot {
                             3
                         } else if low_cost_pool_prep {
-                            if cfg.tier_allows_pool_weave { 5 } else { 99 }
+                            let pool_has_room = stepper.world.target.damage_pools.iter().any(|p| {
+                                p.expires_combat_ms
+                                    > stepper.world.clock.combat_ms.saturating_add(3_000)
+                            });
+                            if cfg.tier_allows_pool_weave && pool_has_room {
+                                5
+                            } else {
+                                99
+                            }
                         } else {
                             4
                         };

@@ -114,21 +114,24 @@ pub fn audit_coverage_and_slack(
             }
 
             for sp in latest_by_key {
+                let active_at_press = sp.start_combat_ms <= press_cb && sp.end_combat_ms > press_cb;
                 // Ignore residual charging-round spans that started before `BurstPayoff` and merely
                 // overlap the start of the burst window: short buffs/debuffs (`<= 16s`), or a
-                // charging-phase damage pool that already spent over half its duration before burst.
+                // charging-phase damage pool that already expired before this cue was pressed.
+                // A pool still active at press (`active_at_press`) that expires mid-cast before
+                // an anchor finisher lands is a real coverage drop and must be audited.
                 let span_dur = sp.end_combat_ms.saturating_sub(sp.start_combat_ms);
                 let is_residual_charge_span = cue.section == SectionKind::BurstPayoff
                     && sp.start_combat_ms < burst_start_combat_ms
                     && if sp.category == BuffCategory::Pool {
-                        sp.end_combat_ms.saturating_sub(burst_start_combat_ms) < span_dur / 2
+                        !active_at_press
+                            && sp.end_combat_ms.saturating_sub(burst_start_combat_ms) < span_dur / 2
                     } else {
                         span_dur <= 16_000
                     };
                 if is_residual_charge_span {
                     continue;
                 }
-                let active_at_press = sp.start_combat_ms <= press_cb && sp.end_combat_ms > press_cb;
                 // Flag anchor hits both when a buff expired mid-cast AND when a buff/pool opened inside the
                 // current burst window already expired before this anchor button was pressed (unless `sp`
                 // already covered an earlier anchor hit in the burst window).

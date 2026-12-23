@@ -7,33 +7,33 @@ cryst_si_last_rite:
     main_control: last_rite
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 29.9
-    elapsed_dps_k: 99.6
-    button_presses: 20
+    elapsed_sec: 31.2
+    elapsed_dps_k: 104.6
+    button_presses: 19
   standard:
     main_control: last_rite
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 29.9
-    elapsed_dps_k: 99.6
-    button_presses: 20
+    elapsed_sec: 31.2
+    elapsed_dps_k: 104.6
+    button_presses: 19
   limit:
     main_control: last_rite
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 34.3
-    elapsed_dps_k: 109.4
-    button_presses: 22
+    elapsed_sec: 32.9
+    elapsed_dps_k: 111.2
+    button_presses: 21
   std_loadout:
     - "si: wpn_claym_0018 / suit_usp02"
     - "last_rite: wpn_claym_0013 / suit_burst01"
-    - "tangtang: wpn_pistol_0011 / scatter"
+    - "tangtang: wpn_pistol_0011 / suit_combo_cd01"
     - "arcane: wpn_funnel_0016 / suit_usp02 (arcane_will)"
   std_mastery:
     - "si: ultimate > combo = battle"
-    - "last_rite: combo = ultimate = attack > battle"
-    - "tangtang: battle > combo > ultimate"
-    - "arcane: combo"
+    - "last_rite: attack = ultimate = combo > battle"
+    - "tangtang: battle > combo"
+    - "arcane: combo > ultimate"
   std_steps:
     - "#1 si battle"
     - "#2 arcane combo"
@@ -46,15 +46,14 @@ cryst_si_last_rite:
     - "#9 last_rite battle"
     - "#10 tangtang combo"
     - "#11 tangtang battle"
-    - "#12 si ultimate"
-    - "#13 arcane combo"
-    - "#14 last_rite combo"
-    - "#15 arcane ultimate"
-    - "#16 tangtang ultimate"
-    - "#17 last_rite ultimate"
-    - "#18 si combo"
-    - "#19 tangtang combo"
-    - "#20 last_rite plunge"
+    - "#12 arcane combo"
+    - "#13 arcane ultimate"
+    - "#14 si ultimate"
+    - "#15 last_rite combo"
+    - "#16 si combo"
+    - "#17 tangtang combo"
+    - "#18 last_rite ultimate"
+    - "#19 tangtang battle"
 cryst_si_tangtang_carry:
   easy:
     main_control: tangtang
@@ -300,12 +299,12 @@ hybrid_rossi_dual_combo:
     - "#21 perlica ultimate"
 natural_arcane_main:
   easy:
-    main_control: perlica
+    main_control: arcane
     cycle_kind: multi_charge_burst
     charge_repeats: 3
-    elapsed_sec: 43.5
+    elapsed_sec: 46.6
     elapsed_dps_k: 80.8
-    button_presses: 26
+    button_presses: 24
   standard:
     main_control: perlica
     cycle_kind: multi_charge_burst
@@ -429,21 +428,21 @@ natural_typhoeus_super:
     charge_repeats: 3
     elapsed_sec: 41.4
     elapsed_dps_k: 114.5
-    button_presses: 29
+    button_presses: 27
   standard:
     main_control: typhoeus
     cycle_kind: multi_charge_burst
     charge_repeats: 3
     elapsed_sec: 41.4
     elapsed_dps_k: 114.5
-    button_presses: 29
+    button_presses: 27
   limit:
     main_control: typhoeus
     cycle_kind: multi_charge_burst
     charge_repeats: 3
     elapsed_sec: 41.4
     elapsed_dps_k: 114.6
-    button_presses: 29
+    button_presses: 27
   std_loadout:
     - "typhoeus: wpn_funnel_0019 / suit_spellburst"
     - "kay: wpn_lance_0017 / suit_atb01"
@@ -480,10 +479,8 @@ natural_typhoeus_super:
     - "#23 liino ultimate"
     - "#24 kay combo"
     - "#25 typhoeus battle"
-    - "#26 kay kay_pickup"
-    - "#27 kay kay_pickup"
-    - "#28 typhoeus ultimate"
-    - "#29 liino combo"
+    - "#26 typhoeus ultimate"
+    - "#27 liino combo"
 phys_lifeng_pogranichnik:
   easy:
     main_control: endministrator
