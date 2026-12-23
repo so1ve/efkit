@@ -14,7 +14,6 @@
     type CatalogWeapon,
   } from "#lib/domains/planner/catalog";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
-  import { efDraggable } from "#lib/utils/dnd.svelte";
   import { rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
@@ -127,18 +126,7 @@
       {const statLine = $derived(
         ew ? `${shortPrimName(ew.terms[0])} / ${shortPrimName(ew.terms[1])} / ${ew.specialtySkill}` : "",
       )}
-      <div
-        class={["wp-item", active && "is-active"]}
-        {@attach efDraggable({
-          payload: {
-            channel: "combat-weapon",
-            weaponId: w.id,
-            weaponName: w.name,
-            weaponType: w.weaponType,
-          },
-          ghost: { kind: "pill", badge: "武器", label: w.name },
-        })}
-      >
+      <div class={["wp-item", active && "is-active"]}>
         <EnhancedImg picture={getWeaponPicture(w.icon)} alt={w.name} class="wp-item-icon" />
         <div class="wp-item-meta">
           <div class="wp-item-top">

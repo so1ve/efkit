@@ -11,7 +11,6 @@
     type OperatorId,
   } from "#lib/domains/operators/operators.gen";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
-  import { efDraggable } from "#lib/utils/dnd.svelte";
   import { rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
 
   export interface OperatorPickerOption {
@@ -60,7 +59,6 @@
     align = "start",
     showDesktopHeader = false,
     closeOnSelect = true,
-    draggableChannel,
     trigger,
     trailing,
     footer,
@@ -75,7 +73,6 @@
     align?: "start" | "center" | "end";
     showDesktopHeader?: boolean;
     closeOnSelect?: boolean;
-    draggableChannel?: "combat-operator";
     trigger: Snippet<[{ props: Record<string, unknown> }]>;
     trailing?: Snippet<[{ op: OperatorPickerOption; active: boolean }]>;
     footer?: Snippet;
@@ -133,14 +130,7 @@
 >
   {#snippet item({ item: o, active })}
     {const isSelected = $derived(active || Boolean(selectedIds?.has(o.id)))}
-    <div
-      class={["ef-op-row", isSelected && "is-cur", draggableChannel && "is-drag"]}
-      {@attach efDraggable({
-        disabled: !draggableChannel,
-        payload: { channel: "combat-operator", operatorId: o.id },
-        ghost: { kind: "pill", badge: ELEMENT_LABELS[o.element], label: o.name },
-      })}
-    >
+    <div class={["ef-op-row", isSelected && "is-cur"]}>
       <OperatorAvatar name={o.id} size="sm" />
       <span class="ef-trunc ef-op-name">{o.name}</span>
       <span class="ef-op-elem" style:color={ELEMENT_COLORS[o.element]}>
@@ -170,9 +160,6 @@
     padding: 0.35rem 0.45rem;
     font-size: 0.75rem;
     color: var(--ink);
-  }
-  .ef-op-row.is-drag {
-    cursor: grab;
   }
   .ef-op-row:hover {
     background: var(--surface-subtle);

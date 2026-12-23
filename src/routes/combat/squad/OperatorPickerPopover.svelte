@@ -27,7 +27,6 @@
   <OperatorPicker
     selectedId={operatorId}
     title="切换干员（当前: {currentOp?.name ?? ''}）"
-    draggableChannel="combat-operator"
     {onSelect}
   >
     {#snippet trigger({ props })}

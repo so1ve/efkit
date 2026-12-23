@@ -1,7 +1,6 @@
 import {
   draggable,
   dropTargetForElements,
-  monitorForElements,
 } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { setCustomNativeDragPreview } from "@atlaskit/pragmatic-drag-and-drop/element/set-custom-native-drag-preview";
 import type { Attachment } from "svelte/attachments";
@@ -26,49 +25,6 @@ export type CombatStepDragPayload =
       waitSeconds?: number;
     };
 
-export interface CombatSquadSlotDragPayload {
-  channel: "combat-squad-slot";
-  fromSlotIndex: number;
-  operatorId: OperatorId;
-}
-
-export interface CombatOperatorDragPayload {
-  channel: "combat-operator";
-  operatorId: OperatorId;
-  fromSlotIndex?: number;
-}
-
-export interface CombatMainControlDragPayload {
-  channel: "combat-main-control";
-  fromOperatorId: OperatorId;
-}
-
-export interface CombatWeaponDragPayload {
-  channel: "combat-weapon";
-  weaponId: string;
-  weaponName: string;
-  weaponType: number;
-  weaponRanks?: [number, number, number];
-  fromSlotIndex?: number;
-}
-
-export interface CombatSuitDragPayload {
-  channel: "combat-suit";
-  suitId: string;
-  suitName: string;
-  equipIds?: [string, string, string, string];
-  fromSlotIndex?: number;
-}
-
-export interface CombatEquipPieceDragPayload {
-  channel: "combat-equip-piece";
-  equipId: string;
-  equipName: string;
-  part: 0 | 1 | 2;
-  fromSlotIndex?: number;
-  fromEquipSlot?: 0 | 1 | 2 | 3;
-}
-
 export interface DijiangOperatorDragPayload {
   channel: "dijiang-operator";
   operatorId: OperatorId;
@@ -76,42 +32,21 @@ export interface DijiangOperatorDragPayload {
   fromShift?: "A" | "B";
 }
 
-export type PlannerGoalDragPayload =
-  | {
-      channel: "planner-goal";
-      mode: "reorder";
-      operatorId: OperatorId;
-      fromIndex: number;
-    }
-  | {
-      channel: "planner-goal";
-      mode: "add-operator";
-      operatorId: OperatorId;
-    };
+export interface PlannerGoalDragPayload {
+  channel: "planner-goal";
+  operatorId: OperatorId;
+  fromIndex: number;
+}
 
-export type EssenceWeaponDragPayload =
-  | {
-      channel: "essence-weapon";
-      mode: "reorder";
-      weaponId: string;
-      fromIndex: number;
-      weaponName: string;
-    }
-  | {
-      channel: "essence-weapon";
-      mode: "add";
-      weaponId: string;
-      weaponName: string;
-    };
+export interface EssenceWeaponDragPayload {
+  channel: "essence-weapon";
+  weaponId: string;
+  fromIndex: number;
+  weaponName: string;
+}
 
 export type EfkitDragPayload =
   | CombatStepDragPayload
-  | CombatSquadSlotDragPayload
-  | CombatOperatorDragPayload
-  | CombatMainControlDragPayload
-  | CombatWeaponDragPayload
-  | CombatSuitDragPayload
-  | CombatEquipPieceDragPayload
   | DijiangOperatorDragPayload
   | PlannerGoalDragPayload
   | EssenceWeaponDragPayload;
@@ -267,26 +202,6 @@ export function reorderArrayByDrop<T>(
   return { next, toIndex: clamped };
 }
 
-class DragStateStore {
-  active = $state<EfkitDragPayload | null>(null);
-  private installed = false;
-
-  ensureMonitor() {
-    if (this.installed || typeof window === "undefined") return;
-    this.installed = true;
-    monitorForElements({
-      onDragStart: ({ source }) => {
-        this.active = unwrapDragData(source.data);
-      },
-      onDrop: () => {
-        this.active = null;
-      },
-    });
-  }
-}
-
-export const dragState = new DragStateStore();
-
 export interface DraggableParams {
   payload: EfkitDragPayload | (() => EfkitDragPayload);
   ghost?: DragGhostSpec;
@@ -297,7 +212,6 @@ export interface DraggableParams {
 
 export function efDraggable(params: DraggableParams): Attachment<HTMLElement> {
   return (node) => {
-    dragState.ensureMonitor();
     if (params.disabled) return;
     const cleanup = draggable({
       element: node,
@@ -339,7 +253,6 @@ export function efDraggable(params: DraggableParams): Attachment<HTMLElement> {
       },
       onDrop: () => {
         node.classList.remove("ef-dragging");
-        dragState.active = null;
         params.onDragEnd?.();
       },
     });
@@ -372,7 +285,6 @@ export function efDropZone<
   TPos = "replace",
 >(params: DropZoneParams<TPayload, TPos>): Attachment<HTMLElement> {
   return (node) => {
-    dragState.ensureMonitor();
     if (params.disabled) return;
     const cleanup = dropTargetForElements({
       element: node,

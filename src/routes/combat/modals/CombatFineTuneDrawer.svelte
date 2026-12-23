@@ -218,7 +218,6 @@
 
         <div class="cft-wpn-box">
           <WeaponRankEditor
-            operatorId={resolved.operatorId}
             weaponId={resolved.weaponId}
             weaponRanks={resolved.weaponRanks}
             showHeader={false}

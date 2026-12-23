@@ -2,7 +2,6 @@
   import { Minus, Plus } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import { getCombatCatalog } from "#lib/domains/combat/catalog";
-  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import {
     decomposeWeaponRanks,
     weaponRanksForEssencePreset,
@@ -21,13 +20,11 @@
   const TERM_KIND_LABELS = ["基础", "附加", "特性"] as const;
 
   let {
-    operatorId,
     weaponId,
     weaponRanks,
     showHeader = true,
     onChangeRanks,
   }: {
-    operatorId: OperatorId;
     weaponId: string;
     weaponRanks: readonly [number, number, number];
     showHeader?: boolean;
@@ -66,21 +63,6 @@
   <div class="wre-sec">
     <div class="wre-row-lbl">
       <span>武器潜能</span>
-      <label class="wre-num-in">
-        <span>输入</span>
-        <input
-          type="number"
-          min="0"
-          max="5"
-          aria-label="{OPERATOR_META[operatorId].name} 武器潜能数值"
-          value={info.potential}
-          onchange={(e) => {
-            const nextPot = clampInt((e.currentTarget as HTMLInputElement).value, 0, 5, 0);
-            onChangeRanks(weaponRanksForPotential(nextPot, info.ranks));
-          }}
-        />
-        <span>潜</span>
-      </label>
     </div>
     <div class="wre-pot-grid">
       {#each WEAPON_POTENTIAL_STEPS as pot (pot)}
@@ -170,14 +152,6 @@
   .wre-row-lbl {
     display: flex; align-items: center; justify-content: space-between; gap: 0.375rem;
     font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary);
-  }
-  .wre-num-in {
-    display: inline-flex; align-items: center; gap: 0.25rem;
-    font-size: 0.656rem; font-weight: 500; color: var(--ink-muted);
-  }
-  .wre-num-in input {
-    height: 1.25rem; width: 2rem; border-radius: 3px; border: 1px solid var(--border);
-    background: var(--surface-subtle); text-align: center; font-size: 0.6875rem; font-weight: 700; color: var(--ink);
   }
   .wre-pot-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.25rem; }
   .wre-pot-btn {

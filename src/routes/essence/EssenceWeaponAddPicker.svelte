@@ -11,7 +11,6 @@
   import type { FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
-  import { efDraggable } from "#lib/utils/dnd.svelte";
   import { rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
 
   let {
@@ -97,13 +96,7 @@
   {#snippet item({ item: w })}
     {const picked = $derived(selectedSet.has(w.id))}
     {const pic = $derived(getWeaponPicture(w.icon))}
-    <div
-      class={["ewp-row", picked && "is-picked"]}
-      {@attach efDraggable({
-        payload: { channel: "essence-weapon", mode: "add", weaponId: w.id, weaponName: w.name },
-        ghost: { kind: "pill", badge: "+基质", label: w.name, iconUrl: pic?.img.src },
-      })}
-    >
+    <div class={["ewp-row", picked && "is-picked"]}>
       <div class="ewp-box" style:border-bottom-color={rarityColorVar(w.rarity)}>
         <EnhancedImg picture={pic} alt={w.name} class="ewp-img" />
       </div>

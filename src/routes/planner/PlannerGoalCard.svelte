@@ -60,7 +60,7 @@
   class={["ef-panel goal-card", !goal.enabled && "is-disabled"]}
   {@attach efDropZone({
     accept: (p): p is PlannerGoalDragPayload =>
-      p.channel === "planner-goal" && !(p.mode === "reorder" && p.operatorId === goal.operatorId),
+      p.channel === "planner-goal" && p.operatorId !== goal.operatorId,
     computePosition: (_x, y, el) => computeVerticalEdge(el, y),
     onStateChange: ({ isOver, position }) => (dropEdge = isOver ? position : null),
     onDrop: (p, pos) => ui.dropGoalAt(goalIndex, p, pos),

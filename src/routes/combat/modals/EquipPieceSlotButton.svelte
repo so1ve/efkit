@@ -3,16 +3,10 @@
   import { getCombatCatalog, getEquipById } from "#lib/domains/combat/catalog";
   import type { GearOverrideSource } from "#lib/domains/combat/types";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
-  import {
-    efDraggable,
-    efDropZone,
-    type CombatEquipPieceDragPayload,
-  } from "#lib/utils/dnd.svelte";
   import { getEquipStatChips } from "../equip-helpers";
   import EquipThumb from "../squad/EquipThumb.svelte";
 
   let {
-    operatorSlotIndex,
     operatorId,
     equipSlotIndex,
     part,
@@ -27,9 +21,7 @@
     isPicking = false,
     onPick,
     onToggleLock,
-    onDropPiece,
   }: {
-    operatorSlotIndex: number;
     operatorId: OperatorId;
     equipSlotIndex: 0 | 1 | 2 | 3;
     part: 0 | 1 | 2;
@@ -44,11 +36,9 @@
     isPicking?: boolean;
     onPick: (el: HTMLElement | null) => void;
     onToggleLock: () => void;
-    onDropPiece: (payload: CombatEquipPieceDragPayload) => void;
   } = $props();
 
   let cardEl = $state<HTMLElement | null>(null);
-  let isOver = $state(false);
 
   const eq = $derived(getEquipById(equipId));
   const suitName = $derived(
@@ -68,36 +58,15 @@
   data-testid="fine-tune-equip-slot-{equipSlotIndex}"
   class={[
     "eps-card",
-    isOver && "is-over",
     isPicking && "is-picking",
     isLocked ? "is-locked" : isAutoScope ? "is-auto" : "is-manual",
   ]}
-  {@attach efDropZone({
-    accept: (p): p is CombatEquipPieceDragPayload =>
-      p.channel === "combat-equip-piece" &&
-      p.part === part &&
-      !(p.fromSlotIndex === operatorSlotIndex && p.fromEquipSlot === equipSlotIndex),
-    onStateChange: ({ isOver: over }) => (isOver = over),
-    onDrop: onDropPiece,
-  })}
 >
   <button
     type="button"
     class={["eps-body", (isAutoScope || isLocked) && "has-lock-pad"]}
     aria-expanded={isPicking}
     aria-label="更换 {OPERATOR_META[operatorId].name} {partLabel} ({eq?.name ?? '未装备'})"
-    {@attach efDraggable({
-      disabled: !eq,
-      payload: () => ({
-        channel: "combat-equip-piece",
-        equipId,
-        equipName: eq?.name ?? equipId,
-        part,
-        fromSlotIndex: operatorSlotIndex,
-        fromEquipSlot: equipSlotIndex,
-      }),
-      ghost: { kind: "pill", badge: partLabel, label: eq?.name ?? partLabel },
-    })}
     onclick={() => onPick(cardEl)}
   >
     <EquipThumb equipOrId={eq} {part} size="lg" {inActiveSuit} {source} />
@@ -151,7 +120,6 @@
   .eps-card.is-auto { border-style: dashed; border-color: var(--auto-border); background: var(--auto-bg); }
   .eps-card.is-locked { border-color: var(--accent); background: color-mix(in srgb, var(--accent-bg) 38%, transparent); }
   .eps-card.is-picking { border-color: var(--ink); background: var(--surface-subtle); }
-  .eps-card.is-over { border-color: var(--accent); background: var(--accent-bg); box-shadow: 0 0 0 1px var(--accent-bright); }
   .eps-body {
     display: flex; min-width: 0; flex: 1; align-items: flex-start; gap: 0.5rem;
     border: 0; background: transparent; padding: 0; text-align: left;

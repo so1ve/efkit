@@ -43,7 +43,6 @@
       {@attach efDraggable({
         payload: () => ({
           channel: "planner-goal",
-          mode: "reorder",
           operatorId: goal.operatorId,
           fromIndex: goalIndex,
         }),

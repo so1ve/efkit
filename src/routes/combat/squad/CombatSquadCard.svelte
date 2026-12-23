@@ -2,13 +2,7 @@
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import { dragState, efDropZone } from "#lib/utils/dnd.svelte";
   import { useCombatUi } from "../context";
-  import {
-    applySquadCardDrop,
-    canAcceptSquadCardDrop,
-    describeSquadCardDropHint,
-  } from "./drop-handlers";
   import OperatorPickerPopover from "./OperatorPickerPopover.svelte";
   import RoleIntentPopover from "./RoleIntentPopover.svelte";
   import SquadCardFooterStats from "./SquadCardFooterStats.svelte";
@@ -41,7 +35,6 @@
   } = $props();
 
   const ui = useCombatUi();
-  let isDropOver = $state(false);
 
   const resolved = $derived(combatStore.resolvedSquad[slotIndex]);
   const operatorLabel = $derived(OPERATOR_META[resolved.operatorId].name);
@@ -66,28 +59,16 @@
   const isPending = $derived(
     combatStore.isSolving && !combatStore.isCustom && !combatStore.activeSolution,
   );
-  const dropHint = $derived.by(() => {
-    const d = dragState.active;
-    if (!d || !canAcceptSquadCardDrop(d, slotIndex, resolved, isMainControl)) return null;
-    return describeSquadCardDropHint(d, squadIds);
-  });
 </script>
 
 <div
   data-testid="combat-squad-card-{slotIndex}"
   class={[
     "csc-card",
-    isDropOver && "is-over",
     isFineTuning && "is-tuning",
     isMainControl && !isFineTuning && "is-main",
   ]}
-  {@attach efDropZone({
-    accept: (p) => canAcceptSquadCardDrop(p, slotIndex, resolved, isMainControl),
-    onStateChange: ({ isOver }) => (isDropOver = isOver),
-    onDrop: (p) => applySquadCardDrop(p, slotIndex, resolved),
-  })}
 >
-  {#if isDropOver && dropHint}<span class="csc-drop-hint">{dropHint}</span>{/if}
 
   <SquadCardHeader
     {slotIndex}
@@ -164,12 +145,6 @@
   }
   .csc-card.is-main { border-top: 2px solid var(--accent); }
   .csc-card.is-tuning { border-color: var(--ink); }
-  .csc-card.is-over { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bright); }
-  .csc-drop-hint {
-    pointer-events: none; position: absolute; top: -0.65rem; right: 0.5rem; z-index: 20;
-    border-radius: 4px; background: var(--accent-bright); padding: 2px 6px;
-    font-size: 0.625rem; font-weight: 700; color: var(--accent-ink); box-shadow: var(--shadow-xs);
-  }
   .csc-row2 { display: flex; align-items: center; gap: 0.3rem; }
   :global(.csc-pot-sel) { height: 2rem; flex-shrink: 0; }
 </style>

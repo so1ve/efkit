@@ -1,5 +1,4 @@
 <script lang="ts">
-  import DragGrip from "#lib/components/ui/DragGrip.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type {
     WeaponPotentialTierReport,
@@ -8,7 +7,6 @@
   import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
   import { formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
-  import { efDraggable } from "#lib/utils/dnd.svelte";
   import { formatWeaponDisplayName, formatWeaponSkillSummary } from "#lib/i18n/combat-reports";
   import { formatWan, rarityColorVar } from "#lib/utils/format";
   import DeltaBarCell from "./DeltaBarCell.svelte";
@@ -25,7 +23,6 @@
     maxTier,
     maxBar,
     metricBasis,
-    weaponType,
     onChangePot,
     onApply,
   }: {
@@ -38,7 +35,6 @@
     maxTier?: WeaponPotentialTierReport;
     maxBar: number;
     metricBasis: MetricBasis;
-    weaponType: number;
     onChangePot: (nextPot: number) => void;
     onApply: () => void;
   } = $props();
@@ -52,22 +48,9 @@
   const maxPct = $derived(metricBasis === "personal" ? (maxTier?.relPersonalPct ?? pct) : (maxTier?.relTeamPct ?? pct));
 </script>
 
-<tr
-  class={["wsr-tr", row.isCurrentWeapon && "is-cur"]}
-  {@attach efDraggable({
-    payload: {
-      channel: "combat-weapon",
-      weaponId: row.weaponId,
-      weaponName: weaponName,
-      weaponType,
-      weaponRanks: [...activeTier.weaponRanks],
-    },
-    ghost: { kind: "pill", badge: "武器", label: `${weaponName} ${formatWeaponPotentialLabel(pot)}` },
-  })}
->
+<tr class={["wsr-tr", row.isCurrentWeapon && "is-cur"]}>
   <td>
     <div class="wsr-cell">
-      <DragGrip title="拖动武器到上方干员标签即可换上" />
       {#if wPic}
         <EnhancedImg picture={wPic} alt={weaponName} class="wsr-icon" />
       {/if}

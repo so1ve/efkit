@@ -58,7 +58,7 @@
       </button>
     {/snippet}
 
-    <WeaponRankEditor {operatorId} {weaponId} {weaponRanks} {onChangeRanks} />
+    <WeaponRankEditor {weaponId} {weaponRanks} {onChangeRanks} />
   </ResponsivePopover>
 </div>
 

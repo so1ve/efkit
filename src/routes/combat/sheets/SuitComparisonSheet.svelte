@@ -1,11 +1,9 @@
 <script lang="ts">
-  import DragGrip from "#lib/components/ui/DragGrip.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { SuitTableRowReport } from "#lib/domains/combat/api.gen";
   import { resolveSuitIcon } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { getEquipPicture } from "#lib/utils/assets/equips";
-  import { efDraggable } from "#lib/utils/dnd.svelte";
   import { formatSuitDisplayName } from "#lib/i18n/combat-reports";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
@@ -106,16 +104,9 @@
           {const pct = $derived(metricBasis === "personal" ? s.relPersonalPct : s.relTeamPct)}
           {const suitPic = $derived(getEquipPicture(resolveSuitIcon(s.suitId)))}
           {const meta = $derived(suitMeta(s))}
-          <tr
-            class={s.isCurrent ? "is-cur" : ""}
-            {@attach efDraggable({
-              payload: { channel: "combat-suit", suitId: s.suitId ?? "scatter", suitName: meta.suitName, equipIds: [...s.equipIds] },
-              ghost: { kind: "pill", badge: "套装", label: meta.suitName },
-            })}
-          >
+          <tr class={s.isCurrent ? "is-cur" : ""}>
             <td>
               <div class="scs-title">
-                <DragGrip title="拖动此套装搭配到干员标签即可换上并锁定" />
                 <EnhancedImg picture={suitPic} alt={meta.suitName} class="scs-sicon" />
                 <strong>{meta.suitName}</strong>
                 {#if s.isCurrent}<span class="ef-badge ef-badge--dark">当前</span>{/if}

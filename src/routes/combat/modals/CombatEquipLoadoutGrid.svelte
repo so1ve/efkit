@@ -11,7 +11,6 @@
   } from "#lib/domains/combat/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import { efDraggable } from "#lib/utils/dnd.svelte";
   import { getEquipStatChips } from "../equip-helpers";
   import EquipThumb from "../squad/EquipThumb.svelte";
   import EquipPieceSlotButton from "./EquipPieceSlotButton.svelte";
@@ -95,7 +94,6 @@
 <div class="ef-grid-2 elg-grid">
   {#each SLOT_METAS as meta (meta.equipSlotIndex)}
     <EquipPieceSlotButton
-      operatorSlotIndex={slotIndex}
       operatorId={resolved.operatorId}
       equipSlotIndex={meta.equipSlotIndex}
       part={meta.part}
@@ -113,7 +111,6 @@
         const locked = resolved.equipSources[meta.equipSlotIndex] === "locked";
         combatStore.setSlotEquipOverride(slotIndex, meta.equipSlotIndex, locked ? null : resolved.equipIds[meta.equipSlotIndex]);
       }}
-      onDropPiece={(p) => combatStore.setSlotEquipOverride(slotIndex, meta.equipSlotIndex, p.equipId)}
     />
   {/each}
 </div>
@@ -142,13 +139,7 @@
 >
   {#snippet item({ item: cand, active })}
     {const inSuit = $derived(Boolean(activeSuitId && cand.eq.suitId === activeSuitId))}
-    <div
-      class={["elg-cand", active && "is-cur"]}
-      {@attach efDraggable({
-        payload: { channel: "combat-equip-piece", equipId: cand.eq.id, equipName: cand.eq.name, part: (activeMeta?.part ?? 0) as 0 | 1 | 2 },
-        ghost: { kind: "pill", badge: activeMeta?.label ?? "装备", label: cand.eq.name },
-      })}
-    >
+    <div class={["elg-cand", active && "is-cur"]}>
       <div class="elg-cand-left">
         <EquipThumb equipOrId={cand.eq} part={activeMeta?.part ?? 0} size="md" inActiveSuit={inSuit} />
         <div class="elg-cand-meta">

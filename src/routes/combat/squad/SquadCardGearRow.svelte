@@ -1,13 +1,10 @@
 <script lang="ts">
-  import { GripVertical, Lock, SlidersHorizontal, Sparkles } from "@lucide/svelte";
+  import { Lock, SlidersHorizontal, Sparkles } from "@lucide/svelte";
   import WeaponPicker from "#lib/components/game/WeaponPicker.svelte";
   import type { GearScope, OperatorPanelReport } from "#lib/domains/combat/api.gen";
-  import { ATTR_LABELS, getCombatCatalog, getCombatOperator } from "#lib/domains/combat/catalog";
+  import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
-  import { formatSuitDisplayName } from "#lib/i18n/combat-reports";
-  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import { efDraggable } from "#lib/utils/dnd.svelte";
   import SuitLoadoutPicker from "./SuitLoadoutPicker.svelte";
   import WeaponPotentialControl from "./WeaponPotentialControl.svelte";
 
@@ -32,13 +29,7 @@
   } = $props();
 
   const op = $derived(getCombatOperator(resolved.operatorId));
-  const currentWeapon = $derived(getCombatCatalog().weapons[resolved.weaponId]);
   const currentSuitId = $derived(panel?.activeSuitId ?? "__custom__");
-  const currentSuitLabel = $derived(
-    panel?.activeSuitId
-      ? `${formatSuitDisplayName(panel.activeSuitId)} 3件`
-      : `${OPERATOR_META[resolved.operatorId].name}散件`,
-  );
 
   const isWeaponAutoScope = $derived(gearScope === "weapons_and_equips");
   const isEquipAutoScope = $derived(gearScope !== "locked_only");
@@ -81,25 +72,6 @@
       weaponLocked ? "is-locked" : isWeaponAutoScope ? "is-auto" : "is-fixed",
     ]}
   >
-    <span
-      class="scg-grip"
-      title="拖动可与同武器类型队友互换武器"
-      {@attach efDraggable({
-        disabled: !currentWeapon || !op,
-        payload: () => ({
-          channel: "combat-weapon",
-          weaponId: resolved.weaponId,
-          weaponName: currentWeapon?.name ?? resolved.weaponId,
-          weaponType: op?.weaponType ?? 1,
-          weaponRanks: [...resolved.weaponRanks],
-          fromSlotIndex: slotIndex,
-        }),
-        ghost: { kind: "pill", badge: "武器", label: currentWeapon?.name ?? resolved.weaponId },
-      })}
-    >
-      <GripVertical size={12} />
-    </span>
-
     {#if isWeaponPending}
       <div class="scg-skel-box" data-testid="squad-weapon-skeleton-{slotIndex}"><span></span></div>
     {:else}
@@ -147,23 +119,6 @@
       hasAnyEquipOverride ? "is-locked" : isEquipAutoScope ? "is-auto" : "is-fixed",
     ]}
   >
-    <span
-      class="scg-grip"
-      title="拖动可与其他队友互换整套金装搭配"
-      {@attach efDraggable({
-        payload: () => ({
-          channel: "combat-suit",
-          suitId: currentSuitId,
-          suitName: currentSuitLabel,
-          equipIds: [...resolved.equipIds],
-          fromSlotIndex: slotIndex,
-        }),
-        ghost: { kind: "pill", badge: "装备", label: currentSuitLabel },
-      })}
-    >
-      <GripVertical size={12} />
-    </span>
-
     {#if isEquipPending}
       <div class="scg-skel-box" data-testid="squad-suit-skeleton-{slotIndex}"><span></span></div>
     {:else}
@@ -223,11 +178,6 @@
   }
   .scg-gear-box.is-auto { border-style: dashed; border-color: var(--auto-border); background: var(--auto-bg); }
   .scg-gear-box.is-locked { border-color: var(--accent); background: var(--accent-bg); }
-  .scg-grip {
-    display: none; height: 100%; width: 1rem; flex-shrink: 0;
-    align-items: center; justify-content: center; color: var(--ink-muted); cursor: grab;
-  }
-  @media (min-width: 640px) { .scg-grip { display: inline-flex; } }
   .scg-skel-box { display: flex; min-width: 0; flex: 1; align-items: center; padding: 0 0.375rem; }
   .scg-skel-box span { width: 6rem; height: 0.85rem; border-radius: 3px; background: color-mix(in srgb, var(--border) 75%, transparent); }
   .scg-lock-toggle {

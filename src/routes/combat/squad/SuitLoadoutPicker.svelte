@@ -11,7 +11,6 @@
   import type { GearOverrideSource } from "#lib/domains/combat/types";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { getEquipPicture } from "#lib/utils/assets/equips";
-  import { efDraggable } from "#lib/utils/dnd.svelte";
   import EquipMiniStrip from "./EquipMiniStrip.svelte";
 
   type SuitPickerItem =
@@ -133,17 +132,7 @@
         {const isCurrent = $derived(entry.suit.id === currentSuitId)}
         {const isSuitLocked = $derived(lockedSuitId === entry.suit.id)}
         {const pic = $derived(getEquipPicture(resolveSuitIcon(entry.suit.id)))}
-        <div
-          class={["slp-row", isCurrent && "is-cur"]}
-          {@attach efDraggable({
-            payload: {
-              channel: "combat-suit",
-              suitId: entry.suit.id,
-              suitName: `${entry.suit.name} 3件套`,
-            },
-            ghost: { kind: "pill", badge: "3件套", label: entry.suit.name },
-          })}
-        >
+        <div class={["slp-row", isCurrent && "is-cur"]}>
           <EnhancedImg picture={pic} alt={entry.suit.name} class="slp-icon" />
           <div class="slp-meta">
             <div class="slp-row-top">
@@ -194,7 +183,7 @@
   .slp-row {
     display: flex; width: 100%; align-items: flex-start; gap: 0.5rem;
     border-radius: 4px; border: 1px solid transparent; padding: 0.45rem 0.5rem;
-    text-align: left; color: var(--ink); cursor: grab;
+    text-align: left; color: var(--ink); cursor: pointer;
   }
   .slp-row:hover { background: var(--surface-subtle); }
   .slp-row.is-cur { border-color: var(--accent); background: var(--accent-bg); }

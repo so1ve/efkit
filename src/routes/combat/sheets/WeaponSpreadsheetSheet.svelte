@@ -3,7 +3,6 @@
   import type { WeaponTableRowReport } from "#lib/domains/combat/api.gen";
   import {
     getCombatCatalog,
-    getCombatOperator,
     isCombatCatalogLoaded,
   } from "#lib/domains/combat/catalog";
   import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
@@ -92,9 +91,6 @@
     ),
   );
 
-  const focusOpWeaponType = $derived(
-    getCombatOperator(focusSlot.operatorId)?.weaponType ?? 1,
-  );
   const curWeaponMeta = $derived(
     isCombatCatalogLoaded() ? getCombatCatalog().weapons[focusSlot.weaponId] : undefined,
   );
@@ -178,7 +174,6 @@
               {maxTier}
               {maxBar}
               {metricBasis}
-              weaponType={focusOpWeaponType}
               onChangePot={(nextPot) => (perWeaponPot = { ...perWeaponPot, [row.weaponId]: nextPot })}
               onApply={() => store.applyTableWeapon(activeSlotIdx, row.weaponId, activeTier.weaponRanks)}
             />

@@ -4,7 +4,6 @@
     ChevronLeft,
     ChevronRight,
     ChevronUp,
-    GripVertical,
     Lock,
     Sparkles,
   } from "@lucide/svelte";
@@ -12,7 +11,6 @@
   import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref } from "#lib/routes";
-  import { efDraggable } from "#lib/utils/dnd.svelte";
 
   let {
     slotIndex,
@@ -41,16 +39,8 @@
 
 <div class="sch-row">
   <div class="sch-left">
-    <span
-      class={["sch-slot font-display-num", slotIndex === 0 && "is-first"]}
-      title="按住拖动可与其他号位互换干员站位"
-      {@attach efDraggable({
-        payload: () => ({ channel: "combat-squad-slot", fromSlotIndex: slotIndex, operatorId }),
-        ghost: { kind: "pill", badge: `0${slotIndex + 1}`, label: operatorLabel },
-      })}
-    >
-      <GripVertical size={10} />
-      <span>0{slotIndex + 1}</span>
+    <span class={["sch-slot font-display-num", slotIndex === 0 && "is-first"]}>
+      0{slotIndex + 1}
     </span>
 
     <div class="sch-move-btns">
@@ -85,12 +75,7 @@
     <button
       type="button"
       class={["sch-mc-pill", isMainControl && (isMainPinned ? "is-pinned" : "is-auto")]}
-      title={isMainPinned ? "已锁定驻场主控，点击恢复自动选择" : isMainControl ? "自动选为主控，点击锁定或拖动转移" : "点击锁定为驻场主控"}
-      {@attach efDraggable({
-        disabled: !isMainControl,
-        payload: () => ({ channel: "combat-main-control", fromOperatorId: operatorId }),
-        ghost: { kind: "pill", badge: "主控", label: operatorLabel, tone: "accent" },
-      })}
+      title={isMainPinned ? "已锁定驻场主控，点击恢复自动选择" : isMainControl ? "自动选为主控，点击锁定为驻场主控" : "点击锁定为驻场主控"}
       onclick={onTogglePinMainControl}
     >
       {#if isMainControl && isMainPinned}<Lock size={10} />{:else if isMainControl}<Sparkles size={10} />{/if}
@@ -109,9 +94,9 @@
   .sch-row { display: flex; height: 1.4rem; align-items: center; justify-content: space-between; gap: 0.35rem; }
   .sch-left, .sch-right { display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
   .sch-slot {
-    display: inline-flex; height: 1.25rem; flex-shrink: 0; align-items: center; gap: 2px;
-    border-radius: 3px; background: var(--surface-subtle); padding: 0 0.3rem;
-    font-size: 0.6875rem; font-weight: 700; color: var(--ink-secondary); cursor: grab; user-select: none;
+    display: inline-flex; height: 1.25rem; flex-shrink: 0; align-items: center;
+    border-radius: 3px; background: var(--surface-subtle); padding: 0 0.35rem;
+    font-size: 0.6875rem; font-weight: 700; color: var(--ink-secondary); user-select: none;
   }
   .sch-slot.is-first { background: var(--ink); color: var(--surface); }
   .sch-move-btns { display: inline-flex; opacity: 0.72; }
@@ -141,8 +126,8 @@
     font-size: 0.656rem; font-weight: 500; color: var(--ink-muted); white-space: nowrap;
   }
   .sch-mc-pill:hover { background: var(--surface-subtle); color: var(--ink); }
-  .sch-mc-pill.is-pinned { background: var(--accent-bg); font-weight: 700; color: var(--ink); cursor: grab; }
-  .sch-mc-pill.is-auto { background: var(--auto-bg); font-weight: 700; color: var(--auto); cursor: grab; }
+  .sch-mc-pill.is-pinned { background: var(--accent-bg); font-weight: 700; color: var(--ink); }
+  .sch-mc-pill.is-auto { background: var(--auto-bg); font-weight: 700; color: var(--auto); }
   .sch-mob-col {
     display: inline-flex; height: 1.45rem; align-items: center; gap: 2px; border-radius: 3px;
     border: 1px solid var(--border); background: var(--surface-subtle); padding: 0 0.35rem;

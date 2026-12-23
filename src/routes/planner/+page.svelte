@@ -7,13 +7,10 @@
   } from "#lib/domains/essence/route";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import type { GoalPresetId } from "#lib/domains/planner/constants";
-  import { createGoalForOperator } from "#lib/domains/planner/goal";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
-  import { rosterStore } from "#lib/stores/roster.svelte";
   import {
-    efDropZone,
     reorderArrayByDrop,
     type PlannerGoalDragPayload,
   } from "#lib/utils/dnd.svelte";
@@ -26,7 +23,6 @@
 
   let addPreset = $state<GoalPresetId>("core_m3");
   let expandedIds = $state<Partial<Record<OperatorId, boolean>>>({});
-  let emptyOver = $state(false);
 
   onMount(() => {
     if (plannerStore.state.includeBaseOutput && !dijiangStore.result) {
@@ -88,31 +84,8 @@
     position: "before" | "after",
   ) {
     const curGoals = snapshotClone(ps.goals);
-    if (payload.mode === "reorder") {
-      const reordered = reorderArrayByDrop(curGoals, payload.fromIndex, anchorIndex, position);
-      if (reordered) plannerStore.reorderGoals(reordered.next);
-      return;
-    }
-    const existingIdx = curGoals.findIndex((g) => g.operatorId === payload.operatorId);
-    if (existingIdx >= 0) {
-      const reordered = reorderArrayByDrop(curGoals, existingIdx, anchorIndex, position);
-      if (reordered) plannerStore.reorderGoals(reordered.next);
-      return;
-    }
-    const newGoal = createGoalForOperator(
-      payload.operatorId,
-      addPreset,
-      rosterStore.roster[payload.operatorId],
-    );
-    const next = [...curGoals];
-    const insertAt =
-      anchorIndex < 0
-        ? 0
-        : position === "before"
-          ? Math.max(0, anchorIndex)
-          : Math.min(next.length, anchorIndex + 1);
-    next.splice(insertAt, 0, newGoal);
-    plannerStore.reorderGoals(next);
+    const reordered = reorderArrayByDrop(curGoals, payload.fromIndex, anchorIndex, position);
+    if (reordered) plannerStore.reorderGoals(reordered.next);
   }
 
   setPlannerUiContext({
@@ -166,14 +139,7 @@
         />
 
         {#if ps.goals.length === 0}
-          <div
-            class={["ef-empty", emptyOver && "ef-drop-active"]}
-            {@attach efDropZone({
-              accept: (p): p is PlannerGoalDragPayload => p.channel === "planner-goal",
-              onStateChange: ({ isOver }) => (emptyOver = isOver),
-              onDrop: (p) => handleDropGoalAt(-1, p, "before"),
-            })}
-          >
+          <div class="ef-empty">
             队列为空。点击「添加干员」或「按配队导入」规划等级、精阶、技能专精与配套专武。
           </div>
         {:else}

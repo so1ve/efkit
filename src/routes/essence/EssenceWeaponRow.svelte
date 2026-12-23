@@ -66,7 +66,7 @@
   class={["eqr-row", graduated && "is-dim", isFocused && !graduated && "is-focused"]}
   {@attach efDropZone({
     accept: (p): p is EssenceWeaponDragPayload =>
-      p.channel === "essence-weapon" && !(p.mode === "reorder" && p.weaponId === weapon.id),
+      p.channel === "essence-weapon" && p.weaponId !== weapon.id,
     computePosition: (_x, y, el) => computeVerticalEdge(el, y),
     onStateChange: ({ isOver, position }) => (dropEdge = isOver ? position : null),
     onDrop: (p, pos) => onDropWeapon(p, pos),
@@ -84,7 +84,6 @@
       {@attach efDraggable({
         payload: () => ({
           channel: "essence-weapon",
-          mode: "reorder",
           weaponId: weapon.id,
           fromIndex: index,
           weaponName: weapon.name,

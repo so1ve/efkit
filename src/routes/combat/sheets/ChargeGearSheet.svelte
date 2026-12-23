@@ -1,5 +1,4 @@
 <script lang="ts">
-  import DragGrip from "#lib/components/ui/DragGrip.svelte";
   import type {
     ChargeGearTierRowReport,
     OperatorPanelReport,
@@ -7,7 +6,6 @@
   } from "#lib/domains/combat/api.gen";
   import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
-  import { efDraggable } from "#lib/utils/dnd.svelte";
   import { formatChargePiecesLabel, formatEquipNames, formatSuitDisplayName } from "#lib/i18n/combat-reports";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
@@ -112,21 +110,9 @@
         <tbody>
           {#each rows as row, rIdx (`${row.chargePieces}-${rIdx}`)}
             {const meta = $derived(rowDisplay(row))}
-            <tr
-              class={row.isCurrent ? "is-cur" : ""}
-              {@attach efDraggable({
-                payload: {
-                  channel: "combat-suit",
-                  suitId: row.suitId ?? `tier-${rIdx}`,
-                  suitName: meta.title,
-                  equipIds: [...row.equipIds],
-                },
-                ghost: { kind: "pill", badge: "配装", label: meta.title },
-              })}
-            >
+            <tr class={row.isCurrent ? "is-cur" : ""}>
               <td>
                 <div class="cgs-row-head">
-                  <DragGrip title="拖动此配装方案到干员标签即可换上并锁定" />
                   <strong>{meta.title}</strong>
                   {#if row.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
                 </div>

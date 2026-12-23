@@ -6,7 +6,6 @@
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import {
-    efDropZone,
     reorderArrayByDrop,
     type EssenceWeaponDragPayload,
   } from "#lib/utils/dnd.svelte";
@@ -31,7 +30,6 @@
 
   let pickerOpen = $state(false);
   let pickerFilter = $state<WeaponPickerFilter>("6");
-  let emptyOver = $state(false);
 
   const catalog = $derived(getEssenceCatalog());
   const selectedIds = $derived(essenceStore.selectedWeaponIds);
@@ -57,28 +55,8 @@
     payload: EssenceWeaponDragPayload,
     pos: "before" | "after",
   ) {
-    const cur = [...selectedIds];
-    if (payload.mode === "reorder") {
-      const reordered = reorderArrayByDrop(cur, payload.fromIndex, anchorIndex, pos);
-      if (reordered) essenceStore.reorderSelected(reordered.next);
-      return;
-    }
-    const existingIdx = cur.indexOf(payload.weaponId);
-    if (existingIdx >= 0 && anchorIndex >= 0) {
-      const reordered = reorderArrayByDrop(cur, existingIdx, anchorIndex, pos);
-      if (reordered) essenceStore.reorderSelected(reordered.next);
-      return;
-    }
-    if (existingIdx >= 0) return;
-    const next = [...cur];
-    const at =
-      anchorIndex < 0
-        ? 0
-        : pos === "before"
-          ? Math.max(0, anchorIndex)
-          : Math.min(next.length, anchorIndex + 1);
-    next.splice(at, 0, payload.weaponId);
-    essenceStore.reorderSelected(next);
+    const reordered = reorderArrayByDrop(selectedIds, payload.fromIndex, anchorIndex, pos);
+    if (reordered) essenceStore.reorderSelected(reordered.next);
   }
 </script>
 
@@ -130,14 +108,7 @@
   </div>
 
   {#if selectedIds.length === 0}
-    <div
-      class={["ef-empty", emptyOver && "ef-drop-active"]}
-      {@attach efDropZone({
-        accept: (p): p is EssenceWeaponDragPayload => p.channel === "essence-weapon",
-        onStateChange: ({ isOver }) => (emptyOver = isOver),
-        onDrop: (p) => handleDropAt(-1, p, "before"),
-      })}
-    >
+    <div class="ef-empty">
       点击「添加武器」或并入养成专武，自动计算同时覆盖最多专武的能量淤积点与预刻写方案。
     </div>
   {:else}
