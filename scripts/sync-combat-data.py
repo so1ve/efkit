@@ -943,6 +943,9 @@ def main():
                 "def": def_val,
                 "poise": poise_val,
                 "breakAtb": break_atb,
+                "poiseKnots": [round(p, 6) for p in arow["poiseKnotPctList"]],
+                "staggerSeconds": read_li_attr(arow, 21, 8.0),
+                "finisherScale": read_li_attr(arow, 27, 1.0),
                 "res": res_map,
                 "hpByLevel": hp_curve,
             }

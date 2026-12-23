@@ -289,8 +289,10 @@ function generateRust() {
   lines.push("");
 
   // LocalStateEnum
-  lines.push("#[derive(Clone, Debug, PartialEq, Eq, Hash)]");
+  lines.push("#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]");
   lines.push("pub(crate) enum LocalStateEnum {");
+  lines.push("    #[default]");
+  lines.push("    Empty,");
   for (const op of operators) {
     lines.push(`    ${op.pascal}(<${op.slug}::Kit as OperatorKit>::State),`);
   }
@@ -399,6 +401,19 @@ function generateRust() {
   lines.push("        }");
   lines.push("    }");
   lines.push("");
+  lines.push(
+    "    pub(crate) fn incoming_modifiers(&self, state: &LocalStateEnum, now: u64, is_recipient: bool, modifiers: &mut IncomingModifiers) {"
+  );
+  lines.push("        match (self, state) {");
+  for (const op of operators) {
+    lines.push(
+      `            (Self::${op.pascal}(k), LocalStateEnum::${op.pascal}(s)) => k.incoming_modifiers(s, now, is_recipient, modifiers),`
+    );
+  }
+  lines.push('            _ => unreachable!("mismatched kit/state variant"),');
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
   lines.push("    pub(crate) fn initial_state(&self, start: StartView) -> LocalStateEnum {");
   lines.push("        match self {");
   for (const op of operators) {
@@ -451,6 +466,14 @@ function generateRust() {
     lines.push("            }");
   }
   lines.push('            _ => unreachable!("mismatched kit/state/cue variant"),');
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
+  lines.push("    pub(crate) fn reacts_immediately(&self, fact: &CombatFact) -> bool {");
+  lines.push("        match self {");
+  for (const op of operators) {
+    lines.push(`            Self::${op.pascal}(k) => k.reacts_immediately(fact),`);
+  }
   lines.push("        }");
   lines.push("    }");
   lines.push("");

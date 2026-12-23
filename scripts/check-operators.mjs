@@ -11,6 +11,7 @@
  *   5. Asserts zero Chinese text heuristic matching (.includes/.contains) in Dijiang domain/tests.
  *   6. Asserts zero middle-dot characters (U+00B7) across src/, crates/, and scripts/.
  *   7. Asserts zero Chinese (CJK U+4E00..U+9FFF) string literals in crates/solver/src/ production code.
+ *   8. Keeps operator and gear implementations out of the engine and shared combat layers.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -169,21 +170,7 @@ function walkFiles(dir, exts) {
   return out;
 }
 
-// 4. Inspect Rust combat files for hardcoded Chinese operator names
-const combatRsFiles = walkFiles(path.join(ROOT, "crates/solver/src/combat"), [".rs"]);
-for (const file of combatRsFiles) {
-  const rel = path.relative(ROOT, file);
-  if (rel.endsWith("registry_gen.rs")) continue;
-  const content = fs.readFileSync(file, "utf8");
-  const prodPart = content.split("#[cfg(test)]")[0];
-
-  for (const zhName of zhNames) {
-    if (prodPart.includes(`"${zhName}"`)) {
-      fail(`${rel} contains hardcoded Chinese operator string literal "${zhName}"`);
-    }
-  }
-}
-
+// 4. Rust names are checked with production literals in the shared scan below.
 // 4b. Inspect TypeScript production files for hardcoded Chinese operator string literals
 const tsProdFiles = walkFiles(path.join(ROOT, "src"), [".ts", ".svelte"]).filter((f) => {
   const rel = path.relative(ROOT, f).replace(/\\/g, "/");
@@ -234,151 +221,116 @@ for (const file of allCheckedFiles) {
   }
 }
 
-// 7. Permanent 0-Chinese Rust production guard across crates/solver/src/
-const CJK_RE = /[\u4e00-\u9fff]/;
-
-function findRustProdCjkStrings(source) {
-  const prod = source.split("#[cfg(test)]")[0];
-  const hits = [];
-  const len = prod.length;
-  let i = 0;
-  let line = 1;
-
-  while (i < len) {
-    const ch = prod[i];
-    if (ch === "\n") {
-      line += 1;
-      i += 1;
-      continue;
-    }
-    // Line comment
-    if (ch === "/" && prod[i + 1] === "/") {
-      i += 2;
-      while (i < len && prod[i] !== "\n") i += 1;
-      continue;
-    }
-    // Nested block comment
-    if (ch === "/" && prod[i + 1] === "*") {
+// Keep line offsets intact for diagnostics. A test marker in a comment or
+// string must not hide the production code that follows it.
+function scanRustProduction(source) {
+  const literals = [];
+  const chunks = [];
+  let start = 0;
+  // Match the start of each comment, raw string, quoted string or character.
+  // A lifetime has no closing apostrophe and remains part of the code.
+  const token = /\/\/[^\n]*|\/\*|\b[bc]?r(#*)"|"(?:\\[\s\S]|[^"\\])*"|'(?:\\(?:u\{[\da-fA-F_]+\}|x[\da-fA-F]{2}|.)|[^'\\\n])'/gu;
+  for (let match; (match = token.exec(source)); ) {
+    const [text, hashes] = match;
+    const index = match.index;
+    let literal;
+    if (text === "/*") {
+      const delimiter = /\/\*|\*\//g;
+      delimiter.lastIndex = token.lastIndex;
       let depth = 1;
-      i += 2;
-      while (i < len && depth > 0) {
-        if (prod[i] === "\n") {
-          line += 1;
-          i += 1;
-        } else if (prod[i] === "/" && prod[i + 1] === "*") {
-          depth += 1;
-          i += 2;
-        } else if (prod[i] === "*" && prod[i + 1] === "/") {
-          depth -= 1;
-          i += 2;
-        } else {
-          i += 1;
-        }
-      }
-      continue;
-    }
-    // Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
-    const prev = i > 0 ? prod[i - 1] : "";
-    const isRawPrefix =
-      !/[A-Za-z0-9_]/.test(prev) &&
-      (ch === "r" || ((ch === "b" || ch === "c") && prod[i + 1] === "r"));
-    if (isRawPrefix) {
-      let j = ch === "r" ? i + 1 : i + 2;
-      let hashes = 0;
-      while (j < len && prod[j] === "#") {
-        hashes += 1;
-        j += 1;
-      }
-      if (prod[j] === '"') {
-        const startLine = line;
-        const startIdx = j + 1;
-        j += 1;
-        while (j < len) {
-          if (prod[j] === "\n") {
-            line += 1;
-            j += 1;
-            continue;
-          }
-          if (prod[j] === '"') {
-            let h = 0;
-            while (h < hashes && prod[j + 1 + h] === "#") h += 1;
-            if (h === hashes) {
-              const literal = prod.slice(startIdx, j);
-              if (CJK_RE.test(literal)) {
-                hits.push({ line: startLine, literal });
-              }
-              i = j + 1 + hashes;
-              j = -1;
-              break;
-            }
-          }
-          j += 1;
-        }
-        if (j === -1) continue;
-        i = len;
-        continue;
-      }
-    }
-    // Char literal (avoid misinterpreting '"' or '\"' as string start)
-    if (ch === "'") {
-      if (prod[i + 1] === "\\") {
-        i += 2;
-        if (i < len && prod[i] !== "\n") i += 1;
-        while (i < len && prod[i] !== "'" && prod[i] !== "\n") i += 1;
-        if (i < len && prod[i] === "'") i += 1;
-        continue;
-      }
-      if (i + 2 < len && prod[i + 2] === "'" && prod[i + 1] !== "\n") {
-        if (CJK_RE.test(prod[i + 1])) {
-          hits.push({ line, literal: prod[i + 1] });
-        }
-        i += 3;
-        continue;
-      }
-      i += 1;
-      continue;
-    }
-    // Regular string literal "..."
-    if (ch === '"') {
-      const startLine = line;
-      const startIdx = i + 1;
-      i += 1;
-      while (i < len) {
-        if (prod[i] === "\\") {
-          if (prod[i + 1] === "\n") line += 1;
-          i += 2;
-          continue;
-        }
-        if (prod[i] === "\n") {
-          line += 1;
-          i += 1;
-          continue;
-        }
-        if (prod[i] === '"') {
-          const literal = prod.slice(startIdx, i);
-          if (CJK_RE.test(literal)) {
-            hits.push({ line: startLine, literal });
-          }
-          i += 1;
+      while (depth > 0) {
+        const next = delimiter.exec(source);
+        if (!next) {
+          delimiter.lastIndex = source.length;
           break;
         }
-        i += 1;
+        depth += next[0] === "/*" ? 1 : -1;
       }
-      continue;
+      token.lastIndex = delimiter.lastIndex;
+    } else if (hashes !== undefined) {
+      const end = '"' + hashes;
+      const close = source.indexOf(end, token.lastIndex);
+      literal = source.slice(token.lastIndex, close < 0 ? source.length : close);
+      token.lastIndex = close < 0 ? source.length : close + end.length;
+    } else if (!text.startsWith("//")) {
+      literal = text.slice(1, -1);
     }
-    i += 1;
+    if (literal !== undefined) literals.push({ index, literal });
+    chunks.push(source.slice(start, index), source.slice(index, token.lastIndex).replace(/[^\n]/g, " "));
+    start = token.lastIndex;
   }
-  return hits;
+  chunks.push(source.slice(start));
+  const code = chunks.join("").split(/#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/, 1)[0];
+  return { code, literals: literals.filter(({ index }) => index < code.length) };
 }
 
-const allSolverRsFiles = walkFiles(path.join(ROOT, "crates/solver/src"), [".rs"]);
-for (const file of allSolverRsFiles) {
-  const rel = path.relative(ROOT, file);
-  const content = fs.readFileSync(file, "utf8");
-  for (const hit of findRustProdCjkStrings(content)) {
-    const snippet = hit.literal.length > 40 ? `${hit.literal.slice(0, 40)}...` : hit.literal;
-    fail(`${rel}:${hit.line} contains forbidden Chinese string literal in Rust production code: ${JSON.stringify(snippet)}`);
+// 8. Core architecture isolation. Operator identities come from the same
+// catalog as codegen. Lowercase associated functions remain usable on gear.
+const slugs = [...slugById.values()];
+const operatorKey = new RegExp("^(" + slugs.join("|") + ")(?:_|$)");
+const kitNames = slugs.map((slug) => slug.split("_").map((word) => word[0].toUpperCase() + word.slice(1)).join(""));
+const operatorName = new RegExp(
+  "\\b(?:(?:" + slugs.join("|") + ")(?:_\\w+|(?=\\s*::))|(?:" + kitNames.join("|") + ")(?:[A-Z]\\w*|\\b))",
+  "g"
+);
+const privateMechanic = /\b(?:GravityField|GravityVuln|gravity_\w+|originium_crystal|(?:plunge_)?water_field|ApplyCorruptingInfliction|ApplySecondaryAnomaly|ConsumeSecondaryCorruption|ConsumeArtsInflictionStacks|GainTimedLink|EndSlow|SelfShield|CrushDamage|target_has_\w+_vuln)\b/g;
+const kitTypes = ["OperatorId", "LocalStateEnum", "LocalCueEnum", "CompiledKitEnum"];
+const gearTypes = ["Weapon", "CompiledWeaponPassive", "SuitProcKind", "WeaponLocalState", "SuitLocalState"];
+
+function checkCombatLayers(file, code, literals, report) {
+  const engine = file.startsWith("engine/");
+  const shared = /^operators\/(?:types|effects|helpers|builder)\.rs$/.test(file);
+  const search = /^(?:plan|build)\//.test(file);
+  if (!engine && !shared && !search) return;
+
+  for (const { index, literal } of literals) {
+    if (operatorKey.test(literal) || identityIds.has(literal) ||
+        (!search && literal.match(privateMechanic))) {
+      report(index, "operator-specific literal " + JSON.stringify(literal));
+    }
   }
+  if (!search) {
+    for (const match of code.matchAll(operatorName)) {
+      report(match.index, "operator-specific identifier " + match[0]);
+    }
+    for (const match of code.matchAll(privateMechanic)) {
+      report(match.index, "operator-specific mechanic " + match[0]);
+    }
+  }
+  const names = engine ? [...kitTypes, ...gearTypes] : kitTypes;
+  const types = new Map(names.map((name) => [name, name]));
+  for (const [, name, alias] of code.matchAll(/\b(\w+)\s+as\s+(\w+)/g)) {
+    if (types.has(name)) types.set(alias, types.get(name));
+  }
+  for (const match of code.matchAll(/\b(\w+)\s*::\s*(?=(\w+|\*|\{))/g)) {
+    const [, name, variant] = match;
+    const type = types.get(name);
+    if (!type) continue;
+    if (type === "LocalStateEnum" && variant === "Empty") continue;
+    if (type === "OperatorId" ? variant === "from_id_or_alias" : /^[a-z_]/.test(variant)) continue;
+    report(match.index, "forbidden combat reference " + name + "::" + variant);
+  }
+}
+
+// 4, 7 and 8 share a single production-code scan.
+const solverSrc = path.join(ROOT, "crates/solver/src");
+for (const file of walkFiles(solverSrc, [".rs"])) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, "/");
+  if (/(?:^|\/)(?:tests(?:\.rs)?|gear_tests[^/]*)(?:\/|$)/.test(rel)) continue;
+  const { code, literals } = scanRustProduction(fs.readFileSync(file, "utf8"));
+  function report(index, issue) {
+    const line = code.slice(0, index).split("\n").length;
+    fail(rel + ":" + line + ": " + issue);
+  }
+  for (const { index, literal } of literals) {
+    if (/[\u4e00-\u9fff]/.test(literal)) {
+      report(index, "forbidden Chinese string literal in Rust production code " + JSON.stringify(literal.slice(0, 40)));
+    }
+    if (rel.includes("/combat/") && !rel.endsWith("registry_gen.rs") && zhNames.has(literal)) {
+      report(index, "hardcoded Chinese operator name " + JSON.stringify(literal));
+    }
+  }
+  checkCombatLayers(path.relative(path.dirname(opsDir), file).replace(/\\/g, "/"), code, literals, report);
 }
 
 if (errors.length > 0) {
@@ -390,5 +342,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `Operator consistency check PASSED: 36 operators, 35 dijiang ops, 87 weapons (${essenceWpnIds.size} essence), 36 canonical <slug>.rs kits, 0 U+00B7, 0 Rust prod CJK strings.`
+  `Operator consistency check PASSED: 36 operators, 35 dijiang ops, 87 weapons (${essenceWpnIds.size} essence), 36 canonical <slug>.rs kits, 0 U+00B7, 0 Rust prod CJK strings. Check #8 core architecture isolation PASSED (engine, shared kits, plan, build).`
 );
