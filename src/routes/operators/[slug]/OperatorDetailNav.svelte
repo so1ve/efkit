@@ -111,4 +111,8 @@
     font-size: 0.6875rem;
     color: var(--ink-muted);
   }
+  @media (max-width: 359px) {
+    .odn-pick-btn { padding-inline: 0.375rem; gap: 0.25rem; }
+    .odn-step { padding-inline: 0.375rem; }
+  }
 </style>

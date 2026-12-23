@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Crosshair, Swords } from "@lucide/svelte";
   import type { OperatorAtlasEntry } from "#lib/domains/operators/atlas";
+  import { atlasText as t } from "#lib/i18n/operator-atlas";
   import {
     combatPresetHref,
     essenceFocusHref,
@@ -25,16 +26,13 @@
   const essenceSelectedSet = $derived(new Set(essenceStore.selectedWeaponIds));
 </script>
 
-<section class="ef-card ef-card--compact">
-  <div class="ef-sec-head ars-head">
-    <h2 class="ef-sec-title">推荐武器与基质</h2>
-    <span class="ef-sec-meta">词条可直接加入或跳转基质联刷</span>
-  </div>
-  <div class="ef-grid-2--lg">
+<section>
+  <h2 class="ef-sec-title">{t.weapons}</h2>
+  <div class="ef-grid-2--lg ars-weapons">
     {#each entry.recommendedWeapons as w (w.weaponId)}
       {const graduated = $derived(essenceGradSet.has(w.weaponId))}
       {const inList = $derived(essenceSelectedSet.has(w.weaponId))}
-      <div class="ef-subcard ars-wpn-card">
+      <div class={["ef-panel ars-wpn-card", w.isSignature && "signature"]}>
         <div class="ars-wpn-top">
           <div class="ars-wpn-box" style:border-bottom-color={rarityColorVar(w.weapon.rarity)}>
             <EnhancedImg
@@ -45,12 +43,12 @@
           </div>
           <div class="ars-wpn-meta">
             <div class="ars-wpn-name-row">
-              <strong class="ef-trunc">{w.weapon.name}</strong>
+              <strong>{w.weapon.name}</strong>
               <span class="ars-wpn-r tabular-nums" style:color={rarityColorVar(w.weapon.rarity)}>
                 {w.weapon.rarity}★
               </span>
               {#if w.isSignature}
-                <span class="ef-badge ef-badge--solid-accent">专武</span>
+                <span class="ef-badge ef-badge--accent">专武</span>
               {:else if w.isPrimaryRecommended}
                 <span class="ef-badge">首推</span>
               {/if}
@@ -90,16 +88,13 @@
 </section>
 
 {#if entry.matchingPresets.length > 0}
-  <section class="ef-card ef-card--compact">
-    <div class="ef-sec-head ars-head">
-      <h2 class="ef-sec-title">推荐配队 ({entry.matchingPresets.length})</h2>
-      <span class="ef-sec-meta">点击队友头像可直接切换查看</span>
-    </div>
+  <section>
+    <h2 class="ef-sec-title">{t.squads} <span>({entry.matchingPresets.length})</span></h2>
     <div class="ars-preset-grid">
       {#each entry.matchingPresets as preset (preset.id)}
-        <div class="ef-subcard ars-preset-card">
+        <div class="ef-panel ars-preset-card">
           <div class="ars-preset-top">
-            <strong class="ef-trunc">{preset.name}</strong>
+            <strong>{preset.name}</strong>
             <span class="ef-badge">{preset.badge}</span>
           </div>
           <SquadLineupStrip
@@ -121,20 +116,21 @@
 {/if}
 
 <style>
-  .ars-head { margin-bottom: 0.625rem; padding-bottom: 0.5rem; }
-  .ars-wpn-card { display: flex; flex-direction: column; justify-content: space-between; gap: 0.5rem; }
+  h2 { margin-bottom: 0.625rem; font-size: 0.9375rem; }
+  h2 span { color: var(--ink-muted); font-weight: 500; }
+  .ars-weapons { align-items: stretch; }
+  .ars-wpn-card, .ars-preset-card { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem; min-width: 0; }
+  .signature { border-color: color-mix(in srgb, var(--accent) 52%, var(--border)); }
   .ars-wpn-top { display: flex; align-items: flex-start; gap: 0.625rem; }
   .ars-wpn-box { display: flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; padding: 3px; flex-shrink: 0; border-radius: 4px; border: 1px solid var(--border); border-bottom-width: 2px; background: var(--surface); }
   :global(.ars-wpn-img) { width: 100%; height: 100%; object-fit: contain; }
   .ars-wpn-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .ars-wpn-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: 0.75rem; }
+  .ars-wpn-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: 0.8125rem; }
   .ars-wpn-r { font-weight: 700; font-size: 0.6875rem; }
   .ars-go-btn { margin-left: auto; }
-  .ars-wpn-desc { margin: 0; font-size: 0.6875rem; line-height: 1.45; color: var(--ink-secondary); }
-  .ars-preset-grid { display: grid; grid-template-columns: 1fr; gap: 0.625rem; }
+  .ars-wpn-desc, .ars-preset-desc { flex: 1; margin: 0; font-size: 0.75rem; line-height: 1.6; color: var(--ink-secondary); }
+  .ars-preset-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
   @media (min-width: 768px) { .ars-preset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (min-width: 1280px) { .ars-preset-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-  .ars-preset-card { display: flex; flex-direction: column; gap: 0.5rem; }
-  .ars-preset-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem; font-size: 0.75rem; color: var(--ink); }
-  .ars-preset-desc { margin: 0; font-size: 0.6875rem; line-height: 1.5; color: var(--ink-secondary); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ars-preset-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem; font-size: 0.8125rem; }
 </style>

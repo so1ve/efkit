@@ -51,100 +51,99 @@
 </script>
 
 <section class="ef-panel odh-card">
-  <div class="odh-top">
-    <div class="odh-id">
-      <div class="odh-portrait">
-        <OperatorAvatar name={op.id} size="xl" />
-        <span class="odh-rbar" aria-hidden="true" style:background={rarityColorVar(op.rarity)}></span>
-      </div>
-      <div class="odh-meta">
-        <div class="odh-name-line">
-          <h1>{op.name}</h1>
-          <span class="odh-en">{op.enName}</span>
-          <span class="odh-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>
-            {op.rarity}★
-          </span>
-        </div>
-        <div class="odh-tags">
-          <span class="ef-badge" style:color={ELEMENT_COLORS[op.element]}>
-            {ELEMENT_LABELS[op.element]}
-          </span>
-          {#if entry.professionLabel}
-            <span class="ef-badge">{entry.professionLabel}</span>
-          {/if}
-          <span class="ef-badge">{WEAPON_TYPE_LABEL[op.weaponType] ?? "武器"}</span>
-          <span class="ef-badge">
-            主 {ATTR_LABELS[op.mainAttr]} / 副 {ATTR_LABELS[op.subAttr]}
-          </span>
-        </div>
-      </div>
+  <div class="odh-id">
+    <div class="odh-portrait">
+      <OperatorAvatar name={op.id} size="xl" />
+      <span class="odh-rbar" aria-hidden="true" style:background={rarityColorVar(op.rarity)}></span>
     </div>
-
-    <div data-tour="atlas-links" class="odh-links">
-      <a href={combatOperatorHref(op.id)} class="ef-btn ef-btn--primary">
-        <Swords size={14} /><span>进入排轴</span>
-      </a>
-      <button
-        type="button"
-        class={["ef-btn", Boolean(plannedGoal) && "is-planned"]}
-        onclick={() => plannerStore.toggleOperator(op.id, effectiveWeaponId || undefined)}
-      >
-        {#if plannedGoal}
-          <Check size={14} /><span>已在养成</span>
-        {:else}
-          <Plus size={14} /><span>加入养成</span>
+    <div class="odh-meta">
+      <div class="odh-name-line">
+        <h1>{op.name}</h1>
+        <span class="odh-en">{op.enName}</span>
+        <span class="odh-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>
+          {op.rarity}★
+        </span>
+      </div>
+      <div class="odh-tags">
+        <span class="ef-badge" style:color={ELEMENT_COLORS[op.element]}>
+          {ELEMENT_LABELS[op.element]}
+        </span>
+        {#if entry.professionLabel}
+          <span class="ef-badge">{entry.professionLabel}</span>
         {/if}
-      </button>
-      <button
-        type="button"
-        aria-pressed={isOwned}
-        class={["ef-btn", isOwned && "ef-btn--dark"]}
-        onclick={() => rosterStore.updateEntry(op.id, { owned: !isOwned })}
-      >
-        {#if isOwned}<Check size={14} /><span>已持有</span>{:else}<Plus size={14} /><span>未持有</span>{/if}
-      </button>
+        <span class="ef-badge">{WEAPON_TYPE_LABEL[op.weaponType] ?? "武器"}</span>
+        <span class="ef-badge">
+          主 {ATTR_LABELS[op.mainAttr]} / 副 {ATTR_LABELS[op.subAttr]}
+        </span>
+      </div>
     </div>
   </div>
 
-  <div class="odh-strip tabular-nums">
+  {#if isOwned || plannedGoal}
+    <div class="odh-strip tabular-nums">
+      {#if isOwned && rosterEntry}
+        <button
+          type="button"
+          class={["odh-pill", activeTab === "build" && "is-active"]}
+          onclick={() => onSelectTab("build")}
+        >
+          <SlidersHorizontal size={12} />
+          <strong class="odh-seg">{ELITE_LABELS[rosterEntry.elite] ?? `E${rosterEntry.elite}`} Lv.{rosterEntry.level}</strong>
+          <span class="ef-divider-slash" aria-hidden="true">/</span>
+          <span class="odh-seg">{skillSummary}</span>
+          {#if curWpn}
+            <span class="ef-divider-slash" aria-hidden="true">/</span>
+            <span class="odh-wpn-seg">
+              <EnhancedImg picture={getWeaponPicture(curWpn.icon)} alt="" class="odh-wpn-ic" />
+              <span class="ef-trunc">{curWpn.name}</span>
+              <span class="odh-seg">Lv.{rosterEntry.weaponLevel}</span>
+            </span>
+          {/if}
+        </button>
+      {/if}
+
+      {#if resolvedGoal && plannedCost}
+        <a href={plannerHref()} class="odh-goal-link">
+          <span>养成规划 E{resolvedGoal.curElite} Lv.{resolvedGoal.curLevel} → E{resolvedGoal.targetElite} Lv.{resolvedGoal.targetLevel}（约 {Math.ceil(plannedCost.sanityEquiv)} 理智）</span>
+          <ArrowRight size={12} />
+        </a>
+      {/if}
+    </div>
+  {/if}
+
+  <div data-tour="atlas-links" class="odh-links">
+    <a href={combatOperatorHref(op.id)} class="ef-btn ef-btn--primary">
+      <Swords size={14} /><span>进入排轴</span>
+    </a>
     <button
       type="button"
-      class={["odh-pill", activeTab === "build" && "is-active"]}
-      onclick={() => onSelectTab("build")}
+      class={["ef-btn", Boolean(plannedGoal) && "is-planned"]}
+      onclick={() => plannerStore.toggleOperator(op.id, effectiveWeaponId || undefined)}
     >
-      <SlidersHorizontal size={12} />
-      {#if isOwned && rosterEntry}
-        <strong class="odh-seg">{ELITE_LABELS[rosterEntry.elite] ?? `E${rosterEntry.elite}`} Lv.{rosterEntry.level}</strong>
-        <span class="ef-divider-slash" aria-hidden="true">/</span>
-        <span class="odh-seg">{skillSummary}</span>
-        {#if curWpn}
-          <span class="ef-divider-slash" aria-hidden="true">/</span>
-          <span class="odh-wpn-seg">
-            <EnhancedImg picture={getWeaponPicture(curWpn.icon)} alt="" class="odh-wpn-ic" />
-            <span class="ef-trunc">{curWpn.name}</span>
-            <span class="odh-seg">Lv.{rosterEntry.weaponLevel}</span>
-          </span>
-        {/if}
+      {#if plannedGoal}
+        <Check size={14} /><span>已在养成</span>
       {:else}
-        <span>未持有，点此记录个人练度</span>
+        <Plus size={14} /><span>加入养成</span>
       {/if}
     </button>
-
-    {#if resolvedGoal && plannedCost}
-      <a href={plannerHref()} class="odh-goal-link">
-        <span>养成规划 E{resolvedGoal.curElite} Lv.{resolvedGoal.curLevel} → E{resolvedGoal.targetElite} Lv.{resolvedGoal.targetLevel}（约 {Math.ceil(plannedCost.sanityEquiv)} 理智）</span>
-        <ArrowRight size={12} />
-      </a>
-    {/if}
+    <button
+      type="button"
+      aria-pressed={isOwned}
+      class={["ef-btn", isOwned && "ef-btn--dark"]}
+      onclick={() => rosterStore.updateEntry(op.id, { owned: !isOwned })}
+    >
+      {#if isOwned}<Check size={14} /><span>已持有</span>{:else}<Plus size={14} /><span>未持有</span>{/if}
+    </button>
   </div>
 </section>
 
 <style>
-  .odh-card { padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
-  .odh-top { display: flex; flex-direction: column; gap: 0.75rem; }
-  @media (min-width: 640px) { .odh-top { flex-direction: row; align-items: flex-start; justify-content: space-between; } }
+  .odh-card {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center; gap: 0.75rem 1.5rem; padding: 0.875rem 1rem;
+  }
   .odh-id { display: flex; align-items: center; gap: 0.875rem; min-width: 0; }
-  .odh-portrait { position: relative; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); flex-shrink: 0; }
+  .odh-portrait { display: flex; position: relative; border-radius: var(--radius-md); overflow: hidden; border: 1px solid var(--border); flex-shrink: 0; }
   .odh-rbar { position: absolute; inset-inline: 0; bottom: 0; height: 3px; }
   .odh-meta { min-width: 0; display: flex; flex-direction: column; gap: 0.35rem; }
   .odh-name-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
@@ -152,11 +151,10 @@
   .odh-en { font-size: 0.75rem; color: var(--ink-muted); }
   .odh-rarity { font-size: 0.875rem; font-weight: 700; }
   .odh-tags { display: flex; flex-wrap: wrap; gap: 0.35rem; }
-  .odh-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+  .odh-links { grid-column: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .is-planned { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); font-weight: 600; }
   .odh-strip {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;
-    padding-top: 0.625rem; border-top: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; align-items: flex-start; gap: 0.375rem; min-width: 0;
   }
   .odh-pill {
     display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.35rem;
@@ -176,4 +174,17 @@
     font-size: 0.72rem; font-weight: 600; color: var(--ink-secondary);
   }
   .odh-goal-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+  @media (max-width: 1023px) {
+    .odh-card { grid-template-columns: minmax(0, 1fr) auto; }
+    .odh-links { grid-area: 1 / 2; }
+    .odh-strip { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; }
+  }
+  @media (max-width: 767px) {
+    .odh-card { grid-template-columns: minmax(0, 1fr); padding: 0.75rem; gap: 0.5rem; }
+    .odh-links { grid-area: auto; }
+    .odh-pill { padding-inline: 0.25rem; gap: 0.25rem; }
+    .ef-divider-slash { margin-inline: 0.125rem; }
+    .odh-id { gap: 0.625rem; }
+    .odh-links > .ef-btn { flex: 1; padding-inline: 0.25rem; gap: 0.25rem; }
+  }
 </style>

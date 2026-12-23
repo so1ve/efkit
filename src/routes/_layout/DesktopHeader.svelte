@@ -327,7 +327,7 @@
   .tour-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--accent-bright); }
   .hide-xs { display: none; }
   .only-xs { display: block; }
-  @media (min-width: 640px) {
+  @media (min-width: 640px) and (max-width: 767px), (min-width: 1024px) {
     .hide-xs { display: inline-flex; }
     .only-xs { display: none; }
   }

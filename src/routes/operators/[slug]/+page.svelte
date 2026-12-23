@@ -1,54 +1,35 @@
 <script lang="ts">
-  import { replaceState } from "$app/navigation";
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { BookOpen, SlidersHorizontal } from "@lucide/svelte";
   import { getOperatorAtlasEntry } from "#lib/domains/operators/atlas";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { ELITE_LABELS } from "#lib/utils/format";
-  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import type { PageData } from "./$types";
   import AtlasRelatedSquads from "./AtlasRelatedSquads.svelte";
-  import AtlasStatsCard from "./AtlasStatsCard.svelte";
+  import OperatorBaseSkillsBar from "./OperatorBaseSkillsBar.svelte";
+  import OperatorBaseStatsBar from "./OperatorBaseStatsBar.svelte";
   import OperatorBuildPanel from "./OperatorBuildPanel.svelte";
   import OperatorDetailHero from "./OperatorDetailHero.svelte";
   import OperatorDetailNav from "./OperatorDetailNav.svelte";
-  import OperatorSkillCard from "./OperatorSkillCard.svelte";
+  import OperatorSkillsPanel from "./OperatorSkillsPanel.svelte";
+  import OperatorTraitsRail from "./OperatorTraitsRail.svelte";
 
   type DetailTab = "dossier" | "build";
 
   let { data }: { data: PageData } = $props();
 
-  const SKILL_LEVEL_OPTIONS = [
-    { value: 1, label: "Lv.1" },
-    { value: 6, label: "Lv.6" },
-    { value: 9, label: "Lv.9" },
-    { value: 10, label: "专一" },
-    { value: 11, label: "专二" },
-    { value: 12, label: "专三" },
-  ] as const;
-
-  const SKILL_SLOTS = [
-    { key: "attack" as const, label: "普通攻击", ringColor: "#64748b", ringBg: "#1e242c" },
-    { key: "battle" as const, label: "战技", ringColor: "#4d7bb0", ringBg: "#1c232d" },
-    { key: "combo" as const, label: "连携技", ringColor: "#34d399", ringBg: "#182428" },
-    { key: "ultimate" as const, label: "终结技", ringColor: "#f2ca27", ringBg: "#1e2129" },
-  ];
-
-  let activeTab = $state<DetailTab>("dossier");
-  let skillLevel = $state(12);
-
-  $effect(() => {
-    activeTab = page.url.searchParams.get("tab") === "build" ? "build" : "dossier";
-  });
+  const currentUrl = $derived(page.shallow?.url ?? page.url);
+  const activeTab = $derived<DetailTab>(currentUrl.searchParams.get("tab") === "build" ? "build" : "dossier");
 
   function setTab(next: DetailTab) {
-    activeTab = next;
-    const url = new URL(page.url.href);
+    if (next === activeTab) return;
+    const url = new URL(currentUrl.href);
     if (next === "build") url.searchParams.set("tab", "build");
     else url.searchParams.delete("tab");
-    if (url.href !== page.url.href) void replaceState(url, page.state);
+    void goto(url, { state: page.state, shallow: true, replace: true });
   }
 
   const entry = $derived(getOperatorAtlasEntry(data.operatorId));
@@ -99,55 +80,32 @@
     {#if activeTab === "build"}
       <OperatorBuildPanel {entry} {rosterEntry} {plannedGoal} />
     {:else}
-      <AtlasStatsCard {entry} {rosterEntry} onOpenBuild={() => setTab("build")} />
+      <OperatorBaseStatsBar {op} {rosterEntry} />
 
-      <section data-tour="atlas-skills" class="od-sec">
-        <div class="od-sec-head">
-          <h2>战斗技能</h2>
-          <div class="od-sec-ctrl">
-            <SegmentedControl
-              value={skillLevel}
-              options={SKILL_LEVEL_OPTIONS}
-              ariaLabel="技能预览等级"
-              onchange={(v) => (skillLevel = v)}
-            />
-            {#if rosterEntry?.owned}
-              <button
-                type="button"
-                class="ef-btn ef-btn--sm"
-                onclick={() => (skillLevel = rosterEntry.skills[1] ?? 9)}
-              >
-                同步当前练度
-              </button>
-            {/if}
-          </div>
-        </div>
-        <div class="od-skills-grid">
-          {#each SKILL_SLOTS as slot (`${op.id}-${slot.key}`)}
-            <OperatorSkillCard
-              slotKey={slot.key}
-              slotLabel={slot.label}
-              ringColor={slot.ringColor}
-              ringBg={slot.ringBg}
-              skill={op.skills[slot.key]}
-              {skillLevel}
-              defaultTriggerRule={entry.comboTriggerRule}
-            />
-          {/each}
-        </div>
-      </section>
+      <div class="od-combat">
+        {#key op.id}
+          <OperatorSkillsPanel {entry} {rosterEntry} />
+        {/key}
+        <OperatorTraitsRail {op} />
+      </div>
 
-      <AtlasRelatedSquads {entry} />
+      <div class="od-related">
+        <AtlasRelatedSquads {entry} />
+        <OperatorBaseSkillsBar shipOp={entry.shipOp} onOpenBuild={() => setTab("build")} />
+      </div>
     {/if}
   </div>
 {/if}
 
 <style>
-  .od-page { display: flex; flex-direction: column; gap: 1rem; max-width: 72rem; margin: 0 auto; }
-  .od-sec { display: flex; flex-direction: column; gap: 0.625rem; }
-  .od-sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .od-sec-head h2 { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
-  .od-sec-ctrl { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
-  .od-skills-grid { display: grid; grid-template-columns: 1fr; gap: 0.75rem; }
-  @media (min-width: 1024px) { .od-skills-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .od-page { display: flex; flex-direction: column; gap: 0.75rem; max-width: 72rem; margin: 0 auto; }
+  .od-combat { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; margin-top: 0.25rem; }
+  .od-related { display: flex; flex-direction: column; gap: 1.5rem; margin-top: 0.75rem; }
+  @media (max-width: 479px) {
+    .od-page { gap: 0.625rem; }
+    .od-related { margin-top: 0.875rem; }
+  }
+  @media (min-width: 1024px) {
+    .od-combat { grid-template-columns: minmax(0, 1.48fr) minmax(18.5rem, 0.92fr); }
+  }
 </style>
