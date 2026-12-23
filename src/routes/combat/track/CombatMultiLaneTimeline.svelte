@@ -47,12 +47,17 @@
           chargeNo += 1;
           const first = rIndices.length > 0 ? cueByIdx.get(rIndices[0]!) : undefined;
           const last = rIndices.length > 0 ? cueByIdx.get(rIndices[rIndices.length - 1]!) : undefined;
+          const nextRound = sec.roundProgramIndices[rIdx + 1];
+          const nextFirst =
+            nextRound && nextRound.length > 0 ? cueByIdx.get(nextRound[0]!) : undefined;
+          const startMs = first?.pressElapsedMs ?? sec.startElapsedMs;
+          const upperBoundMs = nextFirst?.pressElapsedMs ?? sec.endElapsedMs;
           out.push({
             key: `${sec.key}-b-${rIdx}`,
             title: totalChargeRounds <= 1 ? "充能铺垫" : `充能第 ${chargeNo} 轮`,
             isBurst: false,
-            startMs: first?.pressElapsedMs ?? sec.startElapsedMs,
-            endMs: last?.releaseElapsedMs ?? sec.endElapsedMs,
+            startMs,
+            endMs: Math.max(startMs, Math.min(last?.releaseElapsedMs ?? upperBoundMs, upperBoundMs)),
           });
         });
       } else {
@@ -68,7 +73,7 @@
       }
     }
     for (let i = 0; i + 1 < out.length; i++) {
-      if (out[i + 1]!.startMs > out[i]!.endMs) out[i]!.endMs = out[i + 1]!.startMs;
+      out[i]!.endMs = Math.max(out[i]!.startMs, out[i + 1]!.startMs);
     }
     return out;
   });

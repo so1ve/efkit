@@ -67,12 +67,19 @@ export function buildTrackRows(
         const firstCue = rIndices.length > 0 ? cueByProgramIdx.get(rIndices[0]!) : undefined;
         const lastCue =
           rIndices.length > 0 ? cueByProgramIdx.get(rIndices[rIndices.length - 1]!) : undefined;
+        const nextRound = rounds[rIdx + 1];
+        const nextRoundFirstCue =
+          nextRound && nextRound.length > 0 ? cueByProgramIdx.get(nextRound[0]!) : undefined;
         const roundDamage = rIndices.reduce(
           (sum, pIdx) => sum + (cueByProgramIdx.get(pIdx)?.totalDamage ?? 0),
           0,
         );
         const rowStartMs = firstCue?.pressElapsedMs ?? sec.startElapsedMs;
-        const rowEndMs = lastCue?.releaseElapsedMs ?? sec.endElapsedMs;
+        const upperBoundMs = nextRoundFirstCue?.pressElapsedMs ?? sec.endElapsedMs;
+        const rowEndMs = Math.max(
+          rowStartMs,
+          Math.min(lastCue?.releaseElapsedMs ?? upperBoundMs, upperBoundMs),
+        );
         const rowPrevCursorMs = prevRowCursorMs;
         prevRowCursorMs = lastCue
           ? lastCue.isOffField
