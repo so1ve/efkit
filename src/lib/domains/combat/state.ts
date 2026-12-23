@@ -7,7 +7,7 @@ import type {
   CombatPlannerState, CombatReplayRequest, CombatRosterEntry, CombatSolveRequest,
   CombatTablesRequest, CueConditionKind, DerivedMovePolicyMode, EnemyTargetConfig,
   GearScope, HoldKind, InstructionActionKind, ProgramInstruction, ProgressionSource,
-  ResolvedSlotLoadout, RoleIntent, ScenarioMode, SectionKind, SlotLoadoutInput,
+  ResolvedSlotLoadout, RoleIntent, ScenarioMode, SceneConditions, SectionKind, SlotLoadoutInput,
   SlotUserInput, TargetCount, TierKey, TierSolutionReport,
 } from "./types";
 
@@ -32,6 +32,17 @@ export function sanitizeTargetCount(raw: unknown): TargetCount {
   return n === 2 || n === 3 || n === 4 ? n : 1;
 }
 
+export function sanitizeConditions(raw?: unknown): SceneConditions {
+  const flags = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  return {
+    enemyAttacks: flags.enemyAttacks === true,
+    enableFinisher: flags.enableFinisher === true,
+    targetBelowHalfHp: flags.targetBelowHalfHp === true,
+    allowTargetKill: flags.allowTargetKill === true,
+    assumeOverheal: flags.assumeOverheal === true,
+  };
+}
+
 export function resolveTargetForEnemy(enemyId?: string, prev?: Partial<EnemyTargetConfig>): EnemyTargetConfig {
   const enemies = isCombatCatalogLoaded() ? getCombatCatalog().enemies : undefined;
   const e = enemies ? (enemies.find((x) => x.id === enemyId) ?? enemies[0]) : undefined;
@@ -41,6 +52,7 @@ export function resolveTargetForEnemy(enemyId?: string, prev?: Partial<EnemyTarg
     def: e?.def ?? 100, poise: e?.poise ?? 280,
     res: e ? { ...e.res } : { Physical: 0, Fire: 0, Pulse: 0, Cryst: 0, Natural: 0 },
     targetCount: sanitizeTargetCount(prev?.targetCount),
+    conditions: sanitizeConditions(prev?.conditions),
   };
 }
 
@@ -70,6 +82,14 @@ export function applyProgressionSourceToSquad(
   })) as CombatPlannerState["squad"];
 }
 
+function buildTargetInput(target: EnemyTargetConfig): EnemyTargetConfig {
+  return { ...target, res: { ...target.res }, conditions: { ...target.conditions }, targetCount: sanitizeTargetCount(target.targetCount) };
+}
+
+function effectiveWindowSeconds(state: CombatPlannerState): number {
+  return state.scenario === "hot_burst" ? state.hotBurstSeconds : state.timedSeconds;
+}
+
 function buildExecBase(
   state: CombatPlannerState,
   opts: { squad: readonly (ResolvedSlotLoadout | SlotLoadoutInput)[]; mainControlOperatorId?: OperatorId; program: ProgramInstruction[] },
@@ -79,8 +99,8 @@ function buildExecBase(
   const id: OperatorId = opts.mainControlOperatorId ?? state.pinnedMainControl ?? firstId;
   return {
     squad: plainSquad,
-    target: { ...state.target, targetCount: sanitizeTargetCount(state.target.targetCount) },
-    scenario: state.scenario, timedSeconds: state.timedSeconds,
+    target: buildTargetInput(state.target),
+    scenario: state.scenario, timedSeconds: effectiveWindowSeconds(state),
     mainControlOperatorId: id,
     program: opts.program,
   };
@@ -94,8 +114,8 @@ export function buildCombatSolveRequest(
   const workingSquad = applyProgressionSourceToSquad(state.squad, state.progressionSource, roster);
   return {
     squad: workingSquad.map(toSolverSlotInput),
-    target: { ...state.target, targetCount: sanitizeTargetCount(state.target.targetCount) },
-    scenario: state.scenario, timedSeconds: state.timedSeconds, gearScope: state.gearScope,
+    target: buildTargetInput(state.target),
+    scenario: state.scenario, timedSeconds: effectiveWindowSeconds(state), gearScope: state.gearScope,
     pinnedMainControl: state.pinnedMainControl,
     derivedPolicies: Object.entries(state.derivedPolicies).filter(([, m]) => m && m !== "auto").map(([key, mode]) => ({ key, mode })),
     ...(options?.pinCurrentProgram && state.customProgram ? { pinnedProgram: state.customProgram } : {}),
@@ -122,7 +142,7 @@ export function createDefaultCombatState(roster?: Readonly<Partial<Record<Operat
     ? preset.buildSquad(roster)
     : [createSlotUserInput(OPERATOR_ID.si), createSlotUserInput(OPERATOR_ID.last_rite), createSlotUserInput(OPERATOR_ID.tangtang), createSlotUserInput(OPERATOR_ID.arcane)];
   return {
-    version: 10, presetId: preset?.id ?? DEFAULT_PRESET_ID, scenario: "sustained", timedSeconds: 45,
+    version: 10, presetId: preset?.id ?? DEFAULT_PRESET_ID, scenario: "sustained", hotBurstSeconds: 20, timedSeconds: 45,
     activeTier: "standard", progressionSource: "benchmark_01", gearScope: "keep_weapons",
     pinnedMainControl: null,
     squad, target: defaultTargetConfig(), derivedPolicies: {}, customProgram: null,
@@ -209,7 +229,7 @@ export function sanitizeCombatState(raw: unknown, roster?: Readonly<Partial<Reco
   }
   return {
     version: 10, presetId: optStr(rec.presetId) ?? fb.presetId,
-    scenario: inSet(SCENARIOS, rec.scenario, "sustained"), timedSeconds: clampInt(rec.timedSeconds, 3, 300, 45),
+    scenario: inSet(SCENARIOS, rec.scenario, "sustained"), hotBurstSeconds: clampInt(rec.hotBurstSeconds, 3, 300, 20), timedSeconds: clampInt(rec.timedSeconds, 3, 300, 45),
     activeTier: inSet(TIERS, rec.activeTier, "standard"), progressionSource: inSet(SOURCES, rec.progressionSource, "benchmark_01"),
     gearScope: inSet(SCOPES, rec.gearScope, "keep_weapons"),
     pinnedMainControl: pinId && squad.some((s) => s.operatorId === pinId) ? pinId : null,
@@ -219,6 +239,7 @@ export function sanitizeCombatState(raw: unknown, roster?: Readonly<Partial<Reco
       def: clamp(finiteOr(rawTarget.def, bt.def), 0, 2000), poise: clamp(finiteOr(rawTarget.poise, bt.poise), 0, 10000),
       res: { Physical: cRes(rr.Physical, bt.res.Physical), Fire: cRes(rr.Fire, bt.res.Fire), Pulse: cRes(rr.Pulse, bt.res.Pulse), Cryst: cRes(rr.Cryst, bt.res.Cryst), Natural: cRes(rr.Natural, bt.res.Natural) },
       targetCount: sanitizeTargetCount(rawTarget.targetCount),
+      conditions: sanitizeConditions(rawTarget.conditions),
     },
     derivedPolicies, customProgram: sanitizeProgram(rec.customProgram, squad),
   };

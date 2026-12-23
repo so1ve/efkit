@@ -27,6 +27,9 @@
   const solution = $derived(store.activeSolution);
   const tiers = $derived(store.solveResponse?.tiers ?? []);
   const synergy = $derived(store.synergyReport);
+  const isFixedWindow = $derived(
+    store.state.scenario === "hot_burst" || store.state.scenario === "timed",
+  );
   const isBusy = $derived(store.isSolving || store.isReplaying || store.isOptimizingCustomGear);
   const activePolicyCount = $derived(
     Object.values(store.state.derivedPolicies).filter((m) => m && m !== "auto").length,
@@ -51,7 +54,9 @@
         : disabled && avail?.sameAsStandard
           ? "同标准"
           : tierSol
-            ? `${formatWan(tierSol.elapsedDps)}/s`
+            ? isFixedWindow
+              ? formatWan(tierSol.totalDamage)
+              : `${formatWan(tierSol.elapsedDps)}/s`
             : null;
       return { value: tierKey, label: TIER_LABELS[tierKey], badge, disabled };
     }),
@@ -68,13 +73,18 @@
   <div class="cth-tel">
     <div class="cth-tel-main">
       <div class="cth-tel-top">
-        <span>实机秒伤</span>
+        <span>{isFixedWindow ? "窗口总伤" : "实机秒伤"}</span>
         <span class={["cth-solving", isBusy && "is-vis"]}><i></i>重算中</span>
       </div>
       <div class="cth-tel-val tabular-nums">
         {#if solution}
-          <strong class="font-display-num">{formatWan(solution.elapsedDps)}<small>/s</small></strong>
-          <span class="cth-total">总伤 {formatWan(solution.totalDamage)} ({(solution.elapsedMs / 1000).toFixed(1)}s)</span>
+          {#if isFixedWindow}
+            <strong class="font-display-num">{formatWan(solution.totalDamage)}</strong>
+            <span class="cth-total">实机 {formatWan(solution.elapsedDps)}/s ({(solution.elapsedMs / 1000).toFixed(1)}s)</span>
+          {:else}
+            <strong class="font-display-num">{formatWan(solution.elapsedDps)}<small>/s</small></strong>
+            <span class="cth-total">总伤 {formatWan(solution.totalDamage)} ({(solution.elapsedMs / 1000).toFixed(1)}s)</span>
+          {/if}
         {:else}
           <span class="cth-skel-lg"></span>
         {/if}

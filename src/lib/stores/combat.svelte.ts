@@ -76,6 +76,7 @@ import type {
   EnemyTargetConfig,
   ProgressionSource,
   ResolvedSlotLoadout,
+  SceneConditions,
   SlotUserInput,
 } from "#lib/domains/combat/types";
 import {
@@ -280,6 +281,8 @@ class CombatStore {
     if (!sol || !isCombatCatalogLoaded()) return null;
     return analyzeSquadSynergy(this.resolvedSquad, sol);
   });
+
+  readonly activeConditionCount = $derived(Object.values(this.state.target.conditions).filter(Boolean).length);
 
   readonly revision = $derived(this.inputRevision);
 
@@ -553,6 +556,10 @@ class CombatStore {
     this.mutate((prev) => ({ ...prev, scenario }));
   }
 
+  setHotBurstSeconds(hotBurstSeconds: number): void {
+    this.mutate((prev) => ({ ...prev, hotBurstSeconds }));
+  }
+
   setTimedSeconds(timedSeconds: number): void {
     this.mutate((prev) => ({ ...prev, timedSeconds }));
   }
@@ -586,10 +593,13 @@ class CombatStore {
     }));
   }
 
-  patchTarget(patch: Partial<EnemyTargetConfig>): void {
+  patchTarget(patch: Partial<Omit<EnemyTargetConfig, "conditions">> & { conditions?: Partial<SceneConditions> }): void {
     this.mutate((prev) => ({
       ...prev,
-      target: { ...prev.target, ...patch },
+      target: {
+        ...prev.target, ...patch,
+        conditions: { ...prev.target.conditions, ...patch.conditions },
+      },
     }));
   }
 

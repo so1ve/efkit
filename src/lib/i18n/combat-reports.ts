@@ -78,7 +78,7 @@ export function formatMoveBlockReason(reason: MoveBlockReason): string {
         : `目标需处于${stateLabel}`;
     }
     case "needs_field":
-      return reason.key === "water_field"
+      return reason.key === "plunge_field"
         ? "场上无古老图形水阵，无法施放下落攻击"
         : `当前场上无${formatFieldKey(reason.key)}`;
     case "needs_damage_pool":
@@ -102,7 +102,7 @@ export function formatMoveBlockReason(reason: MoveBlockReason): string {
     case "cue_wait_final_strike":
       return "等待主控重击命中";
     case "horizon_exceeded":
-      return "超出设定的限时挑战窗口，动作未能施放";
+      return "超出设定的爆发/限时窗口，动作未能施放";
     case "operator_not_in_squad":
       return `干员 ${resolveOperatorName(reason.operator_id)} 不在当前编队中`;
     case "derived_unavailable":
@@ -279,11 +279,16 @@ export function formatCycleBadge(
   elapsedMs: number,
   combatMs = elapsedMs,
 ): string {
+  const combatSec = combatMs / 1000;
+  const combatSecText =
+    Math.abs(combatSec - Math.round(combatSec)) < 0.05
+      ? `${Math.round(combatSec)}s`
+      : `${combatSec.toFixed(1)}s`;
   switch (kind) {
     case "hot_burst":
-      return `满能爆发 ${(elapsedMs / 1000).toFixed(1)}s`;
+      return `满能爆发 ${combatSecText}`;
     case "timed":
-      return `限时 ${(combatMs / 1000).toFixed(0)}s 挑战`;
+      return `限时 ${combatSecText} 挑战`;
     case "multi_charge_burst":
       return `${Math.max(1, rounds)}轮充能+爆发 (${(elapsedMs / 1000).toFixed(1)}s)`;
     case "sustained_loop":
@@ -455,6 +460,8 @@ export function formatBuffCoverageValue(span: BuffCoverageSpan): string {
       return "全属性导电";
     case "crush_scale":
       return `猛击x${span.value.toFixed(2)}`;
+    case "link":
+      return `连击 ${span.value} 层`;
     case "arts_intensity":
       return `+${Math.round(span.value)}技艺`;
     case "damage_pool":

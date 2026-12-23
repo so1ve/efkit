@@ -18,8 +18,11 @@ import {
   getFeaturedCombatPresets,
 } from "#lib/domains/combat/presets";
 import {
+  buildCombatReplayRequest,
+  buildCombatSolveRequest,
   createDefaultCombatState,
   resetCombatOverridesToAuto,
+  resolveTargetForEnemy,
   sanitizeCombatState,
 } from "#lib/domains/combat/state";
 import { resolveCueStatusIcon } from "#lib/domains/combat/status-icons";
@@ -87,6 +90,60 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
       }
     }
     expect(coveredIds.size).toBe(ALL_OPERATOR_IDS.length);
+  });
+
+  it("migrates, sanitizes and preserves the five scene conditions across enemy changes", () => {
+    const initial = createDefaultCombatState();
+    const off = {
+      enemyAttacks: false, enableFinisher: false, targetBelowHalfHp: false,
+      allowTargetKill: false, assumeOverheal: false,
+    };
+    expect(initial.target.conditions).toEqual(off);
+    const legacy = { ...initial, target: { enemyId: initial.target.enemyId, level: 75 } };
+    const restored = sanitizeCombatState(JSON.parse(JSON.stringify(legacy)));
+    expect(restored.target.level).toBe(75);
+    expect(restored.target.conditions).toEqual(off);
+
+    const flags = {
+      enemyAttacks: true, enableFinisher: true, targetBelowHalfHp: true,
+      allowTargetKill: true, assumeOverheal: true,
+    };
+    restored.target.conditions = flags;
+    const saved = sanitizeCombatState(JSON.parse(JSON.stringify(restored)));
+    const enemy = getCombatCatalog().enemies.find((e) => e.id !== saved.target.enemyId)!;
+    const next = resolveTargetForEnemy(enemy.id, saved.target);
+    expect(next.enemyId).toBe(enemy.id);
+    expect(next.conditions).toEqual(flags);
+    expect(next.conditions).not.toBe(saved.target.conditions);
+    expect(sanitizeCombatState({
+      ...saved,
+      target: { ...next, conditions: { enemyAttacks: "false", enableFinisher: 1, assumeOverheal: true, unknown: true } },
+    }).target.conditions).toEqual({ ...off, assumeOverheal: true });
+  });
+
+  it("defaults, sanitizes, and routes hotBurstSeconds independently from timedSeconds", () => {
+    const initial = createDefaultCombatState();
+    expect(initial.hotBurstSeconds).toBe(20);
+    expect(initial.timedSeconds).toBe(45);
+
+    const legacyV10 = JSON.parse(JSON.stringify(initial)) as Record<string, unknown>;
+    delete legacyV10.hotBurstSeconds;
+    const restored = sanitizeCombatState(legacyV10);
+    expect(restored.hotBurstSeconds).toBe(20);
+    expect(sanitizeCombatState({ ...initial, hotBurstSeconds: 1 }).hotBurstSeconds).toBe(3);
+    expect(sanitizeCombatState({ ...initial, hotBurstSeconds: 999 }).hotBurstSeconds).toBe(300);
+
+    const hotState = { ...initial, scenario: "hot_burst" as const, hotBurstSeconds: 15, timedSeconds: 45 };
+    expect(buildCombatSolveRequest(hotState).timedSeconds).toBe(15);
+    expect(
+      buildCombatReplayRequest(hotState, {
+        squad: resolveSquadLoadout(hotState.squad, null),
+        program: [],
+      }).timedSeconds,
+    ).toBe(15);
+
+    const timedState = { ...hotState, scenario: "timed" as const };
+    expect(buildCombatSolveRequest(timedState).timedSeconds).toBe(45);
   });
 
   it("enforces one-way Nullable Overrides without mutating user input", () => {

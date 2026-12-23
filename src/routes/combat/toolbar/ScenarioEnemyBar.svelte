@@ -8,6 +8,7 @@
   import SelectMenu, { type SelectOption } from "#lib/components/ui/SelectMenu.svelte";
   import type { ScenarioMode } from "#lib/domains/combat/api.gen";
   import { getCombatCatalog, SCENARIO_MODE_LABELS } from "#lib/domains/combat/catalog";
+  import { sanitizeConditions } from "#lib/domains/combat/state";
   import type { TargetCount } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
@@ -20,6 +21,14 @@
     { value: "hot_burst", label: SCENARIO_MODE_LABELS.hot_burst },
     { value: "timed", label: SCENARIO_MODE_LABELS.timed },
   ];
+
+  const CONDITIONS = [
+    ["enemyAttacks", "敌方周期攻击", "触发格挡与受击反击"],
+    ["enableFinisher", "失衡穿插处决", "满失衡首次普攻替换为处决"],
+    ["targetBelowHalfHp", "目标半血以下", "触发低血线增伤潜能"],
+    ["allowTargetKill", "允许击杀触发", "触发击败回技与增益"],
+    ["assumeOverheal", "友方满血溢疗", "生物辅助按溢疗 30% 减伤"],
+  ] as const;
 
   const TARGET_TIP = "仅统计主目标秒伤；多目标仅影响范围附着、连携回能与多目标天赋层数";
 
@@ -52,22 +61,38 @@
       title: `${n}目标。${TARGET_TIP}`,
     })),
   );
+  const conditionCount = $derived(combatStore.activeConditionCount);
   const targetCount = $derived<TargetCount>((combatStore.state.target.targetCount as TargetCount) ?? 1);
   const isPinned = $derived(combatStore.state.pinnedMainControl !== null);
-  const timedValue = $derived(editingTimed ?? String(combatStore.state.timedSeconds));
+  const isHotBurst = $derived(combatStore.state.scenario === "hot_burst");
+  const hasWindowInput = $derived(
+    combatStore.state.scenario === "timed" || combatStore.state.scenario === "hot_burst",
+  );
+  const activeWindowSeconds = $derived(
+    isHotBurst ? combatStore.state.hotBurstSeconds : combatStore.state.timedSeconds,
+  );
+  const timedValue = $derived(editingTimed ?? String(activeWindowSeconds));
+
+  function setActiveWindowSeconds(next: number) {
+    if (isHotBurst) {
+      combatStore.setHotBurstSeconds(next);
+    } else {
+      combatStore.setTimedSeconds(next);
+    }
+  }
 
   function onTimedInput(raw: string) {
     editingTimed = raw;
     const parsed = Number(raw);
     if (raw.trim() !== "" && Number.isFinite(parsed) && parsed >= 3 && parsed <= 300) {
-      combatStore.setTimedSeconds(Math.round(parsed));
+      setActiveWindowSeconds(Math.round(parsed));
     }
   }
 
   function commitTimed() {
     if (editingTimed === null) return;
-    const clamped = clampInt(editingTimed, 3, 300, combatStore.state.timedSeconds);
-    if (clamped !== combatStore.state.timedSeconds) combatStore.setTimedSeconds(clamped);
+    const clamped = clampInt(editingTimed, 3, 300, activeWindowSeconds);
+    if (clamped !== activeWindowSeconds) setActiveWindowSeconds(clamped);
     editingTimed = null;
   }
 </script>
@@ -84,19 +109,25 @@
           fullWidth={stacked}
           ariaLabel="战斗场景模式"
           onchange={(next) => {
+            editingTimed = null;
             ui.selectedStepIndex = null;
             combatStore.setScenario(next);
           }}
         />
       </div>
-      {#if combatStore.state.scenario === "timed"}
-        <label class={["seb-timed", !stacked && "seb-timed--sm"]}>
+      {#if hasWindowInput}
+        <label
+          class={["seb-timed", !stacked && "seb-timed--sm"]}
+          title={isHotBurst
+            ? "2 格技力 + 满终结技进战，最大化设定停表窗口内总伤（3–300s）"
+            : "自定义限时挑战停表秒数（3–300s）"}
+        >
           <input
             type="number"
             min="3"
             max="300"
             step="1"
-            aria-label="自定义限时秒数"
+            aria-label={isHotBurst ? "满能爆发窗口秒数" : "自定义限时秒数"}
             value={timedValue}
             oninput={(e) => onTimedInput((e.currentTarget as HTMLInputElement).value)}
             onblur={commitTimed}
@@ -139,14 +170,47 @@
       <span>目标数</span>
       {#if stacked}<small class="seb-hint">仅计主目标秒伤</small>{/if}
     </span>
-    <SegmentedControl
-      value={String(targetCount)}
-      options={targetOptions}
-      size={ctrlSize}
-      fullWidth={stacked}
-      ariaLabel="敌方目标数量（仅统计主目标秒伤）"
-      onchange={(v) => combatStore.patchTarget({ targetCount: Number(v) as TargetCount })}
-    />
+    <div class="seb-ctrl-row">
+      <div class={stacked ? "seb-flex-1" : ""}>
+        <SegmentedControl
+          value={String(targetCount)}
+          options={targetOptions}
+          size={ctrlSize}
+          fullWidth={stacked}
+          ariaLabel="敌方目标数量（仅统计主目标秒伤）"
+          onchange={(v) => combatStore.patchTarget({ targetCount: Number(v) as TargetCount })}
+        />
+      </div>
+      <ResponsivePopover title="场景条件" showDesktopHeader align="end" panelClass="seb-conditions-panel">
+        {#snippet trigger({ props })}
+          <button
+            {...props}
+            type="button"
+            class={["ef-btn seb-conditions-btn", !stacked && "ef-btn--sm", conditionCount > 0 && "is-active"]}
+          >
+            条件{#if conditionCount}<span class="seb-count">{conditionCount}</span>{/if}<ChevronDown size={12} />
+          </button>
+        {/snippet}
+        {#each CONDITIONS as [key, label, hint] (key)}
+          <label class="seb-condition">
+            <span>{label}<small>{hint}</small></span>
+            <input
+              type="checkbox"
+              aria-label={label}
+              checked={combatStore.state.target.conditions[key]}
+              onchange={(event) => combatStore.patchTarget({ conditions: { [key]: event.currentTarget.checked } })}
+            />
+          </label>
+        {/each}
+        {#if conditionCount}
+          <div class="seb-reset">
+            <button type="button" class="ef-btn ef-btn--sm" onclick={() => combatStore.patchTarget({ conditions: sanitizeConditions() })}>
+              重置
+            </button>
+          </div>
+        {/if}
+      </ResponsivePopover>
+    </div>
   </div>
 
   {#if stacked}
@@ -200,6 +264,23 @@
     width: 2.25rem; border: 0; background: transparent; text-align: right;
     font-family: var(--font-display); font-size: 0.75rem; font-weight: 700; color: var(--ink); outline: none;
   }
+  .seb-conditions-btn { min-width: 4.5rem; flex-shrink: 0; }
+  .seb-count { display: inline-flex; align-items: center; gap: 0.25rem; }
+  .seb-count::before { content: ""; width: 2px; height: 2px; border-radius: 50%; background: currentColor; }
+  .seb-conditions-btn.is-active { background: var(--accent-bg); border-color: var(--accent); color: var(--ink); font-weight: 600; }
+  :global(.seb-conditions-panel) { width: min(18rem, calc(100vw - 1rem)); }
+  .seb-condition {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+    min-height: 3rem; padding: 0.375rem 0.5rem; border-radius: var(--radius-sm);
+    color: var(--ink); font-size: 0.8125rem; font-weight: 600; cursor: pointer;
+  }
+  .seb-condition:hover, .seb-condition:focus-within { background: var(--surface-subtle); }
+  .seb-condition small { display: block; color: var(--ink-secondary); font-size: 0.6875rem; font-weight: 400; }
+  .seb-condition input { width: 1rem; height: 1rem; flex-shrink: 0; accent-color: var(--accent); cursor: pointer; }
+  .seb-condition input:focus-visible, .seb-conditions-btn:focus-visible, .seb-reset button:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .seb-reset { display: flex; justify-content: flex-end; border-top: 1px solid var(--border-subtle); padding: 0.375rem 0.5rem 0; }
   .seb-mc-btn {
     display: inline-flex; height: 2rem; width: 100%; align-items: center; justify-content: space-between;
     gap: 0.25rem; border-radius: 4px; padding: 0 0.5rem; font-size: 0.75rem; font-weight: 600; color: var(--ink);

@@ -2,14 +2,17 @@ import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import type {
   DerivedMovePolicyMode, Elem, GearScope, HudEnemyMarker, HudFieldOverlay,
   InstructionActionKind, ProgramInstruction, RoleIntent, ScenarioMode,
-  SectionKind, SlotLoadoutInput, TargetInput, TierKey,
+  SectionKind, SlotLoadoutInput, TargetConditions, TargetInput, TierKey,
 } from "./api.gen";
 export * from "./api.gen";
 
 export type CombatElement = Elem;
 export type ProgressionSource = "roster" | "benchmark_01" | "benchmark_56" | "custom";
 export type TargetCount = 1 | 2 | 3 | 4;
-export type EnemyTargetConfig = TargetInput;
+export type SceneConditions = Pick<TargetConditions,
+  "enemyAttacks" | "enableFinisher" | "targetBelowHalfHp" | "allowTargetKill" | "assumeOverheal"
+>;
+export type EnemyTargetConfig = Omit<TargetInput, "conditions"> & { conditions: SceneConditions };
 export type GearOverrideSource = "locked" | "auto";
 
 export interface CombatRosterEntry {
@@ -53,6 +56,7 @@ export interface CombatPlannerState {
   version: 10;
   presetId: string;
   scenario: ScenarioMode;
+  hotBurstSeconds: number;
   timedSeconds: number;
   activeTier: TierKey;
   progressionSource: ProgressionSource;

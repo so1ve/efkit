@@ -17,7 +17,16 @@
   let showMobileConfig = $state(false);
 
   const solution = $derived(combatStore.activeSolution);
+  const conditionCount = $derived(combatStore.activeConditionCount);
   const targetCount = $derived(combatStore.state.target.targetCount ?? 1);
+  const isFixedWindow = $derived(
+    combatStore.state.scenario === "hot_burst" || combatStore.state.scenario === "timed",
+  );
+  const activeWindowSec = $derived(
+    combatStore.state.scenario === "hot_burst"
+      ? combatStore.state.hotBurstSeconds
+      : combatStore.state.timedSeconds,
+  );
   const busy = $derived(combatStore.isSolving || combatStore.isOptimizingCustomGear);
 </script>
 
@@ -32,9 +41,11 @@
     <div class="cpt-mobile-strip">
       <div class="cpt-mob-metrics tabular-nums">
         <span class="cpt-mob-m">
-          <small>实机</small>
+          <small>{isFixedWindow ? "总伤" : "实机"}</small>
           {#if solution}
-            <strong class="font-display-num">{formatWan(solution.elapsedDps)}/s</strong>
+            <strong class="font-display-num">
+              {isFixedWindow ? formatWan(solution.totalDamage) : `${formatWan(solution.elapsedDps)}/s`}
+            </strong>
           {:else}
             <span class="cpt-skel"></span>
           {/if}
@@ -54,7 +65,7 @@
       <button
         type="button"
         data-testid="mobile-combat-config-toggle"
-        aria-label="展开战斗场景与配装设置"
+        aria-label={`${showMobileConfig ? "收起" : "展开"}战斗场景与配装设置${conditionCount ? `，已开启${conditionCount}项条件` : ""}`}
         aria-expanded={showMobileConfig}
         class={["cpt-mob-toggle", showMobileConfig && "is-open"]}
         onclick={() => (showMobileConfig = !showMobileConfig)}
@@ -65,7 +76,7 @@
           <Sliders size={12} />
         {/if}
         <span>
-          {SCENARIO_MODE_LABELS[combatStore.state.scenario]}{targetCount > 1 ? ` ${targetCount}目标` : ""}
+          {SCENARIO_MODE_LABELS[combatStore.state.scenario]}{isFixedWindow ? ` ${activeWindowSec}s` : ""}{targetCount > 1 ? ` ${targetCount}目标` : ""}{#if conditionCount}<span class="cpt-conditions">{conditionCount}条件</span>{/if}
         </span>
         <span class={["cpt-chev", showMobileConfig && "is-open"]}><ChevronDown size={12} /></span>
       </button>
@@ -124,6 +135,7 @@
     border-radius: 4px; border: 1px solid var(--border); background: var(--surface);
     padding: 0 0.5rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink); white-space: nowrap;
   }
+  .cpt-conditions::before { content: ""; display: inline-block; width: 2px; height: 2px; margin: 0 0.25rem; vertical-align: middle; border-radius: 50%; background: currentColor; }
   .cpt-mob-toggle.is-open { border-color: var(--ink); background: var(--ink); color: var(--surface); }
   .cpt-chev { display: inline-flex; transition: transform 0.14s ease; }
   .cpt-chev.is-open { transform: rotate(180deg); }

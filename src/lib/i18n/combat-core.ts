@@ -184,6 +184,8 @@ export const BUFF_STAT_LABELS: Record<BuffStatKind, string> = {
   dmg_bonus: "伤害加成",
   amp: "属性增幅",
   dmg_reduction: "受到伤害减免",
+  defense_pct: "防御力加成",
+  heal_output: "治疗效率",
   vuln: "脆弱/易伤",
   res_shred: "抗性削减",
   crit_rate: "暴击率",
@@ -192,6 +194,7 @@ export const BUFF_STAT_LABELS: Record<BuffStatKind, string> = {
   all_attr_pct: "全属性加成",
   conduct_omni: "全属性导电",
   crush_scale: "猛击倍率强化",
+  link: "连击",
   damage_pool: "固定真伤记录池",
   field: "场地领域激活",
 };

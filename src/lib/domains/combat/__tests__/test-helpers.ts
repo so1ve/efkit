@@ -150,6 +150,7 @@ export function makeSyntheticSolution(
     hpCutPct: 40,
     spConsumedTotal: 600,
     spRecoveredTotal: 340,
+    expectedExtraSp: 0,
     spOverflowTotal: 0,
     buttonPressCount: 10,
     chargeRepeatCount: 2,

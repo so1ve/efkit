@@ -24,6 +24,12 @@
       {:else}
         <span title={formatBaseAtkFormula(breakdown)}>实战攻 <b>{Math.round(breakdown.runtimeAtk).toLocaleString()}</b></span>
         <em>x</em><span>倍率 <b>{(breakdown.skillMultiplier * 100).toFixed(0)}%</b></span>
+        {#if breakdown.levelCoeff > 1}
+          <em>x</em><span>等级系数 <b>{breakdown.levelCoeff.toFixed(3)}</b></span>
+        {/if}
+        {#if breakdown.linkMult > 1}
+          <em>x</em><span>连击 <b>{breakdown.linkMult.toFixed(2)}</b></span>
+        {/if}
         {#if breakdown.artsIntensityMult > 1.001}
           <em>x</em><span>技艺 <b>{breakdown.artsIntensityMult.toFixed(2)}</b></span>
         {/if}

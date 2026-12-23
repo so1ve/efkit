@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   computeCombatPanelsSync,
+  computeCombatTablesSync,
+  solveCombatSync,
   replayCombatSync,
 } from "#lib/domains/combat/client";
-import { resolveSquadLoadout, toPlainSlotLoadoutInput, toSolverSlotInput } from "#lib/domains/combat/loadout";
-import { buildCombatReplayRequest } from "#lib/domains/combat/state";
+import { createSlotUserInput, resolveSquadLoadout, toPlainSlotLoadoutInput, toSolverSlotInput } from "#lib/domains/combat/loadout";
+import { buildCombatReplayRequest, buildCombatSolveRequest, buildCombatTablesRequest } from "#lib/domains/combat/state";
 import { getShipCatalog } from "#lib/domains/dijiang/catalog";
 import { defaultDijiangConfig, normalizeDijiangSolveOutput, type SolveOutput } from "#lib/domains/dijiang/types";
 import { computeAtlasBaseStatsAsync, ensureAtlasCatalog } from "#lib/domains/operators/atlas";
@@ -12,10 +14,57 @@ import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { createDefaultProfileRoster, profileRosterToSolverEntries } from "#lib/domains/roster/profile";
 import { COMBO_TRIGGER_LABELS, formatCombatError } from "#lib/i18n/combat-core";
 import { formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-keys";
+import { formatMoveBlockReason } from "#lib/i18n/combat-reports";
 import { solve_json } from "#lib/wasm/endfield_solver.js";
 import { stateForPreset } from "./test-helpers";
 
 describe("WASM FFI contract smoke", () => {
+  it("localizes both blocked and successful plunges from the replay", () => {
+    const state = stateForPreset("cryst_si_last_rite");
+    state.scenario = "hot_burst";
+    const operatorId = OPERATOR_ID.tangtang;
+    const replay = replayCombatSync(buildCombatReplayRequest(state, {
+      squad: [toSolverSlotInput(createSlotUserInput(operatorId))],
+      program: (["plunge", "ultimate", "plunge"] as const).map((action) => ({
+        slot: 0, operatorId, action, cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0,
+      })),
+    }));
+    expect(replay.ok, formatCombatError(replay.error)).toBe(true);
+    const cues = replay.report!.cues;
+    expect(formatMoveBlockReason(cues[0]!.blockedReason!)).toContain("水阵");
+    expect(cues[2]!.blockedReason).toBeUndefined();
+    expect(formatCueHint(cues[2]!.cueHintKey)).toBe("水阵下落浪");
+  });
+
+  it("passes the same scene to solve, replay and tables and enables an actual finisher", () => {
+    const st = stateForPreset("phys_endministrator_mimino_pogranichnik");
+    st.scenario = "timed";
+    st.timedSeconds = 6;
+    st.gearScope = "locked_only";
+    st.pinnedMainControl = OPERATOR_ID.endministrator;
+    st.target.poise = 10;
+    st.target.conditions.enemyAttacks = true;
+    st.target.conditions.enableFinisher = true;
+    const request = buildCombatSolveRequest(st);
+    request.squad = request.squad.slice(0, 1);
+    expect(request.target.conditions).toEqual(st.target.conditions);
+    const result = solveCombatSync(request);
+    expect(result.ok, formatCombatError(result.error)).toBe(true);
+    const standard = result.tiers[1]!;
+    expect(standard.feasible).toBe(true);
+    expect(standard.multiLane.hits.some((h) => h.hitKey === "attack_finisher")).toBe(true);
+    const opts = { squad: request.squad, program: standard.program, mainControlOperatorId: st.pinnedMainControl };
+    const replay = buildCombatReplayRequest(st, opts);
+    const tables = buildCombatTablesRequest(st, { ...opts, focusSlot: 0 });
+    expect(replay.target.conditions).toEqual(request.target.conditions);
+    expect(tables.target.conditions).toEqual(request.target.conditions);
+    expect(replayCombatSync(replay).report?.totalDamage).toBeCloseTo(standard.totalDamage);
+    expect(computeCombatTablesSync(tables).ok).toBe(true);
+    st.target.conditions.enableFinisher = false;
+    const off = replayCombatSync(buildCombatReplayRequest(st, opts));
+    expect(off.report?.multiLane.hits.some((h) => h.hitKey === "attack_finisher")).toBe(false);
+  });
+
   it("verifies combat panels, combat replay, atlas stats, and dijiang solve_json bindings", async () => {
     const st = stateForPreset("cryst_si_last_rite");
     const panels = computeCombatPanelsSync(st.squad.map((s) => toSolverSlotInput(s)));

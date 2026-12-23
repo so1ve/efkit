@@ -16,7 +16,7 @@ export type BuffCoverageSpan = { key: string, buffKey: string, category: BuffCat
 
 export type BuffScope = "self" | "team" | "enemy";
 
-export type BuffStatKind = "atk_pct" | "dmg_bonus" | "amp" | "dmg_reduction" | "vuln" | "res_shred" | "crit_rate" | "crit_dmg" | "arts_intensity" | "all_attr_pct" | "conduct_omni" | "crush_scale" | "damage_pool" | "field";
+export type BuffStatKind = "atk_pct" | "dmg_bonus" | "amp" | "dmg_reduction" | "defense_pct" | "heal_output" | "vuln" | "res_shred" | "crit_rate" | "crit_dmg" | "arts_intensity" | "all_attr_pct" | "conduct_omni" | "crush_scale" | "damage_pool" | "field" | "link";
 
 export type ChainStageSpan = { slot: number, operatorId: string, stageIndex: number, totalStages: number, isFinalStrike: boolean, isEnhancedForm: boolean, startElapsedMs: number, endElapsedMs: number, hitElapsedMs: number, hitCombatMs: number, damage: number, };
 
@@ -80,7 +80,7 @@ roundProgramIndices: Array<Array<number>>, };
 
 export type CycleSummaryKind = "hot_burst" | "timed" | "multi_charge_burst" | "sustained_loop";
 
-export type DamageBreakdownReport = { hitKey: string, element: Elem, isReaction: boolean, isFixedTrueDmg: boolean, baseAtk: number, runtimeAtkPct: number, abilityAtkScalar: number, panelAtk: number, runtimeAtk: number, skillMultiplier: number, levelCoeff: number, artsIntensityMult: number, critMult: number, dmgBonusMult: number, dmgBonusSources: Array<ModifierSourceEntry>, ampMult: number, ampSources: Array<ModifierSourceEntry>, vulnMult: number, vulnSources: Array<ModifierSourceEntry>, staggerMult: number, defMult: number, resMult: number, baseRes: number, effectiveRes: number, resSources: Array<ModifierSourceEntry>, expectedDamage: number, };
+export type DamageBreakdownReport = { hitKey: string, element: Elem, isReaction: boolean, isFixedTrueDmg: boolean, baseAtk: number, runtimeAtkPct: number, abilityAtkScalar: number, panelAtk: number, runtimeAtk: number, skillMultiplier: number, levelCoeff: number, linkMult: number, artsIntensityMult: number, critMult: number, dmgBonusMult: number, dmgBonusSources: Array<ModifierSourceEntry>, ampMult: number, ampSources: Array<ModifierSourceEntry>, vulnMult: number, vulnSources: Array<ModifierSourceEntry>, staggerMult: number, defMult: number, resMult: number, baseRes: number, effectiveRes: number, resSources: Array<ModifierSourceEntry>, expectedDamage: number, };
 
 export type DerivedMovePolicyMode = "auto" | "prefer" | "once_per_round" | "forbid";
 
@@ -190,13 +190,15 @@ export type StanceId = "default" | "wisd_dominant" | "will_dominant";
 
 export type SuitTableRowReport = { suitId?: string, equipIds: [string, string, string, string], chargePieces: number, panelAtk: number, ultChargeEff: number, personalDamage: number, teamElapsedDps: number, relPersonalPct: number, relTeamPct: number, meetsCharge: boolean, isCurrent: boolean, };
 
-export type TargetInput = { enemyId: string, level: number, def: number, poise: number, res: ElemResMap, targetCount: number, };
+export type TargetConditions = { enemyAttacks: boolean, enemyHitDamage?: number, enemyHitElement?: Elem, enemyChargeMs?: number, targetBelowHalfHp: boolean, allowTargetKill: boolean, assumeOverheal: boolean, enableFinisher: boolean, };
+
+export type TargetInput = { enemyId: string, level: number, def: number, poise: number, res: ElemResMap, targetCount: number, conditions?: TargetConditions, };
 
 export type TargetStateReq = "arts_inflict" | "armor_break" | "cryst_inflict" | "cryst_or_natural_inflict" | "max_stacks" | "staggered" | "frozen" | "burning_or_corrupt" | "break_and_arts_inflict" | "controlled";
 
 export type TierKey = "easy" | "standard" | "limit";
 
-export type TierSolutionReport = { tier: TierKey, feasible: boolean, infeasibleReason?: InfeasibleReason, cycleKind: CycleSummaryKind, mainControlSlot: number, mainControlOperatorId: string, resolvedRoles: Array<SlotRoleReport>, squadLoadout: Array<SlotGearChoice>, panels: Array<OperatorPanelReport>, chargeBySlot: Array<SlotChargeReport>, elapsedMs: number, combatMs: number, totalDamage: number, burstDamage: number, elapsedDps: number, combatDps: number, burstElapsedDps: number, enemyHp: number, hpCutPct: number, spConsumedTotal: number, spRecoveredTotal: number, spOverflowTotal: number, buttonPressCount: number, chargeRepeatCount: number, hasTailVariation: boolean, tightestSlackMs: number, program: Array<ProgramInstruction>, sections: Array<CueSectionReport>, cues: Array<CueInstructionReport>, multiLane: MultiLaneReport, byOperator: Array<OperatorContributionReport>, resistanceCurve: Array<ResistanceTierEvalReport>, masteryBySlot: Array<OperatorMasteryPriorityReport>, issues: Array<AuditIssueReport>, };
+export type TierSolutionReport = { tier: TierKey, feasible: boolean, infeasibleReason?: InfeasibleReason, cycleKind: CycleSummaryKind, mainControlSlot: number, mainControlOperatorId: string, resolvedRoles: Array<SlotRoleReport>, squadLoadout: Array<SlotGearChoice>, panels: Array<OperatorPanelReport>, chargeBySlot: Array<SlotChargeReport>, elapsedMs: number, combatMs: number, totalDamage: number, burstDamage: number, elapsedDps: number, combatDps: number, burstElapsedDps: number, enemyHp: number, hpCutPct: number, spConsumedTotal: number, spRecoveredTotal: number, expectedExtraSp: number, spOverflowTotal: number, buttonPressCount: number, chargeRepeatCount: number, hasTailVariation: boolean, tightestSlackMs: number, program: Array<ProgramInstruction>, sections: Array<CueSectionReport>, cues: Array<CueInstructionReport>, multiLane: MultiLaneReport, byOperator: Array<OperatorContributionReport>, resistanceCurve: Array<ResistanceTierEvalReport>, masteryBySlot: Array<OperatorMasteryPriorityReport>, issues: Array<AuditIssueReport>, };
 
 export type WeaponPotentialTierReport = { potential: number, weaponRanks: [number, number, number], panelAtk: number, ultChargeEff: number, personalDamage: number, teamElapsedDps: number, relPersonalPct: number, relTeamPct: number, meetsCharge: boolean, };
 
