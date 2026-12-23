@@ -16,14 +16,14 @@ natural_kay_carry_honey:
     charge_repeats: 4
     elapsed_sec: 56.6
     elapsed_dps_k: 37.4
-    button_presses: 33
+    button_presses: 32
   limit:
     main_control: kay
     cycle_kind: multi_charge_burst
     charge_repeats: 4
     elapsed_sec: 65.8
-    elapsed_dps_k: 39.3
-    button_presses: 38
+    elapsed_dps_k: 39.8
+    button_presses: 37
   std_loadout:
     - "kay: wpn_lance_0017 / suit_fire_natr01"
     - "gilberta: wpn_funnel_0011 / suit_burst01"
@@ -31,7 +31,7 @@ natural_kay_carry_honey:
     - "liino: wpn_lance_0014 / suit_usp02"
   std_mastery:
     - "kay: combo > attack = battle > ultimate"
-    - "gilberta: ultimate > combo > battle"
+    - "gilberta: ultimate = combo > battle"
     - "fluorite: ultimate > combo"
     - "liino: ultimate > battle = combo"
   std_steps:
@@ -60,28 +60,27 @@ natural_kay_carry_honey:
     - "#23 liino combo"
     - "#24 liino ultimate"
     - "#25 kay combo"
-    - "#26 kay kay_pickup"
+    - "#26 fluorite combo"
     - "#27 gilberta ultimate"
-    - "#28 fluorite combo"
+    - "#28 fluorite ultimate"
     - "#29 kay ultimate"
-    - "#30 fluorite ultimate"
-    - "#31 kay combo"
-    - "#32 kay battle"
-    - "#33 liino combo"
+    - "#30 kay combo"
+    - "#31 kay battle"
+    - "#32 liino combo"
 natural_typhoeus_ardelia_safe:
   easy:
     main_control: typhoeus
     cycle_kind: multi_charge_burst
     charge_repeats: 4
-    elapsed_sec: 59.3
-    elapsed_dps_k: 53.3
-    button_presses: 27
+    elapsed_sec: 60.4
+    elapsed_dps_k: 53.6
+    button_presses: 28
   standard:
     main_control: typhoeus
     cycle_kind: multi_charge_burst
     charge_repeats: 4
-    elapsed_sec: 59.3
-    elapsed_dps_k: 53.6
+    elapsed_sec: 60.4
+    elapsed_dps_k: 53.7
     button_presses: 28
   limit:
     main_control: typhoeus
@@ -89,17 +88,17 @@ natural_typhoeus_ardelia_safe:
     charge_repeats: 4
     elapsed_sec: 59.3
     elapsed_dps_k: 53.8
-    button_presses: 29
+    button_presses: 28
   std_loadout:
     - "typhoeus: wpn_funnel_0019 / suit_spellburst"
     - "kay: wpn_lance_0017 / suit_atb01"
     - "gilberta: wpn_funnel_0011 / suit_usp02"
-    - "ardelia: wpn_funnel_0013 / suit_fire_natr01"
+    - "ardelia: wpn_funnel_0013 / suit_burst01"
   std_mastery:
     - "typhoeus: combo > battle = attack"
-    - "kay: combo > ultimate = battle"
+    - "kay: combo > battle = ultimate"
     - "gilberta: ultimate > combo"
-    - "ardelia: battle > ultimate = combo"
+    - "ardelia: battle = ultimate > combo"
   std_steps:
     - "#1 typhoeus battle"
     - "#2 kay combo"
@@ -118,15 +117,15 @@ natural_typhoeus_ardelia_safe:
     - "#15 typhoeus battle"
     - "#16 gilberta ultimate"
     - "#17 kay combo"
-    - "#18 gilberta battle"
-    - "#19 kay combo"
-    - "#20 ardelia ultimate"
-    - "#21 kay ultimate"
-    - "#22 kay kay_pickup"
+    - "#18 ardelia ultimate"
+    - "#19 gilberta battle"
+    - "#20 kay combo"
+    - "#21 kay kay_pickup"
+    - "#22 kay ultimate"
     - "#23 kay combo"
     - "#24 typhoeus battle"
-    - "#25 typhoeus combo"
-    - "#26 kay kay_pickup"
+    - "#25 kay kay_pickup"
+    - "#26 typhoeus combo"
     - "#27 typhoeus ultimate"
     - "#28 kay combo"
 natural_typhoeus_fluorite_budget:
@@ -141,24 +140,24 @@ natural_typhoeus_fluorite_budget:
     main_control: typhoeus
     cycle_kind: multi_charge_burst
     charge_repeats: 3
-    elapsed_sec: 75.6
-    elapsed_dps_k: 42.1
-    button_presses: 25
+    elapsed_sec: 67.2
+    elapsed_dps_k: 42.3
+    button_presses: 22
   limit:
     main_control: typhoeus
     cycle_kind: multi_charge_burst
     charge_repeats: 3
-    elapsed_sec: 70.5
-    elapsed_dps_k: 48.5
+    elapsed_sec: 71
+    elapsed_dps_k: 48.7
     button_presses: 28
   std_loadout:
     - "typhoeus: wpn_funnel_0019 / scatter"
-    - "fluorite: wpn_pistol_0005 / suit_atb01"
+    - "fluorite: wpn_pistol_0005 / suit_attri01"
     - "xaihi: wpn_funnel_0010 / suit_usp02"
-    - "liino: wpn_lance_0014 / scatter"
+    - "liino: wpn_lance_0014 / suit_usp02"
   std_mastery:
     - "typhoeus: attack > battle = combo > ultimate"
-    - "fluorite: ultimate > battle = combo"
+    - "fluorite: battle > ultimate = combo"
     - "xaihi: ultimate > battle = combo"
     - "liino: ultimate > battle > combo"
   std_steps:
@@ -176,17 +175,14 @@ natural_typhoeus_fluorite_budget:
     - "#12 xaihi battle"
     - "#13 xaihi combo"
     - "#14 fluorite battle"
-    - "#15 liino combo"
-    - "#16 xaihi battle"
-    - "#17 xaihi combo"
-    - "#18 xaihi ultimate"
-    - "#19 typhoeus battle"
-    - "#20 liino battle"
-    - "#21 typhoeus ultimate"
-    - "#22 liino ultimate"
-    - "#23 typhoeus combo"
-    - "#24 fluorite ultimate"
-    - "#25 liino combo"
+    - "#15 xaihi ultimate"
+    - "#16 liino combo"
+    - "#17 liino ultimate"
+    - "#18 fluorite battle"
+    - "#19 fluorite ultimate"
+    - "#20 typhoeus ultimate"
+    - "#21 liino combo"
+    - "#22 typhoeus combo"
 pulse_argent_flow_avywenna_dual:
   easy:
     main_control: argent_flow
@@ -250,14 +246,14 @@ pulse_argent_flow_hyper_thunder:
     cycle_kind: multi_charge_burst
     charge_repeats: 2
     elapsed_sec: 39.9
-    elapsed_dps_k: 93
+    elapsed_dps_k: 100.2
     button_presses: 21
   standard:
     main_control: perlica
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 39.6
-    elapsed_dps_k: 93.3
+    elapsed_sec: 39.9
+    elapsed_dps_k: 102.1
     button_presses: 21
   limit:
     main_control: argent_flow
@@ -268,12 +264,12 @@ pulse_argent_flow_hyper_thunder:
     button_presses: 25
   std_loadout:
     - "argent_flow: wpn_sword_0025 / suit_pulse_cryst01"
-    - "perlica: wpn_funnel_0009 / suit_burst01"
+    - "perlica: wpn_funnel_0009 / scatter"
     - "arcane: wpn_funnel_0016 / suit_usp02 (arcane_will)"
     - "liino: wpn_lance_0014 / scatter"
   std_mastery:
-    - "argent_flow: ultimate > battle = combo"
-    - "perlica: attack = ultimate > battle = combo"
+    - "argent_flow: combo = ultimate > battle"
+    - "perlica: attack > ultimate > combo = battle"
     - "arcane: combo"
     - "liino: ultimate > battle = combo"
   std_steps:
@@ -288,107 +284,106 @@ pulse_argent_flow_hyper_thunder:
     - "#9 argent_flow battle"
     - "#10 argent_flow combo"
     - "#11 arcane combo"
-    - "#12 perlica combo"
-    - "#13 liino combo"
-    - "#14 perlica battle"
-    - "#15 argent_flow argent_flow_benting"
-    - "#16 liino combo"
-    - "#17 arcane ultimate"
+    - "#12 arcane ultimate"
+    - "#13 perlica combo"
+    - "#14 liino combo"
+    - "#15 perlica battle"
+    - "#16 argent_flow argent_flow_benting"
+    - "#17 liino combo"
     - "#18 argent_flow ultimate"
     - "#19 liino ultimate"
-    - "#20 perlica ultimate"
-    - "#21 argent_flow combo"
+    - "#20 argent_flow combo"
+    - "#21 perlica ultimate"
 pulse_avywenna_spear:
   easy:
     main_control: perlica
     cycle_kind: multi_charge_burst
     charge_repeats: 2
     elapsed_sec: 50.8
-    elapsed_dps_k: 30.9
-    button_presses: 26
+    elapsed_dps_k: 32.2
+    button_presses: 25
   standard:
     main_control: perlica
     cycle_kind: multi_charge_burst
     charge_repeats: 2
     elapsed_sec: 50.8
-    elapsed_dps_k: 30.9
-    button_presses: 26
+    elapsed_dps_k: 32.2
+    button_presses: 25
   limit:
     main_control: perlica
     cycle_kind: multi_charge_burst
     charge_repeats: 2
     elapsed_sec: 50.8
-    elapsed_dps_k: 31.1
-    button_presses: 26
+    elapsed_dps_k: 32.4
+    button_presses: 25
   std_loadout:
     - "avywenna: wpn_lance_0011 / suit_attri01"
     - "arclight: wpn_sword_0014 / suit_atb01"
     - "perlica: wpn_funnel_0009 / suit_criti01"
     - "antal: wpn_funnel_0008 / suit_usp02"
   std_mastery:
-    - "avywenna: battle > ultimate = combo"
+    - "avywenna: battle > ultimate > combo"
     - "arclight: battle > combo = ultimate"
-    - "perlica: attack > combo > ultimate > battle"
-    - "antal: battle = ultimate > combo"
+    - "perlica: combo > attack > ultimate > battle"
+    - "antal: ultimate = battle > combo"
   std_steps:
     - "#1 perlica combo"
     - "#2 arclight combo"
-    - "#3 avywenna combo"
-    - "#4 avywenna battle"
-    - "#5 arclight battle"
-    - "#6 antal battle"
-    - "#7 arclight combo"
-    - "#8 perlica battle"
-    - "#9 antal combo"
-    - "#10 perlica combo"
-    - "#11 arclight combo"
-    - "#12 avywenna combo"
-    - "#13 avywenna battle"
-    - "#14 arclight battle"
-    - "#15 antal battle"
-    - "#16 perlica battle"
-    - "#17 antal combo"
-    - "#18 antal ultimate"
-    - "#19 perlica combo"
-    - "#20 avywenna combo"
-    - "#21 arclight combo"
-    - "#22 avywenna ultimate"
-    - "#23 perlica ultimate"
-    - "#24 arclight ultimate"
-    - "#25 arclight combo"
-    - "#26 avywenna battle"
+    - "#3 avywenna battle"
+    - "#4 arclight battle"
+    - "#5 antal battle"
+    - "#6 arclight combo"
+    - "#7 perlica battle"
+    - "#8 antal combo"
+    - "#9 perlica combo"
+    - "#10 arclight combo"
+    - "#11 avywenna combo"
+    - "#12 avywenna battle"
+    - "#13 arclight battle"
+    - "#14 antal battle"
+    - "#15 perlica battle"
+    - "#16 antal combo"
+    - "#17 antal ultimate"
+    - "#18 perlica combo"
+    - "#19 avywenna combo"
+    - "#20 arclight combo"
+    - "#21 avywenna ultimate"
+    - "#22 perlica ultimate"
+    - "#23 arclight ultimate"
+    - "#24 arclight combo"
+    - "#25 avywenna battle"
 pulse_zhuang_fangyi_arclight:
   easy:
     main_control: zhuang_fangyi
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 53.1
-    elapsed_dps_k: 61.6
-    button_presses: 28
+    charge_repeats: 3
+    elapsed_sec: 69.1
+    elapsed_dps_k: 65.3
+    button_presses: 33
   standard:
     main_control: zhuang_fangyi
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 53.1
-    elapsed_dps_k: 63
-    button_presses: 28
+    charge_repeats: 3
+    elapsed_sec: 69.1
+    elapsed_dps_k: 65.3
+    button_presses: 33
   limit:
     main_control: zhuang_fangyi
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 53.1
-    elapsed_dps_k: 64.3
-    button_presses: 28
+    charge_repeats: 3
+    elapsed_sec: 75.7
+    elapsed_dps_k: 67.3
+    button_presses: 36
   std_loadout:
     - "zhuang_fangyi: wpn_funnel_0015 / suit_expend_spell01"
-    - "perlica: wpn_funnel_0009 / scatter"
+    - "perlica: wpn_funnel_0009 / suit_atk02"
     - "arclight: wpn_sword_0014 / suit_atb01"
     - "arcane: wpn_funnel_0016 / suit_usp02 (arcane_will)"
   std_mastery:
-    - "zhuang_fangyi: battle > ultimate > attack = combo"
-    - "perlica: ultimate > combo"
-    - "arclight: combo"
-    - "arcane: combo = ultimate"
+    - "zhuang_fangyi: battle > ultimate = attack > combo"
+    - "perlica: ultimate = combo"
+    - "arclight: ultimate > combo"
+    - "arcane: combo"
   std_steps:
     - "#1 perlica battle"
     - "#2 arcane combo"
@@ -396,50 +391,55 @@ pulse_zhuang_fangyi_arclight:
     - "#4 arclight combo"
     - "#5 zhuang_fangyi battle"
     - "#6 perlica combo"
-    - "#7 arclight combo"
-    - "#8 zhuang_fangyi battle"
-    - "#9 arclight combo"
-    - "#10 zhuang_fangyi battle"
-    - "#11 perlica battle"
-    - "#12 arcane combo"
+    - "#7 zhuang_fangyi battle"
+    - "#8 arclight combo"
+    - "#9 zhuang_fangyi battle"
+    - "#10 perlica battle"
+    - "#11 arcane combo"
+    - "#12 perlica combo"
     - "#13 zhuang_fangyi combo"
     - "#14 arclight combo"
     - "#15 zhuang_fangyi battle"
-    - "#16 arcane ultimate"
-    - "#17 perlica combo"
-    - "#18 arclight combo"
-    - "#19 perlica ultimate"
-    - "#20 arclight ultimate"
-    - "#21 zhuang_fangyi ultimate"
-    - "#22 zhuang_fangyi zhuang_fangyi_battle_free"
-    - "#23 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#16 arclight combo"
+    - "#17 zhuang_fangyi battle"
+    - "#18 perlica battle"
+    - "#19 arcane ultimate"
+    - "#20 perlica combo"
+    - "#21 arcane combo"
+    - "#22 arclight combo"
+    - "#23 zhuang_fangyi ultimate"
     - "#24 zhuang_fangyi combo"
-    - "#25 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#25 zhuang_fangyi zhuang_fangyi_battle_free"
     - "#26 arclight combo"
-    - "#27 zhuang_fangyi combo"
-    - "#28 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#27 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#28 zhuang_fangyi combo"
+    - "#29 perlica ultimate"
+    - "#30 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#31 arclight ultimate"
+    - "#32 zhuang_fangyi combo"
+    - "#33 zhuang_fangyi zhuang_fangyi_battle_ult"
     - "[hold] hold_end_takeover"
 pulse_zhuang_fangyi_arclight_gilberta:
   easy:
-    main_control: arclight
+    main_control: gilberta
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 45.7
-    elapsed_dps_k: 56.9
+    elapsed_sec: 45.4
+    elapsed_dps_k: 59
     button_presses: 28
   standard:
-    main_control: arclight
+    main_control: gilberta
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 45.7
-    elapsed_dps_k: 57.8
+    elapsed_sec: 45.4
+    elapsed_dps_k: 59.9
     button_presses: 28
   limit:
-    main_control: arclight
+    main_control: gilberta
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 45.7
-    elapsed_dps_k: 58.5
+    elapsed_sec: 45.4
+    elapsed_dps_k: 60.6
     button_presses: 28
   std_loadout:
     - "zhuang_fangyi: wpn_funnel_0015 / suit_expend_spell01"
@@ -447,10 +447,10 @@ pulse_zhuang_fangyi_arclight_gilberta:
     - "arclight: wpn_sword_0014 / suit_atb01"
     - "gilberta: wpn_funnel_0011 / suit_usp02"
   std_mastery:
-    - "zhuang_fangyi: battle > ultimate > combo"
+    - "zhuang_fangyi: battle > combo > ultimate"
     - "perlica: ultimate > combo"
-    - "arclight: combo > ultimate = attack"
-    - "gilberta: ultimate > combo"
+    - "arclight: ultimate = combo"
+    - "gilberta: ultimate > attack > combo"
   std_steps:
     - "#1 perlica battle"
     - "#2 zhuang_fangyi combo"
@@ -476,8 +476,8 @@ pulse_zhuang_fangyi_arclight_gilberta:
     - "#22 zhuang_fangyi ultimate"
     - "#23 zhuang_fangyi zhuang_fangyi_battle_free"
     - "#24 zhuang_fangyi combo"
-    - "#25 arclight combo"
-    - "#26 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#25 zhuang_fangyi zhuang_fangyi_battle_ult"
+    - "#26 arclight combo"
     - "#27 zhuang_fangyi combo"
     - "#28 zhuang_fangyi zhuang_fangyi_battle_ult"
     - "[hold] hold_end_takeover"

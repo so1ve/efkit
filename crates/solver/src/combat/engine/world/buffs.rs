@@ -12,6 +12,7 @@ use super::static_squad::SquadSlotStatic;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ComboOpportunityInstance {
+    pub source_slot: Option<u8>,
     pub trigger: ComboTriggerKind,
     pub expires_combat_ms: u64,
     pub consumed_stacks: u8,
@@ -45,6 +46,30 @@ pub struct BuffEntry {
     pub expires_combat_ms: u64,
 }
 
+impl BuffEntry {
+    fn vuln_mask(&self) -> u8 {
+        if self.target != BuffTarget::Enemy || self.value <= 0.0 {
+            return 0;
+        }
+        // Spell triggers require a dedicated elemental debuff. Physical
+        // triggers also count vulnerability covering all damage types.
+        match self.elem_filter {
+            ElemFilter::Exact(elem) => 1 << elem.idx(),
+            filter if filter.matches(Elem::Physical) => 1 << Elem::Physical.idx(),
+            _ => 0,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ViewStats {
+    pub attr_pct: f64,
+    pub defense_pct: f64,
+    pub crit_rate: f64,
+    pub arts_intensity: f64,
+    pub vuln_mask: u8,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct OneShotSpRefundCoupon {
     pub owner_slot: u8,
@@ -73,18 +98,17 @@ impl WorldState {
         })
     }
 
-    pub fn consume_one_prompt_for_slot(&mut self, slot: u8) {
-        let now = self.clock.combat_ms;
-        if let Some(entry) = self.combo_prompts.get_mut(slot as usize)
-            && entry.is_some_and(|p| p.expires_combat_ms > now)
-        {
-            *entry = None;
-        }
+    pub fn consume_one_prompt_for_slot(&mut self, slot: u8) -> Option<u8> {
+        self.combo_prompts[slot as usize]
+            .take()
+            .filter(|p| p.expires_combat_ms > self.clock.combat_ms)
+            .and_then(|p| p.source_slot)
     }
 
     pub fn open_prompt_for_slot(
         &mut self,
         slot: u8,
+        source_slot: Option<u8>,
         trigger: ComboTriggerKind,
         dur_combat_ms: u64,
         consumed_stacks: u8,
@@ -100,6 +124,7 @@ impl WorldState {
         if let Some(existing) = entry
             && existing.expires_combat_ms > now
         {
+            existing.source_slot = source_slot;
             existing.trigger = trigger;
             existing.expires_combat_ms = existing.expires_combat_ms.max(exp);
             existing.consumed_stacks = existing.consumed_stacks.max(consumed_stacks);
@@ -109,6 +134,7 @@ impl WorldState {
             return;
         }
         *entry = Some(ComboOpportunityInstance {
+            source_slot,
             trigger,
             expires_combat_ms: exp,
             consumed_stacks,
@@ -224,30 +250,62 @@ impl WorldState {
         )
     }
 
-    pub fn runtime_crit_rate(&self, slot_idx: usize, squad: &[SquadSlotStatic]) -> f64 {
+    // Fact listeners need these stats together. Visit the active buffs once
+    // per view, keeping the same stacking rules as the individual queries.
+    pub(super) fn view_stats(&self, slot: usize, squad: &[SquadSlotStatic]) -> ViewStats {
         let now = self.clock.combat_ms;
-        let slot_u8 = slot_idx as u8;
-        let mut cr = squad[slot_idx].panel.report.crit_rate;
+        let panel = &squad[slot].panel;
+        let mut stats = ViewStats {
+            crit_rate: panel.report.crit_rate,
+            ..ViewStats::default()
+        };
         for b in &self.buffs {
-            if b.expires_combat_ms > now
-                && b.target.applies_to_slot(b.owner_slot, slot_u8)
-                && b.stat == BuffStat::CritRate
-            {
-                cr += b.value;
+            if b.expires_combat_ms <= now {
+                continue;
+            }
+            match b.stat {
+                BuffStat::Vuln => stats.vuln_mask |= b.vuln_mask(),
+                BuffStat::AllAttrPct if b.target.applies_to_slot(b.owner_slot, slot as u8) => {
+                    stats.attr_pct += b.value
+                }
+                BuffStat::CritRate if b.target.applies_to_slot(b.owner_slot, slot as u8) => {
+                    stats.crit_rate += b.value
+                }
+                BuffStat::DefensePct if self.buff_applies(b, slot as u8) => {
+                    stats.defense_pct += b.value
+                }
+                BuffStat::ArtsIntensity if self.buff_applies(b, slot as u8) => {
+                    stats.arts_intensity += b.value
+                }
+                _ => {}
             }
         }
-        cr += suit_runtime_crit_rate_bonus(
-            &squad[slot_idx].panel.suit_passive,
-            &self.active_slots()[slot_idx].suit_rt,
+        stats.crit_rate += suit_runtime_crit_rate_bonus(
+            &panel.suit_passive,
+            &self.active_slots()[slot].suit_rt,
             now,
         );
-        cr.clamp(0.0, 1.0)
+        stats.crit_rate = stats.crit_rate.clamp(0.0, 1.0);
+        stats.arts_intensity = self.arts_intensity_with_bonus(slot, squad, stats.arts_intensity);
+        stats
     }
 
     pub fn runtime_arts_intensity(&self, slot_idx: usize, squad: &[SquadSlotStatic]) -> f64 {
+        self.arts_intensity_with_bonus(
+            slot_idx,
+            squad,
+            self.stat_bonus(slot_idx, BuffStat::ArtsIntensity),
+        )
+    }
+
+    fn arts_intensity_with_bonus(
+        &self,
+        slot_idx: usize,
+        squad: &[SquadSlotStatic],
+        bonus: f64,
+    ) -> f64 {
         let now = self.clock.combat_ms;
-        let mut em = squad[slot_idx].panel.arts_intensity_f64
-            + self.stat_bonus(slot_idx, BuffStat::ArtsIntensity);
+        let mut em = squad[slot_idx].panel.arts_intensity_f64 + bonus;
         em += suit_runtime_arts_intensity_bonus(
             &squad[slot_idx].panel.suit_passive,
             &self.active_slots()[slot_idx].suit_rt,
@@ -257,23 +315,9 @@ impl WorldState {
     }
 
     pub fn target_vuln_elem_mask(&self) -> u8 {
-        let mut mask = 0;
-        for buff in &self.buffs {
-            if buff.stat != BuffStat::Vuln
-                || buff.target != BuffTarget::Enemy
-                || buff.expires_combat_ms <= self.clock.combat_ms
-                || buff.value <= 0.0
-            {
-                continue;
-            }
-            // Spell triggers require a dedicated elemental debuff. Physical
-            // triggers also count vulnerability covering all damage types.
-            match buff.elem_filter {
-                ElemFilter::Exact(elem) => mask |= 1 << elem.idx(),
-                filter if filter.matches(Elem::Physical) => mask |= 1 << Elem::Physical.idx(),
-                _ => {}
-            }
-        }
-        mask
+        self.buffs
+            .iter()
+            .filter(|b| b.stat == BuffStat::Vuln && b.expires_combat_ms > self.clock.combat_ms)
+            .fold(0, |mask, b| mask | b.vuln_mask())
     }
 }

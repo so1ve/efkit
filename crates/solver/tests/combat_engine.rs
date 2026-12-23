@@ -367,6 +367,8 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
     // Put Si in slot 0 so her Ult reduces her own CD by -20s to test prompt exhaustion directly!
     fake_squad.swap(0, 1);
     let replay = combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
         squad: fake_squad,
         target: target.clone(),
         scenario: ScenarioMode::HotBurst,
@@ -530,8 +532,8 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         mk_op("arcane"),
         mk_op("liino"),
     ];
-    let nat_prefer = combat::solve(&CombatSolveRequest {
-        squad: nat_squad.clone(),
+    let mut nat_req = CombatSolveRequest {
+        squad: nat_squad,
         target: target.clone(),
         scenario: ScenarioMode::Sustained,
         timed_seconds: 0.0,
@@ -548,7 +550,28 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
             },
         ],
         pinned_program: None,
-    });
+    };
+    // With free controller selection, canceling the stance can cost a
+    // delayed aerial hit its team ATK buff. Prefer must allow a clean route.
+    let free = combat::solve(&nat_req);
+    assert!(free.ok && free.tiers[1].feasible);
+    assert!(
+        free.tiers[1]
+            .cues
+            .iter()
+            .any(|c| c.action == InstructionActionKind::Pickup)
+    );
+    assert!(
+        free.tiers[1]
+            .issues
+            .iter()
+            .all(|i| i.code != AuditIssueCode::BuffCoverageDropped)
+    );
+
+    // Keep the same controller for both policies so the two preferred
+    // actions can be exercised together without sacrificing coverage.
+    nat_req.pinned_main_control = Some("kay".into());
+    let nat_prefer = combat::solve(&nat_req);
     assert!(nat_prefer.ok);
     let nat_std = &nat_prefer.tiers[1];
     assert!(
@@ -563,25 +586,11 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         "Prefer kay_pickup must weave Pickup"
     );
 
-    let nat_forbid = combat::solve(&CombatSolveRequest {
-        squad: nat_squad,
-        target: target.clone(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        derived_policies: vec![
-            DerivedPolicyEntry {
-                key: "liino_toggle".into(),
-                mode: DerivedMovePolicyMode::Forbid,
-            },
-            DerivedPolicyEntry {
-                key: "kay_pickup".into(),
-                mode: DerivedMovePolicyMode::Forbid,
-            },
-        ],
-        pinned_program: None,
-    });
+    for policy in &mut nat_req.derived_policies {
+        policy.mode = DerivedMovePolicyMode::Forbid;
+    }
+    let nat_forbid = combat::solve(&nat_req);
+    assert!(nat_forbid.ok);
     for t in &nat_forbid.tiers {
         assert!(
             t.cues
@@ -716,6 +725,8 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         },
     ];
     let manual_rep = combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
         squad: ice_squad.clone(),
         target: target.clone(),
         scenario: ScenarioMode::HotBurst,
@@ -735,7 +746,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         manual_rep.cues[0]
     );
     assert!(
-        manual_rep.cues[4].coverage_warning.is_some() && manual_rep.cues[4].slack_ms == 0,
+        manual_rep.cues[4].coverage_warning.is_some() && manual_rep.cues[4].slack_ms == Some(0),
         "Expired pool & amp before Last Rite Ult MUST trigger coverage_warning & slack_ms == 0: {:?}",
         manual_rep.cues[4].coverage_warning
     );
@@ -834,6 +845,8 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         },
     ];
     let rep1 = combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
         squad: s1,
         target: target.clone(),
         scenario: ScenarioMode::HotBurst,
@@ -845,6 +858,8 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
     .report
     .unwrap();
     let rep2 = combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
         squad: s2,
         target,
         scenario: ScenarioMode::HotBurst,

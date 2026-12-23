@@ -2,7 +2,7 @@ use crate::combat::api::{
     ChargeStatusCode, InstructionActionKind, LimitingCastKind, ProgramInstruction, ResolvedRole,
     ScenarioMode, SlotChargeReport,
 };
-use crate::combat::engine::world::{CompletedSpendInterval, SquadSlotStatic, WorldState};
+use crate::combat::engine::world::{SpendIntervalAcc, SquadSlotStatic, WorldState};
 use crate::combat::operators::instruction_matches_operator;
 
 /// Baseline charge needs no extra gear. A tier's reserve is a scoring
@@ -25,15 +25,13 @@ pub fn reserve_factor(charges: &[SlotChargeReport], cushion: f64) -> f64 {
     )
 }
 
-fn interval_required_eff(iv: &CompletedSpendInterval) -> f64 {
-    let needed_milli = (iv.ult_cost_milli - iv.acc.start_milli - iv.acc.flat_milli).max(0);
-    let base_milli = iv.acc.total_base_milli();
-    if needed_milli == 0 {
-        1.0
-    } else if base_milli > 0 {
-        ((needed_milli as f64) / (base_milli as f64)).max(1.0)
+fn required_eff(cost: i64, acc: &SpendIntervalAcc) -> Option<f64> {
+    let needed = cost - acc.start_milli - acc.flat_milli;
+    let base = acc.total_base_milli();
+    if needed <= 0 {
+        Some(1.0)
     } else {
-        9.99
+        (base > 0).then(|| (needed as f64 / base as f64).max(1.0))
     }
 }
 
@@ -44,148 +42,112 @@ pub fn compute_slot_charge_reports(
     scenario: ScenarioMode,
     cushion: f64,
 ) -> Vec<SlotChargeReport> {
-    let mut reports = Vec::with_capacity(squad.len());
+    program_charge_reports(squad, world, program, scenario, cushion, true)
+}
 
-    for (idx, s) in squad.iter().enumerate() {
-        let sw = &world.active_slots()[idx];
-        let actual_eff = s.panel.report.ult_charge_eff;
-        let ult_cost = s.panel.report.effective_ult_cost;
-        let ult_casts = sw.stats.ult_casts.min(255) as u8;
-        let scheduled_ults = program
+pub fn program_charge_reports(
+    squad: &[SquadSlotStatic],
+    world: &WorldState,
+    program: &[ProgramInstruction],
+    scenario: ScenarioMode,
+    cushion: f64,
+    require_primary_ult_closure: bool,
+) -> Vec<SlotChargeReport> {
+    let needs_primary = require_primary_ult_closure
+        && scenario == ScenarioMode::Sustained
+        && !squad
             .iter()
-            .filter(|inst| {
-                inst.action == InstructionActionKind::Ultimate
-                    && (instruction_matches_operator(inst, s.operator_id) || inst.slot == s.slot)
-            })
-            .count();
-
-        let total_intervals = sw.ult_intervals.len();
-        let had_blocked_ult = sw.ult_intervals.last().is_some_and(|iv| iv.blocked);
-
-        if scenario == ScenarioMode::HotBurst
-            && scheduled_ults <= 1
-            && total_intervals <= 1
-            && !had_blocked_ult
+            .zip(world.active_slots())
+            .any(|(s, sw)| s.role == ResolvedRole::PrimaryCore && sw.stats.ult_casts > 0);
+    let mut scheduled = [0usize; 4];
+    for inst in program
+        .iter()
+        .filter(|i| i.action == InstructionActionKind::Ultimate)
+    {
+        if let Some(idx) = squad
+            .iter()
+            .position(|s| instruction_matches_operator(inst, s.operator_id))
+            .or_else(|| squad.iter().position(|s| s.slot == inst.slot))
         {
-            reports.push(SlotChargeReport {
-                slot: s.slot,
-                operator_id: s.operator_id.to_string(),
-                status: ChargeStatusCode::HotStartFull,
-                actual_eff,
-                required_eff: 1.0,
-                margin_pct_points: (actual_eff - 1.0) * 100.0,
-                ult_cost,
-                ult_casts,
-                limiting_cast: LimitingCastKind::HotStartFirst,
-                base_from_battle: (sw.spend_acc.base_battle_milli as f64) / 1000.0,
-                base_from_combo: (sw.spend_acc.base_combo_milli as f64) / 1000.0,
-                base_from_sp_convert: (sw.spend_acc.base_sp_convert_milli as f64) / 1000.0,
-                flat_energy: (sw.spend_acc.flat_milli as f64) / 1000.0,
-                accepts_sp_convert: s.accepts_sp_convert,
-            });
-            continue;
-        }
-
-        if total_intervals > 0 {
-            let mut max_req_eff = 1.0_f64;
-            let mut limiting: Option<&CompletedSpendInterval> = None;
-
-            for iv in &sw.ult_intervals {
-                let req = interval_required_eff(iv);
-                if limiting.is_none() || req >= max_req_eff {
-                    max_req_eff = req;
-                    limiting = Some(iv);
-                }
-            }
-            let limiting = limiting.expect("total_intervals > 0");
-            let margin_pp = (actual_eff - max_req_eff) * 100.0;
-            let status = if had_blocked_ult || margin_pp < -0.05 {
-                ChargeStatusCode::Deficit
-            } else if cushion > 0.0
-                && max_req_eff > 1.0005
-                && actual_eff + 1e-4 < charge_target(max_req_eff, cushion)
-            {
-                ChargeStatusCode::Tight
-            } else {
-                ChargeStatusCode::Surplus
-            };
-
-            reports.push(SlotChargeReport {
-                slot: s.slot,
-                operator_id: s.operator_id.to_string(),
-                status,
-                actual_eff,
-                required_eff: max_req_eff,
-                margin_pct_points: margin_pp,
-                ult_cost,
-                ult_casts,
-                limiting_cast: LimitingCastKind::NthCast {
-                    cast_number: limiting.cast_number,
-                },
-                base_from_battle: (limiting.acc.base_battle_milli as f64) / 1000.0,
-                base_from_combo: (limiting.acc.base_combo_milli as f64) / 1000.0,
-                base_from_sp_convert: (limiting.acc.base_sp_convert_milli as f64) / 1000.0,
-                flat_energy: (limiting.acc.flat_milli as f64) / 1000.0,
-                accepts_sp_convert: s.accepts_sp_convert,
-            });
-            continue;
-        }
-
-        let needs_ult = scheduled_ults > 0
-            || (s.role == ResolvedRole::PrimaryCore && scenario == ScenarioMode::Sustained);
-        if needs_ult {
-            let acc = &sw.spend_acc;
-            let needed_milli = (sw.ult_cost_milli - acc.start_milli - acc.flat_milli).max(0);
-            let base_milli = acc.total_base_milli();
-            let req = if needed_milli == 0 {
-                1.0
-            } else if base_milli > 0 {
-                ((needed_milli as f64) / (base_milli as f64)).max(1.0)
-            } else {
-                9.99
-            };
-            let margin_pp = (actual_eff - req) * 100.0;
-            let status = if scheduled_ults > 0 || margin_pp < -0.05 {
-                ChargeStatusCode::Deficit
-            } else {
-                ChargeStatusCode::NoTarget
-            };
-            reports.push(SlotChargeReport {
-                slot: s.slot,
-                operator_id: s.operator_id.to_string(),
-                status,
-                actual_eff,
-                required_eff: req,
-                margin_pct_points: margin_pp,
-                ult_cost,
-                ult_casts: 0,
-                limiting_cast: LimitingCastKind::FirstCycle,
-                base_from_battle: (acc.base_battle_milli as f64) / 1000.0,
-                base_from_combo: (acc.base_combo_milli as f64) / 1000.0,
-                base_from_sp_convert: (acc.base_sp_convert_milli as f64) / 1000.0,
-                flat_energy: (acc.flat_milli as f64) / 1000.0,
-                accepts_sp_convert: s.accepts_sp_convert,
-            });
-        } else {
-            let acc = &sw.spend_acc;
-            reports.push(SlotChargeReport {
-                slot: s.slot,
-                operator_id: s.operator_id.to_string(),
-                status: ChargeStatusCode::NoTarget,
-                actual_eff,
-                required_eff: 1.0,
-                margin_pct_points: (actual_eff - 1.0) * 100.0,
-                ult_cost,
-                ult_casts: 0,
-                limiting_cast: LimitingCastKind::None,
-                base_from_battle: (acc.base_battle_milli as f64) / 1000.0,
-                base_from_combo: (acc.base_combo_milli as f64) / 1000.0,
-                base_from_sp_convert: (acc.base_sp_convert_milli as f64) / 1000.0,
-                flat_energy: (acc.flat_milli as f64) / 1000.0,
-                accepts_sp_convert: s.accepts_sp_convert,
-            });
+            scheduled[idx] += 1;
         }
     }
 
+    let mut reports = Vec::with_capacity(squad.len());
+    for (idx, s) in squad.iter().enumerate() {
+        let sw = &world.active_slots()[idx];
+        let actual_eff = s.panel.report.ult_charge_eff;
+        let scheduled_ults = scheduled[idx];
+        let blocked = sw.ult_intervals.iter().any(|iv| iv.blocked);
+        let hot_start = scenario == ScenarioMode::HotBurst
+            && scheduled_ults <= 1
+            && sw.ult_intervals.len() <= 1
+            && !blocked;
+        let (acc, limiting_cast, required) = if hot_start {
+            (&sw.spend_acc, LimitingCastKind::HotStartFirst, Some(1.0))
+        } else if let Some((iv, req)) = sw
+            .ult_intervals
+            .iter()
+            .map(|iv| (iv, required_eff(iv.ult_cost_milli, &iv.acc)))
+            .max_by(|a, b| {
+                a.1.unwrap_or(f64::INFINITY)
+                    .total_cmp(&b.1.unwrap_or(f64::INFINITY))
+            })
+        {
+            (
+                &iv.acc,
+                LimitingCastKind::NthCast {
+                    cast_number: iv.cast_number,
+                },
+                req,
+            )
+        } else if scheduled_ults > 0 || (needs_primary && s.role == ResolvedRole::PrimaryCore) {
+            (
+                &sw.spend_acc,
+                LimitingCastKind::FirstCycle,
+                required_eff(sw.ult_cost_milli, &sw.spend_acc),
+            )
+        } else {
+            (&sw.spend_acc, LimitingCastKind::None, Some(1.0))
+        };
+
+        let margin = required.map(|r| (actual_eff - r) * 100.0);
+        let status = match (limiting_cast, required) {
+            (_, None) => ChargeStatusCode::Unreachable,
+            (LimitingCastKind::HotStartFirst, _) => ChargeStatusCode::HotStartFull,
+            (LimitingCastKind::None, _) => ChargeStatusCode::NoTarget,
+            _ if blocked
+                || scheduled_ults > sw.stats.ult_casts as usize
+                || margin.is_some_and(|m| m < -0.05) =>
+            {
+                ChargeStatusCode::Deficit
+            }
+            (LimitingCastKind::FirstCycle, _) => ChargeStatusCode::NoTarget,
+            (_, Some(req))
+                if cushion > 0.0
+                    && req > 1.0005
+                    && actual_eff + 1e-4 < charge_target(req, cushion) =>
+            {
+                ChargeStatusCode::Tight
+            }
+            _ => ChargeStatusCode::Surplus,
+        };
+        reports.push(SlotChargeReport {
+            slot: s.slot,
+            operator_id: s.operator_id.to_string(),
+            status,
+            actual_eff,
+            required_eff: required.unwrap_or_default(),
+            margin_pct_points: margin.unwrap_or_default(),
+            ult_cost: s.panel.report.effective_ult_cost,
+            ult_casts: sw.stats.ult_casts.min(255) as u8,
+            limiting_cast,
+            base_from_battle: acc.base_battle_milli as f64 / 1000.0,
+            base_from_combo: acc.base_combo_milli as f64 / 1000.0,
+            base_from_sp_convert: acc.base_sp_convert_milli as f64 / 1000.0,
+            flat_energy: acc.flat_milli as f64 / 1000.0,
+            accepts_sp_convert: s.accepts_sp_convert,
+        });
+    }
     reports
 }

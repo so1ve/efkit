@@ -1,7 +1,7 @@
 mod operators_ak;
 mod operators_lz;
 
-use super::damage::upsert_buff;
+use super::damage::{BuffOrigin, upsert_buff};
 use super::observers::{SimObservers, TraceSink};
 use super::reactions::*;
 use super::scheduler::{SimStepper, SimulationResult, execute_program_observed};
@@ -451,6 +451,8 @@ fn preserving_a_settled_final_strike_restarts_last_rite_at_stage_one() {
 #[test]
 fn burst_window_includes_delayed_pool_settlement_but_excludes_lead_in() {
     let mut req = CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
         squad: vec![input("endministrator"), input("si")],
         target: target(),
         scenario: Sustained,
@@ -966,7 +968,7 @@ fn runtime_attributes_floor_each_stat_and_refresh_replaces_buff_metadata() {
         0.167,
         5000,
     );
-    upsert_buff(&mut w, 0, &attr, None);
+    upsert_buff(&mut w, 0, BuffOrigin::Operator, &attr, None);
     let rates = &CATALOG.raw.battle_const;
     let scalar = |key: AttrKey| (panel.raw_attrs[key.idx()] * 1.167).floor();
     near(
@@ -980,7 +982,7 @@ fn runtime_attributes_floor_each_stat_and_refresh_replaces_buff_metadata() {
     );
     let refreshed = BuffRequest::self_atk("refresh", 0.12, 5000)
         .with_consume_on(BuffConsumeOn::NextCast(HitSkillKind::Battle));
-    upsert_buff(&mut w, 0, &refreshed, None);
+    upsert_buff(&mut w, 0, BuffOrigin::Operator, &refreshed, None);
     near(w.runtime_all_attr_pct(0), 0.0);
     assert_eq!(w.buffs.len(), 1);
     assert_eq!(w.buffs[0].stat, refreshed.stat);

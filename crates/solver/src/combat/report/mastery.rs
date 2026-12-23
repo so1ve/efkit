@@ -1,13 +1,13 @@
 use crate::combat::api::{
-    ChargeStatusCode, Elem, InstructionActionKind, MasteryHighlight, MasteryTier,
-    OperatorMasteryPriorityReport, ProgramInstruction, ScenarioMode, SkillMasteryEntryReport,
-    SkillSlotKey, SlotLoadoutInput, TargetInput,
+    Elem, InstructionActionKind, MasteryHighlight, MasteryTier, OperatorMasteryPriorityReport,
+    ProgramInstruction, ScenarioMode, SkillMasteryEntryReport, SkillSlotKey, SlotLoadoutInput,
+    TargetInput,
 };
 use crate::combat::catalog::{CATALOG, CatalogOperator};
 use crate::combat::engine::scheduler::{SimulationResult, execute_program};
 use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::operators::{CompileView, MoveList, StartView, compile_discovered_kit};
-use crate::combat::report::energy::compute_slot_charge_reports;
+use crate::combat::report::energy::program_charge_reports;
 
 fn compiled_combo_base_cd_sec(slot: &SquadSlotStatic, slot0_elem: Elem) -> Option<f64> {
     let st = slot.kit.initial_state(StartView { hot_start: false });
@@ -59,6 +59,7 @@ fn recompile_slot_with_skills(
     };
     let mut cloned = base_slot.clone();
     cloned.kit = kit;
+    cloned.finisher_mult = cat_op.finisher_mult(skill_levels[0]);
     cloned.plunge_mult = plunge_mult;
     cloned.plunge_elem = plunge_elem;
     cloned
@@ -216,6 +217,7 @@ pub struct MasteryPriorityCtx<'a> {
     pub squad: &'a [SquadSlotStatic],
     pub chosen_inputs: &'a [SlotLoadoutInput],
     pub base_sim: &'a SimulationResult,
+    pub require_primary_ult_closure: bool,
     pub target: &'a TargetInput,
     pub scenario: ScenarioMode,
     pub horizon_combat_ms: Option<u64>,
@@ -230,6 +232,7 @@ pub fn compute_squad_mastery_priorities(
         squad,
         chosen_inputs,
         base_sim,
+        require_primary_ult_closure,
         target,
         scenario,
         horizon_combat_ms,
@@ -278,16 +281,15 @@ pub fn compute_squad_mastery_priorities(
     };
     let ref_sim: &SimulationResult = owned_m3_sim.as_ref().unwrap_or(base_sim);
 
-    let ref_charge = compute_slot_charge_reports(
+    let ref_charge = program_charge_reports(
         &m3_squad,
         &ref_sim.world,
         program,
         scenario,
         crate::combat::api::TierKey::Standard.charge_cushion(),
+        require_primary_ult_closure,
     );
-    let ref_any_deficit = ref_charge
-        .iter()
-        .any(|c| c.status == ChargeStatusCode::Deficit);
+    let ref_any_deficit = ref_charge.iter().any(|c| c.status.is_shortfall());
     let ref_team_dps = sim_elapsed_dps(ref_sim);
     let ref_ult_casts_total: u32 = ref_sim
         .world
@@ -313,11 +315,8 @@ pub fn compute_squad_mastery_priorities(
         };
 
         let ref_stats = &ref_sim.world.active_slots()[dense_idx].stats;
-        let has_plunge = program
-            .iter()
-            .any(|inst| inst.slot == f_slot && inst.action == InstructionActionKind::Plunge);
         let casts_by_sk: [u32; 4] = [
-            ref_stats.attack_chains + u32::from(has_plunge),
+            ref_stats.attack_chains + ref_stats.plunge_casts,
             ref_stats.battle_casts,
             ref_stats.combo_casts,
             ref_stats.ult_casts,
@@ -413,21 +412,8 @@ pub fn compute_squad_mastery_priorities(
             let casts = casts_by_sk[sk_i];
             let delta_info = inspect_catalog_mastery_delta(cat_op, sk_key, is_wisd_dominant);
 
-            if casts == 0 {
-                entries.push(SkillMasteryEntryReport {
-                    skill_slot: sk_key,
-                    tier: MasteryTier::Defer,
-                    rank: 0,
-                    casts: 0,
-                    team_dps_gain_pct: 0.0,
-                    personal_gain_pct: 0.0,
-                    is_threshold_critical: false,
-                    tight_cd_savings: false,
-                    highlights: vec![MasteryHighlight::Unused { slot: sk_key }],
-                });
-                continue;
-            }
-
+            // Partial chains and passive effects can scale without a completed
+            // chain or button press. Measure the downgrade before deciding use.
             let mut test_levels = [12u8, 12, 12, 12];
             test_levels[sk_i] = 9;
             m3_squad[dense_idx] = recompile_slot_with_skills(
@@ -505,16 +491,15 @@ pub fn compute_squad_mastery_priorities(
                 0.0
             };
 
-            let drop_charge = compute_slot_charge_reports(
+            let drop_charge = program_charge_reports(
                 &m3_squad,
                 &drop_sim.world,
                 program,
                 scenario,
                 crate::combat::api::TierKey::Standard.charge_cushion(),
+                require_primary_ult_closure,
             );
-            let drop_any_deficit = drop_charge
-                .iter()
-                .any(|c| c.status == ChargeStatusCode::Deficit);
+            let drop_any_deficit = drop_charge.iter().any(|c| c.status.is_shortfall());
             let drop_ults: u32 = drop_sim
                 .world
                 .active_slots()
@@ -533,7 +518,8 @@ pub fn compute_squad_mastery_priorities(
                 || drop_ults < ref_ult_casts_total
                 || drop_combos < ref_combo_casts_total;
 
-            let mut score = if cd_reduced || delta_info.has_sp_gain_delta {
+            let used = casts > 0 || team_gain > 0.0 || pers_gain > 0.0 || breaks_rotation;
+            let mut score = if used && (cd_reduced || delta_info.has_sp_gain_delta) {
                 team_gain.max(0.42)
             } else {
                 team_gain
@@ -542,7 +528,7 @@ pub fn compute_squad_mastery_priorities(
                 score = score.max(4.5) + 2.5;
             }
             raw_scores[sk_i] = score;
-            active_utility[sk_i] = delta_info.has_utility_or_growth;
+            active_utility[sk_i] = used && delta_info.has_utility_or_growth;
 
             entries.push(SkillMasteryEntryReport {
                 skill_slot: sk_key,
@@ -553,7 +539,11 @@ pub fn compute_squad_mastery_priorities(
                 personal_gain_pct: pers_gain,
                 is_threshold_critical: breaks_rotation,
                 tight_cd_savings: had_combo_cd_prompt_miss && !breaks_rotation,
-                highlights: delta_info.highlights,
+                highlights: if used {
+                    delta_info.highlights
+                } else {
+                    vec![MasteryHighlight::Unused { slot: sk_key }]
+                },
             });
         }
 
@@ -561,15 +551,11 @@ pub fn compute_squad_mastery_priorities(
         m3_squad[dense_idx] = saved_slot.clone();
 
         // Cluster active skills into non-strict priority tiers (`1..=3`), allowing `=` ties!
-        let mut active_indices: Vec<usize> = (0..4)
-            .filter(|&i| entries[i].casts > 0 && raw_scores[i] >= 0.35)
-            .collect();
+        let mut active_indices: Vec<usize> = (0..4).filter(|&i| raw_scores[i] >= 0.35).collect();
 
         // Fallback for pure defensive/healer kits where active skills scale shield/healing (<0.35% DPS)
         if active_indices.is_empty() {
-            active_indices = (1..4)
-                .filter(|&i| entries[i].casts > 0 && active_utility[i])
-                .collect();
+            active_indices = (1..4).filter(|&i| active_utility[i]).collect();
         }
 
         active_indices.sort_by(|&a, &b| {

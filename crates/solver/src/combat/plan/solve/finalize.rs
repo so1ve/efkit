@@ -4,7 +4,7 @@ use crate::combat::api::{
     TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::compute_squad_panels;
-use crate::combat::build::roles::resolve_squad_roles;
+use crate::combat::build::roles::{resolve_slot_role_badge, resolve_squad_roles};
 use crate::combat::engine::world::{SquadSlotStatic, compile_squad_static};
 use crate::combat::operators::OperatorId;
 use crate::combat::plan::{report_primary_metric, scenario_horizon_ms};
@@ -33,7 +33,6 @@ pub(super) struct WinningNative {
     pub hyp_idx: usize,
     pub ctrl_slot: u8,
     pub inputs: Vec<SlotLoadoutInput>,
-    pub program: Vec<ProgramInstruction>,
 }
 
 pub(super) fn preference_score(value: f64, preferred_count: usize) -> f64 {
@@ -70,8 +69,8 @@ pub(super) fn tier_objective_score(
         score *= 0.25;
     }
     let req_margin = tier.safety_margin_ms() as u32;
-    if report.tightest_slack_ms < req_margin {
-        let shortfall = (req_margin - report.tightest_slack_ms) as f64;
+    if let Some(slack) = report.tightest_slack_ms.filter(|&ms| ms < req_margin) {
+        let shortfall = (req_margin - slack) as f64;
         score *= (1.0 - (shortfall / 3500.0).min(0.12)).max(0.88);
     }
     let dropped_warns = report
@@ -142,8 +141,7 @@ pub(super) fn select_tier_solution(
                 || preference_score(
                     report_primary_metric(req.scenario, &cur.report),
                     cur.preferred_count,
-                ) + 0.5
-                    < preference_score(prev_metric, prev.preferred_count)
+                ) < preference_score(prev_metric, prev.preferred_count)
         });
         if !needs_fallback {
             continue;
@@ -165,7 +163,7 @@ pub(super) fn select_tier_solution(
                 scenario: req.scenario,
                 horizon_ms: ctx.horizon_ms,
                 controller_slot: prev.ctrl_slot,
-                raw_program: &prev.program,
+                raw_program: &prev.report.program,
                 charge_cushion: cushion,
                 pass: LoadoutPass::ExactProgram,
             },
@@ -187,13 +185,13 @@ pub(super) fn select_tier_solution(
                 scenario: req.scenario,
                 horizon_combat_ms: ctx.horizon_ms,
                 controller_slot: prev.ctrl_slot,
-                program: prg.clone(),
+                program: prg,
                 evaluate_res_curve: false,
                 require_primary_ult_closure: true,
             });
             let obj = tier_objective_score(tier, req.scenario, &rep);
             let clean = is_clean_report(&rep);
-            (obj, clean, rep, inps, prg)
+            (obj, clean, rep, inps)
         };
 
         let cand_reopt = eval_cand(reopt_inputs, reopt_prog);
@@ -203,11 +201,11 @@ pub(super) fn select_tier_solution(
             1.0
         };
         let reopt_metric = report_primary_metric(req.scenario, &cand_reopt.2);
-        let (obj, cand_clean, report, chosen_inps, chosen_prg) =
-            if cand_reopt.1 && reopt_metric + 0.5 >= floor * prev_metric {
+        let (obj, cand_clean, report, chosen_inps) =
+            if cand_reopt.1 && reopt_metric >= floor * prev_metric {
                 cand_reopt
             } else {
-                let cand_exact = eval_cand(prev.inputs.clone(), prev.program.clone());
+                let cand_exact = eval_cand(prev.inputs.clone(), prev.report.program.clone());
                 let exact_metric = report_primary_metric(req.scenario, &cand_exact.2);
                 if cand_exact.1 && (!cand_reopt.1 || exact_metric > reopt_metric) {
                     cand_exact
@@ -226,7 +224,7 @@ pub(super) fn select_tier_solution(
                     && ((report.feasible && !cur_rep.feasible)
                         || (report.feasible == cur_rep.feasible
                             && preference_score(cand_metric, prev.preferred_count)
-                                > preference_score(cur_metric, cur.preferred_count) + 0.5)))
+                                > preference_score(cur_metric, cur.preferred_count))))
         }) {
             best_report = Some(WinningNative {
                 preferred_count: prev.preferred_count,
@@ -235,7 +233,6 @@ pub(super) fn select_tier_solution(
                 hyp_idx: prev.hyp_idx,
                 ctrl_slot: prev.ctrl_slot,
                 inputs: chosen_inps,
-                program: chosen_prg,
             });
         }
     }
@@ -264,7 +261,7 @@ pub(super) fn build_final_tier_report(
         scenario: req.scenario,
         horizon_combat_ms: ctx.horizon_ms,
         controller_slot: win.ctrl_slot,
-        program: win.program.clone(),
+        program: win.report.program.clone(),
         evaluate_res_curve: true,
         require_primary_ult_closure: true,
     })
@@ -272,12 +269,33 @@ pub(super) fn build_final_tier_report(
 
 pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
     let panels = compute_squad_panels(&req.squad);
-    let (roles, role_reports, _) = resolve_squad_roles(&req.squad, &panels);
+    let roles = if let Some(resolved) = &req.resolved_roles {
+        if resolved.len() != panels.iter().take(4).flatten().count() {
+            return CombatReplayResponse::err(CombatError::invalid_input(
+                "Expected one resolved role per occupied squad slot",
+            ));
+        }
+        let mut roles = resolved.iter().copied();
+        panels
+            .iter()
+            .take(4)
+            .map(|panel| match panel {
+                Some(panel) => {
+                    let role = roles.next().unwrap();
+                    (role, resolve_slot_role_badge(panel, role))
+                }
+                None => (ResolvedRole::PureSupport, None),
+            })
+            .collect()
+    } else {
+        resolve_squad_roles(&req.squad, &panels).0
+    };
     let squad = compile_squad_static(&req.squad, &panels, &roles);
     if squad.is_empty() {
         return CombatReplayResponse::err(CombatError::simple(CombatErrorCode::EmptySquad));
     }
 
+    let role_reports = role_reports_for_squad(&squad, &req.squad);
     let horizon_ms = scenario_horizon_ms(req.scenario, req.timed_seconds);
 
     let ctrl_key = req.main_control_operator_id.trim();
@@ -292,7 +310,7 @@ pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
         .unwrap_or(0) as u8;
 
     let report = build_tier_solution_report(TierReportInput {
-        tier: TierKey::Standard,
+        tier: req.tier.unwrap_or_default(),
         squad: &squad,
         incumbent_inputs: &req.squad,
         chosen_inputs: &req.squad,
@@ -306,9 +324,9 @@ pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
         require_primary_ult_closure: false,
     });
 
-    let comparison = req.benchmark_program.as_ref().map(|bench_prog| {
+    let comparison = req.benchmark_program.as_ref().and_then(|bench_prog| {
         let bench_report = build_tier_solution_report(TierReportInput {
-            tier: TierKey::Standard,
+            tier: req.tier.unwrap_or_default(),
             squad: &squad,
             incumbent_inputs: &req.squad,
             chosen_inputs: &req.squad,
@@ -321,7 +339,9 @@ pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
             evaluate_res_curve: false,
             require_primary_ult_closure: false,
         });
-        compare_manual_vs_benchmark(&report, &bench_report)
+        bench_report
+            .feasible
+            .then(|| compare_manual_vs_benchmark(&report, &bench_report))
     });
 
     CombatReplayResponse {

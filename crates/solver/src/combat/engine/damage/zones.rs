@@ -1,4 +1,6 @@
-use crate::combat::api::{BuffCategory, BuffCoverageSpan, Elem, ModifierSourceEntry};
+use crate::combat::api::{
+    BuffCategory, BuffCoverageSpan, DamageWindowEnd, Elem, ModifierSourceEntry,
+};
 use crate::combat::engine::observers::TraceSink;
 use crate::combat::engine::world::{BuffEntry, SquadSlotStatic, WorldState};
 use crate::combat::equipment::hooks::{
@@ -20,9 +22,15 @@ fn mod_src(key: &'static str, value: f64) -> ModifierSourceEntry {
     }
 }
 
+pub enum BuffOrigin {
+    Operator,
+    Gear,
+}
+
 pub fn upsert_buff(
     world: &mut WorldState,
     owner_slot: u8,
+    origin: BuffOrigin,
     req: &BuffRequest,
     trace: Option<&mut TraceSink>,
 ) {
@@ -137,11 +145,29 @@ pub fn upsert_buff(
         } else {
             format!("{}_{}", req.key, owner_fslot)
         };
-        let cat = match req.stat {
-            BuffStat::Vuln | BuffStat::ConductOmni => BuffCategory::Vuln,
-            BuffStat::Amp => BuffCategory::Amp,
-            _ => BuffCategory::Buff,
+        let target = match req.target {
+            BuffTarget::Slot(i) => BuffTarget::Slot(world.formation_slot(i)),
+            target => target,
         };
+        let element = match req.elem_filter {
+            ElemFilter::Exact(e) => Some(e),
+            _ => None,
+        };
+        let (cat, is_damage_window) = match req.stat {
+            BuffStat::Vuln | BuffStat::ConductOmni => (BuffCategory::Vuln, true),
+            BuffStat::Amp => (BuffCategory::Amp, true),
+            BuffStat::IgnoreRes => (BuffCategory::Shred, true),
+            BuffStat::AtkPct
+            | BuffStat::CritRate
+            | BuffStat::CritDmg
+            | BuffStat::DmgBonus(SkillMask::ALL) => (BuffCategory::Buff, true),
+            _ => (BuffCategory::Buff, false),
+        };
+        let damage_window_end = (matches!(origin, BuffOrigin::Operator)
+            && !matches!(req.target, BuffTarget::SelfOnly)
+            && is_damage_window
+            && req.consume_on == BuffConsumeOn::Never)
+            .then_some(DamageWindowEnd::Expiry);
         if let Some(live_span) = trace
             .buff_spans
             .iter_mut()
@@ -155,6 +181,10 @@ pub fn upsert_buff(
             live_span.stat = req.stat.api_kind();
             live_span.category = cat;
             live_span.scope = req.target.scope();
+            live_span.elem_filter = req.elem_filter;
+            live_span.element = element;
+            live_span.target = target;
+            live_span.damage_window_end = damage_window_end;
             live_span.value = eff_value;
         } else {
             trace.buff_spans.push(BuffCoverageSpan {
@@ -164,10 +194,10 @@ pub fn upsert_buff(
                 scope: req.target.scope(),
                 stat: req.stat.api_kind(),
                 owner_slot: Some(owner_fslot),
-                element: match req.elem_filter {
-                    ElemFilter::Exact(e) => Some(e),
-                    _ => None,
-                },
+                element,
+                elem_filter: req.elem_filter,
+                target,
+                damage_window_end,
                 value: eff_value,
                 start_elapsed_ms: elapsed_now,
                 end_elapsed_ms: elapsed_now + req.dur_combat_ms,
@@ -368,6 +398,14 @@ pub(super) fn accumulate_hit_zones(
             continue;
         }
         let elem_ok = b.elem_filter.matches(hit_elem);
+        if trace_enabled
+            && matches!(
+                b.stat,
+                BuffStat::AtkPct | BuffStat::CritRate | BuffStat::CritDmg
+            )
+        {
+            trace.active_coverages.push(b.key.to_string());
+        }
         match b.stat {
             BuffStat::AtkPct => runtime_atk_pct += b.value,
             BuffStat::CritRate => {
@@ -390,9 +428,7 @@ pub(super) fn accumulate_hit_zones(
                                 _ => None,
                             },
                         });
-                        if matches!(b.target, BuffTarget::AllAllies | BuffTarget::OtherAllies) {
-                            trace.active_coverages.push(b.key.to_string());
-                        }
+                        trace.active_coverages.push(b.key.to_string());
                     }
                 }
             }
@@ -442,6 +478,7 @@ pub(super) fn accumulate_hit_zones(
                     shred += b.value;
                     if trace_enabled {
                         trace.res_sources.push(mod_src(b.key, -b.value));
+                        trace.active_coverages.push(b.key.to_string());
                     }
                 }
             }

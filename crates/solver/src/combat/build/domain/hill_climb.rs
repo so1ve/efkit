@@ -1,12 +1,9 @@
-use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 
 use crate::combat::api::{ResolvedRole, SlotLoadoutInput, StanceId};
-use crate::combat::build::panel::{
-    CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel,
-};
+use crate::combat::build::panel::collect_team_panel_auras;
 use crate::combat::catalog::CATALOG;
 use crate::combat::equipment::SlotDamageSensitivity;
-use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::operators::query_operator_stances;
 
 use super::candidates::{
@@ -33,41 +30,61 @@ pub struct HillClimbCtx<'a> {
     pub req_charge_effs: &'a [f64; 4],
 }
 
-/// Runs Exact 1-Piece Swap + Suit-Preserving Off-Piece-Shift Hill Climbing across all 4 slots
-/// using real `eval_fn` (`execute_program`) until reaching a strict local fixed point!
-/// Guarantees 0 single-piece swap misses and 0 off-piece-slot placement misses.
+/// Score each neighborhood on the same squad, then apply its best swap
+/// before generating the next position's candidates.
 pub fn hill_climb_equips_exact<S: Copy + PartialOrd, F>(
     ctx: &HillClimbCtx<'_>,
     cur_inputs: &mut [SlotLoadoutInput],
     best_score: &mut S,
-    mut eval_fn: F,
+    mut evaluate: F,
 ) where
-    F: FnMut(usize, &[SlotLoadoutInput], CompiledSlotPanel) -> Option<S>,
+    F: FnMut(usize, &[SlotLoadoutInput], &[[String; 4]]) -> Vec<Option<S>>,
 {
     let catalog = &*CATALOG;
     let n_slots = cur_inputs.len().min(4);
-    let mut active_mask = 0x0f;
-    // Exact deterministic memoization of `eval_fn` per slot while the other 3 teammates' gear is unchanged!
-    let mut slot_eval_memo: [FxHashMap<[u16; 4], Option<S>>; 4] =
-        std::array::from_fn(|_| FxHashMap::default());
-    let invalidate_other_memos =
-        |changed_slot: usize, memos: &mut [FxHashMap<[u16; 4], Option<S>>; 4]| {
-            for (i, m) in memos.iter_mut().enumerate() {
-                if i != changed_slot {
-                    m.clear();
+    // Scores only increase. Already tested tuples cannot win until another
+    // slot changes, so we only need to remember which tuples we tried.
+    let mut tested: [FxHashSet<[u16; 4]>; 4] = std::array::from_fn(|_| FxHashSet::default());
+    let mut try_swaps =
+        |slot: usize, inputs: &mut [SlotLoadoutInput], current: [u16; 4], swaps: Vec<[u16; 4]>| {
+            let locked = inputs[slot].equip_locked;
+            tested[slot].insert(canonical_equip_key(current, locked));
+            let trials: Vec<_> = swaps
+                .into_iter()
+                .filter(|&idx| tested[slot].insert(canonical_equip_key(idx, locked)))
+                .map(|idx| idx.map(|i| catalog.raw.t4_equips[i as usize].id.clone()))
+                .collect();
+            if trials.is_empty() {
+                return false;
+            }
+            let scores = evaluate(slot, inputs, &trials);
+            let mut winner = None;
+            for (eqs, score) in trials.into_iter().zip(scores) {
+                if let Some(sc) = score
+                    && sc > *best_score
+                {
+                    *best_score = sc;
+                    winner = Some(eqs);
                 }
             }
+            let Some(eqs) = winner else {
+                return false;
+            };
+            inputs[slot].equip_ids = eqs;
+            for (i, seen) in tested.iter_mut().enumerate() {
+                if i != slot {
+                    seen.clear();
+                }
+            }
+            true
         };
 
+    // A teammate's stats can change the value of a piece even when their
+    // active suit stays the same. Revisit slots invalidated by try_swaps.
     for _pass in 0..2 {
         let mut improved_in_pass = false;
-        let mut pass_changed_mask = 0u8;
-        let mut pass_changed_team_aura = false;
 
         for slot_idx in 0..n_slots {
-            if (active_mask & (1u8 << slot_idx)) == 0 {
-                continue;
-            }
             let Some(univ) = ctx.universes[slot_idx] else {
                 continue;
             };
@@ -98,19 +115,12 @@ pub fn hill_climb_equips_exact<S: Copy + PartialOrd, F>(
                 ])
             };
 
-            let before_suit = resolve_cur_idx(&cur_inputs[slot_idx].equip_ids)
-                .and_then(active_suit_of_indices)
-                .and_then(|sid| univ.suit_adj_by_id.get(sid))
-                .map(|a| a.suit_passive)
-                .unwrap_or_else(CompiledSuitPassive::default);
-
             // 1. Suit-Preserving Off-Piece Position Shift (`2-Piece Neighborhood`, 15ns fast index pre-screen!)
             if let Some(orig_idx) = resolve_cur_idx(&cur_inputs[slot_idx].equip_ids)
                 && let Some(active_sid) = active_suit_of_indices(orig_idx)
                 && let Some(in_suit_parts_idx) = univ.in_suit_pareto_idx_by_part.get(active_sid)
                 && let Some(suit_adj) = univ.suit_adj_by_id.get(active_sid)
             {
-                let orig_eqs = cur_inputs[slot_idx].equip_ids.clone();
                 let cur_off_pos = (0..4)
                     .find(|&p| catalog.raw.t4_equips[orig_idx[p] as usize].suit_id != active_sid);
 
@@ -185,54 +195,8 @@ pub fn hill_climb_equips_exact<S: Copy + PartialOrd, F>(
                     shift_shortlist.extend(pos_cands.into_iter().take(3).map(|(_, idx)| idx));
                 }
 
-                let mut best_shift_eqs: Option<[String; 4]> = None;
-                let eq_locked = cur_inputs[slot_idx].equip_locked;
-                if let Some(oi) = resolve_cur_idx(&orig_eqs) {
-                    slot_eval_memo[slot_idx]
-                        .entry(canonical_equip_key(oi, eq_locked))
-                        .or_insert(Some(*best_score));
-                }
-                for trial_idx in shift_shortlist {
-                    let ckey = canonical_equip_key(trial_idx, eq_locked);
-                    let sc_opt = if let Some(&cached_sc) = slot_eval_memo[slot_idx].get(&ckey) {
-                        cached_sc
-                    } else {
-                        let trial = [
-                            catalog.raw.t4_equips[trial_idx[0] as usize].id.clone(),
-                            catalog.raw.t4_equips[trial_idx[1] as usize].id.clone(),
-                            catalog.raw.t4_equips[trial_idx[2] as usize].id.clone(),
-                            catalog.raw.t4_equips[trial_idx[3] as usize].id.clone(),
-                        ];
-                        cur_inputs[slot_idx].equip_ids = trial;
-                        let Some(panel) =
-                            compute_single_slot_panel(&cur_inputs[slot_idx], &team_auras)
-                        else {
-                            slot_eval_memo[slot_idx].insert(ckey, None);
-                            continue;
-                        };
-                        let res = eval_fn(slot_idx, cur_inputs, panel);
-                        slot_eval_memo[slot_idx].insert(ckey, res);
-                        res
-                    };
-                    if let Some(sc) = sc_opt
-                        && sc > *best_score
-                    {
-                        *best_score = sc;
-                        best_shift_eqs = Some([
-                            catalog.raw.t4_equips[trial_idx[0] as usize].id.clone(),
-                            catalog.raw.t4_equips[trial_idx[1] as usize].id.clone(),
-                            catalog.raw.t4_equips[trial_idx[2] as usize].id.clone(),
-                            catalog.raw.t4_equips[trial_idx[3] as usize].id.clone(),
-                        ]);
-                    }
-                }
-                if let Some(win_eqs) = best_shift_eqs {
-                    cur_inputs[slot_idx].equip_ids = win_eqs;
-                    invalidate_other_memos(slot_idx, &mut slot_eval_memo);
+                if try_swaps(slot_idx, cur_inputs, orig_idx, shift_shortlist) {
                     improved_in_pass = true;
-                    pass_changed_mask |= 1u8 << slot_idx;
-                } else {
-                    cur_inputs[slot_idx].equip_ids = orig_eqs;
                 }
             }
 
@@ -253,8 +217,6 @@ pub fn hill_climb_equips_exact<S: Copy + PartialOrd, F>(
                     continue;
                 };
                 let orig_pos_idx = cur_idx[pos];
-                let orig_id = cur_inputs[slot_idx].equip_ids[pos].clone();
-                let mut best_pos_id: Option<String> = None;
 
                 let cur_active_suit = active_suit_of_indices(cur_idx);
                 let mut cand_pool: Vec<u16> = univ.pareto_idx_by_part[pos].clone();
@@ -346,74 +308,26 @@ pub fn hill_climb_equips_exact<S: Copy + PartialOrd, F>(
                 }
                 same_suit_trials.sort_by(|a, b| b.0.total_cmp(&a.0));
 
-                let eq_locked = cur_inputs[slot_idx].equip_locked;
-                slot_eval_memo[slot_idx]
-                    .entry(canonical_equip_key(cur_idx, eq_locked))
-                    .or_insert(Some(*best_score));
-
-                for cand_idx in suit_change_trials
+                let swaps = suit_change_trials
                     .into_iter()
                     .chain(same_suit_trials.into_iter().map(|(_, ci)| ci))
-                {
-                    let mut trial_idx = cur_idx;
-                    trial_idx[pos] = cand_idx;
-                    let ckey = canonical_equip_key(trial_idx, eq_locked);
-                    let cand_id = &catalog.raw.t4_equips[cand_idx as usize].id;
-                    let sc_opt = if let Some(&cached_sc) = slot_eval_memo[slot_idx].get(&ckey) {
-                        cached_sc
-                    } else {
-                        cur_inputs[slot_idx].equip_ids[pos].clone_from(cand_id);
-                        let Some(panel) =
-                            compute_single_slot_panel(&cur_inputs[slot_idx], &team_auras)
-                        else {
-                            slot_eval_memo[slot_idx].insert(ckey, None);
-                            continue;
-                        };
-                        let res = eval_fn(slot_idx, cur_inputs, panel);
-                        slot_eval_memo[slot_idx].insert(ckey, res);
-                        res
-                    };
-                    if let Some(sc) = sc_opt
-                        && sc > *best_score
-                    {
-                        *best_score = sc;
-                        best_pos_id = Some(cand_id.clone());
-                    }
-                }
-
-                if let Some(win_id) = best_pos_id {
-                    cur_inputs[slot_idx].equip_ids[pos] = win_id;
-                    invalidate_other_memos(slot_idx, &mut slot_eval_memo);
+                    .map(|cand_idx| {
+                        let mut trial = cur_idx;
+                        trial[pos] = cand_idx;
+                        trial
+                    })
+                    .collect();
+                if try_swaps(slot_idx, cur_inputs, cur_idx, swaps) {
                     if pos == 2 {
                         acc1_changed = true;
                     }
                     improved_in_pass = true;
-                    pass_changed_mask |= 1u8 << slot_idx;
-                } else {
-                    cur_inputs[slot_idx].equip_ids[pos] = orig_id;
                 }
-            }
-
-            let after_suit = resolve_cur_idx(&cur_inputs[slot_idx].equip_ids)
-                .and_then(active_suit_of_indices)
-                .and_then(|sid| univ.suit_adj_by_id.get(sid))
-                .map(|a| a.suit_passive)
-                .unwrap_or_else(CompiledSuitPassive::default);
-            if !before_suit.same_suit_as(&after_suit)
-                && (before_suit.is_team_aura_suit() || after_suit.is_team_aura_suit())
-            {
-                pass_changed_team_aura = true;
             }
         }
 
         if !improved_in_pass {
             break;
-        }
-        if !pass_changed_team_aura {
-            active_mask = pass_changed_mask;
-            if active_mask == 0 {
-                break;
-            }
         }
     }
 }

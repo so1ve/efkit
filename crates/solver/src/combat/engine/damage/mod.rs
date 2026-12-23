@@ -5,7 +5,7 @@ mod zones;
 pub use self::hit_pipeline::{
     DamageKind, FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage,
 };
-pub use self::zones::upsert_buff;
+pub use self::zones::{BuffOrigin, upsert_buff};
 
 #[cfg(test)]
 mod tests {

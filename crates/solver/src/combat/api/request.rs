@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     CombatError, DerivedPolicyEntry, DerivedPolicyMeta, ElemResMap, GearScope, OperatorPanelReport,
-    ProgramComparisonReport, RoleIntent, ScenarioMode, SlotRoleReport, TierSolutionReport,
+    ProgramComparisonReport, ResolvedRole, RoleIntent, ScenarioMode, SlotRoleReport, TierKey,
+    TierSolutionReport,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,6 +286,13 @@ impl CombatSolveResponse {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CombatReplayRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub tier: Option<TierKey>,
+    // One role per occupied slot, in the order of the solution's resolved roles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub resolved_roles: Option<Vec<ResolvedRole>>,
     pub squad: Vec<SlotLoadoutInput>,
     pub target: TargetInput,
     pub scenario: ScenarioMode,

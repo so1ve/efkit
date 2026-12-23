@@ -1,6 +1,6 @@
 use crate::combat::api::{
-    ActorActionSpan, BuffCoverageSpan, ChainStageSpan, CinematicSpan, DamageBreakdownReport, Elem,
-    EnemyBadgeEntry, HitTickReport, HudKeyframe, MoveBlockReason,
+    ActorActionSpan, BuffCoverageSpan, ChainStageSpan, CinematicSpan, DamageBreakdownReport,
+    DamageWindowEnd, Elem, EnemyBadgeEntry, HitTickReport, HudKeyframe, MoveBlockReason,
 };
 use crate::combat::equipment::SlotDamageSensitivity;
 
@@ -18,6 +18,7 @@ pub struct ExecutedCueRecord {
     pub visual_tag: String,
     pub elem_hint: Option<Elem>,
     pub is_off_field: bool,
+    pub combo_source_slot: Option<u8>,
     pub press_elapsed_ms: u64,
     pub release_elapsed_ms: u64,
     pub press_combat_ms: u64,
@@ -61,6 +62,36 @@ pub struct TraceSink {
 }
 
 impl TraceSink {
+    pub fn record_corrosion(
+        &mut self,
+        clock: super::clock::DualClock,
+        owner: u8,
+        until: u64,
+        initial_shred: f64,
+    ) {
+        use crate::combat::api::{BuffCategory, BuffScope, BuffStatKind};
+        use crate::combat::operators::{BuffTarget, ElemFilter};
+
+        self.close_buff_span("status_corrupt", None, clock);
+        self.buff_spans.push(BuffCoverageSpan {
+            key: format!("status_corrupt_{}", clock.combat_ms),
+            buff_key: "status_corrupt".into(),
+            category: BuffCategory::Shred,
+            damage_window_end: Some(DamageWindowEnd::Expiry),
+            scope: BuffScope::Enemy,
+            stat: BuffStatKind::ResShred,
+            owner_slot: Some(owner),
+            element: None,
+            elem_filter: ElemFilter::All,
+            target: BuffTarget::Enemy,
+            value: initial_shred,
+            start_elapsed_ms: clock.elapsed_ms,
+            end_elapsed_ms: clock.elapsed_ms + (until - clock.combat_ms),
+            start_combat_ms: clock.combat_ms,
+            end_combat_ms: until,
+        });
+    }
+
     pub fn close_buff_span(
         &mut self,
         key: &str,
@@ -74,6 +105,7 @@ impl TraceSink {
         }) {
             span.end_combat_ms = clock.combat_ms;
             span.end_elapsed_ms = clock.elapsed_ms;
+            span.damage_window_end = span.damage_window_end.map(|_| DamageWindowEnd::Removal);
         }
     }
 
@@ -127,6 +159,11 @@ impl<'a> SimObservers<'a> {
     #[inline]
     pub fn active_program_index(&self) -> Option<usize> {
         self.trace.as_deref().and_then(|t| t.active_program_index)
+    }
+
+    #[inline]
+    pub fn active_press_slot(&self) -> Option<u8> {
+        self.trace.as_deref().and_then(|t| t.active_press_slot)
     }
 
     #[inline]

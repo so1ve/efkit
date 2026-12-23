@@ -3,7 +3,8 @@ use std::collections::BinaryHeap;
 
 use crate::combat::api::{ChainStageSpan, Elem, ProgramInstruction, ScenarioMode, TargetInput};
 use crate::combat::engine::damage::{
-    DamageKind, FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage, upsert_buff,
+    BuffOrigin, DamageKind, FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage,
+    upsert_buff,
 };
 use crate::combat::engine::observers::{SimObservers, TraceSink};
 use crate::combat::engine::world::{MAX_SP_MILLI, SquadSlotStatic, WorldState};
@@ -45,6 +46,7 @@ pub(super) enum EventPayload {
     OperatorCue {
         slot: u8,
         cue: LocalCueEnum,
+        press_slot: Option<u8>,
         program_index: Option<usize>,
         cast: CastContext,
         opens_damage_pool: bool,
@@ -57,6 +59,8 @@ pub(super) enum EventPayload {
         program_index: Option<usize>,
     },
     FieldExpiry {
+        program_index: Option<usize>,
+        press_slot: Option<u8>,
         owner_slot: u8,
         key: &'static str,
         opened_combat_ms: u64,
@@ -216,7 +220,8 @@ impl<'a> SchedulerCtx<'a> {
                 operator_id: ctrl_static.operator_id.to_string(),
                 stage_index: s_idx + 1,
                 total_stages: count,
-                is_final_strike: stage.is_final_strike,
+                // Only a settled hit can be a final strike. The horizon may cut this stage short.
+                is_final_strike: false,
                 is_enhanced_form: spec.is_enhanced_form,
                 start_elapsed_ms: world.clock.elapsed_ms,
                 end_elapsed_ms: world.clock.elapsed_ms + dur,
@@ -411,13 +416,18 @@ impl<'a> SchedulerCtx<'a> {
                             observers,
                         );
                     }
-                    self.broadcast_facts(world, facts, observers);
+                    self.broadcast_facts(world, Some(healer as u8), facts, observers);
                 }
                 EventPayload::EnemyCharge => {
                     self.push_event(now + ENEMY_ATTACK_PERIOD_MS, 15, EventPayload::EnemyCharge);
                     if world.target.can_attack(now) {
                         world.target.charging = true;
-                        self.broadcast_facts(world, vec![CombatFact::EnemyCharging], observers);
+                        self.broadcast_facts(
+                            world,
+                            None,
+                            vec![CombatFact::EnemyCharging],
+                            observers,
+                        );
                     } else {
                         world.target.interrupted = true;
                     }
@@ -440,7 +450,7 @@ impl<'a> SchedulerCtx<'a> {
                             self.after_enemy_damage(world, &mut facts, observers);
                         }
                         facts.push(CombatFact::ControllerAttacked { blocked, damaged });
-                        self.broadcast_facts(world, facts, observers);
+                        self.broadcast_facts(world, None, facts, observers);
                         if let Some(trace) = observers.trace_mut() {
                             world.record_hud_keyframe(self.squad, trace);
                         }
@@ -539,7 +549,7 @@ impl<'a> SchedulerCtx<'a> {
                         facts.push(CombatFact::EnhancedAttackImpact { slot, stage });
                     }
                     if !facts.is_empty() {
-                        self.broadcast_facts(world, facts, observers);
+                        self.broadcast_facts(world, Some(slot), facts, observers);
                     }
                     if let Some(trace) = observers.trace_mut() {
                         world.record_hud_keyframe(self.squad, trace);
@@ -557,6 +567,7 @@ impl<'a> SchedulerCtx<'a> {
                 EventPayload::OperatorCue {
                     slot,
                     cue,
+                    press_slot,
                     program_index,
                     cast,
                     pending_sp_convert_milli,
@@ -592,6 +603,7 @@ impl<'a> SchedulerCtx<'a> {
                         world,
                         CueEffectBatch {
                             origin_slot: slot_idx,
+                            press_slot,
                             program_index,
                             cast,
                             pending_sp_convert_milli,
@@ -649,7 +661,7 @@ impl<'a> SchedulerCtx<'a> {
                         &mut facts,
                         observers,
                     );
-                    self.broadcast_facts(world, facts, observers);
+                    self.broadcast_facts(world, Some(slot), facts, observers);
                     if let Some(key) = consumed_field_key {
                         world.close_field(key);
                     }
@@ -666,6 +678,8 @@ impl<'a> SchedulerCtx<'a> {
                     self.ensure_controller_attacking(world, observers.trace_mut());
                 }
                 EventPayload::FieldExpiry {
+                    program_index,
+                    press_slot,
                     owner_slot,
                     key,
                     opened_combat_ms,
@@ -675,11 +689,21 @@ impl<'a> SchedulerCtx<'a> {
                             && f.key == key
                             && f.opened_combat_ms == opened_combat_ms
                     }) {
+                        let prev = observers.trace_mut().map(|trace| {
+                            let prev = (trace.active_program_index, trace.active_press_slot);
+                            trace.active_program_index = program_index;
+                            trace.active_press_slot = press_slot;
+                            prev
+                        });
                         self.broadcast_facts(
                             world,
+                            Some(owner_slot),
                             vec![CombatFact::FieldExpired { owner_slot, key }],
                             observers,
                         );
+                        if let (Some(prev), Some(trace)) = (prev, observers.trace_mut()) {
+                            (trace.active_program_index, trace.active_press_slot) = prev;
+                        }
                         world.active_fields.retain(|f| {
                             !(f.owner_slot == owner_slot
                                 && f.key == key
@@ -714,7 +738,7 @@ impl<'a> SchedulerCtx<'a> {
                             observers,
                         );
                         if !facts.is_empty() {
-                            self.broadcast_facts(world, facts, observers);
+                            self.broadcast_facts(world, Some(owner_slot), facts, observers);
                         }
                         if let Some(trace) = observers.trace_mut() {
                             world.record_hud_keyframe(self.squad, trace);
@@ -802,7 +826,8 @@ pub struct SimStepper<'a> {
     pub button_press_count: u32,
     pub any_blocked: bool,
     pub last_instruction_was_takeover_ult: bool,
-    pub last_policy_start: Option<&'static str>,
+    /// Resolved policy key and whether this move starts a chain.
+    pub last_derived_policy: Option<(&'static str, bool)>,
 }
 
 impl<'a> SimStepper<'a> {
@@ -855,7 +880,15 @@ impl<'a> SimStepper<'a> {
         };
         if let Some(heal) = crate::combat::equipment::hooks::on_enter_combat(
             squad.iter().map(|member| member.panel.weapon_passive),
-            |owner, req| upsert_buff(&mut world, owner, &req, observers.trace_mut()),
+            |owner, req| {
+                upsert_buff(
+                    &mut world,
+                    owner,
+                    BuffOrigin::Gear,
+                    &req,
+                    observers.trace_mut(),
+                )
+            },
         ) {
             ctx.push_event(
                 heal.delay_ms,
@@ -884,7 +917,7 @@ impl<'a> SimStepper<'a> {
             button_press_count: 0,
             any_blocked: false,
             last_instruction_was_takeover_ult: false,
-            last_policy_start: None,
+            last_derived_policy: None,
         }
     }
 

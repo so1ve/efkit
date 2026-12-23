@@ -149,6 +149,14 @@ fn apply_status(
             target.corrupt_cap = cap.max(old_shred);
             target.corrupt_initial = (cap * 0.3).max(old_shred);
             target.corrupt_started_ms = now;
+            if let Some(trace) = observers.trace_mut() {
+                trace.record_corrosion(
+                    world.clock,
+                    squad[slot].slot,
+                    target.primary.corrupt_until_ms,
+                    target.corrupt_initial,
+                );
+            }
         }
         ArtsAnomalyKind::Frozen => {}
         ArtsAnomalyKind::NaturalBurst => unreachable!(),
@@ -500,6 +508,9 @@ pub fn consume_arts_anomalies(
                 }
                 ArtsAnomalyKind::Corrupt if aura.is_corrupt(now) => {
                     aura.corrupt_until_ms = 0;
+                    if primary && let Some(trace) = trace.as_deref_mut() {
+                        trace.close_buff_span("status_corrupt", None, world.clock);
+                    }
                     std::mem::take(&mut aura.corrupt_level).max(1)
                 }
                 _ => continue,

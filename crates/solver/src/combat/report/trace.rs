@@ -1,6 +1,6 @@
 use crate::combat::api::{
-    ChargeStatusCode, CueInstructionReport, CueSectionReport, CycleSummaryKind, ElemResMap,
-    InfeasibleReason, MultiLaneReport, OperatorContributionReport, ProgramInstruction,
+    ChargeStatusCode, CueInstructionReport, CueRoundReport, CueSectionReport, CycleSummaryKind,
+    ElemResMap, InfeasibleReason, MultiLaneReport, OperatorContributionReport, ProgramInstruction,
     ResistanceGrade, ResistanceTierEvalReport, ScenarioMode, SectionKind, SlotGearChoice,
     SlotLoadoutInput, SlotRoleReport, TargetInput, TierKey, TierSolutionReport,
 };
@@ -12,7 +12,7 @@ use crate::combat::engine::scheduler::{
 };
 use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::report::audit::audit_coverage_and_slack;
-use crate::combat::report::energy::compute_slot_charge_reports;
+use crate::combat::report::energy::program_charge_reports;
 use crate::combat::report::mastery::{MasteryPriorityCtx, compute_squad_mastery_priorities};
 
 fn build_cue_sections(
@@ -20,12 +20,51 @@ fn build_cue_sections(
     cues: &[CueInstructionReport],
     hits: &[crate::combat::api::HitTickReport],
     clock: crate::combat::engine::clock::DualClock,
+    total_damage: f64,
 ) -> (Vec<CueSectionReport>, u8, bool) {
-    if program.is_empty() || cues.is_empty() {
-        return (Vec::new(), 0, false);
-    }
-
+    // Round cumulative boundaries to the spacing of the final f64 total.
+    // Their differences then add exactly in any grouping, even with an opener.
+    let unit = total_damage.next_up() - total_damage;
+    let mut hits = hits.iter().peekable();
+    let mut cumulative = 0.0;
+    let mut previous = 0.0;
+    let mut damage_until = |next: Option<&CueInstructionReport>| {
+        while let Some(hit) =
+            hits.next_if(|h| next.is_none_or(|c| h.elapsed_ms < c.press_elapsed_ms))
+        {
+            cumulative += hit.damage;
+        }
+        let boundary = (cumulative / unit).round() * unit;
+        let damage = boundary - previous;
+        previous = boundary;
+        damage
+    };
     let mut sections = Vec::new();
+    let first = cues.iter().find(|c| c.blocked_reason.is_none());
+    if first.is_none_or(|c| c.press_elapsed_ms > 0) {
+        let end_elapsed_ms = first.map_or(clock.elapsed_ms, |c| c.press_elapsed_ms);
+        let total_damage = damage_until(first);
+        sections.push(CueSectionReport {
+            key: "sec_opener".into(),
+            kind: SectionKind::Opener,
+            repeat_count: 1,
+            has_tail_variation: false,
+            start_elapsed_ms: 0,
+            end_elapsed_ms,
+            start_combat_ms: 0,
+            end_combat_ms: first.map_or(clock.combat_ms, |c| c.press_combat_ms),
+            total_damage,
+            template_program_indices: Vec::new(),
+            round_program_indices: vec![Vec::new()],
+            rounds: vec![CueRoundReport {
+                round_index: 0,
+                start_elapsed_ms: 0,
+                end_elapsed_ms,
+                total_damage,
+                program_indices: Vec::new(),
+            }],
+        });
+    }
     let mut idx = 0usize;
     let mut max_charge_repeats = 0u8;
     let mut any_tail_var = false;
@@ -129,17 +168,26 @@ fn build_cue_sections(
             .find(|c| c.blocked_reason.is_none());
         let start_elapsed_ms = start.map_or(end_elapsed_ms, |c| c.press_elapsed_ms);
         let start_combat_ms = start.map_or(end_combat_ms, |c| c.press_combat_ms);
-        let total_damage = if start.is_some() {
-            hits.iter()
-                .filter(|h| {
-                    h.elapsed_ms >= start_elapsed_ms
-                        && next.is_none_or(|n| h.elapsed_ms < n.press_elapsed_ms)
-                })
-                .map(|h| h.damage)
-                .sum()
-        } else {
-            0.0
-        };
+        let rounds: Vec<_> = round_program_indices
+            .iter()
+            .enumerate()
+            .map(|(round_index, indices)| {
+                let first = indices
+                    .iter()
+                    .map(|&i| &cues[i])
+                    .find(|c| c.blocked_reason.is_none());
+                let after = indices.last().unwrap() + 1;
+                let next = cues[after..].iter().find(|c| c.blocked_reason.is_none());
+                let end_elapsed_ms = next.map_or(clock.elapsed_ms, |c| c.press_elapsed_ms);
+                CueRoundReport {
+                    round_index,
+                    start_elapsed_ms: first.map_or(end_elapsed_ms, |c| c.press_elapsed_ms),
+                    end_elapsed_ms,
+                    total_damage: first.map_or(0.0, |_| damage_until(next)),
+                    program_indices: indices.clone(),
+                }
+            })
+            .collect();
         sections.push(CueSectionReport {
             key,
             kind,
@@ -149,7 +197,8 @@ fn build_cue_sections(
             end_elapsed_ms,
             start_combat_ms,
             end_combat_ms,
-            total_damage,
+            total_damage: rounds.iter().map(|r| r.total_damage).sum(),
+            rounds,
             template_program_indices,
             round_program_indices,
         });
@@ -199,13 +248,20 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         &mut SimObservers::with_trace(&mut trace),
     );
 
-    let charge_by_slot =
-        compute_slot_charge_reports(squad, &sim.world, &program, scenario, tier.charge_cushion());
+    let charge_by_slot = program_charge_reports(
+        squad,
+        &sim.world,
+        &program,
+        scenario,
+        tier.charge_cushion(),
+        require_primary_ult_closure,
+    );
     let mastery_by_slot = if evaluate_res_curve {
         compute_squad_mastery_priorities(&MasteryPriorityCtx {
             squad,
             chosen_inputs,
             base_sim: &sim,
+            require_primary_ult_closure,
             target,
             scenario,
             horizon_combat_ms,
@@ -241,6 +297,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             section: inst.section,
             loop_round: inst.loop_round,
             is_off_field: rec.is_off_field,
+            combo_source_slot: rec.combo_source_slot,
             is_tail_adjustment: inst.section == SectionKind::ChargeTail,
             press_elapsed_ms: rec.press_elapsed_ms,
             release_elapsed_ms: rec.release_elapsed_ms,
@@ -258,7 +315,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             follow_up_operator_id: bucket.follow_up_operator_id,
             total_damage: step_total,
             cumulative_damage: cum_dmg,
-            slack_ms: 0,
+            slack_ms: None,
             enemy_badges: rec.enemy_badges.clone(),
             covered_buffs: rec.covered_buffs.clone(),
             blocked_reason: rec.blocked_reason.clone(),
@@ -281,19 +338,19 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         sp_overflow,
     );
 
-    let (sections, charge_repeat_count, has_tail_variation) =
-        build_cue_sections(&program, &cues, &hits, sim.world.clock);
-
-    let elapsed_ms = sim.world.clock.elapsed_ms.max(500);
-    let combat_ms = sim.world.clock.combat_ms.max(500);
     let total_damage = sim.world.total_damage;
+    let (sections, charge_repeat_count, has_tail_variation) =
+        build_cue_sections(&program, &cues, &hits, sim.world.clock, total_damage);
+
+    let elapsed_ms = sim.world.clock.elapsed_ms;
+    let combat_ms = sim.world.clock.combat_ms;
     let burst_damage: f64 = sections
         .iter()
         .filter(|s| s.kind == SectionKind::BurstPayoff)
         .map(|s| s.total_damage)
         .sum();
-    let elapsed_dps = total_damage / ((elapsed_ms as f64) / 1000.0);
-    let combat_dps = total_damage / ((combat_ms as f64) / 1000.0);
+    let elapsed_dps = total_damage / ((elapsed_ms.max(500) as f64) / 1000.0);
+    let combat_dps = total_damage / ((combat_ms.max(500) as f64) / 1000.0);
 
     let burst_sum_ms: u64 = sections
         .iter()
@@ -395,9 +452,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         Vec::new()
     };
 
-    let any_deficit = charge_by_slot
-        .iter()
-        .any(|c| c.status == ChargeStatusCode::Deficit);
+    let any_deficit = charge_by_slot.iter().any(|c| c.status.is_shortfall());
     let has_any_primary = squad
         .iter()
         .any(|s| s.role == crate::combat::api::ResolvedRole::PrimaryCore);
@@ -421,11 +476,19 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
     } else if any_deficit {
         charge_by_slot
             .iter()
-            .find(|c| c.status == ChargeStatusCode::Deficit)
-            .map(|c| InfeasibleReason::ChargeDeficit {
-                operator_id: c.operator_id.clone(),
-                required_eff: c.required_eff,
-                actual_eff: c.actual_eff,
+            .find(|c| c.status.is_shortfall())
+            .map(|c| {
+                if c.status == ChargeStatusCode::Unreachable {
+                    InfeasibleReason::ChargeUnreachable {
+                        operator_id: c.operator_id.clone(),
+                    }
+                } else {
+                    InfeasibleReason::ChargeDeficit {
+                        operator_id: c.operator_id.clone(),
+                        required_eff: c.required_eff,
+                        actual_eff: c.actual_eff,
+                    }
+                }
             })
     } else if primary_missing_ult {
         Some(InfeasibleReason::PrimaryMissingUlt)

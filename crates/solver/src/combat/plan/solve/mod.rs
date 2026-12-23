@@ -25,10 +25,10 @@ use self::finalize::{
     ALL_TIERS, ProgSigKey, WinningNative, build_final_tier_report, is_clean_report,
     select_tier_solution,
 };
-use self::loadout_opt::{LoadoutOptOutcome, LoadoutScore};
+use self::loadout_opt::{LoadoutOptOutcome, LoadoutPass, LoadoutScore};
 
 struct ScreenedCandidate {
-    preferred_count: usize,
+    clean: bool,
     rank_val: f64,
     hyp_idx: usize,
     ctrl_slot: u8,
@@ -43,7 +43,7 @@ struct BeamCandidates {
 struct TierSearch<'a> {
     beams: &'a BeamCandidates,
     sims_evaluated: u32,
-    fast_screen_cache: FxHashMap<ProgSigKey, LoadoutOptOutcome>,
+    fast_screen_cache: FxHashMap<ProgSigKey, (Vec<ProgramInstruction>, f64, bool)>,
     deep_opt_cache: FxHashMap<ProgSigKey, LoadoutOptOutcome>,
 }
 
@@ -205,7 +205,7 @@ impl TierSearch<'_> {
             self.sims_evaluated += out.sims;
             self.fast_screen_cache
                 .entry(out.skey)
-                .or_insert(out.loadout);
+                .or_insert((out.program, out.score, out.clean));
         }
     }
 
@@ -231,7 +231,7 @@ impl TierSearch<'_> {
                         ctrl_slot,
                         program: cand.program,
                     };
-                    let Some((_, ad_prog, ad_dps)) = self.fast_screen_cache.get(&skey) else {
+                    let Some((ad_prog, ad_dps, clean)) = self.fast_screen_cache.get(&skey) else {
                         continue;
                     };
                     let ad_dps = *ad_dps;
@@ -261,7 +261,7 @@ impl TierSearch<'_> {
                         TierKey::Limit => ranked_dps,
                     };
                     global_screened.push(ScreenedCandidate {
-                        preferred_count: cand.preferred_count,
+                        clean: *clean,
                         rank_val,
                         hyp_idx,
                         ctrl_slot,
@@ -304,19 +304,19 @@ impl TierSearch<'_> {
             };
         let fin_cap = if close_race { 3 } else { 2 };
         let mut cursor = 0usize;
+        let mut order: Vec<_> = screened.iter().collect();
         let mut seen_fin_keys: Vec<ProgSigKey> = Vec::with_capacity(4);
         let mut best_native: Option<WinningNative> = None;
 
         loop {
             let mut batch: Vec<DeepFinalistJob<'_>> = Vec::new();
-            // If the first finalists cannot provide a clean solution, evaluate
-            // more routes in parallel and accept them in screening order.
+            // If the first finalists cannot provide a clean solution, compare
+            // additional routes in pairs until a clean winner emerges.
             let recovering = best_native
                 .as_ref()
                 .is_some_and(|w| !is_clean_report(&w.report));
-            let prior_count = seen_fin_keys.len();
-            while cursor < screened.len() {
-                let entry = &screened[cursor];
+            while cursor < order.len() {
+                let entry = order[cursor];
                 if !recovering
                     && (seen_fin_keys.len() >= fin_cap
                         || (!seen_fin_keys.is_empty() && entry.rank_val < min_rank))
@@ -342,11 +342,11 @@ impl TierSearch<'_> {
                     ctrl_slot: entry.ctrl_slot,
                     dkey,
                     cand_prog: &entry.program,
-                    preferred_count: entry.preferred_count,
                     precomputed_base,
                 });
 
-                if batch.len() >= 4 {
+                // Compare a high-scoring repair with a clean fallback.
+                if recovering && batch.len() == 2 {
                     break;
                 }
             }
@@ -357,7 +357,7 @@ impl TierSearch<'_> {
 
             let outcomes = par_map(&batch, |job| eval_deep_finalist(ctx, job));
             self.sims_evaluated += outcomes.iter().map(|out| out.sims).sum::<u32>();
-            for (i, out) in outcomes.into_iter().enumerate() {
+            for out in outcomes {
                 if let Some(bopt) = out.base_opt {
                     self.deep_opt_cache.entry(out.dkey).or_insert(bopt);
                 }
@@ -372,18 +372,20 @@ impl TierSearch<'_> {
                 }) {
                     best_native = Some(out.winner);
                 }
-                if recovering
-                    && prior_count + i + 1 >= fin_cap
-                    && best_native
-                        .as_ref()
-                        .is_some_and(|w| is_clean_report(&w.report))
-                {
-                    return best_native;
-                }
+            }
+            // Advancing an Ultimate can repair an audit on a stronger route.
+            // Keep that route in the recovery batch alongside a clean screen.
+            if !recovering
+                && cursor < order.len()
+                && best_native
+                    .as_ref()
+                    .is_some_and(|w| !is_clean_report(&w.report))
+            {
+                order[cursor + 1..].sort_by_key(|entry| !entry.clean);
             }
         }
 
-        best_native
+        best_native.map(|winner| eval::refine_finalist(ctx, winner, &mut self.sims_evaluated))
     }
 }
 
@@ -417,6 +419,8 @@ fn solve_pinned_program(
             req.pinned_main_control.as_deref(),
         ) {
             let replay = replay_combat(&CombatReplayRequest {
+                tier: None,
+                resolved_roles: None,
                 squad: req.squad.clone(),
                 target: req.target.clone(),
                 scenario: req.scenario,
@@ -545,7 +549,6 @@ fn solve_tiers(
             fast_screen_cache: FxHashMap::default(),
             deep_opt_cache: FxHashMap::default(),
         };
-        let cushion = tier.charge_cushion();
         state.ensure_fast_screen_for_tier(ctx, tier, false);
         let mut screened = state.rank_screened_for_tier(ctx, tier);
         // Locked finalists only need burst polishing. Finish each branch
@@ -574,7 +577,12 @@ fn solve_tiers(
         if req.gear_scope == GearScope::WeaponsAndEquips
             && let Some(ref mut winner) = best_native
         {
-            try_weapon_upgrade_for_winner(ctx, tier, cushion, winner, &mut state.sims_evaluated);
+            try_weapon_upgrade_for_winner(
+                ctx,
+                LoadoutPass::UpgradeWeapons,
+                winner,
+                &mut state.sims_evaluated,
+            );
 
             // Screening uses the seed weapons. Compare primary-controlled paths in
             // other stances after they have had the same chance to change weapons.
@@ -594,8 +602,7 @@ fn solve_tiers(
                 };
                 try_weapon_upgrade_for_winner(
                     ctx,
-                    tier,
-                    cushion,
+                    LoadoutPass::UpgradeWeapons,
                     &mut other,
                     &mut state.sims_evaluated,
                 );
@@ -662,6 +669,15 @@ fn solve_tiers(
         {
             winner = fixed.clone();
         }
+        if req.gear_scope == GearScope::WeaponsAndEquips {
+            try_weapon_upgrade_for_winner(
+                ctx,
+                LoadoutPass::RecheckWeapons,
+                &mut winner,
+                sims_evaluated,
+            );
+        }
+        eval::insert_endgame_ultimates(ctx, &mut winner, sims_evaluated);
         winners.push(winner);
     }
     winners

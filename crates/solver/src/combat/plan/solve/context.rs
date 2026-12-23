@@ -32,6 +32,13 @@ pub(super) struct SolveContext<'a> {
 }
 
 impl<'a> SolveContext<'a> {
+    pub(super) fn has_preferences(&self) -> bool {
+        self.req
+            .derived_policies
+            .iter()
+            .any(|p| p.mode == crate::combat::api::DerivedMovePolicyMode::Prefer)
+    }
+
     /// The incumbent is the first weapon in its role group. Reuse the same
     /// tuple tables and hypothesis indices, but only its reachable stances
     /// and charge ceilings may compete for the fixed-weapon shortlist.

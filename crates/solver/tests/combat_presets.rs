@@ -1143,6 +1143,8 @@ fn test_openers_mastery_and_architectural_invariants() {
     )
     .squad;
     let wolf_replay = combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
         squad: fire_squad,
         target: default_target(),
         scenario: ScenarioMode::HotBurst,
@@ -1265,6 +1267,8 @@ fn test_openers_mastery_and_architectural_invariants() {
     let ice_squad =
         build_preset_req(preset_by_id("cryst_si_last_rite"), GearScope::KeepWeapons).squad;
     let unclosed = combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
         squad: ice_squad.clone(),
         target: default_target(),
         scenario: ScenarioMode::HotBurst,
@@ -1313,6 +1317,8 @@ fn test_openers_mastery_and_architectural_invariants() {
     let yvonne_squad =
         build_preset_req(preset_by_id("cryst_yvonne_freeze"), GearScope::KeepWeapons).squad;
     let yvonne_replay = combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
         squad: yvonne_squad,
         target: default_target(),
         scenario: ScenarioMode::HotBurst,
@@ -1374,6 +1380,8 @@ fn test_openers_mastery_and_architectural_invariants() {
         },
     ];
     let illegal_replay = combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
         squad: ice_squad.clone(),
         target: default_target(),
         scenario: ScenarioMode::HotBurst,
@@ -1398,6 +1406,8 @@ fn test_openers_mastery_and_architectural_invariants() {
 
     // 9. Double-ult HotBurst deficit
     let double_ult = combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
         squad: ice_squad,
         target: default_target(),
         scenario: ScenarioMode::HotBurst,
@@ -1439,7 +1449,7 @@ fn test_openers_mastery_and_architectural_invariants() {
             .find(|c| c.operator_id == OperatorId::LastRite.as_char_id())
             .unwrap()
             .status,
-        ChargeStatusCode::Deficit
+        ChargeStatusCode::Unreachable
     );
 }
 
@@ -1453,6 +1463,8 @@ fn replay_for_target(
     let mut target = default_target();
     target.target_count = target_count;
     let res = combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
         squad: squad.to_vec(),
         target,
         scenario,

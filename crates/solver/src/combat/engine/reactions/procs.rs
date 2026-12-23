@@ -1,5 +1,5 @@
 use crate::combat::api::Elem;
-use crate::combat::engine::damage::upsert_buff;
+use crate::combat::engine::damage::{BuffOrigin, upsert_buff};
 use crate::combat::engine::observers::TraceSink;
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
 use crate::combat::equipment::hooks::{self, WeaponContext, WeaponEvent};
@@ -15,7 +15,13 @@ use crate::combat::operators::{
 #[inline]
 fn flush_gear_buffs(world: &mut WorldState, buf: &GearBuffBuf, mut trace: Option<&mut TraceSink>) {
     for (owner_slot, req) in buf.iter() {
-        upsert_buff(world, owner_slot, req, trace.as_deref_mut());
+        upsert_buff(
+            world,
+            owner_slot,
+            BuffOrigin::Gear,
+            req,
+            trace.as_deref_mut(),
+        );
     }
 }
 

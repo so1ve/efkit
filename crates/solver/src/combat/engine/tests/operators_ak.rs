@@ -169,7 +169,7 @@ fn alesh_rare_fish_is_an_expectation_and_execute_requires_low_hp() {
     let team = compile(&[potential("alesh", 5)]);
     let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
     step.world
-        .open_prompt_for_slot(0, team[0].kit.combo_trigger(), 4000, 1, None);
+        .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
     assert!(step.step_instruction(0, &press(0, Combo), &mut MoveList::default()));
     step.advance_by_combat_ms(300);
     assert!(step.world.expected_extra_sp_milli > 0);
@@ -396,7 +396,7 @@ fn argent_flow_enhanced_window_and_stacks_cover_secondary_targets() {
     target.target_count = 2;
     let mut step = SimStepper::new(&team, &target, HotBurst, None, 0);
     step.world
-        .open_prompt_for_slot(0, team[0].kit.combo_trigger(), 4000, 1, None);
+        .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
     assert!(step.step_instruction(0, &press(0, Combo), &mut MoveList::default()));
     step.advance_by_combat_ms(15_000);
     step.world.target.primary.apply_inflict(Elem::Pulse, 15000);

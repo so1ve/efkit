@@ -246,7 +246,7 @@ impl<'a> SimStepper<'a> {
     ) -> bool {
         let squad = self.ctx.squad;
         let horizon_combat_ms = self.ctx.horizon_combat_ms;
-        self.last_policy_start = None;
+        self.last_derived_policy = None;
 
         if let Some(h) = horizon_combat_ms
             && self.world.clock.combat_ms >= h
@@ -274,6 +274,7 @@ impl<'a> SimStepper<'a> {
                     visual_tag: String::new(),
                     elem_hint: None,
                     is_off_field: false,
+                    combo_source_slot: None,
                     press_elapsed_ms: self.world.clock.elapsed_ms,
                     release_elapsed_ms: self.world.clock.elapsed_ms,
                     press_combat_ms: self.world.clock.combat_ms,
@@ -315,6 +316,7 @@ impl<'a> SimStepper<'a> {
                     visual_tag: String::new(),
                     elem_hint: None,
                     is_off_field: false,
+                    combo_source_slot: None,
                     press_elapsed_ms: self.world.clock.elapsed_ms,
                     release_elapsed_ms: self.world.clock.elapsed_ms,
                     press_combat_ms: self.world.clock.combat_ms,
@@ -345,7 +347,9 @@ impl<'a> SimStepper<'a> {
                 false
             }
             Ok(mv) => {
-                self.last_policy_start = mv.policy_start();
+                self.last_derived_policy = mv
+                    .derived_policy_key
+                    .map(|key| (key, mv.policy_start().is_some()));
                 self.execute_resolved_move(prog_idx, slot_idx, mv, observers);
                 true
             }
@@ -607,7 +611,8 @@ impl<'a> SimStepper<'a> {
                 cue_hint_sec: None,
                 visual_tag: String::new(),
                 elem_hint: None,
-                is_off_field: self.world.current_controller_slot() as usize != slot_idx,
+                is_off_field: false,
+                combo_source_slot: None,
                 press_elapsed_ms: self.world.clock.elapsed_ms,
                 release_elapsed_ms: self.world.clock.elapsed_ms,
                 press_combat_ms: self.world.clock.combat_ms,
@@ -667,9 +672,13 @@ impl<'a> SimStepper<'a> {
         if let Some(ucd) = mv.starts_ult_cd_ms {
             self.world.active_slots_mut()[slot_idx].ult_cd_until_ms = press_cb + ucd;
         }
-        if mv.consumes_combo_prompt {
-            self.world.consume_one_prompt_for_slot(slot_idx as u8);
-        }
+        let combo_source_slot = if mv.consumes_combo_prompt {
+            self.world
+                .consume_one_prompt_for_slot(slot_idx as u8)
+                .map(|source| self.world.formation_slot(source))
+        } else {
+            None
+        };
         if let Some(base_ccd) = mv.starts_combo_cd_ms {
             let cdr = squad[slot_idx].panel.report.combo_cd_reduction;
             let eff_ms = ((base_ccd as f64) * (1.0 - cdr).max(0.1)).round();
@@ -696,7 +705,11 @@ impl<'a> SimStepper<'a> {
                 }
                 HitSkillKind::Ultimate
             }
-            InstructionActionKind::Plunge | InstructionActionKind::Pickup => HitSkillKind::Attack,
+            InstructionActionKind::Plunge => {
+                self.world.active_slots_mut()[slot_idx].stats.plunge_casts += 1;
+                HitSkillKind::Attack
+            }
+            InstructionActionKind::Pickup => HitSkillKind::Attack,
             InstructionActionKind::Hold => HitSkillKind::Other,
         };
         let cast = CastContext::begin(
@@ -772,6 +785,7 @@ impl<'a> SimStepper<'a> {
                 self.ctx.counters.push((
                     slot_idx,
                     EventPayload::OperatorCue {
+                        press_slot: Some(slot_idx as u8),
                         slot: slot_idx as u8,
                         cue,
                         program_index: Some(prog_idx),
@@ -820,6 +834,7 @@ impl<'a> SimStepper<'a> {
                     press_cb + (off_ms as u64),
                     10,
                     EventPayload::OperatorCue {
+                        press_slot: Some(slot_idx as u8),
                         slot: slot_idx as u8,
                         cue,
                         program_index: Some(prog_idx),
@@ -856,6 +871,7 @@ impl<'a> SimStepper<'a> {
                 visual_tag: mv.visual_tag.to_string(),
                 elem_hint: mv.elem_hint,
                 is_off_field,
+                combo_source_slot,
                 press_elapsed_ms: press_el,
                 release_elapsed_ms: post_cin_el + occupy_cb,
                 press_combat_ms: press_cb,

@@ -44,6 +44,7 @@ pub struct SlotAccumStats {
     pub reaction_damage: f64,
     pub true_damage: f64,
     pub attack_chains: u32,
+    pub plunge_casts: u32,
     pub battle_casts: u32,
     pub combo_casts: u32,
     pub ult_casts: u32,
@@ -838,7 +839,7 @@ impl WorldState {
         let now = self.clock.combat_ms;
         let sw = &self.active_slots()[slot_idx];
         use crate::combat::api::AttrKey;
-        let attr_pct = self.runtime_all_attr_pct(slot_idx);
+        let stats = self.view_stats(slot_idx, squad);
         let my_pool = self
             .target
             .damage_pools
@@ -848,17 +849,15 @@ impl WorldState {
         let ctrl = self.current_controller_slot() as usize;
         let health = self.health(slot_idx);
         WorldView {
-            runtime_str: panel.runtime_attr(AttrKey::Str, attr_pct),
-            runtime_agi: panel.runtime_attr(AttrKey::Agi, attr_pct),
-            defense: (f64::from(panel.report.def)
-                * (1.0 + self.stat_bonus(slot_idx, crate::combat::operators::BuffStat::DefensePct)))
-            .round() as i32,
+            runtime_str: panel.runtime_attr(AttrKey::Str, stats.attr_pct),
+            runtime_agi: panel.runtime_attr(AttrKey::Agi, stats.attr_pct),
+            defense: (f64::from(panel.report.def) * (1.0 + stats.defense_pct)).round() as i32,
             max_hp: panel.report.hp,
             target_charging: self.target.charging,
             controller_hp_ratio: 1.0
                 - self.health(ctrl).missing_hp / f64::from(squad[ctrl].panel.report.hp),
             shielded: health.shield_until_ms > now && health.shield > 0.0,
-            target_vuln_elem_mask: self.target_vuln_elem_mask(),
+            target_vuln_elem_mask: stats.vuln_mask,
             target_airborne: self.target.airborne_until_ms > now,
             my_slot: slot_idx as u8,
             controller_slot: self.current_controller_slot(),
@@ -870,10 +869,10 @@ impl WorldState {
             my_combo_cd_remain_ms: self.combo_cd_remain_ms(slot_idx),
             my_ult_cd_remain_ms: sw.ult_cd_until_ms.saturating_sub(now),
             my_actor_busy_remain_ms: sw.actor_busy_until_ms.saturating_sub(now),
-            runtime_wisd: panel.runtime_attr(AttrKey::Wisd, attr_pct),
-            runtime_will: panel.runtime_attr(AttrKey::Will, attr_pct),
-            runtime_crit_rate: self.runtime_crit_rate(slot_idx, squad),
-            runtime_arts_intensity: self.runtime_arts_intensity(slot_idx, squad),
+            runtime_wisd: panel.runtime_attr(AttrKey::Wisd, stats.attr_pct),
+            runtime_will: panel.runtime_attr(AttrKey::Will, stats.attr_pct),
+            runtime_crit_rate: stats.crit_rate,
+            runtime_arts_intensity: stats.arts_intensity,
             target_count: self.target.target_count,
             conditions: self.target.conditions,
             link_stacks: self.link_stacks,

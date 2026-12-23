@@ -113,8 +113,15 @@ pub enum ChargeStatusCode {
     Surplus,
     Tight,
     Deficit,
+    Unreachable,
     #[default]
     NoTarget,
+}
+
+impl ChargeStatusCode {
+    pub fn is_shortfall(self) -> bool {
+        matches!(self, Self::Deficit | Self::Unreachable)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -138,6 +145,7 @@ pub struct SlotChargeReport {
     pub operator_id: String,
     pub status: ChargeStatusCode,
     pub actual_eff: f64,
+    // Efficiency and margin are inapplicable (both zero) for Unreachable.
     pub required_eff: f64,
     pub margin_pct_points: f64,
     pub ult_cost: f64,
@@ -288,6 +296,9 @@ pub struct CueInstructionReport {
     pub section: SectionKind,
     pub loop_round: u8,
     pub is_off_field: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub combo_source_slot: Option<u8>,
     pub is_tail_adjustment: bool,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub press_elapsed_ms: u64,
@@ -311,7 +322,7 @@ pub struct CueInstructionReport {
     pub follow_up_operator_id: Option<String>,
     pub total_damage: f64,
     pub cumulative_damage: f64,
-    pub slack_ms: u32,
+    pub slack_ms: Option<u32>,
     pub enemy_badges: Vec<EnemyBadgeEntry>,
     pub covered_buffs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -326,6 +337,19 @@ pub struct CueInstructionReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub reaction_breakdown: Option<DamageBreakdownReport>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CueRoundReport {
+    pub round_index: usize,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub start_elapsed_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub end_elapsed_ms: u64,
+    pub total_damage: f64,
+    pub program_indices: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -351,6 +375,7 @@ pub struct CueSectionReport {
     /// Program indices per individual round `0..repeat_count` when expanded
     #[cfg_attr(feature = "ts-export", ts(type = "Array<Array<number>>"))]
     pub round_program_indices: Vec<Vec<usize>>,
+    pub rounds: Vec<CueRoundReport>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -389,6 +414,7 @@ pub enum AuditIssueCode {
     TightCoverageSlack,
     CoverageSlackInfo,
     ChargeDeficit,
+    ChargeUnreachable,
     SpOverflow,
     HealthyWithCoverage,
     HealthyClean,
@@ -521,6 +547,9 @@ pub enum InfeasibleReason {
         required_eff: f64,
         actual_eff: f64,
     },
+    ChargeUnreachable {
+        operator_id: String,
+    },
     PrimaryMissingUlt,
 }
 
@@ -568,7 +597,7 @@ pub struct TierSolutionReport {
     pub button_press_count: u32,
     pub charge_repeat_count: u8,
     pub has_tail_variation: bool,
-    pub tightest_slack_ms: u32,
+    pub tightest_slack_ms: Option<u32>,
     pub program: Vec<ProgramInstruction>,
     pub sections: Vec<CueSectionReport>,
     pub cues: Vec<CueInstructionReport>,
@@ -587,7 +616,7 @@ pub struct OperatorDiffRow {
     pub operator_id: String,
     pub manual_damage: f64,
     pub benchmark_damage: f64,
-    pub delta_pct: f64,
+    pub delta_pct: Option<f64>,
     pub manual_ults: u32,
     pub benchmark_ults: u32,
 }
@@ -621,7 +650,7 @@ pub enum ComparisonNote {
 pub struct ProgramComparisonReport {
     pub manual_elapsed_dps: f64,
     pub benchmark_elapsed_dps: f64,
-    pub elapsed_dps_delta_pct: f64,
+    pub elapsed_dps_delta_pct: Option<f64>,
     pub manual_combat_dps: f64,
     pub benchmark_combat_dps: f64,
     pub manual_total_damage: f64,

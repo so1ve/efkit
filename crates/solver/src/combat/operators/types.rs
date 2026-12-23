@@ -6,7 +6,9 @@ use crate::combat::catalog::CatalogOperator;
 
 use super::helpers::standard_attack_chain;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
 pub enum ElemFilter {
     Exact(Elem),
     Pair(Elem, Elem),
@@ -97,7 +99,9 @@ pub enum EnergySourceTag {
     TalentFlat,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
 pub enum BuffTarget {
     Slot(u8),
     SelfOnly,

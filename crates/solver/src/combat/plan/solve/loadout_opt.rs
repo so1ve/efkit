@@ -33,6 +33,7 @@ pub(super) enum LoadoutPass {
     Screen,
     Finalist,
     UpgradeWeapons,
+    RecheckWeapons,
     ExactProgram,
 }
 
@@ -411,7 +412,7 @@ impl<'a> LoadoutOptCtx<'a> {
         }
     }
 
-    fn refresh_sensitivities(&mut self) -> Vec<SquadSlotStatic> {
+    fn refresh_sensitivities(&mut self) {
         let panels = compute_squad_panels(&self.best_inputs);
         let squad = self
             .req
@@ -429,18 +430,11 @@ impl<'a> LoadoutOptCtx<'a> {
             &mut SimObservers::with_sensitivity(&mut sens),
         );
         self.refresh_from_sim(&squad, &sim, &sens);
-        squad
     }
 
     fn run_hill_climb(&mut self) {
         let fixed_auras = collect_team_panel_auras(&self.best_inputs);
-        let mut working_sq = self.refresh_sensitivities();
-        let mut cached_eqs: [[String; 4]; 4] = std::array::from_fn(|i| {
-            self.best_inputs
-                .get(i)
-                .map(|s| s.equip_ids.clone())
-                .unwrap_or_default()
-        });
+        self.refresh_sensitivities();
         let univ_refs: [Option<&SlotEquipUniverse>; 4] =
             std::array::from_fn(|i| self.req.hyp.universes[i].as_deref());
         let req = self.req;
@@ -460,49 +454,37 @@ impl<'a> LoadoutOptCtx<'a> {
             },
             &mut self.best_inputs,
             &mut self.best_score,
-            |edited_slot, trial_inputs, trial_panel| {
-                let mut panel_opt = Some(trial_panel);
-                for entry in &mut working_sq {
-                    let si = entry.slot as usize;
-                    if cached_eqs[si] != trial_inputs[si].equip_ids {
-                        if si == edited_slot {
-                            if let Some(p) = panel_opt.take() {
-                                req.squad_template.update_slot_entry_panel(entry, si, p);
-                                cached_eqs[si].clone_from(&trial_inputs[si].equip_ids);
-                            }
-                        } else if let Some(p) =
-                            compute_single_slot_panel(&trial_inputs[si], &fixed_auras)
-                        {
-                            req.squad_template.update_slot_entry_panel(entry, si, p);
-                            cached_eqs[si].clone_from(&trial_inputs[si].equip_ids);
-                        }
-                    }
-                }
-                *sims_counter += 1;
-                let sim = execute_program(
-                    &working_sq,
-                    req.target,
-                    req.scenario,
-                    req.horizon_ms,
-                    req.controller_slot,
-                    active_prog,
-                );
-                score_real_sim(
-                    req,
-                    trial_inputs,
-                    &working_sq,
-                    active_prog,
-                    &sim,
-                    sched_ults,
-                )
+            |slot, inputs, trials| {
+                let panels = compute_squad_panels(inputs);
+                let squad = req
+                    .squad_template
+                    .instantiate_with_roles(&panels, &req.hyp.roles);
+                let dense = squad.iter().position(|s| s.slot as usize == slot).unwrap();
+                *sims_counter += trials.len() as u32;
+                crate::par_map(trials, |eqs| {
+                    let mut trial = inputs.to_vec();
+                    trial[slot].equip_ids.clone_from(eqs);
+                    let panel = compute_single_slot_panel(&trial[slot], &fixed_auras)?;
+                    let mut sq = squad.clone();
+                    req.squad_template
+                        .update_slot_entry_panel(&mut sq[dense], slot, panel);
+                    let sim = execute_program(
+                        &sq,
+                        req.target,
+                        req.scenario,
+                        req.horizon_ms,
+                        req.controller_slot,
+                        active_prog,
+                    );
+                    score_real_sim(req, &trial, &sq, active_prog, &sim, sched_ults)
+                })
             },
         );
     }
 
-    fn run_weapon_upgrade_and_reclimb(&mut self) {
+    fn upgrade_weapons(&mut self) -> bool {
         let mut changed = false;
 
-        self.refresh_sensitivities();
         let slot_order = self.slot_order.clone();
         for &slot_idx in &slot_order {
             if self.best_inputs[slot_idx].weapon_locked {
@@ -535,18 +517,23 @@ impl<'a> LoadoutOptCtx<'a> {
             let sched_ults = &self.sched_ults;
 
             let evals = crate::par_map(&trial_wids, |&wid| {
-                let adapted_eqs = univ.shortlist_feasible_tuples_by_sensitivity(&ShortlistQuery {
-                    base_slot: &base_inputs[slot_idx],
-                    weapon_id: wid,
-                    req_eff,
-                    role: req.hyp.roles[slot_idx],
-                    sens,
-                    anomaly_procs: anom,
-                    team_total_damage: team_dmg,
-                    team_auras: &auras,
-                    force_stance,
-                    per_suit_cap: 1,
-                });
+                // The final sweep compares single weapon swaps on the winning equips.
+                let adapted_eqs = if req.pass == LoadoutPass::RecheckWeapons {
+                    Vec::new()
+                } else {
+                    univ.shortlist_feasible_tuples_by_sensitivity(&ShortlistQuery {
+                        base_slot: &base_inputs[slot_idx],
+                        weapon_id: wid,
+                        req_eff,
+                        role: req.hyp.roles[slot_idx],
+                        sens,
+                        anomaly_procs: anom,
+                        team_total_damage: team_dmg,
+                        team_auras: &auras,
+                        force_stance,
+                        per_suit_cap: 1,
+                    })
+                };
                 let adapted_cap = if weapon_has_wisd_will_threshold(wid) {
                     2
                 } else {
@@ -615,11 +602,7 @@ impl<'a> LoadoutOptCtx<'a> {
             }
         }
 
-        if changed {
-            self.refresh_sensitivities();
-            self.run_coordinate_ascent_passes(2);
-            self.run_hill_climb();
-        }
+        changed
     }
 
     fn finalize_and_validate(self) -> LoadoutOptOutcome {
@@ -779,7 +762,10 @@ pub(super) fn optimize_loadout_for_program(
         }
     });
 
-    let warm_wpn_only = req.pass == LoadoutPass::UpgradeWeapons;
+    let warm_wpn_only = matches!(
+        req.pass,
+        LoadoutPass::UpgradeWeapons | LoadoutPass::RecheckWeapons
+    );
 
     // Pre-seed each unlocked slot with its top sensitivity-ranked charge-feasible 3+1 tuple
     // (skipped when `warm_wpn_only`, where `hyp.seed_inputs` is already the converged `KeepWeapons` winner!)
@@ -839,7 +825,7 @@ pub(super) fn optimize_loadout_for_program(
         .instantiate_with_roles(&init_panels, &req.hyp.roles);
     *sims_counter += 1;
     let mut init_sens = [SlotDamageSensitivity::default(); 4];
-    let (active_prog, init_sim) = if req.pass == LoadoutPass::ExactProgram {
+    let (active_prog, init_sim) = if req.pass == LoadoutPass::ExactProgram || warm_wpn_only {
         (
             req.raw_program.to_vec(),
             execute_program_observed(
@@ -923,12 +909,20 @@ pub(super) fn optimize_loadout_for_program(
 
     // 4. Monotonic Weapon + Joint Equip Re-Adaptation Search (`WeaponsAndEquips`)
     if req.gear_scope == GearScope::WeaponsAndEquips
-        && matches!(
-            req.pass,
-            LoadoutPass::UpgradeWeapons | LoadoutPass::ExactProgram
-        )
+        && (warm_wpn_only || req.pass == LoadoutPass::ExactProgram)
     {
-        ctx.run_weapon_upgrade_and_reclimb();
+        if !warm_wpn_only {
+            ctx.refresh_sensitivities();
+        }
+        if ctx.upgrade_weapons() {
+            ctx.refresh_sensitivities();
+            ctx.run_coordinate_ascent_passes(2);
+            ctx.run_hill_climb();
+            if req.pass == LoadoutPass::RecheckWeapons {
+                ctx.refresh_sensitivities();
+                ctx.upgrade_weapons();
+            }
+        }
     }
 
     ctx.finalize_and_validate()

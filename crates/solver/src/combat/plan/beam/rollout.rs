@@ -57,36 +57,6 @@ pub(super) fn active_takeover_window(
     None
 }
 
-/// Checks if any other allowed slot currently has a ready off-field Ultimate (`can_off_field == true`)
-/// so pre-takeover setup finishes casting ally Ults before entering a forced-controller takeover.
-pub(super) fn has_ready_off_field_ally_ult(
-    stepper: &SimStepper<'_>,
-    allowed_ult_mask: u8,
-    exclude_slot: usize,
-    n_slots: usize,
-    calib: &SquadPotentialCalibration,
-    scratch: &mut MoveList,
-) -> bool {
-    let min_ult_val = calib.burst_total_dmg * 0.03;
-    for (other, &ult_val) in calib.slot_ult_value.iter().enumerate().take(n_slots.min(4)) {
-        if other == exclude_slot || (allowed_ult_mask & (1u8 << other)) == 0 {
-            continue;
-        }
-        if ult_val <= min_ult_val {
-            continue;
-        }
-        stepper.describe_slot_moves(other, false, scratch);
-        if scratch.items.iter().any(|m| {
-            m.action == InstructionActionKind::Ultimate
-                && m.can_off_field
-                && (m.block.is_none() || matches!(m.block, Some(MoveBlock::ActorBusy { .. })))
-        }) {
-            return true;
-        }
-    }
-    false
-}
-
 struct RolloutPickCfg<'a> {
     allowed_ult_mask: u8,
     include_plunge: bool,
@@ -219,19 +189,19 @@ fn pick_rollout_step(
                     _ => {}
                 },
                 InstructionActionKind::Ultimate => {
-                    if cfg
-                        .active_takeover
-                        .is_some_and(|(fc, _)| slot_idx as u8 != fc)
+                    if !mv.can_off_field
+                        && cfg
+                            .active_takeover
+                            .is_some_and(|(fc, _)| slot_idx as u8 != fc)
                     {
-                        // Never cast off-field ally Ultimates mid-takeover; they fire in pre-takeover setup.
                         continue;
                     }
                     if (cfg.allowed_ult_mask & (1u8 << slot_idx)) != 0
                         && (mv.block.is_none()
                             || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })))
                     {
-                        // Pre-takeover setup: cast all off-field Ults (prio 2/3), Combos (4), and
-                        // low-cost pool preps (5) before entering a forced-controller takeover Ult (6)!
+                        // Prefer setting up off-field buffs first. The beam also scores
+                        // opening the takeover and weaving these casts into its window.
                         let role_prio = if !mv.can_off_field {
                             6
                         } else {

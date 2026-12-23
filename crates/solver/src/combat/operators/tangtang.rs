@@ -301,13 +301,15 @@ impl OperatorKit for Kit {
                 {
                     state.graphic_expires_ms = 0;
                     fx.cancel_named_cue(0);
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    let mut hit = HitOrder::new(
                         Elem::Cryst,
                         self.plunge_wave_mult,
                         HitSkillKind::Ultimate,
                         "tangtang_ult_plunge_wave",
                         self.plunge_poise,
-                    )));
+                    );
+                    hit.is_anchor_payoff = true;
+                    fx.emit(WorldEffect::DealHit(hit));
                     if self.plunge_tornado_scale > 0.0 {
                         self.start_tornadoes(state, view, true, fx);
                     }
@@ -319,13 +321,15 @@ impl OperatorKit for Kit {
             } if owner_slot == view.my_slot && state.graphic_expires_ms > 0 => {
                 state.graphic_expires_ms = 0;
                 self.field_hit(fx);
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let mut hit = HitOrder::new(
                     Elem::Cryst,
                     self.natural_wave_mult,
                     HitSkillKind::Ultimate,
                     "tangtang_ult_wave",
                     15.0,
-                )));
+                );
+                hit.is_anchor_payoff = true;
+                fx.emit(WorldEffect::DealHit(hit));
             }
             _ => {}
         }

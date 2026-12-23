@@ -367,7 +367,7 @@ fn navigator_doubles_only_own_freeze_or_corruption() {
         }
         near(bonus(&s, 0, Attack, Fire), 0.0);
         near(
-            s.world.runtime_crit_rate(0, &t) - t[0].panel.report.crit_rate,
+            s.world.make_world_view(0, &t).runtime_crit_rate - t[0].panel.report.crit_rate,
             0.02 * factor,
         );
     }

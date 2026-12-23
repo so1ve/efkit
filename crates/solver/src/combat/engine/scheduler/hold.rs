@@ -141,7 +141,7 @@ impl<'a> SimStepper<'a> {
             HoldKind::MaxStacks => ("hold_max_stacks", 12_000u64),
             HoldKind::PoolSettle => ("hold_pool_settle", 21_000u64),
             HoldKind::CustomDuration => {
-                let dur = inst.hold_ms.unwrap_or(1000).clamp(100, 15_000) as u64;
+                let dur = inst.hold_ms.unwrap_or(1000).clamp(100, 20_000) as u64;
                 ("hold_custom_duration", dur)
             }
             HoldKind::EndTakeover => {
@@ -229,6 +229,7 @@ impl<'a> SimStepper<'a> {
                 visual_tag: String::new(),
                 elem_hint: None,
                 is_off_field: false,
+                combo_source_slot: None,
                 press_elapsed_ms: start_el,
                 release_elapsed_ms: self.world.clock.elapsed_ms,
                 press_combat_ms: start_cb,

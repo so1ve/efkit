@@ -7,6 +7,7 @@ pub(crate) use self::builder::*;
 pub(crate) use self::effects::*;
 pub(crate) use self::helpers::*;
 pub(crate) use self::types::*;
+pub use self::types::{BuffTarget, ElemFilter};
 
 use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, HudBadgeSpec};
 

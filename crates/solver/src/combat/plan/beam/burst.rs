@@ -11,7 +11,7 @@ use crate::combat::plan::scenario_primary_metric;
 
 use super::rollout::{
     active_takeover_window, calibrate_squad_potential, detect_takeover_ult_slots,
-    has_ready_off_field_ally_ult, rollout_burst_completion,
+    rollout_burst_completion,
 };
 use super::state::{
     BurstBeamNode, CompletedTrajectory, RawActionStep, RolloutCtx, SlotChargeEnvelope,
@@ -213,7 +213,6 @@ fn record_burst_rollout(
 
 struct BurstScratch {
     move_scratch: MoveList,
-    ult_check_scratch: MoveList,
     probe_list: MoveList,
     exec_scratch: MoveList,
 }
@@ -222,9 +221,6 @@ impl BurstScratch {
     fn new() -> Self {
         Self {
             move_scratch: MoveList {
-                items: Vec::with_capacity(8),
-            },
-            ult_check_scratch: MoveList {
                 items: Vec::with_capacity(8),
             },
             probe_list: MoveList {
@@ -341,21 +337,9 @@ fn collect_burst_candidates(
 
             match mv.action {
                 InstructionActionKind::Ultimate => {
-                    // Never interrupt an active forced-controller takeover with off-field ally Ults.
-                    if active_takeover.is_some_and(|(fc, _)| slot_idx as u8 != fc) {
-                        continue;
-                    }
-                    // Pre-takeover setup: cast ready off-field ally Ults BEFORE entering
-                    // a forced-controller takeover Ultimate (`!mv.can_off_field`).
+                    // A takeover reserves the controller, but leaves off-field casts available.
                     if !mv.can_off_field
-                        && has_ready_off_field_ally_ult(
-                            cur_st,
-                            ctx.allowed_ult_mask,
-                            slot_idx,
-                            n_slots,
-                            ctx.calib,
-                            &mut scratch.ult_check_scratch,
-                        )
+                        && active_takeover.is_some_and(|(fc, _)| slot_idx as u8 != fc)
                     {
                         continue;
                     }
@@ -639,7 +623,6 @@ fn expand_burst_layer<'a>(
             child_steps.push(raw_step);
 
             // Let pending hits resolve for 950 ms before comparing burst prefixes.
-            // This includes follow-up moves unlocked by Si and Mifu.
             let (sig, partial_val, buff_area) = if child_st.has_pending_active_cues() {
                 let mut bprev = child_st.clone();
                 bprev.advance_by_combat_ms(950);
@@ -806,8 +789,8 @@ pub struct BurstPolishInput<'a> {
     pub existing_program: &'a [ProgramInstruction],
 }
 
-/// Rebuilds the burst on the equipped squad. In sustained loops, allies can
-/// move their ultimates into the charge phase if replay improves DPS.
+/// Rebuild the burst on the equipped squad. The finalist search also tries
+/// local edits on the incumbent, even if this beam has no better completion.
 pub fn polish_program_burst_on_squad(
     input: &BurstPolishInput<'_>,
 ) -> Option<Vec<ProgramInstruction>> {
@@ -835,14 +818,18 @@ pub fn polish_program_burst_on_squad(
         };
     }
 
-    let first_burst = if input.scenario == ScenarioMode::HotBurst {
-        0
-    } else {
-        existing_program
-            .iter()
-            .position(|p| p.section == SectionKind::BurstPayoff)
-            .unwrap_or(existing_program.len())
-    };
+    let first_burst = existing_program.partition_point(|p| p.section == SectionKind::ChargeLoop);
+    let first_burst =
+        if input.scenario == ScenarioMode::Timed && first_burst == existing_program.len() {
+            // A timed terminal can reach the horizon without entering the burst beam.
+            // Reopen its final charging Battle and follow-ups on the equipped squad.
+            existing_program
+                .iter()
+                .rposition(|p| p.action == InstructionActionKind::Battle)
+                .unwrap_or(0)
+        } else {
+            first_burst
+        };
 
     let mut stepper = SimStepper::new(
         squad,
@@ -918,103 +905,5 @@ pub fn polish_program_burst_on_squad(
         b.section = SectionKind::BurstPayoff;
         new_prog.push(make_program_instruction(squad, &b, 0));
     }
-    if input.scenario == ScenarioMode::Sustained {
-        return Some(advance_ally_ultimates(
-            input,
-            new_prog,
-            first_burst,
-            &policy_map,
-        ));
-    }
     Some(new_prog)
-}
-
-/// Reconsider the charge/burst boundary on the actual loadout. A buff may
-/// cover more damage by starting before the last few charging actions.
-fn advance_ally_ultimates(
-    input: &BurstPolishInput<'_>,
-    mut program: Vec<ProgramInstruction>,
-    end: usize,
-    policies: &FxHashMap<&str, DerivedMovePolicyMode>,
-) -> Vec<ProgramInstruction> {
-    let mut scratch = MoveList {
-        items: Vec::with_capacity(8),
-    };
-    let mut evaluate = |p: &[ProgramInstruction]| {
-        let mut sim = SimStepper::new(
-            input.squad,
-            input.target,
-            input.scenario,
-            input.horizon_ms,
-            input.ctrl_slot,
-        );
-        let mut used = rustc_hash::FxHashSet::default();
-        for (i, inst) in p.iter().enumerate() {
-            if !sim.step_instruction(i, inst, &mut scratch) {
-                return 0.0;
-            }
-            // Moving an ultimate can change the derived form resolved at cast time.
-            if let Some(key) = sim.last_policy_start {
-                match policies.get(key) {
-                    Some(DerivedMovePolicyMode::Forbid) => return 0.0,
-                    Some(DerivedMovePolicyMode::OncePerRound)
-                        if !used.insert((inst.loop_round, key)) =>
-                    {
-                        return 0.0;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let sim = sim.finish(Vec::new());
-        sim.world.total_damage / sim.world.clock.elapsed_ms.max(1) as f64
-    };
-    let mut best = evaluate(&program);
-    for i in end..program.len() {
-        if program[i].action != InstructionActionKind::Ultimate
-            || !input
-                .squad
-                .iter()
-                .any(|s| s.slot == program[i].slot && s.role != ResolvedRole::PrimaryCore)
-        {
-            continue;
-        }
-        let mut trial = program.clone();
-        let mut improved = None;
-        for j in (0..end).rev() {
-            let round = program[j].loop_round;
-            trial[j..=i].rotate_right(1);
-            trial[j].section = SectionKind::ChargeLoop;
-            trial[j].loop_round = round;
-            let dps = evaluate(&trial);
-            if dps > best {
-                improved = Some(trial.clone());
-                best = dps;
-            }
-            trial[j..=i].rotate_left(1);
-        }
-        if let Some(p) = improved {
-            program = p;
-        }
-    }
-    // Any ally Ultimate advanced into the tail of `ChargeLoop` with no subsequent
-    // `ChargeLoop` `Battle` skill is opening the burst window, not charging a new round.
-    let burst_idx = program
-        .iter()
-        .position(|inst| inst.section == SectionKind::BurstPayoff)
-        .unwrap_or(program.len());
-    let tail_start = program[..burst_idx]
-        .iter()
-        .rposition(|inst| inst.action == InstructionActionKind::Battle)
-        .map_or(0, |b| b + 1);
-    if let Some(rel_ult) = program[tail_start..burst_idx]
-        .iter()
-        .position(|inst| inst.action == InstructionActionKind::Ultimate)
-    {
-        for inst in &mut program[tail_start + rel_ult..burst_idx] {
-            inst.section = SectionKind::BurstPayoff;
-            inst.loop_round = 0;
-        }
-    }
-    program
 }

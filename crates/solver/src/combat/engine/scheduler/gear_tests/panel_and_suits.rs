@@ -162,16 +162,19 @@ fn mi_security_keeps_fractional_layers_and_uses_full_stack_probability() {
         emit(&mut s, 0, Battle, Fx::DealHit(h));
     }
     near(atk(&s, 0), 0.05 * 1.5);
-    near(s.world.runtime_crit_rate(0, &t), 0.0);
+    near(s.world.make_world_view(0, &t).runtime_crit_rate, 0.0);
     for _ in 0..2 {
         let mut h = hit(Physical, Battle);
         h.extra_crit_rate = 1.0;
         emit(&mut s, 0, Battle, Fx::DealHit(h));
     }
-    near(s.world.runtime_crit_rate(0, &t), 0.05 * 0.2 * 0.3);
+    near(
+        s.world.make_world_view(0, &t).runtime_crit_rate,
+        0.05 * 0.2 * 0.3,
+    );
     at(&mut s, 5000);
     near(atk(&s, 0), 0.0);
-    near(s.world.runtime_crit_rate(0, &t), 0.0);
+    near(s.world.make_world_view(0, &t).runtime_crit_rate, 0.0);
 }
 
 #[test]

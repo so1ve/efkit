@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{BuffCategory, BuffScope, BuffStatKind, ComboTriggerKind, Elem, InstructionActionKind};
+use crate::combat::operators::{BuffTarget, ElemFilter};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -83,6 +84,14 @@ pub struct HitTickReport {
     pub missed_coverages: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum DamageWindowEnd {
+    Expiry,
+    Removal,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -95,7 +104,12 @@ pub struct BuffCoverageSpan {
     #[serde(default)]
     pub stat: BuffStatKind,
     pub owner_slot: Option<u8>,
+    // Display element. Coverage uses the full filter and formation-slot target.
     pub element: Option<Elem>,
+    pub elem_filter: ElemFilter,
+    pub target: BuffTarget,
+    // None for utility effects and one-shot triggers.
+    pub damage_window_end: Option<DamageWindowEnd>,
     pub value: f64,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub start_elapsed_ms: u64,

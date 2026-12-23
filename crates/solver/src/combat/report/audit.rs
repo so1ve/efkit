@@ -1,7 +1,7 @@
 use crate::combat::api::{
     AuditIssueCode, AuditIssueReport, AuditSeverity, BuffCategory, BuffCoverageSpan,
     ChainStageSpan, ChargeStatusCode, ComparisonNote, CoverageWarning, CueInstructionReport,
-    DroppedBuffEntry, HitTickReport, InstructionActionKind, OperatorDiffRow,
+    DamageWindowEnd, DroppedBuffEntry, HitTickReport, InstructionActionKind, OperatorDiffRow,
     ProgramComparisonReport, SectionKind, SlotChargeReport, TierKey, TierSolutionReport,
 };
 
@@ -14,31 +14,19 @@ pub fn audit_coverage_and_slack(
     buff_spans: &[BuffCoverageSpan],
     charge_reports: &[SlotChargeReport],
     sp_overflow_total: f64,
-) -> (u32, Vec<AuditIssueReport>) {
+) -> (Option<u32>, Vec<AuditIssueReport>) {
     let mut issues = Vec::new();
-    let mut tightest_anchor_slack_ms: Option<u32> = None;
+    let mut burst_or_ult_slack: Option<u32> = None;
+    let mut charge_anchor_slack: Option<u32> = None;
 
-    let has_charge_phase = cues
-        .iter()
-        .any(|c| matches!(c.section, SectionKind::ChargeLoop | SectionKind::ChargeTail));
-    let burst_start_combat_ms = if has_charge_phase {
-        cues.iter()
-            .find(|c| c.section == SectionKind::BurstPayoff && c.blocked_reason.is_none())
-            .map(|c| c.press_combat_ms)
-            .unwrap_or(0)
-    } else {
-        0
-    };
+    // A new charge round starts a fresh buildup. Buffs crossing its boundary
+    // still matter if they were active when the payoff was pressed.
+    let mut buildup_start = 0;
+    let mut previous_round = None;
 
-    // Identify burst-relevant team debuffs/amps/pools that were opened during the rotation
-    let important_spans: Vec<&BuffCoverageSpan> = buff_spans
+    let important_spans: Vec<_> = buff_spans
         .iter()
-        .filter(|b| {
-            matches!(
-                b.category,
-                BuffCategory::Vuln | BuffCategory::Amp | BuffCategory::Shred | BuffCategory::Pool
-            )
-        })
+        .filter(|b| b.damage_window_end.is_some())
         .collect();
 
     for cue in cues.iter_mut() {
@@ -60,16 +48,24 @@ pub fn audit_coverage_and_slack(
             continue;
         }
 
-        // Charging-phase non-Ultimate steps are energy-building cycles rather than burst payoffs;
-        // do not flag incidental tail overlap with short charging debuffs as burst coverage drops.
-        if matches!(
+        let charging = matches!(
             cue.section,
             SectionKind::ChargeLoop | SectionKind::ChargeTail
-        ) && !matches!(
-            cue.action,
-            InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
-        ) {
-            cue.slack_ms = 5_000;
+        );
+        let round = charging.then_some(cue.loop_round);
+        if round != previous_round {
+            buildup_start = cue.press_combat_ms;
+            previous_round = round;
+        }
+        let has_anchor = hits.iter().any(|h| {
+            h.program_index == Some(cue.program_index) && h.is_anchor_hit && !h.is_fixed_true_dmg
+        });
+        let is_burst_or_ult = !charging
+            || matches!(
+                cue.action,
+                InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
+            );
+        if !is_burst_or_ult && !has_anchor {
             continue;
         }
 
@@ -78,18 +74,13 @@ pub fn audit_coverage_and_slack(
         let mut dropped_entries: Vec<DroppedBuffEntry> = Vec::new();
         let press_cb = cue.press_combat_ms;
 
-        let hit_indices_for_cue: Vec<usize> = hits
-            .iter()
-            .enumerate()
-            .filter(|(_, h)| h.program_index == Some(cue.program_index) && !h.is_fixed_true_dmg)
-            .map(|(i, _)| i)
-            .collect();
-
-        for h_idx in hit_indices_for_cue {
-            let h_combat_ms = hits[h_idx].combat_ms;
-            let h_element = hits[h_idx].element;
-            let h_is_anchor = hits[h_idx].is_anchor_hit;
-            let h_key = hits[h_idx].hit_key.clone();
+        for h_idx in 0..hits.len() {
+            let (earlier, rest) = hits.split_at_mut(h_idx);
+            let hit = &mut rest[0];
+            if hit.program_index != Some(cue.program_index) || hit.is_fixed_true_dmg {
+                continue;
+            }
+            let h_combat_ms = hit.combat_ms;
 
             // Group compatible spans opened at or before `h_combat_ms` by distinct `(category, buff_key)`
             // taking the latest instance so refreshed buffs are evaluated against their latest window.
@@ -98,14 +89,18 @@ pub fn audit_coverage_and_slack(
                 if sp.start_combat_ms > h_combat_ms {
                     continue;
                 }
-                if sp.element.is_some_and(|e| e != h_element) && sp.category != BuffCategory::Pool {
+                if !sp.elem_filter.matches(hit.element)
+                    || !sp
+                        .target
+                        .applies_to_slot(sp.owner_slot.unwrap_or(hit.slot), hit.slot)
+                {
                     continue;
                 }
                 if let Some(existing) = latest_by_key
                     .iter_mut()
                     .find(|x| x.buff_key == sp.buff_key && x.category == sp.category)
                 {
-                    if sp.end_combat_ms > existing.end_combat_ms {
+                    if sp.end_combat_ms >= existing.end_combat_ms {
                         *existing = sp;
                     }
                 } else {
@@ -115,80 +110,82 @@ pub fn audit_coverage_and_slack(
 
             for sp in latest_by_key {
                 let active_at_press = sp.start_combat_ms <= press_cb && sp.end_combat_ms > press_cb;
-                // Ignore residual charging-round spans that started before `BurstPayoff` and merely
-                // overlap the start of the burst window: short buffs/debuffs (`<= 16s`), or a
-                // charging-phase damage pool that already expired before this cue was pressed.
-                // A pool still active at press (`active_at_press`) that expires mid-cast before
-                // an anchor finisher lands is a real coverage drop and must be audited.
-                let span_dur = sp.end_combat_ms.saturating_sub(sp.start_combat_ms);
-                let is_residual_charge_span = cue.section == SectionKind::BurstPayoff
-                    && sp.start_combat_ms < burst_start_combat_ms
-                    && if sp.category == BuffCategory::Pool {
-                        !active_at_press
-                            && sp.end_combat_ms.saturating_sub(burst_start_combat_ms) < span_dur / 2
-                    } else {
-                        span_dur <= 16_000
-                    };
-                if is_residual_charge_span {
-                    continue;
-                }
-                // Flag anchor hits both when a buff expired mid-cast AND when a buff/pool opened inside the
-                // current burst window already expired before this anchor button was pressed (unless `sp`
-                // already covered an earlier anchor hit in the burst window).
-                let already_covered_earlier_anchor = h_is_anchor
-                    && (hits[..h_idx].iter().any(|eh| {
-                        eh.is_anchor_hit
-                            && eh.combat_ms >= sp.start_combat_ms
-                            && eh.combat_ms < sp.end_combat_ms
-                    }) || controller_chains.iter().any(|cc| {
-                        cc.is_enhanced_form
-                            && cc.damage > 0.0
-                            && cc.hit_combat_ms >= sp.start_combat_ms
-                            && cc.hit_combat_ms < sp.end_combat_ms
-                            && cc.hit_combat_ms < h_combat_ms
-                    }));
-                if already_covered_earlier_anchor && sp.category != BuffCategory::Pool {
-                    continue;
-                }
-                let expired_in_burst_before_press = h_is_anchor
-                    && !already_covered_earlier_anchor
-                    && cue.section == SectionKind::BurstPayoff
-                    && sp.start_combat_ms >= burst_start_combat_ms
-                    && h_combat_ms >= sp.end_combat_ms;
-
                 if active_at_press && h_combat_ms < sp.end_combat_ms {
                     let rem = (sp.end_combat_ms - h_combat_ms).min(u32::MAX as u64) as u32;
                     cue_min_slack = Some(cue_min_slack.map_or(rem, |prev| prev.min(rem)));
-                } else if h_is_anchor && (active_at_press || expired_in_burst_before_press) {
-                    cue_min_slack = Some(0);
-                    if !hits[h_idx]
-                        .missed_coverages
-                        .iter()
-                        .any(|x| x == &sp.buff_key)
+                    continue;
+                }
+                // A hit can consume its own buff. Its runtime coverage takes
+                // precedence over the coincident close timestamp.
+                if !hit.is_anchor_hit || hit.active_coverages.contains(&sp.buff_key) {
+                    continue;
+                }
+                // Even a fresh window at press would expire before this hit.
+                if sp.start_combat_ms <= press_cb
+                    && sp.damage_window_end == Some(DamageWindowEnd::Expiry)
+                    && sp.end_combat_ms.saturating_sub(sp.start_combat_ms)
+                        <= h_combat_ms.saturating_sub(press_cb)
+                {
+                    continue;
+                }
+                if !active_at_press {
+                    // A stance canceled or a pool consumed before this press
+                    // was closed deliberately, not lost to a late payoff.
+                    if !is_burst_or_ult
+                        || sp.damage_window_end != Some(DamageWindowEnd::Expiry)
+                        || sp.end_combat_ms > press_cb
+                        || sp.start_combat_ms < buildup_start
+                        || !(charging || cue.section == SectionKind::BurstPayoff)
                     {
-                        hits[h_idx].missed_coverages.push(sp.buff_key.clone());
+                        continue;
                     }
-                    let entry = DroppedBuffEntry {
-                        hit_key: h_key.clone(),
-                        buff_key: sp.buff_key.clone(),
-                        expired_before_press: !active_at_press,
-                    };
-                    if !dropped_entries.contains(&entry) {
-                        dropped_entries.push(entry);
+                    // Only an already-expired window can belong to a previous payoff.
+                    let already_covered_earlier_anchor = earlier.iter().any(|h| {
+                        h.combat_ms >= sp.start_combat_ms
+                            && h.combat_ms <= sp.end_combat_ms
+                            && h.active_coverages.contains(&sp.buff_key)
+                            && (h.is_anchor_hit
+                                || controller_chains.iter().any(|cc| {
+                                    cc.is_enhanced_form
+                                        && cc.damage > 0.0
+                                        && cc.slot == h.slot
+                                        && cc.hit_combat_ms == h.combat_ms
+                                        && h.program_index.is_none()
+                                }))
+                    });
+                    if already_covered_earlier_anchor {
+                        continue;
                     }
+                }
+                cue_min_slack = Some(0);
+                if !hit.missed_coverages.contains(&sp.buff_key) {
+                    hit.missed_coverages.push(sp.buff_key.clone());
+                }
+                // Charging anchors retain overlap diagnostics. Only a pool
+                // lost during the cast warrants a warning on a builder.
+                if !is_burst_or_ult && sp.category != BuffCategory::Pool {
+                    continue;
+                }
+                let entry = DroppedBuffEntry {
+                    hit_key: hit.hit_key.clone(),
+                    buff_key: sp.buff_key.clone(),
+                    expired_before_press: !active_at_press,
+                };
+                if !dropped_entries.contains(&entry) {
+                    dropped_entries.push(entry);
                 }
             }
         }
 
-        let slack = cue_min_slack.unwrap_or(5_000);
-        cue.slack_ms = slack;
-
-        let has_anchor = hits
-            .iter()
-            .any(|h| h.program_index == Some(cue.program_index) && h.is_anchor_hit);
-        if has_anchor && cue_min_slack.is_some() {
-            tightest_anchor_slack_ms =
-                Some(tightest_anchor_slack_ms.map_or(slack, |prev| prev.min(slack)));
+        cue.slack_ms = cue_min_slack;
+        let Some(slack) = cue_min_slack else { continue };
+        if has_anchor {
+            let tightest = if is_burst_or_ult {
+                &mut burst_or_ult_slack
+            } else {
+                &mut charge_anchor_slack
+            };
+            *tightest = Some(tightest.map_or(slack, |prev| prev.min(slack)));
         }
 
         if !dropped_entries.is_empty() {
@@ -219,47 +216,37 @@ pub fn audit_coverage_and_slack(
                 recommended_ms: tier.safety_margin_ms() as u32,
                 tier,
             };
-            // Hard Warn only when genuinely edge-clipping (< 150ms); wider tier cushions
-            // (Standard 400ms / Easy 1000ms) guide solver scoring smoothly and report Info if tight.
-            if slack < 150 {
+            let (code, severity) = if is_burst_or_ult && slack < 150 {
                 cue.coverage_warning = Some(warn.clone());
-                issues.push(AuditIssueReport {
-                    code: AuditIssueCode::TightCoverageSlack,
-                    severity: AuditSeverity::Warn,
-                    slot: Some(cue.slot),
-                    operator_id: Some(cue.operator_id.clone()),
-                    program_index: Some(cue.program_index),
-                    press_number: cue.press_number,
-                    action_key: Some(cue.action_key.clone()),
-                    block_reason: None,
-                    coverage_warning: Some(warn),
-                    limiting_cast: None,
-                    value_a: Some(slack as f64),
-                    value_b: Some(tier.safety_margin_ms() as f64),
-                });
+                (AuditIssueCode::TightCoverageSlack, AuditSeverity::Warn)
             } else {
-                issues.push(AuditIssueReport {
-                    code: AuditIssueCode::CoverageSlackInfo,
-                    severity: AuditSeverity::Info,
-                    slot: Some(cue.slot),
-                    operator_id: Some(cue.operator_id.clone()),
-                    program_index: Some(cue.program_index),
-                    press_number: cue.press_number,
-                    action_key: Some(cue.action_key.clone()),
-                    block_reason: None,
-                    coverage_warning: Some(warn),
-                    limiting_cast: None,
-                    value_a: Some(slack as f64),
-                    value_b: Some(tier.safety_margin_ms() as f64),
-                });
-            }
+                (AuditIssueCode::CoverageSlackInfo, AuditSeverity::Info)
+            };
+            issues.push(AuditIssueReport {
+                code,
+                severity,
+                slot: Some(cue.slot),
+                operator_id: Some(cue.operator_id.clone()),
+                program_index: Some(cue.program_index),
+                press_number: cue.press_number,
+                action_key: Some(cue.action_key.clone()),
+                block_reason: None,
+                coverage_warning: Some(warn),
+                limiting_cast: None,
+                value_a: Some(slack as f64),
+                value_b: Some(tier.safety_margin_ms() as f64),
+            });
         }
     }
 
     for cr in charge_reports {
-        if cr.status == ChargeStatusCode::Deficit {
+        if cr.status.is_shortfall() {
             issues.push(AuditIssueReport {
-                code: AuditIssueCode::ChargeDeficit,
+                code: if cr.status == ChargeStatusCode::Unreachable {
+                    AuditIssueCode::ChargeUnreachable
+                } else {
+                    AuditIssueCode::ChargeDeficit
+                },
                 severity: AuditSeverity::Warn,
                 slot: Some(cr.slot),
                 operator_id: Some(cr.operator_id.clone()),
@@ -270,7 +257,8 @@ pub fn audit_coverage_and_slack(
                 coverage_warning: None,
                 limiting_cast: Some(cr.limiting_cast),
                 value_a: Some(cr.actual_eff * 100.0),
-                value_b: Some(cr.required_eff * 100.0),
+                value_b: (cr.status == ChargeStatusCode::Deficit)
+                    .then_some(cr.required_eff * 100.0),
             });
         }
     }
@@ -292,11 +280,9 @@ pub fn audit_coverage_and_slack(
         });
     }
 
-    let final_slack = tightest_anchor_slack_ms.unwrap_or(2_500);
+    let tightest_anchor_slack_ms = burst_or_ult_slack.or(charge_anchor_slack);
     if issues.is_empty() && !cues.is_empty() {
-        let verified_anchor_coverage =
-            tightest_anchor_slack_ms.is_some() && !important_spans.is_empty();
-        if verified_anchor_coverage {
+        if let Some(final_slack) = tightest_anchor_slack_ms {
             issues.push(AuditIssueReport {
                 code: AuditIssueCode::HealthyWithCoverage,
                 severity: AuditSeverity::Info,
@@ -329,18 +315,21 @@ pub fn audit_coverage_and_slack(
         }
     }
 
-    (final_slack, issues)
+    (tightest_anchor_slack_ms, issues)
 }
 
 pub fn compare_manual_vs_benchmark(
     manual: &TierSolutionReport,
     bench: &TierSolutionReport,
 ) -> ProgramComparisonReport {
-    let delta_pct = if bench.elapsed_dps > 1e-6 {
-        ((manual.elapsed_dps - bench.elapsed_dps) / bench.elapsed_dps) * 100.0
-    } else {
-        0.0
+    let percent_change = |value: f64, baseline: f64| {
+        if baseline > 0.0 {
+            Some((value - baseline) / baseline * 100.0)
+        } else {
+            None
+        }
     };
+    let delta_pct = percent_change(manual.elapsed_dps, bench.elapsed_dps);
 
     let mut by_operator = Vec::new();
     for m_op in &manual.by_operator {
@@ -350,35 +339,30 @@ pub fn compare_manual_vs_benchmark(
             .find(|x| x.operator_id == m_op.operator_id);
         let b_dmg = b_op.map(|x| x.total_damage).unwrap_or(0.0);
         let b_ults = b_op.map(|x| x.ult_casts).unwrap_or(0);
-        let op_delta = if b_dmg > 1e-6 {
-            ((m_op.total_damage - b_dmg) / b_dmg) * 100.0
-        } else {
-            0.0
-        };
         by_operator.push(OperatorDiffRow {
             operator_id: m_op.operator_id.clone(),
             manual_damage: m_op.total_damage,
             benchmark_damage: b_dmg,
-            delta_pct: op_delta,
+            delta_pct: percent_change(m_op.total_damage, b_dmg),
             manual_ults: m_op.ult_casts,
             benchmark_ults: b_ults,
         });
     }
 
     let mut notes = Vec::new();
-    if delta_pct >= 0.5 {
+    if let Some(delta_pct) = delta_pct.filter(|&d| d >= 0.5) {
         notes.push(ComparisonNote::DpsHigher {
             delta_pct,
             manual_presses: manual.button_press_count,
             benchmark_presses: bench.button_press_count,
         });
-    } else if delta_pct <= -0.5 {
+    } else if let Some(delta_pct) = delta_pct.filter(|&d| d <= -0.5) {
         notes.push(ComparisonNote::DpsLower {
             delta_pct: -delta_pct,
             manual_sec: manual.elapsed_ms as f64 / 1000.0,
             benchmark_sec: bench.elapsed_ms as f64 / 1000.0,
         });
-    } else {
+    } else if delta_pct.is_some() || manual.elapsed_dps == 0.0 {
         notes.push(ComparisonNote::DpsEven);
     }
 

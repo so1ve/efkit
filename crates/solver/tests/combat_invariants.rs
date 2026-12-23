@@ -100,6 +100,8 @@ fn count_single_piece_misses(
                 let mut trial_sq = solved_sq.clone();
                 trial_sq[slot_idx].equip_ids[pos] = cand_id.clone();
                 let rep = combat::replay(&CombatReplayRequest {
+                    tier: None,
+                    resolved_roles: None,
                     squad: trial_sq,
                     target: target.clone(),
                     scenario,

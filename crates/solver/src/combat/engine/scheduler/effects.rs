@@ -1,6 +1,9 @@
-use crate::combat::api::{BuffCategory, BuffCoverageSpan, BuffScope, BuffStatKind};
+use crate::combat::api::{
+    BuffCategory, BuffCoverageSpan, BuffScope, BuffStatKind, DamageWindowEnd,
+};
 use crate::combat::engine::damage::{
-    DamageKind, FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage, upsert_buff,
+    BuffOrigin, DamageKind, FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage,
+    upsert_buff,
 };
 use crate::combat::engine::observers::SimObservers;
 use crate::combat::engine::reactions::{
@@ -14,8 +17,8 @@ use crate::combat::engine::world::{
     ActiveFieldInstance, DamagePoolInstance, MAX_SP_MILLI, OneShotSpRefundCoupon, WorldState,
 };
 use crate::combat::operators::{
-    BuffConsumeOn, BuffStackMode, CombatFact, EffectEmitter, EnergySourceTag, HitSkillKind,
-    PhysAnomalyKind, ShieldTarget, TargetAttachment, WorldEffect,
+    BuffConsumeOn, BuffStackMode, BuffTarget, CombatFact, EffectEmitter, ElemFilter,
+    EnergySourceTag, HitSkillKind, PhysAnomalyKind, ShieldTarget, TargetAttachment, WorldEffect,
 };
 
 use super::healing::Heal;
@@ -83,6 +86,7 @@ impl CastContext {
 
 pub(super) struct CueEffectBatch {
     pub(super) origin_slot: usize,
+    pub(super) press_slot: Option<u8>,
     pub(super) program_index: Option<usize>,
     pub(super) cast: CastContext,
     pub(super) pending_sp_convert_milli: i64,
@@ -92,21 +96,50 @@ pub(super) struct CueEffectBatch {
 #[derive(Clone, Copy)]
 struct EffectOrigin {
     slot_idx: usize,
+    trigger_slot: Option<u8>,
     cast: CastContext,
+}
+
+// Reaction helpers append directly to the fact list. Only traced runs need
+// the emitter of each fact for reporting the source of a combo prompt.
+#[derive(Default)]
+struct PendingFacts {
+    facts: Vec<CombatFact>,
+    sources: Vec<u8>,
 }
 
 impl<'a> SchedulerCtx<'a> {
     pub(super) fn broadcast_facts(
         &mut self,
         world: &mut WorldState,
-        mut pending_facts: Vec<CombatFact>,
+        source: Option<u8>,
+        facts: Vec<CombatFact>,
+        observers: &mut SimObservers<'_>,
+    ) {
+        self.dispatch_facts(
+            world,
+            PendingFacts {
+                facts,
+                sources: Vec::new(),
+            },
+            source,
+            observers,
+        );
+    }
+
+    fn dispatch_facts(
+        &mut self,
+        world: &mut WorldState,
+        mut pending_facts: PendingFacts,
+        source: Option<u8>,
         observers: &mut SimObservers<'_>,
     ) {
         let mut hops = 0u8;
-        while !pending_facts.is_empty() && hops < 8 {
+        while !pending_facts.facts.is_empty() && hops < 8 {
             hops += 1;
-            let batch: Vec<CombatFact> = std::mem::take(&mut pending_facts);
-            for fact in &batch {
+            let batch = std::mem::take(&mut pending_facts);
+            for (i, fact) in batch.facts.iter().enumerate() {
+                let emitter = batch.sources.get(i).copied().or(source);
                 if let CombatFact::LinkGained {
                     source_slot,
                     stacks,
@@ -119,10 +152,13 @@ impl<'a> SchedulerCtx<'a> {
                         key: format!("link_{}", clock.combat_ms),
                         buff_key: "link".to_owned(),
                         category: BuffCategory::Buff,
+                        damage_window_end: None,
                         scope: BuffScope::Team,
                         stat: BuffStatKind::Link,
                         owner_slot: Some(world.formation_slot(source_slot)),
                         element: None,
+                        elem_filter: ElemFilter::All,
+                        target: BuffTarget::AllAllies,
                         value: f64::from(stacks),
                         start_elapsed_ms: clock.elapsed_ms,
                         end_elapsed_ms: clock.elapsed_ms
@@ -131,7 +167,7 @@ impl<'a> SchedulerCtx<'a> {
                         end_combat_ms: world.link_expiries[0],
                     });
                 }
-                self.notify_listeners(world, fact, false, &mut pending_facts, observers);
+                self.notify_listeners(world, emitter, fact, false, &mut pending_facts, observers);
             }
         }
     }
@@ -139,9 +175,10 @@ impl<'a> SchedulerCtx<'a> {
     fn notify_listeners(
         &mut self,
         world: &mut WorldState,
+        source: Option<u8>,
         fact: &CombatFact,
         immediate: bool,
-        pending_facts: &mut Vec<CombatFact>,
+        pending_facts: &mut PendingFacts,
         observers: &mut SimObservers<'_>,
     ) {
         for listener_idx in 0..self.squad.len() {
@@ -173,6 +210,11 @@ impl<'a> SchedulerCtx<'a> {
                     world,
                     EffectOrigin {
                         slot_idx: listener_idx,
+                        trigger_slot: match *fact {
+                            CombatFact::Healed { source_slot, .. } => Some(source_slot),
+                            CombatFact::AttackEvaded { slot } => Some(slot),
+                            _ => source,
+                        },
                         cast: CastContext {
                             kind: field.map_or(HitSkillKind::Other, |f| f.cast_kind),
                             link_stacks: field.map_or(0, |f| f.link_stacks),
@@ -198,17 +240,18 @@ impl<'a> SchedulerCtx<'a> {
             if let (Some(pidx), Some(trace)) = (batch.program_index, observers.trace_mut()) {
                 let prev = (trace.active_program_index, trace.active_press_slot);
                 trace.active_program_index = Some(pidx);
-                trace.active_press_slot = Some(batch.origin_slot as u8);
+                trace.active_press_slot = batch.press_slot.or(Some(batch.origin_slot as u8));
                 Some(prev)
             } else {
                 None
             };
 
-        let mut pending_facts: Vec<CombatFact> = Vec::new();
+        let mut pending_facts = PendingFacts::default();
         self.apply_effect_batch(
             world,
             EffectOrigin {
                 slot_idx: batch.origin_slot,
+                trigger_slot: Some(batch.origin_slot as u8),
                 cast: batch.cast,
             },
             batch.effects,
@@ -235,8 +278,8 @@ impl<'a> SchedulerCtx<'a> {
             }
         }
 
-        if !pending_facts.is_empty() {
-            self.broadcast_facts(world, pending_facts, observers);
+        if !pending_facts.facts.is_empty() {
+            self.dispatch_facts(world, pending_facts, None, observers);
         }
 
         if let (Some((prev_prog, prev_slot)), Some(trace)) = (prev_trace_ctx, observers.trace_mut())
@@ -251,7 +294,7 @@ impl<'a> SchedulerCtx<'a> {
         world: &mut WorldState,
         origin: EffectOrigin,
         effects: Vec<WorldEffect>,
-        pending_facts: &mut Vec<CombatFact>,
+        queue: &mut PendingFacts,
         observers: &mut SimObservers<'_>,
     ) {
         let slot_idx = origin.slot_idx;
@@ -262,7 +305,8 @@ impl<'a> SchedulerCtx<'a> {
         }
 
         for fx in effects {
-            let first_fact = pending_facts.len();
+            let pending_facts = &mut queue.facts;
+            let first = pending_facts.len();
             match fx {
                 WorldEffect::SetGuard { until_ms } => self.guard_until_ms[slot_idx] = until_ms,
                 WorldEffect::DealPhysicalReaction { kind, hit } => {
@@ -632,7 +676,13 @@ impl<'a> SchedulerCtx<'a> {
                     world.grant_energy(slot_idx, self.squad, amount_milli, flat, source);
                 }
                 WorldEffect::ApplyBuff(req) => {
-                    upsert_buff(world, slot_idx as u8, &req, observers.trace_mut());
+                    upsert_buff(
+                        world,
+                        slot_idx as u8,
+                        BuffOrigin::Operator,
+                        &req,
+                        observers.trace_mut(),
+                    );
                     if req.stack_mode == BuffStackMode::Recalculate {
                         continue;
                     }
@@ -669,6 +719,7 @@ impl<'a> SchedulerCtx<'a> {
                                 && sp.owner_slot == Some(owner_fslot)
                                 && sp.end_combat_ms > now
                             {
+                                sp.damage_window_end = Some(DamageWindowEnd::Removal);
                                 sp.end_combat_ms = now;
                                 sp.end_elapsed_ms = world.clock.elapsed_ms;
                             }
@@ -693,10 +744,13 @@ impl<'a> SchedulerCtx<'a> {
                             key: format!("pool_{owner_fslot}_{now}"),
                             buff_key: key.to_string(),
                             category: BuffCategory::Pool,
+                            damage_window_end: Some(DamageWindowEnd::Expiry),
                             scope: BuffScope::Enemy,
                             stat: BuffStatKind::DamagePool,
                             owner_slot: Some(owner_fslot),
                             element: Some(self.squad[slot_idx].panel.report.element),
+                            elem_filter: ElemFilter::All,
+                            target: BuffTarget::Enemy,
                             value: rate,
                             start_elapsed_ms: world.clock.elapsed_ms,
                             end_elapsed_ms: world.clock.elapsed_ms + dur_combat_ms,
@@ -729,6 +783,7 @@ impl<'a> SchedulerCtx<'a> {
                                     && b.start_combat_ms == pool.opened_combat_ms
                             })
                         {
+                            sp.damage_window_end = Some(DamageWindowEnd::Removal);
                             sp.end_combat_ms = now;
                             sp.end_elapsed_ms = world.clock.elapsed_ms;
                         }
@@ -782,10 +837,13 @@ impl<'a> SchedulerCtx<'a> {
                             key: format!("{field_key_prefix}{now}"),
                             buff_key: key.to_string(),
                             category: BuffCategory::Field,
+                            damage_window_end: None,
                             scope: BuffScope::Team,
                             stat: BuffStatKind::Field,
                             owner_slot: Some(owner_fslot),
                             element: Some(self.squad[slot_idx].panel.report.element),
+                            elem_filter: ElemFilter::All,
+                            target: BuffTarget::AllAllies,
                             value: 1.0,
                             start_elapsed_ms: world.clock.elapsed_ms,
                             end_elapsed_ms: world.clock.elapsed_ms + dur_combat_ms,
@@ -797,6 +855,8 @@ impl<'a> SchedulerCtx<'a> {
                         exp,
                         6,
                         EventPayload::FieldExpiry {
+                            program_index: observers.active_program_index(),
+                            press_slot: observers.active_press_slot(),
                             owner_slot: slot_idx as u8,
                             key,
                             opened_combat_ms: now,
@@ -878,6 +938,7 @@ impl<'a> SchedulerCtx<'a> {
                 } => {
                     world.open_prompt_for_slot(
                         slot_idx as u8,
+                        origin.trigger_slot,
                         trigger,
                         dur_combat_ms,
                         consumed_stacks,
@@ -979,6 +1040,7 @@ impl<'a> SchedulerCtx<'a> {
                             slot: slot_idx as u8,
                             cue,
                             program_index: observers.active_program_index(),
+                            press_slot: observers.active_press_slot(),
                             cast: origin.cast,
                             opens_damage_pool: false,
                             pending_sp_convert_milli: 0,
@@ -1003,6 +1065,7 @@ impl<'a> SchedulerCtx<'a> {
                             slot: slot_idx as u8,
                             cue,
                             program_index: observers.active_program_index(),
+                            press_slot: observers.active_press_slot(),
                             cast: origin.cast,
                             opens_damage_pool: false,
                             pending_sp_convert_milli: 0,
@@ -1018,9 +1081,9 @@ impl<'a> SchedulerCtx<'a> {
                     let cast = self.finish_named_cue(slot_idx, timer_slot);
                     self.apply_effect_batch(
                         world,
-                        EffectOrigin { slot_idx, cast },
+                        EffectOrigin { cast, ..origin },
                         effects,
-                        pending_facts,
+                        queue,
                         observers,
                     );
                     continue; // Nested effects have already notified synchronous listeners.
@@ -1031,9 +1094,12 @@ impl<'a> SchedulerCtx<'a> {
                         self.named_timer_gen[slot_idx][tslot].wrapping_add(1);
                 }
             }
-            for i in first_fact..pending_facts.len() {
-                let fact = pending_facts[i].clone();
-                self.notify_listeners(world, &fact, true, pending_facts, observers);
+            if observers.trace_enabled() {
+                queue.sources.resize(pending_facts.len(), slot_idx as u8);
+            }
+            for i in first..queue.facts.len() {
+                let fact = queue.facts[i].clone();
+                self.notify_listeners(world, Some(slot_idx as u8), &fact, true, queue, observers);
             }
         }
 

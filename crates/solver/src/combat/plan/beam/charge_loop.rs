@@ -1006,41 +1006,44 @@ fn finish_checkpoints_with_burst_beam<'a>(
         TierKey::Easy => 6,
         TierKey::Standard | TierKey::Limit => 8,
     };
+    let full_ctx = RolloutCtx {
+        scenario: ctx.scenario,
+        tier: ctx.tier,
+        beam_width: burst_bw,
+        max_burst_steps: 10,
+        allowed_ult_mask: ctx.full_mask,
+        envelopes: ctx.envelopes,
+        calib: &ctx.calib,
+        policy_map: &ctx.policy_map,
+    };
+    let core_ctx = RolloutCtx {
+        beam_width: 6,
+        max_burst_steps: 9,
+        allowed_ult_mask: ctx.core_mask,
+        ..full_ctx
+    };
+    // Checkpoints are independent. Merge in beam order to preserve tie breaks.
+    let mut jobs = Vec::new();
+    for (i, cp) in selected_cps.iter().enumerate() {
+        jobs.push((cp, &full_ctx));
+        if ctx.core_mask != ctx.full_mask && i < 2 {
+            jobs.push((cp, &core_ctx));
+        }
+    }
+    let results = crate::par_map(&jobs, |&(cp, rollout)| {
+        run_rollout_burst_beam(cp.stepper.clone(), cp.steps.clone(), rollout)
+    });
     let mut all_completed = timed_terminals;
-    let mut best_per_cp: Vec<CompletedTrajectory> = Vec::with_capacity(selected_cps.len());
-    for (cp_idx, cp) in selected_cps.into_iter().enumerate() {
-        let full_ctx = RolloutCtx {
-            scenario: ctx.scenario,
-            tier: ctx.tier,
-            beam_width: burst_bw,
-            max_burst_steps: 10,
-            allowed_ult_mask: ctx.full_mask,
-            envelopes: ctx.envelopes,
-            calib: &ctx.calib,
-            policy_map: &ctx.policy_map,
-        };
-        let bursts = run_rollout_burst_beam(cp.stepper.clone(), cp.steps.clone(), &full_ctx);
-        if let Some(best_b) = bursts
-            .iter()
-            .max_by(|a, b| a.eval_score.total_cmp(&b.eval_score))
+    let mut best_per_cp = Vec::with_capacity(selected_cps.len());
+    for ((_, rollout), bursts) in jobs.into_iter().zip(results) {
+        if rollout.allowed_ult_mask == ctx.full_mask
+            && let Some(best) = bursts
+                .iter()
+                .max_by(|a, b| a.eval_score.total_cmp(&b.eval_score))
         {
-            best_per_cp.push(best_b.clone());
+            best_per_cp.push(best.clone());
         }
         all_completed.extend(bursts);
-        if ctx.core_mask != ctx.full_mask && cp_idx < 2 {
-            let core_ctx = RolloutCtx {
-                scenario: ctx.scenario,
-                tier: ctx.tier,
-                beam_width: 6,
-                max_burst_steps: 9,
-                allowed_ult_mask: ctx.core_mask,
-                envelopes: ctx.envelopes,
-                calib: &ctx.calib,
-                policy_map: &ctx.policy_map,
-            };
-            let sub_bursts = run_rollout_burst_beam(cp.stepper, cp.steps, &core_ctx);
-            all_completed.extend(sub_bursts);
-        }
     }
 
     let mut frontier = prune_pareto_trajectories(all_completed, 12, &ctx.zsp_forms);

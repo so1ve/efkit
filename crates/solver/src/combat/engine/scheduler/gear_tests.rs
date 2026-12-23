@@ -74,6 +74,7 @@ fn batch(s: &mut SimStepper<'_>, slot: usize, cast: CastContext, effects: Vec<Fx
         &mut s.world,
         CueEffectBatch {
             origin_slot: slot,
+            press_slot: Some(slot as u8),
             program_index: Some(0),
             cast,
             pending_sp_convert_milli: 0,

@@ -118,7 +118,7 @@ fn yvonne_device_freezes_only_at_detonation_and_p1_adds_two_ticks() {
         let team = compile(&[potential("yvonne", p)]);
         let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
         step.world
-            .open_prompt_for_slot(0, team[0].kit.combo_trigger(), 4000, 1, None);
+            .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
         let (sim, trace) = observed_cast(step, press(0, Combo));
         let times = hits(&trace, "yvonne_combo_tick");
         assert_eq!(times.len(), ticks);
@@ -240,7 +240,7 @@ fn lifeng_knockdown_bonus_has_a_cooldown_and_link_changes_the_last_hit() {
     for (delay, linked) in [(20499, true), (20500, false)] {
         let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
         step.world
-            .open_prompt_for_slot(0, team[0].kit.combo_trigger(), 4000, 1, None);
+            .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
         cast(&mut step, press(0, Combo));
         step.advance_by_combat_ms(delay);
         assert_eq!(step.world.link_stacks, u8::from(linked));
@@ -379,7 +379,7 @@ fn mimino_needs_control_and_detonates_after_focus_fire() {
     let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
     cast(&mut step, press(0, Battle));
     step.world
-        .open_prompt_for_slot(1, team[1].kit.combo_trigger(), 4000, 1, None);
+        .open_prompt_for_slot(1, None, team[1].kit.combo_trigger(), 4000, 1, None);
     cast(&mut step, press(1, Combo));
     step.advance_by_combat_ms(500);
     assert!(step.world.make_world_view(0, &team).target_slowed);
@@ -412,7 +412,7 @@ fn perlica_conduct_grants_p3_and_bounces_only_with_break_and_talent() {
         near(buff(&step.world, "perlica_p3_atk").unwrap(), 0.2);
         step.world.target.break_stacks = 1;
         step.world
-            .open_prompt_for_slot(0, team[0].kit.combo_trigger(), 4000, 1, None);
+            .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
         cast(&mut step, press(0, Combo));
         step.advance_by_combat_ms(300);
         assert_eq!(
@@ -803,7 +803,7 @@ fn snowshine_low_hp_healing_is_checked_per_recipient() {
         step.world.health_mut(i).missing_hp = amount;
     }
     step.world
-        .open_prompt_for_slot(0, team[0].kit.combo_trigger(), 4000, 1, None);
+        .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
     cast(&mut step, press(0, Combo));
     step.advance_by_combat_ms(240);
     let healed = |i: usize| {
