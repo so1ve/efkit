@@ -14,6 +14,14 @@ use super::buffs::{
 use super::static_squad::SquadSlotStatic;
 use super::{COLD_START_SP_MILLI, MAX_SP_MILLI, NATURAL_SP_PER_COMBAT_MS};
 
+fn clone_optional_box<T: Copy>(dest: &mut Option<Box<T>>, source: &Option<Box<T>>) {
+    if let (Some(dest), Some(source)) = (dest.as_deref_mut(), source.as_deref()) {
+        *dest = *source;
+    } else {
+        *dest = source.clone();
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpendIntervalAcc {
     pub start_milli: i64,
@@ -61,7 +69,7 @@ pub struct TacticalItemRuntime {
     pub recover_at_ms: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct SlotWorldState {
     pub local_state: LocalStateEnum,
     pub energy_milli: i64,
@@ -79,6 +87,48 @@ pub struct SlotWorldState {
     pub weapon_rt: WeaponLocalState,
     pub suit_rt: SuitLocalState,
     pub stats: SlotAccumStats,
+}
+
+impl Clone for SlotWorldState {
+    fn clone(&self) -> Self {
+        Self {
+            local_state: self.local_state.clone(),
+            energy_milli: self.energy_milli,
+            ult_cost_milli: self.ult_cost_milli,
+            energy_lock_until_ms: self.energy_lock_until_ms,
+            combo_cd_work_remain_x100: self.combo_cd_work_remain_x100,
+            combo_cd_rate_x100: self.combo_cd_rate_x100,
+            combo_cd_rate_until_ms: self.combo_cd_rate_until_ms,
+            ult_cd_until_ms: self.ult_cd_until_ms,
+            actor_busy_until_ms: self.actor_busy_until_ms,
+            spend_acc: self.spend_acc,
+            ult_intervals: self.ult_intervals.clone(),
+            combo_hit_pending: self.combo_hit_pending,
+            active_cast_kind: self.active_cast_kind,
+            weapon_rt: self.weapon_rt,
+            suit_rt: self.suit_rt,
+            stats: self.stats,
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        self.local_state.clone_from(&source.local_state);
+        self.energy_milli = source.energy_milli;
+        self.ult_cost_milli = source.ult_cost_milli;
+        self.energy_lock_until_ms = source.energy_lock_until_ms;
+        self.combo_cd_work_remain_x100 = source.combo_cd_work_remain_x100;
+        self.combo_cd_rate_x100 = source.combo_cd_rate_x100;
+        self.combo_cd_rate_until_ms = source.combo_cd_rate_until_ms;
+        self.ult_cd_until_ms = source.ult_cd_until_ms;
+        self.actor_busy_until_ms = source.actor_busy_until_ms;
+        self.spend_acc = source.spend_acc;
+        self.ult_intervals.clone_from(&source.ult_intervals);
+        self.combo_hit_pending = source.combo_hit_pending;
+        self.active_cast_kind = source.active_cast_kind;
+        self.weapon_rt = source.weapon_rt;
+        self.suit_rt = source.suit_rt;
+        self.stats = source.stats;
+    }
 }
 
 impl SlotWorldState {
@@ -274,7 +324,7 @@ pub struct Burning {
     pub enh_rate: f64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TargetWorldState {
     pub conditions: TargetConditions,
     pub enemy: Option<&'static CatalogEnemy>,
@@ -307,6 +357,72 @@ pub struct TargetWorldState {
     pub damage_pools: Vec<DamagePoolInstance>,
 }
 
+impl Clone for TargetWorldState {
+    fn clone(&self) -> Self {
+        Self {
+            conditions: self.conditions,
+            enemy: self.enemy,
+            finisher_ready: self.finisher_ready,
+            target_count: self.target_count,
+            def: self.def,
+            base_res: self.base_res,
+            poise_current: self.poise_current,
+            poise_max: self.poise_max,
+            stagger_until_ms: self.stagger_until_ms,
+            primary: self.primary,
+            secondary: self.secondary.clone(),
+            break_stacks: self.break_stacks,
+            burning: self.burning.clone(),
+            conduct_vuln: self.conduct_vuln,
+            corrupt_started_ms: self.corrupt_started_ms,
+            corrupt_initial: self.corrupt_initial,
+            corrupt_cap: self.corrupt_cap,
+            fracture_until_ms: self.fracture_until_ms,
+            fracture_vuln: self.fracture_vuln,
+            charging: self.charging,
+            interrupted: self.interrupted,
+            weaken_rate: self.weaken_rate,
+            weaken_until_ms: self.weaken_until_ms,
+            airborne_until_ms: self.airborne_until_ms,
+            immobilized_until_ms: self.immobilized_until_ms,
+            slowed_until_ms: self.slowed_until_ms.clone(),
+            attachments: self.attachments.clone(),
+            damage_pools: self.damage_pools.clone(),
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        self.conditions = source.conditions;
+        self.enemy = source.enemy;
+        self.finisher_ready = source.finisher_ready;
+        self.target_count = source.target_count;
+        self.def = source.def;
+        self.base_res = source.base_res;
+        self.poise_current = source.poise_current;
+        self.poise_max = source.poise_max;
+        self.stagger_until_ms = source.stagger_until_ms;
+        self.primary = source.primary;
+        clone_optional_box(&mut self.secondary, &source.secondary);
+        self.break_stacks = source.break_stacks;
+        clone_optional_box(&mut self.burning, &source.burning);
+        self.conduct_vuln = source.conduct_vuln;
+        self.corrupt_started_ms = source.corrupt_started_ms;
+        self.corrupt_initial = source.corrupt_initial;
+        self.corrupt_cap = source.corrupt_cap;
+        self.fracture_until_ms = source.fracture_until_ms;
+        self.fracture_vuln = source.fracture_vuln;
+        self.charging = source.charging;
+        self.interrupted = source.interrupted;
+        self.weaken_rate = source.weaken_rate;
+        self.weaken_until_ms = source.weaken_until_ms;
+        self.airborne_until_ms = source.airborne_until_ms;
+        self.immobilized_until_ms = source.immobilized_until_ms;
+        clone_optional_box(&mut self.slowed_until_ms, &source.slowed_until_ms);
+        self.attachments.clone_from(&source.attachments);
+        self.damage_pools.clone_from(&source.damage_pools);
+    }
+}
+
 impl TargetWorldState {
     pub fn can_attack(&self, now: u64) -> bool {
         self.stagger_until_ms <= now
@@ -337,7 +453,7 @@ pub struct Health {
     full_hp_guard_ready_ms: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct WorldState {
     // Ordinary dummy runs without incoming attacks or shields need no health storage.
     health: Option<Box<[Health; 4]>>,
@@ -364,6 +480,66 @@ pub struct WorldState {
     pub target: TargetWorldState,
     pub total_damage: f64,
     pub virtual_max_charge_eff: Option<[f64; 4]>,
+}
+
+impl Clone for WorldState {
+    fn clone(&self) -> Self {
+        Self {
+            health: self.health.clone(),
+            refunded_sp_milli: self.refunded_sp_milli,
+            link_stacks: self.link_stacks,
+            link_expiries: self.link_expiries,
+            clock: self.clock,
+            sp_milli: self.sp_milli,
+            sp_consumed_total_milli: self.sp_consumed_total_milli,
+            expected_extra_sp_milli: self.expected_extra_sp_milli,
+            sp_recovered_total_milli: self.sp_recovered_total_milli,
+            sp_overflow_total_milli: self.sp_overflow_total_milli,
+            base_controller_slot: self.base_controller_slot,
+            forced_controller: self.forced_controller,
+            slot_formation: self.slot_formation,
+            slot0_elem: self.slot0_elem,
+            slots: self.slots.clone(),
+            slot_count: self.slot_count,
+            tactical_items: self.tactical_items.clone(),
+            combo_prompts: self.combo_prompts,
+            buffs: self.buffs.clone(),
+            active_fields: self.active_fields.clone(),
+            sp_coupons: self.sp_coupons.clone(),
+            target: self.target.clone(),
+            total_damage: self.total_damage,
+            virtual_max_charge_eff: self.virtual_max_charge_eff,
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        clone_optional_box(&mut self.health, &source.health);
+        self.refunded_sp_milli = source.refunded_sp_milli;
+        self.link_stacks = source.link_stacks;
+        self.link_expiries = source.link_expiries;
+        self.clock = source.clock;
+        self.sp_milli = source.sp_milli;
+        self.sp_consumed_total_milli = source.sp_consumed_total_milli;
+        self.expected_extra_sp_milli = source.expected_extra_sp_milli;
+        self.sp_recovered_total_milli = source.sp_recovered_total_milli;
+        self.sp_overflow_total_milli = source.sp_overflow_total_milli;
+        self.base_controller_slot = source.base_controller_slot;
+        self.forced_controller = source.forced_controller;
+        self.slot_formation = source.slot_formation;
+        self.slot0_elem = source.slot0_elem;
+        for (slot, source) in self.slots.iter_mut().zip(&source.slots) {
+            slot.clone_from(source);
+        }
+        self.slot_count = source.slot_count;
+        clone_optional_box(&mut self.tactical_items, &source.tactical_items);
+        self.combo_prompts = source.combo_prompts;
+        self.buffs.clone_from(&source.buffs);
+        self.active_fields.clone_from(&source.active_fields);
+        self.sp_coupons.clone_from(&source.sp_coupons);
+        self.target.clone_from(&source.target);
+        self.total_damage = source.total_damage;
+        self.virtual_max_charge_eff = source.virtual_max_charge_eff;
+    }
 }
 
 impl WorldState {
@@ -404,7 +580,7 @@ impl WorldState {
     pub fn take_enemy_hit(
         &mut self,
         squad: &[SquadSlotStatic],
-        facts: &mut Vec<crate::combat::operators::CombatFact>,
+        facts: &mut crate::combat::operators::FactList,
     ) -> bool {
         use crate::combat::operators::{BuffStat, CombatFact};
         let slot = self.current_controller_slot();
@@ -537,15 +713,18 @@ impl WorldState {
             slot0_elem,
             slots,
             slot_count,
-            tactical_items: squad.iter().any(|s| s.tactical_item.is_some()).then(|| {
-                Box::new(std::array::from_fn(|i| TacticalItemRuntime {
-                    charges_left: squad
-                        .get(i)
-                        .and_then(|s| s.tactical_item)
-                        .map_or(0, |item| item.max_charges),
-                    ..TacticalItemRuntime::default()
-                }))
-            }),
+            tactical_items: squad
+                .iter()
+                .any(|s| s.panel.tactical_item.is_some())
+                .then(|| {
+                    Box::new(std::array::from_fn(|i| TacticalItemRuntime {
+                        charges_left: squad
+                            .get(i)
+                            .and_then(|s| s.panel.tactical_item)
+                            .map_or(0, |item| item.max_charges),
+                        ..TacticalItemRuntime::default()
+                    }))
+                }),
             combo_prompts: [None; 4],
             buffs: Vec::new(),
             active_fields: Vec::new(),
@@ -862,6 +1041,22 @@ impl WorldState {
             acc: sw.spend_acc,
             ult_cost_milli: sw.ult_cost_milli,
         });
+    }
+
+    pub fn enhanced_form_until_ms(
+        &self,
+        slot_idx: usize,
+        squad: &[SquadSlotStatic],
+    ) -> Option<u64> {
+        let sw = &self.active_slots()[slot_idx];
+        if sw.energy_lock_until_ms <= self.clock.combat_ms {
+            return None;
+        }
+        squad[slot_idx]
+            .kit
+            .attack_chain_spec(&sw.local_state, self.clock.combat_ms)
+            .is_enhanced_form
+            .then_some(sw.energy_lock_until_ms)
     }
 
     pub fn make_world_view<'a>(

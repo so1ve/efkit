@@ -7,13 +7,33 @@ use crate::combat::operators::{
     StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     sword_expiries: Box<[u64; 9]>,
     first_battle_done: bool,
     heal_ready_ms: u64,
     pub ult_expires_ms: u64,
     pub free_battle_ready: bool,
+}
+
+impl Clone for State {
+    fn clone(&self) -> Self {
+        Self {
+            sword_expiries: self.sword_expiries.clone(),
+            first_battle_done: self.first_battle_done,
+            heal_ready_ms: self.heal_ready_ms,
+            ult_expires_ms: self.ult_expires_ms,
+            free_battle_ready: self.free_battle_ready,
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        *self.sword_expiries = *source.sword_expiries;
+        self.first_battle_done = source.first_battle_done;
+        self.heal_ready_ms = source.heal_ready_ms;
+        self.ult_expires_ms = source.ult_expires_ms;
+        self.free_battle_ready = source.free_battle_ready;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -150,8 +170,8 @@ impl OperatorKit for Kit {
         ComboTriggerKind::FinalStrikePulseInflict
     }
 
-    fn attack_chain_spec(&self, state: &Self::State, view: WorldView<'_>) -> AttackChainSpec {
-        if state.ult_expires_ms > view.combat_ms {
+    fn attack_chain_spec(&self, state: &Self::State, now_ms: u64) -> AttackChainSpec {
+        if state.ult_expires_ms > now_ms {
             self.ult_chain
         } else {
             self.base_chain
@@ -247,7 +267,6 @@ impl OperatorKit for Kit {
             [(180, Cue::UltEnterForm)],
             ult_block,
         );
-        ult.can_off_field = false;
         ult.cue_hint_key = "";
         out.push(ult);
     }
@@ -417,9 +436,6 @@ impl OperatorKit for Kit {
                         self.ult_dur_ms,
                     )));
                 }
-                fx.emit(WorldEffect::SetForcedController {
-                    until_combat_ms: until,
-                });
                 fx.emit(WorldEffect::LockSelfEnergyGain {
                     until_combat_ms: until,
                 });

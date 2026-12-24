@@ -1,8 +1,11 @@
 use crate::combat::api::{
-    CombatError, CombatErrorCode, CombatSolveRequest, DerivedPolicyMeta, GearScope,
+    CombatError, CombatErrorCode, CombatSolveRequest, DerivedPolicyMeta, GearScope, SkillSlotKey,
     SlotLoadoutInput,
 };
 use crate::combat::build::domain::SlotChargeEnvelope;
+use crate::combat::build::domain::consumables::{
+    best_cdr_potion, best_single_tactical_item, max_potion_charge_bonus,
+};
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::build::roles::resolve_squad_roles;
 use crate::combat::catalog::CATALOG;
@@ -16,6 +19,7 @@ use crate::combat::plan::scenario_horizon_ms;
 #[derive(Clone)]
 pub(super) struct PreparedHypothesis {
     pub seed_squad: Vec<SquadSlotStatic>,
+    pub consumable_seeds: Vec<Vec<SquadSlotStatic>>,
     pub envelopes: [SlotChargeEnvelope; 4],
     pub seed_envelopes: [SlotChargeEnvelope; 4],
     pub ctrl_candidates: Vec<u8>,
@@ -52,6 +56,9 @@ impl<'a> SolveContext<'a> {
                     break;
                 }
                 prep.envelopes[dense] = hyp.universes[slot].as_ref().unwrap().incumbent_envelope;
+                if req.auto_consumables && !req.squad[slot].prebattle_potion_locked {
+                    expand_potion_envelope(&mut prep.envelopes[dense], max_potion_charge_bonus());
+                }
             }
         }
         Self {
@@ -61,6 +68,61 @@ impl<'a> SolveContext<'a> {
             squad_template: self.squad_template.clone(),
             hypotheses: self.hypotheses.clone(),
             prepared_hyps,
+        }
+    }
+
+    pub(super) fn enable_consumables(&mut self, req: &'a CombatSolveRequest) {
+        self.req = req;
+        let tactical = best_single_tactical_item();
+        let cdr = best_cdr_potion();
+        let charge_bonus = max_potion_charge_bonus();
+        for (hyp, prep) in self.hypotheses.iter().zip(&mut self.prepared_hyps) {
+            let mut inputs = hyp.seed_inputs.clone();
+            let mut tactical_changed = false;
+            for (dense, member) in prep.seed_squad.iter().enumerate() {
+                let slot = &mut inputs[member.slot as usize];
+                if !slot.prebattle_potion_locked {
+                    expand_potion_envelope(&mut prep.envelopes[dense], charge_bonus);
+                    if req.gear_scope == GearScope::LockedOnly {
+                        expand_potion_envelope(&mut prep.seed_envelopes[dense], charge_bonus);
+                    }
+                }
+                if !slot.tactical_item_locked
+                    && member.accepts_sp_convert
+                    && let Some(id) = tactical
+                {
+                    slot.tactical_item_id = Some(id.to_owned());
+                    tactical_changed = true;
+                }
+            }
+            if tactical_changed {
+                let panels = compute_squad_panels(&inputs);
+                prep.consumable_seeds.push(
+                    self.squad_template
+                        .instantiate_with_roles(&panels, &hyp.roles),
+                );
+            }
+            if let Some(id) = cdr {
+                let mut changed = false;
+                for member in &prep.seed_squad {
+                    let slot = &mut inputs[member.slot as usize];
+                    if !slot.prebattle_potion_locked
+                        && CATALOG.raw.operators[member.operator_id]
+                            .skill_cd(SkillSlotKey::Combo, slot.skill_levels[2])
+                            > 0.0
+                    {
+                        slot.prebattle_potion_id = Some(id.to_owned());
+                        changed = true;
+                    }
+                }
+                if changed {
+                    let panels = compute_squad_panels(&inputs);
+                    prep.consumable_seeds.push(
+                        self.squad_template
+                            .instantiate_with_roles(&panels, &hyp.roles),
+                    );
+                }
+            }
         }
     }
 
@@ -83,6 +145,9 @@ impl<'a> SolveContext<'a> {
             .iter()
             .map(|s| {
                 let mut c = s.clone();
+                if req.auto_consumables {
+                    clear_unlocked_consumables(&mut c);
+                }
                 if req.gear_scope != GearScope::LockedOnly
                     && !c.is_empty_slot()
                     && !c.equip_locked.iter().any(|&b| b)
@@ -138,6 +203,7 @@ impl<'a> SolveContext<'a> {
                 }
                 PreparedHypothesis {
                     seed_squad,
+                    consumable_seeds: Vec::new(),
                     envelopes,
                     seed_envelopes,
                     ctrl_candidates,
@@ -155,4 +221,18 @@ impl<'a> SolveContext<'a> {
             prepared_hyps,
         })
     }
+}
+
+pub(super) fn clear_unlocked_consumables(slot: &mut SlotLoadoutInput) {
+    if !slot.tactical_item_locked {
+        slot.tactical_item_id = None;
+    }
+    if !slot.prebattle_potion_locked {
+        slot.prebattle_potion_id = None;
+    }
+}
+
+fn expand_potion_envelope(envelope: &mut SlotChargeEnvelope, bonus: f64) {
+    envelope.max_eff += bonus;
+    envelope.max_3pc_eff += bonus;
 }

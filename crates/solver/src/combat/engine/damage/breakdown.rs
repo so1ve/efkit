@@ -74,7 +74,7 @@ pub(super) fn record_hit_trace(
         } else {
             press_slot == Some(ctx.slot_u8) && ctx.total_expected > bucket.primary_max_hit
         };
-        if want_bd {
+        if want_bd && !trace.audit_only {
             let bd = DamageBreakdownReport {
                 hit_key: ctx.hit.hit_key.to_string(),
                 element: ctx.hit.elem,

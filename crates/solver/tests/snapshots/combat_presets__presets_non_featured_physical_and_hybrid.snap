@@ -13,7 +13,7 @@ hybrid_laevatain_rossi_dream:
   standard:
     main_control: rossi
     cycle_kind: multi_charge_burst
-    charge_repeats: 3
+    charge_repeats: 2
     elapsed_sec: 28.1
     elapsed_dps_k: 62.1
     button_presses: 17
@@ -118,21 +118,21 @@ hybrid_z7_action_team:
   easy:
     main_control: akekuri
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
+    charge_repeats: 3
     elapsed_sec: 34.5
     elapsed_dps_k: 25.2
     button_presses: 14
   standard:
     main_control: akekuri
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
+    charge_repeats: 3
     elapsed_sec: 34.5
     elapsed_dps_k: 25.8
     button_presses: 14
   limit:
     main_control: akekuri
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
+    charge_repeats: 3
     elapsed_sec: 34.5
     elapsed_dps_k: 25.8
     button_presses: 14
@@ -164,22 +164,22 @@ hybrid_z7_action_team:
 phys_budget_mimino_purrchena:
   easy:
     main_control: purrchena
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
+    cycle_kind: sustained_loop
+    charge_repeats: 1
     elapsed_sec: 57.8
     elapsed_dps_k: 34.8
     button_presses: 21
   standard:
     main_control: purrchena
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
+    cycle_kind: sustained_loop
+    charge_repeats: 1
     elapsed_sec: 57.8
     elapsed_dps_k: 34.8
     button_presses: 21
   limit:
     main_control: purrchena
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
+    cycle_kind: sustained_loop
+    charge_repeats: 1
     elapsed_sec: 57.8
     elapsed_dps_k: 34.8
     button_presses: 21
@@ -219,7 +219,7 @@ phys_da_pan_mimino_slam:
   easy:
     main_control: pogranichnik
     cycle_kind: multi_charge_burst
-    charge_repeats: 4
+    charge_repeats: 3
     elapsed_sec: 55.1
     elapsed_dps_k: 43.4
     button_presses: 25
@@ -333,35 +333,35 @@ phys_endministrator_mimino_pogranichnik:
 phys_mifu_ember_fortress:
   easy:
     main_control: mifu
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
-    elapsed_sec: 56.8
-    elapsed_dps_k: 57.9
-    button_presses: 26
+    cycle_kind: sustained_loop
+    charge_repeats: 1
+    elapsed_sec: 58.9
+    elapsed_dps_k: 57.6
+    button_presses: 27
   standard:
     main_control: mifu
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
-    elapsed_sec: 56.8
-    elapsed_dps_k: 57.9
-    button_presses: 26
+    cycle_kind: sustained_loop
+    charge_repeats: 1
+    elapsed_sec: 58.9
+    elapsed_dps_k: 57.7
+    button_presses: 27
   limit:
     main_control: mifu
-    cycle_kind: multi_charge_burst
-    charge_repeats: 3
+    cycle_kind: sustained_loop
+    charge_repeats: 1
     elapsed_sec: 58.9
     elapsed_dps_k: 58.3
     button_presses: 27
   std_loadout:
     - "mifu: wpn_claym_0017 / suit_crush_fracture"
     - "pogranichnik: wpn_sword_0016 / suit_atb01"
-    - "lifeng: wpn_lance_0012 / suit_poise01"
-    - "ember: wpn_claym_0007 / suit_pulse_cryst01"
+    - "lifeng: wpn_lance_0012 / suit_phy01"
+    - "ember: wpn_claym_0007 / suit_atk02"
   std_mastery:
     - "mifu: attack > battle > ultimate = combo"
-    - "pogranichnik: ultimate = combo > battle"
-    - "lifeng: battle = combo > ultimate"
-    - "ember: none"
+    - "pogranichnik: ultimate > combo = battle"
+    - "lifeng: battle > combo > ultimate"
+    - "ember: ultimate"
   std_steps:
     - "#1 lifeng battle"
     - "#2 lifeng battle"
@@ -379,35 +379,36 @@ phys_mifu_ember_fortress:
     - "#14 pogranichnik combo"
     - "#15 lifeng battle"
     - "#16 lifeng combo"
-    - "#17 lifeng ultimate"
-    - "#18 pogranichnik ultimate"
-    - "#19 mifu mifu_s1"
-    - "#20 lifeng battle"
-    - "#21 mifu ultimate"
-    - "#22 mifu combo"
-    - "#23 mifu mifu_s2"
+    - "#17 pogranichnik ultimate"
+    - "#18 lifeng battle"
+    - "#19 mifu ultimate"
+    - "#20 lifeng ultimate"
+    - "#21 mifu combo"
+    - "#22 mifu mifu_s2"
+    - "#23 mifu mifu_s3"
     - "#24 pogranichnik combo"
-    - "#25 lifeng combo"
-    - "#26 mifu mifu_s3"
+    - "#25 ember ultimate"
+    - "#26 lifeng combo"
+    - "#27 lifeng battle"
 phys_mifu_lifeng_standard:
   easy:
     main_control: mifu
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
+    cycle_kind: sustained_loop
+    charge_repeats: 1
     elapsed_sec: 56.3
     elapsed_dps_k: 65.8
     button_presses: 30
   standard:
     main_control: mifu
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
+    cycle_kind: sustained_loop
+    charge_repeats: 1
     elapsed_sec: 56.5
     elapsed_dps_k: 68.5
     button_presses: 31
   limit:
     main_control: mifu
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
+    cycle_kind: sustained_loop
+    charge_repeats: 1
     elapsed_sec: 57.2
     elapsed_dps_k: 71.9
     button_presses: 32

@@ -61,7 +61,7 @@ fn spell_burst(
     slot: usize,
     squad: &[SquadSlotStatic],
     burst: (Elem, u8, f64),
-    facts: &mut Vec<CombatFact>,
+    facts: &mut crate::combat::operators::FactList,
     observers: &mut SimObservers<'_>,
 ) -> f64 {
     let (elem, stacks, rate) = burst;
@@ -89,7 +89,7 @@ fn spell_burst(
 }
 
 fn anomaly_facts(
-    facts: &mut Vec<CombatFact>,
+    facts: &mut crate::combat::operators::FactList,
     source_slot: u8,
     kind: ArtsAnomalyKind,
     levels: u8,
@@ -111,7 +111,7 @@ fn apply_status(
     slot: usize,
     squad: &[SquadSlotStatic],
     args: ArtsAnomalyArgs,
-    facts: &mut Vec<CombatFact>,
+    facts: &mut crate::combat::operators::FactList,
     observers: &mut SimObservers<'_>,
 ) {
     let now = world.clock.combat_ms;
@@ -179,7 +179,7 @@ pub fn trigger_forced_arts_anomaly(
     slot: usize,
     squad: &[SquadSlotStatic],
     args: ArtsAnomalyArgs,
-    facts: &mut Vec<CombatFact>,
+    facts: &mut crate::combat::operators::FactList,
     observers: &mut SimObservers<'_>,
 ) {
     if args.scope == TargetScope::SecondaryOnly {
@@ -229,7 +229,7 @@ pub fn apply_arts_infliction(
     slot: usize,
     squad: &[SquadSlotStatic],
     args: ApplyInflictionArgs,
-    facts: &mut Vec<CombatFact>,
+    facts: &mut crate::combat::operators::FactList,
     observers: &mut SimObservers<'_>,
 ) -> f64 {
     let ApplyInflictionArgs {
@@ -378,7 +378,7 @@ pub fn apply_arts_infliction(
 }
 
 fn infliction_facts(
-    facts: &mut Vec<CombatFact>,
+    facts: &mut crate::combat::operators::FactList,
     elem: Elem,
     outcome: InflictOutcome,
     primary: bool,
@@ -411,7 +411,7 @@ pub fn consume_arts_infliction(
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     args: ConsumeInflictionArgs,
-    pending_facts: &mut Vec<CombatFact>,
+    pending_facts: &mut crate::combat::operators::FactList,
     trace: Option<&mut TraceSink>,
 ) {
     let ConsumeInflictionArgs {
@@ -464,7 +464,7 @@ pub fn consume_arts_anomalies(
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     args: ConsumeAnomaliesArgs,
-    pending_facts: &mut Vec<CombatFact>,
+    pending_facts: &mut crate::combat::operators::FactList,
     mut trace: Option<&mut TraceSink>,
 ) {
     let now = world.clock.combat_ms;
@@ -555,7 +555,9 @@ mod tests {
             equip_locked: [false; 4],
             locked_suit_id: None,
             tactical_item_id: None,
+            tactical_item_locked: false,
             prebattle_potion_id: None,
+            prebattle_potion_locked: false,
             extra_atk_pct: 0.0,
             extra_elem_dmg: 0.0,
             extra_crit_rate: 0.0,
@@ -586,7 +588,7 @@ mod tests {
             conditions: Default::default(),
         };
         let mut w = WorldState::new(&squad, &target, ScenarioMode::Sustained, 0);
-        let mut facts = Vec::new();
+        let mut facts = crate::combat::operators::FactList::new();
         let xiranflow_stacks = |world: &mut WorldState| -> u8 {
             let now_ms = world.clock.combat_ms;
             let sw = &mut world.active_slots_mut()[0];

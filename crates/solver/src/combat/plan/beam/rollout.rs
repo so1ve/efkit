@@ -4,25 +4,27 @@ use crate::combat::api::{
     CueConditionKind, DerivedMovePolicyMode, InstructionActionKind, ResolvedRole, ScenarioMode,
     SectionKind, TargetInput,
 };
-use crate::combat::engine::scheduler::{SimStepper, SimulationResult};
+use crate::combat::engine::observers::SimObservers;
+use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::engine::world::{MAX_SP_MILLI, SquadSlotStatic};
 use crate::combat::operators::{MoveBlock, MoveList};
 
 use super::state::{
-    RawActionStep, SquadPotentialCalibration, estimate_controller_sp_per_sec, make_inflight_probes,
-    make_program_instruction, merge_probed_inflight_moves, missing_opening_setup_with_priority,
-    once_policy, squad_supports_plunge, used_in_burst,
+    RawActionStep, SquadPotentialCalibration, allows_burst_ultimate, copy_stepper,
+    estimate_controller_sp_per_sec, make_inflight_probes, merge_probed_inflight_moves,
+    missing_opening_setup_with_priority, once_policy, squad_supports_plunge, used_in_burst,
 };
 
 /// Detects slots whose Ultimate is an on-field takeover (`can_off_field == false`)
 /// purely from operator move metadata (zero hardcoded operator IDs or names).
-pub(super) fn detect_takeover_ult_slots(stepper: &SimStepper<'_>, n_slots: usize) -> [bool; 4] {
+pub(super) fn detect_takeover_ult_slots(
+    stepper: &SimStepper<'_>,
+    n_slots: usize,
+    list: &mut MoveList,
+) -> [bool; 4] {
     let mut out = [false; 4];
-    let mut list = MoveList {
-        items: Vec::with_capacity(8),
-    };
     for (i, flag) in out.iter_mut().enumerate().take(n_slots.min(4)) {
-        stepper.describe_slot_moves(i, false, &mut list);
+        stepper.describe_slot_moves(i, false, list);
         *flag = list
             .items
             .iter()
@@ -57,6 +59,21 @@ pub(super) fn active_takeover_window(
     None
 }
 
+pub(super) fn enhanced_form_until(
+    stepper: &SimStepper<'_>,
+    active_takeover: Option<(u8, u64)>,
+    slot_idx: usize,
+) -> Option<u64> {
+    active_takeover
+        .filter(|&(slot, _)| usize::from(slot) == slot_idx)
+        .map(|(_, until)| until)
+        .or_else(|| {
+            stepper
+                .world
+                .enhanced_form_until_ms(slot_idx, stepper.squad())
+        })
+}
+
 struct RolloutPickCfg<'a> {
     allowed_ult_mask: u8,
     include_plunge: bool,
@@ -68,15 +85,16 @@ struct RolloutPickCfg<'a> {
     tail: &'a [RawActionStep],
 }
 
-fn pick_rollout_step(
-    stepper: &SimStepper<'_>,
+fn pick_rollout_step<'a>(
+    stepper: &SimStepper<'a>,
     cfg: &RolloutPickCfg<'_>,
     move_scratch: &mut MoveList,
     probe_list: &mut MoveList,
+    probe_steppers: &mut [Option<SimStepper<'a>>; 2],
 ) -> Option<RawActionStep> {
     let squad = stepper.squad();
     let n_slots = squad.len().min(4);
-    let (mut probe_380, mut probe_950) = make_inflight_probes(stepper);
+    let probes = make_inflight_probes(stepper, probe_steppers);
 
     let mut best_cand: Option<(u8, RawActionStep)> = None;
     let consider = |prio: u8, step: RawActionStep, cur: &mut Option<(u8, RawActionStep)>| {
@@ -91,12 +109,13 @@ fn pick_rollout_step(
         || stepper.world.has_any_active_field();
 
     for (slot_idx, slot_static) in squad.iter().enumerate().take(n_slots) {
+        let active_enhanced_form = enhanced_form_until(stepper, cfg.active_takeover, slot_idx);
         stepper.describe_slot_moves(slot_idx, cfg.include_plunge, move_scratch);
         merge_probed_inflight_moves(
             slot_idx,
             cfg.include_plunge,
             move_scratch,
-            [&mut probe_380, &mut probe_950],
+            probes,
             probe_list,
         );
 
@@ -151,6 +170,13 @@ fn pick_rollout_step(
 
             match mv.action {
                 InstructionActionKind::Plunge | InstructionActionKind::Pickup => {
+                    if cfg
+                        .active_takeover
+                        .is_some_and(|(fc, _)| slot_idx as u8 != fc)
+                        && !is_pref
+                    {
+                        continue;
+                    }
                     if mv.block.is_none() || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })) {
                         consider(
                             if is_pref { 0 } else { 1 },
@@ -162,7 +188,11 @@ fn pick_rollout_step(
                 InstructionActionKind::UltimateP2 => match mv.block {
                     None | Some(MoveBlock::ActorBusy { .. }) => {
                         consider(
-                            0,
+                            if slot_static.role == ResolvedRole::PureSupport {
+                                5
+                            } else {
+                                0
+                            },
                             mk_step(
                                 InstructionActionKind::UltimateP2,
                                 CueConditionKind::OnReady,
@@ -197,6 +227,7 @@ fn pick_rollout_step(
                         continue;
                     }
                     if (cfg.allowed_ult_mask & (1u8 << slot_idx)) != 0
+                        && allows_burst_ultimate(stepper, slot_idx, mv)
                         && (mv.block.is_none()
                             || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })))
                     {
@@ -230,14 +261,11 @@ fn pick_rollout_step(
                         continue;
                     }
                     if mv.block.is_none() || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })) {
-                        let is_fc_self = cfg
-                            .active_takeover
-                            .is_some_and(|(fc, _)| slot_idx as u8 == fc);
                         let urgent_prompt = stepper
                             .world
                             .active_prompt_for_slot(slot_idx as u8)
                             .is_some_and(|p| p.remain_combat_ms <= 1_800);
-                        let prio = if is_fc_self {
+                        let prio = if active_enhanced_form.is_some() {
                             2
                         } else if urgent_prompt || form_opt.is_some() {
                             1
@@ -263,9 +291,6 @@ fn pick_rollout_step(
                         continue;
                     }
                     let is_derived_payoff = form_opt.is_some();
-                    let is_fc_slot = cfg
-                        .active_takeover
-                        .is_some_and(|(fc, _)| slot_idx as u8 == fc);
                     let low_cost_pool_prep = is_derived_payoff
                         && mv.sp_cost_milli > 0
                         && mv.sp_cost_milli <= 25_000
@@ -282,7 +307,7 @@ fn pick_rollout_step(
                             9
                         } else if is_pref {
                             1
-                        } else if is_fc_slot {
+                        } else if active_enhanced_form.is_some() {
                             3
                         } else if low_cost_pool_prep {
                             let pool_has_room = stepper.world.target.damage_pools.iter().any(|p| {
@@ -308,12 +333,12 @@ fn pick_rollout_step(
                                 &mut best_cand,
                             );
                         }
-                    } else if (in_special_window || has_horizon)
+                    } else if (in_special_window || active_enhanced_form.is_some() || has_horizon)
                         && mv.sp_cost_milli > 0
                         && cfg.step_iter
                             < if has_horizon {
                                 18
-                            } else if cfg.active_takeover.is_some() {
+                            } else if active_enhanced_form.is_some() {
                                 10
                             } else {
                                 8
@@ -324,7 +349,7 @@ fn pick_rollout_step(
                         {
                             continue;
                         }
-                        let can_fire_or_wait = if let Some((_, until)) = cfg.active_takeover {
+                        let can_fire_or_wait = if let Some(until) = active_enhanced_form {
                             matches!(
                                 mv.block,
                                 None | Some(MoveBlock::ActorBusy { .. })
@@ -340,7 +365,7 @@ fn pick_rollout_step(
                             mv.block.is_none() && stepper.world.sp_milli >= mv.sp_cost_milli
                         };
                         if can_fire_or_wait {
-                            let prio = if is_fc_slot {
+                            let prio = if active_enhanced_form.is_some() {
                                 3
                             } else if mv.block.is_none()
                                 || matches!(mv.block, Some(MoveBlock::ActorBusy { .. }))
@@ -378,24 +403,31 @@ fn pick_rollout_step(
 /// Fast deterministic base rollout policy `\pi_0` for completing a burst state in ~40 microseconds.
 /// Uses ZERO operator-specific heuristics: drains unlocked payoffs, remaining allowed Ultimates,
 /// active Combos, unlocked derived Battles, and high-value window Battles, then calls `finish()`.
-pub(super) fn rollout_burst_completion(
-    mut stepper: SimStepper<'_>,
+#[derive(Default)]
+pub(super) struct RolloutScratch<'a> {
+    stepper: Option<SimStepper<'a>>,
+    timed_trial: Option<SimStepper<'a>>,
+    probe_steppers: [Option<SimStepper<'a>>; 2],
+    move_scratch: MoveList,
+    probe_list: MoveList,
+    steps: Vec<RawActionStep>,
+}
+
+pub(super) fn rollout_burst_completion<'s, 'a>(
+    source: &SimStepper<'a>,
+    scratch: &'s mut RolloutScratch<'a>,
     allowed_ult_mask: u8,
     include_plunge: bool,
     tier_allows_pool_weave: bool,
     policy_map: &FxHashMap<&str, DerivedMovePolicyMode>,
     prefix: &[RawActionStep],
-) -> (SimulationResult, Vec<RawActionStep>) {
-    let mut roll_steps = Vec::with_capacity(8);
-    let mut move_scratch = MoveList {
-        items: Vec::with_capacity(8),
-    };
-    let mut probe_list = MoveList {
-        items: Vec::with_capacity(8),
-    };
+) -> (&'s SimStepper<'a>, &'s [RawActionStep]) {
+    let stepper = copy_stepper(&mut scratch.stepper, source);
+    let roll_steps = &mut scratch.steps;
+    roll_steps.clear();
     let squad = stepper.squad();
     let n_slots = squad.len().min(4);
-    let takeover_ult_slots = detect_takeover_ult_slots(&stepper, n_slots);
+    let takeover_ult_slots = detect_takeover_ult_slots(stepper, n_slots, &mut scratch.move_scratch);
 
     let max_iters = stepper
         .horizon_combat_ms()
@@ -407,8 +439,11 @@ pub(super) fn rollout_burst_completion(
         }
         stepper.flush_now();
 
-        let active_takeover =
-            active_takeover_window(&stepper, roll_steps.last(), &takeover_ult_slots);
+        let active_takeover = active_takeover_window(
+            stepper,
+            roll_steps.last().or_else(|| prefix.last()),
+            &takeover_ult_slots,
+        );
         let cfg = RolloutPickCfg {
             allowed_ult_mask,
             include_plunge,
@@ -417,21 +452,26 @@ pub(super) fn rollout_burst_completion(
             active_takeover,
             step_iter,
             prefix,
-            tail: &roll_steps,
+            tail: roll_steps,
         };
-        let Some(mut chosen) =
-            pick_rollout_step(&stepper, &cfg, &mut move_scratch, &mut probe_list)
-        else {
+        let Some(mut chosen) = pick_rollout_step(
+            stepper,
+            &cfg,
+            &mut scratch.move_scratch,
+            &mut scratch.probe_list,
+            &mut scratch.probe_steppers,
+        ) else {
             break;
         };
-        let inst = make_program_instruction(squad, &chosen, 0);
+        let inst = chosen.request(squad);
         if stepper.horizon_combat_ms().is_some() {
-            let mut trial = stepper.clone();
-            if !trial.step_instruction(step_iter, &inst, &mut move_scratch) || trial.any_blocked {
+            let trial = copy_stepper(&mut scratch.timed_trial, stepper);
+            if !trial.step_request(step_iter, &inst, &mut scratch.move_scratch) || trial.any_blocked
+            {
                 break;
             }
-            stepper = trial;
-        } else if !stepper.step_instruction(step_iter, &inst, &mut move_scratch)
+            std::mem::swap(stepper, trial);
+        } else if !stepper.step_request(step_iter, &inst, &mut scratch.move_scratch)
             || stepper.any_blocked
         {
             break;
@@ -440,7 +480,8 @@ pub(super) fn rollout_burst_completion(
         roll_steps.push(chosen);
     }
 
-    (stepper.finish(Vec::new()), roll_steps)
+    stepper.finish_in_place(&mut SimObservers::none());
+    (stepper, roll_steps)
 }
 
 fn run_cold_start_pilot<'a>(
@@ -561,8 +602,7 @@ fn run_cold_start_pilot<'a>(
             }
             continue;
         };
-        let inst = make_program_instruction(squad, &raw, 1);
-        if !cold_stepper.step_instruction(step_idx, &inst, &mut scratch)
+        if !cold_stepper.step_request(step_idx, &raw.request(squad), &mut scratch)
             && !cold_stepper.advance_until_next_decision_event(2_000)
         {
             break;
@@ -585,15 +625,25 @@ pub(super) fn calibrate_squad_potential(
 
     let mut base_hot = SimStepper::new(squad, target, ScenarioMode::HotBurst, None, ctrl_slot);
     base_hot.world.sp_milli = MAX_SP_MILLI;
-    let (full_res, _) =
-        rollout_burst_completion(base_hot, full_mask, include_plunge, true, policy_map, &[]);
-    let burst_total_dmg = full_res.world.total_damage.max(10_000.0);
+    let mut scratch = RolloutScratch::default();
+    let (full_res, _) = rollout_burst_completion(
+        &base_hot,
+        &mut scratch,
+        full_mask,
+        include_plunge,
+        true,
+        policy_map,
+        &[],
+    );
+    let full_damage = full_res.world.total_damage;
+    let burst_total_dmg = full_damage.max(10_000.0);
     let burst_sec = (full_res.world.clock.elapsed_ms.max(4_000) as f64) / 1000.0;
 
     // Quick cold-start pilot to estimate baseline Sustained DPS
     let cold_stepper = run_cold_start_pilot(squad, target, ctrl_slot, include_plunge);
     let (pilot_res, _) = rollout_burst_completion(
-        cold_stepper,
+        &cold_stepper,
+        &mut scratch,
         full_mask,
         include_plunge,
         true,
@@ -611,11 +661,17 @@ pub(super) fn calibrate_squad_potential(
         let mask_without = full_mask & !(1u8 << i);
         let mut sub_hot = SimStepper::new(squad, target, ScenarioMode::HotBurst, None, ctrl_slot);
         sub_hot.world.sp_milli = MAX_SP_MILLI;
-        let (sub_res, _) =
-            rollout_burst_completion(sub_hot, mask_without, include_plunge, true, policy_map, &[]);
+        let (sub_res, _) = rollout_burst_completion(
+            &sub_hot,
+            &mut scratch,
+            mask_without,
+            include_plunge,
+            true,
+            policy_map,
+            &[],
+        );
         let sub_sec = (sub_res.world.clock.elapsed_ms.max(4_000) as f64) / 1000.0;
-        let net_gain = (full_res.world.total_damage - sub_res.world.total_damage)
-            - ref_dps * (burst_sec - sub_sec);
+        let net_gain = (full_damage - sub_res.world.total_damage) - ref_dps * (burst_sec - sub_sec);
         let floor = match squad[i].role {
             ResolvedRole::PrimaryCore => burst_total_dmg * 0.25,
             ResolvedRole::SubCore => burst_total_dmg * 0.08,

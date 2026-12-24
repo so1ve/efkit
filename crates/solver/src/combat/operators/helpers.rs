@@ -5,7 +5,12 @@ use super::types::{AttackChainSpec, AttackStageSpec};
 
 #[inline]
 pub(crate) fn instruction_matches_operator(inst: &ProgramInstruction, op_id: &str) -> bool {
-    let id = inst.operator_id.trim();
+    instruction_id_matches_operator(&inst.operator_id, op_id)
+}
+
+#[inline]
+pub(crate) fn instruction_id_matches_operator(id: &str, op_id: &str) -> bool {
+    let id = id.trim();
     if id.is_empty() {
         return false;
     }

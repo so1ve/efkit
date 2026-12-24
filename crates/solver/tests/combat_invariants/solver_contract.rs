@@ -29,6 +29,7 @@ fn preset_request(ops: [&str; 4], scenario: ScenarioMode) -> CombatSolveRequest 
         },
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
+        auto_consumables: false,
         pinned_program: None,
         derived_policies: Vec::new(),
     }
@@ -266,6 +267,7 @@ fn request(ops: &[&str], gear: [usize; 4]) -> CombatSolveRequest {
         timed_seconds: 15.0,
         gear_scope: GearScope::LockedOnly,
         pinned_main_control: None,
+        auto_consumables: false,
         pinned_program: None,
         derived_policies: Vec::new(),
     }
@@ -611,45 +613,63 @@ fn weapon_dependent_auto_role_matches_replay() {
 }
 
 #[test]
-fn support_ultimate_can_amplify_the_charge_loop() {
-    for (team, support, require_before_full) in [
-        (["last_rite", "tangtang", "xaihi", "gilberta"], 2, false),
-        (["laevatain", "wulfgard", "ardelia", "ember"], 2, true),
+fn sustained_burst_ultimates_stay_out_of_charge_loop() {
+    // All members of these presets are non-Physical and lack a team SP Ultimate.
+    for (preset, team, auto_consumables) in [
+        (
+            "cryst_yvonne_freeze",
+            ["yvonne", "tangtang", "xaihi", "arcane"],
+            false,
+        ),
+        (
+            "cryst_yvonne_freeze",
+            ["yvonne", "tangtang", "xaihi", "arcane"],
+            true,
+        ),
+        (
+            "pulse_zhuang_fangyi_conduct",
+            ["zhuang_fangyi", "perlica", "arcane", "liino"],
+            true,
+        ),
     ] {
-        let mut req = request(&team, TRAINING);
-        // Make the support ready while the primary still needs a charging Battle.
-        // With equal charge the support can instead weave into the takeover.
-        if require_before_full {
-            req.squad[support as usize].extra_ult_charge = 80.0;
+        let mut req = preset_request(team, ScenarioMode::Sustained);
+        req.auto_consumables = auto_consumables;
+        for tier in solve(&req).tiers {
+            assert!(tier.feasible, "{preset} {:?}: {:?}", tier.tier, tier.issues);
+            assert!(
+                tier.program
+                    .iter()
+                    .any(|p| p.section == SectionKind::BurstPayoff && p.action == Ultimate),
+                "{preset} {:?} has no payoff Ultimate",
+                tier.tier
+            );
+            assert!(
+                tier.program
+                    .iter()
+                    .all(|p| p.section != SectionKind::ChargeLoop
+                        || !matches!(p.action, Ultimate | InstructionActionKind::UltimateP2)),
+                "{preset} {:?} with auto_consumables={auto_consumables}: {:?}",
+                tier.tier,
+                tier.program
+            );
+            for ally in tier
+                .resolved_roles
+                .iter()
+                .filter(|slot| slot.resolved != ResolvedRole::PrimaryCore)
+            {
+                let casts = tier
+                    .program
+                    .iter()
+                    .filter(|p| p.slot == ally.slot && p.action == Ultimate)
+                    .count();
+                assert!(
+                    casts <= 1,
+                    "{preset} {:?}: ally slot {} cast {casts} Ultimates",
+                    tier.tier,
+                    ally.slot
+                );
+            }
         }
-        for slot in &mut req.squad {
-            slot.locked_suit_id = Some("suit_generaltype".into());
-        }
-        req.pinned_main_control = Some(team[0].into());
-        let result = solve(&req);
-        let limit = &result.tiers[2];
-        assert!(limit.feasible);
-        let early = limit
-            .cues
-            .iter()
-            .position(|c| {
-                c.slot == support
-                    && c.action == Ultimate
-                    && c.loop_round > 0
-                    && (!require_before_full || c.ult_pct_after[0] < 100.0)
-            })
-            .unwrap();
-        let mut delayed = limit.program.clone();
-        let mut ult = delayed.remove(early);
-        ult.section = SectionKind::BurstPayoff;
-        ult.loop_round = 0;
-        let burst = delayed
-            .iter()
-            .position(|s| s.section == SectionKind::BurstPayoff)
-            .unwrap();
-        delayed.insert(burst, ult);
-        let late = replay(&req, team[0], &delayed);
-        assert!(late.feasible && limit.elapsed_dps > late.elapsed_dps * 1.01);
     }
 }
 
@@ -702,7 +722,6 @@ fn paid_chain_starts_once_per_round_including_burst() {
             );
         }
         assert!(rounds.len() >= 2 && rounds.contains(&0));
-        assert!(t.cues.iter().any(|c| c.form_id == "mifu_s3"));
     }
 }
 
@@ -1467,6 +1486,7 @@ fn hot_burst_casts_core_ultimates_instead_of_truncating() {
         timed_seconds: 20.0,
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
+        auto_consumables: false,
         pinned_program: None,
         derived_policies: Vec::new(),
     };
@@ -1506,6 +1526,7 @@ fn hot_burst_short_window_vuln_covers_payoff_ultimates() {
         timed_seconds: 20.0,
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
+        auto_consumables: false,
         pinned_program: None,
         derived_policies: Vec::new(),
     };

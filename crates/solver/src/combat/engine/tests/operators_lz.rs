@@ -103,7 +103,7 @@ fn yvonne_bomb_needs_an_aura_and_uses_the_catalog_heavy() {
         step.advance_by_combat_ms(400);
         let chain = team[0].kit.attack_chain_spec(
             &step.world.active_slots()[0].local_state,
-            step.world.make_world_view(0, &team),
+            step.world.clock.combat_ms,
         );
         assert_eq!(chain.stages[0].is_final_strike, elite > 0);
         if elite > 0 {

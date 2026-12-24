@@ -380,7 +380,10 @@ fn heavy_burden_requires_successful_knockdown_or_weaken_and_reduces_damage_for_o
         near(s.world.stat_bonus(0, BuffStat::DefensePct), 0.18);
         at(&mut s, 14999);
         s.world.target.conditions.enemy_hit_damage = Some(109);
-        assert!(s.world.take_enemy_hit(&t, &mut vec![]));
+        assert!(
+            s.world
+                .take_enemy_hit(&t, &mut crate::combat::operators::FactList::new())
+        );
         near(s.world.health(0).missing_hp, 100.0);
         at(&mut s, 15000);
         near(s.world.stat_bonus(0, BuffStat::DefensePct), 0.0);

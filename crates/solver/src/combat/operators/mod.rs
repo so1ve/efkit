@@ -42,7 +42,7 @@ pub(crate) trait OperatorKit: Sized {
 
     fn combo_trigger(&self) -> ComboTriggerKind;
 
-    fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec;
+    fn attack_chain_spec(&self, state: &Self::State, now_ms: u64) -> AttackChainSpec;
 
     fn incoming_modifiers(
         &self,

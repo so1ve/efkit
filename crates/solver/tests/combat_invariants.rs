@@ -55,7 +55,9 @@ fn mk_op(key: &str, role: RoleIntent) -> SlotLoadoutInput {
         equip_locked: [false; 4],
         locked_suit_id: None,
         tactical_item_id: None,
+        tactical_item_locked: false,
         prebattle_potion_id: None,
+        prebattle_potion_locked: false,
         extra_atk_pct: 0.0,
         extra_elem_dmg: 0.0,
         extra_crit_rate: 0.0,
@@ -182,6 +184,7 @@ fn assert_archetype_gear_optimality_and_monotonicity(
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     });
     let ms_k = tk.elapsed().as_secs_f64() * 1000.0;
@@ -195,6 +198,7 @@ fn assert_archetype_gear_optimality_and_monotonicity(
         gear_scope: GearScope::WeaponsAndEquips,
         pinned_main_control: None,
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     });
     let ms_w = tw.elapsed().as_secs_f64() * 1000.0;
@@ -251,6 +255,7 @@ fn test_pinned_si_locked_arcane_zero_one_piece_misses() {
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: Some("si".into()),
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     });
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -287,6 +292,7 @@ fn test_pinned_si_auto_roles_tangtang_wears_bonecrusher_suit() {
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: Some("si".into()),
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     });
     let ms = t0.elapsed().as_secs_f64() * 1000.0;

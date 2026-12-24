@@ -13,7 +13,7 @@ fn standard_attack_uses_catalog_stages_and_only_one_projectile_variant() {
         let step = SimStepper::new(&team, &target(), HotBurst, None, 0);
         let spec = team[0].kit.attack_chain_spec(
             &step.world.active_slots()[0].local_state,
-            step.world.make_world_view(0, &team),
+            step.world.clock.combat_ms,
         );
         assert_eq!(spec.stage_count, count, "{op}");
         let stages = &spec.stages[..usize::from(count)];
@@ -41,7 +41,7 @@ fn skill_final_strike_emits_one_impact_only_for_controller() {
     hit.hit_segments = 5;
     hit.is_final_strike = true;
     for slot in [1, 0] {
-        let mut facts = vec![];
+        let mut facts = crate::combat::operators::FactList::new();
         let mut trace = TraceSink::default();
         deal_hit_damage(
             &mut step.world,
@@ -118,7 +118,7 @@ fn alesh_freeze_energy_obeys_source_and_icd_and_only_consumption_unlocks_combo()
     let mut handle = |ms, fact| {
         let mut view = step.world.make_world_view(0, &team);
         view.combat_ms = ms;
-        let mut effects = vec![];
+        let mut effects = EffectList::new();
         team[0].kit.on_fact(
             &mut state,
             &fact,
@@ -267,6 +267,82 @@ fn arcane_first_ultimate_keeps_base_scale_and_amp_is_self_only() {
             );
         }
     }
+}
+
+#[test]
+fn arcane_locks_energy_and_blocks_first_ultimate_through_pending_second_ultimate() {
+    let team = arcane(false, 0);
+    let mut step = SimStepper::new(&team, &target(), HotBurst, None, 1);
+    let mut moves = MoveList::default();
+    assert!(step.step_instruction(0, &press(0, Ultimate), &mut moves));
+    step.advance_by_combat_ms(300);
+    let array_end = step.world.active_slots()[0].energy_lock_until_ms;
+    assert!(array_end > step.world.clock.combat_ms);
+
+    let assert_locked = |step: &mut SimStepper<'_>, moves: &mut MoveList| {
+        step.world
+            .grant_energy(0, &team, 10_000, true, EnergySourceTag::TalentFlat);
+        assert_eq!(step.world.effective_energy_milli(0), 0);
+        step.describe_slot_moves(0, false, moves);
+        let ult = moves.items.iter().find(|m| m.action == Ultimate).unwrap();
+        assert!(matches!(
+            ult.block,
+            Some(MoveBlock::AlreadyInStance {
+                key: "arcane_matrix"
+            })
+        ));
+    };
+    assert_locked(&mut step, &mut moves);
+
+    // Interrupt the opening attack chains so P2 remains pending after the array expires.
+    for i in 1..=2 {
+        step.advance_by_combat_ms(1_000);
+        assert!(step.step_instruction(i, &press(1, Battle), &mut moves));
+    }
+    step.advance_by_combat_ms(array_end - step.world.clock.combat_ms);
+    step.describe_slot_moves(0, false, &mut moves);
+    assert!(
+        moves
+            .items
+            .iter()
+            .any(|m| { m.action == InstructionActionKind::UltimateP2 && m.block.is_none() })
+    );
+    assert_locked(&mut step, &mut moves);
+
+    let lock_end = step.world.active_slots()[0].energy_lock_until_ms;
+    assert!(lock_end > array_end);
+    step.advance_by_combat_ms(lock_end - step.world.clock.combat_ms);
+    step.world
+        .grant_energy(0, &team, 10_000, true, EnergySourceTag::TalentFlat);
+    assert_eq!(step.world.effective_energy_milli(0), 10_000);
+    step.describe_slot_moves(0, false, &mut moves);
+    assert!(matches!(
+        moves
+            .items
+            .iter()
+            .find(|m| m.action == Ultimate)
+            .unwrap()
+            .block,
+        Some(MoveBlock::InsufficientEnergy { .. })
+    ));
+}
+
+#[test]
+fn arcane_second_ultimate_releases_energy_lock_on_its_cue() {
+    let team = arcane(false, 0);
+    let mut step = SimStepper::new(&team, &target(), HotBurst, None, 1);
+    let mut moves = MoveList::default();
+    assert!(step.step_instruction(0, &press(0, Ultimate), &mut moves));
+    let mut p2 = press(0, InstructionActionKind::UltimateP2);
+    p2.cue = CueConditionKind::AfterFinalStrike;
+    p2.cue_value = 2;
+    assert!(step.step_instruction(1, &p2, &mut moves));
+    let lock_end = step.world.active_slots()[0].energy_lock_until_ms;
+    step.advance_by_combat_ms(220);
+    assert!(step.world.clock.combat_ms < lock_end);
+    step.world
+        .grant_energy(0, &team, 10_000, true, EnergySourceTag::TalentFlat);
+    assert_eq!(step.world.effective_energy_milli(0), 10_000);
 }
 
 #[test]
@@ -743,7 +819,7 @@ fn gilberta_gravity_tracks_break_gain_and_consumption_and_heals_only_on_multiple
             &team,
             &HitOrder::new(Elem::Natural, 1.0, HitSkillKind::Battle, "battle", 0.0),
             DamageKind::Direct,
-            &mut vec![],
+            &mut crate::combat::operators::FactList::new(),
             &mut SimObservers::with_trace(&mut trace),
         );
         near(

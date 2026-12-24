@@ -181,8 +181,8 @@ impl OperatorKit for Kit {
         ComboTriggerKind::TargetBurningOrCorrupt
     }
 
-    fn attack_chain_spec(&self, state: &Self::State, view: WorldView<'_>) -> AttackChainSpec {
-        if state.twilight_expires_ms > view.combat_ms {
+    fn attack_chain_spec(&self, state: &Self::State, now_ms: u64) -> AttackChainSpec {
+        if state.twilight_expires_ms > now_ms {
             self.twilight_chain
         } else {
             self.base_chain

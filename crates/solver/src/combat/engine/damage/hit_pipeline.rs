@@ -23,7 +23,7 @@ pub fn apply_poise_and_check_stagger(
     source_slot: u8,
     squad: &[SquadSlotStatic],
     raw_poise: f64,
-    pending_facts: &mut Vec<CombatFact>,
+    pending_facts: &mut crate::combat::operators::FactList,
 ) {
     if raw_poise <= 0.0 {
         return;
@@ -95,7 +95,7 @@ pub fn deal_hit_damage(
     squad: &[SquadSlotStatic],
     hit: &HitOrder,
     kind: DamageKind,
-    pending_facts: &mut Vec<CombatFact>,
+    pending_facts: &mut crate::combat::operators::FactList,
     observers: &mut SimObservers<'_>,
 ) -> f64 {
     if hit.mult <= 0.0 && hit.flat_damage <= 0.0 {
@@ -347,7 +347,7 @@ pub fn settle_fixed_true_damage(
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     order: FixedTrueDamageOrder,
-    pending_facts: &mut Vec<CombatFact>,
+    pending_facts: &mut crate::combat::operators::FactList,
     observers: &mut SimObservers<'_>,
 ) -> f64 {
     if order.poise > 0.0 {

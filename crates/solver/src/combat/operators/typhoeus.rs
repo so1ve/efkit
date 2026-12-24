@@ -117,7 +117,7 @@ impl OperatorKit for Kit {
         ComboTriggerKind::RevelationEightStacks
     }
 
-    fn attack_chain_spec(&self, state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
+    fn attack_chain_spec(&self, state: &Self::State, _now_ms: u64) -> AttackChainSpec {
         let mut chain = self.attack_chain;
         if state.airborne_shots_left > 0 {
             chain.stage_count = 0;

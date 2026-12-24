@@ -5,6 +5,7 @@ mod rollout;
 mod state;
 
 pub use self::burst::{BurstPolishInput, polish_program_burst_on_squad};
+pub(super) use self::state::{BURST_LEAD_IN_MIN_PRIMARY_PROGRESS, primary_core_max_progress};
 pub use self::state::{SlotChargeEnvelope, SynthesizedProgram, squad_has_zero_sp_cancel_toggle};
 
 use crate::combat::api::{

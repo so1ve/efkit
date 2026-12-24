@@ -2,11 +2,12 @@ mod gear_contrib;
 mod stats;
 
 pub use self::gear_contrib::populate_panel_gear_contributions;
-pub(crate) use self::stats::{FastTuplePanel, SlotPreGearBase};
+pub(crate) use self::stats::{FastTuplePanel, SlotPreGearBase, resolve_active_suit};
 pub use self::stats::{collect_team_panel_auras, compute_single_slot_panel, compute_squad_panels};
 
 use crate::combat::api::{OperatorPanelReport, ResolvedRole};
 use crate::combat::equipment::suits::CompiledSuitPassive;
+use crate::combat::equipment::tactical_item::CompiledTacticalItem;
 use crate::combat::equipment::weapons::CompiledWeaponPassive;
 use crate::combat::operators::DiscoveredOpIdx;
 
@@ -24,6 +25,7 @@ pub struct CompiledSlotPanel {
     pub ult_cost_milli: i64,
     pub weapon_passive: CompiledWeaponPassive,
     pub suit_passive: CompiledSuitPassive,
+    pub tactical_item: Option<CompiledTacticalItem>,
 }
 
 impl CompiledSlotPanel {

@@ -103,7 +103,7 @@ impl OperatorKit for Kit {
         ComboTriggerKind::FinalStrikeCleanTarget
     }
 
-    fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
+    fn attack_chain_spec(&self, _state: &Self::State, _now_ms: u64) -> AttackChainSpec {
         self.attack_chain
     }
 

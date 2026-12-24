@@ -289,13 +289,33 @@ function generateRust() {
   lines.push("");
 
   // LocalStateEnum
-  lines.push("#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]");
+  lines.push("#[derive(Debug, Default, PartialEq, Eq, Hash)]");
   lines.push("pub(crate) enum LocalStateEnum {");
   lines.push("    #[default]");
   lines.push("    Empty,");
   for (const op of operators) {
     lines.push(`    ${op.pascal}(<${op.slug}::Kit as OperatorKit>::State),`);
   }
+  lines.push("}");
+  lines.push("");
+  lines.push("impl Clone for LocalStateEnum {");
+  lines.push("    fn clone(&self) -> Self {");
+  lines.push("        match self {");
+  lines.push("            Self::Empty => Self::Empty,");
+  for (const op of operators) {
+    lines.push(`            Self::${op.pascal}(state) => Self::${op.pascal}(state.clone()),`);
+  }
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
+  lines.push("    fn clone_from(&mut self, source: &Self) {");
+  lines.push("        match (self, source) {");
+  for (const op of operators) {
+    lines.push(`            (Self::${op.pascal}(state), Self::${op.pascal}(source)) => state.clone_from(source),`);
+  }
+  lines.push("            (dest, source) => *dest = source.clone(),");
+  lines.push("        }");
+  lines.push("    }");
   lines.push("}");
   lines.push("");
 
@@ -389,12 +409,12 @@ function generateRust() {
   lines.push("    }");
   lines.push("");
   lines.push(
-    "    pub(crate) fn attack_chain_spec(&self, state: &LocalStateEnum, view: WorldView<'_>) -> AttackChainSpec {"
+    "    pub(crate) fn attack_chain_spec(&self, state: &LocalStateEnum, now_ms: u64) -> AttackChainSpec {"
   );
   lines.push("        match (self, state) {");
   for (const op of operators) {
     lines.push(
-      `            (Self::${op.pascal}(k), LocalStateEnum::${op.pascal}(s)) => k.attack_chain_spec(s, view),`
+      `            (Self::${op.pascal}(k), LocalStateEnum::${op.pascal}(s)) => k.attack_chain_spec(s, now_ms),`
     );
   }
   lines.push('            _ => unreachable!("mismatched kit/state variant"),');

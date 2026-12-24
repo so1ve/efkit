@@ -101,6 +101,12 @@ pub struct SlotGearChoice {
     pub operator_id: String,
     pub weapon_id: String,
     pub equip_ids: [String; 4],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub tactical_item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub prebattle_potion_id: Option<String>,
     pub changed_weapon: bool,
     pub changed_equips: bool,
 }

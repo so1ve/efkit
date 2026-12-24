@@ -18,15 +18,19 @@ pub fn charge_target(required: f64, cushion: f64) -> f64 {
 }
 
 pub fn reserve_factor(charges: &[SlotChargeReport], cushion: f64) -> f64 {
-    let penalty = if cushion > 0.04 { 0.88_f64 } else { 0.94_f64 };
-    penalty.powi(
+    tight_charge_factor(
         charges
             .iter()
             .filter(|cr| cr.status == ChargeStatusCode::Tight)
-            .count() as i32,
+            .count() as u8,
+        cushion,
     )
 }
 
+pub fn tight_charge_factor(count: u8, cushion: f64) -> f64 {
+    let penalty = if cushion > 0.04 { 0.88_f64 } else { 0.94_f64 };
+    penalty.powi(i32::from(count))
+}
 fn required_eff(cost: i64, acc: &SpendIntervalAcc) -> Option<f64> {
     let needed = cost - acc.start_milli - acc.flat_milli;
     let base = acc.total_base_milli();
@@ -89,6 +93,55 @@ pub fn program_charge_reports(
     cushion: f64,
     require_primary_ult_closure: bool,
 ) -> Vec<SlotChargeReport> {
+    program_charge_intervals(
+        squad,
+        world,
+        program,
+        scenario,
+        cushion,
+        require_primary_ult_closure,
+    )
+    .map(|(s, sw, charge)| {
+        let acc = charge.acc;
+        SlotChargeReport {
+            slot: s.slot,
+            operator_id: s.operator_id.to_string(),
+            status: charge.status,
+            actual_eff: charge.actual_eff,
+            required_eff: charge.required_eff,
+            margin_pct_points: charge.margin_pct_points,
+            ult_cost: s.panel.report.effective_ult_cost,
+            ult_casts: sw.stats.ult_casts.min(255) as u8,
+            limiting_cast: charge.limiting_cast,
+            base_from_battle: acc.base_battle_milli as f64 / 1000.0,
+            base_from_combo: acc.base_combo_milli as f64 / 1000.0,
+            base_from_sp_convert: acc.base_sp_convert_milli as f64 / 1000.0,
+            flat_energy: acc.flat_milli as f64 / 1000.0,
+            tactical_item_energy: acc.tactical_item_milli as f64 / 1000.0,
+            tactical_item_uses: sw.stats.tactical_item_uses,
+            accepts_sp_convert: s.accepts_sp_convert,
+        }
+    })
+    .collect()
+}
+
+pub struct ChargeInterval<'a> {
+    pub status: ChargeStatusCode,
+    pub actual_eff: f64,
+    pub required_eff: f64,
+    margin_pct_points: f64,
+    limiting_cast: LimitingCastKind,
+    acc: &'a SpendIntervalAcc,
+}
+
+pub fn program_charge_intervals<'a>(
+    squad: &'a [SquadSlotStatic],
+    world: &'a WorldState,
+    program: &[ProgramInstruction],
+    scenario: ScenarioMode,
+    cushion: f64,
+    require_primary_ult_closure: bool,
+) -> impl Iterator<Item = (&'a SquadSlotStatic, &'a SlotWorldState, ChargeInterval<'a>)> + use<'a> {
     let needs_primary = require_primary_ult_closure
         && scenario == ScenarioMode::Sustained
         && !squad
@@ -109,75 +162,69 @@ pub fn program_charge_reports(
         }
     }
 
-    let mut reports = Vec::with_capacity(squad.len());
-    for (idx, s) in squad.iter().enumerate() {
-        let sw = &world.active_slots()[idx];
-        let actual_eff = s.panel.report.ult_charge_eff;
-        let scheduled_ults = scheduled[idx];
-        let blocked = sw.ult_intervals.iter().any(|iv| iv.blocked);
-        let hot_start = scenario == ScenarioMode::HotBurst
-            && scheduled_ults <= 1
-            && sw.ult_intervals.len() <= 1
-            && !blocked;
-        let (acc, limiting_cast, required) = if hot_start {
-            (&sw.spend_acc, LimitingCastKind::HotStartFirst, Some(1.0))
-        } else if let Some((iv, req)) = limiting_completed_interval(sw) {
-            (
-                &iv.acc,
-                LimitingCastKind::NthCast {
-                    cast_number: iv.cast_number,
-                },
-                req,
-            )
-        } else if scheduled_ults > 0 || (needs_primary && s.role == ResolvedRole::PrimaryCore) {
-            (
-                &sw.spend_acc,
-                LimitingCastKind::FirstCycle,
-                required_eff(sw.ult_cost_milli, &sw.spend_acc),
-            )
-        } else {
-            (&sw.spend_acc, LimitingCastKind::None, Some(1.0))
-        };
+    squad
+        .iter()
+        .zip(world.active_slots())
+        .zip(scheduled)
+        .map(move |((s, sw), scheduled_ults)| {
+            let actual_eff = s.panel.report.ult_charge_eff;
+            let blocked = sw.ult_intervals.iter().any(|iv| iv.blocked);
+            let hot_start = scenario == ScenarioMode::HotBurst
+                && scheduled_ults <= 1
+                && sw.ult_intervals.len() <= 1
+                && !blocked;
+            let (acc, limiting_cast, required) = if hot_start {
+                (&sw.spend_acc, LimitingCastKind::HotStartFirst, Some(1.0))
+            } else if let Some((iv, req)) = limiting_completed_interval(sw) {
+                (
+                    &iv.acc,
+                    LimitingCastKind::NthCast {
+                        cast_number: iv.cast_number,
+                    },
+                    req,
+                )
+            } else if scheduled_ults > 0 || (needs_primary && s.role == ResolvedRole::PrimaryCore) {
+                (
+                    &sw.spend_acc,
+                    LimitingCastKind::FirstCycle,
+                    required_eff(sw.ult_cost_milli, &sw.spend_acc),
+                )
+            } else {
+                (&sw.spend_acc, LimitingCastKind::None, Some(1.0))
+            };
 
-        let margin = required.map(|r| (actual_eff - r) * 100.0);
-        let status = match (limiting_cast, required) {
-            (_, None) => ChargeStatusCode::Unreachable,
-            (LimitingCastKind::HotStartFirst, _) => ChargeStatusCode::HotStartFull,
-            (LimitingCastKind::None, _) => ChargeStatusCode::NoTarget,
-            _ if blocked
-                || scheduled_ults > sw.stats.ult_casts as usize
-                || margin.is_some_and(|m| m < -0.05) =>
-            {
-                ChargeStatusCode::Deficit
-            }
-            (LimitingCastKind::FirstCycle, _) => ChargeStatusCode::NoTarget,
-            (_, Some(req))
-                if cushion > 0.0
-                    && req > 1.0005
-                    && actual_eff + 1e-4 < charge_target(req, cushion) =>
-            {
-                ChargeStatusCode::Tight
-            }
-            _ => ChargeStatusCode::Surplus,
-        };
-        reports.push(SlotChargeReport {
-            slot: s.slot,
-            operator_id: s.operator_id.to_string(),
-            status,
-            actual_eff,
-            required_eff: required.unwrap_or_default(),
-            margin_pct_points: margin.unwrap_or_default(),
-            ult_cost: s.panel.report.effective_ult_cost,
-            ult_casts: sw.stats.ult_casts.min(255) as u8,
-            limiting_cast,
-            base_from_battle: acc.base_battle_milli as f64 / 1000.0,
-            base_from_combo: acc.base_combo_milli as f64 / 1000.0,
-            base_from_sp_convert: acc.base_sp_convert_milli as f64 / 1000.0,
-            flat_energy: acc.flat_milli as f64 / 1000.0,
-            tactical_item_energy: acc.tactical_item_milli as f64 / 1000.0,
-            tactical_item_uses: sw.stats.tactical_item_uses,
-            accepts_sp_convert: s.accepts_sp_convert,
-        });
-    }
-    reports
+            let margin = required.map(|r| (actual_eff - r) * 100.0);
+            let status = match (limiting_cast, required) {
+                (_, None) => ChargeStatusCode::Unreachable,
+                (LimitingCastKind::HotStartFirst, _) => ChargeStatusCode::HotStartFull,
+                (LimitingCastKind::None, _) => ChargeStatusCode::NoTarget,
+                _ if blocked
+                    || scheduled_ults > sw.stats.ult_casts as usize
+                    || margin.is_some_and(|m| m < -0.05) =>
+                {
+                    ChargeStatusCode::Deficit
+                }
+                (LimitingCastKind::FirstCycle, _) => ChargeStatusCode::NoTarget,
+                (_, Some(req))
+                    if cushion > 0.0
+                        && req > 1.0005
+                        && actual_eff + 1e-4 < charge_target(req, cushion) =>
+                {
+                    ChargeStatusCode::Tight
+                }
+                _ => ChargeStatusCode::Surplus,
+            };
+            (
+                s,
+                sw,
+                ChargeInterval {
+                    status,
+                    actual_eff,
+                    required_eff: required.unwrap_or_default(),
+                    margin_pct_points: margin.unwrap_or_default(),
+                    limiting_cast,
+                    acc,
+                },
+            )
+        })
 }

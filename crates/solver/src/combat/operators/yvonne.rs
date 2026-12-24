@@ -144,10 +144,10 @@ impl OperatorKit for Kit {
         ComboTriggerKind::FinalStrikeFrozenTarget
     }
 
-    fn attack_chain_spec(&self, state: &Self::State, view: WorldView<'_>) -> AttackChainSpec {
-        if state.shooter_expires_ms > view.combat_ms {
+    fn attack_chain_spec(&self, state: &Self::State, now_ms: u64) -> AttackChainSpec {
+        if state.shooter_expires_ms > now_ms {
             let mut spec = self.shooter_volley_chain;
-            if view.combat_ms + u64::from(spec.stages[0].hit_offset_combat_ms)
+            if now_ms + u64::from(spec.stages[0].hit_offset_combat_ms)
                 >= state.shooter_expires_ms - 650
             {
                 spec.stage_count = 0;

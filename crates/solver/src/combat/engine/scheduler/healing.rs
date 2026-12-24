@@ -17,7 +17,7 @@ impl SchedulerCtx<'_> {
         &self,
         world: &mut WorldState,
         heal: Heal,
-        facts: &mut Vec<CombatFact>,
+        facts: &mut crate::combat::operators::FactList,
         observers: &mut SimObservers<'_>,
     ) {
         let Heal {
@@ -63,7 +63,7 @@ impl SchedulerCtx<'_> {
         world: &mut WorldState,
         healer: usize,
         event: SupportEvent,
-        facts: &mut Vec<CombatFact>,
+        facts: &mut crate::combat::operators::FactList,
         observers: &mut SimObservers<'_>,
     ) {
         let recipient = world.current_controller_slot() as usize;
@@ -107,7 +107,7 @@ impl SchedulerCtx<'_> {
     pub(super) fn after_enemy_damage(
         &self,
         world: &mut WorldState,
-        facts: &mut Vec<CombatFact>,
+        facts: &mut crate::combat::operators::FactList,
         observers: &mut SimObservers<'_>,
     ) {
         let recipient = world.current_controller_slot();

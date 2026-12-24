@@ -2,6 +2,7 @@ pub mod hooks;
 pub mod state;
 mod suit_kits;
 pub mod suits;
+pub mod tactical_item;
 mod weapon_hit;
 mod weapon_kits;
 pub mod weapons;

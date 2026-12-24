@@ -49,6 +49,7 @@ pub struct StepDamageBucket {
 
 #[derive(Clone, Debug, Default)]
 pub struct TraceSink {
+    pub audit_only: bool,
     pub active_program_index: Option<usize>,
     pub burning_program_index: Option<usize>,
     pub active_press_slot: Option<u8>,

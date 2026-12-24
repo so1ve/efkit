@@ -40,7 +40,7 @@ export type CombatSolveRequest = { squad: Array<SlotLoadoutInput>, target: Targe
 /**
  * If present, optimizes unlocked gear specifically for this pinned manual program.
  */
-pinnedProgram?: Array<ProgramInstruction>, };
+pinnedProgram?: Array<ProgramInstruction>, autoConsumables: boolean, };
 
 export type CombatSolveResponse = { ok: boolean, error?: CombatError, tiers: Array<TierSolutionReport>, pinnedSolution?: TierSolutionReport, derivedPolicies: Array<DerivedPolicyMeta>, simsEvaluated: number, searchComplete: boolean, };
 
@@ -112,7 +112,7 @@ export type GearStatContributionReport = { key: string, order: number, isPercent
 
 export type HitTickReport = { elapsedMs: number, combatMs: number, slot: number, operatorId: string, programIndex: number | null, hitKey: string, element: Elem, damage: number, isAnchorHit: boolean, isFinalStrike: boolean, isReaction: boolean, isFixedTrueDmg: boolean, activeCoverages: Array<string>, missedCoverages: Array<string>, };
 
-export type HoldKind = "max_stacks" | "pool_settle" | "custom_duration" | "end_takeover";
+export type HoldKind = "max_stacks" | "pool_settle" | "custom_duration";
 
 export type HudBadgeSpec = { slot: number, operatorId: string, element: Elem, badgeKey: string, iconSlot: string, stacks?: number, maxStacks?: number, secondaryStacks?: number, remainSec?: number, totalSec?: number, value?: number, };
 
@@ -188,9 +188,9 @@ export type SkillSlotKey = "attack" | "battle" | "combo" | "ultimate";
 
 export type SlotChargeReport = { slot: number, operatorId: string, status: ChargeStatusCode, actualEff: number, requiredEff: number, marginPctPoints: number, ultCost: number, ultCasts: number, limitingCast: LimitingCastKind, baseFromBattle: number, baseFromCombo: number, baseFromSpConvert: number, flatEnergy: number, tacticalItemEnergy: number, tacticalItemUses: number, acceptsSpConvert: boolean, };
 
-export type SlotGearChoice = { slot: number, operatorId: string, weaponId: string, equipIds: [string, string, string, string], changedWeapon: boolean, changedEquips: boolean, };
+export type SlotGearChoice = { slot: number, operatorId: string, weaponId: string, equipIds: [string, string, string, string], tacticalItemId?: string, prebattlePotionId?: string, changedWeapon: boolean, changedEquips: boolean, };
 
-export type SlotLoadoutInput = { operatorId: string, level: number, elite: number, potential: number, skillLevels: [number, number, number, number], weaponId: string, weaponLevel: number, weaponRanks: [number, number, number], equipIds: [string, string, string, string], equipForge: number, roleIntent: RoleIntent, weaponLocked: boolean, lockedSuitId?: string, tacticalItemId?: string, prebattlePotionId?: string, equipLocked: [boolean, boolean, boolean, boolean], extraAtkPct: number, extraElemDmg: number, extraCritRate: number, extraCritDmg: number, extraUltCharge: number, extraArtsIntensity: number, };
+export type SlotLoadoutInput = { operatorId: string, level: number, elite: number, potential: number, skillLevels: [number, number, number, number], weaponId: string, weaponLevel: number, weaponRanks: [number, number, number], equipIds: [string, string, string, string], equipForge: number, roleIntent: RoleIntent, weaponLocked: boolean, lockedSuitId?: string, tacticalItemId?: string, tacticalItemLocked: boolean, prebattlePotionId?: string, prebattlePotionLocked: boolean, equipLocked: [boolean, boolean, boolean, boolean], extraAtkPct: number, extraElemDmg: number, extraCritRate: number, extraCritDmg: number, extraUltCharge: number, extraArtsIntensity: number, };
 
 export type SlotRoleReport = { slot: number, operatorId: string, intent: RoleIntent, resolved: ResolvedRole, badge?: RoleBadgeKey, comboTrigger: ComboTriggerKind, };
 

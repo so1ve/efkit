@@ -1,10 +1,10 @@
 use crate::combat::api::{
-    ActorActionSpan, CinematicSpan, ComboTriggerKind, CueConditionKind, InstructionActionKind,
-    MoveBlockReason, ProgramInstruction, TargetStateReq,
+    ActorActionSpan, CinematicSpan, ComboTriggerKind, CueConditionKind, HoldKind,
+    InstructionActionKind, MoveBlockReason, ProgramInstruction, TargetStateReq,
 };
 use crate::combat::engine::observers::{ExecutedCueRecord, SimObservers};
 use crate::combat::engine::reactions::on_skill_cast_start;
-use crate::combat::engine::world::{SquadSlotStatic, WorldState};
+use crate::combat::engine::world::{NATURAL_SP_PER_COMBAT_MS, SquadSlotStatic, WorldState};
 use crate::combat::operators::{
     HitSkillKind, InlineCues, MoveBlock, MoveDescriptor, MoveList, MoveTacticalRole,
 };
@@ -12,6 +12,32 @@ use crate::combat::operators::{
 use super::effects::CastContext;
 use super::hold::{snapshot_covered_buffs, snapshot_enemy_badges, snapshot_ult_pct};
 use super::stepper::{EventPayload, SchedulerCtx, SimStepper};
+
+pub(crate) struct StepRequest<'a> {
+    pub slot: u8,
+    pub operator_id: &'a str,
+    pub action: InstructionActionKind,
+    pub form_id: Option<&'a str>,
+    pub cue: CueConditionKind,
+    pub cue_value: u8,
+    pub hold_kind: Option<HoldKind>,
+    pub hold_ms: Option<u32>,
+}
+
+impl<'a> From<&'a ProgramInstruction> for StepRequest<'a> {
+    fn from(inst: &'a ProgramInstruction) -> Self {
+        Self {
+            slot: inst.slot,
+            operator_id: &inst.operator_id,
+            action: inst.action,
+            form_id: inst.form_id.as_deref(),
+            cue: inst.cue,
+            cue_value: inst.cue_value,
+            hold_kind: inst.hold_kind,
+            hold_ms: inst.hold_ms,
+        }
+    }
+}
 
 pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveDescriptor {
     let is_ctrl = world.current_controller_slot() as usize == slot_idx;
@@ -38,6 +64,7 @@ pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveD
         elem_hint: None,
         sp_cost_milli: 0,
         spends_ult_energy: false,
+        fuels_charge_loop: false,
         consumes_combo_prompt: false,
         starts_combo_cd_ms: None,
         starts_ult_cd_ms: None,
@@ -65,7 +92,7 @@ fn find_matching_move(
     world: &WorldState,
     squad: &[SquadSlotStatic],
     slot_idx: usize,
-    inst: &ProgramInstruction,
+    inst: &StepRequest<'_>,
     list: &mut MoveList,
 ) -> Option<MoveDescriptor> {
     if inst.action == InstructionActionKind::Plunge {
@@ -78,7 +105,7 @@ fn find_matching_move(
         .kit
         .describe_moves(&world.active_slots()[slot_idx].local_state, view, list);
 
-    let raw_form = inst.form_id.as_deref().unwrap_or("").trim();
+    let raw_form = inst.form_id.unwrap_or("").trim();
     let is_explicit_derived =
         !raw_form.is_empty() && !matches!(raw_form, "battle" | "combo" | "ult");
     if is_explicit_derived {
@@ -152,7 +179,7 @@ fn check_cue_condition(
     ctx: &SchedulerCtx<'_>,
     slot_idx: usize,
     mv_opt: Option<&MoveDescriptor>,
-    inst: &ProgramInstruction,
+    inst: &StepRequest<'_>,
     baseline_final_strikes: u32,
     list: &mut MoveList,
 ) -> Option<MoveBlockReason> {
@@ -227,6 +254,14 @@ const fn default_action_key(action: InstructionActionKind) -> &'static str {
     }
 }
 
+// Unscheduled readiness thresholds were observed on the 50 ms input
+// cadence. Jump directly to that sample so existing programs keep their
+// press times. Scheduled events can still wake the resolver earlier.
+const fn sample_wait_ms(wait_ms: u64) -> u64 {
+    const INPUT_SAMPLE_MS: u64 = 50;
+    wait_ms.div_ceil(INPUT_SAMPLE_MS) * INPUT_SAMPLE_MS
+}
+
 impl<'a> SimStepper<'a> {
     pub fn step_instruction(
         &mut self,
@@ -244,6 +279,25 @@ impl<'a> SimStepper<'a> {
         move_scratch: &mut MoveList,
         observers: &mut SimObservers<'_>,
     ) -> bool {
+        self.step_request_observed(prog_idx, &inst.into(), move_scratch, observers)
+    }
+
+    pub(crate) fn step_request(
+        &mut self,
+        prog_idx: usize,
+        inst: &StepRequest<'_>,
+        move_scratch: &mut MoveList,
+    ) -> bool {
+        self.step_request_observed(prog_idx, inst, move_scratch, &mut SimObservers::none())
+    }
+
+    fn step_request_observed(
+        &mut self,
+        prog_idx: usize,
+        inst: &StepRequest<'_>,
+        move_scratch: &mut MoveList,
+        observers: &mut SimObservers<'_>,
+    ) -> bool {
         let squad = self.ctx.squad;
         let horizon_combat_ms = self.ctx.horizon_combat_ms;
         self.last_derived_policy = None;
@@ -256,7 +310,10 @@ impl<'a> SimStepper<'a> {
                 let fb_op = squad
                     .iter()
                     .find(|s| {
-                        crate::combat::operators::instruction_matches_operator(inst, s.operator_id)
+                        crate::combat::operators::instruction_id_matches_operator(
+                            inst.operator_id,
+                            s.operator_id,
+                        )
                     })
                     .or_else(|| squad.iter().find(|s| s.slot == inst.slot));
                 trace.cue_records.push(ExecutedCueRecord {
@@ -264,10 +321,10 @@ impl<'a> SimStepper<'a> {
                     resolved_slot: fb_op.map(|s| s.slot).unwrap_or(inst.slot),
                     operator_id: fb_op
                         .map(|s| s.operator_id.to_string())
-                        .unwrap_or_else(|| inst.operator_id.clone()),
+                        .unwrap_or_else(|| inst.operator_id.to_owned()),
                     action_key: "blocked_horizon".to_string(),
                     variant_key: Some("blocked_horizon".to_string()),
-                    form_id: inst.form_id.clone().unwrap_or_default(),
+                    form_id: inst.form_id.unwrap_or_default().to_owned(),
                     icon_kind: "hold".to_string(),
                     cue_hint_key: "blocked_horizon".to_string(),
                     cue_hint_sec: None,
@@ -295,8 +352,14 @@ impl<'a> SimStepper<'a> {
 
         let slot_idx = squad
             .iter()
-            .position(|s| {
-                crate::combat::operators::instruction_matches_operator(inst, s.operator_id)
+            .position(|s| s.operator_id == inst.operator_id)
+            .or_else(|| {
+                squad.iter().position(|s| {
+                    crate::combat::operators::instruction_id_matches_operator(
+                        inst.operator_id,
+                        s.operator_id,
+                    )
+                })
             })
             .or_else(|| squad.iter().position(|s| s.slot == inst.slot));
 
@@ -306,7 +369,7 @@ impl<'a> SimStepper<'a> {
                 trace.cue_records.push(ExecutedCueRecord {
                     press_number: None,
                     resolved_slot: inst.slot,
-                    operator_id: inst.operator_id.clone(),
+                    operator_id: inst.operator_id.to_owned(),
                     action_key: "blocked_missing_operator".to_string(),
                     variant_key: Some("blocked_missing_operator".to_string()),
                     form_id: String::new(),
@@ -330,7 +393,7 @@ impl<'a> SimStepper<'a> {
                     enemy_badges: snapshot_enemy_badges(&self.world),
                     covered_buffs: Vec::new(),
                     blocked_reason: Some(MoveBlockReason::OperatorNotInSquad {
-                        operator_id: inst.operator_id.clone(),
+                        operator_id: inst.operator_id.to_owned(),
                     }),
                 });
             }
@@ -359,7 +422,7 @@ impl<'a> SimStepper<'a> {
     fn wait_and_resolve_move(
         &mut self,
         slot_idx: usize,
-        inst: &ProgramInstruction,
+        inst: &StepRequest<'_>,
         move_scratch: &mut MoveList,
         observers: &mut SimObservers<'_>,
     ) -> Result<MoveDescriptor, (Option<MoveBlockReason>, Option<&'static str>)> {
@@ -386,7 +449,6 @@ impl<'a> SimStepper<'a> {
         let is_explicit_derived_battle = inst.action == InstructionActionKind::Battle
             && inst
                 .form_id
-                .as_deref()
                 .is_some_and(|f| !f.trim().is_empty() && f.trim() != "battle");
 
         loop {
@@ -403,6 +465,33 @@ impl<'a> SimStepper<'a> {
             let input_ready = now_el >= self.ctx.next_input_ready_elapsed_ms;
             let actor_ready = now_cb >= self.world.active_slots()[slot_idx].actor_busy_until_ms;
 
+            // Ordinary battles cannot fail early while an event-based cue is pending.
+            // Traced replays also sample the move for a blocked cue's diagnostic label.
+            let waiting_for_combat_event = inst.action == InstructionActionKind::Battle
+                && !is_explicit_derived_battle
+                && match inst.cue {
+                    CueConditionKind::AfterFinalStrike => {
+                        self.ctx.final_strikes_completed
+                            < baseline_fs + u32::from(inst.cue_value.max(1))
+                    }
+                    CueConditionKind::AtInflictStacks => {
+                        self.world.target.primary.inflict_stacks < inst.cue_value.clamp(1, 4)
+                    }
+                    CueConditionKind::AtBreakStacks => {
+                        self.world.target.break_stacks < inst.cue_value.clamp(1, 4)
+                    }
+                    _ => false,
+                };
+            if !trace_enabled
+                && (!input_ready || !actor_ready || waiting_for_combat_event)
+                && now_cb < deadline_cb
+                && self
+                    .ctx
+                    .advance_to_next_event(&mut self.world, deadline_cb, observers)
+            {
+                continue;
+            }
+
             let mv_opt = find_matching_move(&self.world, squad, slot_idx, inst, move_scratch);
             if let Some(ref mv) = mv_opt {
                 last_seen_key = Some(mv.action_key);
@@ -417,6 +506,7 @@ impl<'a> SimStepper<'a> {
                 move_scratch,
             );
 
+            let mut wake_at = deadline_cb;
             if input_ready && actor_ready {
                 if let Some(mv) = mv_opt
                     && mv.block.is_none()
@@ -444,8 +534,7 @@ impl<'a> SimStepper<'a> {
 
                 let pending_active = self.ctx.has_pending_active_cues();
 
-                if is_explicit_derived_battle && !pending_active && now_cb >= wait_started_cb + 420
-                {
+                if is_explicit_derived_battle && !pending_active {
                     let waiting_sp_or_cd = matches!(
                         mv_opt.as_ref().and_then(|m| m.block),
                         Some(
@@ -456,8 +545,12 @@ impl<'a> SimStepper<'a> {
                         )
                     );
                     if !waiting_sp_or_cd {
-                        chosen_move = Err(mk_err(MoveBlockReason::PrerequisiteNotMet));
-                        break;
+                        let cap = wait_started_cb + 420;
+                        if now_cb >= cap {
+                            chosen_move = Err(mk_err(MoveBlockReason::PrerequisiteNotMet));
+                            break;
+                        }
+                        wake_at = wake_at.min(now_cb + sample_wait_ms(cap - now_cb));
                     }
                 }
 
@@ -525,6 +618,9 @@ impl<'a> SimStepper<'a> {
                             chosen_move = Err(mk_err(MoveBlockReason::PrerequisiteNotMet));
                             break;
                         }
+                        wake_at = wake_at.min(
+                            now_cb + sample_wait_ms(wait_started_cb + max_fast_cap_ms - now_cb),
+                        );
                     }
                 }
 
@@ -552,11 +648,42 @@ impl<'a> SimStepper<'a> {
                 }
             }
 
-            if now_cb >= deadline_cb
-                || !self
-                    .ctx
-                    .step_forward_until_next_tick(&mut self.world, deadline_cb, observers)
+            let block = mv_opt.as_ref().and_then(|m| m.block);
+            let wake_after = match block {
+                Some(MoveBlock::InsufficientSp { required_milli }) => {
+                    let deficit = (required_milli - self.world.sp_milli).max(1) as u64;
+                    sample_wait_ms(deficit.div_ceil(NATURAL_SP_PER_COMBAT_MS as u64))
+                }
+                Some(
+                    MoveBlock::SkillCooldown {
+                        remain_combat_ms, ..
+                    }
+                    | MoveBlock::StanceSwitchCooldown { remain_combat_ms }
+                    | MoveBlock::ActorBusy { remain_combat_ms },
+                ) => sample_wait_ms(remain_combat_ms.max(1)),
+                // A form can change when a kit-local timer expires. This is
+                // also possible on another slot when waiting for a P2.
+                Some(MoveBlock::AlreadyInStance { .. } | MoveBlock::NeedsPriorState { .. }) => 50,
+                None if mv_opt.is_none() => 50,
+                _ => u64::MAX,
+            };
+            let wake_after = if inst.cue == CueConditionKind::AfterP2Open && cue_err.is_some() {
+                wake_after.min(50)
+            } else {
+                wake_after
+            };
+            // An expired prompt can make the combo's fast cap binding
+            // while the skill is still on cooldown.
+            if inst.action == InstructionActionKind::Combo
+                && let Some(prompt) = self.world.active_prompt_for_slot(slot_idx as u8)
             {
+                wake_at = wake_at.min(now_cb + sample_wait_ms(prompt.remain_combat_ms.max(1)));
+            }
+            if !self.ctx.advance_to_next_event(
+                &mut self.world,
+                wake_at.min(now_cb.saturating_add(wake_after)),
+                observers,
+            ) {
                 if inst.action == InstructionActionKind::Ultimate
                     && self.world.effective_energy_milli(slot_idx)
                         < self.world.active_slots()[slot_idx].ult_cost_milli
@@ -582,7 +709,7 @@ impl<'a> SimStepper<'a> {
     fn record_blocked_instruction(
         &mut self,
         slot_idx: usize,
-        inst: &ProgramInstruction,
+        inst: &StepRequest<'_>,
         (reason_opt, last_seen_key): (Option<MoveBlockReason>, Option<&'static str>),
         observers: &mut SimObservers<'_>,
     ) {
@@ -597,7 +724,7 @@ impl<'a> SimStepper<'a> {
                 operator_id: squad[slot_idx].operator_id.to_string(),
                 action_key: fallback_key.to_string(),
                 variant_key: None,
-                form_id: inst.form_id.clone().unwrap_or_default(),
+                form_id: inst.form_id.unwrap_or_default().to_owned(),
                 icon_kind: match inst.action {
                     InstructionActionKind::Battle => "battle",
                     InstructionActionKind::Combo => "combo",
@@ -640,8 +767,6 @@ impl<'a> SimStepper<'a> {
     ) {
         let squad = self.ctx.squad;
         self.button_press_count += 1;
-        self.last_instruction_was_takeover_ult =
-            mv.action == InstructionActionKind::Ultimate && !mv.can_off_field;
         let press_el = self.world.clock.elapsed_ms;
         let press_cb = self.world.clock.combat_ms;
         let sp_before = (self.world.sp_milli as f64) / 1000.0;

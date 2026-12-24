@@ -78,7 +78,7 @@ fn batch(s: &mut SimStepper<'_>, slot: usize, cast: CastContext, effects: Vec<Fx
             program_index: Some(0),
             cast,
             pending_sp_convert_milli: 0,
-            effects,
+            effects: effects.into(),
         },
         &mut SimObservers::with_trace(&mut trace),
     );
@@ -115,7 +115,7 @@ fn probe(s: &SimStepper<'_>, slot: usize, kind: HitSkillKind, elem: Elem) -> Dam
         s.squad(),
         &hit(elem, kind),
         DamageKind::Direct,
-        &mut vec![],
+        &mut crate::combat::operators::FactList::new(),
         &mut SimObservers::with_trace(&mut trace),
     );
     trace.step_buckets.remove(0).primary_breakdown.unwrap()

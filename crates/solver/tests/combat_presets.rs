@@ -98,7 +98,9 @@ fn mk_slot(
         equip_locked: [false; 4],
         locked_suit_id: None,
         tactical_item_id: None,
+        tactical_item_locked: false,
         prebattle_potion_id: None,
+        prebattle_potion_locked: false,
         extra_atk_pct: 0.0,
         extra_elem_dmg: 0.0,
         extra_crit_rate: 0.0,
@@ -125,7 +127,9 @@ fn empty_slot() -> SlotLoadoutInput {
         equip_locked: [false; 4],
         locked_suit_id: None,
         tactical_item_id: None,
+        tactical_item_locked: false,
         prebattle_potion_id: None,
+        prebattle_potion_locked: false,
         extra_atk_pct: 0.0,
         extra_elem_dmg: 0.0,
         extra_crit_rate: 0.0,
@@ -205,6 +209,7 @@ fn build_preset_req(preset: &RawPresetDef, gear_scope: GearScope) -> CombatSolve
         gear_scope,
         pinned_main_control: None,
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     }
 }
@@ -375,6 +380,7 @@ fn solve_offmeta(
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     };
     let resp = combat::solve(&req);
@@ -514,12 +520,18 @@ fn solve_non_featured_group(prefixes: &[&str]) -> BTreeMap<String, PresetSnapsho
         let (_easy, std, _lim) = assert_preset_solve_clean(&req.squad, &resp, &preset.id);
 
         if preset.id == "pulse_zhuang_fangyi_arclight" {
-            let r1_cues: Vec<&CueInstructionReport> = std
+            let charge = std
                 .sections
                 .iter()
                 .find(|s| s.kind == SectionKind::ChargeLoop)
-                .unwrap()
-                .round_program_indices[0]
+                .unwrap();
+            assert!(
+                charge
+                    .round_program_indices
+                    .iter()
+                    .all(|round| round.len() >= 2)
+            );
+            let r1_cues: Vec<&CueInstructionReport> = charge.round_program_indices[0]
                 .iter()
                 .map(|&p_idx| std.cues.iter().find(|c| c.program_index == p_idx).unwrap())
                 .collect();
@@ -1040,6 +1052,17 @@ fn test_scenarios_locks_and_derived_forbid() {
     let timed_res = combat::solve(&timed_req);
     assert!(timed_res.ok, "{:?}", timed_res.error);
     assert!(timed_res.tiers[1].total_damage > 100_000.0);
+    for tier in &timed_res.tiers {
+        assert_eq!(tier.cycle_kind, CycleSummaryKind::Timed);
+        assert!(tier.charge_repeat_count <= 1);
+        assert!(!tier.has_tail_variation);
+        assert!(
+            tier.program
+                .iter()
+                .filter(|inst| inst.section == SectionKind::ChargeLoop)
+                .all(|inst| inst.loop_round == 1)
+        );
+    }
 
     let mut no_plunge_req =
         build_preset_req(preset_by_id("cryst_si_last_rite"), GearScope::KeepWeapons);
@@ -1077,6 +1100,7 @@ fn test_scenarios_locks_and_derived_forbid() {
         gear_scope: GearScope::WeaponsAndEquips,
         pinned_main_control: None,
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     };
     let dual_res = combat::solve(&dual_req);
@@ -1099,6 +1123,7 @@ fn test_openers_mastery_and_architectural_invariants() {
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     };
     let si_liino_res = combat::solve(&si_liino_req);

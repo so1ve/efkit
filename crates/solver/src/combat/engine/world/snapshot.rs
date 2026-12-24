@@ -82,6 +82,9 @@ impl WorldState {
     }
 
     pub fn record_hud_keyframe(&self, squad: &[SquadSlotStatic], trace: &mut TraceSink) {
+        if trace.audit_only {
+            return;
+        }
         let now = self.clock.combat_ms;
         let elapsed = self.clock.elapsed_ms;
         if let Some(last) = trace.hud_keyframes.last()

@@ -1,4 +1,5 @@
-use crate::combat::api::{Elem, EnemyBadgeEntry, HoldKind, MoveBlockReason, ProgramInstruction};
+use super::StepRequest;
+use crate::combat::api::{Elem, EnemyBadgeEntry, HoldKind, MoveBlockReason};
 use crate::combat::engine::observers::{ExecutedCueRecord, SimObservers};
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
 use crate::combat::operators::{BuffConsumeOn, BuffStat};
@@ -125,12 +126,11 @@ impl<'a> SimStepper<'a> {
     pub(super) fn step_hold_instruction(
         &mut self,
         slot_idx: usize,
-        inst: &ProgramInstruction,
+        inst: &StepRequest<'_>,
         observers: &mut SimObservers<'_>,
     ) -> bool {
         let squad = self.ctx.squad;
         let horizon_combat_ms = self.ctx.horizon_combat_ms;
-        self.last_instruction_was_takeover_ult = false;
         let start_el = self.world.clock.elapsed_ms;
         let start_cb = self.world.clock.combat_ms;
         let sp_before = (self.world.sp_milli as f64) / 1000.0;
@@ -143,11 +143,6 @@ impl<'a> SimStepper<'a> {
             HoldKind::CustomDuration => {
                 let dur = inst.hold_ms.unwrap_or(1000).clamp(100, 20_000) as u64;
                 ("hold_custom_duration", dur)
-            }
-            HoldKind::EndTakeover => {
-                self.ctx
-                    .end_takeover(&mut self.world, observers.trace_mut());
-                ("hold_end_takeover", 0u64)
             }
         };
         let cap_ms = horizon_combat_ms
@@ -168,11 +163,10 @@ impl<'a> SimStepper<'a> {
                 }
                 HoldKind::PoolSettle => pools_done > base_pools,
                 HoldKind::CustomDuration => false,
-                HoldKind::EndTakeover => true,
             }
         };
 
-        let mut satisfied = matches!(hk, HoldKind::CustomDuration | HoldKind::EndTakeover);
+        let mut satisfied = matches!(hk, HoldKind::CustomDuration);
         let immediate_no_pool =
             matches!(hk, HoldKind::PoolSettle) && !had_active_pool && !self.ctx.has_pending_pool();
         while !immediate_no_pool && self.world.clock.combat_ms < cap_ms {
@@ -182,7 +176,7 @@ impl<'a> SimStepper<'a> {
             }
             if !self
                 .ctx
-                .step_forward_until_next_tick(&mut self.world, cap_ms, observers)
+                .step_forward_until_next_event(&mut self.world, cap_ms, observers)
             {
                 break;
             }
@@ -206,9 +200,7 @@ impl<'a> SimStepper<'a> {
             } else {
                 Some(MoveBlockReason::HoldTimeout { hold_kind: hk })
             };
-            let (cue_hint_key, cue_hint_sec) = if matches!(hk, HoldKind::EndTakeover) {
-                ("hold_end_takeover", None)
-            } else if satisfied {
+            let (cue_hint_key, cue_hint_sec) = if satisfied {
                 (
                     "hold_duration",
                     Some((self.world.clock.combat_ms - start_cb) as f64 / 1000.0),

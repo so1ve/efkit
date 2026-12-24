@@ -28,7 +28,7 @@ pub fn apply_phys_anomaly(
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     args: PhysAnomalyArgs,
-    pending_facts: &mut Vec<CombatFact>,
+    pending_facts: &mut crate::combat::operators::FactList,
     observers: &mut SimObservers<'_>,
 ) -> f64 {
     let now = world.clock.combat_ms;
@@ -235,7 +235,7 @@ pub fn deal_physical_reaction(
     squad: &[SquadSlotStatic],
     kind: PhysAnomalyKind,
     mut hit: HitOrder,
-    pending_facts: &mut Vec<CombatFact>,
+    pending_facts: &mut crate::combat::operators::FactList,
     observers: &mut SimObservers<'_>,
 ) -> f64 {
     if kind == PhysAnomalyKind::Crush {
@@ -275,7 +275,7 @@ fn trigger_extra_phys_anomaly_hits(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
-    pending_facts: &mut Vec<CombatFact>,
+    pending_facts: &mut crate::combat::operators::FactList,
     observers: &mut SimObservers<'_>,
 ) -> f64 {
     let extra = collect_phys_anomaly_extra_hits(world, slot_idx, squad);

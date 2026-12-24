@@ -3,14 +3,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::combat::api::{AttrKey, Elem, GearScope, ResolvedRole, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::{CompiledSlotPanel, FastTuplePanel, compute_single_slot_panel};
 use crate::combat::catalog::{CATALOG, CatalogEquip, CatalogOperator, EquipStatKind};
-use crate::combat::equipment::SlotDamageSensitivity;
 use crate::combat::equipment::weapons::CompiledWeaponPassive;
 use crate::combat::operators::{
     CompileView, DiscoveredOpIdx, TeamPanelAura, compile_discovered_kit, find_op_idx_by_char_id,
     query_operator_stances,
 };
 
-use super::sensitivity::{FastEvalCtx, FastNoEquipBase, FastSuitAdjust, score_fast_panel};
+use super::sensitivity::{FastNoEquipBase, FastSuitAdjust, fast_panel_damage_proxy};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SlotChargeEnvelope {
@@ -137,7 +136,7 @@ fn operator_active_attr_mask(
     mask
 }
 
-fn compute_exact_piece_vector_with_mask(
+pub(super) fn compute_exact_piece_vector_with_mask(
     op: &CatalogOperator,
     active_attrs: [bool; 4],
     eq: &CatalogEquip,
@@ -991,7 +990,6 @@ impl SlotEquipUniverse {
         let mut max_3pc_eff = 1.0_f64;
         let mut baseline = None;
         let mut max_charge_loadout = slot.clone();
-        let dummy_sens = SlotDamageSensitivity::default();
         let mut trial = slot.clone();
         let mut best_base_eff = f64::NEG_INFINITY;
         // Keep a second charge target for trajectories that can retain
@@ -1056,15 +1054,6 @@ impl SlotEquipUniverse {
                 let is_role_fit_3pc = has_3pc
                     && (role == ResolvedRole::PureSupport
                         || !suit_adj.suit_passive.is_team_aura_suit());
-                let eval_ctx = FastEvalCtx {
-                    op,
-                    has_multi_stance,
-                    base: &fast_base,
-                    sens: &dummy_sens,
-                    anomaly_procs: 0,
-                    role,
-                    team_total_damage: 1.0,
-                };
                 for (arr, sum_v) in tuples {
                     let panel = fast_base.pre.eval_fast_equip_vec(
                         op,
@@ -1110,13 +1099,15 @@ impl SlotEquipUniverse {
                     // Reuse the seed weapon's panels across trajectories. Other
                     // weapons only contribute to the charge bounds in this pass.
                     bucket.seed_panels.push((*arr, panel));
-                    let ev = score_fast_panel(&eval_ctx, 0.0, &panel);
-                    let mut sc = ev.proxy_score;
+                    let mut sc = fast_panel_damage_proxy(&panel, role, op.element);
                     if role == ResolvedRole::PureSupport {
                         if suit_adj.suit_passive.is_dmg_support_suit() {
                             sc *= 1.35;
                         }
-                        sc += (ev.will_val.max(ev.wisd_val) as f64) * 3.5;
+                        sc += (panel.final_attrs[AttrKey::Will.idx()]
+                            .max(panel.final_attrs[AttrKey::Wisd.idx()])
+                            as f64)
+                            * 3.5;
                     } else if is_role_fit_3pc {
                         sc *= 1.15;
                     }
@@ -1289,7 +1280,9 @@ mod tests {
             equip_locked: [false; 4],
             locked_suit_id: None,
             tactical_item_id: None,
+            tactical_item_locked: false,
             prebattle_potion_id: None,
+            prebattle_potion_locked: false,
             extra_atk_pct: 0.0,
             extra_elem_dmg: 0.0,
             extra_crit_rate: 0.0,
@@ -1331,7 +1324,9 @@ mod tests {
                         equip_locked: [false; 4],
                         locked_suit_id: None,
                         tactical_item_id: None,
+                        tactical_item_locked: false,
                         prebattle_potion_id: None,
+                        prebattle_potion_locked: false,
                         extra_atk_pct: 12.5,
                         extra_elem_dmg: 8.0,
                         extra_crit_rate: 15.0,

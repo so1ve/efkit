@@ -47,7 +47,9 @@ fn mk_op(key: &str) -> SlotLoadoutInput {
             equip_locked: [false; 4],
             locked_suit_id: None,
             tactical_item_id: None,
+            tactical_item_locked: false,
             prebattle_potion_id: None,
+            prebattle_potion_locked: false,
             extra_atk_pct: 0.0,
             extra_elem_dmg: 0.0,
             extra_crit_rate: 0.0,
@@ -80,7 +82,9 @@ fn mk_op(key: &str) -> SlotLoadoutInput {
         equip_locked: [false; 4],
         locked_suit_id: None,
         tactical_item_id: None,
+        tactical_item_locked: false,
         prebattle_potion_id: None,
+        prebattle_potion_locked: false,
         extra_atk_pct: 0.0,
         extra_elem_dmg: 0.0,
         extra_crit_rate: 0.0,
@@ -117,7 +121,9 @@ fn mk_op_with_weapon_and_role(
         equip_locked: [false; 4],
         locked_suit_id: None,
         tactical_item_id: None,
+        tactical_item_locked: false,
         prebattle_potion_id: None,
+        prebattle_potion_locked: false,
         extra_atk_pct: 0.0,
         extra_elem_dmg: 0.0,
         extra_crit_rate: 0.0,
@@ -165,6 +171,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     };
     let raw_json = solve_combat_json(&serde_json::to_string(&solve_req).unwrap());
@@ -438,6 +445,7 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     });
     assert!(fire_resp.ok);
@@ -482,6 +490,7 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
         gear_scope: GearScope::WeaponsAndEquips,
         pinned_main_control: None,
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     });
     assert!(phys_resp.ok);
@@ -510,6 +519,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         gear_scope: GearScope::WeaponsAndEquips,
         pinned_main_control: Some(OperatorId::LastRite.as_char_id().to_string()),
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     });
     assert!(sparse_res.ok, "sparse solve failed: {:?}", sparse_res.error);
@@ -555,6 +565,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
                 mode: DerivedMovePolicyMode::Prefer,
             },
         ],
+        auto_consumables: false,
         pinned_program: None,
     };
     // With free controller selection, canceling the stance can cost a
@@ -623,6 +634,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
             key: "camille_hunt".into(),
             mode: DerivedMovePolicyMode::Prefer,
         }],
+        auto_consumables: false,
         pinned_program: None,
     });
     assert!(
@@ -650,6 +662,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
             key: "mimino_unit_detonate".into(),
             mode: DerivedMovePolicyMode::Prefer,
         }],
+        auto_consumables: false,
         pinned_program: None,
     });
     assert!(
@@ -780,6 +793,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         gear_scope: GearScope::LockedOnly,
         pinned_main_control: None,
         derived_policies: Vec::new(),
+        auto_consumables: false,
         pinned_program: None,
     });
     assert!(short_timed.ok);
@@ -922,6 +936,7 @@ fn test_rayon_solve_deterministic_across_repeated_runs() {
             gear_scope,
             pinned_main_control: None,
             derived_policies: Vec::new(),
+            auto_consumables: false,
             pinned_program: None,
         };
         let t0 = Instant::now();

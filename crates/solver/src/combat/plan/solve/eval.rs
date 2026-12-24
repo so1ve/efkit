@@ -1,19 +1,20 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::combat::api::{
-    ChargeStatusCode, CueConditionKind, DerivedMovePolicyMode, GearScope, InstructionActionKind,
-    ProgramInstruction, ResolvedRole, ScenarioMode, SectionKind, SlotLoadoutInput, SlotRoleReport,
-    TierKey, TierSolutionReport,
+    ChargeStatusCode, CueConditionKind, DerivedMovePolicyMode, Elem, GearScope,
+    InstructionActionKind, ProgramInstruction, ResolvedRole, ScenarioMode, SectionKind,
+    SlotLoadoutInput, SlotRoleReport, TierKey, TierSolutionReport,
 };
+use crate::combat::build::domain::SlotChargeEnvelope;
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::operators::MoveList;
+use crate::combat::operators::{MoveList, StartView};
 use crate::combat::plan::beam::{
-    BeamSearchInput, BurstPolishInput, SynthesizedProgram, polish_program_burst_on_squad,
-    synthesize_beam_programs,
+    BURST_LEAD_IN_MIN_PRIMARY_PROGRESS, BeamSearchInput, BurstPolishInput, SynthesizedProgram,
+    polish_program_burst_on_squad, primary_core_max_progress, synthesize_beam_programs,
 };
-use crate::combat::plan::report_primary_metric;
+use crate::combat::plan::{report_primary_metric, ultimate_can_cycle_in_charge_loop};
 use crate::combat::report::trace::{TierReportInput, build_tier_solution_report};
 
 use super::context::SolveContext;
@@ -21,9 +22,7 @@ use super::finalize::{
     ProgSigKey, WinningNative, is_clean_report, preference_score, role_reports_for_squad,
     tier_objective_score,
 };
-use super::loadout_opt::{
-    LoadoutOptOutcome, LoadoutOptRequest, LoadoutPass, optimize_loadout_for_program,
-};
+use super::loadout_opt::{LoadoutOptRequest, LoadoutPass, optimize_loadout_for_program};
 
 pub(super) struct FastScreenJob {
     pub beam_score: f64,
@@ -43,14 +42,10 @@ pub(super) struct DeepFinalistJob<'a> {
     pub tier: TierKey,
     pub hyp_idx: usize,
     pub ctrl_slot: u8,
-    pub dkey: ProgSigKey,
     pub cand_prog: &'a [ProgramInstruction],
-    pub precomputed_base: Option<LoadoutOptOutcome>,
 }
 
 pub(super) struct DeepFinalistOutcome {
-    pub dkey: ProgSigKey,
-    pub base_opt: Option<LoadoutOptOutcome>,
     pub winner: WinningNative,
     pub sims: u32,
 }
@@ -70,6 +65,7 @@ pub(super) fn eval_pinned_hypothesis(
             squad_template: &ctx.squad_template,
             hyp,
             gear_scope: req.gear_scope,
+            auto_consumables: req.auto_consumables,
             target: &req.target,
             scenario: req.scenario,
             horizon_ms: ctx.horizon_ms,
@@ -96,7 +92,7 @@ pub(super) fn eval_pinned_hypothesis(
         horizon_combat_ms: ctx.horizon_ms,
         controller_slot: ctrl,
         program: exact_prog,
-        evaluate_res_curve: true,
+        include_details: true,
         require_primary_ult_closure: false,
     });
     (rep, sims)
@@ -107,8 +103,9 @@ pub(super) fn eval_beam_spec(
     hyp_idx: usize,
     ctrl_slot: u8,
     synth_tier: TierKey,
-    extending: bool,
-) -> ((u8, u8, u8), Vec<SynthesizedProgram>) {
+    seed_envelopes: &[[SlotChargeEnvelope; 4]],
+    run_consumable_seeds: bool,
+) -> Vec<SynthesizedProgram> {
     let prep = &ctx.prepared_hyps[hyp_idx];
     let input = BeamSearchInput {
         squad: &prep.seed_squad,
@@ -120,30 +117,30 @@ pub(super) fn eval_beam_spec(
         envelopes: &prep.envelopes,
         derived_policies: &ctx.req.derived_policies,
     };
-    let mut ceilings = vec![&prep.envelopes];
-    // Earlier checkpoints can displace longer loops. Also evaluate trajectories
-    // that close without borrowing charge from a weapon swap or locked bonuses.
-    if !extending
-        && ctx.req.scenario == crate::combat::api::ScenarioMode::Sustained
-        && (ctx.req.gear_scope == GearScope::LockedOnly
-            || prep.ctrl_candidates.len() == 1
-            || prep.seed_squad[ctrl_slot as usize].role
-                != crate::combat::api::ResolvedRole::PureSupport)
-        && prep
-            .envelopes
-            .iter()
-            .zip(prep.seed_envelopes)
-            .any(|(a, b)| a.max_eff > b.max_eff + 1e-4)
-    {
-        ceilings.push(&prep.seed_envelopes);
-    }
-    let programs = crate::par_map(&ceilings, |&envelopes| {
-        synthesize_beam_programs(&BeamSearchInput { envelopes, ..input })
+    let consumable_seeds = if run_consumable_seeds {
+        prep.consumable_seeds.as_slice()
+    } else {
+        &[]
+    };
+    let seeds: Vec<_> = seed_envelopes
+        .iter()
+        .map(|envelopes| (prep.seed_squad.as_slice(), envelopes))
+        .chain(
+            consumable_seeds
+                .iter()
+                .map(|squad| (squad.as_slice(), &prep.envelopes)),
+        )
+        .collect();
+    crate::par_map(&seeds, |&(squad, envelopes)| {
+        synthesize_beam_programs(&BeamSearchInput {
+            squad,
+            envelopes,
+            ..input
+        })
     })
     .into_iter()
     .flatten()
-    .collect();
-    ((hyp_idx as u8, ctrl_slot, synth_tier as u8), programs)
+    .collect()
 }
 
 pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> FastScreenOutcome {
@@ -156,6 +153,7 @@ pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> F
             squad_template: &ctx.squad_template,
             hyp,
             gear_scope: ctx.req.gear_scope,
+            auto_consumables: ctx.req.auto_consumables,
             target: &ctx.req.target,
             scenario: ctx.req.scenario,
             horizon_ms: ctx.horizon_ms,
@@ -177,19 +175,78 @@ pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> F
     }
 }
 
-/// A charging sequence ends at the first Ultimate that no longer has a
-/// charging Battle after it. Keep its follow-ups in the same payoff section.
-fn normalize_burst(program: &mut [ProgramInstruction]) {
+fn slot_ultimate_can_cycle_in_charge_loop(squad: &[SquadSlotStatic], slot: u8) -> bool {
+    let (idx, slot) = squad
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.slot == slot)
+        .expect("synthesized Ultimate must have an occupied slot");
+    let slot0_elem = squad
+        .iter()
+        .find(|s| s.slot == 0)
+        .map_or(Elem::Physical, |s| s.panel.report.element);
+    let mut moves = MoveList::default();
+    slot.kit.describe_moves(
+        &slot.kit.initial_state(StartView { hot_start: false }),
+        slot.probe_world_view(idx as u8, slot0_elem),
+        &mut moves,
+    );
+    moves.items.iter().any(|mv| {
+        mv.action == InstructionActionKind::Ultimate && ultimate_can_cycle_in_charge_loop(slot, mv)
+    })
+}
+
+fn support_has_ultimate_follow_up(squad: &[SquadSlotStatic]) -> bool {
+    let slot0_elem = squad
+        .iter()
+        .find(|s| s.slot == 0)
+        .map_or(Elem::Physical, |s| s.panel.report.element);
+    let mut moves = MoveList::default();
+    squad
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.role == ResolvedRole::PureSupport)
+        .any(|(idx, slot)| {
+            moves.items.clear();
+            slot.kit.describe_moves(
+                &slot.kit.initial_state(StartView { hot_start: false }),
+                slot.probe_world_view(idx as u8, slot0_elem),
+                &mut moves,
+            );
+            moves
+                .items
+                .iter()
+                .any(|mv| mv.action == InstructionActionKind::UltimateP2)
+        })
+}
+
+/// Keep everything after the first payoff Ultimate in the same section.
+fn normalize_burst(
+    program: &mut [ProgramInstruction],
+    squad: &[SquadSlotStatic],
+    scenario: ScenarioMode,
+) {
     let end = program.partition_point(|p| p.section == SectionKind::ChargeLoop);
     let tail = program[..end]
         .iter()
         .rposition(|p| p.action == InstructionActionKind::Battle)
         .map_or(0, |i| i + 1);
-    if let Some(first) = program[tail..end]
-        .iter()
-        .position(|p| p.action == InstructionActionKind::Ultimate)
-    {
-        for step in &mut program[tail + first..end] {
+    if let Some(first) = program[..end].iter().enumerate().find_map(|(i, p)| {
+        (p.action == InstructionActionKind::Ultimate
+            && (i >= tail
+                || (scenario == ScenarioMode::Sustained
+                    && !slot_ultimate_can_cycle_in_charge_loop(squad, p.slot))))
+        .then_some(i)
+    }) {
+        let (charge, payoff) = program[..end].split_at_mut(first);
+        // Moving the payoff can leave just the anchor of a formerly longer round.
+        if let [.., previous, last] = charge
+            && last.loop_round != previous.loop_round
+            && last.loop_round == payoff[0].loop_round
+        {
+            last.loop_round = previous.loop_round;
+        }
+        for step in payoff {
             step.section = SectionKind::BurstPayoff;
             step.loop_round = 0;
         }
@@ -283,8 +340,8 @@ impl<'a> EquippedFinalist<'a> {
     }
 
     fn replay(&self, mut program: Vec<ProgramInstruction>) -> TierSolutionReport {
-        normalize_burst(&mut program);
         let req = self.ctx.req;
+        normalize_burst(&mut program, &self.squad, req.scenario);
         build_tier_solution_report(TierReportInput {
             tier: self.tier,
             squad: &self.squad,
@@ -296,7 +353,7 @@ impl<'a> EquippedFinalist<'a> {
             horizon_combat_ms: self.ctx.horizon_ms,
             controller_slot: self.ctrl,
             program,
-            evaluate_res_curve: false,
+            include_details: false,
             require_primary_ult_closure: true,
         })
     }
@@ -478,6 +535,7 @@ impl<'a> EquippedFinalist<'a> {
                 squad_template: &self.ctx.squad_template,
                 hyp: &warm_hyp,
                 gear_scope: req.gear_scope,
+                auto_consumables: req.auto_consumables,
                 target: &req.target,
                 scenario: req.scenario,
                 horizon_ms: self.ctx.horizon_ms,
@@ -579,6 +637,7 @@ impl<'a> EquippedFinalist<'a> {
     ) -> TierSolutionReport {
         let req = self.ctx.req;
         let scenario = req.scenario;
+        let prep = &self.ctx.prepared_hyps[self.hyp_idx];
         // Timed terminals can consist entirely of charging steps. Look back
         // through the last few presses regardless of the section labels.
         let endgame = match scenario {
@@ -599,11 +658,8 @@ impl<'a> EquippedFinalist<'a> {
             {
                 continue;
             }
-            let start = if scenario == ScenarioMode::Sustained {
-                0
-            } else {
-                endgame
-            };
+            let can_cycle = scenario == ScenarioMode::Sustained
+                && slot_ultimate_can_cycle_in_charge_loop(&self.squad, step.slot);
             // Most earlier positions have too little energy. Walk the shared
             // prefix once and only build full audit traces for possible casts.
             let mut prefix = SimStepper::new(
@@ -618,7 +674,13 @@ impl<'a> EquippedFinalist<'a> {
             };
             let mut positions = Vec::new();
             for (j, inst) in report.program[..i].iter().enumerate() {
-                if j >= start && prefix.clone().step_instruction(j, step, &mut scratch) {
+                let in_burst_lead_in = scenario == ScenarioMode::Sustained
+                    && j >= endgame.saturating_sub(6)
+                    && primary_core_max_progress(&prefix, &self.squad, &prep.envelopes)
+                        >= BURST_LEAD_IN_MIN_PRIMARY_PROGRESS;
+                if (j >= endgame || can_cycle || in_burst_lead_in)
+                    && prefix.clone().step_instruction(j, step, &mut scratch)
+                {
                     positions.push(j);
                 }
                 if !prefix.step_instruction(j, inst, &mut scratch) {
@@ -640,6 +702,7 @@ impl<'a> EquippedFinalist<'a> {
     }
 
     fn prune(&self, mut report: TierSolutionReport, sims: &mut u32) -> TierSolutionReport {
+        let sustained = self.ctx.req.scenario == ScenarioMode::Sustained;
         // Revisit earlier decisions after a removal, with a fixed bound for long loops.
         for _ in 0..4 {
             let trials = report
@@ -648,10 +711,8 @@ impl<'a> EquippedFinalist<'a> {
                 .enumerate()
                 .rev()
                 .filter(|(_, p)| {
-                    !matches!(
-                        p.action,
-                        InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
-                    )
+                    p.action != InstructionActionKind::Ultimate
+                        && (sustained || p.action != InstructionActionKind::UltimateP2)
                 })
                 .map(|(i, _)| {
                     let mut trial = report.program.clone();
@@ -730,32 +791,35 @@ pub(super) fn eval_deep_finalist(
     let hyp = &ctx.hypotheses[job.hyp_idx];
     let cushion = job.tier.charge_cushion();
     let mut sims = 0u32;
-    let (base_opt, opt_inputs, clean_prog) = match &job.precomputed_base {
-        Some((inps, prg, _)) => (None, inps.clone(), prg.clone()),
-        None => {
-            let res = optimize_loadout_for_program(
-                &LoadoutOptRequest {
-                    squad_template: &ctx.squad_template,
-                    hyp,
-                    gear_scope: req.gear_scope,
-                    target: &req.target,
-                    scenario: req.scenario,
-                    horizon_ms: ctx.horizon_ms,
-                    controller_slot: job.ctrl_slot,
-                    raw_program: job.cand_prog,
-                    charge_cushion: cushion,
-                    pass: LoadoutPass::Finalist,
-                },
-                &mut sims,
-            );
-            let inps = res.0.clone();
-            let prg = res.1.clone();
-            (Some(res), inps, prg)
-        }
-    };
+    let (opt_inputs, clean_prog, _) = optimize_loadout_for_program(
+        &LoadoutOptRequest {
+            squad_template: &ctx.squad_template,
+            hyp,
+            gear_scope: req.gear_scope,
+            auto_consumables: req.auto_consumables,
+            target: &req.target,
+            scenario: req.scenario,
+            horizon_ms: ctx.horizon_ms,
+            controller_slot: job.ctrl_slot,
+            raw_program: job.cand_prog,
+            charge_cushion: cushion,
+            pass: LoadoutPass::Finalist,
+        },
+        &mut sims,
+    );
 
     let mut equipped = EquippedFinalist::new(ctx, job.tier, job.hyp_idx, job.ctrl_slot, opt_inputs);
     let mut report = equipped.replay(clean_prog);
+    let refine = !ctx.has_preferences();
+    // Give an ally Ultimate a chance to advance before burst polish introduces
+    // a follow-up that depends on its timing. Repair coverage first when needed.
+    let refine_first = refine
+        && req.scenario == ScenarioMode::Sustained
+        && is_clean_report(&report)
+        && support_has_ultimate_follow_up(&equipped.squad);
+    if refine_first {
+        report = equipped.refine(report, &mut sims);
+    }
     if let Some(polished_prog) = polish_program_burst_on_squad(&BurstPolishInput {
         squad: &equipped.squad,
         target: &req.target,
@@ -771,15 +835,13 @@ pub(super) fn eval_deep_finalist(
         equipped = polished;
         report = candidate;
     }
-    if !ctx.has_preferences() {
+    if refine && !refine_first {
         report = equipped.refine(report, &mut sims);
     }
     let preferred_count = equipped
         .preferred_executions(&report.program)
         .map_or(0, |counts| counts.len());
     DeepFinalistOutcome {
-        dkey: job.dkey.clone(),
-        base_opt,
         winner: WinningNative {
             preferred_count,
             obj: tier_objective_score(job.tier, req.scenario, &report),
@@ -833,6 +895,7 @@ pub(super) fn try_weapon_upgrade_for_winner(
             squad_template: &ctx.squad_template,
             hyp: &warm_hyp,
             gear_scope: GearScope::WeaponsAndEquips,
+            auto_consumables: req.auto_consumables,
             target: &req.target,
             scenario: req.scenario,
             horizon_ms: ctx.horizon_ms,
@@ -843,11 +906,13 @@ pub(super) fn try_weapon_upgrade_for_winner(
         },
         sims_evaluated,
     );
-    let any_wpn_diff = wpn_inputs
-        .iter()
-        .zip(keep.inputs.iter())
-        .any(|(a, b)| a.weapon_id != b.weapon_id || a.equip_ids != b.equip_ids);
-    if !any_wpn_diff || wpn_prog != keep.report.program {
+    let loadout_changed = wpn_inputs.iter().zip(keep.inputs.iter()).any(|(a, b)| {
+        a.weapon_id != b.weapon_id
+            || a.equip_ids != b.equip_ids
+            || a.tactical_item_id != b.tactical_item_id
+            || a.prebattle_potion_id != b.prebattle_potion_id
+    });
+    if !loadout_changed || wpn_prog != keep.report.program {
         return;
     }
     let equipped = EquippedFinalist::new(ctx, tier, keep.hyp_idx, keep.ctrl_slot, wpn_inputs);

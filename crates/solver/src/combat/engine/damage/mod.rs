@@ -44,7 +44,9 @@ mod tests {
             equip_locked: [false; 4],
             locked_suit_id: None,
             tactical_item_id: None,
+            tactical_item_locked: false,
             prebattle_potion_id: None,
+            prebattle_potion_locked: false,
             extra_atk_pct: 0.0,
             extra_elem_dmg: 0.0,
             extra_crit_rate: 0.0,
@@ -87,7 +89,7 @@ mod tests {
             conditions: Default::default(),
         };
         let hit = HitOrder::new(Elem::Pulse, 1.0, HitSkillKind::Other, "test_hit", 0.0);
-        let mut facts = Vec::new();
+        let mut facts = crate::combat::operators::FactList::new();
 
         // Unstaggered: broken_dmg_bonus must have zero effect and zero sensitivity.
         let mut w_un = WorldState::new(&squad, &target, ScenarioMode::Sustained, 0);

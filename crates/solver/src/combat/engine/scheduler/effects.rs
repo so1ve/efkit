@@ -90,7 +90,7 @@ pub(super) struct CueEffectBatch {
     pub(super) program_index: Option<usize>,
     pub(super) cast: CastContext,
     pub(super) pending_sp_convert_milli: i64,
-    pub(super) effects: Vec<WorldEffect>,
+    pub(super) effects: crate::combat::operators::EffectList,
 }
 
 #[derive(Clone, Copy)]
@@ -104,7 +104,7 @@ struct EffectOrigin {
 // the emitter of each fact for reporting the source of a combo prompt.
 #[derive(Default)]
 struct PendingFacts {
-    facts: Vec<CombatFact>,
+    facts: crate::combat::operators::FactList,
     sources: Vec<u8>,
 }
 
@@ -113,7 +113,7 @@ impl<'a> SchedulerCtx<'a> {
         &mut self,
         world: &mut WorldState,
         source: Option<u8>,
-        facts: Vec<CombatFact>,
+        facts: crate::combat::operators::FactList,
         observers: &mut SimObservers<'_>,
     ) {
         self.dispatch_facts(
@@ -185,10 +185,11 @@ impl<'a> SchedulerCtx<'a> {
             if self.squad[listener_idx].kit.reacts_immediately(fact) != immediate {
                 continue;
             }
-            let mut listener_fx = Vec::new();
+            let mut listener_fx = crate::combat::operators::EffectList::new();
             {
+                let mut local_state =
+                    std::mem::take(&mut world.active_slots_mut()[listener_idx].local_state);
                 let view = world.make_world_view(listener_idx, self.squad);
-                let mut local_state = world.active_slots()[listener_idx].local_state.clone();
                 let mut emitter = EffectEmitter::new(&mut listener_fx);
                 self.squad[listener_idx]
                     .kit
@@ -293,7 +294,7 @@ impl<'a> SchedulerCtx<'a> {
         &mut self,
         world: &mut WorldState,
         origin: EffectOrigin,
-        effects: Vec<WorldEffect>,
+        effects: impl IntoIterator<Item = WorldEffect>,
         queue: &mut PendingFacts,
         observers: &mut SimObservers<'_>,
     ) {
@@ -1102,7 +1103,7 @@ impl<'a> SchedulerCtx<'a> {
                 queue.sources.resize(pending_facts.len(), slot_idx as u8);
             }
             for i in first..queue.facts.len() {
-                let fact = queue.facts[i].clone();
+                let fact = queue.facts[i];
                 self.notify_listeners(world, Some(slot_idx as u8), &fact, true, queue, observers);
             }
         }

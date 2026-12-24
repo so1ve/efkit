@@ -218,7 +218,7 @@ pub struct TierReportInput<'a> {
     pub horizon_combat_ms: Option<u64>,
     pub controller_slot: u8,
     pub program: Vec<ProgramInstruction>,
-    pub evaluate_res_curve: bool,
+    pub include_details: bool,
     pub require_primary_ult_closure: bool,
 }
 
@@ -234,10 +234,11 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         horizon_combat_ms,
         controller_slot,
         program,
-        evaluate_res_curve,
+        include_details,
         require_primary_ult_closure,
     } = input;
     let mut trace = TraceSink::with_program_len(program.len());
+    trace.audit_only = !include_details;
     let sim: SimulationResult = execute_program_observed(
         squad,
         target,
@@ -256,7 +257,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         tier.charge_cushion(),
         require_primary_ult_closure,
     );
-    let mastery_by_slot = if evaluate_res_curve {
+    let mastery_by_slot = if include_details {
         compute_squad_mastery_priorities(&MasteryPriorityCtx {
             squad,
             chosen_inputs,
@@ -407,17 +408,19 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             operator_id: s.operator_id.to_string(),
             weapon_id: cur.weapon_id.clone(),
             equip_ids: cur.equip_ids.clone(),
+            tactical_item_id: cur.tactical_item_id.clone(),
+            prebattle_potion_id: cur.prebattle_potion_id.clone(),
             changed_weapon: cur.weapon_id != inc.weapon_id,
             changed_equips: cur.equip_ids != inc.equip_ids,
         });
         let mut rep = s.panel.report.clone();
-        if evaluate_res_curve {
+        if include_details {
             populate_panel_gear_contributions(cur, s.panel.op_idx, &mut rep);
         }
         panels.push(rep);
     }
 
-    let resistance_curve = if evaluate_res_curve {
+    let resistance_curve = if include_details {
         [
             (ResistanceGrade::Weakness, -20.0),
             (ResistanceGrade::D, 0.0),

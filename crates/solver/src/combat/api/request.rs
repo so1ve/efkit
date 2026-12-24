@@ -80,9 +80,13 @@ pub struct SlotLoadoutInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub tactical_item_id: Option<String>,
+    #[serde(default)]
+    pub tactical_item_locked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub prebattle_potion_id: Option<String>,
+    #[serde(default)]
+    pub prebattle_potion_locked: bool,
     #[serde(default)]
     pub equip_locked: [bool; 4],
     #[serde(default)]
@@ -182,7 +186,6 @@ pub enum HoldKind {
     MaxStacks,
     PoolSettle,
     CustomDuration,
-    EndTakeover,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -255,6 +258,8 @@ pub struct CombatSolveRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub pinned_program: Option<Vec<ProgramInstruction>>,
+    #[serde(default)]
+    pub auto_consumables: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

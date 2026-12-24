@@ -11,20 +11,24 @@ use super::burst::run_rollout_burst_beam;
 use super::charge_loop::{evaluate_charge_node, evaluate_settled_charge_node};
 use super::state::{
     ChargeBeamNode, CompletedTrajectory, EasyTierCtx, RawActionStep, RolloutCtx,
-    any_primary_core_ready, make_inflight_probes, make_program_instruction,
-    merge_probed_inflight_moves, missing_opening_setup_with_priority, once_policy,
-    prune_pareto_trajectories, squad_participation_counts, squad_zero_sp_cancel_forms,
+    any_primary_core_ready, make_inflight_probes, merge_probed_inflight_moves,
+    missing_opening_setup_with_priority, once_policy, prune_pareto_trajectories,
+    squad_participation_counts, squad_zero_sp_cancel_forms,
 };
 
-struct EasyScratch {
+struct EasyScratch<'a> {
+    probes: [Option<SimStepper<'a>>; 2],
+    preview: Option<SimStepper<'a>>,
     move_scratch: MoveList,
     probe_list: MoveList,
     exec_scratch: MoveList,
 }
 
-impl EasyScratch {
+impl EasyScratch<'_> {
     fn new() -> Self {
         Self {
+            probes: [None, None],
+            preview: None,
             move_scratch: MoveList {
                 items: Vec::with_capacity(8),
             },
@@ -71,8 +75,9 @@ fn run_easy_stance_prelude(
             preferred_policy: None,
         };
         let pidx = prelude_steps.len();
-        let inst = make_program_instruction(ctx.squad, &step, 1);
-        if root.step_instruction(pidx, &inst, &mut scratch.exec_scratch) && !root.any_blocked {
+        if root.step_request(pidx, &step.request(ctx.squad), &mut scratch.exec_scratch)
+            && !root.any_blocked
+        {
             step.press_combat_ms = root.world.clock.combat_ms;
             prelude_steps.push(step);
         } else {
@@ -86,7 +91,7 @@ fn search_one_round_templates<'a>(
     ctx: &EasyTierCtx<'a>,
     root: SimStepper<'a>,
     prelude_len: usize,
-    scratch: &mut EasyScratch,
+    scratch: &mut EasyScratch<'a>,
 ) -> Vec<(usize, f64, Vec<RawActionStep>)> {
     let (root_sc, root_pb, root_lc) = evaluate_charge_node(&root, ctx.envelopes, ctx.calib);
     let (root_ps, root_cc) = squad_participation_counts(&root);
@@ -117,7 +122,7 @@ fn search_one_round_templates<'a>(
                 (s0.action == InstructionActionKind::Battle && s0.form_id.is_none())
                     .then_some(s0.slot_idx)
             });
-            let (mut probe_380, mut probe_950) = make_inflight_probes(&cur_st);
+            let probes = make_inflight_probes(&cur_st, &mut scratch.probes);
 
             for (slot_idx, slot_static) in ctx.squad.iter().enumerate().take(ctx.n_slots) {
                 cur_st.describe_slot_moves(slot_idx, ctx.include_plunge, &mut scratch.move_scratch);
@@ -125,7 +130,7 @@ fn search_one_round_templates<'a>(
                     slot_idx,
                     ctx.include_plunge,
                     &mut scratch.move_scratch,
-                    [&mut probe_380, &mut probe_950],
+                    probes,
                     &mut scratch.probe_list,
                 );
 
@@ -250,9 +255,11 @@ fn search_one_round_templates<'a>(
                         };
                         let mut child_st = cur_st.clone();
                         let prog_idx = prelude_len + node.steps.len();
-                        let inst = make_program_instruction(ctx.squad, &raw_step, 1);
-                        if !child_st.step_instruction(prog_idx, &inst, &mut scratch.exec_scratch)
-                            || child_st.any_blocked
+                        if !child_st.step_request(
+                            prog_idx,
+                            &raw_step.request(ctx.squad),
+                            &mut scratch.exec_scratch,
+                        ) || child_st.any_blocked
                         {
                             continue;
                         }
@@ -260,8 +267,12 @@ fn search_one_round_templates<'a>(
                         let mut child_steps = node.steps.clone();
                         child_steps.push(raw_step);
 
-                        let (sc, pb, lc, sig) =
-                            evaluate_settled_charge_node(&child_st, ctx.envelopes, ctx.calib);
+                        let (sc, pb, lc, sig) = evaluate_settled_charge_node(
+                            &child_st,
+                            &mut scratch.preview,
+                            ctx.envelopes,
+                            ctx.calib,
+                        );
                         let (ps, cc) = squad_participation_counts(&child_st);
                         let cnode = ChargeBeamNode {
                             stepper: child_st,
@@ -344,9 +355,7 @@ fn evaluate_repeating_templates(
     ctx: &EasyTierCtx<'_>,
     prelude_steps: &[RawActionStep],
     uniq_tmpls: &[Vec<RawActionStep>],
-    scratch: &mut EasyScratch,
 ) -> Vec<CompletedTrajectory> {
-    let mut results: Vec<CompletedTrajectory> = Vec::new();
     let full_mask = (1u8 << ctx.n_slots) - 1;
     let max_k: u8 = if ctx.n_slots <= 1 { 12 } else { 5 };
     let max_easy_ms: u64 = if ctx.n_slots <= 1 { 125_000 } else { 65_000 };
@@ -354,66 +363,59 @@ fn evaluate_repeating_templates(
         scenario: ctx.scenario,
         tier: TierKey::Easy,
         beam_width: 7,
-        max_burst_steps: 10,
+        max_burst_steps: 12,
         allowed_ult_mask: full_mask,
         envelopes: ctx.envelopes,
         calib: ctx.calib,
         policy_map: ctx.policy_map,
     };
 
-    for tmpl in uniq_tmpls {
-        let mut st = SimStepper::new(
-            ctx.squad,
-            ctx.target,
-            ctx.scenario,
-            ctx.horizon_ms,
-            ctx.ctrl_slot,
-        );
-        st.world.virtual_max_charge_eff = Some(ctx.max_effs);
-        let mut acc_steps: Vec<RawActionStep> =
-            Vec::with_capacity(prelude_steps.len() + tmpl.len() * 4);
-        let mut prelude_ok = true;
-        for pre in prelude_steps {
-            let mut sc = pre.clone();
-            sc.template_round = 1;
-            let pidx = acc_steps.len();
-            let inst = make_program_instruction(ctx.squad, &sc, 1);
-            if st.step_instruction(pidx, &inst, &mut scratch.exec_scratch) && !st.any_blocked {
-                sc.press_combat_ms = st.world.clock.combat_ms;
-                acc_steps.push(sc);
-            } else {
-                prelude_ok = false;
-                break;
-            }
+    let mut start = SimStepper::new(
+        ctx.squad,
+        ctx.target,
+        ctx.scenario,
+        ctx.horizon_ms,
+        ctx.ctrl_slot,
+    );
+    start.world.virtual_max_charge_eff = Some(ctx.max_effs);
+    let mut moves = MoveList {
+        items: Vec::with_capacity(8),
+    };
+    let mut opening = prelude_steps.to_vec();
+    for (idx, step) in opening.iter_mut().enumerate() {
+        if !start.step_request(idx, &step.request(ctx.squad), &mut moves) || start.any_blocked {
+            return Vec::new();
         }
-        if !prelude_ok {
-            continue;
-        }
+        step.template_round = 1;
+        step.press_combat_ms = start.world.clock.combat_ms;
+    }
 
-        for k in 1..=max_k {
-            let mut round_st = st.clone();
-            let mut round_steps: Vec<RawActionStep> = Vec::with_capacity(tmpl.len());
-            let mut round_all_ok = true;
+    // Templates are independent, but each template's rounds build on its
+    // previous state. Merge in template order to keep the beam's tie breaks.
+    crate::par_map(uniq_tmpls, |tmpl| {
+        let mut results = Vec::new();
+        let mut moves = MoveList {
+            items: Vec::with_capacity(8),
+        };
+        let mut st = start.clone();
+        let mut acc_steps: Vec<RawActionStep> = Vec::with_capacity(opening.len() + tmpl.len() * 4);
+        acc_steps.extend_from_slice(&opening);
+
+        'rounds: for k in 1..=max_k {
             for raw in tmpl {
                 let mut step_copy = raw.clone();
                 step_copy.template_round = k;
-                let prog_idx = acc_steps.len() + round_steps.len();
-                let inst = make_program_instruction(ctx.squad, &step_copy, k);
-                if round_st.step_instruction(prog_idx, &inst, &mut scratch.exec_scratch)
-                    && !round_st.any_blocked
+                if !st.step_request(acc_steps.len(), &step_copy.request(ctx.squad), &mut moves)
+                    || st.any_blocked
                 {
-                    step_copy.press_combat_ms = round_st.world.clock.combat_ms;
-                    round_steps.push(step_copy);
-                } else {
-                    round_all_ok = false;
-                    break;
+                    break 'rounds;
                 }
+                step_copy.press_combat_ms = st.world.clock.combat_ms;
+                acc_steps.push(step_copy);
             }
-            if !round_all_ok || round_st.world.clock.combat_ms > max_easy_ms {
+            if st.world.clock.combat_ms > max_easy_ms {
                 break;
             }
-            st = round_st;
-            acc_steps.extend(round_steps);
 
             // Only record multi-round repeating Easy rotations (`k >= 2`, falling back to `k == 1`
             // only if `results` stays empty after trying `k >= 2`)!
@@ -422,9 +424,11 @@ fn evaluate_repeating_templates(
                 results.extend(bursts);
             }
         }
-    }
-
-    results
+        results
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn evaluate_single_round_fallback(
@@ -439,7 +443,7 @@ fn evaluate_single_round_fallback(
         scenario: ctx.scenario,
         tier: TierKey::Easy,
         beam_width: 6,
-        max_burst_steps: 10,
+        max_burst_steps: 12,
         allowed_ult_mask: full_mask,
         envelopes: ctx.envelopes,
         calib: ctx.calib,
@@ -460,8 +464,9 @@ fn evaluate_single_round_fallback(
             let mut sc = raw.clone();
             sc.template_round = 1;
             let pidx = acc_steps.len();
-            let inst = make_program_instruction(ctx.squad, &sc, 1);
-            if st.step_instruction(pidx, &inst, &mut scratch.exec_scratch) && !st.any_blocked {
+            if st.step_request(pidx, &sc.request(ctx.squad), &mut scratch.exec_scratch)
+                && !st.any_blocked
+            {
                 sc.press_combat_ms = st.world.clock.combat_ms;
                 acc_steps.push(sc);
             } else {
@@ -495,7 +500,7 @@ pub(super) fn search_easy_repeating_trajectories(
     let mut evaluate = |start, prelude: &[RawActionStep]| {
         let templates = search_one_round_templates(ctx, start, prelude.len(), &mut scratch);
         let unique = select_diverse_templates(&templates);
-        let results = evaluate_repeating_templates(ctx, prelude, &unique, &mut scratch);
+        let results = evaluate_repeating_templates(ctx, prelude, &unique);
         if results.is_empty() {
             evaluate_single_round_fallback(ctx, prelude, unique, &mut scratch)
         } else {

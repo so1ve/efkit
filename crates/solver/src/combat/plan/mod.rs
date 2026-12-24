@@ -2,7 +2,13 @@ pub mod beam;
 pub mod contract;
 pub mod solve;
 
-use crate::combat::api::{ScenarioMode, TierSolutionReport};
+use crate::combat::api::{Elem, ScenarioMode, TierSolutionReport};
+use crate::combat::engine::world::SquadSlotStatic;
+use crate::combat::operators::MoveDescriptor;
+
+fn ultimate_can_cycle_in_charge_loop(slot: &SquadSlotStatic, mv: &MoveDescriptor) -> bool {
+    mv.fuels_charge_loop || slot.panel.report.element == Elem::Physical
+}
 
 /// Default combat-time window (seconds) for `ScenarioMode::HotBurst` when callers omit
 /// or pass `0.0` for `timed_seconds`.

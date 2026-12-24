@@ -33,7 +33,9 @@ pub fn input(key: &str) -> SlotLoadoutInput {
         equip_locked: [false; 4],
         locked_suit_id: None,
         tactical_item_id: None,
+        tactical_item_locked: false,
         prebattle_potion_id: None,
+        prebattle_potion_locked: false,
         extra_atk_pct: 0.0,
         extra_elem_dmg: 0.0,
         extra_crit_rate: 0.0,
@@ -142,7 +144,7 @@ fn apply(
     team: &[SquadSlotStatic],
     elem: Elem,
     scope: TargetScope,
-    facts: &mut Vec<CombatFact>,
+    facts: &mut crate::combat::operators::FactList,
     trace: &mut TraceSink,
 ) {
     apply_arts_infliction(
@@ -166,7 +168,7 @@ fn reaction(
     team: &[SquadSlotStatic],
     elem: Elem,
     level: u8,
-) -> (DamageBreakdownReport, Vec<CombatFact>) {
+) -> (DamageBreakdownReport, crate::combat::operators::FactList) {
     let starter = if elem == Elem::Fire {
         Elem::Pulse
     } else {
@@ -180,7 +182,7 @@ fn reaction(
     }
     let mut trace = TraceSink::with_program_len(1);
     trace.active_program_index = Some(0);
-    let mut facts = Vec::new();
+    let mut facts = crate::combat::operators::FactList::new();
     apply(
         world,
         team,
@@ -200,10 +202,13 @@ fn physical(
     world: &mut WorldState,
     team: &[SquadSlotStatic],
     kind: PhysAnomalyKind,
-) -> (Option<DamageBreakdownReport>, Vec<CombatFact>) {
+) -> (
+    Option<DamageBreakdownReport>,
+    crate::combat::operators::FactList,
+) {
     let mut trace = TraceSink::with_program_len(1);
     trace.active_program_index = Some(0);
-    let mut facts = Vec::new();
+    let mut facts = crate::combat::operators::FactList::new();
     apply_phys_anomaly(
         world,
         0,
@@ -331,7 +336,7 @@ fn burning_ticks_ten_times_and_refresh_or_consume_cancels_old_ticks() {
             burning: true,
             ..Default::default()
         },
-        &mut Vec::new(),
+        &mut crate::combat::operators::FactList::new(),
         None,
     );
     let before = step.world.active_slots()[0].stats.reaction_damage;
@@ -376,7 +381,7 @@ fn infliction_refresh_and_expiry_apply_to_both_auras() {
             &team,
             Elem::Pulse,
             TargetScope::AllTargets,
-            &mut vec![],
+            &mut crate::combat::operators::FactList::new(),
             &mut TraceSink::default(),
         );
         w.advance_combat_time(19999);
@@ -392,7 +397,7 @@ fn infliction_refresh_and_expiry_apply_to_both_auras() {
         &team,
         Elem::Fire,
         TargetScope::AllTargets,
-        &mut vec![],
+        &mut crate::combat::operators::FactList::new(),
         &mut trace,
     );
     assert!(trace.hits.is_empty());
@@ -617,38 +622,69 @@ fn refund_is_spent_before_ordinary_sp_on_the_following_cast() {
 }
 
 #[test]
-fn natural_and_manual_takeover_exit_discard_inflight_attacks() {
-    let team = squad(&["endministrator", "zhuang_fangyi"]);
+fn natural_takeover_expiry_discards_inflight_attacks() {
+    let team = squad(&["endministrator", "laevatain"]);
     let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
     assert!(step.step_instruction(0, &press(1, Ultimate), &mut MoveList::default()));
-    step.advance_by_combat_ms(720);
-    let expiry = step.world.forced_controller.unwrap().1;
-    for forced in [true, false] {
-        let mut program = vec![press(1, Ultimate)];
-        let exit = if forced {
-            program.push(wait(720));
-            program.push(ProgramInstruction {
-                hold_kind: Some(HoldKind::EndTakeover),
-                ..press(0, Hold)
-            });
-            720
-        } else {
-            expiry
-        };
-        let (_, trace) = run(&team, &target(), Some(exit + 1300), &program);
-        assert!(
-            !trace
-                .hits
-                .iter()
-                .any(|h| h.slot == 1 && h.combat_ms >= exit && h.hit_key.starts_with("attack_"))
-        );
-        let first = trace
+    step.advance_by_combat_ms(2_000);
+    let (controller, expiry) = step.world.forced_controller.unwrap();
+    assert_eq!(controller, 1);
+    step.advance_by_combat_ms(expiry - step.world.clock.combat_ms - 1);
+    assert!(step.controller_chain_progress().2);
+
+    let (sim, trace) = run(
+        &team,
+        &target(),
+        Some(expiry + 1_300),
+        &[press(1, Ultimate)],
+    );
+    assert_eq!(sim.world.forced_controller, None);
+    assert!(
+        trace
             .controller_chains
             .iter()
-            .find(|c| c.slot == 0 && c.hit_combat_ms >= exit)
-            .unwrap();
-        assert_eq!(first.stage_index, 1);
-    }
+            .any(|c| c.slot == 1 && c.damage > 0.0)
+    );
+    assert!(
+        !trace
+            .hits
+            .iter()
+            .any(|h| h.slot == 1 && h.combat_ms >= expiry && h.hit_key.starts_with("attack_"))
+    );
+    let first = trace
+        .controller_chains
+        .iter()
+        .find(|c| c.slot == 0 && c.hit_combat_ms >= expiry)
+        .unwrap();
+    assert_eq!(first.stage_index, 1);
+}
+
+#[test]
+fn enhanced_form_drains_in_sustained_without_taking_control() {
+    let team = squad(&["endministrator", "zhuang_fangyi"]);
+    let mut step = SimStepper::new(&team, &target(), Sustained, None, 0);
+    let slot = 1;
+    let sw = &mut step.world.active_slots_mut()[slot];
+    sw.energy_milli = sw.ult_cost_milli;
+    assert!(step.step_instruction(0, &press(slot as u8, Ultimate), &mut MoveList::default()));
+    step.advance_by_combat_ms(2_000);
+
+    let sw = &step.world.active_slots()[slot];
+    assert!(
+        team[slot]
+            .kit
+            .attack_chain_spec(&sw.local_state, step.world.clock.combat_ms)
+            .is_enhanced_form
+    );
+    let expiry = sw.energy_lock_until_ms;
+    assert!(expiry > step.world.clock.combat_ms);
+    assert_eq!(step.world.forced_controller, None);
+    assert_eq!(step.world.current_controller_slot(), 0);
+
+    let sim = step.finish(vec![true]);
+    assert_eq!(sim.world.clock.combat_ms, expiry);
+    assert_eq!(sim.world.current_controller_slot(), 0);
+    assert!(!sim.any_blocked);
 }
 
 #[test]
@@ -840,7 +876,7 @@ fn crystal_starts_on_ally_combo_impact_and_consumption_notifies_alesh_once() {
         &team,
         &HitOrder::new(Elem::Physical, 1.0, HitSkillKind::Battle, "battle", 0.0),
         super::damage::DamageKind::Direct,
-        &mut vec![],
+        &mut crate::combat::operators::FactList::new(),
         &mut SimObservers::with_trace(&mut trace),
     );
     near(

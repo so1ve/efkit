@@ -4,21 +4,22 @@ use crate::combat::api::{
     CueConditionKind, DerivedMovePolicyMode, DerivedPolicyEntry, HoldKind, InstructionActionKind,
     ProgramInstruction, ResolvedRole, ScenarioMode, SectionKind, TargetInput, TierKey,
 };
-use crate::combat::engine::scheduler::{SimStepper, SimulationResult};
+use crate::combat::engine::observers::SimObservers;
+use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::operators::{BuffStat, BuffTarget, MoveBlock, MoveList};
 use crate::combat::plan::scenario_primary_metric;
 
 use super::rollout::{
-    active_takeover_window, calibrate_squad_potential, detect_takeover_ult_slots,
-    rollout_burst_completion,
+    RolloutScratch, active_takeover_window, calibrate_squad_potential, detect_takeover_ult_slots,
+    enhanced_form_until, rollout_burst_completion,
 };
 use super::state::{
     BurstBeamNode, CompletedTrajectory, RawActionStep, RolloutCtx, SlotChargeEnvelope,
-    build_policy_map, charge_borrow_cost_damage, compute_charge_profile_bucket,
-    make_inflight_probes, make_program_instruction, merge_probed_inflight_moves, once_policy,
-    preferred_steps_bonus, prune_pareto_trajectories, squad_supports_plunge,
-    squad_zero_sp_cancel_forms, used_in_burst,
+    allows_burst_ultimate, build_policy_map, charge_borrow_cost_damage,
+    compute_charge_profile_bucket, copy_stepper, make_inflight_probes, make_program_instruction,
+    merge_probed_inflight_moves, once_policy, preferred_steps_bonus, prune_pareto_trajectories,
+    squad_supports_plunge, squad_zero_sp_cancel_forms, used_in_burst,
 };
 
 fn burst_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
@@ -48,7 +49,7 @@ fn burst_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
         sw.stats.combo_casts.hash(&mut h);
         sw.stats.ult_casts.hash(&mut h);
         if let Some(items) = stepper.world.tactical_items()
-            && squad[i].tactical_item.is_some()
+            && squad[i].panel.tactical_item.is_some()
         {
             let rt = &items[i];
             (
@@ -92,7 +93,7 @@ fn score_burst_sim(
     ctx: &RolloutCtx<'_>,
     sim_stepper_after: &SimStepper<'_>,
     steps: &[RawActionStep],
-    sim: &SimulationResult,
+    sim: &SimStepper<'_>,
 ) -> (f64, [f64; 4]) {
     let squad = sim_stepper_after.squad();
     let n_slots = squad.len().min(4);
@@ -134,16 +135,12 @@ fn primary_ult_requirement_met(
 
 fn push_finished_trajectory(
     ctx: &RolloutCtx<'_>,
-    sim_st: &SimStepper<'_>,
     traj_steps: Vec<RawActionStep>,
-    sim: &SimulationResult,
+    sim: &SimStepper<'_>,
+    (eval_score, req_effs): (f64, [f64; 4]),
     out: &mut Vec<CompletedTrajectory>,
 ) {
-    if sim.any_blocked {
-        return;
-    }
-    let n_slots = sim_st.squad().len().min(4);
-    let (eval_score, req_effs) = score_burst_sim(ctx, sim_st, &traj_steps, sim);
+    let n_slots = sim.squad().len().min(4);
     let bucket = compute_charge_profile_bucket(&req_effs, ctx.envelopes, n_slots);
     let ult_cnt = sim
         .world
@@ -159,79 +156,61 @@ fn push_finished_trajectory(
     });
 }
 
-fn record_burst_terminal(
+fn record_burst_terminal<'a>(
     ctx: &RolloutCtx<'_>,
-    st: &SimStepper<'_>,
+    st: &SimStepper<'a>,
     steps: &[RawActionStep],
     out: &mut Vec<CompletedTrajectory>,
+    scratch: &mut Option<SimStepper<'a>>,
 ) {
     let squad = st.squad();
     if !primary_ult_requirement_met(ctx, squad, &st.world) {
         return;
     }
-    let term = st.clone().finish(Vec::new());
-    let term_elapsed_ms = term.world.clock.elapsed_ms;
-    push_finished_trajectory(ctx, st, steps.to_vec(), &term, out);
-
-    // Early-exit evaluation branch: when a forced-controller takeover has > 2.5s left after
-    // executing post-takeover actions (and especially once core team amps expire), explicitly
-    // evaluate cutting out of takeover early and cycling into the next rotation on true DPS!
-    if ctx.scenario == ScenarioMode::Sustained
-        && !st.last_instruction_was_takeover_ult
-        && let Some((fc, until)) = st.world.forced_controller
-        && until > st.world.clock.combat_ms.saturating_add(2_500)
-    {
-        let end_step = RawActionStep {
-            slot_idx: fc,
-            action: InstructionActionKind::Hold,
-            form_id: None,
-            cue: CueConditionKind::Immediate,
-            cue_value: 0,
-            hold_kind: Some(HoldKind::EndTakeover),
-            hold_ms: None,
-            press_combat_ms: st.world.clock.combat_ms,
-            section: SectionKind::BurstPayoff,
-            template_round: 0,
-            once_policy: None,
-            preferred_policy: None,
-        };
-        let mut early_st = st.clone();
-        let prog_idx = steps.len();
-        let inst = make_program_instruction(squad, &end_step, 0);
-        let mut tmp_mv = MoveList { items: Vec::new() };
-        if early_st.step_instruction(prog_idx, &inst, &mut tmp_mv) && !early_st.any_blocked {
-            let early_term = early_st.clone().finish(Vec::new());
-            if early_term.world.clock.elapsed_ms.saturating_add(2_000) <= term_elapsed_ms {
-                let mut early_steps = steps.to_vec();
-                early_steps.push(end_step);
-                push_finished_trajectory(ctx, &early_st, early_steps, &early_term, out);
-            }
-        }
+    let term = copy_stepper(scratch, st);
+    term.finish_in_place(&mut SimObservers::none());
+    if !term.any_blocked {
+        let score = score_burst_sim(ctx, st, steps, term);
+        push_finished_trajectory(ctx, steps.to_vec(), term, score, out);
     }
 }
 
 fn record_burst_rollout(
     ctx: &RolloutCtx<'_>,
-    st: &SimStepper<'_>,
     full_steps: Vec<RawActionStep>,
-    sim: &SimulationResult,
+    sim: &SimStepper<'_>,
+    score: (f64, [f64; 4]),
     out: &mut Vec<CompletedTrajectory>,
 ) {
-    if sim.any_blocked || !primary_ult_requirement_met(ctx, st.squad(), &sim.world) {
+    if sim.any_blocked || !primary_ult_requirement_met(ctx, sim.squad(), &sim.world) {
         return;
     }
-    push_finished_trajectory(ctx, st, full_steps, sim, out);
+    push_finished_trajectory(ctx, full_steps, sim, score, out);
 }
 
-struct BurstScratch {
+struct BurstScratch<'a> {
+    probes: [Option<SimStepper<'a>>; 2],
+    preview: Option<SimStepper<'a>>,
+    child: Option<SimStepper<'a>>,
+    rollout: RolloutScratch<'a>,
+    steps: Vec<RawActionStep>,
+    candidates: Vec<(RawActionStep, bool, u16)>,
+    seen_states: FxHashMap<u64, (usize, f64, f64)>,
     move_scratch: MoveList,
     probe_list: MoveList,
     exec_scratch: MoveList,
 }
 
-impl BurstScratch {
+impl BurstScratch<'_> {
     fn new() -> Self {
         Self {
+            probes: [None, None],
+            preview: None,
+            child: None,
+            rollout: RolloutScratch::default(),
+            steps: Vec::new(),
+            candidates: Vec::new(),
+            seen_states: FxHashMap::default(),
             move_scratch: MoveList {
                 items: Vec::with_capacity(8),
             },
@@ -245,27 +224,29 @@ impl BurstScratch {
     }
 }
 
-fn collect_burst_candidates(
+fn collect_burst_candidates<'a>(
     ctx: &RolloutCtx<'_>,
-    cur_st: &SimStepper<'_>,
+    cur_st: &SimStepper<'a>,
     node: &BurstBeamNode<'_>,
     depth: usize,
     include_plunge: bool,
     active_takeover: Option<(u8, u64)>,
-    scratch: &mut BurstScratch,
-) -> Vec<(RawActionStep, bool, u16)> {
+    scratch: &mut BurstScratch<'a>,
+) {
     let squad = cur_st.squad();
     let n_slots = squad.len().min(4);
-    let (mut probe_380, mut probe_950) = make_inflight_probes(cur_st);
-    let mut cand_steps: Vec<(RawActionStep, bool, u16)> = Vec::with_capacity(12);
+    let probes = make_inflight_probes(cur_st, &mut scratch.probes);
+    let cand_steps = &mut scratch.candidates;
+    cand_steps.clear();
 
     for (slot_idx, slot_static) in squad.iter().enumerate().take(n_slots) {
+        let active_enhanced_form = enhanced_form_until(cur_st, active_takeover, slot_idx).is_some();
         cur_st.describe_slot_moves(slot_idx, include_plunge, &mut scratch.move_scratch);
         merge_probed_inflight_moves(
             slot_idx,
             include_plunge,
             &mut scratch.move_scratch,
-            [&mut probe_380, &mut probe_950],
+            probes,
             &mut scratch.probe_list,
         );
 
@@ -356,6 +337,7 @@ fn collect_burst_candidates(
                         continue;
                     }
                     if (ctx.allowed_ult_mask & (1u8 << slot_idx)) != 0
+                        && allows_burst_ultimate(cur_st, slot_idx, mv)
                         && (mv.block.is_none()
                             || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })))
                     {
@@ -367,7 +349,7 @@ fn collect_burst_candidates(
                             ),
                             false,
                             mv.ergonomics_cost,
-                            &mut cand_steps,
+                            cand_steps,
                         );
                     }
                 }
@@ -381,11 +363,13 @@ fn collect_burst_candidates(
                             ),
                             false,
                             mv.ergonomics_cost,
-                            &mut cand_steps,
+                            cand_steps,
                         );
                     }
                     Some(MoveBlock::NeedsFinalStrikes { remaining, .. })
-                        if remaining <= 2 && slot_static.role != ResolvedRole::PureSupport =>
+                        if remaining == 1
+                            || (remaining <= 2
+                                && slot_static.role != ResolvedRole::PureSupport) =>
                     {
                         push_unique(
                             mk_bstep(
@@ -395,7 +379,7 @@ fn collect_burst_candidates(
                             ),
                             false,
                             mv.ergonomics_cost,
-                            &mut cand_steps,
+                            cand_steps,
                         );
                     }
                     _ => {}
@@ -412,7 +396,7 @@ fn collect_burst_candidates(
                             mk_bstep(mv.action, CueConditionKind::OnReady, 0),
                             false,
                             mv.ergonomics_cost,
-                            &mut cand_steps,
+                            cand_steps,
                         );
                     }
                 }
@@ -445,7 +429,7 @@ fn collect_burst_candidates(
                                 ),
                                 false,
                                 mv.ergonomics_cost,
-                                &mut cand_steps,
+                                cand_steps,
                             );
                         }
                         Some(
@@ -467,7 +451,7 @@ fn collect_burst_candidates(
                                 ),
                                 false,
                                 mv.ergonomics_cost,
-                                &mut cand_steps,
+                                cand_steps,
                             );
                         }
                         Some(MoveBlock::MissingComboPrompt {
@@ -484,7 +468,7 @@ fn collect_burst_candidates(
                                 ),
                                 false,
                                 mv.ergonomics_cost,
-                                &mut cand_steps,
+                                cand_steps,
                             );
                         }
                         _ => {}
@@ -500,7 +484,6 @@ fn collect_burst_candidates(
                     {
                         continue;
                     }
-                    let is_fc_slot = active_takeover.is_some_and(|(fc, _)| slot_idx as u8 == fc);
                     let sp_wait_ok = match mv.block {
                         None | Some(MoveBlock::ActorBusy { .. }) => true,
                         Some(
@@ -512,7 +495,7 @@ fn collect_burst_candidates(
                         Some(MoveBlock::InsufficientSp { required_milli }) => {
                             let max_sp_wait = if cur_st.horizon_combat_ms().is_some() {
                                 100_000
-                            } else if is_fc_slot || is_low_cost_pool_prep {
+                            } else if active_enhanced_form || is_low_cost_pool_prep {
                                 95_000
                             } else if depth == 0 {
                                 60_000
@@ -530,7 +513,7 @@ fn collect_burst_candidates(
                             mk_bstep(InstructionActionKind::Battle, CueConditionKind::OnReady, 0),
                             is_zero_sp_battle,
                             mv.ergonomics_cost,
-                            &mut cand_steps,
+                            cand_steps,
                         );
                     }
                 }
@@ -539,50 +522,42 @@ fn collect_burst_candidates(
         }
     }
 
-    // Pure on-field advance branch during an active forced-controller takeover window:
-    // offered when the takeover carry has no immediately unblocked Battle/Combo to press
-    // (and at most once in the burst), letting the carry finish enhanced attack chains / SP
-    // regen without forcing filler ally presses.
-    if let Some((fc, until)) = active_takeover
-        && until > cur_st.world.clock.combat_ms.saturating_add(2_200)
+    // Allow one hold to advance enhanced attacks and SP when the carry has no Battle or Combo.
+    if !node
+        .steps
+        .iter()
+        .any(|s| s.section == SectionKind::BurstPayoff && s.action == InstructionActionKind::Hold)
+        && let Some(slot_idx) = (0..n_slots).find(|&i| {
+            enhanced_form_until(cur_st, active_takeover, i)
+                .is_some_and(|until| until > cur_st.world.clock.combat_ms.saturating_add(2_200))
+                && !cand_steps.iter().any(|(s, _, _)| {
+                    usize::from(s.slot_idx) == i
+                        && matches!(
+                            s.action,
+                            InstructionActionKind::Battle | InstructionActionKind::Combo
+                        )
+                })
+        })
     {
-        let burst_holds = node
-            .steps
-            .iter()
-            .filter(|s| {
-                s.section == SectionKind::BurstPayoff && s.action == InstructionActionKind::Hold
-            })
-            .count();
-        let fc_has_immediate = cand_steps.iter().any(|(s, _, _)| {
-            s.slot_idx == fc
-                && matches!(
-                    s.action,
-                    InstructionActionKind::Battle | InstructionActionKind::Combo
-                )
-        });
-        if burst_holds == 0 && !fc_has_immediate {
-            cand_steps.push((
-                RawActionStep {
-                    slot_idx: fc,
-                    action: InstructionActionKind::Hold,
-                    form_id: None,
-                    cue: CueConditionKind::Immediate,
-                    cue_value: 0,
-                    hold_kind: Some(HoldKind::CustomDuration),
-                    hold_ms: Some(2_500),
-                    press_combat_ms: cur_st.world.clock.combat_ms,
-                    section: SectionKind::BurstPayoff,
-                    template_round: 0,
-                    once_policy: None,
-                    preferred_policy: None,
-                },
-                false,
-                0,
-            ));
-        }
+        cand_steps.push((
+            RawActionStep {
+                slot_idx: slot_idx as u8,
+                action: InstructionActionKind::Hold,
+                form_id: None,
+                cue: CueConditionKind::Immediate,
+                cue_value: 0,
+                hold_kind: Some(HoldKind::CustomDuration),
+                hold_ms: Some(2_500),
+                press_combat_ms: cur_st.world.clock.combat_ms,
+                section: SectionKind::BurstPayoff,
+                template_round: 0,
+                once_policy: None,
+                preferred_policy: None,
+            },
+            false,
+            0,
+        ));
     }
-
-    cand_steps
 }
 
 struct BurstExpandCfg {
@@ -596,22 +571,23 @@ fn expand_burst_layer<'a>(
     ctx: &RolloutCtx<'_>,
     beam: &[BurstBeamNode<'a>],
     cfg: &BurstExpandCfg,
-    scratch: &mut BurstScratch,
+    scratch: &mut BurstScratch<'a>,
     completed: &mut Vec<CompletedTrajectory>,
 ) -> Vec<BurstBeamNode<'a>> {
     let mut next_layer: Vec<BurstBeamNode<'a>> = Vec::with_capacity(beam.len() * 6);
-    let mut seen_states: FxHashMap<u64, (usize, f64, f64)> = FxHashMap::default();
+    scratch.seen_states.clear();
+    let mut current = None;
 
     for node in beam {
-        let mut cur_st = node.stepper.clone();
+        let cur_st = copy_stepper(&mut current, &node.stepper);
         cur_st.flush_now();
         let squad = cur_st.squad();
 
         let active_takeover =
-            active_takeover_window(&cur_st, node.steps.last(), &cfg.takeover_ult_slots);
-        let cand_steps = collect_burst_candidates(
+            active_takeover_window(cur_st, node.steps.last(), &cfg.takeover_ult_slots);
+        collect_burst_candidates(
             ctx,
-            &cur_st,
+            cur_st,
             node,
             cfg.depth,
             cfg.include_plunge,
@@ -619,40 +595,39 @@ fn expand_burst_layer<'a>(
             scratch,
         );
 
-        for (mut raw_step, is_zsp, _ergo) in cand_steps {
-            let mut child_st = cur_st.clone();
+        for (mut raw_step, is_zsp, _ergo) in scratch.candidates.drain(..) {
+            let child_st = copy_stepper(&mut scratch.child, cur_st);
             let prog_idx = node.steps.len();
-            let inst = make_program_instruction(squad, &raw_step, 0);
-            if !child_st.step_instruction(prog_idx, &inst, &mut scratch.exec_scratch)
-                || child_st.any_blocked
+            if !child_st.step_request(
+                prog_idx,
+                &raw_step.request(squad),
+                &mut scratch.exec_scratch,
+            ) || child_st.any_blocked
             {
                 continue;
             }
             raw_step.press_combat_ms = child_st.world.clock.combat_ms;
 
-            let mut child_steps = Vec::with_capacity(node.steps.len() + 1);
-            child_steps.extend_from_slice(&node.steps);
-            child_steps.push(raw_step);
-
             // Let pending hits resolve for 950 ms before comparing burst prefixes.
             let (sig, partial_val, buff_area) = if child_st.has_pending_active_cues() {
-                let mut bprev = child_st.clone();
+                let bprev = copy_stepper(&mut scratch.preview, child_st);
                 bprev.advance_by_combat_ms(950);
                 (
-                    burst_state_dedup_key(&bprev),
+                    burst_state_dedup_key(bprev),
                     bprev.world.total_damage
                         - ctx.calib.ref_dps * ((bprev.world.clock.elapsed_ms as f64) / 1000.0),
-                    short_window_team_buff_area(&bprev),
+                    short_window_team_buff_area(bprev),
                 )
             } else {
                 (
-                    burst_state_dedup_key(&child_st),
+                    burst_state_dedup_key(child_st),
                     child_st.world.total_damage
                         - ctx.calib.ref_dps * ((child_st.world.clock.elapsed_ms as f64) / 1000.0),
-                    short_window_team_buff_area(&child_st),
+                    short_window_team_buff_area(child_st),
                 )
             };
-            if let Some(&(_existing_idx, prev_partial, prev_buff_area)) = seen_states.get(&sig)
+            if let Some(&(_existing_idx, prev_partial, prev_buff_area)) =
+                scratch.seen_states.get(&sig)
                 && partial_val <= prev_partial + 1.0
                 && buff_area <= prev_buff_area + 0.30
             {
@@ -660,19 +635,24 @@ fn expand_burst_layer<'a>(
             }
 
             // Score partial burst node via fast base-policy rollout `\pi_0` and record its completed trajectory directly!
+            let child_steps = &mut scratch.steps;
+            child_steps.clone_from(&node.steps);
+            child_steps.push(raw_step);
             let (roll, rsteps) = rollout_burst_completion(
-                child_st.clone(),
+                child_st,
+                &mut scratch.rollout,
                 ctx.allowed_ult_mask,
                 cfg.include_plunge,
                 cfg.allow_pool_weave,
                 ctx.policy_map,
-                &child_steps,
+                child_steps,
             );
             let mut full_roll_steps = Vec::with_capacity(child_steps.len() + rsteps.len());
-            full_roll_steps.extend_from_slice(&child_steps);
-            full_roll_steps.extend(rsteps);
-            let (roll_score, _) = score_burst_sim(ctx, &child_st, &full_roll_steps, &roll);
-            record_burst_rollout(ctx, &child_st, full_roll_steps, &roll, completed);
+            full_roll_steps.extend_from_slice(child_steps);
+            full_roll_steps.extend_from_slice(rsteps);
+            let score = score_burst_sim(ctx, child_st, &full_roll_steps, roll);
+            let roll_score = score.0;
+            record_burst_rollout(ctx, full_roll_steps, roll, score, completed);
 
             let mut next_zsp = node.last_zero_sp_ms;
             if is_zsp {
@@ -688,20 +668,22 @@ fn expand_burst_layer<'a>(
                 next_ally_tc_mask |= 1u8 << last.slot_idx;
             }
 
-            let cand_node = BurstBeamNode {
-                stepper: child_st,
-                steps: child_steps,
+            let cand_node = || BurstBeamNode {
+                stepper: child_st.clone(),
+                steps: child_steps.clone(),
                 rollout_score: roll_score,
                 terminal_dmg: roll.world.total_damage,
                 last_zero_sp_ms: next_zsp,
                 ally_takeover_combo_mask: next_ally_tc_mask,
             };
 
-            if let Some(&(existing_idx, prev_partial, prev_buff_area)) = seen_states.get(&sig) {
-                if cand_node.rollout_score > next_layer[existing_idx].rollout_score {
-                    next_layer[existing_idx] = cand_node;
+            if let Some(&(existing_idx, prev_partial, prev_buff_area)) =
+                scratch.seen_states.get(&sig)
+            {
+                if roll_score > next_layer[existing_idx].rollout_score {
+                    next_layer[existing_idx] = cand_node();
                 }
-                seen_states.insert(
+                scratch.seen_states.insert(
                     sig,
                     (
                         existing_idx,
@@ -710,8 +692,10 @@ fn expand_burst_layer<'a>(
                     ),
                 );
             } else {
-                seen_states.insert(sig, (next_layer.len(), partial_val, buff_area));
-                next_layer.push(cand_node);
+                scratch
+                    .seen_states
+                    .insert(sig, (next_layer.len(), partial_val, buff_area));
+                next_layer.push(cand_node());
             }
         }
     }
@@ -724,7 +708,13 @@ fn expand_burst_layer<'a>(
     next_layer.truncate(ctx.beam_width);
     // Only evaluate early-stop terminal drains on the surviving beam nodes (`beam_width` instead of 10x)!
     for surv in &next_layer {
-        record_burst_terminal(ctx, &surv.stepper, &surv.steps, completed);
+        record_burst_terminal(
+            ctx,
+            &surv.stepper,
+            &surv.steps,
+            completed,
+            &mut scratch.preview,
+        );
     }
     next_layer
 }
@@ -741,8 +731,10 @@ pub(super) fn run_rollout_burst_beam<'a>(
     let allow_pool_weave = ctx.tier != TierKey::Easy;
 
     let mut completed: Vec<CompletedTrajectory> = Vec::new();
+    let mut scratch = BurstScratch::new();
     let (init_roll, init_rsteps) = rollout_burst_completion(
-        entry_stepper.clone(),
+        &entry_stepper,
+        &mut scratch.rollout,
         ctx.allowed_ult_mask,
         include_plunge,
         allow_pool_weave,
@@ -750,23 +742,31 @@ pub(super) fn run_rollout_burst_beam<'a>(
         &prefix_steps,
     );
     let mut init_full = prefix_steps.clone();
-    init_full.extend(init_rsteps);
-    let (init_sc, _) = score_burst_sim(ctx, &entry_stepper, &init_full, &init_roll);
-    record_burst_rollout(ctx, &entry_stepper, init_full, &init_roll, &mut completed);
-    record_burst_terminal(ctx, &entry_stepper, &prefix_steps, &mut completed);
+    init_full.extend_from_slice(init_rsteps);
+    let score = score_burst_sim(ctx, &entry_stepper, &init_full, init_roll);
+    record_burst_rollout(ctx, init_full, init_roll, score, &mut completed);
+    if !init_rsteps.is_empty() || init_roll.any_blocked {
+        record_burst_terminal(
+            ctx,
+            &entry_stepper,
+            &prefix_steps,
+            &mut completed,
+            &mut scratch.preview,
+        );
+    }
 
-    let takeover_ult_slots = detect_takeover_ult_slots(&entry_stepper, n_slots);
+    let takeover_ult_slots =
+        detect_takeover_ult_slots(&entry_stepper, n_slots, &mut scratch.move_scratch);
 
     let mut beam = vec![BurstBeamNode {
         stepper: entry_stepper,
         steps: prefix_steps,
-        rollout_score: init_sc,
+        rollout_score: score.0,
         terminal_dmg: init_roll.world.total_damage,
         last_zero_sp_ms: [0; 4],
         ally_takeover_combo_mask: 0,
     }];
 
-    let mut scratch = BurstScratch::new();
     let eff_max_burst_steps = if takeover_ult_slots.iter().any(|&b| b) {
         ctx.max_burst_steps.saturating_add(2)
     } else {
@@ -895,7 +895,7 @@ pub fn polish_program_burst_on_squad(
                 .map(|h| ((h / 1_300) as usize).clamp(10, 24))
                 .unwrap_or(14)
         } else {
-            11
+            12
         },
         allowed_ult_mask: full_mask,
         envelopes: &locked_envelopes,

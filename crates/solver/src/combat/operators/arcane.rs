@@ -189,7 +189,7 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
+    fn attack_chain_spec(&self, _state: &Self::State, _now_ms: u64) -> AttackChainSpec {
         self.attack_chain
     }
 
@@ -299,6 +299,15 @@ impl OperatorKit for Kit {
         combo.visual_tag = "vuln";
         out.push(combo);
 
+        let ult_block = if state.array_expires_ms > view.combat_ms
+            || state.p2_expires_ms > view.combat_ms
+        {
+            Some(MoveBlock::AlreadyInStance {
+                key: "arcane_matrix",
+            })
+        } else {
+            view.ult_block()
+        };
         let mut ult = MoveDescriptor::ultimate(
             "ult",
             "ultimate",
@@ -306,7 +315,7 @@ impl OperatorKit for Kit {
             1250,
             780,
             [(240, Cue::UltP1OpenArray)],
-            view.ult_block(),
+            ult_block,
         );
         ult.cue_hint_key = "";
         out.push(ult);
@@ -442,6 +451,9 @@ impl OperatorKit for Kit {
                 state.array_expires_ms = view.combat_ms + self.array_dur_ms;
                 state.cluster_hits = 0;
                 state.p2_expires_ms = 0;
+                fx.emit(WorldEffect::LockSelfEnergyGain {
+                    until_combat_ms: state.array_expires_ms,
+                });
                 fx.emit(WorldEffect::OpenField {
                     key: "arcane_matrix",
                     visual_tag: "arcane_matrix",
@@ -480,6 +492,9 @@ impl OperatorKit for Kit {
             Cue::UltP2Slash => {
                 state.p2_expires_ms = 0;
                 state.array_expires_ms = 0;
+                fx.emit(WorldEffect::LockSelfEnergyGain {
+                    until_combat_ms: view.combat_ms,
+                });
                 fx.emit(WorldEffect::CloseField {
                     key: "arcane_matrix",
                 });
@@ -543,6 +558,9 @@ impl OperatorKit for Kit {
                 state.cluster_hits += 1;
                 if state.cluster_hits >= 2 {
                     state.p2_expires_ms = view.combat_ms + 15_000;
+                    fx.emit(WorldEffect::LockSelfEnergyGain {
+                        until_combat_ms: state.p2_expires_ms.max(state.array_expires_ms),
+                    });
                 }
                 if !self.is_wisd_stance {
                     self.emit_will_ult_vuln(view, fx);

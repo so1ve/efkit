@@ -88,7 +88,7 @@ impl OperatorKit for Kit {
         ComboTriggerKind::TargetStaggered
     }
 
-    fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
+    fn attack_chain_spec(&self, _state: &Self::State, _now_ms: u64) -> AttackChainSpec {
         self.attack_chain
     }
 
@@ -154,6 +154,7 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint_key = "ult_sp_gain";
+        ult.fuels_charge_loop = true;
         out.push(ult);
     }
 

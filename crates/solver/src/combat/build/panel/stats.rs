@@ -685,8 +685,7 @@ impl SlotPreGearBase {
         let panel_atk =
             (base_atk_total * (1.0 + perm_atk_pct) + flat_atk) * (1.0 + ability_atk_scalar);
 
-        let crit_rate =
-            (self.crit_rate + suit.crit_rate + passives.crit_rate + v[6]).clamp(0.0, 1.0);
+        let crit_rate = self.crit_rate + suit.crit_rate + passives.crit_rate + v[6];
         let ult_charge_eff = self.ult_charge_eff + suit.ult_charge_eff + v[7];
         let arts_intensity =
             (self.arts_intensity + suit.arts_intensity + passives.arts_intensity + v[8]).round()
@@ -949,6 +948,7 @@ pub fn compute_single_slot_panel(
     };
 
     Some(CompiledSlotPanel {
+        tactical_item: super::CompiledTacticalItem::from_loadout(loadout),
         cold_crit_dmg: passives.cold_crit_dmg,
         immunity: passives.immunity,
         damage_taken_pct: passives.damage_taken_pct,

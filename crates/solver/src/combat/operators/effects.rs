@@ -448,12 +448,14 @@ pub enum WorldEffect {
     },
 }
 
+pub type EffectList = smallvec::SmallVec<[WorldEffect; 4]>;
+
 pub struct EffectEmitter<'a> {
-    pub out: &'a mut Vec<WorldEffect>,
+    pub out: &'a mut EffectList,
 }
 
 impl<'a> EffectEmitter<'a> {
-    pub fn new(out: &'a mut Vec<WorldEffect>) -> Self {
+    pub fn new(out: &'a mut EffectList) -> Self {
         Self { out }
     }
 
@@ -466,7 +468,7 @@ impl<'a> EffectEmitter<'a> {
 }
 
 pub struct ScopedEffectEmitter<'a, C: Copy> {
-    out: &'a mut Vec<WorldEffect>,
+    out: &'a mut EffectList,
     wrap: fn(C) -> LocalCueEnum,
 }
 
@@ -520,14 +522,14 @@ impl<'a, C: Copy> ScopedEffectEmitter<'a, C> {
         timer_slot: u8,
         emit: impl FnOnce(&mut ScopedEffectEmitter<'_, C>),
     ) {
-        let mut effects = Vec::new();
+        let mut effects = EffectList::new();
         emit(&mut ScopedEffectEmitter {
             out: &mut effects,
             wrap: self.wrap,
         });
         self.out.push(WorldEffect::FinishNamedCue {
             timer_slot,
-            effects,
+            effects: effects.into_vec(),
         });
     }
 
@@ -537,7 +539,9 @@ impl<'a, C: Copy> ScopedEffectEmitter<'a, C> {
     }
 }
 
-#[derive(Clone, Debug)]
+pub type FactList = smallvec::SmallVec<[CombatFact; 8]>;
+
+#[derive(Clone, Copy, Debug)]
 pub enum CombatFact {
     AttackEvaded {
         slot: u8,

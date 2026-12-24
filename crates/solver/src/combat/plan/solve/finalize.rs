@@ -159,6 +159,7 @@ pub(super) fn select_tier_solution(
                 squad_template: &ctx.squad_template,
                 hyp: &warm_prev,
                 gear_scope: carry_scope,
+                auto_consumables: req.auto_consumables,
                 target: &req.target,
                 scenario: req.scenario,
                 horizon_ms: ctx.horizon_ms,
@@ -186,7 +187,7 @@ pub(super) fn select_tier_solution(
                 horizon_combat_ms: ctx.horizon_ms,
                 controller_slot: prev.ctrl_slot,
                 program: prg,
-                evaluate_res_curve: false,
+                include_details: false,
                 require_primary_ult_closure: true,
             });
             let obj = tier_objective_score(tier, req.scenario, &rep);
@@ -262,7 +263,7 @@ pub(super) fn build_final_tier_report(
         horizon_combat_ms: ctx.horizon_ms,
         controller_slot: win.ctrl_slot,
         program: win.report.program.clone(),
-        evaluate_res_curve: true,
+        include_details: true,
         require_primary_ult_closure: true,
     })
 }
@@ -320,7 +321,7 @@ pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
         horizon_combat_ms: horizon_ms,
         controller_slot: ctrl_slot,
         program: req.program.clone(),
-        evaluate_res_curve: true,
+        include_details: true,
         require_primary_ult_closure: false,
     });
 
@@ -336,7 +337,7 @@ pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
             horizon_combat_ms: horizon_ms,
             controller_slot: ctrl_slot,
             program: bench_prog.clone(),
-            evaluate_res_curve: false,
+            include_details: false,
             require_primary_ult_closure: false,
         });
         bench_report

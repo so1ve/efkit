@@ -1,13 +1,18 @@
 use crate::combat::api::{ResolvedRole, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::{
-    CompiledSlotPanel, FastTuplePanel, SlotPreGearBase, score_panel_damage_proxy,
+    CompiledSlotPanel, FastTuplePanel, SlotPreGearBase, resolve_active_suit,
+    score_panel_damage_proxy,
 };
 use crate::combat::catalog::{CATALOG, CatalogOperator, SuitStaticBonus};
 use crate::combat::equipment::SlotDamageSensitivity;
 use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::operators::{TeamPanelAura, query_operator_stances};
 
-use super::candidates::{EQUIP_VEC_DIMS, SlotEquipUniverse, weapon_has_wisd_will_threshold};
+use super::candidates::{
+    EQUIP_VEC_DIMS, SlotEquipUniverse, compute_exact_piece_vector_with_mask,
+    weapon_has_wisd_will_threshold,
+};
+use super::consumables::is_stat_potion;
 
 /// Scores a candidate `CompiledSlotPanel` using the EXACT first-order partial derivatives
 /// (`SlotDamageSensitivity`) measured on the current candidate trajectory!
@@ -114,7 +119,6 @@ pub(super) struct FastEvalOut {
     pub(super) wisd_val: i32,
     pub(super) stance_id: StanceId,
     pub(super) sens_score: f64,
-    pub(super) proxy_score: f64,
 }
 
 #[inline]
@@ -135,20 +139,16 @@ pub(super) fn eval_fast_tuple_sum(
     score_fast_panel(ctx, bonus, &p)
 }
 
-#[inline]
-pub(super) fn score_fast_panel(
-    ctx: &FastEvalCtx<'_>,
-    suit_bonus: f64,
+pub(super) fn fast_panel_damage_proxy(
     p: &FastTuplePanel,
-) -> FastEvalOut {
-    let crit_mult = 1.0 + p.crit_rate * p.crit_dmg;
-    let my_elem_bonus = p.elem_dmg[ctx.base.pre.element.idx()];
-    let spell_b = if ctx.base.pre.element.is_spell() {
-        p.spell_dmg
-    } else {
-        0.0
-    };
-    let skill_avg = match ctx.role {
+    role: ResolvedRole,
+    element: crate::combat::api::Elem,
+) -> f64 {
+    let crit_rate = p.crit_rate.clamp(0.0, 1.0);
+    let crit_mult = 1.0 + crit_rate * p.crit_dmg;
+    let my_elem_bonus = p.elem_dmg[element.idx()];
+    let spell_b = if element.is_spell() { p.spell_dmg } else { 0.0 };
+    let skill_avg = match role {
         ResolvedRole::PrimaryCore => {
             0.15 * p.normal_dmg + 0.25 * p.battle_dmg + 0.20 * p.combo_dmg + 0.40 * p.ult_dmg
         }
@@ -156,16 +156,20 @@ pub(super) fn score_fast_panel(
         ResolvedRole::PureSupport => 0.30 * p.battle_dmg + 0.35 * p.combo_dmg + 0.35 * p.ult_dmg,
     };
     let arts_factor = 1.0 + (p.arts_intensity.max(0) as f64) * 0.0010;
-    let proxy_score = p.panel_atk
+    p.panel_atk
         * crit_mult
         * (1.0 + p.all_dmg + p.all_skill_dmg + my_elem_bonus + spell_b + skill_avg)
-        * arts_factor;
+        * arts_factor
+}
 
+#[inline]
+fn score_fast_panel(ctx: &FastEvalCtx<'_>, suit_bonus: f64, p: &FastTuplePanel) -> FastEvalOut {
     let sens = ctx.sens;
+    let crit_rate = p.crit_rate.clamp(0.0, 1.0);
     let mut val = sens.d_flat_atk * p.flat_atk
         + sens.d_atk_pct * p.perm_atk_pct
         + sens.d_ability_scalar * p.ability_atk_scalar
-        + sens.d_crit_rate * p.crit_rate
+        + sens.d_crit_rate * crit_rate
         + sens.d_crit_dmg * p.crit_dmg
         + sens.d_arts_intensity * (p.arts_intensity.max(0) as f64)
         + sens.d_spell_dmg * p.spell_dmg
@@ -185,7 +189,7 @@ pub(super) fn score_fast_panel(
 
     val += suit_bonus;
     let sens_score = if val.abs() < 1.0 {
-        proxy_score * 1e-3
+        fast_panel_damage_proxy(p, ctx.role, ctx.base.pre.element) * 1e-3
     } else {
         val
     };
@@ -196,7 +200,6 @@ pub(super) fn score_fast_panel(
         wisd_val: p.final_attrs[2],
         stance_id: p.stance_id,
         sens_score,
-        proxy_score,
     }
 }
 
@@ -213,6 +216,67 @@ pub struct ShortlistQuery<'a> {
     pub per_suit_cap: usize,
 }
 
+pub fn rank_stat_potions(
+    query: &ShortlistQuery<'_>,
+    candidates: &[Option<&'static str>],
+) -> Vec<&'static str> {
+    let Some(op) = CATALOG.resolve_operator(query.base_slot.operator_key()) else {
+        return Vec::new();
+    };
+    let Some(op_id) = crate::combat::operators::OperatorId::from_id_or_alias(&op.id) else {
+        return Vec::new();
+    };
+    let has_multi_stance = query_operator_stances(op_id).len() > 1;
+    let mut gear = [0.0; EQUIP_VEC_DIMS];
+    for equip in query
+        .base_slot
+        .equip_ids
+        .iter()
+        .filter_map(|id| CATALOG.equip_by_id(id))
+    {
+        let piece = compute_exact_piece_vector_with_mask(
+            op,
+            [true; 4],
+            equip,
+            query.base_slot.equip_forge as usize,
+        );
+        for (total, value) in gear.iter_mut().zip(piece.dims) {
+            *total += value;
+        }
+    }
+    let suit = resolve_active_suit(&query.base_slot.equip_ids);
+    let suit = FastSuitAdjust::from_suit(suit.map(|s| s.id.as_str()));
+    let mut trial = query.base_slot.clone();
+    let mut ranked: Vec<_> = candidates
+        .iter()
+        .filter_map(|id| CATALOG.prebattle_potion_by_id((*id)?))
+        .filter(|p| is_stat_potion(p))
+        .filter_map(|p| {
+            trial
+                .prebattle_potion_id
+                .get_or_insert_default()
+                .clone_from(&p.id);
+            let base = FastNoEquipBase::from_slot(op, &trial, query.weapon_id, query.team_auras)?;
+            let ctx = FastEvalCtx {
+                op,
+                has_multi_stance,
+                base: &base,
+                sens: query.sens,
+                anomaly_procs: query.anomaly_procs,
+                role: query.role,
+                team_total_damage: query.team_total_damage,
+            };
+            let ev = eval_fast_tuple_sum(&ctx, &suit, &gear);
+            query
+                .force_stance
+                .is_none_or(|stance| ev.stance_id == stance)
+                .then_some((ev.sens_score, p.id.as_str()))
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    ranked.into_iter().map(|(_, id)| id).collect()
+}
+
 impl SlotEquipUniverse {
     /// Picks the top `per_suit_cap` charge-feasible equipment tuples per suit, ranked by
     /// the real trajectory's `SlotDamageSensitivity` + extreme Will/Wisd corners (zero allocations!).
@@ -220,6 +284,27 @@ impl SlotEquipUniverse {
         &self,
         query: &ShortlistQuery<'_>,
     ) -> Vec<[String; 4]> {
+        self.shortlist_by_sensitivity(query, TupleSelection::PerSuit)
+    }
+
+    pub fn best_tuple_by_sensitivity(&self, query: &ShortlistQuery<'_>) -> Option<[String; 4]> {
+        self.shortlist_by_sensitivity(query, TupleSelection::Best)
+            .into_iter()
+            .next()
+    }
+
+    pub fn seed_tuple_by_sensitivity(&self, query: &ShortlistQuery<'_>) -> Option<[String; 4]> {
+        self.shortlist_by_sensitivity(query, TupleSelection::First)
+            .into_iter()
+            .next()
+    }
+
+    fn shortlist_by_sensitivity(
+        &self,
+        query: &ShortlistQuery<'_>,
+        selection: TupleSelection,
+    ) -> Vec<[String; 4]> {
+        let best_only = selection == TupleSelection::Best;
         if self.is_fully_locked || self.compact_by_suit.is_empty() {
             return vec![query.base_slot.equip_ids.clone()];
         }
@@ -234,7 +319,8 @@ impl SlotEquipUniverse {
         };
         let has_multi_stance = query_operator_stances(self.op_idx).len() > 1;
 
-        let mut chosen = Vec::with_capacity(self.compact_by_suit.len() * 3);
+        let mut chosen = Vec::new();
+        let mut best = None;
         let mut best_deficit_fallback: Option<(f64, f64, [u16; 4])> = None;
         let mut best_global_will_over_wisd: Option<(f64, [u16; 4])> = None;
 
@@ -247,16 +333,46 @@ impl SlotEquipUniverse {
             role: query.role,
             team_total_damage: query.team_total_damage,
         };
+        let has_seed_weapon = query.weapon_id == self.baseline_0charge_loadout.weapon_id;
+        let seed_potion_id = self.baseline_0charge_loadout.prebattle_potion_id.as_deref();
+        let potion_id = query.base_slot.prebattle_potion_id.as_deref();
+        let mut seed_base = None;
+        let use_seed_panels = has_seed_weapon
+            && if potion_id == seed_potion_id {
+                true
+            } else {
+                let attrs = |id: Option<&str>| {
+                    id.and_then(|id| catalog.prebattle_potion_by_id(id))
+                        .map_or(0.0, |pot| pot.all_attrs)
+                };
+                if attrs(potion_id) == attrs(seed_potion_id) {
+                    seed_base = FastNoEquipBase::from_slot(
+                        op,
+                        &self.baseline_0charge_loadout,
+                        query.weapon_id,
+                        query.team_auras,
+                    );
+                }
+                seed_base.is_some()
+            };
         for bucket in &self.compact_by_suit {
             let suit_adj = &bucket.suit_adj;
             let tuples = &bucket.tuples;
-            let mut leaders = Vec::with_capacity(query.per_suit_cap + 3);
+            let mut leaders = Vec::new();
             let mut max_will = None;
             let mut max_wisd = None;
             let mut best_will_over_wisd: Option<(f64, [u16; 4])> = None;
             let mut consider = |arr: &[u16; 4], ev: FastEvalOut| {
                 if ev.ult_charge_eff + 1e-4 >= query.req_eff {
                     let entry = (ev.sens_score, *arr);
+                    if best_only {
+                        if best.is_none_or(|(score, _): (f64, _)| {
+                            ev.sens_score.total_cmp(&score).is_gt()
+                        }) {
+                            best = Some(entry);
+                        }
+                        return;
+                    }
                     let pos = leaders.partition_point(|&(score, _)| score >= ev.sens_score);
                     if pos < query.per_suit_cap {
                         leaders.insert(pos, entry);
@@ -291,9 +407,26 @@ impl SlotEquipUniverse {
                 query.role,
                 query.team_total_damage,
             );
-            if query.weapon_id == self.baseline_0charge_loadout.weapon_id {
+            if use_seed_panels {
                 for (arr, panel) in &bucket.seed_panels {
-                    consider(arr, score_fast_panel(&eval_ctx, bonus, panel));
+                    if let Some(seed) = seed_base {
+                        let pre = &fast_base.pre;
+                        let seed = &seed.pre;
+                        let mut panel = *panel;
+                        panel.perm_atk_pct += pre.permanent_atk_pct - seed.permanent_atk_pct;
+                        panel.flat_atk += pre.flat_atk - seed.flat_atk;
+                        panel.crit_rate += pre.crit_rate - seed.crit_rate;
+                        panel.all_dmg += pre.all_dmg_bonus - seed.all_dmg_bonus;
+                        panel.elem_dmg[0] += pre.elem_dmg[0] - seed.elem_dmg[0];
+                        panel.ult_charge_eff += pre.ult_charge_eff - seed.ult_charge_eff;
+                        panel.panel_atk = ((pre.base_op_atk + pre.base_weapon_atk)
+                            * (1.0 + panel.perm_atk_pct)
+                            + panel.flat_atk)
+                            * (1.0 + panel.ability_atk_scalar);
+                        consider(arr, score_fast_panel(&eval_ctx, bonus, &panel));
+                    } else {
+                        consider(arr, score_fast_panel(&eval_ctx, bonus, panel));
+                    }
                 }
             } else {
                 for (arr, sum_v) in tuples {
@@ -313,6 +446,9 @@ impl SlotEquipUniverse {
                 }
             }
 
+            if best_only {
+                continue;
+            }
             if let Some(entry) = best_will_over_wisd
                 && best_global_will_over_wisd.is_none_or(|(score, _)| entry.0 > score)
             {
@@ -331,8 +467,18 @@ impl SlotEquipUniverse {
                 }
             }
             chosen.extend(leaders);
+            if selection == TupleSelection::First
+                && query.weapon_id == query.base_slot.weapon_id
+                && !chosen.is_empty()
+            {
+                chosen.truncate(1);
+                break;
+            }
         }
 
+        if let Some(entry) = best {
+            chosen.push(entry);
+        }
         if chosen.is_empty() {
             if let Some((_, score, arr)) = best_deficit_fallback {
                 chosen.push((score, arr));
@@ -340,7 +486,7 @@ impl SlotEquipUniverse {
                 return Vec::new();
             }
         }
-        if query.weapon_id != query.base_slot.weapon_id {
+        if !best_only && query.weapon_id != query.base_slot.weapon_id {
             chosen.sort_by(|a, b| b.0.total_cmp(&a.0));
             if weapon_has_wisd_will_threshold(query.weapon_id)
                 && let Some(entry) = best_global_will_over_wisd
@@ -362,4 +508,11 @@ impl SlotEquipUniverse {
             })
             .collect()
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TupleSelection {
+    PerSuit,
+    First,
+    Best,
 }

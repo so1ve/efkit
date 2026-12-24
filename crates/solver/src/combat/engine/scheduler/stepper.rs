@@ -114,9 +114,9 @@ impl Ord for ScheduledEvent {
     }
 }
 
-#[derive(Clone)]
 pub(super) struct SchedulerCtx<'a> {
     pub(super) squad: &'a [SquadSlotStatic],
+    scenario: ScenarioMode,
     pub(super) horizon_combat_ms: Option<u64>,
     pub(super) queue: BinaryHeap<ScheduledEvent>,
     pub(super) next_seq: u64,
@@ -131,6 +131,48 @@ pub(super) struct SchedulerCtx<'a> {
     pub(super) pools_settled_completed: u32,
     pub(super) next_input_ready_elapsed_ms: u64,
     pub(super) named_timer_gen: [[u16; 4]; 4],
+}
+
+impl<'a> Clone for SchedulerCtx<'a> {
+    fn clone(&self) -> Self {
+        Self {
+            squad: self.squad,
+            scenario: self.scenario,
+            horizon_combat_ms: self.horizon_combat_ms,
+            queue: self.queue.clone(),
+            next_seq: self.next_seq,
+            controller_chain_gen: self.controller_chain_gen,
+            controller_stage_idx: self.controller_stage_idx,
+            controller_swing_in_flight: self.controller_swing_in_flight,
+            active_chain_span_idx: self.active_chain_span_idx,
+            stage_hit_settled: self.stage_hit_settled,
+            guard_until_ms: self.guard_until_ms,
+            counters: self.counters.clone(),
+            final_strikes_completed: self.final_strikes_completed,
+            pools_settled_completed: self.pools_settled_completed,
+            next_input_ready_elapsed_ms: self.next_input_ready_elapsed_ms,
+            named_timer_gen: self.named_timer_gen,
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        self.squad = source.squad;
+        self.scenario = source.scenario;
+        self.horizon_combat_ms = source.horizon_combat_ms;
+        self.queue.clone_from(&source.queue);
+        self.next_seq = source.next_seq;
+        self.controller_chain_gen = source.controller_chain_gen;
+        self.controller_stage_idx = source.controller_stage_idx;
+        self.controller_swing_in_flight = source.controller_swing_in_flight;
+        self.active_chain_span_idx = source.active_chain_span_idx;
+        self.stage_hit_settled = source.stage_hit_settled;
+        self.guard_until_ms = source.guard_until_ms;
+        self.counters.clone_from(&source.counters);
+        self.final_strikes_completed = source.final_strikes_completed;
+        self.pools_settled_completed = source.pools_settled_completed;
+        self.next_input_ready_elapsed_ms = source.next_input_ready_elapsed_ms;
+        self.named_timer_gen = source.named_timer_gen;
+    }
 }
 
 impl<'a> SchedulerCtx<'a> {
@@ -206,12 +248,9 @@ impl<'a> SchedulerCtx<'a> {
             return;
         }
 
-        let spec = {
-            let view = world.make_world_view(ctrl_slot, self.squad);
-            ctrl_static
-                .kit
-                .attack_chain_spec(&world.active_slots()[ctrl_slot].local_state, view)
-        };
+        let spec = ctrl_static
+            .kit
+            .attack_chain_spec(&world.active_slots()[ctrl_slot].local_state, now);
         if spec.stage_count == 0 {
             return;
         }
@@ -337,22 +376,15 @@ impl<'a> SchedulerCtx<'a> {
         })
     }
 
-    pub(super) fn end_takeover(&mut self, world: &mut WorldState, trace: Option<&mut TraceSink>) {
-        if world.forced_controller.take().is_some() {
-            self.cancel_controller_swing(true, trace);
-        }
-    }
-
     pub(super) fn has_pending_active_cues(&self) -> bool {
         self.queue.iter().any(|ev| {
-            self.is_event_live(&ev.payload)
-                && matches!(
-                    ev.payload,
-                    EventPayload::OperatorCue {
-                        drains_tail: true,
-                        ..
-                    } | EventPayload::PlungeHit { .. }
-                )
+            matches!(
+                ev.payload,
+                EventPayload::OperatorCue {
+                    drains_tail: true,
+                    ..
+                } | EventPayload::PlungeHit { .. }
+            ) && self.is_event_live(&ev.payload)
         })
     }
 
@@ -366,7 +398,7 @@ impl<'a> SchedulerCtx<'a> {
                     .any(|(i, (slot, rt))| {
                         rt.in_flight
                             && (i == slot_idx
-                                || slot.tactical_item.is_some_and(|item| item.is_team))
+                                || slot.panel.tactical_item.is_some_and(|item| item.is_team))
                     })
             })
     }
@@ -378,7 +410,7 @@ impl<'a> SchedulerCtx<'a> {
         let now = world.clock.combat_ms;
         let trigger_elapsed_ms = world.clock.elapsed_ms;
         for (i, slot) in self.squad.iter().enumerate() {
-            let Some(item) = slot.tactical_item else {
+            let Some(item) = slot.panel.tactical_item else {
                 continue;
             };
             let energy_lock_until_ms = world.active_slots()[i].energy_lock_until_ms;
@@ -439,7 +471,8 @@ impl<'a> SchedulerCtx<'a> {
             .forced_controller
             .is_some_and(|(_, until)| until <= now)
         {
-            self.end_takeover(world, observers.trace_mut());
+            world.forced_controller = None;
+            self.cancel_controller_swing(true, observers.trace_mut());
         }
         if let Some(tick) = world.target.burning.as_deref_mut()
             && tick.next_tick_ms.get() == now
@@ -458,7 +491,7 @@ impl<'a> SchedulerCtx<'a> {
                 "reaction_burning_tick",
                 0.0,
             );
-            let mut facts = Vec::new();
+            let mut facts = crate::combat::operators::FactList::new();
             if let Some(trace) = observers.trace_mut() {
                 trace.active_program_index = trace.burning_program_index;
                 trace.active_press_slot = Some(burn.source_slot);
@@ -492,6 +525,7 @@ impl<'a> SchedulerCtx<'a> {
                     let slot_idx = usize::from(slot);
                     let holder = &self.squad[slot_idx];
                     let item = holder
+                        .panel
                         .tactical_item
                         .expect("tactical item must be equipped");
                     let sw = &mut world.active_slots_mut()[slot_idx];
@@ -544,7 +578,7 @@ impl<'a> SchedulerCtx<'a> {
                     }
                 }
                 EventPayload::TeamHeal { healer, amount } => {
-                    let mut facts = Vec::new();
+                    let mut facts = crate::combat::operators::FactList::new();
                     for recipient in 0..self.squad.len() {
                         self.heal(
                             world,
@@ -567,7 +601,7 @@ impl<'a> SchedulerCtx<'a> {
                         self.broadcast_facts(
                             world,
                             None,
-                            vec![CombatFact::EnemyCharging],
+                            smallvec::smallvec![CombatFact::EnemyCharging],
                             observers,
                         );
                     } else {
@@ -586,7 +620,7 @@ impl<'a> SchedulerCtx<'a> {
                                 self.push_event(now, 16, counter);
                             }
                         }
-                        let mut facts = Vec::new();
+                        let mut facts = crate::combat::operators::FactList::new();
                         let damaged = !blocked && world.take_enemy_hit(self.squad, &mut facts);
                         if damaged {
                             self.after_enemy_damage(world, &mut facts, observers);
@@ -664,7 +698,7 @@ impl<'a> SchedulerCtx<'a> {
                         hit.hit_segments = hit_segments.max(1);
                     }
 
-                    let mut facts = Vec::new();
+                    let mut facts = crate::combat::operators::FactList::new();
                     let dmg = deal_hit_damage(
                         world,
                         slot_idx,
@@ -727,11 +761,12 @@ impl<'a> SchedulerCtx<'a> {
                         continue;
                     }
                     let slot_idx = slot as usize;
-                    let mut effects = Vec::new();
+                    let mut effects = crate::combat::operators::EffectList::new();
                     {
+                        let mut local_state =
+                            std::mem::take(&mut world.active_slots_mut()[slot_idx].local_state);
                         let mut view = world.make_world_view(slot_idx, self.squad);
                         view.cast_link_stacks = cast.link_stacks;
-                        let mut local_state = world.active_slots()[slot_idx].local_state.clone();
                         let mut emitter = EffectEmitter::new(&mut effects);
                         self.squad[slot_idx].kit.resolve_cue(
                             &mut local_state,
@@ -793,7 +828,8 @@ impl<'a> SchedulerCtx<'a> {
                         } else {
                             None
                         };
-                    let mut facts = vec![CombatFact::PlungeImpact { consumed_field_key }];
+                    let mut facts =
+                        smallvec::smallvec![CombatFact::PlungeImpact { consumed_field_key }];
                     deal_hit_damage(
                         world,
                         slot_idx,
@@ -840,7 +876,7 @@ impl<'a> SchedulerCtx<'a> {
                         self.broadcast_facts(
                             world,
                             Some(owner_slot),
-                            vec![CombatFact::FieldExpired { owner_slot, key }],
+                            smallvec::smallvec![CombatFact::FieldExpired { owner_slot, key }],
                             observers,
                         );
                         if let (Some(prev), Some(trace)) = (prev, observers.trace_mut()) {
@@ -866,7 +902,7 @@ impl<'a> SchedulerCtx<'a> {
                     }) {
                         let pool = world.target.damage_pools.remove(pos);
                         self.pools_settled_completed += 1;
-                        let mut facts = Vec::new();
+                        let mut facts = crate::combat::operators::FactList::new();
                         settle_fixed_true_damage(
                             world,
                             owner_slot as usize,
@@ -892,7 +928,20 @@ impl<'a> SchedulerCtx<'a> {
         self.check_tactical_items(world);
     }
 
-    pub(super) fn step_forward_until_next_tick(
+    pub(super) fn poll_until_next_tick(
+        &mut self,
+        world: &mut WorldState,
+        max_combat_ms: u64,
+        observers: &mut SimObservers<'_>,
+    ) -> bool {
+        self.step_forward_until_next_event(
+            world,
+            max_combat_ms.min(world.clock.combat_ms + 50),
+            observers,
+        )
+    }
+
+    pub(super) fn step_forward_until_next_event(
         &mut self,
         world: &mut WorldState,
         max_combat_ms: u64,
@@ -900,7 +949,17 @@ impl<'a> SchedulerCtx<'a> {
     ) -> bool {
         self.ensure_controller_attacking(world, observers.trace_mut());
         self.fire_due_events_at_now(world, observers);
+        self.advance_to_next_event(world, max_combat_ms, observers)
+    }
 
+    // The instruction resolver has already run the current events before
+    // inspecting its cue. Advance without processing that timestamp again.
+    pub(super) fn advance_to_next_event(
+        &mut self,
+        world: &mut WorldState,
+        max_combat_ms: u64,
+        observers: &mut SimObservers<'_>,
+    ) -> bool {
         let now = world.clock.combat_ms;
         if now >= max_combat_ms {
             return false;
@@ -932,7 +991,7 @@ impl<'a> SchedulerCtx<'a> {
         let tactical_items = world.tactical_items();
         for (i, sw) in world.active_slots().iter().enumerate() {
             if let Some(items) = tactical_items
-                && self.squad[i].tactical_item.is_some()
+                && self.squad[i].panel.tactical_item.is_some()
             {
                 let rt = &items[i];
                 if rt.charges_left == 0 {
@@ -947,6 +1006,11 @@ impl<'a> SchedulerCtx<'a> {
                         }
                     }
                 }
+            }
+            if sw.energy_lock_until_ms < target_ms
+                && world.enhanced_form_until_ms(i, self.squad).is_some()
+            {
+                target_ms = sw.energy_lock_until_ms;
             }
             if sw.actor_busy_until_ms > now {
                 target_ms = target_ms.min(sw.actor_busy_until_ms);
@@ -967,8 +1031,6 @@ impl<'a> SchedulerCtx<'a> {
                 break;
             }
         }
-        target_ms = target_ms.min(now + 50);
-
         if target_ms <= now {
             self.fire_due_events_at_now(world, observers);
             return true;
@@ -980,15 +1042,33 @@ impl<'a> SchedulerCtx<'a> {
     }
 }
 
-#[derive(Clone)]
 pub struct SimStepper<'a> {
     pub world: WorldState,
     pub(super) ctx: SchedulerCtx<'a>,
     pub button_press_count: u32,
     pub any_blocked: bool,
-    pub last_instruction_was_takeover_ult: bool,
     /// Resolved policy key and whether this move starts a chain.
     pub last_derived_policy: Option<(&'static str, bool)>,
+}
+
+impl<'a> Clone for SimStepper<'a> {
+    fn clone(&self) -> Self {
+        Self {
+            world: self.world.clone(),
+            ctx: self.ctx.clone(),
+            button_press_count: self.button_press_count,
+            any_blocked: self.any_blocked,
+            last_derived_policy: self.last_derived_policy,
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        self.world.clone_from(&source.world);
+        self.ctx.clone_from(&source.ctx);
+        self.button_press_count = source.button_press_count;
+        self.any_blocked = source.any_blocked;
+        self.last_derived_policy = source.last_derived_policy;
+    }
 }
 
 impl<'a> SimStepper<'a> {
@@ -1024,6 +1104,7 @@ impl<'a> SimStepper<'a> {
 
         let mut ctx = SchedulerCtx {
             squad,
+            scenario,
             horizon_combat_ms,
             queue: BinaryHeap::new(),
             next_seq: 1,
@@ -1078,7 +1159,6 @@ impl<'a> SimStepper<'a> {
             ctx,
             button_press_count: 0,
             any_blocked: false,
-            last_instruction_was_takeover_ult: false,
             last_derived_policy: None,
         }
     }
@@ -1090,6 +1170,10 @@ impl<'a> SimStepper<'a> {
 
     pub fn horizon_combat_ms(&self) -> Option<u64> {
         self.ctx.horizon_combat_ms
+    }
+
+    pub fn scenario(&self) -> ScenarioMode {
+        self.ctx.scenario
     }
 
     #[inline]
@@ -1107,10 +1191,12 @@ impl<'a> SimStepper<'a> {
     pub fn controller_chain_progress(&self) -> (u8, u8, bool) {
         let ctrl_slot = self.world.current_controller_slot() as usize;
         let total = if let Some(ctrl_static) = self.ctx.squad.get(ctrl_slot) {
-            let view = self.world.make_world_view(ctrl_slot, self.ctx.squad);
             ctrl_static
                 .kit
-                .attack_chain_spec(&self.world.active_slots()[ctrl_slot].local_state, view)
+                .attack_chain_spec(
+                    &self.world.active_slots()[ctrl_slot].local_state,
+                    self.world.clock.combat_ms,
+                )
                 .stage_count
                 .clamp(1, 6)
         } else {
@@ -1145,7 +1231,7 @@ impl<'a> SimStepper<'a> {
         while self.world.clock.combat_ms < cap {
             if !self
                 .ctx
-                .step_forward_until_next_tick(&mut self.world, cap, &mut observers)
+                .poll_until_next_tick(&mut self.world, cap, &mut observers)
             {
                 break;
             }
@@ -1175,7 +1261,7 @@ impl<'a> SimStepper<'a> {
         while self.world.clock.combat_ms < cap {
             if !self
                 .ctx
-                .step_forward_until_next_tick(&mut self.world, cap, &mut observers)
+                .step_forward_until_next_event(&mut self.world, cap, &mut observers)
             {
                 break;
             }
@@ -1206,23 +1292,30 @@ impl<'a> SimStepper<'a> {
         executed_mask: Vec<bool>,
         observers: &mut SimObservers<'_>,
     ) -> SimulationResult {
+        self.finish_in_place(observers);
+        SimulationResult {
+            world: self.world,
+            executed_mask,
+            button_press_count: self.button_press_count,
+            any_blocked: self.any_blocked,
+        }
+    }
+
+    pub fn finish_in_place(&mut self, observers: &mut SimObservers<'_>) {
         match self.ctx.horizon_combat_ms {
             Some(h) => {
                 while self.world.clock.combat_ms < h {
                     if !self
                         .ctx
-                        .step_forward_until_next_tick(&mut self.world, h, observers)
+                        .step_forward_until_next_event(&mut self.world, h, observers)
                     {
                         break;
                     }
                 }
             }
             None => {
-                // Dynamic tail drain:
-                // Finish all active actor spans, active forced-controller takeover windows,
-                // scheduled active skill/follow-up cues, unplunged water-graphic field waves,
-                // and any open non-zero DamageRecordingPool at its real expiry timestamp
-                // (NEVER cashing out unexpired 20s pools for free!).
+                // Drain active casts, enhanced forms, takeovers, and pending payoffs
+                // through their actual end before scoring the loop.
                 let safety_cap = self.world.clock.combat_ms.saturating_add(60_000);
                 loop {
                     self.ctx.fire_due_events_at_now(&mut self.world, observers);
@@ -1232,11 +1325,12 @@ impl<'a> SimStepper<'a> {
                     }
 
                     let mut needed_until = now;
-                    for sw in self.world.active_slots() {
+                    for (i, sw) in self.world.active_slots().iter().enumerate() {
                         needed_until = needed_until.max(sw.actor_busy_until_ms);
+                        if let Some(until) = self.world.enhanced_form_until_ms(i, self.ctx.squad) {
+                            needed_until = needed_until.max(until);
+                        }
                     }
-                    // Drain remaining forced-controller takeover unless an explicit `HoldKind::EndTakeover`
-                    // cleared `world.forced_controller` to exit early and start the next rotation sooner.
                     if let Some((_, until)) = self.world.forced_controller
                         && until > now
                     {
@@ -1273,7 +1367,7 @@ impl<'a> SimStepper<'a> {
                     }
                     if !self
                         .ctx
-                        .step_forward_until_next_tick(&mut self.world, cap, observers)
+                        .step_forward_until_next_event(&mut self.world, cap, observers)
                     {
                         break;
                     }
@@ -1286,13 +1380,6 @@ impl<'a> SimStepper<'a> {
 
         if let Some(trace) = observers.trace_mut() {
             self.world.record_hud_keyframe(self.ctx.squad, trace);
-        }
-
-        SimulationResult {
-            world: self.world,
-            executed_mask,
-            button_press_count: self.button_press_count,
-            any_blocked: self.any_blocked,
         }
     }
 }

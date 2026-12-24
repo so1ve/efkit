@@ -98,7 +98,7 @@ impl OperatorKit for Kit {
         ComboTriggerKind::ArtsInflictOrAnomalyOrCrystalConsumed
     }
 
-    fn attack_chain_spec(&self, _state: &Self::State, _view: WorldView<'_>) -> AttackChainSpec {
+    fn attack_chain_spec(&self, _state: &Self::State, _now_ms: u64) -> AttackChainSpec {
         self.attack_chain
     }
 
@@ -159,6 +159,7 @@ impl OperatorKit for Kit {
         ult.cue_hint_key = "inflict_cryst_sp";
         ult.visual_tag = "inflict";
         ult.elem_hint = Some(Elem::Cryst);
+        ult.fuels_charge_loop = true;
         out.push(ult);
     }
 

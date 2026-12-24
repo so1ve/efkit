@@ -12,11 +12,12 @@ use crate::combat::api::{
     GearScope, InstructionActionKind, ProgramInstruction, ResolvedRole, RoleIntent, ScenarioMode,
     TierKey, TierSolutionReport,
 };
+use crate::combat::build::domain::SlotChargeEnvelope;
 use crate::combat::plan::beam::SynthesizedProgram;
 use crate::combat::plan::report_primary_metric;
 use crate::par_map;
 
-use self::context::SolveContext;
+use self::context::{SolveContext, clear_unlocked_consumables};
 use self::eval::{
     DeepFinalistJob, FastScreenJob, eval_beam_spec, eval_deep_finalist, eval_fast_screen,
     eval_pinned_hypothesis, try_weapon_upgrade_for_winner,
@@ -25,7 +26,7 @@ use self::finalize::{
     ALL_TIERS, ProgSigKey, WinningNative, build_final_tier_report, is_clean_report,
     select_tier_solution,
 };
-use self::loadout_opt::{LoadoutOptOutcome, LoadoutPass, LoadoutScore};
+use self::loadout_opt::{LoadoutPass, LoadoutScore};
 
 struct ScreenedCandidate {
     clean: bool,
@@ -35,16 +36,47 @@ struct ScreenedCandidate {
     program: Vec<ProgramInstruction>,
 }
 
-#[derive(Default)]
+impl ScreenedCandidate {
+    fn program_key(&self) -> ProgSigKey {
+        ProgSigKey {
+            hyp_idx: self.hyp_idx as u8,
+            ctrl_slot: self.ctrl_slot,
+            program: self.program.clone(),
+        }
+    }
+}
+
+fn primary_stance_candidates<'a>(
+    ctx: &SolveContext<'_>,
+    screened: &'a [ScreenedCandidate],
+    incumbent_hyp_idx: usize,
+) -> impl Iterator<Item = &'a ScreenedCandidate> {
+    let mut stances = FxHashSet::default();
+    stances.insert(ctx.hypotheses[incumbent_hyp_idx].stances);
+    screened.iter().filter(move |entry| {
+        ctx.prepared_hyps[entry.hyp_idx].seed_squad[entry.ctrl_slot as usize].role
+            == ResolvedRole::PrimaryCore
+            && stances.insert(ctx.hypotheses[entry.hyp_idx].stances)
+    })
+}
+
+#[derive(Clone, Default)]
 struct BeamCandidates {
-    beam_cand_cache: FxHashMap<(u8, u8, u8), Vec<SynthesizedProgram>>,
+    branches: FxHashMap<(usize, u8, TierKey), BeamBranch>,
+}
+
+#[derive(Clone, Default)]
+struct BeamBranch {
+    programs: Vec<SynthesizedProgram>,
+    seed_envelopes_run: Vec<[SlotChargeEnvelope; 4]>,
+    consumable_envelopes_run: Vec<[SlotChargeEnvelope; 4]>,
 }
 
 struct TierSearch<'a> {
     beams: &'a BeamCandidates,
     sims_evaluated: u32,
     fast_screen_cache: FxHashMap<ProgSigKey, (Vec<ProgramInstruction>, f64, bool)>,
-    deep_opt_cache: FxHashMap<ProgSigKey, LoadoutOptOutcome>,
+    deep_finalist_cache: FxHashMap<ProgSigKey, WinningNative>,
 }
 
 impl BeamCandidates {
@@ -62,55 +94,60 @@ impl BeamCandidates {
         tier: TierKey,
         hyp_idx: usize,
         ctrl_slot: u8,
-    ) -> Vec<SynthesizedProgram> {
+    ) -> Vec<&SynthesizedProgram> {
         let prep = &ctx.prepared_hyps[hyp_idx];
         let synth_tier = Self::synth_tier_for(ctx, tier, hyp_idx);
-        let bkey = (hyp_idx as u8, ctrl_slot, synth_tier as u8);
-        let mut candidates = self.beam_cand_cache.get(&bkey).cloned().unwrap_or_default();
+        let bkey = (hyp_idx, ctrl_slot, synth_tier);
+        let mut candidates = self
+            .branches
+            .get(&bkey)
+            .map(|branch| branch.programs.iter().collect::<Vec<_>>())
+            .unwrap_or_default();
         if tier == TierKey::Easy {
             // Also include clean non-cancel candidates from Standard's beam so Easy preserves >= 90-95%
             // real DPS under its +9% charge cushion and >= 1.0s slack margin whenever pure 1-round
             // templates are suboptimal for a squad.
             let std_st = Self::synth_tier_for(ctx, TierKey::Standard, hyp_idx);
-            if let Some(std_cands) =
-                self.beam_cand_cache
-                    .get(&(hyp_idx as u8, ctrl_slot, std_st as u8))
-            {
-                for c in std_cands {
+            if let Some(std_cands) = self.branches.get(&(hyp_idx, ctrl_slot, std_st)) {
+                for c in &std_cands.programs {
                     if !c.has_zero_sp_cancel || c.preferred_count > 0 {
-                        candidates.push(c.clone());
+                        candidates.push(c);
                     }
                 }
             }
         }
         if tier == TierKey::Limit
             && prep.has_zsp_cancel
-            && let Some(std_cands) =
-                self.beam_cand_cache
-                    .get(&(hyp_idx as u8, ctrl_slot, TierKey::Standard as u8))
+            && let Some(std_cands) = self.branches.get(&(hyp_idx, ctrl_slot, TierKey::Standard))
         {
-            candidates.extend(std_cands.iter().cloned());
+            candidates.extend(&std_cands.programs);
         }
         if matches!(tier, TierKey::Standard | TierKey::Limit)
             && ctx.req.scenario == ScenarioMode::Sustained
-            && let Some(easy_cands) =
-                self.beam_cand_cache
-                    .get(&(hyp_idx as u8, ctrl_slot, TierKey::Easy as u8))
+            && let Some(easy_cands) = self.branches.get(&(hyp_idx, ctrl_slot, TierKey::Easy))
         {
-            candidates.extend(easy_cands.iter().cloned());
+            candidates.extend(&easy_cands.programs);
+        }
+        if ctx.req.auto_consumables {
+            candidates.sort_by(|a, b| b.eval_score.total_cmp(&a.eval_score));
+            let mut seen = FxHashSet::default();
+            candidates.retain(|candidate| seen.insert(candidate.program.as_slice()));
         }
         candidates
     }
 
     fn ensure_beams_for_tiers(&mut self, ctx: &SolveContext<'_>, fixed: Option<&SolveContext<'_>>) {
         let mut specs = Vec::new();
-        let mut seen: FxHashSet<(u8, u8, u8)> = FxHashSet::default();
+        let mut seen = FxHashSet::default();
         for tier in ALL_TIERS {
             for (hyp_idx, prep) in ctx.prepared_hyps.iter().enumerate() {
                 for &ctrl_slot in &prep.ctrl_candidates {
                     let synth_tier = Self::synth_tier_for(ctx, tier, hyp_idx);
-                    let bkey = (hyp_idx as u8, ctrl_slot, synth_tier as u8);
-                    let extending = self.beam_cand_cache.contains_key(&bkey);
+                    let bkey = (hyp_idx, ctrl_slot, synth_tier);
+                    if !seen.insert(bkey) {
+                        continue;
+                    }
+                    let extending = fixed.is_some() && self.branches.contains_key(&bkey);
                     if extending
                         && fixed.is_some_and(|base| {
                             let prev = &base.prepared_hyps[hyp_idx];
@@ -120,22 +157,64 @@ impl BeamCandidates {
                     {
                         continue;
                     }
-                    if seen.insert(bkey) {
-                        specs.push((hyp_idx, ctrl_slot, synth_tier, extending));
+                    let branch = self.branches.entry(bkey).or_default();
+                    let mut envelopes = Vec::new();
+                    // Also explore loops that close without borrowing charge
+                    // from a weapon swap or a consumable.
+                    let run_seed_envelope = !extending
+                        && ctx.req.scenario == ScenarioMode::Sustained
+                        && (ctx.req.gear_scope == GearScope::LockedOnly
+                            || prep.ctrl_candidates.len() == 1
+                            || prep.seed_squad[ctrl_slot as usize].role
+                                != ResolvedRole::PureSupport)
+                        && prep
+                            .envelopes
+                            .iter()
+                            .zip(prep.seed_envelopes)
+                            .any(|(a, b)| a.max_eff > b.max_eff + 1e-4);
+                    for envelope in std::iter::once(prep.envelopes)
+                        .chain(run_seed_envelope.then_some(prep.seed_envelopes))
+                    {
+                        // The unassisted squad is shared across both search phases.
+                        if !branch.seed_envelopes_run.contains(&envelope) {
+                            branch.seed_envelopes_run.push(envelope);
+                            envelopes.push(envelope);
+                        }
+                    }
+                    // In Sustained, Easy already screens Standard's eligible
+                    // trajectories with its own charge and safety margins.
+                    let shares_assisted_beam =
+                        ctx.req.scenario == ScenarioMode::Sustained && synth_tier == TierKey::Easy;
+                    let run_consumable_seeds = !shares_assisted_beam
+                        && !prep.consumable_seeds.is_empty()
+                        && !branch.consumable_envelopes_run.contains(&prep.envelopes);
+                    if run_consumable_seeds {
+                        branch.consumable_envelopes_run.push(prep.envelopes);
+                    }
+                    if !envelopes.is_empty() || run_consumable_seeds {
+                        specs.push((bkey, envelopes, run_consumable_seeds));
                     }
                 }
             }
         }
-        if specs.is_empty() {
-            return;
-        }
-        let results = par_map(&specs, |&(hyp_idx, ctrl_slot, synth_tier, extending)| {
-            eval_beam_spec(ctx, hyp_idx, ctrl_slot, synth_tier, extending)
-        });
-        for (bkey, programs) in results {
-            self.beam_cand_cache
-                .entry(bkey)
-                .or_default()
+        let results = par_map(
+            &specs,
+            |&((hyp_idx, ctrl_slot, synth_tier), ref envelopes, run_consumable_seeds)| {
+                eval_beam_spec(
+                    ctx,
+                    hyp_idx,
+                    ctrl_slot,
+                    synth_tier,
+                    envelopes,
+                    run_consumable_seeds,
+                )
+            },
+        );
+        for ((bkey, _, _), programs) in specs.into_iter().zip(results) {
+            self.branches
+                .get_mut(&bkey)
+                .unwrap()
+                .programs
                 .extend(programs);
         }
     }
@@ -162,7 +241,7 @@ impl TierSearch<'_> {
                     let skey = ProgSigKey {
                         hyp_idx: hyp_idx as u8,
                         ctrl_slot,
-                        program: cand.program,
+                        program: cand.program.clone(),
                     };
                     if self.fast_screen_cache.contains_key(&skey) {
                         continue;
@@ -183,7 +262,8 @@ impl TierSearch<'_> {
         // All controllers and stance/primary branches have already run a real
         // beam. Adapt the best trajectories globally plus each branch's best
         // before spending the remaining gear search on an infeasible tier.
-        if !exhaustive && ctx.req.gear_scope != GearScope::LockedOnly {
+        if !exhaustive && (ctx.req.gear_scope != GearScope::LockedOnly || ctx.req.auto_consumables)
+        {
             jobs.sort_by(|a, b| b.beam_score.total_cmp(&a.beam_score));
             let mut counts = FxHashMap::default();
             let leading_pair = (jobs[0].skey.hyp_idx, jobs[0].skey.ctrl_slot);
@@ -229,7 +309,7 @@ impl TierSearch<'_> {
                     let skey = ProgSigKey {
                         hyp_idx: hyp_idx as u8,
                         ctrl_slot,
-                        program: cand.program,
+                        program: cand.program.clone(),
                     };
                     let Some((ad_prog, ad_dps, clean)) = self.fast_screen_cache.get(&skey) else {
                         continue;
@@ -307,9 +387,18 @@ impl TierSearch<'_> {
         let mut order: Vec<_> = screened.iter().collect();
         let mut seen_fin_keys: Vec<ProgSigKey> = Vec::with_capacity(4);
         let mut best_native: Option<WinningNative> = None;
+        let mut alternate_stances = Vec::new();
+        if ctx.req.gear_scope == GearScope::WeaponsAndEquips
+            && let Some(first) = screened.first()
+        {
+            alternate_stances.extend(
+                primary_stance_candidates(ctx, screened, first.hyp_idx)
+                    .map(ScreenedCandidate::program_key),
+            );
+        }
 
         loop {
-            let mut batch: Vec<DeepFinalistJob<'_>> = Vec::new();
+            let mut candidates = Vec::new();
             // If the first finalists cannot provide a clean solution, compare
             // additional routes in pairs until a clean winner emerges.
             let recovering = best_native
@@ -325,52 +414,60 @@ impl TierSearch<'_> {
                 }
 
                 cursor += 1;
-                let dkey = ProgSigKey {
-                    hyp_idx: entry.hyp_idx as u8,
-                    ctrl_slot: entry.ctrl_slot,
-                    program: entry.program.clone(),
-                };
+                let dkey = entry.program_key();
                 if seen_fin_keys.contains(&dkey) {
                     continue;
                 }
                 seen_fin_keys.push(dkey.clone());
 
-                let precomputed_base = self.deep_opt_cache.get(&dkey).cloned();
-                batch.push(DeepFinalistJob {
-                    tier,
-                    hyp_idx: entry.hyp_idx,
-                    ctrl_slot: entry.ctrl_slot,
-                    dkey,
-                    cand_prog: &entry.program,
-                    precomputed_base,
-                });
+                candidates.push(dkey);
 
                 // Compare a high-scoring repair with a clean fallback.
-                if recovering && batch.len() == 2 {
+                if recovering && candidates.len() == 2 {
                     break;
                 }
             }
 
-            if batch.is_empty() {
+            if candidates.is_empty() {
                 break;
             }
 
-            let outcomes = par_map(&batch, |job| eval_deep_finalist(ctx, job));
+            // Other primary stances will get a weapon comparison after this
+            // shortlist. Evaluate their routes alongside the first batch.
+            let mut queued = FxHashSet::default();
+            let batch: Vec<_> = candidates
+                .iter()
+                .chain(&alternate_stances)
+                .filter(|&key| !self.deep_finalist_cache.contains_key(key) && queued.insert(key))
+                .collect();
+            let outcomes = par_map(&batch, |key| {
+                eval_deep_finalist(
+                    ctx,
+                    &DeepFinalistJob {
+                        tier,
+                        hyp_idx: key.hyp_idx as usize,
+                        ctrl_slot: key.ctrl_slot,
+                        cand_prog: &key.program,
+                    },
+                )
+            });
             self.sims_evaluated += outcomes.iter().map(|out| out.sims).sum::<u32>();
-            for out in outcomes {
-                if let Some(bopt) = out.base_opt {
-                    self.deep_opt_cache.entry(out.dkey).or_insert(bopt);
-                }
+            for (key, out) in batch.into_iter().zip(outcomes) {
+                self.deep_finalist_cache.insert(key.clone(), out.winner);
+            }
+            alternate_stances.clear();
+            for key in candidates {
+                let winner = &self.deep_finalist_cache[&key];
                 if best_native.as_ref().is_none_or(|prev| {
                     (
-                        out.winner.report.feasible,
-                        finalize::preference_score(out.winner.obj, out.winner.preferred_count),
+                        winner.report.feasible,
+                        finalize::preference_score(winner.obj, winner.preferred_count),
                     ) > (
                         prev.report.feasible,
                         finalize::preference_score(prev.obj, prev.preferred_count),
                     )
                 }) {
-                    best_native = Some(out.winner);
+                    best_native = Some(winner.clone());
                 }
             }
             // Advancing an Ultimate can repair an audit on a stronger route.
@@ -399,18 +496,19 @@ fn solve_pinned_program(
     let panels = crate::combat::build::panel::compute_squad_panels(&req.squad);
     // Keep the user's executable loadout in contention. A stance conflict
     // can prevent search, but never prevents direct manual replay.
-    if ctx.hypotheses.is_empty()
-        || req.gear_scope == GearScope::LockedOnly
-        || (ctx.hypotheses.iter().any(|hyp| {
-            panels.iter().enumerate().take(4).all(|(idx, p)| {
-                p.as_ref()
-                    .is_none_or(|p| hyp.stances[idx] == p.report.stance_id)
-            })
-        }) && req.squad.iter().zip(&panels).all(|(slot, panel)| {
-            panel
-                .as_ref()
-                .is_none_or(|p| crate::combat::build::domain::panel_satisfies_suit_lock(slot, p))
-        }))
+    if !req.auto_consumables
+        && (ctx.hypotheses.is_empty()
+            || req.gear_scope == GearScope::LockedOnly
+            || (ctx.hypotheses.iter().any(|hyp| {
+                panels.iter().enumerate().take(4).all(|(idx, p)| {
+                    p.as_ref()
+                        .is_none_or(|p| hyp.stances[idx] == p.report.stance_id)
+                })
+            }) && req.squad.iter().zip(&panels).all(|(slot, panel)| {
+                panel.as_ref().is_none_or(|p| {
+                    crate::combat::build::domain::panel_satisfies_suit_lock(slot, p)
+                })
+            })))
     {
         let (roles, _, _) = crate::combat::build::roles::resolve_squad_roles(&req.squad, &panels);
         let squad = crate::combat::engine::world::compile_squad_static(&req.squad, &panels, &roles);
@@ -445,25 +543,16 @@ fn solve_pinned_program(
             eval_pinned_hypothesis(search, &req.squad, i, ctrl)
         })
     };
-    if req.gear_scope != GearScope::LockedOnly {
+    if req.gear_scope != GearScope::LockedOnly || req.auto_consumables {
         results.extend(optimize(ctx));
     }
-    let score = |rep: &TierSolutionReport| {
-        LoadoutScore::from_execution(
-            rep.feasible,
-            rep.cues
-                .iter()
-                .filter(|c| c.blocked_reason.is_none())
-                .count(),
-            &rep.charge_by_slot,
-            report_primary_metric(req.scenario, rep),
-        )
-    };
     let mut select = |mut best: Option<TierSolutionReport>,
                       results: Vec<(TierSolutionReport, u32)>| {
         for (rep, sims) in results {
             *sims_evaluated += sims;
-            if best.as_ref().is_none_or(|prev| score(&rep) > score(prev)) {
+            if best.as_ref().is_none_or(|prev| {
+                pinned_score(req.scenario, &rep) > pinned_score(req.scenario, prev)
+            }) {
                 best = Some(rep);
             }
         }
@@ -492,27 +581,85 @@ fn solve_pinned_program(
     Some(best)
 }
 
+fn pinned_score(scenario: ScenarioMode, report: &TierSolutionReport) -> LoadoutScore {
+    LoadoutScore::from_execution(
+        report.feasible,
+        report
+            .cues
+            .iter()
+            .filter(|c| c.blocked_reason.is_none())
+            .count(),
+        &report.charge_by_slot,
+        report_primary_metric(scenario, report),
+    )
+}
+
 pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
-    let ctx = match SolveContext::build(req) {
+    let baseline_req = req.auto_consumables.then(|| {
+        let mut baseline = req.clone();
+        baseline.auto_consumables = false;
+        baseline
+            .squad
+            .iter_mut()
+            .for_each(clear_unlocked_consumables);
+        baseline
+    });
+    let mut ctx = match SolveContext::build(baseline_req.as_ref().unwrap_or(req)) {
         Ok(c) => c,
         Err(msg) => return CombatSolveResponse::err(msg),
     };
 
     let mut sims_evaluated = 0;
-    let pinned_solution = solve_pinned_program(&ctx, &mut sims_evaluated);
+    let mut pinned_solution = solve_pinned_program(&ctx, &mut sims_evaluated);
     let mut beams = BeamCandidates::default();
-    let mut baseline = Vec::new();
-    if req.gear_scope == GearScope::WeaponsAndEquips {
-        let mut fixed_request = req.clone();
-        fixed_request.gear_scope = GearScope::KeepWeapons;
-        let fixed = ctx.keep_weapons(&fixed_request);
-        beams.ensure_beams_for_tiers(&fixed, None);
-        baseline = solve_tiers(&fixed, &beams, &[], &mut sims_evaluated);
-        beams.ensure_beams_for_tiers(&ctx, Some(&fixed));
-    } else {
-        beams.ensure_beams_for_tiers(&ctx, None);
+    let mut expanded_beams = BeamCandidates::default();
+    // Screening and tier objectives can rank a new rotation ahead of the
+    // baseline on safety or complexity. Retain each baseline winner so the
+    // assisted search can only raise that tier's damage metric.
+    let mut winners = search_rotations(&ctx, &mut beams, &mut expanded_beams, &mut sims_evaluated);
+    if req.auto_consumables
+        && req.squad.iter().take(4).any(|slot| {
+            !slot.is_empty_slot() && (!slot.tactical_item_locked || !slot.prebattle_potion_locked)
+        })
+    {
+        ctx.enable_consumables(req);
+        if let Some(assisted) = solve_pinned_program(&ctx, &mut sims_evaluated)
+            && pinned_solution.as_ref().is_none_or(|base| {
+                pinned_score(req.scenario, &assisted) > pinned_score(req.scenario, base)
+            })
+        {
+            pinned_solution = Some(assisted);
+        }
+        let assisted = if req.gear_scope == GearScope::WeaponsAndEquips {
+            // The expanded screen can favor rotations which depend on a
+            // weapon swap. Keep the best assisted incumbent loadouts in
+            // contention for the final weapon comparison.
+            let mut fixed_request = req.clone();
+            fixed_request.gear_scope = GearScope::KeepWeapons;
+            let fixed = ctx.keep_weapons(&fixed_request);
+            beams.ensure_beams_for_tiers(&fixed, None);
+            let mut incumbent = solve_tiers(&fixed, &beams, &[], &mut sims_evaluated);
+            for (candidate, expanded) in incumbent.iter_mut().zip(&winners) {
+                if better_winner(req.scenario, expanded, candidate) {
+                    candidate.clone_from(expanded);
+                }
+            }
+            expanded_beams.ensure_beams_for_tiers(&ctx, Some(&fixed));
+            solve_tiers(&ctx, &expanded_beams, &incumbent, &mut sims_evaluated)
+        } else {
+            beams.ensure_beams_for_tiers(&ctx, None);
+            solve_tiers(&ctx, &beams, &winners, &mut sims_evaluated)
+        };
+        for (idx, candidate) in assisted.into_iter().enumerate() {
+            if let Some(base) = winners.get_mut(idx) {
+                if better_winner(req.scenario, &candidate, base) {
+                    *base = candidate;
+                }
+            } else {
+                winners.push(candidate);
+            }
+        }
     }
-    let winners = solve_tiers(&ctx, &beams, &baseline, &mut sims_evaluated);
     if winners.len() != ALL_TIERS.len() {
         return CombatSolveResponse {
             pinned_solution,
@@ -533,6 +680,41 @@ pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
     }
 }
 
+fn better_winner(
+    scenario: ScenarioMode,
+    candidate: &WinningNative,
+    incumbent: &WinningNative,
+) -> bool {
+    (
+        candidate.report.feasible,
+        report_primary_metric(scenario, &candidate.report),
+    ) > (
+        incumbent.report.feasible,
+        report_primary_metric(scenario, &incumbent.report),
+    )
+}
+
+fn search_rotations(
+    ctx: &SolveContext<'_>,
+    beams: &mut BeamCandidates,
+    expanded_beams: &mut BeamCandidates,
+    sims_evaluated: &mut u32,
+) -> Vec<WinningNative> {
+    if ctx.req.gear_scope == GearScope::WeaponsAndEquips {
+        let mut fixed_request = ctx.req.clone();
+        fixed_request.gear_scope = GearScope::KeepWeapons;
+        let fixed = ctx.keep_weapons(&fixed_request);
+        beams.ensure_beams_for_tiers(&fixed, None);
+        let baseline = solve_tiers(&fixed, beams, &[], sims_evaluated);
+        expanded_beams.clone_from(beams);
+        expanded_beams.ensure_beams_for_tiers(ctx, Some(&fixed));
+        solve_tiers(ctx, expanded_beams, &baseline, sims_evaluated)
+    } else {
+        beams.ensure_beams_for_tiers(ctx, None);
+        solve_tiers(ctx, beams, &[], sims_evaluated)
+    }
+}
+
 fn solve_tiers(
     ctx: &SolveContext<'_>,
     beams: &BeamCandidates,
@@ -547,7 +729,7 @@ fn solve_tiers(
             beams,
             sims_evaluated: 0,
             fast_screen_cache: FxHashMap::default(),
-            deep_opt_cache: FxHashMap::default(),
+            deep_finalist_cache: FxHashMap::default(),
         };
         state.ensure_fast_screen_for_tier(ctx, tier, false);
         let mut screened = state.rank_screened_for_tier(ctx, tier);
@@ -586,15 +768,7 @@ fn solve_tiers(
 
             // Screening uses the seed weapons. Compare primary-controlled paths in
             // other stances after they have had the same chance to change weapons.
-            let mut tried = FxHashSet::default();
-            tried.insert(ctx.hypotheses[winner.hyp_idx].stances);
-            for candidate in &screened {
-                let squad = &ctx.prepared_hyps[candidate.hyp_idx].seed_squad;
-                if squad[candidate.ctrl_slot as usize].role != ResolvedRole::PrimaryCore
-                    || !tried.insert(ctx.hypotheses[candidate.hyp_idx].stances)
-                {
-                    continue;
-                }
+            for candidate in primary_stance_candidates(ctx, &screened, winner.hyp_idx) {
                 let Some(mut other) =
                     state.run_deep_finalists(ctx, tier, std::slice::from_ref(candidate))
                 else {
@@ -659,13 +833,7 @@ fn solve_tiers(
         // Keep the full incumbent through shortlist pruning, gear adaptation
         // and cross-tier carry. A wider search must never lower achievable DPS.
         if let Some(fixed) = baseline.get(winners.len())
-            && (
-                fixed.report.feasible,
-                report_primary_metric(req.scenario, &fixed.report),
-            ) > (
-                winner.report.feasible,
-                report_primary_metric(req.scenario, &winner.report),
-            )
+            && better_winner(req.scenario, fixed, &winner)
         {
             winner = fixed.clone();
         }
