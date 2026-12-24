@@ -28,7 +28,7 @@
 
 ## 本地开发
 
-devenv 通过 `so1ve/js-toolchain-overlay` 使用 Node.js 26，并通过 `rust-toolchain.toml` 固定 Rust nightly（含 `wasm32-unknown-unknown` 目标与 `rust-src` 组件）与 `wasm-bindgen` 工具链，同时已配置 direnv：
+devenv 通过 `so1ve/js-toolchain-overlay` 使用 Node.js 26，并通过 `rust-toolchain.toml` 固定 Rust nightly（含 `wasm32-unknown-unknown` 目标与 `rust-src` 组件），同时内置 `wasm-bindgen` 与 `binaryen`（`wasm-opt`）工具链并已配置 direnv：
 
 ```bash
 direnv allow
