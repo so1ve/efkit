@@ -101,10 +101,15 @@ export const TIER_LABELS: Record<TierKey, string> = {
 };
 
 export const PROGRAM_SECTION_LABELS: Record<SectionKind, string> = {
-  opener: "起手铺垫",
-  charge_loop: "充能循环",
-  charge_tail: "末轮微调",
-  burst_payoff: "爆发收尾",
+  opener: "起手",
+  charge_loop: "充能",
+  charge_tail: "充能",
+  burst_payoff: "爆发",
+};
+
+export const COMBAT_TRACK_LABELS = {
+  timedOutput: "限时输出",
+  phases: "阶段",
 };
 
 export const SCENARIO_LABELS: Record<ScenarioMode, string> = {

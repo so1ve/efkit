@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Flag, Flame, Repeat, Zap } from "@lucide/svelte";
+  import { Flag, Flame, Zap } from "@lucide/svelte";
   import type {
     ChainStageSpan,
     CueInstructionReport,
@@ -10,7 +10,6 @@
   import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
   import { formatWan } from "#lib/utils/format";
   import CueGapPill from "./CueGapPill.svelte";
-  import ScrollArea from "#lib/components/ui/ScrollArea.svelte";
   import CueOrbItem from "./CueOrbItem.svelte";
   import type { TrackRow } from "./track-rows";
 
@@ -20,7 +19,6 @@
     controllerChains,
     panels,
     selectedStepIndex,
-    onToggleExpand,
     onSelectStep,
     onDropCue,
   }: {
@@ -29,7 +27,6 @@
     controllerChains: readonly ChainStageSpan[];
     panels: readonly OperatorPanelReport[];
     selectedStepIndex: number | null;
-    onToggleExpand?: (expandKey: string, nextExpanded: boolean) => void;
     onSelectStep: (programIndex: number) => void;
     onDropCue: (payload: CombatStepDragPayload, target: CueDropTarget) => void;
   } = $props();
@@ -47,8 +44,6 @@
       <span class={["crr-ic", `is-${row.rowKind}`]}>
         {#if row.rowKind === "burst"}
           <Flame size={12} />
-        {:else if row.repeatBadge}
-          <Repeat size={12} />
         {:else if row.rowKind === "charge"}
           <Zap size={12} />
         {:else}
@@ -56,9 +51,6 @@
         {/if}
       </span>
       <strong>{row.title}</strong>
-      {#if row.repeatBadge}
-        <span class="crr-rep font-display-num">{row.repeatBadge}</span>
-      {/if}
     </div>
 
     <div class="crr-meta tabular-nums">
@@ -66,18 +58,9 @@
       <b>{row.indices.length}步{row.totalDamage > 0 ? ` / ${formatWan(row.totalDamage)}` : ""}</b>
     </div>
 
-    {#if row.expandKey && row.toggleLabel && onToggleExpand}
-      <button
-        type="button"
-        class="ef-btn ef-btn--xs"
-        onclick={() => onToggleExpand(row.expandKey!, Boolean(row.nextExpanded))}
-      >
-        {row.toggleLabel}
-      </button>
-    {/if}
   </div>
 
-  <ScrollArea axis="x" class="crr-scroll"><div data-round-scroller class="crr-scroller">
+  <div class="crr-flow">
     {#each row.indices as pIdx (`cue-item-${pIdx}`)}
       {const cue = $derived(cueByProgramIdx.get(pIdx))}
       {#if cue}
@@ -114,7 +97,7 @@
         </div>
       {/if}
     {/each}
-  </div></ScrollArea>
+  </div>
 </div>
 
 <style>
@@ -130,7 +113,7 @@
   @media (min-width: 640px) {
     .crr-round {
       flex-direction: row;
-      align-items: center;
+      align-items: stretch;
       gap: 0.75rem;
       margin-inline: -1rem;
       padding: 0.625rem 1rem;
@@ -146,6 +129,7 @@
   }
   .crr-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
@@ -155,11 +139,12 @@
       width: 8rem;
       flex-shrink: 0;
       flex-direction: column;
+      flex-wrap: nowrap;
       align-items: flex-start;
-      justify-content: center;
+      justify-content: flex-start;
       gap: 0.2rem;
-      align-self: stretch;
       border-right: 1px solid var(--border-subtle);
+      padding-top: 0.2rem;
       padding-right: 0.625rem;
     }
   }
@@ -182,13 +167,6 @@
   }
   .crr-ic.is-charge { background: var(--auto-bg); color: var(--auto); }
   .crr-ic.is-burst { background: var(--accent-bright); color: var(--accent-ink); }
-  .crr-rep {
-    border-radius: 3px;
-    background: var(--ink);
-    padding: 1px 5px;
-    font-size: 0.625rem;
-    color: var(--surface);
-  }
   .crr-meta {
     display: flex;
     gap: 0.375rem;
@@ -200,17 +178,14 @@
     .crr-meta { flex-direction: column; gap: 2px; padding-left: 1.6rem; }
   }
   .crr-meta b { font-weight: 600; color: var(--ink-secondary); }
-  :global(.crr-scroll) {
+  .crr-flow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    column-gap: 0.25rem;
+    row-gap: 0.625rem;
     min-width: 0;
     flex: 1;
-  }
-  .crr-scroller {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.25rem;
-    padding-bottom: 4px;
-    width: max-content;
-    min-width: 100%;
   }
   .crr-step-wrap { display: flex; flex-shrink: 0; align-items: flex-start; gap: 0.25rem; }
 </style>

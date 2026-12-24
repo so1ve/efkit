@@ -253,7 +253,7 @@ export function parseRotationText(
     const cnRoundHeader =
       /^(?:充能轴?\s*第?\s*([一二三四])\s*轮|第\s*([一二三四])\s*轮)\s*[:：|-]\s*(.*)$/.exec(line);
     const openerHeader = /^(?:起手铺垫|起手)\s*[:：|-]\s*(.*)$/.exec(line);
-    const genericChargeHeader = /^(?:充能轴|充能阶段|充能循环|蓄能轴)\s*[:：|-]\s*(.*)$/.exec(line);
+    const genericChargeHeader = /^(?:充能(?:轴|阶段|循环)?|蓄能轴)\s*[:：|-]\s*(.*)$/.exec(line);
     const burstHeader = /^(?:爆发轴|爆发收尾|爆发阶段|爆发期|爆发|Burst)\s*[:：|-]\s*(.*)$/i.exec(line);
 
     if (tailHeader) {

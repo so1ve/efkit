@@ -11,7 +11,7 @@
   import { useCombatUi } from "../context";
   import CueRoundRow from "./CueRoundRow.svelte";
   import CueTrackHeader from "./CueTrackHeader.svelte";
-  import { buildExpandScopeKey, buildTrackRows } from "./track-rows";
+  import { buildTrackRows } from "./track-rows";
 
   const POLICY_OPTIONS: readonly { value: DerivedMovePolicyMode; label: string }[] = [
     { value: "auto", label: DERIVED_POLICY_MODE_LABELS.auto },
@@ -23,7 +23,6 @@
   const ui = useCombatUi();
   const store = ui.store;
 
-  let expandedSections = $state<Record<string, boolean>>({});
   let showPolicyPopover = $state(false);
 
   const solution = $derived(store.activeSolution);
@@ -37,18 +36,8 @@
     return map;
   });
 
-  const scopeKey = $derived(
-    buildExpandScopeKey(
-      store.resolvedSquad.map((s) => s.operatorId),
-      store.isCustom,
-      store.state.activeTier,
-    ),
-  );
-
   const trackRows = $derived(
-    solution
-      ? buildTrackRows(solution.sections, cueByProgramIdx, expandedSections, scopeKey)
-      : [],
+    solution ? buildTrackRows(solution.sections, solution.cycleKind) : [],
   );
 
   function handleSelectStep(programIndex: number) {
@@ -110,7 +99,6 @@
             controllerChains={solution.multiLane.controllerChains}
             panels={solution.panels}
             selectedStepIndex={ui.selectedStepIndex}
-            onToggleExpand={(key, next) => (expandedSections[key] = next)}
             onSelectStep={handleSelectStep}
             onDropCue={handleDropCue}
           />

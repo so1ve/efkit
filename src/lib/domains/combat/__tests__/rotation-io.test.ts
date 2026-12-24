@@ -36,6 +36,7 @@ describe("rotation exchange", () => {
     expect(parsed.detectedMainControl).toBe(main);
     expect(parsed.detectedScenario).toBe("timed");
     expect(parsed.program).toEqual(program);
+    expect(parseRotationText(text.replace("充能第 1 轮:", "充能:"), squad).program).toEqual(program);
   });
 
   it("keeps headerless ultimate inference and refuses unknown conditions", () => {

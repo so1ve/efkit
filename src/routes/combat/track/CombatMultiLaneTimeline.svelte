@@ -32,7 +32,9 @@
     return map;
   });
 
-  const phaseBands = $derived(solution ? buildTrackRows(solution.sections, cueByIdx) : []);
+  const phaseBands = $derived(
+    solution ? buildTrackRows(solution.sections, solution.cycleKind) : [],
+  );
 
   const tickMarks = $derived.by(() => {
     const baseStep = totalSec <= 20 ? 2 : totalSec <= 50 ? 5 : 10;

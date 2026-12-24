@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
   import { clamp } from "#lib/utils/math";
   import { Package } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
@@ -86,11 +87,11 @@
   <div style:min-width="{trackMinPx + 100}px">
     {#if phaseBands.length > 0}
       <div class="mlt-row mlt-row--phase">
-        <div class="mlt-lbl">轮次与阶段</div>
+        <div class="mlt-lbl">{COMBAT_TRACK_LABELS.phases}</div>
         <div class="mlt-track mlt-track--h6" role="presentation" onclick={(e) => handleTrackClick(e.clientX)}>
           {#each phaseBands as b (b.key)}
             <span
-              class={["mlt-band", b.isBurst && "is-burst"]}
+              class={["mlt-band", b.rowKind === "burst" && "is-burst"]}
               style:left="{pctOfMs(b.startElapsedMs)}%"
               style:width="{pctOfMs(b.endElapsedMs) - pctOfMs(b.startElapsedMs)}%"
               title="{b.title} {(b.startElapsedMs / 1000).toFixed(2)}s - {(b.endElapsedMs / 1000).toFixed(2)}s / {formatWan(b.totalDamage)}"
