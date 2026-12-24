@@ -38,7 +38,6 @@ export const VARIANT_KEY_LABELS: Record<string, string> = {
   hold_max_stacks: "憋满4层状态",
   hold_pool_settle: "等待真伤池结算",
   hold_custom_duration: "主控持续平A",
-  hold_end_takeover: "提前切出",
 };
 
 interface ActionKeySpec {
@@ -62,7 +61,6 @@ const ACTION_KEY_SPECS: Record<string, ActionKeySpec> = {
   hold_max_stacks: { full: "憋满4层状态", short: "等满层" },
   hold_pool_settle: { full: "等待真伤池结算", short: "等结算" },
   hold_custom_duration: { full: "主控持续平A", short: "持续平A" },
-  hold_end_takeover: { full: "提前切出", short: "切出" },
   blocked: { full: "触发受阻", short: "受阻" },
   blocked_horizon: { full: "超出限时", short: "超时" },
   blocked_missing_operator: { full: "不在队伍中", short: "缺失" },
@@ -229,7 +227,6 @@ export const CUE_HINT_LABELS: Record<string, string> = {
   hold: "战术停手",
   hold_custom_duration: "主控持续平A",
   hold_duration: "停手等待",
-  hold_end_takeover: "切出循环",
   hold_max_stacks: "憋满4层状态",
   hold_pool_settle: "等待真伤池结算",
   hold_timeout: "等待超时",

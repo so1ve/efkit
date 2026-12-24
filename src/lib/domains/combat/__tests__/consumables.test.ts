@@ -9,7 +9,7 @@ import {
   getTacticalItemById,
   PREBATTLE_POTION_CATEGORY_LABELS,
 } from "../catalog";
-import { clearAllSlotOverrides, resolveSquadLoadout, toPlainSlotLoadoutInput } from "../loadout";
+import { clearAllSlotOverrides, lockResolvedIntoUserInput, resolveSquadLoadout, toPlainSlotLoadoutInput } from "../loadout";
 import { buildCombatSolveRequest, hydrateCombatStateWithCatalog, resetCombatOverridesToAuto, sanitizeCombatState } from "../state";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 
@@ -101,17 +101,57 @@ describe("combat consumable loadouts", () => {
       ],
     };
     const state = sanitizeCombatState(raw);
-    const equipped = { tacticalItemId: stew, prebattlePotionId: legacy };
+    const equipped = { tacticalItemId: stew, prebattlePotionId: legacy, tacticalItemLocked: true, prebattlePotionLocked: true };
     expect(state.squad[0]).toMatchObject(equipped);
     for (const slot of state.squad.slice(1)) expect(slot).toMatchObject({ tacticalItemId: null, prebattlePotionId: null });
     expect(buildCombatSolveRequest(state).squad[0]).toMatchObject(equipped);
     expect(toPlainSlotLoadoutInput(resolveSquadLoadout(state.squad)[0])).toMatchObject(equipped);
-    expect(clearAllSlotOverrides(state.squad[0])).toMatchObject(equipped);
-    expect(resetCombatOverridesToAuto(state).squad[0]).toMatchObject(equipped);
+    const cleared = { tacticalItemId: null, prebattlePotionId: null, tacticalItemLocked: false, prebattlePotionLocked: false };
+    expect(clearAllSlotOverrides(state.squad[0])).toMatchObject(cleared);
+    expect(resetCombatOverridesToAuto(state).squad[0]).toMatchObject(cleared);
 
     state.squad[1].prebattlePotionId = "unknown";
     const hydrated = hydrateCombatStateWithCatalog(state);
     expect(hydrated.squad[0]).toMatchObject(equipped);
-    expect(hydrated.squad[1].prebattlePotionId).toBeNull();
+    expect(hydrated.squad[1]).toMatchObject(cleared);
+  });
+
+  it("uses solver choices only for unlocked fields and sends the resolved IDs to simulations", () => {
+    const state = sanitizeCombatState({
+      ...version10,
+      autoConsumables: true,
+      squad: [
+        { ...version10.squad[0], tacticalItemId: stew, tacticalItemLocked: false, prebattlePotionLocked: true },
+        { ...version10.squad[1], tacticalItemId: stew },
+        ...version10.squad.slice(2),
+      ],
+    });
+    const alternate = "item_inkbiter_1_wgshoal_1_1";
+    const [first, second] = buildCombatSolveRequest(state).squad;
+    expect(first).toMatchObject({ tacticalItemLocked: false, prebattlePotionLocked: true });
+    expect(first).not.toHaveProperty("tacticalItemId");
+    expect(first).not.toHaveProperty("prebattlePotionId");
+    expect(second).toMatchObject({ tacticalItemId: stew, tacticalItemLocked: true });
+
+    const choices = [first, second].map((slot, index) => ({
+      slot: index, operatorId: slot.operatorId, weaponId: slot.weaponId, equipIds: slot.equipIds,
+      changedWeapon: false, changedEquips: false, tacticalItemId: alternate, prebattlePotionId: legacy,
+    }));
+    const [auto, locked, none] = resolveSquadLoadout(state.squad, choices, true);
+    expect(auto).toMatchObject({ tacticalItemId: alternate, tacticalItemSource: "auto", prebattlePotionSource: "locked" });
+    expect(auto.prebattlePotionId).toBeUndefined();
+    expect(locked).toMatchObject({ tacticalItemId: stew, tacticalItemSource: "locked", prebattlePotionId: legacy, prebattlePotionSource: "auto" });
+    expect(none).toMatchObject({ tacticalItemSource: "auto", prebattlePotionSource: "auto" });
+    expect(toPlainSlotLoadoutInput(locked)).toMatchObject({ tacticalItemId: stew, prebattlePotionId: legacy, prebattlePotionLocked: false });
+    expect(toPlainSlotLoadoutInput(locked)).not.toHaveProperty("prebattlePotionSource");
+    expect(lockResolvedIntoUserInput(state.squad[0], auto, true)).toMatchObject({
+      tacticalItemId: alternate, tacticalItemLocked: true, prebattlePotionId: null, prebattlePotionLocked: true,
+    });
+
+    const manual = resolveSquadLoadout(state.squad, choices, false)[0];
+    expect(manual).toMatchObject({ tacticalItemId: stew, tacticalItemSource: "locked" });
+    expect(lockResolvedIntoUserInput(state.squad[0], manual)).toMatchObject({
+      tacticalItemLocked: true, prebattlePotionId: null, prebattlePotionLocked: false,
+    });
   });
 });

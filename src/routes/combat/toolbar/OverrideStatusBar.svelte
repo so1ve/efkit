@@ -1,106 +1,105 @@
 <script lang="ts">
-  import { Lock, RotateCcw } from "@lucide/svelte";
-  import { combatStore } from "#lib/stores/combat.svelte";
+  import { RotateCcw } from "@lucide/svelte";
+  import type { ComponentProps } from "svelte";
+  import ConstraintPill from "#lib/components/ui/ConstraintPill.svelte";
+  import type { GearOverrideSource } from "#lib/domains/combat/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { CONSTRAINT_LABELS as labels, CONSUMABLE_LABELS as medicines } from "#lib/i18n/combat-consumables";
   import { useCombatUi } from "../context";
 
-  let {
-    compact = false,
-  }: {
-    compact?: boolean;
-  } = $props();
-
   const ui = useCombatUi();
-  const summary = $derived(combatStore.overrideSummary);
-  const itemsText = $derived(summary.items.join(" / "));
+  const store = ui.store;
 
-  function handleReset() {
-    ui.selectedStepIndex = null;
-    combatStore.resetAllOverridesToAuto();
+  function summarizeConsumables(source: GearOverrideSource) {
+    let count = 0;
+    const lines = store.activeConsumablesBySlot.flatMap((slot, index) => {
+      const items: string[] = [];
+      if (slot.tacticalItemSource === source && (slot.tacticalItem || slot.tacticalItemLocked)) {
+        items.push(slot.tacticalItem?.name ?? medicines.lockedNoTactical);
+      }
+      if (slot.prebattlePotionSource === source && (slot.prebattlePotion || slot.prebattlePotionLocked)) {
+        items.push(slot.prebattlePotion?.name ?? medicines.lockedNoPotion);
+      }
+      count += items.length;
+      const name = OPERATOR_META[store.resolvedSquad[index].operatorId].name;
+      return items.length ? [`${name}：${items.join(" / ")}`] : [];
+    });
+    return { count, title: lines.join("\n") };
   }
+
+  function exitCustom() {
+    ui.selectedStepIndex = null;
+    store.exitCustomProgram();
+  }
+
+  function clearAll() {
+    ui.selectedStepIndex = null;
+    store.clearAllConstraints();
+  }
+
+  const pills = $derived.by(() => {
+    const { pinnedMainControl, roleCount, weaponCount, equipLockCount, policyCount, customProgram } = store.overrideSummary;
+    const auto = store.state.autoConsumables;
+    const locked = summarizeConsumables("locked");
+    const entries: ComponentProps<typeof ConstraintPill>[] = [];
+    if (pinnedMainControl) {
+      entries.push({ label: labels.mainControl, detail: OPERATOR_META[pinnedMainControl].name, clearLabel: labels.clearMainControl, onClear: () => store.clearPinnedMainControl() });
+    }
+    if (roleCount) {
+      entries.push({ label: labels.role, detail: String(roleCount), clearLabel: labels.clearRoles, onClear: () => store.clearRoleIntents() });
+    }
+    if (weaponCount) {
+      entries.push({ label: labels.weapon, detail: String(weaponCount), clearLabel: labels.clearWeapons, onClear: () => store.clearWeaponOverrides() });
+    }
+    if (equipLockCount) {
+      entries.push({ label: labels.equip, detail: String(equipLockCount), clearLabel: labels.clearEquips, onClear: () => store.clearEquipOverrides() });
+    }
+    if (auto) {
+      const picked = summarizeConsumables("auto");
+      entries.push({
+        tone: "auto", label: medicines.auto, detail: picked.count ? String(picked.count) : undefined,
+        title: picked.title || medicines.autoHelp, clearLabel: medicines.disableAuto,
+        onClear: () => store.setAutoConsumables(false),
+      });
+    }
+    if (locked.count) {
+      entries.push({
+        label: auto ? medicines.lockedPill : medicines.equippedPill, detail: String(locked.count),
+        title: locked.title, clearLabel: auto ? medicines.clearLocks : medicines.clearAll,
+        onClear: () => auto ? store.clearConsumableLocks() : store.clearAllConsumables(),
+      });
+    }
+    if (policyCount) {
+      entries.push({ label: labels.policies, detail: String(policyCount), clearLabel: labels.clearPolicies, onClear: () => store.clearDerivedPolicies() });
+    }
+    if (customProgram) {
+      entries.push({ tone: "custom", label: labels.customProgram, clearLabel: labels.exitCustomProgram, onClear: exitCustom });
+    }
+    return entries;
+  });
 </script>
 
-{#if summary.count > 0}
-  {#if compact}
-    <button
-      type="button"
-      class="osb-compact"
-      title="当前手动覆盖: {itemsText}（点击全部恢复自动）"
-      onclick={handleReset}
-    >
-      <Lock size={10} />
-      <span>锁{summary.count}</span>
-      <RotateCcw size={10} />
-    </button>
-  {:else}
-    <div class="osb-pill" title="当前手动覆盖项: {itemsText}">
-      <span class="osb-count">
-        <Lock size={10} />
-        <span>已锁 {summary.count} 项</span>
-      </span>
-      <button
-        type="button"
-        class="osb-reset"
-        title="将已锁定的 {summary.items.join('、')} 全部恢复为自动推荐"
-        onclick={handleReset}
-      >
-        <RotateCcw size={10} />
-        <span>全部恢复自动</span>
-      </button>
-    </div>
-  {/if}
+{#if pills.length}
+  <div class="constraint-bar" role="group" aria-label={labels.group}>
+    {#each pills as pill (pill.label)}
+      <ConstraintPill {...pill} />
+    {/each}
+    {#if pills.length > 1}
+      <button type="button" class="clear-all" onclick={clearAll}><RotateCcw size={11} />{labels.clearAll}</button>
+    {/if}
+  </div>
 {/if}
 
 <style>
-  .osb-pill {
-    display: inline-flex;
-    height: 1.75rem;
-    flex-shrink: 0;
-    align-items: center;
-    overflow: hidden;
-    border-radius: 4px;
-    border: 1px solid var(--accent);
-    background: var(--accent-bg);
-    font-size: 0.6875rem;
-    color: var(--ink);
+  .constraint-bar {
+    display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 0.3rem;
+    padding: 0.4rem 1rem; border-bottom: 1px solid var(--border-subtle);
+    background: color-mix(in srgb, var(--surface-subtle) 50%, var(--surface));
   }
-  .osb-count {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0 0.5rem;
-    font-weight: 700;
-    white-space: nowrap;
+  .clear-all {
+    display: inline-flex; height: 1.625rem; align-items: center; gap: 0.25rem;
+    border: 0; border-radius: 5px; background: transparent; padding: 0 0.4rem;
+    color: var(--ink-secondary); font-size: 0.7rem; font-weight: 600; white-space: nowrap;
   }
-  .osb-reset {
-    display: inline-flex;
-    height: 100%;
-    align-items: center;
-    gap: 0.25rem;
-    border: 0;
-    border-left: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
-    background: color-mix(in srgb, var(--surface) 82%, transparent);
-    padding: 0 0.5rem;
-    font-size: 0.6875rem;
-    font-weight: 600;
-    color: var(--ink-secondary);
-    white-space: nowrap;
-  }
-  .osb-reset:hover {
-    background: var(--surface);
-    color: var(--ink);
-  }
-  .osb-compact {
-    display: inline-flex;
-    height: 1.5rem;
-    align-items: center;
-    gap: 2px;
-    border-radius: 4px;
-    border: 1px solid var(--accent);
-    background: var(--accent-bg);
-    padding: 0 0.375rem;
-    font-size: 0.625rem;
-    font-weight: 700;
-    color: var(--ink);
-    white-space: nowrap;
-  }
+  .clear-all:hover { background: var(--surface-subtle); color: var(--ink); }
 </style>

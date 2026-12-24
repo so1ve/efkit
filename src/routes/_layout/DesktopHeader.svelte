@@ -141,7 +141,7 @@
       {/if}
 
       {#if activeTool}
-        <button type="button" class="ef-btn" aria-label="功能导引" onclick={launchTour}>
+        <button type="button" class="ef-btn top-guide" aria-label="功能导引" onclick={launchTour}>
           <span class="tour-icon"><Compass size={14} /></span>
           <span class="hide-xs">导引</span>
           {#if !tourSeenForActive}
@@ -310,6 +310,12 @@
   .nav-badge--accent { background: var(--accent-bg); color: var(--ink); font-weight: 700; }
   .top-actions { display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
   @media (min-width: 640px) { .top-actions { gap: 0.375rem; } }
+  @media (max-width: 359px) {
+    .top-bar-inner { gap: 0.25rem; padding-inline: 0.5rem; }
+    .brand-link { gap: 0.25rem; flex-shrink: 1; }
+    .top-actions { gap: 0.125rem; }
+    .top-guide { padding-inline: 0.375rem; }
+  }
   .undo-group {
     display: inline-flex; height: 2rem; overflow: hidden;
     border-radius: 6px; border: 1px solid var(--border); background: var(--surface);

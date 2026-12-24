@@ -259,6 +259,8 @@ export async function computeAtlasBaseStatsAsync(
     equipForge: 0,
     roleIntent: "auto" as const,
     weaponLocked: false,
+    tacticalItemLocked: false,
+    prebattlePotionLocked: false,
     equipLocked: [false, false, false, false] as [boolean, boolean, boolean, boolean],
     lockedSuitId: undefined,
     extraAtkPct: 0,

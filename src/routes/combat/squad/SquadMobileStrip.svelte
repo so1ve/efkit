@@ -126,8 +126,8 @@
         </div>
         {#if equipped.tacticalItem || equipped.prebattlePotion}
           <span class="sms-consumables">
-            {#each [equipped.tacticalItem, equipped.prebattlePotion] as item (item?.id)}
-              {#if item}<EnhancedImg picture={getItemPicture(item.icon)} alt={item.name} class="sms-consumable-img" />{/if}
+            {#each [{ item: equipped.tacticalItem, source: equipped.tacticalItemSource }, { item: equipped.prebattlePotion, source: equipped.prebattlePotionSource }] as { item, source } (item?.id)}
+              {#if item}<EnhancedImg picture={getItemPicture(item.icon)} alt={item.name} class={source === "auto" ? "sms-consumable-img is-auto" : "sms-consumable-img"} />{/if}
             {/each}
           </span>
         {/if}
@@ -213,6 +213,7 @@
     display: block; width: 14px; height: 14px; border-radius: 3px;
     border: 1px solid var(--accent); background: var(--surface); object-fit: contain;
   }
+  .sms-consumables :global(.sms-consumable-img.is-auto) { border: 1px dashed var(--auto-border); background: var(--auto-bg); }
   .sms-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sms-deficit { font-weight: 700; color: var(--danger); }
   :global(.sms-ico-warn) { color: var(--warn); }

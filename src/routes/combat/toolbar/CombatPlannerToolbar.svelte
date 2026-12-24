@@ -1,10 +1,10 @@
 <script lang="ts">
   import { AlertCircle, ChevronDown, Loader2, Sliders } from "@lucide/svelte";
   import { SCENARIO_MODE_LABELS } from "#lib/domains/combat/catalog";
+  import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { formatWan } from "#lib/utils/format";
   import FeaturedPresetBar from "../squad/FeaturedPresetBar.svelte";
-  import OverrideStatusBar from "./OverrideStatusBar.svelte";
   import ProgressionScopeControls from "./ProgressionScopeControls.svelte";
   import ScenarioEnemyBar from "./ScenarioEnemyBar.svelte";
 
@@ -34,10 +34,6 @@
   <div class="cpt-row1">
     <FeaturedPresetBar browserOpen={presetBrowserOpen} />
 
-    <div class="cpt-locks-desktop">
-      <OverrideStatusBar />
-    </div>
-
     <div class="cpt-mobile-strip">
       <div class="cpt-mob-metrics tabular-nums">
         <span class="cpt-mob-m">
@@ -59,13 +55,12 @@
             <span class="cpt-skel"></span>
           {/if}
         </span>
-        <OverrideStatusBar compact />
       </div>
 
       <button
         type="button"
         data-testid="mobile-combat-config-toggle"
-        aria-label={`${showMobileConfig ? "收起" : "展开"}战斗场景与配装设置${conditionCount ? `，已开启${conditionCount}项条件` : ""}`}
+        aria-label={`${showMobileConfig ? "收起" : "展开"}战斗场景与配装设置${conditionCount ? `，已开启${conditionCount}项条件` : ""}${combatStore.state.autoConsumables ? `，${CONSUMABLE_LABELS.auto}` : ""}`}
         aria-expanded={showMobileConfig}
         class={["cpt-mob-toggle", showMobileConfig && "is-open"]}
         onclick={() => (showMobileConfig = !showMobileConfig)}
@@ -78,6 +73,7 @@
         <span>
           {SCENARIO_MODE_LABELS[combatStore.state.scenario]}{isFixedWindow ? ` ${activeWindowSec}s` : ""}{targetCount > 1 ? ` ${targetCount}目标` : ""}{#if conditionCount}<span class="cpt-conditions">{conditionCount}条件</span>{/if}
         </span>
+        {#if combatStore.state.autoConsumables}<span class="cpt-auto-marker">{CONSUMABLE_LABELS.auto}</span>{/if}
         <span class={["cpt-chev", showMobileConfig && "is-open"]}><ChevronDown size={12} /></span>
       </button>
     </div>
@@ -116,8 +112,6 @@
   @media (min-width: 768px) {
     .cpt-row1 { flex-direction: row; align-items: center; justify-content: space-between; }
   }
-  .cpt-locks-desktop { display: none; flex-shrink: 0; align-items: center; }
-  @media (min-width: 768px) { .cpt-locks-desktop { display: inline-flex; } }
   .cpt-mobile-strip {
     display: flex; align-items: center; justify-content: space-between; gap: 0.375rem;
     border-top: 1px solid var(--border-subtle); padding-top: 0.375rem;
@@ -129,6 +123,10 @@
   .cpt-mob-m strong { font-size: 0.875rem; font-weight: 700; color: var(--ink); }
   .cpt-mob-m strong.is-ok { font-size: 0.75rem; color: var(--ok); }
   .cpt-slash { color: var(--border-strong); }
+  @media (max-width: 359px) {
+    .cpt-mob-metrics { gap: 0.125rem 0.25rem; }
+    .cpt-slash { display: none; }
+  }
   .cpt-skel { display: inline-block; width: 2.75rem; height: 0.875rem; border-radius: 3px; background: color-mix(in srgb, var(--border) 70%, transparent); }
   .cpt-mob-toggle {
     display: inline-flex; height: 1.875rem; flex-shrink: 0; align-items: center; gap: 0.25rem;
@@ -137,6 +135,8 @@
   }
   .cpt-conditions::before { content: ""; display: inline-block; width: 2px; height: 2px; margin: 0 0.25rem; vertical-align: middle; border-radius: 50%; background: currentColor; }
   .cpt-mob-toggle.is-open { border-color: var(--ink); background: var(--ink); color: var(--surface); }
+  .cpt-auto-marker { padding: 0.12rem 0.2rem; border-radius: 3px; background: var(--auto-bg); color: var(--auto); font-size: 0.625rem; }
+  .cpt-mob-toggle.is-open .cpt-auto-marker { background: color-mix(in srgb, var(--auto) 8%, var(--surface)); }
   .cpt-chev { display: inline-flex; transition: transform 0.14s ease; }
   .cpt-chev.is-open { transform: rotate(180deg); }
   .cpt-mob-panel {

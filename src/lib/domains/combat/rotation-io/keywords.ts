@@ -316,7 +316,6 @@ export const HOLD_KEYWORD_PATTERNS: ReadonlyArray<{
 }> = [
   { pattern: /^(等满层|等4层|等满冰|等满火|等满破防)$/, holdKind: "max_stacks" },
   { pattern: /^(等笔意到期|等笔意结算|等笔意)$/, holdKind: "pool_settle" },
-  { pattern: /^(提前切出|提前切出循环|切出循环|切出接管)$/, holdKind: "end_takeover" },
 ];
 
 const CUSTOM_WAIT_PATTERN =

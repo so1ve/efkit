@@ -20,7 +20,6 @@ interface SquadMemberLike {
 function formatActionToken(inst: ProgramInstruction): string {
   if (inst.action === "hold") {
     if (inst.holdKind === "pool_settle") return "等笔意结算";
-    if (inst.holdKind === "end_takeover") return "提前切出";
     if (inst.holdKind === "max_stacks") return "等满层";
     const sec = (inst.holdMs ?? 1500) / 1000;
     return `停手${sec}s`;
@@ -135,7 +134,7 @@ export function formatSolutionBlueprint(
     mainControlId,
     scenario,
   );
-  const cycleBadge = formatCycleBadge(solution.cycleKind, solution.chargeRepeatCount, solution.elapsedMs, solution.combatMs);
+  const cycleBadge = formatCycleBadge(solution.cycleKind, solution.elapsedMs, solution.combatMs);
   const metaLine = `# 挡位: ${TIER_LABELS[solution.tier]} | ${cycleBadge} | 综合DPS: ${Math.round(solution.elapsedDps)}`;
   return `${blueprint}\n${metaLine}`;
 }

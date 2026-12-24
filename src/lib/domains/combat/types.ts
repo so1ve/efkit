@@ -37,7 +37,9 @@ export interface SlotUserInput {
   suitOverride: string | null;
   equipOverrides: [string | null, string | null, string | null, string | null];
   tacticalItemId: string | null;
+  tacticalItemLocked: boolean;
   prebattlePotionId: string | null;
+  prebattlePotionLocked: boolean;
   extraAtkPct: number;
   extraElemDmg: number;
   extraCritRate: number;
@@ -50,6 +52,8 @@ export interface ResolvedSlotLoadout extends Omit<SlotLoadoutInput, "operatorId"
   weaponSource: GearOverrideSource;
   suitSource: GearOverrideSource;
   equipSources: [GearOverrideSource, GearOverrideSource, GearOverrideSource, GearOverrideSource];
+  tacticalItemSource: GearOverrideSource;
+  prebattlePotionSource: GearOverrideSource;
   userInput: SlotUserInput;
 }
 export type OperatorCombatLoadout = ResolvedSlotLoadout;
@@ -63,6 +67,7 @@ export interface CombatPlannerState {
   activeTier: TierKey;
   progressionSource: ProgressionSource;
   gearScope: GearScope;
+  autoConsumables: boolean;
   pinnedMainControl: OperatorId | null;
   squad: [SlotUserInput, SlotUserInput, SlotUserInput, SlotUserInput];
   target: EnemyTargetConfig;

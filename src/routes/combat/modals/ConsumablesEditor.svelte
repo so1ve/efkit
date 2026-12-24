@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, ChevronDown, Info, X } from "@lucide/svelte";
+  import { Check, ChevronDown, Info, Lock, Sparkles } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
@@ -13,7 +13,7 @@
     type CombatTacticalItem,
     type PrebattlePotionCategory,
   } from "#lib/domains/combat/catalog";
-  import { CONSUMABLE_LABELS as labels } from "#lib/i18n/combat-consumables";
+  import { CONSUMABLE_EDITOR_LABELS, CONSUMABLE_LABELS as labels } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
   import { rarityColorVar } from "#lib/utils/format";
@@ -26,25 +26,22 @@
   ];
 
   let { slotIndex }: { slotIndex: number } = $props();
-  let tacticalOpen = $state(false);
-  let potionOpen = $state(false);
+  type ConsumableKind = "tactical" | "potion";
+  let open = $state({ tactical: false, potion: false });
   let category = $state<Category>("all");
 
   const { tacticalItems, prebattlePotions } = getCombatCatalog();
+  const auto = $derived(combatStore.state.autoConsumables);
   const equipped = $derived(combatStore.activeConsumablesBySlot[slotIndex]);
   const chargeReport = $derived(combatStore.activeSolution?.chargeBySlot.find((ch) => ch.slot === slotIndex));
   const filteredPotions = $derived(category === "all"
     ? prebattlePotions
     : prebattlePotions.filter((item) => item.category === category));
 
-  function selectTactical(id: string | null) {
-    tacticalOpen = false;
-    combatStore.updateSlot(slotIndex, { tacticalItemId: id });
-  }
-
-  function selectPotion(id: string | null) {
-    potionOpen = false;
-    combatStore.updateSlot(slotIndex, { prebattlePotionId: id });
+  function select(kind: ConsumableKind, id: string | null, locked: boolean) {
+    open[kind] = false;
+    if (kind === "tactical") combatStore.setSlotTacticalItem(slotIndex, id, locked);
+    else combatStore.setSlotPrebattlePotion(slotIndex, id, locked);
   }
 </script>
 
@@ -62,82 +59,90 @@
   </span>
 {/snippet}
 
-<div class="ce-editor">
-  <div class="ce-field">
-    <strong>{labels.tactical}</strong>
-    <div class="ce-controls">
-      <ResponsivePopover bind:open={tacticalOpen} title={labels.tactical} showDesktopHeader panelStyle="width: 19rem;">
-        {#snippet trigger({ props })}
-          <button {...props} type="button" class="ce-trigger" aria-label="{labels.tactical} / {equipped.tacticalItem?.name ?? labels.noTactical}">
-            {#if equipped.tacticalItem}{@render itemFace(equipped.tacticalItem)}{:else}<span>{labels.noTactical}</span>{/if}
-            <ChevronDown size={13} class="ce-chevron" />
-          </button>
-        {/snippet}
-        <div class="ce-options">
-          <button type="button" class="ce-option" aria-pressed={!equipped.tacticalItem} onclick={() => selectTactical(null)}>
-            {labels.removeTactical}
-            {#if !equipped.tacticalItem}<Check size={14} />{/if}
-          </button>
-          {#each tacticalItems as item (item.id)}
-            <button type="button" class="ce-option" aria-pressed={equipped.tacticalItem?.id === item.id} onclick={() => selectTactical(item.id)}>
-              {@render itemFace(item)}
-              {#if equipped.tacticalItem?.id === item.id}<Check size={14} />{/if}
-            </button>
-          {/each}
-        </div>
-      </ResponsivePopover>
-      {#if equipped.tacticalItem}
-        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon ce-action" aria-label={labels.clearTactical} title={labels.clearTactical} onclick={() => selectTactical(null)}>
-          <X size={14} />
-        </button>
-      {/if}
-    </div>
-    {#if equipped.tacticalItem}
-      <p class="ce-rule">{formatTacticalItemRule(equipped.tacticalItem)}</p>
-    {/if}
-    {#if chargeReport && !chargeReport.acceptsSpConvert}
-      <p class="ce-warning"><Info size={13} class="ce-warning-icon" />{labels.ineligible}</p>
-    {/if}
+{#snippet potionFilters()}
+  <div class="ce-filters">
+    <SegmentedControl value={category} options={categories} ariaLabel={labels.filterCategories} onchange={(next) => (category = next)} />
   </div>
+{/snippet}
 
+{#snippet consumableRow(kind: ConsumableKind)}
+  {const tactical = $derived(kind === "tactical")}
+  {const copy = $derived(CONSUMABLE_EDITOR_LABELS[kind])}
+  {const item = $derived(tactical ? equipped.tacticalItem : equipped.prebattlePotion)}
+  {const source = $derived(tactical ? equipped.tacticalItemSource : equipped.prebattlePotionSource)}
+  {const locked = $derived(source === "locked")}
+  {const empty = $derived(auto ? (locked ? copy.lockedEmpty : copy.autoEmpty) : copy.empty)}
+  {const emptySelected = $derived(!item && (!auto || locked))}
+  {const toggleLabel = $derived(locked ? (auto ? copy.unlock : copy.clear) : copy.lock)}
   <div class="ce-field">
-    <strong>{labels.potion}</strong>
+    <strong>{copy.label}</strong>
     <div class="ce-controls">
-      <ResponsivePopover bind:open={potionOpen} title={labels.potion} panelStyle="width: 22rem;">
-        {#snippet trigger({ props })}
-          <button {...props} type="button" class="ce-trigger" aria-label="{labels.potion} / {equipped.prebattlePotion?.name ?? labels.noPotion}">
-            {#if equipped.prebattlePotion}{@render itemFace(equipped.prebattlePotion)}{:else}<span>{labels.noPotion}</span>{/if}
-            <ChevronDown size={13} class="ce-chevron" />
-          </button>
-        {/snippet}
-        {#snippet toolbar()}
-          <div class="ce-filters">
-            <SegmentedControl value={category} options={categories} ariaLabel={labels.filterCategories} onchange={(next) => (category = next)} />
-          </div>
-        {/snippet}
-        <div class="ce-options">
-          <button type="button" class="ce-option" aria-pressed={!equipped.prebattlePotion} onclick={() => selectPotion(null)}>
-            {labels.removePotion}
-            {#if !equipped.prebattlePotion}<Check size={14} />{/if}
-          </button>
-          {#each filteredPotions as item (item.id)}
-            <button type="button" class="ce-option" aria-pressed={equipped.prebattlePotion?.id === item.id} onclick={() => selectPotion(item.id)}>
-              {@render itemFace(item)}
-              {#if equipped.prebattlePotion?.id === item.id}<Check size={14} />{/if}
+      <div class={["ce-box", locked && "is-locked", auto && !locked && "is-auto"]}>
+        <ResponsivePopover
+          bind:open={open[kind]}
+          title={copy.label}
+          showDesktopHeader={tactical}
+          toolbar={tactical ? undefined : potionFilters}
+          panelStyle={tactical ? "width: 19rem;" : "width: 22rem;"}
+        >
+          {#snippet trigger({ props })}
+            <button {...props} type="button" class="ce-trigger" aria-label={`${copy.label} / ${item?.name ?? empty}`}>
+              {#if item}{@render itemFace(item)}{:else}<span>{empty}</span>{/if}
+              <ChevronDown size={13} class="ce-chevron" />
             </button>
-          {/each}
-        </div>
-      </ResponsivePopover>
-      {#if equipped.prebattlePotion}
-        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon ce-action" aria-label={labels.clearPotion} title={labels.clearPotion} onclick={() => selectPotion(null)}>
-          <X size={14} />
-        </button>
-        <button type="button" class="ef-btn ef-btn--sm ce-action" onclick={() => combatStore.applyPrebattlePotionToSquad(equipped.prebattlePotion?.id ?? null)}>
+          {/snippet}
+          <div class="ce-options">
+            {#if auto}
+              <button type="button" class="ce-option is-auto" aria-pressed={!locked} onclick={() => select(kind, null, false)}>
+                <span class="ce-option-label"><Sparkles size={13} />{labels.restoreAuto}</span>
+                {#if !locked}<Check size={14} />{/if}
+              </button>
+            {/if}
+            <button type="button" class="ce-option" aria-pressed={emptySelected} onclick={() => select(kind, null, auto)}>
+              {auto ? copy.lockEmpty : copy.remove}
+              {#if emptySelected}<Check size={14} />{/if}
+            </button>
+            {#each tactical ? tacticalItems : filteredPotions as option (option.id)}
+              {const selected = $derived(locked && item?.id === option.id)}
+              <button type="button" class="ce-option" aria-pressed={selected} onclick={() => select(kind, option.id, true)}>
+                {@render itemFace(option)}
+                {#if selected}<Check size={14} />{/if}
+              </button>
+            {/each}
+          </div>
+        </ResponsivePopover>
+        {#if auto || item}
+          <button
+            type="button"
+            class="ce-lock-toggle"
+            aria-label={toggleLabel}
+            title={toggleLabel}
+            onclick={() => select(kind, locked ? null : item?.id ?? null, !locked)}
+          >
+            {#if locked}<Lock size={11} />{:else}<Sparkles size={11} />{/if}
+          </button>
+        {/if}
+      </div>
+      {#if !tactical && item}
+        <button type="button" class="ef-btn ef-btn--sm ce-action" onclick={() => combatStore.applyPrebattlePotionToSquad(item.id)}>
           {labels.syncPotion}
         </button>
       {/if}
     </div>
+    {#if tactical}
+      {#if equipped.tacticalItem}
+        <p class="ce-rule">{formatTacticalItemRule(equipped.tacticalItem)}</p>
+      {/if}
+      {#if chargeReport && !chargeReport.acceptsSpConvert}
+        <p class="ce-warning"><Info size={13} class="ce-warning-icon" />{labels.ineligible}</p>
+      {/if}
+    {/if}
   </div>
+{/snippet}
+
+<div class="ce-editor">
+  {@render consumableRow("tactical")}
+  {@render consumableRow("potion")}
 </div>
 
 <style>
@@ -149,13 +154,29 @@
     min-height: 2rem; border: 1px solid var(--border); border-radius: 4px;
     padding: 0.25rem 0.45rem; font-size: 0.75rem; text-align: left; color: var(--ink);
   }
-  .ce-trigger { flex: 1; background: var(--surface-subtle); }
-  .ce-trigger:hover, .ce-trigger[aria-expanded="true"] { border-color: var(--border-strong); }
+  .ce-box {
+    display: flex; flex: 1; align-items: stretch; min-width: 0;
+    border: 1px solid var(--border); border-radius: 4px; background: var(--surface-subtle);
+  }
+  .ce-box.is-auto { border-style: dashed; border-color: var(--auto-border); background: var(--auto-bg); }
+  .ce-box.is-locked { border-color: var(--accent); background: var(--accent-bg); }
+  .ce-trigger { flex: 1; border: 0; background: transparent; }
+  .ce-lock-toggle {
+    display: grid; flex: 0 0 2rem; place-items: center; padding: 0;
+    border: 0; border-left: 1px solid color-mix(in srgb, var(--auto-border) 70%, transparent);
+    border-radius: 0 3px 3px 0; background: transparent; color: var(--auto);
+  }
+  .is-locked .ce-lock-toggle { border-left-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--ink); }
+  .ce-trigger:hover, .ce-trigger[aria-expanded="true"], .ce-lock-toggle:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  .ce-trigger:focus-visible, .ce-lock-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
   .ce-action { flex-shrink: 0; min-height: 2rem; white-space: nowrap; }
   .ce-options { display: grid; gap: 2px; }
   .ce-option { width: 100%; justify-content: space-between; border-color: transparent; background: transparent; }
   .ce-option:hover { background: var(--surface-subtle); }
   .ce-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); }
+  .ce-option.is-auto { color: var(--auto); }
+  .ce-option.is-auto[aria-pressed="true"] { border-color: var(--auto-border); background: var(--auto-bg); }
+  .ce-option-label { display: flex; align-items: center; gap: 0.4rem; }
   .ce-icon {
     display: grid; width: 1.75rem; height: 1.75rem; flex-shrink: 0; place-items: center;
     overflow: hidden; border-radius: 3px; border-bottom: 2px solid var(--item-rarity);

@@ -65,7 +65,7 @@
 
 <ResponsiveModal
   bind:open={ui.showStageModal}
-  title="实机轴演示{solution ? ` (${formatCycleBadge(solution.cycleKind, solution.chargeRepeatCount, solution.elapsedMs, solution.combatMs)})` : ''}"
+  title="实机轴演示{solution ? ` (${formatCycleBadge(solution.cycleKind, solution.elapsedMs, solution.combatMs)})` : ''}"
   maxWidth="54rem"
   onClose={() => playback.stop()}
 >

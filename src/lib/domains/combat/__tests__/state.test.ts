@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { replayCombatSync } from "#lib/domains/combat/client";
-import { resolveSquadLoadout } from "#lib/domains/combat/loadout";
+import { resolveSquadLoadout, toSolverSlotInput } from "#lib/domains/combat/loadout";
 import {
   buildCombatReplayRequest,
   buildCombatSolveRequest,
+  areTierSolutionsIdentical,
+  getTierAvailability,
   sanitizeCombatState,
   solveContextSignature,
 } from "#lib/domains/combat/state";
@@ -45,6 +47,8 @@ describe("custom rotation state", () => {
       (s) => { s.pinnedMainControl = s.squad[1].operatorId; },
       (s) => { s.progressionSource = "benchmark_56"; },
       (s) => { s.gearScope = "weapons_and_equips"; },
+      (s) => { s.autoConsumables = true; },
+      (s) => { s.squad[0].prebattlePotionId = "item_inn_drink_5"; },
       (s) => { s.target.conditions.enemyAttacks = true; },
       (s) => { s.derivedPolicies.a = "forbid"; },
     ];
@@ -84,5 +88,35 @@ describe("custom rotation state", () => {
     const stale = buildCombatReplayRequest(state, { squad, program });
     expect(stale.benchmarkProgram).toBeUndefined();
     expect(stale.resolvedRoles).toBeUndefined();
+  });
+});
+
+describe("automatic consumable state", () => {
+  it("round-trips the toggle and empty locks while enabled, and clears empty locks when disabled", () => {
+    const state = stateForPreset("cryst_si_last_rite");
+    expect(state.autoConsumables).toBe(false);
+    state.autoConsumables = true;
+    state.squad[0].tacticalItemLocked = true;
+    state.squad[0].prebattlePotionId = "item_inn_drink_5";
+    state.squad[0].prebattlePotionLocked = true;
+    const restored = sanitizeCombatState(JSON.parse(JSON.stringify(state)));
+    expect(restored).toEqual(state);
+    expect(buildCombatSolveRequest(restored).autoConsumables).toBe(true);
+    const disabled = sanitizeCombatState({ ...restored, autoConsumables: false });
+    expect(disabled.squad[0]).toMatchObject({ tacticalItemLocked: false, prebattlePotionLocked: true });
+  });
+
+  it.each([
+    ["tacticalItemId", "item_dog_1_slimeml_1_1"],
+    ["prebattlePotionId", "item_inn_drink_5"],
+  ] as const)("keeps tiers distinct when only %s differs", (key, id) => {
+    const { squad } = stateForPreset("cryst_si_last_rite");
+    const { operatorId, weaponId, equipIds } = toSolverSlotInput(squad[0]);
+    const gear = { slot: 0, operatorId, weaponId, equipIds, changedWeapon: false, changedEquips: false };
+    const resolved = resolveSquadLoadout(squad);
+    const standard = makeSyntheticSolution(resolved, { tier: "standard", squadLoadout: [gear] });
+    const easy = makeSyntheticSolution(resolved, { tier: "easy", squadLoadout: [{ ...gear, [key]: id }] });
+    expect(areTierSolutionsIdentical(standard, easy)).toBe(false);
+    expect(getTierAvailability([standard, easy]).easy.disabled).toBe(false);
   });
 });

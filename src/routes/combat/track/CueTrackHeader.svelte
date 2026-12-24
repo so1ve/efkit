@@ -6,19 +6,16 @@
     Lock,
     Play,
     Plus,
-    RotateCcw,
     Sliders,
     Sparkles,
-    X,
   } from "@lucide/svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import type { TierKey } from "#lib/domains/combat/api.gen";
   import { TIER_LABELS } from "#lib/domains/combat/catalog";
-  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { CONSUMABLE_LABELS, formatEquippedConsumables } from "#lib/i18n/combat-consumables";
   import { formatCycleBadge } from "#lib/i18n/combat-reports";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
+  import OverrideStatusBar from "../toolbar/OverrideStatusBar.svelte";
 
   type TierTabValue = TierKey | "custom";
 
@@ -30,21 +27,18 @@
   const solution = $derived(store.activeSolution);
   const tiers = $derived(store.solveResponse?.tiers ?? []);
   const synergy = $derived(store.synergyReport);
-  const consumableTooltip = $derived(store.activeConsumablesBySlot.flatMap(({ tacticalItem, prebattlePotion }, idx) => {
-    if (!tacticalItem && !prebattlePotion) return [];
-    const name = OPERATOR_META[store.resolvedSquad[idx].operatorId].name;
-    return [`${name}：${[tacticalItem?.name, prebattlePotion?.name].filter(Boolean).join(" / ")}`];
-  }).join("\n"));
   const isFixedWindow = $derived(
     store.state.scenario === "hot_burst" || store.state.scenario === "timed",
   );
   const isBusy = $derived(store.isSolving || store.isReplaying || store.isOptimizingCustomGear);
-  const activePolicyCount = $derived(
-    Object.values(store.state.derivedPolicies).filter((m) => m && m !== "auto").length,
-  );
+  const activePolicyCount = $derived(store.overrideSummary.policyCount);
 
   const hasUnlockedGearDiff = $derived.by(() => {
-    if (store.isCustom || !solution || store.state.gearScope === "locked_only") return false;
+    if (store.isCustom || !solution) return false;
+    if (store.state.autoConsumables && store.resolvedSquad.some((slot) =>
+      (slot.tacticalItemId && !slot.tacticalItemLocked) || (slot.prebattlePotionId && !slot.prebattlePotionLocked),
+    )) return true;
+    if (store.state.gearScope === "locked_only") return false;
     return store.state.squad.some(
       (slot) =>
         slot.equipOverrides.some((eq) => eq === null) ||
@@ -150,26 +144,18 @@
   </div>
 {/if}
 
+<OverrideStatusBar />
+
 <div class="cth-util">
   <div class="cth-util-l">
-    {#if store.activeConsumableCount > 0}
-      <span class="cth-consumables" title={consumableTooltip}>
-        <span>{formatEquippedConsumables(store.activeConsumableCount)}</span>
-        <button type="button" aria-label={CONSUMABLE_LABELS.clearAll} onclick={() => store.clearAllConsumables()}><X size={13} /></button>
-      </span>
-    {/if}
     {#if store.isCustom}
-      <span class="ef-badge ef-badge--accent"><Lock size={11} />自定义轴</span>
       {#if !store.isEmptyDraft}
         <button type="button" disabled={store.isOptimizingCustomGear} class="ef-btn ef-btn--xs" onclick={() => store.optimizeGearForCustomProgram()}>
           <Sparkles size={11} /><span>{store.isOptimizingCustomGear ? "配装中..." : "按当前轴自动配装"}</span>
         </button>
       {/if}
-      <button type="button" class="ef-btn ef-btn--xs" onclick={() => { ui.selectedStepIndex = null; store.exitCustomProgram(); }}>
-        <RotateCcw size={11} /><span>恢复自动排轴</span>
-      </button>
     {:else if solution}
-      <span class="ef-badge">{formatCycleBadge(solution.cycleKind, solution.chargeRepeatCount, solution.elapsedMs, solution.combatMs)}</span>
+      <span class="ef-badge">{formatCycleBadge(solution.cycleKind, solution.elapsedMs, solution.combatMs)}</span>
       <span class="cth-meta-txt">
         主控 <strong>{store.mainControlName}</strong> / {solution.buttonPressCount} 键
         {#if solution.tightestSlackMs != null && solution.tightestSlackMs > 0} / 余量 {solution.tightestSlackMs}ms{/if}
@@ -244,16 +230,6 @@
   .cth-play-btn.is-open { background: var(--ink); color: var(--surface); }
   .cth-util { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); padding: 0.5rem 1rem; font-size: 0.75rem; }
   .cth-util-l, .cth-util-r { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
-  .cth-consumables {
-    display: inline-flex; align-items: center; gap: 0.3rem; border: 1px solid var(--accent);
-    border-radius: 4px; background: var(--accent-bright); padding-left: 0.45rem;
-    color: var(--accent-ink); font-weight: 700;
-  }
-  .cth-consumables button {
-    display: grid; width: 1.75rem; height: 1.6rem; place-items: center; border: 0;
-    border-left: 1px solid var(--accent); background: transparent; color: inherit;
-  }
-  .cth-consumables button:hover { background: color-mix(in srgb, var(--accent-ink) 12%, transparent); }
   .cth-meta-txt { font-size: 0.72rem; color: var(--ink-secondary); }
   .cth-tool-btn { display: inline-flex; height: 1.75rem; align-items: center; gap: 0.25rem; border: 0; border-radius: 4px; background: transparent; padding: 0 0.5rem; font-size: 0.72rem; font-weight: 500; color: var(--ink-secondary); white-space: nowrap; }
   .cth-tool-btn:hover { background: var(--surface-subtle); color: var(--ink); }

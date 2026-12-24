@@ -36,7 +36,7 @@ describe("WASM FFI contract smoke", () => {
     const replay = () => replayCombatSync(buildCombatReplayRequest(state, {
       ...options,
       program: [...options.program],
-      squad: squad.map(toSolverSlotInput),
+      squad: squad.map((slot) => toSolverSlotInput(slot)),
     }));
     const baseline = replay();
     expect(baseline.ok, formatCombatError(baseline.error)).toBe(true);
@@ -61,6 +61,52 @@ describe("WASM FFI contract smoke", () => {
     expect(charge.tacticalItemUses).toBe(equipped.tacticalItemEvents.length);
     expect(charge.tacticalItemEnergy).toBeCloseTo(charge.ultCost * 0.2 * charge.tacticalItemUses);
     expect(allyCharge.tacticalItemEnergy).toBe(0);
+  });
+
+  it("returns automatic consumable choices and preserves empty locks over WASM", () => {
+    const state = stateForPreset("cryst_si_last_rite");
+    state.scenario = "hot_burst";
+    state.gearScope = "locked_only";
+    state.pinnedMainControl = OPERATOR_ID.perlica;
+    state.squad[0] = { ...createSlotUserInput(OPERATOR_ID.perlica), tacticalItemLocked: true };
+    state.squad[1].prebattlePotionLocked = true;
+    state.customProgram = [{
+      slot: 0, operatorId: OPERATOR_ID.perlica, action: "ultimate", cue: "on_ready",
+      cueValue: 0, section: "burst_payoff", loopRound: 0,
+    }];
+    const solve = () => {
+      const request = buildCombatSolveRequest(state, undefined, { pinCurrentProgram: true });
+      return solveCombatSync({ ...request, squad: request.squad.slice(0, 2) }).pinnedSolution!;
+    };
+    const baseline = solve();
+    state.autoConsumables = true;
+    const result = solve();
+    expect(result.feasible).toBe(true);
+    expect(result.totalDamage).toBeGreaterThan(baseline.totalDamage);
+    expect(result.squadLoadout[0]!.prebattlePotionId).toBeDefined();
+    expect(result.squadLoadout[0]!.tacticalItemId).toBeUndefined();
+    expect(result.squadLoadout[1]!.prebattlePotionId).toBeUndefined();
+  });
+
+  it("recommends a tactical item that enables the requested ultimate", () => {
+    const state = stateForPreset("cryst_si_last_rite");
+    state.gearScope = "locked_only";
+    state.autoConsumables = true;
+    state.target.poise = 10000;
+    const operatorId = OPERATOR_ID.perlica;
+    state.pinnedMainControl = operatorId;
+    state.squad[0] = { ...createSlotUserInput(operatorId), roleIntent: "primary_core", equipForge: 0 };
+    state.customProgram = (["hold", "battle", "battle", "battle", "ultimate"] as const).map((action) => ({
+      slot: 0, operatorId, action, cue: "on_ready", cueValue: 0,
+      section: "burst_payoff", loopRound: 0,
+      ...(action === "hold" ? { holdMs: 7000 } : {}),
+    }));
+    const request = buildCombatSolveRequest(state, undefined, { pinCurrentProgram: true });
+    const gear = { ...request.squad[0], weaponId: "", equipIds: ["", "", "", ""] as [string, string, string, string] };
+    const result = solveCombatSync({ ...request, squad: [gear] }).pinnedSolution!;
+    expect(result.feasible).toBe(true);
+    expect(result.squadLoadout[0].tacticalItemId).toBe("item_inkbiter_1_wgshoal_1_1");
+    expect(result.chargeBySlot[0].tacticalItemEnergy).toBeGreaterThan(0);
   });
 
   it("localizes both blocked and successful plunges from the replay", () => {

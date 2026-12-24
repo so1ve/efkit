@@ -119,8 +119,6 @@ export function formatMoveBlockReason(reason: MoveBlockReason): string {
           return "等待超时，真伤池未能在窗口内结算";
         case "custom_duration":
           return "等待超时";
-        case "end_takeover":
-          return "提前切出";
       }
   }
 }
@@ -296,7 +294,6 @@ export function formatAuditIssue(issue: AuditIssueReport): {
 
 export function formatCycleBadge(
   kind: CycleSummaryKind,
-  rounds: number,
   elapsedMs: number,
   combatMs = elapsedMs,
 ): string {
@@ -311,9 +308,8 @@ export function formatCycleBadge(
     case "timed":
       return `限时 ${combatSecText} 挑战`;
     case "multi_charge_burst":
-      return `${Math.max(1, rounds)}轮充能+爆发 (${(elapsedMs / 1000).toFixed(1)}s)`;
     case "sustained_loop":
-      return `常态完整循环 (${(elapsedMs / 1000).toFixed(1)}s)`;
+      return `常态循环 (${(elapsedMs / 1000).toFixed(1)}s)`;
   }
 }
 
@@ -323,11 +319,6 @@ export function formatTimingNote(elapsedMs: number, combatMs: number): string {
 }
 
 export function formatPhaseTitle(section: CueSectionReport): string {
-  if (section.kind === "charge_loop") {
-    if (section.repeatCount <= 1) return "充能铺垫";
-    if (section.hasTailVariation) return `充能铺垫 (${section.repeatCount}轮)`;
-    return `充能循环 x${section.repeatCount}`;
-  }
   return PROGRAM_SECTION_LABELS[section.kind];
 }
 

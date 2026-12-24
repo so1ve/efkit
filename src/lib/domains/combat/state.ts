@@ -1,6 +1,6 @@
-import { OPERATOR_ID, OPERATOR_META, resolveOperatorId, type OperatorId } from "#lib/domains/operators/operators.gen";
+import { OPERATOR_ID, resolveOperatorId, type OperatorId } from "#lib/domains/operators/operators.gen";
 import { clamp, clampInt } from "#lib/utils/math";
-import { getCombatCatalog, getEquipById, getPrebattlePotionById, getTacticalItemById, isCombatCatalogLoaded, ROLE_INTENT_LABELS, type CombatCatalog } from "./catalog";
+import { getCombatCatalog, getEquipById, getPrebattlePotionById, getTacticalItemById, isCombatCatalogLoaded, type CombatCatalog } from "./catalog";
 import { clearAllSlotOverrides, createSlotUserInput, toPlainSlotLoadoutInput, toSolverSlotInput, weaponRanksFromRefine } from "./loadout";
 import { getCombatPresets, isCombatPresetsLoaded } from "./presets";
 import type {
@@ -20,7 +20,7 @@ const SCOPES = new Set<GearScope>(["keep_weapons", "weapons_and_equips", "locked
 const POLICIES = new Set<DerivedMovePolicyMode>(["auto", "prefer", "once_per_round", "forbid"]);
 const ACTIONS = new Set<InstructionActionKind>(["battle", "combo", "ultimate", "ultimate_p2", "plunge", "pickup", "hold"]);
 const CUES = new Set<CueConditionKind>(["on_ready", "after_final_strike", "at_inflict_stacks", "at_break_stacks", "inside_field", "after_p2_open", "immediate"]);
-const HOLDS = new Set<HoldKind>(["max_stacks", "pool_settle", "custom_duration", "end_takeover"]);
+const HOLDS = new Set<HoldKind>(["max_stacks", "pool_settle", "custom_duration"]);
 const SECTIONS = new Set<SectionKind>(["opener", "charge_loop", "charge_tail", "burst_payoff"]);
 
 const inSet = <T extends string>(set: ReadonlySet<T>, v: unknown, fb: T): T => (typeof v === "string" && set.has(v as T) ? (v as T) : fb);
@@ -113,9 +113,10 @@ export function buildCombatSolveRequest(
 ): CombatSolveRequest {
   const workingSquad = applyProgressionSourceToSquad(state.squad, state.progressionSource, roster);
   return {
-    squad: workingSquad.map(toSolverSlotInput),
+    squad: workingSquad.map((slot) => toSolverSlotInput(slot, state.autoConsumables)),
     target: buildTargetInput(state.target),
     scenario: state.scenario, timedSeconds: effectiveWindowSeconds(state), gearScope: state.gearScope,
+    autoConsumables: state.autoConsumables,
     pinnedMainControl: state.pinnedMainControl,
     derivedPolicies: Object.entries(state.derivedPolicies)
       .filter(([, m]) => m && m !== "auto")
@@ -161,7 +162,7 @@ export function createDefaultCombatState(roster?: Readonly<Partial<Record<Operat
     : [createSlotUserInput(OPERATOR_ID.si), createSlotUserInput(OPERATOR_ID.last_rite), createSlotUserInput(OPERATOR_ID.tangtang), createSlotUserInput(OPERATOR_ID.arcane)];
   return {
     version: 10, presetId: preset?.id ?? DEFAULT_PRESET_ID, scenario: "sustained", hotBurstSeconds: 20, timedSeconds: 45,
-    activeTier: "standard", progressionSource: "benchmark_01", gearScope: "keep_weapons",
+    activeTier: "standard", progressionSource: "benchmark_01", gearScope: "keep_weapons", autoConsumables: false,
     pinnedMainControl: null,
     squad, target: defaultTargetConfig(), derivedPolicies: {}, customProgram: null,
   };
@@ -178,6 +179,19 @@ function validateOverrides(wOv: string | null, sOv: string | null, eqOv: readonl
 function sanitizeConsumableId(raw: unknown, lookup: (id: string) => unknown): string | null {
   const id = optStr(raw);
   return id && (!isCombatCatalogLoaded() || lookup(id)) ? id : null;
+}
+
+function sanitizeConsumables(slot: Record<string, unknown> | SlotUserInput, autoConsumables: boolean) {
+  const tacticalItemId = sanitizeConsumableId(slot.tacticalItemId, getTacticalItemById);
+  const prebattlePotionId = sanitizeConsumableId(slot.prebattlePotionId, getPrebattlePotionById);
+  const locked = (flag: unknown, id: string | null) =>
+    (autoConsumables || id !== null) && (typeof flag === "boolean" ? flag : id !== null);
+  return {
+    tacticalItemId,
+    tacticalItemLocked: locked(slot.tacticalItemLocked, tacticalItemId),
+    prebattlePotionId,
+    prebattlePotionLocked: locked(slot.prebattlePotionLocked, prebattlePotionId),
+  };
 }
 
 export function sanitizeProgram(raw: unknown, squad: readonly Pick<SlotUserInput, "operatorId">[]): ProgramInstruction[] | null {
@@ -210,6 +224,7 @@ export function sanitizeCombatState(raw: unknown, roster?: Readonly<Partial<Reco
   const rec = raw as Record<string, unknown>;
   if (rec.version !== undefined && rec.version !== 10) return fb;
 
+  const autoConsumables = rec.autoConsumables === true;
   const catalog = isCombatCatalogLoaded() ? getCombatCatalog() : null;
   const rawSquad = Array.isArray(rec.squad) && rec.squad.length === 4 ? rec.squad : null;
   const squad = (
@@ -232,8 +247,7 @@ export function sanitizeCombatState(raw: unknown, roster?: Readonly<Partial<Reco
             equipForge: clampInt(s.equipForge, 0, 3, 3) as 0 | 1 | 2 | 3,
             roleIntent: inSet(ROLES, s.roleIntent, "auto"),
             ...validateOverrides(optStr(s.weaponOverride), optStr(s.suitOverride), [0, 1, 2, 3].map((k) => optStr(eqOv[k])), catalog),
-            tacticalItemId: sanitizeConsumableId(s.tacticalItemId, getTacticalItemById),
-            prebattlePotionId: sanitizeConsumableId(s.prebattlePotionId, getPrebattlePotionById),
+            ...sanitizeConsumables(s, autoConsumables),
             extraAtkPct: finiteOr(s.extraAtkPct, 0), extraElemDmg: finiteOr(s.extraElemDmg, 0),
             extraCritRate: finiteOr(s.extraCritRate, 0), extraCritDmg: finiteOr(s.extraCritDmg, 0),
             extraUltCharge: finiteOr(s.extraUltCharge, 0), extraArtsIntensity: finiteOr(s.extraArtsIntensity, 0),
@@ -258,6 +272,7 @@ export function sanitizeCombatState(raw: unknown, roster?: Readonly<Partial<Reco
     scenario: inSet(SCENARIOS, rec.scenario, "sustained"), hotBurstSeconds: clampInt(rec.hotBurstSeconds, 3, 300, 20), timedSeconds: clampInt(rec.timedSeconds, 3, 300, 45),
     activeTier: inSet(TIERS, rec.activeTier, "standard"), progressionSource: inSet(SOURCES, rec.progressionSource, "benchmark_01"),
     gearScope: inSet(SCOPES, rec.gearScope, "keep_weapons"),
+    autoConsumables,
     pinnedMainControl: pinId && squad.some((s) => s.operatorId === pinId) ? pinId : null,
     squad,
     target: {
@@ -277,13 +292,13 @@ export function hydrateCombatStateWithCatalog(state: CombatPlannerState, _roster
   let changed = false;
   const squad = state.squad.map((slot) => {
     const next = validateOverrides(slot.weaponOverride, slot.suitOverride, slot.equipOverrides, catalog);
-    const tacticalItemId = sanitizeConsumableId(slot.tacticalItemId, getTacticalItemById);
-    const prebattlePotionId = sanitizeConsumableId(slot.prebattlePotionId, getPrebattlePotionById);
+    const consumables = sanitizeConsumables(slot, state.autoConsumables);
     if (next.weaponOverride !== slot.weaponOverride || next.suitOverride !== slot.suitOverride ||
         next.equipOverrides.some((v, i) => v !== slot.equipOverrides[i]) ||
-        tacticalItemId !== slot.tacticalItemId || prebattlePotionId !== slot.prebattlePotionId) {
+        consumables.tacticalItemId !== slot.tacticalItemId || consumables.prebattlePotionId !== slot.prebattlePotionId ||
+        consumables.tacticalItemLocked !== slot.tacticalItemLocked || consumables.prebattlePotionLocked !== slot.prebattlePotionLocked) {
       changed = true;
-      return { ...slot, ...next, tacticalItemId, prebattlePotionId };
+      return { ...slot, ...next, ...consumables };
     }
     return slot;
   }) as CombatPlannerState["squad"];
@@ -295,31 +310,23 @@ export function hydrateCombatStateWithCatalog(state: CombatPlannerState, _roster
   return changed ? { ...state, presetId, squad, target } : state;
 }
 
-export interface CombatOverrideSummary { count: number; items: string[]; }
-
-export function summarizeCombatOverrides(state: CombatPlannerState): CombatOverrideSummary {
-  const items: string[] = [];
-  if (state.pinnedMainControl) items.push(`主控锁定: ${OPERATOR_META[state.pinnedMainControl].name}`);
-  const suits = isCombatCatalogLoaded() ? getCombatCatalog().suits : null;
-  for (const slot of state.squad) {
-    const opName = OPERATOR_META[slot.operatorId].name;
-    if (slot.roleIntent !== "auto") items.push(`${opName}定位: ${ROLE_INTENT_LABELS[slot.roleIntent]}`);
-    if (state.gearScope === "weapons_and_equips" && slot.weaponOverride !== null) items.push(`${opName}武器已锁`);
-    if (state.gearScope !== "locked_only") {
-      if (slot.suitOverride !== null) items.push(`${opName}套装锁定: ${suits?.[slot.suitOverride]?.name ?? slot.suitOverride}`);
-      const lockedCnt = slot.equipOverrides.filter((x) => x !== null).length;
-      if (lockedCnt > 0) items.push(`${opName}金装锁定${lockedCnt}件`);
-    }
-  }
-  const activePolicies = Object.values(state.derivedPolicies).filter((m) => m && m !== "auto").length;
-  if (activePolicies > 0) items.push(`高级派生约束${activePolicies}项`);
-  if (state.customProgram !== null) items.push("自定义轴");
-  return { count: items.length, items };
+export function summarizeCombatOverrides(state: CombatPlannerState) {
+  return {
+    pinnedMainControl: state.pinnedMainControl,
+    roleCount: state.squad.filter((slot) => slot.roleIntent !== "auto").length,
+    weaponCount: state.gearScope === "weapons_and_equips"
+      ? state.squad.filter((slot) => slot.weaponOverride !== null).length
+      : 0,
+    equipLockCount: state.gearScope === "locked_only" ? 0 : state.squad.reduce((count, slot) =>
+      count + Number(slot.suitOverride !== null) + slot.equipOverrides.filter((id) => id !== null).length, 0),
+    policyCount: Object.values(state.derivedPolicies).filter((mode) => mode !== "auto").length,
+    customProgram: state.customProgram !== null,
+  };
 }
 
 export function resetCombatOverridesToAuto(state: CombatPlannerState): CombatPlannerState {
   return {
-    ...state, pinnedMainControl: null,
+    ...state, pinnedMainControl: null, autoConsumables: false,
     squad: state.squad.map(clearAllSlotOverrides) as CombatPlannerState["squad"],
     derivedPolicies: {}, customProgram: null,
   };
@@ -337,7 +344,9 @@ export function areTierSolutionsIdentical(a: TierSolutionReport | null | undefin
   }
   for (let i = 0; i < a.squadLoadout.length; i++) {
     const ga = a.squadLoadout[i]!, gb = b.squadLoadout[i]!;
-    if (ga.slot !== gb.slot || ga.weaponId !== gb.weaponId) return false;
+    if (ga.slot !== gb.slot || ga.weaponId !== gb.weaponId ||
+      (ga.tacticalItemId ?? "") !== (gb.tacticalItemId ?? "") ||
+      (ga.prebattlePotionId ?? "") !== (gb.prebattlePotionId ?? "")) return false;
     for (let k = 0; k < 4; k++) if (ga.equipIds[k] !== gb.equipIds[k]) return false;
   }
   return true;

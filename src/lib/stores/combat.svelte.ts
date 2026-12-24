@@ -95,6 +95,7 @@ import { registerWasmHotReload } from "#lib/wasm-hmr";
 import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 import { formatCombatError } from "#lib/i18n/combat-core";
+import { CONSTRAINT_LABELS } from "#lib/i18n/combat-consumables";
 import { rosterStore } from "./roster.svelte";
 
 class CombatStore {
@@ -223,13 +224,17 @@ class CombatStore {
   readonly resolvedSquad = $derived.by(
     (): [ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout] => {
       void this.catalogReady;
-      return resolveSquadLoadout(this.workingSquad, this.activeSolverLoadout);
+      return resolveSquadLoadout(this.workingSquad, this.activeSolverLoadout, this.state.autoConsumables);
     },
   );
 
   readonly activeConsumablesBySlot = $derived(this.resolvedSquad.map((slot) => ({
     tacticalItem: getTacticalItemById(slot.tacticalItemId),
     prebattlePotion: getPrebattlePotionById(slot.prebattlePotionId),
+    tacticalItemLocked: slot.tacticalItemLocked,
+    prebattlePotionLocked: slot.prebattlePotionLocked,
+    tacticalItemSource: slot.tacticalItemSource,
+    prebattlePotionSource: slot.prebattlePotionSource,
   })));
 
   readonly activeConsumableCount = $derived(this.activeConsumablesBySlot.reduce(
@@ -326,9 +331,11 @@ class CombatStore {
 
   private setInputState(state: CombatPlannerState, invalidateCustomGear: boolean): void {
     const next = sanitizeCombatState(state, rosterStore.roster);
-    if (this.state.squad.some((slot, idx) =>
+    if (this.state.autoConsumables !== next.autoConsumables || this.state.squad.some((slot, idx) =>
       slot.tacticalItemId !== next.squad[idx].tacticalItemId ||
-      slot.prebattlePotionId !== next.squad[idx].prebattlePotionId,
+      slot.prebattlePotionId !== next.squad[idx].prebattlePotionId ||
+      slot.tacticalItemLocked !== next.squad[idx].tacticalItemLocked ||
+      slot.prebattlePotionLocked !== next.squad[idx].prebattlePotionLocked,
     )) {
       this.panelsDispatchSeq += 1;
       this.tablesDispatchSeq += 1;
@@ -617,6 +624,10 @@ class CombatStore {
     this.mutate((prev) => ({ ...prev, gearScope }));
   }
 
+  setAutoConsumables(autoConsumables: boolean): void {
+    this.mutate((prev) => ({ ...prev, autoConsumables }));
+  }
+
   setPinnedMainControl(operatorId: OperatorId | null): void {
     this.mutate((prev) => ({ ...prev, pinnedMainControl: operatorId }));
   }
@@ -665,21 +676,40 @@ class CombatStore {
   }
 
   applyPrebattlePotionToSquad(prebattlePotionId: string | null): void {
-    if (this.state.squad.every((slot) => slot.prebattlePotionId === prebattlePotionId)) return;
+    const prebattlePotionLocked = prebattlePotionId !== null || this.state.autoConsumables;
+    if (this.state.squad.every((slot) =>
+      slot.prebattlePotionId === prebattlePotionId && slot.prebattlePotionLocked === prebattlePotionLocked,
+    )) return;
     this.mutate((prev) => ({
       ...prev,
-      squad: prev.squad.map((slot) => ({ ...slot, prebattlePotionId })) as CombatPlannerState["squad"],
+      squad: prev.squad.map((slot) => ({
+        ...slot,
+        prebattlePotionId,
+        prebattlePotionLocked,
+      })) as CombatPlannerState["squad"],
     }));
   }
 
+  setSlotTacticalItem(slotIndex: number, tacticalItemId: string | null, tacticalItemLocked: boolean): void {
+    this.updateSlot(slotIndex, { tacticalItemId, tacticalItemLocked });
+  }
+
+  setSlotPrebattlePotion(slotIndex: number, prebattlePotionId: string | null, prebattlePotionLocked: boolean): void {
+    this.updateSlot(slotIndex, { prebattlePotionId, prebattlePotionLocked });
+  }
+
   clearAllConsumables(): void {
-    if (this.state.squad.every((slot) => !slot.tacticalItemId && !slot.prebattlePotionId)) return;
+    if (this.state.squad.every((slot) =>
+      !slot.tacticalItemId && !slot.prebattlePotionId && !slot.tacticalItemLocked && !slot.prebattlePotionLocked,
+    )) return;
     this.mutate((prev) => ({
       ...prev,
       squad: prev.squad.map((slot) => ({
         ...slot,
         tacticalItemId: null,
+        tacticalItemLocked: false,
         prebattlePotionId: null,
+        prebattlePotionLocked: false,
       })) as CombatPlannerState["squad"],
     }));
   }
@@ -795,20 +825,63 @@ class CombatStore {
     });
   }
 
-  resetAllOverridesToAuto(): void {
-    this.mutate((prev) => resetCombatOverridesToAuto(prev));
-    toast.success("已恢复全部槽位为自动配装");
+  clearPinnedMainControl(): void {
+    this.setPinnedMainControl(null);
+  }
+
+  clearRoleIntents(): void {
+    this.mutate((prev) => ({
+      ...prev,
+      squad: prev.squad.map((slot) => ({ ...slot, roleIntent: "auto" })) as CombatPlannerState["squad"],
+    }));
+  }
+
+  clearWeaponOverrides(): void {
+    this.mutate((prev) => ({
+      ...prev,
+      squad: prev.squad.map((slot) => ({ ...slot, weaponOverride: null })) as CombatPlannerState["squad"],
+    }));
+  }
+
+  clearEquipOverrides(): void {
+    this.mutate((prev) => ({
+      ...prev,
+      squad: prev.squad.map((slot) => ({
+        ...slot, suitOverride: null, equipOverrides: [null, null, null, null],
+      })) as CombatPlannerState["squad"],
+    }));
+  }
+
+  clearConsumableLocks(): void {
+    if (!this.state.autoConsumables) {
+      this.clearAllConsumables();
+      return;
+    }
+    this.mutate((prev) => ({
+      ...prev,
+      squad: prev.squad.map((slot) => ({
+        ...slot, tacticalItemLocked: false, prebattlePotionLocked: false,
+      })) as CombatPlannerState["squad"],
+    }));
+  }
+
+  clearDerivedPolicies(): void {
+    this.mutate((prev) => ({ ...prev, derivedPolicies: {} }));
+  }
+
+  clearAllConstraints(): void {
+    this.mutate(resetCombatOverridesToAuto);
   }
 
   lockCurrentLoadoutIntoOverrides(): void {
     const resolved = snapshotClone(this.resolvedSquad);
     this.mutate((prev) => {
       const nextSquad = prev.squad.map((slot, idx) =>
-        lockResolvedIntoUserInput(slot, resolved[idx]),
+        lockResolvedIntoUserInput(slot, resolved[idx], prev.autoConsumables),
       ) as [SlotUserInput, SlotUserInput, SlotUserInput, SlotUserInput];
       return { ...prev, squad: nextSquad };
     });
-    toast.success("已将当前方案的武器与装备锁定至手动覆盖");
+    toast.success(CONSTRAINT_LABELS.loadoutLocked);
   }
 
   // --- Custom Program Editing ---

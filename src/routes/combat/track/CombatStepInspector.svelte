@@ -31,7 +31,7 @@
   ).map((value) => ({ value, label: CUE_CONDITION_LABELS[value] }));
 
   const HOLD_OPTIONS: readonly { value: HoldKind; label: string }[] = (
-    ["max_stacks", "pool_settle", "end_takeover", "custom_duration"] as const
+    ["max_stacks", "pool_settle", "custom_duration"] as const
   ).map((value) => ({ value, label: HOLD_KIND_LABELS[value] }));
 
   const ui = useCombatUi();

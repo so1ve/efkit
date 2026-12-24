@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { Lock, Sparkles } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
   import { useCombatUi } from "../context";
@@ -130,11 +132,17 @@
 
   {#if equipped.tacticalItem || equipped.prebattlePotion}
     <div class="csc-consumables">
-      {#each [equipped.tacticalItem, equipped.prebattlePotion] as item (item?.id)}
+      {#each [{ item: equipped.tacticalItem, source: equipped.tacticalItemSource }, { item: equipped.prebattlePotion, source: equipped.prebattlePotionSource }] as { item, source } (item?.id)}
         {#if item}
-          <button type="button" class="ef-badge ef-badge--accent csc-consumable" onclick={() => ui.openFineTune(slotIndex)}>
+          <button
+            type="button"
+            class={["csc-consumable", source === "auto" && "is-auto"]}
+            title={`${item.name} / ${source === "auto" ? CONSUMABLE_LABELS.autoRecommended : CONSUMABLE_LABELS.locked}`}
+            onclick={() => ui.openFineTune(slotIndex)}
+          >
             <EnhancedImg picture={getItemPicture(item.icon)} class="csc-consumable-img" />
             <span>{item.name}</span>
+            {#if source === "auto"}<Sparkles size={9} />{:else}<Lock size={9} />{/if}
           </button>
         {/if}
       {/each}
@@ -163,8 +171,13 @@
   .csc-card.is-tuning { border-color: var(--ink); }
   .csc-row2 { display: flex; align-items: center; gap: 0.3rem; }
   .csc-consumables { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-  .csc-consumable { min-height: 1.375rem; text-align: left; }
-  .csc-consumable:hover { border-color: var(--accent); }
+  .csc-consumable {
+    display: inline-flex; align-items: center; gap: 0.2rem; min-height: 1.375rem;
+    border: 1px solid var(--accent); border-radius: 4px; background: var(--accent-bg);
+    padding: 0 0.25rem; color: var(--ink); font-size: 0.625rem; font-weight: 600; text-align: left;
+  }
+  .csc-consumable.is-auto { border: 1px dashed var(--auto-border); background: var(--auto-bg); color: var(--auto); }
+  .csc-consumable:hover { background: var(--surface-subtle); }
   .csc-consumable :global(.csc-consumable-img) { display: block; width: 14px; height: 14px; object-fit: contain; }
   :global(.csc-pot-sel) { height: 2rem; flex-shrink: 0; }
 </style>

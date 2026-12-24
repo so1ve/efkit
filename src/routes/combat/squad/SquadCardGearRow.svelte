@@ -43,7 +43,9 @@
   const hasAnyEquipOverride = $derived(suitLocked || lockedEquipCount > 0);
   const mainLabel = $derived(op ? ATTR_LABELS[op.mainAttr] : "主能力");
   const subLabel = $derived(op ? ATTR_LABELS[op.subAttr] : "副能力");
-  const hasFineTuneInputs = $derived(Boolean(resolved.tacticalItemId || resolved.prebattlePotionId || hasExtraStats(resolved.userInput)));
+  const hasFineTuneInputs = $derived(
+    resolved.tacticalItemSource === "locked" || resolved.prebattlePotionSource === "locked" || hasExtraStats(resolved.userInput),
+  );
 
   function toggleWeaponLock() {
     if (weaponLocked) {

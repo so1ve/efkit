@@ -275,7 +275,7 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     expect(win.endSec).toBe(12);
     expect(win.steps).toHaveLength(2);
     expect(win.rounds).toHaveLength(2);
-    expect(win.rounds[0].label).toBe("充能循环 x2");
+    expect(win.rounds[0].label).toBe("充能");
 
     // During chain 1 (gap before step 0)
     const earlyFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorId, 0.5);
