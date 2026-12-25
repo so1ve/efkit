@@ -166,7 +166,7 @@ impl OperatorKit for Kit {
             [(280, Cue::UltOathRush)],
             view.ult_block(),
         );
-        ult.cue_hint_key = "";
+        ult.cue_hint_key = "iron_oath_sp_gain";
         ult.fuels_charge_loop = true;
         out.push(ult);
     }
@@ -236,7 +236,6 @@ impl OperatorKit for Kit {
                 } else {
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.combo_usp * 1000.0) as i64,
-                        flat: false,
                         source: EnergySourceTag::Combo,
                     });
                 }

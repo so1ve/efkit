@@ -5,7 +5,7 @@ use crate::combat::api::{
 use crate::combat::engine::world::{
     CompletedSpendInterval, SlotWorldState, SpendIntervalAcc, SquadSlotStatic, WorldState,
 };
-use crate::combat::operators::instruction_matches_operator;
+use crate::combat::operators::resolve_instruction_slot;
 
 /// Baseline charge needs no extra gear. A tier's reserve is a scoring
 /// target above baseline, separate from whether the cast can execute.
@@ -32,7 +32,7 @@ pub fn tight_charge_factor(count: u8, cushion: f64) -> f64 {
     penalty.powi(i32::from(count))
 }
 fn required_eff(cost: i64, acc: &SpendIntervalAcc) -> Option<f64> {
-    let needed = cost - acc.start_milli - acc.flat_milli;
+    let needed = cost - i64::from(acc.start_milli) - i64::from(acc.flat_milli);
     let base = acc.total_base_milli();
     if needed <= 0 {
         Some(1.0)
@@ -53,36 +53,51 @@ fn limiting_completed_interval(
         })
 }
 
-pub(super) fn required_eff_without_tactical(
+pub(super) fn tactical_dependent_interval(
     sw: &SlotWorldState,
     limiting_cast: LimitingCastKind,
-) -> Option<f64> {
-    let (cost, acc) = match limiting_cast {
-        LimitingCastKind::NthCast { .. } => {
-            let (iv, _) =
-                limiting_completed_interval(sw).expect("limiting cast must have an interval");
-            (iv.ult_cost_milli, &iv.acc)
+    actual_eff: f64,
+) -> Option<(LimitingCastKind, u8, Option<f64>)> {
+    let check_acc = |cost: i64, acc: &SpendIntervalAcc, cast: LimitingCastKind| {
+        if acc.tactical_item_milli <= 0 {
+            return None;
         }
-        LimitingCastKind::FirstCycle => (sw.ult_cost_milli, &sw.spend_acc),
-        _ => unreachable!("only a limiting charge interval has an efficiency requirement"),
+        let req = required_eff(
+            cost,
+            &SpendIntervalAcc {
+                flat_milli: acc.flat_milli - acc.tactical_item_milli,
+                ..*acc
+            },
+        );
+        req.is_none_or(|eff| eff > actual_eff + 1e-6)
+            .then_some((cast, acc.tactical_item_uses, req))
     };
-    required_eff(
-        cost,
-        &SpendIntervalAcc {
-            flat_milli: acc.flat_milli - acc.tactical_item_milli,
-            ..*acc
-        },
-    )
-}
 
-pub fn compute_slot_charge_reports(
-    squad: &[SquadSlotStatic],
-    world: &WorldState,
-    program: &[ProgramInstruction],
-    scenario: ScenarioMode,
-    cushion: f64,
-) -> Vec<SlotChargeReport> {
-    program_charge_reports(squad, world, program, scenario, cushion, true)
+    match limiting_cast {
+        LimitingCastKind::NthCast { .. } => sw
+            .ult_intervals
+            .iter()
+            .filter(|iv| !iv.blocked)
+            .filter_map(|iv| {
+                check_acc(
+                    iv.ult_cost_milli,
+                    &iv.acc,
+                    LimitingCastKind::NthCast {
+                        cast_number: iv.cast_number,
+                    },
+                )
+            })
+            .max_by(|a, b| {
+                a.2.unwrap_or(f64::INFINITY)
+                    .total_cmp(&b.2.unwrap_or(f64::INFINITY))
+            }),
+        LimitingCastKind::FirstCycle => check_acc(
+            sw.ult_cost_milli,
+            &sw.spend_acc,
+            LimitingCastKind::FirstCycle,
+        ),
+        _ => None,
+    }
 }
 
 pub fn program_charge_reports(
@@ -113,12 +128,12 @@ pub fn program_charge_reports(
             ult_cost: s.panel.report.effective_ult_cost,
             ult_casts: sw.stats.ult_casts.min(255) as u8,
             limiting_cast: charge.limiting_cast,
-            base_from_battle: acc.base_battle_milli as f64 / 1000.0,
+            base_from_battle: (acc.base_battle_milli + acc.base_talent_milli) as f64 / 1000.0,
             base_from_combo: acc.base_combo_milli as f64 / 1000.0,
             base_from_sp_convert: acc.base_sp_convert_milli as f64 / 1000.0,
             flat_energy: acc.flat_milli as f64 / 1000.0,
             tactical_item_energy: acc.tactical_item_milli as f64 / 1000.0,
-            tactical_item_uses: sw.stats.tactical_item_uses,
+            tactical_item_uses: acc.tactical_item_uses,
             accepts_sp_convert: s.accepts_sp_convert,
         }
     })
@@ -153,11 +168,13 @@ pub fn program_charge_intervals<'a>(
         .iter()
         .filter(|i| i.action == InstructionActionKind::Ultimate)
     {
-        if let Some(idx) = squad
-            .iter()
-            .position(|s| instruction_matches_operator(inst, s.operator_id))
-            .or_else(|| squad.iter().position(|s| s.slot == inst.slot))
-        {
+        if let Some(idx) = resolve_instruction_slot(
+            squad,
+            inst.slot,
+            &inst.operator_id,
+            |s| s.slot,
+            |s| s.operator_id,
+        ) {
             scheduled[idx] += 1;
         }
     }

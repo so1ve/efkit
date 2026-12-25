@@ -190,7 +190,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -210,7 +209,6 @@ impl OperatorKit for Kit {
                     if self.potential >= 3 {
                         fx.emit(WorldEffect::GrantSelfEnergy {
                             amount_milli: 15_000,
-                            flat: true,
                             source: EnergySourceTag::TalentFlat,
                         });
                     }

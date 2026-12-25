@@ -181,6 +181,12 @@ impl OperatorKit for Kit {
         hunt.variant_key = Some("camille_hunt");
         hunt.derived_policy_key = Some("camille_hunt");
         hunt.ergonomics_cost = 12;
+        if hunt_live {
+            hunt.followup_window = Some((
+                "camille_hunt",
+                Some((state.hunt_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
+            ));
+        }
         out.push(hunt);
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::FireInflictConsumed, 0);
@@ -288,7 +294,6 @@ impl OperatorKit for Kit {
                 });
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }

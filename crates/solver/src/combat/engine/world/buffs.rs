@@ -5,18 +5,66 @@ use crate::combat::equipment::hooks::{
 pub(crate) use crate::combat::operators::ActiveFieldInstance;
 use crate::combat::operators::{
     BuffConsumeOn, BuffStackMode, BuffStat, BuffTarget, ComboPromptSummary, ElemFilter,
+    HitSkillKind,
 };
 
 use super::state::WorldState;
 use super::static_squad::SquadSlotStatic;
 
 #[derive(Clone, Copy, Debug)]
-pub struct ComboOpportunityInstance {
-    pub source_slot: Option<u8>,
-    pub trigger: ComboTriggerKind,
+pub struct CastContext {
+    pub kind: HitSkillKind,
+    pub link_stacks: u8,
+    pub weapon_stacks: u8,
+    pub bonus: Option<(&'static str, f64)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SavedCastContext {
+    pub slot: u8,
+    pub cast: CastContext,
     pub expires_combat_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ComboOpportunityInstance {
+    pub expires_combat_ms: std::num::NonZeroU32,
+    pub trigger_event_seq: u16,
+    pub source_program_index_plus_one: u16,
+    pub source_slot_plus_one: u8,
+    pub trigger: ComboTriggerKind,
     pub consumed_stacks: u8,
     pub elem: Option<Elem>,
+}
+
+impl ComboOpportunityInstance {
+    #[inline]
+    pub const fn expires_ms(self) -> u64 {
+        self.expires_combat_ms.get() as u64
+    }
+
+    #[inline]
+    pub const fn source_slot(self) -> Option<u8> {
+        if self.source_slot_plus_one == 0 {
+            None
+        } else {
+            Some(self.source_slot_plus_one - 1)
+        }
+    }
+
+    #[inline]
+    pub const fn source_program_index(self) -> Option<usize> {
+        if self.source_program_index_plus_one == 0 {
+            None
+        } else {
+            Some((self.source_program_index_plus_one - 1) as usize)
+        }
+    }
+
+    #[inline]
+    pub const fn trigger_seq(self) -> u32 {
+        self.trigger_event_seq as u32
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -85,26 +133,29 @@ impl WorldState {
         let now = self.clock.combat_ms;
         self.combo_prompts
             .iter()
-            .filter(|p| p.is_some_and(|c| c.expires_combat_ms > now))
+            .filter(|p| p.is_some_and(|c| c.expires_ms() > now))
             .count()
     }
 
     pub fn active_prompt_for_slot(&self, slot: u8) -> Option<ComboPromptSummary> {
         let now = self.clock.combat_ms;
         let p = self.combo_prompts.get(slot as usize).and_then(|x| *x)?;
-        (p.expires_combat_ms > now).then_some(ComboPromptSummary {
+        (p.expires_ms() > now).then_some(ComboPromptSummary {
             consumed_stacks: p.consumed_stacks,
-            remain_combat_ms: p.expires_combat_ms - now,
+            remain_combat_ms: p.expires_ms() - now,
         })
     }
 
-    pub fn consume_one_prompt_for_slot(&mut self, slot: u8) -> Option<u8> {
+    pub fn consume_one_prompt_instance_for_slot(
+        &mut self,
+        slot: u8,
+    ) -> Option<ComboOpportunityInstance> {
         self.combo_prompts[slot as usize]
             .take()
-            .filter(|p| p.expires_combat_ms > self.clock.combat_ms)
-            .and_then(|p| p.source_slot)
+            .filter(|p| p.expires_ms() > self.clock.combat_ms)
     }
 
+    #[cfg(test)]
     pub fn open_prompt_for_slot(
         &mut self,
         slot: u8,
@@ -114,29 +165,65 @@ impl WorldState {
         consumed_stacks: u8,
         elem: Option<Elem>,
     ) {
+        self.open_prompt_for_slot_with_prog(
+            slot,
+            source_slot,
+            None,
+            trigger,
+            dur_combat_ms,
+            consumed_stacks,
+            elem,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_prompt_for_slot_with_prog(
+        &mut self,
+        slot: u8,
+        source_slot: Option<u8>,
+        source_program_index: Option<usize>,
+        trigger: ComboTriggerKind,
+        dur_combat_ms: u64,
+        consumed_stacks: u8,
+        elem: Option<Elem>,
+    ) {
         let Some(entry) = self.combo_prompts.get_mut(slot as usize) else {
             return;
         };
         let now = self.clock.combat_ms;
-        let exp = now + dur_combat_ms;
+        let exp_u32 = (now + dur_combat_ms).clamp(1, u64::from(u32::MAX)) as u32;
+        let exp = std::num::NonZeroU32::new(exp_u32).unwrap();
+        let src_plus_one = source_slot.map_or(0, |s| s.saturating_add(1));
+        let prog_plus_one = source_program_index
+            .and_then(|idx| u16::try_from(idx.saturating_add(1)).ok())
+            .unwrap_or(0);
+        let seq = self.next_combo_trigger_seq.max(1);
         // Refresh existing unexpired prompt from the same trigger reason on the same slot
         // (multiple simultaneous hits within one trigger only give 1 combo opportunity, NOT 2!)
         if let Some(existing) = entry
-            && existing.expires_combat_ms > now
+            && existing.expires_ms() > now
         {
-            existing.source_slot = source_slot;
+            existing.source_slot_plus_one = src_plus_one;
             existing.trigger = trigger;
-            existing.expires_combat_ms = existing.expires_combat_ms.max(exp);
+            if exp > existing.expires_combat_ms {
+                existing.expires_combat_ms = exp;
+            }
             existing.consumed_stacks = existing.consumed_stacks.max(consumed_stacks);
+            if prog_plus_one != 0 {
+                existing.source_program_index_plus_one = prog_plus_one;
+            }
+            existing.trigger_event_seq = seq;
             if elem.is_some() {
                 existing.elem = elem;
             }
             return;
         }
         *entry = Some(ComboOpportunityInstance {
-            source_slot,
-            trigger,
             expires_combat_ms: exp,
+            trigger_event_seq: seq,
+            source_program_index_plus_one: prog_plus_one,
+            source_slot_plus_one: src_plus_one,
+            trigger,
             consumed_stacks,
             elem,
         });
@@ -166,6 +253,13 @@ impl WorldState {
             .iter()
             .find(|f| f.consume_on_plunge && f.expires_combat_ms > self.clock.combat_ms)
             .map(|f| f.key)
+    }
+
+    pub fn plunge_policy_key(&self) -> Option<&'static str> {
+        self.active_fields
+            .iter()
+            .find(|f| f.consume_on_plunge && f.expires_combat_ms > self.clock.combat_ms)
+            .and_then(|f| f.plunge_policy_key)
     }
 
     pub fn consume_target_attachment(

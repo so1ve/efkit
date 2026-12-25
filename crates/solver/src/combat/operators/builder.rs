@@ -1,7 +1,7 @@
 use crate::combat::api::{Elem, InstructionActionKind};
 
 use super::LocalCueEnum;
-use super::types::{MoveBlock, MoveTacticalRole};
+use super::types::{MoveBlock, MoveExecutionLocus, MoveTacticalRole, StanceMetadata};
 
 #[derive(Clone, Copy, Debug)]
 pub struct InlineCues<C: Copy> {
@@ -108,12 +108,35 @@ pub struct MoveDescriptor<C: Copy = LocalCueEnum> {
     pub guards_controller: bool,
     pub counter: Option<C>,
     pub counts_as_combo: bool,
+    pub execution_locus: MoveExecutionLocus,
+    pub opens_enhanced_stance: Option<StanceMetadata>,
+    pub opens_aerial_volley: Option<(&'static str, u8, u32)>,
+    pub channeled_duration_ms: Option<u32>,
+    pub opens_final_strike_window: Option<(&'static str, u8, u32)>,
+    pub is_precise_followup: bool,
+    pub followup_window: Option<(&'static str, Option<u32>)>,
     pub tactical_role: MoveTacticalRole,
     pub block: Option<MoveBlock>,
     pub cues: InlineCues<C>,
 }
 
 impl<C: Copy> MoveDescriptor<C> {
+    #[inline]
+    pub const fn opens_enhanced_basic_stance_ms(&self) -> Option<u32> {
+        match self.opens_enhanced_stance {
+            Some(meta) => Some(meta.duration_combat_ms),
+            None => None,
+        }
+    }
+
+    #[inline]
+    pub const fn takes_forced_control(&self) -> bool {
+        match self.opens_enhanced_stance {
+            Some(meta) => meta.takes_forced_control,
+            None => false,
+        }
+    }
+
     /// A follow-up completes the chain already started by its first derived move.
     pub fn policy_start(&self) -> Option<&'static str> {
         self.derived_policy_key
@@ -165,6 +188,13 @@ impl<C: Copy> MoveDescriptor<C> {
             guards_controller: false,
             counter: None,
             counts_as_combo: false,
+            execution_locus: MoveExecutionLocus::Caster,
+            opens_enhanced_stance: None,
+            opens_aerial_volley: None,
+            channeled_duration_ms: None,
+            opens_final_strike_window: None,
+            is_precise_followup: false,
+            followup_window: None,
             tactical_role: MoveTacticalRole::Normal,
             block,
             cues: InlineCues::single(hit_offset_ms, cue),
@@ -210,6 +240,13 @@ impl<C: Copy> MoveDescriptor<C> {
             guards_controller: false,
             counter: None,
             counts_as_combo: false,
+            execution_locus: MoveExecutionLocus::Caster,
+            opens_enhanced_stance: None,
+            opens_aerial_volley: None,
+            channeled_duration_ms: None,
+            opens_final_strike_window: None,
+            is_precise_followup: false,
+            followup_window: None,
             tactical_role: MoveTacticalRole::Normal,
             block,
             cues: InlineCues::single(hit_offset_ms, cue),
@@ -255,6 +292,13 @@ impl<C: Copy> MoveDescriptor<C> {
             guards_controller: false,
             counter: None,
             counts_as_combo: false,
+            execution_locus: MoveExecutionLocus::Caster,
+            opens_enhanced_stance: None,
+            opens_aerial_volley: None,
+            channeled_duration_ms: None,
+            opens_final_strike_window: None,
+            is_precise_followup: false,
+            followup_window: None,
             tactical_role: MoveTacticalRole::Normal,
             block,
             cues: cues.into(),
@@ -293,6 +337,13 @@ impl<C: Copy> MoveDescriptor<C> {
             guards_controller: self.guards_controller,
             counter: self.counter.map(wrap),
             counts_as_combo: self.counts_as_combo,
+            execution_locus: self.execution_locus,
+            opens_enhanced_stance: self.opens_enhanced_stance,
+            opens_aerial_volley: self.opens_aerial_volley,
+            channeled_duration_ms: self.channeled_duration_ms,
+            opens_final_strike_window: self.opens_final_strike_window,
+            is_precise_followup: self.is_precise_followup,
+            followup_window: self.followup_window,
             tactical_role: self.tactical_role,
             block: self.block,
             cues: self.cues.map_into(wrap),

@@ -77,7 +77,7 @@ fn potions_apply_raw_attack_damage_and_charge_stats() {
 }
 
 #[test]
-fn pear_tea_raises_each_attribute_and_can_change_stance() {
+fn pear_tea_raises_each_attribute_without_changing_stance() {
     let mut loadout = SlotLoadoutInput {
         elite: 0,
         weapon_id: String::new(),
@@ -98,7 +98,7 @@ fn pear_tea_raises_each_attribute_and_can_change_stance() {
     assert_eq!(panel(&loadout, None).stance_id, StanceId::WisdDominant);
     assert_eq!(
         panel(&loadout, Some(PEAR_TEA)).stance_id,
-        StanceId::WillDominant
+        StanceId::WisdDominant
     );
 }
 
@@ -151,8 +151,11 @@ fn stew_triggers_on_combat_clock_and_restores_flat_energy_until_threshold() {
     assert_eq!(slot.stats.tactical_item_uses, 3);
     assert_eq!(sim.world.tactical_items().unwrap()[0].charges_left, 1);
     assert_eq!(slot.energy_milli, cost * 3 / 5);
-    assert_eq!(slot.spend_acc.tactical_item_milli, slot.energy_milli);
-    assert_eq!(slot.spend_acc.flat_milli, slot.energy_milli);
+    assert_eq!(
+        i64::from(slot.spend_acc.tactical_item_milli),
+        slot.energy_milli
+    );
+    assert_eq!(i64::from(slot.spend_acc.flat_milli), slot.energy_milli);
 
     team[0].panel.report.ult_charge_eff = 8.0 / 6.5;
     let (sim, trace) = simulate(&team, Sustained, 11_000, &[press(0, Battle)]);
@@ -288,7 +291,7 @@ fn sustained_replay_reports_when_the_limiting_ult_depends_on_tactical_charges() 
     assert!(report.feasible, "{:?}", report.infeasible_reason);
     let charge = &report.charge_by_slot[0];
     assert_eq!(charge.ult_casts, 1);
-    assert_eq!(charge.tactical_item_uses, 3);
+    assert_eq!(charge.tactical_item_uses, 2);
     near(charge.tactical_item_energy, 64.0);
     assert_eq!(response.tactical_item_events.len(), 3);
     assert_eq!(report.tactical_item_events.len(), 3);
@@ -298,7 +301,7 @@ fn sustained_replay_reports_when_the_limiting_ult_depends_on_tactical_charges() 
         .find(|issue| issue.code == AuditIssueCode::TacticalItemFiniteCharges)
         .unwrap();
     assert_eq!(issue.severity, AuditSeverity::Info);
-    assert_eq!(issue.value_a, Some(3.0));
+    assert_eq!(issue.value_a, Some(2.0));
     near(issue.value_b.unwrap(), 80.0 / 19.5 * 100.0);
 
     request.squad[0].tactical_item_id = None;

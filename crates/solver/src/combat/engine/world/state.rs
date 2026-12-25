@@ -1,15 +1,15 @@
-use crate::combat::api::{Elem, ScenarioMode, TargetConditions, TargetInput};
+use crate::combat::api::{ComboTriggerKind, Elem, ScenarioMode, TargetConditions, TargetInput};
 use crate::combat::catalog::{CATALOG, CatalogEnemy};
 use crate::combat::engine::clock::DualClock;
 use crate::combat::equipment::{SuitLocalState, WeaponLocalState};
 use crate::combat::operators::{
-    ArtsAnomalyKind, EnergySourceTag, HitSkillKind, LocalStateEnum, StartView, TargetAttachment,
-    TargetAuraView, WorldView,
+    ArtsAnomalyKind, EnergySourceTag, FinalStrikeCapability, HitSkillKind, LocalStateEnum,
+    StartView, TargetAttachment, TargetAuraView, WorldView,
 };
 
 use super::buffs::{
-    ActiveFieldInstance, BuffEntry, ComboOpportunityInstance, DamagePoolInstance,
-    OneShotSpRefundCoupon,
+    ActiveFieldInstance, BuffEntry, CastContext, ComboOpportunityInstance, DamagePoolInstance,
+    OneShotSpRefundCoupon, SavedCastContext,
 };
 use super::static_squad::SquadSlotStatic;
 use super::{COLD_START_SP_MILLI, MAX_SP_MILLI, NATURAL_SP_PER_COMBAT_MS};
@@ -24,18 +24,23 @@ fn clone_optional_box<T: Copy>(dest: &mut Option<Box<T>>, source: &Option<Box<T>
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpendIntervalAcc {
-    pub start_milli: i64,
-    pub base_battle_milli: i64,
-    pub base_combo_milli: i64,
-    pub base_sp_convert_milli: i64,
-    pub flat_milli: i64,
-    pub tactical_item_milli: i64,
+    pub start_milli: i32,
+    pub base_battle_milli: i32,
+    pub base_combo_milli: i32,
+    pub base_sp_convert_milli: i32,
+    pub base_talent_milli: i32,
+    pub flat_milli: i32,
+    pub tactical_item_milli: i32,
+    pub tactical_item_uses: u8,
 }
 
 impl SpendIntervalAcc {
     #[inline]
     pub fn total_base_milli(&self) -> i64 {
-        self.base_battle_milli + self.base_combo_milli + self.base_sp_convert_milli
+        i64::from(self.base_battle_milli)
+            + i64::from(self.base_combo_milli)
+            + i64::from(self.base_sp_convert_milli)
+            + i64::from(self.base_talent_milli)
     }
 }
 
@@ -336,8 +341,8 @@ pub struct TargetWorldState {
     pub poise_max: f64,
     pub stagger_until_ms: u64,
     pub primary: TargetAuraState,
-    // Single-target simulations never need the secondary aura.
-    pub secondary: Option<Box<TargetAuraState>>,
+    // Single-target simulations never need secondary target auras.
+    pub secondary: Option<Box<[TargetAuraState; 3]>>,
     pub break_stacks: u8,
     pub burning: Option<Box<Burning>>,
     pub conduct_vuln: f64,
@@ -424,6 +429,28 @@ impl Clone for TargetWorldState {
 }
 
 impl TargetWorldState {
+    #[inline]
+    pub fn secondary_count(&self) -> usize {
+        usize::from(self.target_count.saturating_sub(1)).min(3)
+    }
+
+    #[inline]
+    pub fn secondaries(&self) -> &[TargetAuraState] {
+        match self.secondary.as_deref() {
+            Some(arr) => &arr[..self.secondary_count()],
+            None => &[],
+        }
+    }
+
+    #[inline]
+    pub fn secondaries_mut(&mut self) -> &mut [TargetAuraState] {
+        let n = self.secondary_count();
+        match self.secondary.as_deref_mut() {
+            Some(arr) => &mut arr[..n],
+            None => &mut [],
+        }
+    }
+
     pub fn can_attack(&self, now: u64) -> bool {
         self.stagger_until_ms <= now
             && !self.primary.is_frozen(now)
@@ -467,15 +494,18 @@ pub struct WorldState {
     pub sp_recovered_total_milli: i64,
     pub sp_overflow_total_milli: i64,
     pub base_controller_slot: u8,
+    pub controller_switch_ready_ms: u32,
     pub forced_controller: Option<(u8, u64)>,
     pub slot_formation: [u8; 4],
     pub slot0_elem: Elem,
     slots: [SlotWorldState; 4],
     slot_count: u8,
+    pub next_combo_trigger_seq: u16,
     tactical_items: Option<Box<[TacticalItemRuntime; 4]>>,
     pub combo_prompts: [Option<ComboOpportunityInstance>; 4],
     pub buffs: Vec<BuffEntry>,
     pub active_fields: Vec<ActiveFieldInstance>,
+    pub saved_casts: Vec<SavedCastContext>,
     pub sp_coupons: Vec<OneShotSpRefundCoupon>,
     pub target: TargetWorldState,
     pub total_damage: f64,
@@ -496,15 +526,18 @@ impl Clone for WorldState {
             sp_recovered_total_milli: self.sp_recovered_total_milli,
             sp_overflow_total_milli: self.sp_overflow_total_milli,
             base_controller_slot: self.base_controller_slot,
+            controller_switch_ready_ms: self.controller_switch_ready_ms,
             forced_controller: self.forced_controller,
             slot_formation: self.slot_formation,
             slot0_elem: self.slot0_elem,
             slots: self.slots.clone(),
             slot_count: self.slot_count,
+            next_combo_trigger_seq: self.next_combo_trigger_seq,
             tactical_items: self.tactical_items.clone(),
             combo_prompts: self.combo_prompts,
             buffs: self.buffs.clone(),
             active_fields: self.active_fields.clone(),
+            saved_casts: self.saved_casts.clone(),
             sp_coupons: self.sp_coupons.clone(),
             target: self.target.clone(),
             total_damage: self.total_damage,
@@ -524,6 +557,7 @@ impl Clone for WorldState {
         self.sp_recovered_total_milli = source.sp_recovered_total_milli;
         self.sp_overflow_total_milli = source.sp_overflow_total_milli;
         self.base_controller_slot = source.base_controller_slot;
+        self.controller_switch_ready_ms = source.controller_switch_ready_ms;
         self.forced_controller = source.forced_controller;
         self.slot_formation = source.slot_formation;
         self.slot0_elem = source.slot0_elem;
@@ -531,10 +565,12 @@ impl Clone for WorldState {
             slot.clone_from(source);
         }
         self.slot_count = source.slot_count;
+        self.next_combo_trigger_seq = source.next_combo_trigger_seq;
         clone_optional_box(&mut self.tactical_items, &source.tactical_items);
         self.combo_prompts = source.combo_prompts;
         self.buffs.clone_from(&source.buffs);
         self.active_fields.clone_from(&source.active_fields);
+        self.saved_casts.clone_from(&source.saved_casts);
         self.sp_coupons.clone_from(&source.sp_coupons);
         self.target.clone_from(&source.target);
         self.total_damage = source.total_damage;
@@ -614,9 +650,12 @@ impl WorldState {
             facts.push(CombatFact::AttackEvaded { slot });
             return false;
         }
-        let Some(raw) = conditions.enemy_hit_damage else {
+        let raw = conditions
+            .enemy_hit_damage
+            .unwrap_or_else(|| ((f64::from(panel.report.hp) * 0.15).round() as u32).max(1));
+        if raw == 0 {
             return sw.shield_until_ms <= now || sw.shield <= 0.0;
-        };
+        }
         // The scenario hit amount already includes the base panel mitigation.
         let mut amount = f64::from(raw) * (100.0 + defense)
             / (100.0 + defense * (1.0 + defense_bonus))
@@ -677,7 +716,7 @@ impl WorldState {
                 ult_cd_until_ms: 0,
                 actor_busy_until_ms: 0,
                 spend_acc: SpendIntervalAcc {
-                    start_milli: start_energy,
+                    start_milli: start_energy.clamp(0, i64::from(i32::MAX)) as i32,
                     ..SpendIntervalAcc::default()
                 },
                 ult_intervals: Vec::new(),
@@ -708,11 +747,13 @@ impl WorldState {
             sp_recovered_total_milli: 0,
             sp_overflow_total_milli: 0,
             base_controller_slot,
+            controller_switch_ready_ms: 0,
             forced_controller: None,
             slot_formation,
             slot0_elem,
             slots,
             slot_count,
+            next_combo_trigger_seq: 1,
             tactical_items: squad
                 .iter()
                 .any(|s| s.panel.tactical_item.is_some())
@@ -728,6 +769,7 @@ impl WorldState {
             combo_prompts: [None; 4],
             buffs: Vec::new(),
             active_fields: Vec::new(),
+            saved_casts: Vec::new(),
             sp_coupons: Vec::new(),
             target: TargetWorldState {
                 conditions: target_in.conditions,
@@ -802,6 +844,95 @@ impl WorldState {
         self.base_controller_slot
     }
 
+    #[inline]
+    pub fn forced_controller_lock_remain_ms(&self) -> u64 {
+        match self.forced_controller {
+            Some((_, until)) if until > self.clock.combat_ms => until - self.clock.combat_ms,
+            _ => 0,
+        }
+    }
+
+    #[inline]
+    pub fn controller_switch_cd_remain_ms(&self) -> u64 {
+        u64::from(self.controller_switch_ready_ms).saturating_sub(self.clock.combat_ms)
+    }
+
+    pub fn controller_final_strike_effects(
+        &self,
+        squad: &[SquadSlotStatic],
+    ) -> FinalStrikeCapability {
+        let ctrl = self.current_controller_slot() as usize;
+        let Some(ctrl_static) = squad.get(ctrl) else {
+            return FinalStrikeCapability::NONE;
+        };
+        let mut caps = FinalStrikeCapability::NONE;
+        for (i, member) in squad.iter().enumerate() {
+            let view = self.make_world_view(i, squad);
+            caps = caps.union(
+                member
+                    .kit
+                    .controller_final_strike_effects(&self.active_slots()[i].local_state, view),
+            );
+        }
+        let spec = ctrl_static
+            .kit
+            .attack_chain_spec(&self.active_slots()[ctrl].local_state, self.clock.combat_ms);
+        let deals_poise = (0..usize::from(spec.stage_count))
+            .any(|i| spec.stages[i].is_final_strike && spec.stages[i].poise > 0.0);
+        if deals_poise {
+            caps.union(FinalStrikeCapability::DEALS_POISE)
+        } else {
+            caps
+        }
+    }
+
+    pub fn controller_final_strike_can_trigger(
+        &self,
+        squad: &[SquadSlotStatic],
+        trigger: ComboTriggerKind,
+    ) -> bool {
+        let ctrl = self.current_controller_slot() as usize;
+        let Some(ctrl_static) = squad.get(ctrl) else {
+            return false;
+        };
+        let spec = ctrl_static
+            .kit
+            .attack_chain_spec(&self.active_slots()[ctrl].local_state, self.clock.combat_ms);
+        let has_fs_in_chain =
+            (0..usize::from(spec.stage_count)).any(|i| spec.stages[i].is_final_strike);
+        if !has_fs_in_chain {
+            return false;
+        }
+        let view = self.make_world_view(ctrl, squad);
+        let caps = self.controller_final_strike_effects(squad);
+        caps.can_satisfy_combo_trigger(trigger, &view)
+    }
+
+    pub fn slot_active_enhanced_stance(
+        &self,
+        slot_idx: usize,
+        squad: &[SquadSlotStatic],
+    ) -> Option<(&'static str, u64, bool)> {
+        let s = squad.get(slot_idx)?;
+        s.kit.active_enhanced_stance(
+            &self.active_slots()[slot_idx].local_state,
+            self.clock.combat_ms,
+        )
+    }
+
+    pub fn off_controller_enhanced_stance_slot(&self, squad: &[SquadSlotStatic]) -> Option<u8> {
+        let ctrl = self.current_controller_slot() as usize;
+        for i in 0..squad.len() {
+            if i != ctrl
+                && let Some((_, until, _)) = self.slot_active_enhanced_stance(i, squad)
+                && until > self.clock.combat_ms
+            {
+                return Some(i as u8);
+            }
+        }
+        None
+    }
+
     pub fn gear_event(&self) -> crate::combat::equipment::hooks::GearEvent {
         crate::combat::equipment::hooks::GearEvent {
             now_ms: self.clock.combat_ms,
@@ -841,9 +972,9 @@ impl WorldState {
         Some(span)
     }
 
-    pub fn advance_combat_time(&mut self, delta_ms: u64) {
+    pub fn advance_combat_time(&mut self, delta_ms: u64) -> bool {
         if delta_ms == 0 {
-            return;
+            return false;
         }
         let prev_ms = self.clock.combat_ms;
         self.clock.advance_combat(delta_ms);
@@ -880,11 +1011,13 @@ impl WorldState {
         }
 
         // Fields expire in the scheduler after their callbacks.
+        let mut any_prompt_expired = false;
         for prompt in &mut self.combo_prompts {
             if let Some(p) = prompt
-                && p.expires_combat_ms <= now_ms
+                && p.expires_ms() <= now_ms
             {
                 *prompt = None;
+                any_prompt_expired = true;
             }
         }
         while self.link_stacks > 0 && self.link_expiries[self.link_stacks as usize - 1] <= now_ms {
@@ -893,9 +1026,15 @@ impl WorldState {
         self.target
             .attachments
             .retain(|a| a.expires_combat_ms > now_ms);
-        for aura in
-            std::iter::once(&mut self.target.primary).chain(self.target.secondary.as_deref_mut())
-        {
+        self.saved_casts.retain(|c| c.expires_combat_ms > now_ms);
+        let secondary_count = self.target.secondary_count();
+        for aura in std::iter::once(&mut self.target.primary).chain(
+            self.target
+                .secondary
+                .as_deref_mut()
+                .into_iter()
+                .flat_map(move |arr| arr[..secondary_count].iter_mut()),
+        ) {
             if aura.inflict_stacks > 0 && aura.inflict_until_ms <= now_ms {
                 aura.clear_inflict();
             }
@@ -906,6 +1045,7 @@ impl WorldState {
             self.target.stagger_until_ms = 0;
             self.target.poise_current = 0.0;
         }
+        any_prompt_expired
     }
 
     pub fn combo_cd_remain_ms(&self, slot_idx: usize) -> u64 {
@@ -927,12 +1067,47 @@ impl WorldState {
         }
     }
 
+    pub fn save_cast_context(&mut self, slot: u8, cast: CastContext, expires_combat_ms: u64) {
+        if let Some(existing) = self
+            .saved_casts
+            .iter_mut()
+            .find(|entry| entry.slot == slot && entry.cast.kind == cast.kind)
+        {
+            existing.cast = cast;
+            existing.expires_combat_ms = expires_combat_ms;
+        } else {
+            self.saved_casts.push(SavedCastContext {
+                slot,
+                cast,
+                expires_combat_ms,
+            });
+        }
+    }
+
+    pub fn lookup_saved_cast(
+        &mut self,
+        slot: u8,
+        kind: HitSkillKind,
+        consume: bool,
+    ) -> Option<CastContext> {
+        let now = self.clock.combat_ms;
+        let pos = self
+            .saved_casts
+            .iter()
+            .position(|entry| entry.slot == slot && entry.cast.kind == kind)?;
+        let entry = if consume {
+            self.saved_casts.swap_remove(pos)
+        } else {
+            self.saved_casts[pos]
+        };
+        (entry.expires_combat_ms > now).then_some(entry.cast)
+    }
+
     pub fn grant_energy(
         &mut self,
         slot_idx: usize,
         squad: &[SquadSlotStatic],
         amount_milli: i64,
-        flat: bool,
         source: EnergySourceTag,
     ) {
         if amount_milli <= 0 {
@@ -945,7 +1120,7 @@ impl WorldState {
         if now < sw.energy_lock_until_ms {
             return;
         }
-        let eff = if flat {
+        let eff = if source.is_flat() {
             1.0
         } else {
             squad[slot_idx].panel.report.ult_charge_eff
@@ -953,18 +1128,32 @@ impl WorldState {
         let actual_gain = ((amount_milli as f64) * eff).round() as i64;
         sw.energy_milli = (sw.energy_milli + actual_gain).min(sw.ult_cost_milli);
 
-        if flat {
-            sw.spend_acc.flat_milli += amount_milli;
-            if source == EnergySourceTag::TacticalItem {
-                sw.spend_acc.tactical_item_milli += amount_milli;
+        let delta_i32 = amount_milli.clamp(0, i64::from(i32::MAX)) as i32;
+        match source {
+            EnergySourceTag::Battle => {
+                sw.spend_acc.base_battle_milli =
+                    sw.spend_acc.base_battle_milli.saturating_add(delta_i32);
             }
-        } else {
-            match source {
-                EnergySourceTag::Battle => sw.spend_acc.base_battle_milli += amount_milli,
-                EnergySourceTag::Combo => sw.spend_acc.base_combo_milli += amount_milli,
-                EnergySourceTag::SpConvert => sw.spend_acc.base_sp_convert_milli += amount_milli,
-                EnergySourceTag::TalentFlat => sw.spend_acc.flat_milli += amount_milli,
-                EnergySourceTag::TacticalItem => unreachable!("tactical item energy is flat"),
+            EnergySourceTag::Combo => {
+                sw.spend_acc.base_combo_milli =
+                    sw.spend_acc.base_combo_milli.saturating_add(delta_i32);
+            }
+            EnergySourceTag::SpConvert => {
+                sw.spend_acc.base_sp_convert_milli =
+                    sw.spend_acc.base_sp_convert_milli.saturating_add(delta_i32);
+            }
+            EnergySourceTag::TalentScaled => {
+                sw.spend_acc.base_talent_milli =
+                    sw.spend_acc.base_talent_milli.saturating_add(delta_i32);
+            }
+            EnergySourceTag::TalentFlat => {
+                sw.spend_acc.flat_milli = sw.spend_acc.flat_milli.saturating_add(delta_i32);
+            }
+            EnergySourceTag::TacticalItem => {
+                sw.spend_acc.flat_milli = sw.spend_acc.flat_milli.saturating_add(delta_i32);
+                sw.spend_acc.tactical_item_milli =
+                    sw.spend_acc.tactical_item_milli.saturating_add(delta_i32);
+                sw.spend_acc.tactical_item_uses = sw.spend_acc.tactical_item_uses.saturating_add(1);
             }
         }
     }
@@ -1001,8 +1190,8 @@ impl WorldState {
             return sw.energy_milli;
         };
         let cap_eff = max_effs.get(slot_idx).copied().unwrap_or(1.0).max(1.0);
-        let virt = sw.spend_acc.start_milli
-            + sw.spend_acc.flat_milli
+        let virt = i64::from(sw.spend_acc.start_milli)
+            + i64::from(sw.spend_acc.flat_milli)
             + ((sw.spend_acc.total_base_milli() as f64) * cap_eff).round() as i64;
         virt.clamp(sw.energy_milli, sw.ult_cost_milli)
     }
@@ -1014,7 +1203,9 @@ impl WorldState {
         };
         let mut peak = 1.0_f64;
         for iv in &sw.ult_intervals {
-            let needed = (iv.ult_cost_milli - iv.acc.start_milli - iv.acc.flat_milli).max(0);
+            let needed =
+                (iv.ult_cost_milli - i64::from(iv.acc.start_milli) - i64::from(iv.acc.flat_milli))
+                    .max(0);
             let base = iv.acc.total_base_milli();
             let req = if needed == 0 {
                 1.0
@@ -1118,7 +1309,13 @@ impl WorldState {
             },
             target_frozen: self.target.primary.is_frozen(now),
             target_corrupt: self.target.primary.is_corrupt(now),
-            secondary_aura: self.target.secondary.as_deref().map(|a| a.to_view(now)),
+            secondary_auras: {
+                let mut auras = [TargetAuraView::default(); 3];
+                for (dst, src) in auras.iter_mut().zip(self.target.secondaries()) {
+                    *dst = src.to_view(now);
+                }
+                auras
+            },
             target_fracture: self.target.fracture_until_ms > now,
             target_slowed: self
                 .target

@@ -1,9 +1,44 @@
 use crate::combat::api::{
-    ActorActionSpan, BuffCoverageSpan, ChainStageSpan, CinematicSpan, DamageBreakdownReport,
-    DamageWindowEnd, Elem, EnemyBadgeEntry, HitTickReport, HudKeyframe, MoveBlockReason,
+    ActorActionSpan, BuffCoverageSpan, ChainStageSpan, CinematicSpan, ControllerSpanKind,
+    ControllerSpanReport, CueLinkageKind, CueWaitKind, DamageBreakdownReport, DamageWindowEnd,
+    Elem, EnemyBadgeEntry, HitTickReport, HudKeyframe, MoveBlockReason, StanceWindowSpan,
     TacticalItemTriggerReport,
 };
 use crate::combat::equipment::SlotDamageSensitivity;
+use crate::combat::operators::StanceMetadata;
+
+#[derive(Clone, Copy, Debug)]
+pub enum PendingPlayerOpSpec {
+    EnhancedStance {
+        meta: StanceMetadata,
+        span_idx: usize,
+    },
+    AerialVolley {
+        window_key: &'static str,
+        max_shots: u8,
+        duration_combat_ms: u32,
+        span_idx: usize,
+    },
+    ChanneledCast {
+        duration_combat_ms: u32,
+    },
+    FinalStrikeCounter {
+        window_key: &'static str,
+        required_final_strikes: u8,
+        window_combat_ms: u32,
+    },
+    ManualSwitch {
+        from_slot: u8,
+        to_slot: u8,
+    },
+    GroundPickup {
+        controller_slot: u8,
+        footwork_ms: u32,
+    },
+    GuardCounter {
+        window_combat_ms: u32,
+    },
+}
 
 #[derive(Clone, Debug)]
 pub struct ExecutedCueRecord {
@@ -20,6 +55,16 @@ pub struct ExecutedCueRecord {
     pub elem_hint: Option<Elem>,
     pub is_off_field: bool,
     pub combo_source_slot: Option<u8>,
+    pub wait_started_elapsed_ms: u64,
+    pub wait_started_combat_ms: u64,
+    pub wait_controller_slot: u8,
+    pub wait_reason: Option<CueWaitKind>,
+    pub linkage: Option<CueLinkageKind>,
+    pub pending_player_op: Option<PendingPlayerOpSpec>,
+    pub consumed_link_stacks: u8,
+    pub controller_slot_at_press: u8,
+    pub controller_slot_after: u8,
+    pub active_stance_owner_slot: Option<u8>,
     pub press_elapsed_ms: u64,
     pub release_elapsed_ms: u64,
     pub press_combat_ms: u64,
@@ -45,6 +90,11 @@ pub struct StepDamageBucket {
     pub primary_max_hit: f64,
     pub reaction_breakdown: Option<DamageBreakdownReport>,
     pub reaction_max_hit: f64,
+    pub grants_link: bool,
+    pub sp_recovered_milli: i64,
+    pub combo_cd_reduced_ms: u32,
+    pub seeded_reaction: bool,
+    pub opened_plunge_field: Option<(&'static str, u32)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -53,18 +103,61 @@ pub struct TraceSink {
     pub active_program_index: Option<usize>,
     pub burning_program_index: Option<usize>,
     pub active_press_slot: Option<u8>,
+    pub last_ult_program_index_by_slot: [Option<usize>; 4],
+    pub last_field_program_index: Vec<(&'static str, usize)>,
     pub cue_records: Vec<ExecutedCueRecord>,
     pub step_buckets: Vec<StepDamageBucket>,
     pub controller_chains: Vec<ChainStageSpan>,
+    pub chain_source_program: Vec<Option<usize>>,
     pub actor_spans: Vec<ActorActionSpan>,
     pub cinematic_spans: Vec<CinematicSpan>,
     pub hits: Vec<HitTickReport>,
     pub buff_spans: Vec<BuffCoverageSpan>,
     pub hud_keyframes: Vec<HudKeyframe>,
     pub tactical_item_events: Vec<TacticalItemTriggerReport>,
+    pub controller_spans: Vec<ControllerSpanReport>,
+    pub stance_spans: Vec<StanceWindowSpan>,
 }
 
 impl TraceSink {
+    pub fn record_controller_transition(
+        &mut self,
+        slot: u8,
+        operator_id: &str,
+        kind: ControllerSpanKind,
+        source_program_index: Option<usize>,
+        clock: super::clock::DualClock,
+    ) {
+        if let Some(last) = self.controller_spans.last_mut() {
+            if last.slot == slot && last.kind == kind {
+                return;
+            }
+            last.end_elapsed_ms = clock.elapsed_ms;
+            last.end_combat_ms = clock.combat_ms;
+            if last.start_combat_ms == last.end_combat_ms
+                && last.start_elapsed_ms == last.end_elapsed_ms
+            {
+                self.controller_spans.pop();
+            }
+        }
+        self.controller_spans.push(ControllerSpanReport {
+            slot,
+            operator_id: operator_id.to_string(),
+            kind,
+            source_program_index,
+            start_elapsed_ms: clock.elapsed_ms,
+            end_elapsed_ms: clock.elapsed_ms,
+            start_combat_ms: clock.combat_ms,
+            end_combat_ms: clock.combat_ms,
+        });
+    }
+
+    pub fn finalize_controller_spans(&mut self, clock: super::clock::DualClock) {
+        if let Some(last) = self.controller_spans.last_mut() {
+            last.end_elapsed_ms = clock.elapsed_ms;
+            last.end_combat_ms = clock.combat_ms;
+        }
+    }
     pub fn record_corrosion(
         &mut self,
         clock: super::clock::DualClock,

@@ -2,9 +2,9 @@ use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec, TargetStateReq};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock,
-    MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
-    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ElemFilter, EnergySourceTag, FinalStrikeCapability, HitOrder, HitSkillKind, LocalMoveBuilder,
+    MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
+    TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -103,6 +103,18 @@ impl OperatorKit for Kit {
         self.attack_chain
     }
 
+    fn controller_final_strike_effects(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+    ) -> FinalStrikeCapability {
+        if state.infusion_expires_ms > view.combat_ms {
+            FinalStrikeCapability::APPLIES_CRYST_INFLICTION
+        } else {
+            FinalStrikeCapability::NONE
+        }
+    }
+
     fn initial_state(&self, _start: StartView) -> Self::State {
         State::default()
     }
@@ -151,9 +163,14 @@ impl OperatorKit for Kit {
                 state: TargetStateReq::CrystInflict,
                 min_stacks: Some(3),
             })
+        } else if view.active_combo_prompt.is_none() {
+            Some(MoveBlock::MissingComboPrompt {
+                unlock_by_final_strikes: 0,
+                trigger: ComboTriggerKind::TargetCrystThreeStacks,
+            })
         } else {
             None
-        };
+       };
         let mut combo = MoveDescriptor::combo(
             "combo",
             "combo",
@@ -163,7 +180,7 @@ impl OperatorKit for Kit {
             Cue::ComboSpike,
             combo_block,
         );
-        combo.consumes_combo_prompt = false;
+        combo.consumes_combo_prompt = true;
         combo.cue_hint_key = "consume_cryst_energy";
         out.push(combo);
 
@@ -196,6 +213,7 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleArm => {
                 state.infusion_expires_ms = view.combat_ms + self.infuse_dur_ms;
+                fx.preserve_cast(self.infuse_dur_ms);
                 if self.heavy_bonus > 0.0 {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                         "last_rite_infusion",
@@ -213,7 +231,6 @@ impl OperatorKit for Kit {
                 });
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.battle_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Battle,
                 });
             }
@@ -266,7 +283,6 @@ impl OperatorKit for Kit {
                 let usp = self.combo_usp_base + f64::from(layers) * self.combo_usp_per_layer;
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -308,6 +324,20 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
+        if let CombatFact::ArtsInflictionApplied {
+            primary: true,
+            elem: Elem::Cryst,
+            new_stacks,
+        } = *fact
+            && new_stacks >= 3
+        {
+            fx.emit(WorldEffect::OpenComboOpportunity {
+                trigger: ComboTriggerKind::TargetCrystThreeStacks,
+                dur_combat_ms: 4000,
+                consumed_stacks: new_stacks,
+                elem: Some(Elem::Cryst),
+            });
+        }
         if matches!(fact, CombatFact::FinalStrikeImpact { .. })
             && state.infusion_expires_ms > view.combat_ms
         {
@@ -317,18 +347,20 @@ impl OperatorKit for Kit {
                     key: "last_rite_infusion",
                 });
             }
-            fx.emit(WorldEffect::DealHit(HitOrder::new(
-                Elem::Cryst,
-                self.battle_mirage_mult,
-                HitSkillKind::Battle,
-                "last_rite_battle_mirage",
-                0.0,
-            )));
-            fx.emit(WorldEffect::ApplyArtsInfliction {
-                reaction_override: None,
-                elem: Elem::Cryst,
-                from_battle: false,
-                scope: TargetScope::PrimaryOnly,
+            fx.with_preserved_cast(HitSkillKind::Battle, true, |fx| {
+                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    Elem::Cryst,
+                    self.battle_mirage_mult,
+                    HitSkillKind::Battle,
+                    "last_rite_battle_mirage",
+                    0.0,
+                )));
+                fx.emit(WorldEffect::ApplyArtsInfliction {
+                    reaction_override: None,
+                    elem: Elem::Cryst,
+                    from_battle: true,
+                    scope: TargetScope::PrimaryOnly,
+                });
             });
             if self.vuln_per_layer > 0.0
                 && view.target_inflict_elem.is_some_and(|e| e != Elem::Cryst)

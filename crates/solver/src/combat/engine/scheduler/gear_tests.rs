@@ -4,7 +4,7 @@ mod weapons_on_status;
 mod weapons_on_support;
 
 use super::SimStepper;
-use super::effects::{CastContext, CueEffectBatch};
+use super::effects::CueEffectBatch;
 use crate::combat::api::{DamageBreakdownReport, Elem, ScenarioMode::HotBurst, TargetInput};
 use crate::combat::build::panel::{compute_squad_panels, populate_panel_gear_contributions};
 use crate::combat::catalog::CATALOG;
@@ -12,7 +12,7 @@ use crate::combat::engine::damage::{DamageKind, deal_hit_damage};
 use crate::combat::engine::observers::{SimObservers, TraceSink};
 use crate::combat::engine::reactions::on_skill_cast_start;
 use crate::combat::engine::tests::{input, near, target};
-use crate::combat::engine::world::{SquadSlotStatic, compile_squad_static};
+use crate::combat::engine::world::{CastContext, SquadSlotStatic, compile_squad_static};
 use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::equipment::weapons::CompiledWeaponPassive;
 use crate::combat::operators::*;

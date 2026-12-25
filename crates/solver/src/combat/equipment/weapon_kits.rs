@@ -1,6 +1,6 @@
 use super::hooks::GearBuffBuf;
 use super::state::{WeaponLocalState, clamp_ms};
-use super::weapons::CompiledWeaponPassive;
+use super::weapons::{AtkTriggerCondition, CompiledWeaponPassive};
 use crate::combat::api::Elem;
 use crate::combat::operators::{
     ArtsAnomalyKind, BuffRequest, BuffStat, BuffTarget, ElemFilter, HitSkillKind, PhysicalControl,
@@ -150,7 +150,10 @@ impl CompiledWeaponPassive {
     pub fn listens_to_hit(self) -> bool {
         matches!(
             self,
-            Self::Exemplar { .. }
+            Self::ConditionalAtk {
+                trigger: AtkTriggerCondition::BattleHit | AtkTriggerCondition::FinalStrike,
+                ..
+            } | Self::Exemplar { .. }
                 | Self::SunderedPrince { .. }
                 | Self::GoldenAge { .. }
                 | Self::Khravengger { .. }
@@ -245,6 +248,32 @@ pub fn trigger(
     let taken = |key, filter, value, duration| shared(key, Enemy, Vuln, filter, value, duration);
     let attack = BuffRequest::self_atk;
     match (weapon, event) {
+        (
+            ConditionalAtk {
+                trigger: AtkTriggerCondition::BattleHit,
+                attack: value,
+                dur_ms,
+            },
+            Hit { kind: Battle, .. },
+        ) => push(attack("wpn_battle_hit_atk", value, u64::from(dur_ms))),
+        (
+            ConditionalAtk {
+                trigger: AtkTriggerCondition::ComboCast,
+                attack: value,
+                dur_ms,
+            },
+            Cast(Combo),
+        ) => push(attack("wpn_combo_cast_atk", value, u64::from(dur_ms))),
+        (
+            ConditionalAtk {
+                trigger: AtkTriggerCondition::FinalStrike,
+                attack: value,
+                dur_ms,
+            },
+            Hit {
+                final_strike: true, ..
+            },
+        ) => push(attack("wpn_final_strike_atk", value, u64::from(dur_ms))),
         (Stanza { attack }, Cast(Ultimate)) => {
             for (i, element) in elements.enumerate() {
                 if element != owner_element {

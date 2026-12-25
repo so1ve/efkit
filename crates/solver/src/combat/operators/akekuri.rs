@@ -1,10 +1,10 @@
-use crate::combat::api::{AttrKey, ComboTriggerKind, Elem, TargetStateReq};
+use crate::combat::api::{AttrKey, ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, BuffStackMode, CombatFact, CompileView, DefaultRoleClass,
-    EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
-    MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
-    TeamStaticView, WorldEffect, WorldView,
+    EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor,
+    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
+    WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -116,16 +116,7 @@ impl OperatorKit for Kit {
         battle.elem_hint = Some(Elem::Fire);
         out.push(battle);
 
-        let combo_block = if let Some(cd) = view.combo_cd_block() {
-            Some(cd)
-        } else if !view.target_staggered && view.active_combo_prompt.is_none() {
-            Some(MoveBlock::NeedsTargetState {
-                state: TargetStateReq::Staggered,
-                min_stacks: None,
-            })
-        } else {
-            None
-        };
+        let combo_block = view.combo_prompt_block(ComboTriggerKind::TargetStaggered, 0);
         let mut combo = MoveDescriptor::combo(
             "combo",
             "combo",
@@ -155,6 +146,7 @@ impl OperatorKit for Kit {
         );
         ult.cue_hint_key = "ult_sp_gain";
         ult.fuels_charge_loop = true;
+        ult.channeled_duration_ms = Some(CHANNEL_MS);
         out.push(ult);
     }
 
@@ -165,7 +157,10 @@ impl OperatorKit for Kit {
         _view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
-        if matches!(fact, CombatFact::StaggerNodeReached) {
+        if matches!(
+            fact,
+            CombatFact::StaggerNodeReached | CombatFact::TargetStaggered
+        ) {
             fx.emit(WorldEffect::OpenComboOpportunity {
                 trigger: self.combo_trigger(),
                 dur_combat_ms: 4_000,
@@ -217,7 +212,6 @@ impl OperatorKit for Kit {
                 });
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }

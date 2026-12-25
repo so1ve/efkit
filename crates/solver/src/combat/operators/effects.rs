@@ -27,6 +27,8 @@ pub struct HitOrder {
     pub cast_bonus: Option<(&'static str, f64)>,
     pub elem_vuln_amp: Option<(Elem, f64)>,
     pub ignore_res: f64,
+    pub scope: TargetScope,
+    pub aerial_chain_stage: Option<(u8, u8, u32)>,
 }
 
 impl HitOrder {
@@ -56,6 +58,8 @@ impl HitOrder {
             cast_bonus: None,
             elem_vuln_amp: None,
             ignore_res: 0.0,
+            scope: TargetScope::PrimaryOnly,
+            aerial_chain_stage: None,
         }
     }
 }
@@ -254,6 +258,7 @@ impl BuffRequest {
 }
 
 pub const DEFAULT_LINK_DURATION_MS: u64 = 20_000;
+pub const DEFAULT_LAUNCH_AIRBORNE_MS: u64 = 1_000;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ReactionOverride {
@@ -340,7 +345,6 @@ pub enum WorldEffect {
     },
     GrantSelfEnergy {
         amount_milli: i64,
-        flat: bool,
         source: EnergySourceTag,
     },
     ApplyBuff(BuffRequest),
@@ -363,6 +367,7 @@ pub enum WorldEffect {
         visual_tag: &'static str,
         dur_combat_ms: u64,
         consume_on_plunge: bool,
+        plunge_policy_key: Option<&'static str>,
     },
     CloseField {
         key: &'static str,
@@ -445,6 +450,14 @@ pub enum WorldEffect {
     },
     CancelNamedCue {
         timer_slot: u8,
+    },
+    PreserveCastContext {
+        dur_combat_ms: u64,
+    },
+    WithPreservedCast {
+        kind: HitSkillKind,
+        consume: bool,
+        effects: Vec<WorldEffect>,
     },
 }
 
@@ -536,6 +549,30 @@ impl<'a, C: Copy> ScopedEffectEmitter<'a, C> {
     #[inline]
     pub fn cancel_named_cue(&mut self, timer_slot: u8) {
         self.out.push(WorldEffect::CancelNamedCue { timer_slot });
+    }
+
+    #[inline]
+    pub fn preserve_cast(&mut self, dur_combat_ms: u64) {
+        self.out
+            .push(WorldEffect::PreserveCastContext { dur_combat_ms });
+    }
+
+    pub fn with_preserved_cast(
+        &mut self,
+        kind: HitSkillKind,
+        consume: bool,
+        emit: impl FnOnce(&mut ScopedEffectEmitter<'_, C>),
+    ) {
+        let mut effects = EffectList::new();
+        emit(&mut ScopedEffectEmitter {
+            out: &mut effects,
+            wrap: self.wrap,
+        });
+        self.out.push(WorldEffect::WithPreservedCast {
+            kind,
+            consume,
+            effects: effects.into_vec(),
+        });
     }
 }
 

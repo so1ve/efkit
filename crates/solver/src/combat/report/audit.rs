@@ -7,7 +7,7 @@ use crate::combat::api::{
 };
 use crate::combat::engine::world::WorldState;
 
-use super::energy::required_eff_without_tactical;
+use super::energy::tactical_dependent_interval;
 
 pub(super) fn audit_tactical_item_charges(
     scenario: ScenarioMode,
@@ -19,8 +19,7 @@ pub(super) fn audit_tactical_item_charges(
         return;
     }
     for (cr, sw) in charge_reports.iter().zip(world.active_slots()) {
-        if cr.tactical_item_energy <= 0.0
-            || cr.status.is_shortfall()
+        if cr.status.is_shortfall()
             || cr.required_eff > cr.actual_eff
             || !matches!(
                 cr.limiting_cast,
@@ -29,8 +28,9 @@ pub(super) fn audit_tactical_item_charges(
         {
             continue;
         }
-        let required = required_eff_without_tactical(sw, cr.limiting_cast);
-        if required.is_none_or(|eff| eff > cr.actual_eff) {
+        if let Some((dep_cast, uses, required)) =
+            tactical_dependent_interval(sw, cr.limiting_cast, cr.actual_eff)
+        {
             issues.push(AuditIssueReport {
                 code: AuditIssueCode::TacticalItemFiniteCharges,
                 severity: AuditSeverity::Info,
@@ -41,8 +41,8 @@ pub(super) fn audit_tactical_item_charges(
                 action_key: None,
                 block_reason: None,
                 coverage_warning: None,
-                limiting_cast: Some(cr.limiting_cast),
-                value_a: Some(f64::from(cr.tactical_item_uses)),
+                limiting_cast: Some(dep_cast),
+                value_a: Some(f64::from(uses)),
                 value_b: required.map(|eff| eff * 100.0),
             });
         }

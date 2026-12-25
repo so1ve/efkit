@@ -114,12 +114,12 @@ impl WorldState {
 
             if self.combo_cd_remain_ms(i) == 0
                 && let Some(p) = self.combo_prompts.get(i).and_then(|x| *x)
-                && p.expires_combat_ms > now
+                && p.expires_ms() > now
             {
                 prompts.push(HudPromptSpec {
                     slot: s.slot,
                     operator_id: s.operator_id.to_string(),
-                    remain_sec: ((p.expires_combat_ms - now) as f64) / 1000.0,
+                    remain_sec: ((p.expires_ms() - now) as f64) / 1000.0,
                     trigger: p.trigger,
                 });
             }

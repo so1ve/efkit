@@ -4,7 +4,8 @@ use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget,
     CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
     LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    StanceMetadata, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -148,7 +149,7 @@ impl OperatorKit for Kit {
         if state.shooter_expires_ms > now_ms {
             let mut spec = self.shooter_volley_chain;
             if now_ms + u64::from(spec.stages[0].hit_offset_combat_ms)
-                >= state.shooter_expires_ms - 650
+                >= state.shooter_expires_ms.saturating_sub(650)
             {
                 spec.stage_count = 0;
             }
@@ -158,6 +159,18 @@ impl OperatorKit for Kit {
         } else {
             self.base_chain
         }
+    }
+
+    fn blocks_plunge(&self, state: &Self::State, now_ms: u64) -> bool {
+        state.shooter_expires_ms > now_ms
+    }
+
+    fn active_enhanced_stance(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+    ) -> Option<(&'static str, u64, bool)> {
+        (state.shooter_expires_ms > now_ms).then_some(("yvonne_ult", state.shooter_expires_ms, true))
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
@@ -182,8 +195,14 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
+        let in_ult = state.shooter_expires_ms > view.combat_ms;
         let can_freeze = matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
             && view.target_inflict_stacks > 0;
+        let battle_block = if in_ult {
+            Some(MoveBlock::AlreadyInStance { key: "yvonne_ult" })
+        } else {
+            view.sp_block(100_000)
+        };
         let mut battle = MoveDescriptor::battle(
             "battle",
             "battle",
@@ -191,7 +210,7 @@ impl OperatorKit for Kit {
             320,
             880,
             Cue::BattleBomb,
-            view.sp_block(100_000),
+            battle_block,
         );
         if can_freeze {
             battle.cue_hint_key = "consume_cryst_freeze_energy";
@@ -215,7 +234,6 @@ impl OperatorKit for Kit {
         combo.elem_hint = Some(Elem::Cryst);
         out.push(combo);
 
-        let in_ult = state.shooter_expires_ms > view.combat_ms;
         let ult_block = if in_ult {
             Some(MoveBlock::AlreadyInStance { key: "yvonne_ult" })
         } else {
@@ -232,6 +250,12 @@ impl OperatorKit for Kit {
         );
         ult.can_off_field = false;
         ult.cue_hint_key = "enhanced_normal_burst";
+        ult.opens_enhanced_stance = Some(StanceMetadata {
+            stance_key: "yvonne_ult",
+            duration_combat_ms: self.ult_dur_ms as u32,
+            takes_forced_control: true,
+            has_auto_finisher: true,
+        });
         out.push(ult);
     }
 
@@ -284,7 +308,6 @@ impl OperatorKit for Kit {
                     let usp = self.usp_base + (layers as f64) * self.usp_per_layer;
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (usp * 1000.0).round() as i64,
-                        flat: false,
                         source: EnergySourceTag::Battle,
                     });
                 } else {
@@ -302,7 +325,6 @@ impl OperatorKit for Kit {
                     fx.schedule_cue(self.device_ms, Cue::ComboDeviceBoom);
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                        flat: false,
                         source: EnergySourceTag::Combo,
                     });
                 }
@@ -363,6 +385,20 @@ impl OperatorKit for Kit {
                 fx.schedule_cue(self.ult_dur_ms - 650, Cue::ShooterFinisher);
             }
             Cue::ShooterFinisher => {
+                if view.my_actor_busy_remain_ms > 0 {
+                    let finish_at = view.combat_ms + view.my_actor_busy_remain_ms;
+                    if finish_at > state.shooter_expires_ms {
+                        state.shooter_expires_ms = finish_at;
+                        fx.emit(WorldEffect::SetForcedController {
+                            until_combat_ms: finish_at,
+                        });
+                        fx.emit(WorldEffect::LockSelfEnergyGain {
+                            until_combat_ms: finish_at,
+                        });
+                    }
+                    fx.schedule_cue(view.my_actor_busy_remain_ms, Cue::ShooterFinisher);
+                    return;
+                }
                 let mut fin = HitOrder::new(
                     Elem::Cryst,
                     self.ult_finisher_mult,

@@ -5,7 +5,10 @@ mod rollout;
 mod state;
 
 pub use self::burst::{BurstPolishInput, polish_program_burst_on_squad};
-pub(super) use self::state::{BURST_LEAD_IN_MIN_PRIMARY_PROGRESS, primary_core_max_progress};
+pub(super) use self::state::{
+    BURST_LEAD_IN_MIN_PRIMARY_PROGRESS, MAX_INFLIGHT_PROBE_MS, has_unclosed_energy_locked_p2,
+    primary_core_max_progress,
+};
 pub use self::state::{SlotChargeEnvelope, SynthesizedProgram, squad_has_zero_sp_cancel_toggle};
 
 use crate::combat::api::{
@@ -59,6 +62,7 @@ fn run_hot_burst(ctx: &BeamCtx<'_>) -> Vec<SynthesizedProgram> {
         beam_width: bw,
         max_burst_steps: max_steps,
         allowed_ult_mask: ctx.full_mask,
+        allow_inflight_combo_ult: false,
         envelopes: ctx.envelopes,
         calib: &ctx.calib,
         policy_map: &ctx.policy_map,
@@ -71,6 +75,7 @@ fn run_hot_burst(ctx: &BeamCtx<'_>) -> Vec<SynthesizedProgram> {
             beam_width: (bw / 2).max(8),
             max_burst_steps: max_steps.saturating_sub(2).max(8),
             allowed_ult_mask: ctx.core_mask,
+            allow_inflight_combo_ult: false,
             envelopes: ctx.envelopes,
             calib: &ctx.calib,
             policy_map: &ctx.policy_map,

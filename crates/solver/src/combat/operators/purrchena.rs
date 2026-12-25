@@ -225,7 +225,6 @@ impl OperatorKit for Kit {
                     state.bonus_stacks = (state.bonus_stacks + 1).min(self.max_stacks);
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.guard_usp * 1000.0) as i64,
-                        flat: false,
                         source: EnergySourceTag::Battle,
                     });
                 }
@@ -274,7 +273,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0) as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }

@@ -176,6 +176,11 @@ impl OperatorKit for Kit {
                 state: TargetStateReq::BreakAndArtsInflict,
                 min_stacks: None,
             })
+        } else if view.active_combo_prompt.is_none() {
+            Some(MoveBlock::MissingComboPrompt {
+                unlock_by_final_strikes: 0,
+                trigger: ComboTriggerKind::TargetBreakAndArtsInflict,
+            })
         } else {
             None
         };
@@ -188,21 +193,23 @@ impl OperatorKit for Kit {
             Cue::ComboStage1,
             combo_block,
         );
-        c1.consumes_combo_prompt = view.active_combo_prompt.is_some();
+        c1.consumes_combo_prompt = true;
         c1.cue_hint_key = "followup_claw_mark";
         out.push(c1);
 
+        let earliest_p2_ms = state
+            .combo2_expires_ms
+            .saturating_sub(FOLLOWUP_MS)
+            .saturating_add(u64::from(FIRST_RECOVERY_MS - FIRST_IMPACT_MS));
+        let is_precise = in_p2 && view.combat_ms <= earliest_p2_ms.saturating_add(250);
         let mut c2 = MoveDescriptor::combo(
             "rossi_combo_p2",
             "rossi_combo_p2",
             0,
             260,
             740,
-            // The earliest legal follow-up is the end of the first action's recovery.
-            Cue::ComboStage2(
-                view.combat_ms + FOLLOWUP_MS - u64::from(FIRST_RECOVERY_MS - FIRST_IMPACT_MS)
-                    == state.combo2_expires_ms,
-            ),
+            // Allow <= 250ms tolerance window after first action recovery for precise linkage.
+            Cue::ComboStage2(is_precise),
             if in_p2 {
                 None
             } else {
@@ -219,6 +226,13 @@ impl OperatorKit for Kit {
         c2.cue_hint_key = "combo_p2_2_break";
         c2.visual_tag = "break";
         c2.elem_hint = Some(Elem::Physical);
+        c2.is_precise_followup = is_precise;
+        c2.followup_window = in_p2.then(|| {
+            (
+                "rossi_combo_p2",
+                Some((state.combo2_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
+            )
+        });
         out.push(c2);
 
         let mut ult = MoveDescriptor::ultimate(
@@ -251,7 +265,7 @@ impl OperatorKit for Kit {
                 let mut usp = self.base_usp;
                 fx.emit(WorldEffect::PhysicalControl {
                     kind: super::PhysicalControl::Launch,
-                    duration_ms: 0,
+                    duration_ms: super::DEFAULT_LAUNCH_AIRBORNE_MS,
                     forced: false,
                     from_battle: true,
                 });
@@ -307,7 +321,6 @@ impl OperatorKit for Kit {
                 }
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Battle,
                 });
             }
@@ -341,7 +354,6 @@ impl OperatorKit for Kit {
                 );
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: 10_000,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -358,7 +370,7 @@ impl OperatorKit for Kit {
                 }
                 fx.emit(WorldEffect::PhysicalControl {
                     kind: super::PhysicalControl::Launch,
-                    duration_ms: 0,
+                    duration_ms: super::DEFAULT_LAUNCH_AIRBORNE_MS,
                     forced: false,
                     from_battle: false,
                 });
@@ -397,7 +409,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: 10_000,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }

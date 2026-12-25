@@ -387,10 +387,10 @@ fn infliction_refresh_and_expiry_apply_to_both_auras() {
         w.advance_combat_time(19999);
     }
     assert_eq!(w.target.primary.inflict_stacks, 2);
-    assert_eq!(w.target.secondary.as_ref().unwrap().inflict_stacks, 2);
+    assert_eq!(w.target.secondaries()[0].inflict_stacks, 2);
     w.advance_combat_time(1);
     assert_eq!(w.target.primary.inflict_elem, None);
-    assert_eq!(w.target.secondary.as_ref().unwrap().inflict_stacks, 0);
+    assert_eq!(w.target.secondaries()[0].inflict_stacks, 0);
     let mut trace = TraceSink::default();
     apply(
         &mut w,
@@ -639,22 +639,23 @@ fn natural_takeover_expiry_discards_inflight_attacks() {
         &[press(1, Ultimate)],
     );
     assert_eq!(sim.world.forced_controller, None);
+    assert_eq!(sim.world.current_controller_slot(), 1);
     assert!(
         trace
             .controller_chains
             .iter()
-            .any(|c| c.slot == 1 && c.damage > 0.0)
+            .any(|c| c.slot == 1 && c.is_enhanced_form && c.damage > 0.0)
     );
     assert!(
         !trace
-            .hits
+            .controller_chains
             .iter()
-            .any(|h| h.slot == 1 && h.combat_ms >= expiry && h.hit_key.starts_with("attack_"))
+            .any(|c| c.slot == 1 && c.is_enhanced_form && c.hit_combat_ms >= expiry)
     );
     let first = trace
         .controller_chains
         .iter()
-        .find(|c| c.slot == 0 && c.hit_combat_ms >= expiry)
+        .find(|c| c.slot == 1 && !c.is_enhanced_form && c.hit_combat_ms >= expiry)
         .unwrap();
     assert_eq!(first.stage_index, 1);
 }
@@ -755,13 +756,7 @@ fn secondary_conduct_and_forced_nature_burst_unlock_team_combos() {
             press(3, Combo),
         ],
     );
-    assert!(
-        sim.world
-            .target
-            .secondary
-            .unwrap()
-            .is_conduct(sim.world.clock.combat_ms)
-    );
+    assert!(sim.world.target.secondaries()[0].is_conduct(sim.world.clock.combat_ms));
     assert!(!trace.hits.iter().any(|h| h.hit_key == "reaction_conduct"));
     assert_eq!(sim.executed_mask, [true; 4]);
     let team = squad(&["kay", "tangtang"]);
@@ -1158,4 +1153,277 @@ fn link_follows_a_water_field_through_expiry_or_plunge() {
         };
         near(wave(&linked), wave(&plain) * 1.20);
     }
+}
+
+#[test]
+fn controller_switching_stance_locks_and_edge_combo_invariants() {
+    // 1. SwitchController blocks redundant self-switch, forced-takeover lock, and <1000ms immediate switch CD;
+    //    Yvonne shooter stance blocks Battle and Plunge while active.
+    let yv_team = squad(&["tangtang", "yvonne"]);
+    let mut imm_yv_battle = press(1, Battle);
+    imm_yv_battle.cue = CueConditionKind::Immediate;
+    let (yv_sim, yv_trace) = run(
+        &yv_team,
+        &target(),
+        Some(12_000),
+        &[
+            press(0, InstructionActionKind::SwitchController), // blocked: already active controller
+            press(0, Ultimate), // Tangtang opens 4s plunge water field
+            press(1, Ultimate), // Yvonne enters 7s forced shooter stance
+            wait(550),
+            press(0, InstructionActionKind::SwitchController), // blocked: forced_controller_lock
+            imm_yv_battle,                                     // blocked: yvonne_ult stance
+            press(1, InstructionActionKind::Plunge),           // blocked: yvonne_ult stance
+            wait(7_000),
+            press(0, InstructionActionKind::SwitchController), // succeeds after lock expires
+        ],
+    );
+    assert_eq!(
+        yv_trace.cue_records[0].blocked_reason,
+        Some(MoveBlockReason::AlreadyInStance {
+            key: "active_controller".into(),
+        })
+    );
+    assert!(yv_sim.executed_mask[1] && yv_sim.executed_mask[2]);
+    assert_eq!(
+        yv_trace.cue_records[4].blocked_reason,
+        Some(MoveBlockReason::AlreadyInStance {
+            key: "forced_controller_lock".into(),
+        })
+    );
+    assert_eq!(
+        yv_trace.cue_records[5].blocked_reason,
+        Some(MoveBlockReason::AlreadyInStance {
+            key: "yvonne_ult".into(),
+        })
+    );
+    assert_eq!(
+        yv_trace.cue_records[6].blocked_reason,
+        Some(MoveBlockReason::AlreadyInStance {
+            key: "yvonne_ult".into(),
+        })
+    );
+    assert!(yv_sim.executed_mask[8]);
+    assert_eq!(yv_trace.cue_records[8].controller_slot_at_press, 1);
+    assert_eq!(yv_trace.cue_records[8].controller_slot_after, 0);
+
+    let mut imm_cd = press(0, InstructionActionKind::SwitchController);
+    imm_cd.cue = CueConditionKind::Immediate;
+    let (_, cd_trace) = run(
+        &yv_team,
+        &target(),
+        Some(5_000),
+        &[
+            press(1, InstructionActionKind::SwitchController),
+            wait(400),
+            imm_cd,
+        ],
+    );
+    assert!(matches!(
+        cd_trace.cue_records[2].blocked_reason,
+        Some(MoveBlockReason::StanceSwitchCooldown { .. })
+    ));
+
+    // 2. Laevatain edge-triggered Combo records combo_source_slot, cannot double-dip the same
+    //    Corrupt anomaly after cooldown, and Laevatain Final Strike Fire consume gives Si + Camille
+    //    identical trigger_event_seq.
+    let fire_team = squad(&["laevatain", "si", "camille", "gilberta"]);
+    let (fire_sim, fire_trace) = run(
+        &fire_team,
+        &target(),
+        Some(24_000),
+        &[
+            press(2, Battle),   // Camille applies Fire infliction (100 SP)
+            press(1, Combo),    // Si Combo unlocked via Laevatain Final Strike Fire consume
+            press(2, Combo),    // Camille Combo unlocked by the same Final Strike event
+            press(2, Ultimate), // Camille Ultimate (0 SP) applies Fire infliction
+            press(3, Battle), // Gilberta Natural (100 SP) onto Fire triggers 15s Corrupt -> opens Laevatain prompt once
+            press(0, Combo),  // Laevatain consumes that prompt (combo_source_slot == Some(3))
+            wait(12_500),     // Wait out Laevatain 12s Combo CD while 15s Corrupt is still active
+            press(0, Combo),  // Must NOT fire a 2nd Combo off the same old Corrupt!
+        ],
+    );
+    assert!(fire_sim.executed_mask[1] && fire_sim.executed_mask[2]);
+    let seq_si = match &fire_trace.cue_records[1].linkage {
+        Some(CueLinkageKind::ComboFromTrigger {
+            trigger_event_seq, ..
+        }) => *trigger_event_seq,
+        other => panic!("expected ComboFromTrigger on Si, got {other:?}"),
+    };
+    let seq_cam = match &fire_trace.cue_records[2].linkage {
+        Some(CueLinkageKind::ComboFromTrigger {
+            trigger_event_seq, ..
+        }) => *trigger_event_seq,
+        other => panic!("expected ComboFromTrigger on Camille, got {other:?}"),
+    };
+    assert_eq!(
+        seq_si, seq_cam,
+        "concurrent dual combos from one Final Strike must share trigger_event_seq"
+    );
+    assert!(fire_sim.executed_mask[5]);
+    assert_eq!(fire_trace.cue_records[5].combo_source_slot, Some(3));
+    assert!(!fire_sim.executed_mask[7]);
+    assert!(matches!(
+        fire_trace.cue_records[7].blocked_reason,
+        Some(MoveBlockReason::MissingComboPrompt { .. })
+    ));
+
+    // 3. Zhuang Fangyi Battle delays Conduct consumption until +240ms windup (Conduct still active at +100ms).
+    let zf_team = squad(&["zhuang_fangyi", "perlica", "camille"]);
+    let mut zf_step = SimStepper::new(&zf_team, &target(), HotBurst, Some(10_000), 0);
+    let mut mv_scratch = MoveList::default();
+    assert!(zf_step.step_instruction(0, &press(2, Ultimate), &mut mv_scratch));
+    assert!(zf_step.step_instruction(1, &press(1, Battle), &mut mv_scratch));
+    zf_step.advance_by_combat_ms(600);
+    assert!(
+        zf_step
+            .world
+            .target
+            .primary
+            .is_conduct(zf_step.world.clock.combat_ms)
+    );
+    assert!(zf_step.step_instruction(2, &press(0, Battle), &mut mv_scratch));
+    zf_step.advance_by_combat_ms(100);
+    assert!(
+        zf_step
+            .world
+            .target
+            .primary
+            .is_conduct(zf_step.world.clock.combat_ms),
+        "Conduct must remain active at +100ms before +240ms BattleWindup"
+    );
+    zf_step.advance_by_combat_ms(200);
+    assert!(
+        !zf_step
+            .world
+            .target
+            .primary
+            .is_conduct(zf_step.world.clock.combat_ms),
+        "Conduct must be consumed at +240ms BattleWindup"
+    );
+}
+
+#[test]
+fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
+    // 1A + 1C: 4-target Typhoeus Battle immediately followed by Ultimate suppresses 0-shot Battle
+    //          capsule, caps Ultimate volley & next wait pill to <= 5 aerial shots, and reports
+    //          actual partial volley duration (~760ms for 2 shots).
+    let mut t4 = target();
+    t4.target_count = 4;
+    let rep_aerial = crate::combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: vec![input("typhoeus"), input("kay")],
+        target: t4.clone(),
+        scenario: HotBurst,
+        timed_seconds: 0.0,
+        main_control_operator_id: input("typhoeus").operator_id,
+        program: vec![
+            press(0, Battle),
+            press(0, Ultimate),
+            press(1, Battle),
+            press(0, Battle),
+        ],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    // Battle at #0 was reset at 560ms before its 580ms shot -> 0/1 shots attributed properly;
+    // neither player_op nor wait_before may ever exceed 5 shots, nor emit a 0-shot AerialVolleyWindow.
+    for cue in &rep_aerial.cues {
+        if let Some(PlayerOperationKind::AerialVolleyWindow {
+            shots_fired,
+            max_shots,
+            duration_combat_ms,
+            ..
+        }) = cue.player_op
+        {
+            assert!(
+                (1..=max_shots).contains(&shots_fired),
+                "AerialVolleyWindow must have 1..={max_shots} shots, got {shots_fired}"
+            );
+            if shots_fired <= 2 {
+                assert!(
+                    duration_combat_ms <= 1_000,
+                    "partial {shots_fired}-shot volley should report actual <1.0s duration, got {duration_combat_ms}ms"
+                );
+            }
+        }
+        if let Some(ref wb) = cue.wait_before {
+            assert!(
+                wb.aerial_attacks <= 5,
+                "CueWaitReport aerial_attacks must never exceed 5, got {}",
+                wb.aerial_attacks
+            );
+        }
+    }
+
+    // 1B (slot attribution): switching controller to Kay while Typhoeus is mid-airborne must not
+    //     attribute Typhoeus's airborne shots to Kay in tail_span.
+    let rep_kay_tail = crate::combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: vec![input("typhoeus"), input("kay")],
+        target: t4,
+        scenario: HotBurst,
+        timed_seconds: 0.0,
+        main_control_operator_id: input("typhoeus").operator_id,
+        program: vec![
+            press(0, Battle),
+            press(1, InstructionActionKind::SwitchController),
+        ],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    if let Some(ref tail) = rep_kay_tail.tail_span {
+        assert_eq!(tail.controller_slot, 1);
+        assert_eq!(
+            tail.aerial_attacks, 0,
+            "Kay tail_span must not count Typhoeus airborne shots"
+        );
+    }
+
+    // 1B (fixed-window idle inflation): Yvonne 7s Ult in a 20s fixed window caps tail_span to her
+    //     7s stance end rather than inflating to +19.5s.
+    let mut yv = input("yvonne");
+    yv.extra_ult_charge = 500.0;
+    let rep_yv_fixed = crate::combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: vec![yv],
+        target: target(),
+        scenario: HotBurst,
+        timed_seconds: 20.0,
+        main_control_operator_id: input("yvonne").operator_id,
+        program: vec![press(0, Ultimate)],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    let yv_tail = rep_yv_fixed.tail_span.as_ref().unwrap();
+    assert!(
+        (6_000..=8_000).contains(&yv_tail.duration_combat_ms),
+        "Yvonne 7s stance tail_span in 20s window should cap around ~6.7s, got {}ms",
+        yv_tail.duration_combat_ms
+    );
+
+    // 1D: substantive ComboTrigger wait cause is preserved over transient animation/input locks.
+    let rep_wait = crate::combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: vec![input("laevatain"), input("camille")],
+        target: target(),
+        scenario: HotBurst,
+        timed_seconds: 0.0,
+        main_control_operator_id: input("laevatain").operator_id,
+        program: vec![press(1, Battle), press(1, Combo)],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    assert!(matches!(
+        rep_wait.cues[1].wait_before.as_ref().map(|w| &w.reason),
+        Some(CueWaitKind::ComboTrigger { .. })
+    ));
 }

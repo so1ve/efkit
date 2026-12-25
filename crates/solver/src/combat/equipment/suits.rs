@@ -31,6 +31,70 @@ pub(super) enum SuitProcKind {
     AicFieldwork,    // suit_generaltype
 }
 
+const STARTER_SUIT_ID: &str = "suit_generaltype";
+
+impl SuitProcKind {
+    #[inline]
+    fn from_id(suit_id: &str) -> Self {
+        match suit_id {
+            "suit_atk02" => Self::Type50Yinglung,
+            "suit_attri01" => Self::Bonekrusha,
+            "suit_burst01" => Self::TideSurge,
+            "suit_spellburst" => Self::DeepRampart,
+            "suit_fire_natr01" => Self::HotWork,
+            "suit_pulse_cryst01" => Self::PulserLabs,
+            "suit_usp02" => Self::EternalXiranite,
+            "suit_atb01" => Self::Frontiers,
+            "suit_combo_cd01" => Self::Qingbo,
+            "suit_poise01" => Self::Aethertech,
+            "suit_crush_fracture" => Self::GrizzledEdge,
+            "suit_phy01" => Self::Swordmancer,
+            "suit_criti01" => Self::MiSecurity,
+            "suit_expend_spell01" => Self::Xiranflow,
+            "suit_heal01" => Self::Lynx,
+            STARTER_SUIT_ID => Self::AicFieldwork,
+            _ => Self::None,
+        }
+    }
+
+    #[inline]
+    fn matches_candidate_profile(self, elem: Elem, deals_phys: bool, role: ResolvedRole) -> bool {
+        match self {
+            Self::AicFieldwork => false,
+            Self::Lynx => role == ResolvedRole::PureSupport,
+            Self::EternalXiranite | Self::Frontiers => role != ResolvedRole::PrimaryCore,
+            Self::Swordmancer | Self::Aethertech | Self::GrizzledEdge => deals_phys,
+            Self::HotWork => {
+                matches!(elem, Elem::Fire | Elem::Natural) || role == ResolvedRole::PureSupport
+            }
+            Self::PulserLabs => {
+                matches!(elem, Elem::Pulse | Elem::Cryst) || role == ResolvedRole::PureSupport
+            }
+            _ => true,
+        }
+    }
+}
+
+#[inline]
+pub fn starter_suit_id() -> &'static str {
+    STARTER_SUIT_ID
+}
+
+#[inline]
+pub fn is_starter_suit_id(suit_id: &str) -> bool {
+    SuitProcKind::from_id(suit_id) == SuitProcKind::AicFieldwork
+}
+
+#[inline]
+pub fn suit_id_matches_candidate_profile(
+    suit_id: &str,
+    elem: Elem,
+    deals_phys: bool,
+    role: ResolvedRole,
+) -> bool {
+    SuitProcKind::from_id(suit_id).matches_candidate_profile(elem, deals_phys, role)
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CompiledSuitPassive {
     pub(super) kind: SuitProcKind,
@@ -42,72 +106,49 @@ pub struct CompiledSuitPassive {
 impl CompiledSuitPassive {
     pub fn compile(suit_id: &str, bb: &FxHashMap<String, f64>) -> Self {
         let dur_ms = (bb_val(bb, "duration", 15.0) * 1000.0).round() as u64;
-        let (kind, val1, val2) = match suit_id {
-            "suit_atk02" => (SuitProcKind::Type50Yinglung, bb_val(bb, "dmg_up", 0.2), 0.0),
-            "suit_attri01" => (SuitProcKind::Bonekrusha, bb_val(bb, "dmg_up", 0.3), 0.0),
-            "suit_burst01" => (
-                SuitProcKind::TideSurge,
+        let kind = SuitProcKind::from_id(suit_id);
+        let (val1, val2) = match kind {
+            SuitProcKind::Type50Yinglung => (bb_val(bb, "dmg_up", 0.2), 0.0),
+            SuitProcKind::Bonekrusha => (bb_val(bb, "dmg_up", 0.3), 0.0),
+            SuitProcKind::TideSurge => (
                 bb_val(bb, "skill_dmg_up", 0.16),
                 bb_val(bb, "spell_dmg_up", 0.35),
             ),
-            "suit_spellburst" => (
-                SuitProcKind::DeepRampart,
+            SuitProcKind::DeepRampart => (
                 bb_val(bb, "phy_spell_up", 16.0),
                 bb_val(bb, "spell_dmg_up", 0.16),
             ),
-            "suit_fire_natr01" => (
-                SuitProcKind::HotWork,
+            SuitProcKind::HotWork => (
                 bb_val(bb, "fire_dmg_up", 0.5),
                 bb_val(bb, "nature_dmg_up", 0.5),
             ),
-            "suit_pulse_cryst01" => (
-                SuitProcKind::PulserLabs,
+            SuitProcKind::PulserLabs => (
                 bb_val(bb, "pulse_dmg_up", 0.5),
                 bb_val(bb, "cryst_dmg_up", 0.5),
             ),
-            "suit_usp02" => (
-                SuitProcKind::EternalXiranite,
-                bb_val(bb, "dmg_up", 0.16),
-                0.0,
-            ),
-            "suit_atb01" => (SuitProcKind::Frontiers, bb_val(bb, "dmg_up", 0.16), 0.0),
-            "suit_combo_cd01" => (SuitProcKind::Qingbo, bb_val(bb, "spell_up", 0.2), 0.0),
-            "suit_poise01" => (
-                SuitProcKind::Aethertech,
+            SuitProcKind::EternalXiranite => (bb_val(bb, "dmg_up", 0.16), 0.0),
+            SuitProcKind::Frontiers => (bb_val(bb, "dmg_up", 0.16), 0.0),
+            SuitProcKind::Qingbo => (bb_val(bb, "spell_up", 0.2), 0.0),
+            SuitProcKind::Aethertech => (
                 bb_val(bb, "phy_dmg_up", 0.08),
                 bb_val(bb, "phy_dmg_up2", 0.16),
             ),
-            "suit_crush_fracture" => (
-                SuitProcKind::GrizzledEdge,
+            SuitProcKind::GrizzledEdge => (
                 bb_val(bb, "phy_dmg_up_perstack", 0.06),
                 bb_val(bb, "special_multi", 1.5),
             ),
-            "suit_phy01" => (
-                SuitProcKind::Swordmancer,
-                bb_val(bb, "atk_scale", 2.5),
-                bb_val(bb, "poise", 10.0),
-            ),
-            "suit_criti01" => (
-                SuitProcKind::MiSecurity,
-                bb_val(bb, "atk_up", 0.05),
-                bb_val(bb, "crit_up2", 0.05),
-            ),
-            "suit_expend_spell01" => (
-                SuitProcKind::Xiranflow,
-                bb_val(bb, "spell_dmg_up", 0.15),
-                0.0,
-            ),
-            "suit_heal01" => (
-                SuitProcKind::Lynx,
+            SuitProcKind::Swordmancer => (bb_val(bb, "atk_scale", 2.5), bb_val(bb, "poise", 10.0)),
+            SuitProcKind::MiSecurity => (bb_val(bb, "atk_up", 0.05), bb_val(bb, "crit_up2", 0.05)),
+            SuitProcKind::Xiranflow => (bb_val(bb, "spell_dmg_up", 0.15), 0.0),
+            SuitProcKind::Lynx => (
                 (1.0 - bb_val(bb, "dmg_taken_down", 0.85)).max(0.0),
                 (1.0 - bb_val(bb, "dmg_taken_down2", 0.70)).max(0.0),
             ),
-            "suit_generaltype" => (
-                SuitProcKind::AicFieldwork,
+            SuitProcKind::AicFieldwork => (
                 bb_val(bb, "dmg_up", 0.2),
                 bb_val(bb, "ultimate_gain_up", 0.1),
             ),
-            _ => (SuitProcKind::None, 0.0, 0.0),
+            SuitProcKind::None => (0.0, 0.0),
         };
         Self {
             kind,
@@ -120,6 +161,11 @@ impl CompiledSuitPassive {
     #[inline]
     pub fn is_active(&self) -> bool {
         self.kind != SuitProcKind::None
+    }
+
+    #[inline]
+    pub fn is_starter_suit(&self) -> bool {
+        self.kind == SuitProcKind::AicFieldwork
     }
 
     #[inline]

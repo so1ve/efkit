@@ -20,7 +20,7 @@ use crate::par_map;
 use self::context::{SolveContext, clear_unlocked_consumables};
 use self::eval::{
     DeepFinalistJob, FastScreenJob, eval_beam_spec, eval_deep_finalist, eval_fast_screen,
-    eval_pinned_hypothesis, try_weapon_upgrade_for_winner,
+    eval_pinned_hypothesis, polish_final_winner, try_weapon_upgrade_for_winner,
 };
 use self::finalize::{
     ALL_TIERS, ProgSigKey, WinningNative, build_final_tier_report, is_clean_report,
@@ -315,29 +315,32 @@ impl TierSearch<'_> {
                         continue;
                     };
                     let ad_dps = *ad_dps;
-                    let ranked_dps = finalize::preference_score(ad_dps, cand.preferred_count);
+                    let explicit_sub_ults = if tier == TierKey::Limit {
+                        0
+                    } else {
+                        req.squad
+                            .iter()
+                            .enumerate()
+                            .take(4)
+                            .filter(|(si, inp)| {
+                                inp.role_intent == RoleIntent::SubCore
+                                    && ad_prog.iter().any(|p| {
+                                        p.slot as usize == *si
+                                            && p.action == InstructionActionKind::Ultimate
+                                    })
+                            })
+                            .count()
+                    };
+                    let ranked_dps = finalize::preference_score(
+                        ad_dps * (1.0 + 0.14 * explicit_sub_ults as f64),
+                        cand.preferred_count,
+                    );
                     let rank_val = match tier {
                         TierKey::Easy => {
                             ranked_dps * if cand.has_tail_variation { 0.975 } else { 1.0 }
                                 - (ad_prog.len() as f64) * 35.0
                         }
-                        TierKey::Standard => {
-                            let explicit_sub_ults: f64 = req
-                                .squad
-                                .iter()
-                                .enumerate()
-                                .take(4)
-                                .filter(|(_, inp)| inp.role_intent == RoleIntent::SubCore)
-                                .map(|(si, _)| {
-                                    let has_u = ad_prog.iter().any(|p| {
-                                        p.slot as usize == si
-                                            && p.action == InstructionActionKind::Ultimate
-                                    });
-                                    if has_u { ad_dps * 0.14 } else { 0.0 }
-                                })
-                                .sum();
-                            ranked_dps + explicit_sub_ults - (ad_prog.len() as f64) * 12.0
-                        }
+                        TierKey::Standard => ranked_dps - (ad_prog.len() as f64) * 12.0,
                         TierKey::Limit => ranked_dps,
                     };
                     global_screened.push(ScreenedCandidate {
@@ -660,7 +663,55 @@ pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
             }
         }
     }
-    if winners.len() != ALL_TIERS.len() {
+    let mut tiers_out = if winners.len() == ALL_TIERS.len() {
+        par_map(&winners, |spec| build_final_tier_report(&ctx, spec))
+    } else {
+        Vec::new()
+    };
+
+    // Preserve pre-selected unlocked consumables in contention so enabling
+    // `auto_consumables` can never drop below solving with those consumables kept.
+    let has_unlocked_preselected = req.auto_consumables
+        && req.squad.iter().take(4).any(|slot| {
+            !slot.is_empty_slot()
+                && ((!slot.tactical_item_locked && slot.tactical_item_id.is_some())
+                    || (!slot.prebattle_potion_locked && slot.prebattle_potion_id.is_some()))
+        });
+    if has_unlocked_preselected {
+        let mut incumbent_req = req.clone();
+        incumbent_req.auto_consumables = false;
+        if let Ok(inc_ctx) = SolveContext::build(&incumbent_req) {
+            if let Some(inc_pinned) = solve_pinned_program(&inc_ctx, &mut sims_evaluated)
+                && pinned_solution.as_ref().is_none_or(|cur| {
+                    pinned_score(req.scenario, &inc_pinned) > pinned_score(req.scenario, cur)
+                })
+            {
+                pinned_solution = Some(inc_pinned);
+            }
+            let mut inc_beams = BeamCandidates::default();
+            let mut inc_expanded = BeamCandidates::default();
+            let inc_winners = search_rotations(
+                &inc_ctx,
+                &mut inc_beams,
+                &mut inc_expanded,
+                &mut sims_evaluated,
+            );
+            if inc_winners.len() == ALL_TIERS.len() {
+                if tiers_out.len() != ALL_TIERS.len() {
+                    tiers_out =
+                        par_map(&inc_winners, |spec| build_final_tier_report(&inc_ctx, spec));
+                } else {
+                    for (idx, inc_win) in inc_winners.iter().enumerate() {
+                        if better_report(req.scenario, &inc_win.report, &tiers_out[idx]) {
+                            tiers_out[idx] = build_final_tier_report(&inc_ctx, inc_win);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if tiers_out.len() != ALL_TIERS.len() {
         return CombatSolveResponse {
             pinned_solution,
             sims_evaluated,
@@ -668,7 +719,6 @@ pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
             ..CombatSolveResponse::err(CombatError::simple(CombatErrorCode::NoFeasibleSolution))
         };
     }
-    let tiers_out = par_map(&winners, |spec| build_final_tier_report(&ctx, spec));
     CombatSolveResponse {
         ok: true,
         error: None,
@@ -680,18 +730,26 @@ pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
     }
 }
 
+fn better_report(
+    scenario: ScenarioMode,
+    candidate: &TierSolutionReport,
+    incumbent: &TierSolutionReport,
+) -> bool {
+    (
+        candidate.feasible,
+        report_primary_metric(scenario, candidate),
+    ) > (
+        incumbent.feasible,
+        report_primary_metric(scenario, incumbent),
+    )
+}
+
 fn better_winner(
     scenario: ScenarioMode,
     candidate: &WinningNative,
     incumbent: &WinningNative,
 ) -> bool {
-    (
-        candidate.report.feasible,
-        report_primary_metric(scenario, &candidate.report),
-    ) > (
-        incumbent.report.feasible,
-        report_primary_metric(scenario, &incumbent.report),
-    )
+    better_report(scenario, &candidate.report, &incumbent.report)
 }
 
 fn search_rotations(
@@ -739,7 +797,11 @@ fn solve_tiers(
             screened.sort_by_key(|c| (c.hyp_idx, c.ctrl_slot));
             screened
                 .chunk_by(|a, b| (a.hyp_idx, a.ctrl_slot) == (b.hyp_idx, b.ctrl_slot))
-                .filter_map(|branch| state.run_deep_finalists(ctx, tier, branch))
+                .filter_map(|branch| {
+                    let mut fin = state.run_deep_finalists(ctx, tier, branch)?;
+                    polish_final_winner(ctx, &mut fin, &mut state.sims_evaluated);
+                    Some(fin)
+                })
                 .max_by(|a, b| {
                     a.report.feasible.cmp(&b.report.feasible).then_with(|| {
                         finalize::preference_score(a.obj, a.preferred_count)
@@ -796,8 +858,10 @@ fn solve_tiers(
     // Apply the Easy DPS floor after polishing, using Easy's own reserve.
     if let (Some(easy), Some(standard)) = (&native[0].0, &native[1].0)
         && is_clean_report(&standard.report)
-        && report_primary_metric(req.scenario, &easy.report)
+        && (report_primary_metric(req.scenario, &easy.report)
             < finalize::EASY_DPS_FLOOR * report_primary_metric(req.scenario, &standard.report)
+            || finalize::explicit_subcore_ult_count(&standard.report)
+                > finalize::explicit_subcore_ult_count(&easy.report))
         && let Some(adapted) = select_tier_solution(
             ctx,
             TierKey::Easy,
@@ -808,10 +872,10 @@ fn solve_tiers(
         )
         && is_clean_report(&adapted.report)
         && finalize::preference_score(
-            report_primary_metric(req.scenario, &adapted.report),
+            finalize::tier_selection_metric(TierKey::Easy, req.scenario, &adapted.report),
             adapted.preferred_count,
         ) > finalize::preference_score(
-            report_primary_metric(req.scenario, &easy.report),
+            finalize::tier_selection_metric(TierKey::Easy, req.scenario, &easy.report),
             easy.preferred_count,
         )
     {
@@ -845,7 +909,24 @@ fn solve_tiers(
                 sims_evaluated,
             );
         }
-        eval::insert_endgame_ultimates(ctx, &mut winner, sims_evaluated);
+        polish_final_winner(ctx, &mut winner, sims_evaluated);
+        if !winners.is_empty()
+            && let Some(carried) = select_tier_solution(
+                ctx,
+                tier,
+                tier.charge_cushion(),
+                Some(winner.clone()),
+                &winners,
+                sims_evaluated,
+            )
+        {
+            winner = carried;
+        }
+        if let Some(fixed) = baseline.get(winners.len())
+            && better_winner(req.scenario, fixed, &winner)
+        {
+            winner = fixed.clone();
+        }
         winners.push(winner);
     }
     winners

@@ -138,6 +138,11 @@ impl OperatorKit for Kit {
                 state: TargetStateReq::CrystOrNaturalInflict,
                 min_stacks: Some(2),
             })
+        } else if view.active_combo_prompt.is_none() {
+            Some(MoveBlock::MissingComboPrompt {
+                unlock_by_final_strikes: 0,
+                trigger: ComboTriggerKind::TargetCrystOrNaturalTwoStacks,
+            })
         } else {
             None
         };
@@ -150,7 +155,7 @@ impl OperatorKit for Kit {
             Cue::ComboSnipe,
             combo_block,
         );
-        combo.consumes_combo_prompt = false;
+        combo.consumes_combo_prompt = true;
         combo.cue_hint_key = "add_inflict_stack";
         combo.visual_tag = "inflict";
         combo.elem_hint = view.target_inflict_elem;
@@ -234,7 +239,6 @@ impl OperatorKit for Kit {
                 });
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -280,11 +284,22 @@ impl OperatorKit for Kit {
     ) {
         match *fact {
             super::CombatFact::ArtsInflictionApplied {
-                elem: Elem::Natural | Elem::Cryst,
-                ..
-            } if self.reduce_cd && view.combat_ms >= state.cd_ready_ms => {
-                state.cd_ready_ms = view.combat_ms + 1000;
-                fx.emit(WorldEffect::ReduceSelfComboCd { amount_ms: 1000 });
+                primary,
+                elem: elem @ (Elem::Natural | Elem::Cryst),
+                new_stacks,
+            } => {
+                if primary && new_stacks >= 2 {
+                    fx.emit(WorldEffect::OpenComboOpportunity {
+                        trigger: ComboTriggerKind::TargetCrystOrNaturalTwoStacks,
+                        dur_combat_ms: 4000,
+                        consumed_stacks: new_stacks,
+                        elem: Some(elem),
+                    });
+                }
+                if self.reduce_cd && view.combat_ms >= state.cd_ready_ms {
+                    state.cd_ready_ms = view.combat_ms + 1000;
+                    fx.emit(WorldEffect::ReduceSelfComboCd { amount_ms: 1000 });
+                }
             }
             super::CombatFact::AttackEvaded { slot } if slot == view.my_slot => {
                 fx.emit(WorldEffect::ApplyBuff(super::BuffRequest::self_atk(

@@ -83,6 +83,10 @@ pub fn upsert_buff(
                         .find(|sp| sp.key == span_key && sp.end_combat_ms >= now)
                     {
                         live_span.value = recalc_val;
+                        if exp > live_span.end_combat_ms {
+                            live_span.end_combat_ms = exp;
+                            live_span.end_elapsed_ms = elapsed_now + (exp - now);
+                        }
                     }
                 }
                 return;
@@ -275,9 +279,11 @@ pub(super) fn accumulate_hit_zones(
         slots: team_slots,
     };
     let event = world.gear_event();
+    let attacker_hp_ratio = 1.0 - sw.missing_hp / f64::from(r.hp.max(1));
     let pre_gear = gear_pre_buff_hit_stats(&GearPreBuffCtx {
         event,
         attacker_slot: slot_idx,
+        attacker_hp_ratio,
         hit_elem,
         weapon_passive: &panel.weapon_passive,
         weapon_state: &world.active_slots()[slot_idx].weapon_rt,

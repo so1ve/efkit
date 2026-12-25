@@ -609,12 +609,21 @@ fn test_presets_featured_keep_weapons() {
                     .iter()
                     .find(|m| m.operator_id == OperatorId::LastRite.as_char_id())
                     .unwrap();
-                assert!(
-                    lr_m.tier_groups[0].contains(&SkillSlotKey::Attack)
-                        && lr_m.tier_groups[0].contains(&SkillSlotKey::Combo),
-                    "expected Attack and Combo in top mastery tier, got {:?}",
-                    lr_m.tier_groups[0]
-                );
+                if std.main_control_operator_id == OperatorId::LastRite.as_char_id() {
+                    assert!(
+                        lr_m.tier_groups[0].contains(&SkillSlotKey::Attack)
+                            && lr_m.tier_groups[0].contains(&SkillSlotKey::Combo),
+                        "expected Attack and Combo in top mastery tier when Last Rite is main control, got {:?}",
+                        lr_m.tier_groups[0]
+                    );
+                } else {
+                    assert!(
+                        lr_m.tier_groups[0].contains(&SkillSlotKey::Combo)
+                            && lr_m.tier_groups[0].contains(&SkillSlotKey::Ultimate),
+                        "expected Combo and Ultimate in top mastery tier when Last Rite is off-field, got {:?}",
+                        lr_m.tier_groups[0]
+                    );
+                }
 
                 let mut ink_req = req.clone();
                 ink_req.derived_policies.push(DerivedPolicyEntry {

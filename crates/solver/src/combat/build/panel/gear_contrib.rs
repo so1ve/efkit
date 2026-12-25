@@ -220,6 +220,11 @@ pub fn populate_panel_gear_contributions(
         return;
     };
 
+    let (stance_wisd, stance_will) = match report.stance_id {
+        crate::combat::api::StanceId::WillDominant => (0, 1000),
+        crate::combat::api::StanceId::WisdDominant => (1000, 0),
+        crate::combat::api::StanceId::Default => (report.wisd_val, report.will_val),
+    };
     let kit = compile_discovered_kit(
         op_idx,
         CompileView {
@@ -227,8 +232,8 @@ pub fn populate_panel_gear_contributions(
             elite: loadout.elite,
             potential: loadout.potential.min(5),
             skill_levels: loadout.skill_levels,
-            wisd: report.wisd_val,
-            will: report.will_val,
+            wisd: stance_wisd,
+            will: stance_will,
         },
     );
     report.slot0_cd_reduce_sec = (kit.build_profile().slot0_combo_cd_reduce_ms as f64) / 1000.0;

@@ -11,13 +11,14 @@ use super::burst::run_rollout_burst_beam;
 use super::charge_loop::{evaluate_charge_node, evaluate_settled_charge_node};
 use super::state::{
     ChargeBeamNode, CompletedTrajectory, EasyTierCtx, RawActionStep, RolloutCtx,
-    any_primary_core_ready, make_inflight_probes, merge_probed_inflight_moves,
-    missing_opening_setup_with_priority, once_policy, prune_pareto_trajectories,
-    squad_participation_counts, squad_zero_sp_cancel_forms,
+    any_primary_core_ready, available_link_window, controller_final_strike_unlocks_combo,
+    make_inflight_probes, merge_probed_inflight_moves, missing_opening_setup_with_priority,
+    once_policy, prune_pareto_trajectories, squad_participation_counts, squad_zero_sp_cancel_forms,
+    step_wasted_link_penalty,
 };
 
 struct EasyScratch<'a> {
-    probes: [Option<SimStepper<'a>>; 2],
+    probes: [Option<SimStepper<'a>>; 3],
     preview: Option<SimStepper<'a>>,
     move_scratch: MoveList,
     probe_list: MoveList,
@@ -27,7 +28,7 @@ struct EasyScratch<'a> {
 impl EasyScratch<'_> {
     fn new() -> Self {
         Self {
-            probes: [None, None],
+            probes: [None, None, None],
             preview: None,
             move_scratch: MoveList {
                 items: Vec::with_capacity(8),
@@ -99,6 +100,7 @@ fn search_one_round_templates<'a>(
         stepper: root,
         steps: Vec::new(),
         potential_score: root_sc,
+        link_waste_penalty: 0.0,
         progress_bucket: root_pb,
         low_charge_viable: root_lc,
         participation_score: root_ps,
@@ -123,12 +125,15 @@ fn search_one_round_templates<'a>(
                     .then_some(s0.slot_idx)
             });
             let probes = make_inflight_probes(&cur_st, &mut scratch.probes);
+            let avail_link = available_link_window(&cur_st, probes);
 
             for (slot_idx, slot_static) in ctx.squad.iter().enumerate().take(ctx.n_slots) {
                 cur_st.describe_slot_moves(slot_idx, ctx.include_plunge, &mut scratch.move_scratch);
                 merge_probed_inflight_moves(
                     slot_idx,
                     ctx.include_plunge,
+                    false,
+                    None,
                     &mut scratch.move_scratch,
                     probes,
                     &mut scratch.probe_list,
@@ -219,6 +224,12 @@ fn search_one_round_templates<'a>(
                             {
                                 cues_to_try.push((CueConditionKind::OnReady, 0));
                             }
+                            blk if controller_final_strike_unlocks_combo(
+                                &cur_st, slot_idx, blk,
+                            ) =>
+                            {
+                                cues_to_try.push((CueConditionKind::OnReady, 0));
+                            }
                             _ => {}
                         },
                         InstructionActionKind::Battle
@@ -263,21 +274,32 @@ fn search_one_round_templates<'a>(
                         {
                             continue;
                         }
-                        raw_step.press_combat_ms = child_st.world.clock.combat_ms;
-                        let mut child_steps = node.steps.clone();
-                        child_steps.push(raw_step);
-
-                        let (sc, pb, lc, sig) = evaluate_settled_charge_node(
+                        let after_cb = child_st.world.clock.combat_ms;
+                        raw_step.press_combat_ms = after_cb;
+                        let (sc, pb, lc, sig, settled_links) = evaluate_settled_charge_node(
                             &child_st,
                             &mut scratch.preview,
                             ctx.envelopes,
                             ctx.calib,
                         );
+                        let link_pen = node.link_waste_penalty
+                            + step_wasted_link_penalty(
+                                &cur_st,
+                                avail_link,
+                                settled_links,
+                                after_cb,
+                                &raw_step,
+                                ctx.calib.ref_dps,
+                            );
+                        let mut child_steps = node.steps.clone();
+                        child_steps.push(raw_step);
+
                         let (ps, cc) = squad_participation_counts(&child_st);
                         let cnode = ChargeBeamNode {
                             stepper: child_st,
                             steps: child_steps,
-                            potential_score: sc,
+                            potential_score: sc - link_pen,
+                            link_waste_penalty: link_pen,
                             progress_bucket: pb,
                             low_charge_viable: lc,
                             participation_score: ps,
@@ -300,13 +322,35 @@ fn search_one_round_templates<'a>(
         next_layer.sort_by(|a, b| b.potential_score.total_cmp(&a.potential_score));
         next_layer.truncate(14);
         if depth >= 1 && (ctx.n_slots <= 1 || depth >= 3) {
+            let has_core = ctx
+                .squad
+                .iter()
+                .any(|s| s.role != ResolvedRole::PureSupport);
             for nd in next_layer.iter().take(4) {
                 if nd
                     .steps
                     .iter()
                     .any(|s| s.action == InstructionActionKind::Battle)
                 {
-                    one_round_templates.push((depth, nd.potential_score, nd.steps.clone()));
+                    // Penalize wrapping a repeating template onto a PureSupport Battle when the
+                    // end of the round leaves an active/in-flight Link unconsumed.
+                    let wraps_onto_support_battle = has_core
+                        && nd.steps.first().is_some_and(|s0| {
+                            s0.action == InstructionActionKind::Battle
+                                && ctx.squad[s0.slot_idx as usize].role == ResolvedRole::PureSupport
+                        });
+                    let end_probes = make_inflight_probes(&nd.stepper, &mut scratch.probes);
+                    let (end_links, _) = available_link_window(&nd.stepper, end_probes);
+                    let wrap_pen = if wraps_onto_support_battle && end_links > 0 {
+                        f64::from(1 + end_links) * (ctx.calib.ref_dps * 1.25)
+                    } else {
+                        0.0
+                    };
+                    one_round_templates.push((
+                        depth,
+                        nd.potential_score - wrap_pen,
+                        nd.steps.clone(),
+                    ));
                 }
             }
         }
@@ -365,6 +409,7 @@ fn evaluate_repeating_templates(
         beam_width: 7,
         max_burst_steps: 12,
         allowed_ult_mask: full_mask,
+        allow_inflight_combo_ult: false,
         envelopes: ctx.envelopes,
         calib: ctx.calib,
         policy_map: ctx.policy_map,
@@ -445,6 +490,7 @@ fn evaluate_single_round_fallback(
         beam_width: 6,
         max_burst_steps: 12,
         allowed_ult_mask: full_mask,
+        allow_inflight_combo_ult: false,
         envelopes: ctx.envelopes,
         calib: ctx.calib,
         policy_map: ctx.policy_map,

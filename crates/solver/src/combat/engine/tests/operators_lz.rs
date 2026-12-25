@@ -136,6 +136,14 @@ fn last_rite_uses_layers_at_slash_for_energy() {
         for _ in 0..layers.max(3) {
             step.world.target.primary.apply_inflict(Elem::Cryst, 0);
         }
+        step.world.open_prompt_for_slot(
+            0,
+            None,
+            team[0].kit.combo_trigger(),
+            4000,
+            layers.max(3) as u8,
+            Some(Elem::Cryst),
+        );
         cast(&mut step, press(0, Combo));
         step.advance_by_combat_ms(400);
         if layers == 0 {
@@ -332,6 +340,8 @@ fn mifu_shield_and_attack_share_the_forty_five_second_cooldown() {
     step.world.target.break_stacks = 3;
     for (at, ready) in [(0, true), (24000, false), (45000, true)] {
         step.advance_by_combat_ms(at - step.world.clock.combat_ms);
+        step.world
+            .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 3, None);
         cast(&mut step, press(0, Combo));
         step.advance_by_combat_ms(260);
         assert_eq!(buff(&step.world, "mifu_p3_atk").is_some(), ready);
@@ -416,11 +426,7 @@ fn perlica_conduct_grants_p3_and_bounces_only_with_break_and_talent() {
         cast(&mut step, press(0, Combo));
         step.advance_by_combat_ms(300);
         assert_eq!(
-            step.world
-                .target
-                .secondary
-                .unwrap()
-                .is_conduct(step.world.clock.combat_ms),
+            step.world.target.secondaries()[0].is_conduct(step.world.clock.combat_ms),
             elite == 3
         );
     }
@@ -561,6 +567,14 @@ fn rossi_claw_starts_after_the_wolf_and_only_precise_followups_add_break() {
         let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
         step.world.target.break_stacks = 1;
         step.world.target.primary.apply_inflict(Elem::Fire, 0);
+        step.world.open_prompt_for_slot(
+            0,
+            None,
+            team[0].kit.combo_trigger(),
+            4000,
+            1,
+            Some(Elem::Fire),
+        );
         cast(&mut step, press(0, Combo));
         step.advance_by_combat_ms(delay);
         step.world.target.primary.consume_inflict(None, 0);
@@ -676,12 +690,9 @@ fn si_uses_the_largest_single_target_absorption_and_liino_ignores_it() {
         step.world.target.primary.apply_inflict(Elem::Fire, 0);
     }
     for _ in 0..3 {
-        step.world
-            .target
-            .secondary
-            .as_mut()
-            .unwrap()
-            .apply_inflict(Elem::Fire, 0);
+        for sec in step.world.target.secondaries_mut() {
+            sec.apply_inflict(Elem::Fire, 0);
+        }
     }
     cast(&mut step, press(2, Battle));
     step.advance_by_combat_ms(3600);
@@ -831,5 +842,75 @@ fn pogranichnik_morale_goes_to_the_operator_who_triggered_the_oath() {
         assert_eq!(entry.target, BuffTarget::Slot(1));
         near(entry.value, value);
         assert_eq!(entry.expires_combat_ms, at + 10000);
+    }
+}
+
+#[test]
+fn liino_heal_scales_with_agility_and_tags_ultimate_separately_from_battle_and_combo() {
+    use crate::combat::equipment::weapons::CompiledWeaponPassive;
+
+    let run_ult_heal = |extra_agi: f64, extra_will: f64| -> (f64, bool) {
+        let mut team = squad(&["liino"]);
+        team[0].panel.raw_attrs[AttrKey::Agi.idx()] += extra_agi;
+        team[0].panel.raw_attrs[AttrKey::Will.idx()] += extra_will;
+        team[0].panel.weapon_passive = CompiledWeaponPassive::Proselytize {
+            base: 100.0,
+            scale: 0.5,
+        };
+        let mut t = target();
+        t.conditions.enemy_attacks = true;
+        let mut step = SimStepper::new(&team, &t, HotBurst, None, 0);
+        let init_missing = f64::from(team[0].panel.report.hp) * 0.5;
+        step.world.health_mut(0).missing_hp = init_missing;
+        cast(&mut step, press(0, Ultimate));
+        step.advance_by_combat_ms(2_000);
+        let healed = init_missing - step.world.health(0).missing_hp;
+        let proselytize_cd = matches!(
+            step.world.active_slots()[0].weapon_rt,
+            crate::combat::equipment::WeaponLocalState::Cooldown { ready_ms } if ready_ms > 0
+        );
+        (healed, proselytize_cd)
+    };
+
+    let (base_heal, base_cd) = run_ult_heal(0.0, 0.0);
+    let (will_heal, _) = run_ult_heal(0.0, 500.0);
+    let (agi_heal, agi_cd) = run_ult_heal(500.0, 0.0);
+    assert!(base_heal > 0.0, "Liino Ultimate should heal");
+    near(will_heal, base_heal);
+    assert!(
+        agi_heal > base_heal + 100.0,
+        "Liino heal must scale with AGI (base={base_heal}, +500 AGI={agi_heal})"
+    );
+    assert!(
+        !base_cd && !agi_cd,
+        "Liino Ultimate heal must be tagged Ultimate (must NOT trigger Battle-only Proselytize)"
+    );
+}
+
+#[test]
+fn si_and_tangtang_ultimate_finishers_trigger_target_defeated_under_kill_condition() {
+    for (op, plunge_after) in [("si", false), ("tangtang", false), ("tangtang", true)] {
+        let team = squad(&[op, "antal"]);
+        let mut t = target();
+        t.conditions.allow_target_kill = true;
+        let mut step = SimStepper::new(&team, &t, HotBurst, None, 0);
+        cast(&mut step, press(1, Battle));
+        step.advance_by_combat_ms(1_000);
+        assert!(
+            step.world.buffs.iter().any(|b| b.key == "antal_pulse_vuln"),
+            "Antal Battle should apply antal_pulse_vuln before {op} Ult"
+        );
+        cast(&mut step, press(0, Ultimate));
+        if plunge_after {
+            step.advance_by_combat_ms(500);
+            cast(&mut step, press(0, InstructionActionKind::Plunge));
+            step.advance_by_combat_ms(2_000);
+        } else {
+            step.advance_by_combat_ms(12_000);
+        }
+        assert!(
+            !step.world.buffs.iter().any(|b| b.key == "antal_pulse_vuln"),
+            "{op} (plunge={plunge_after}) Ultimate finisher must set finishes_ultimate=true and trigger TargetDefeated"
+        );
     }
 }

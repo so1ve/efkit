@@ -124,9 +124,12 @@ fn apply_status(
     let level = target
         .primary
         .apply_anomaly(kind, now, args.level, args.duration);
-    if args.scope == TargetScope::AllTargets
-        && let Some(sec) = &mut target.secondary
-    {
+    let sec_limit = match args.scope {
+        TargetScope::AllTargets => target.secondary_count(),
+        TargetScope::UpTo(limit) => usize::from(limit.saturating_sub(1)),
+        TargetScope::PrimaryOnly | TargetScope::SecondaryOnly => 0,
+    };
+    for sec in target.secondaries_mut().iter_mut().take(sec_limit) {
         sec.apply_anomaly(kind, now, level, args.duration);
     }
     match kind {
@@ -183,7 +186,7 @@ pub fn trigger_forced_arts_anomaly(
     observers: &mut SimObservers<'_>,
 ) {
     if args.scope == TargetScope::SecondaryOnly {
-        if let Some(secondary) = &mut world.target.secondary {
+        if !world.target.secondaries().is_empty() {
             if args.kind == ArtsAnomalyKind::NaturalBurst {
                 trigger_arts_burst_gear(
                     world,
@@ -194,12 +197,10 @@ pub fn trigger_forced_arts_anomaly(
                     observers.trace_mut(),
                 );
             } else {
-                secondary.apply_anomaly(
-                    args.kind,
-                    world.clock.combat_ms,
-                    args.level,
-                    args.duration,
-                );
+                let now = world.clock.combat_ms;
+                for secondary in world.target.secondaries_mut() {
+                    secondary.apply_anomaly(args.kind, now, args.level, args.duration);
+                }
                 trigger_arts_anomaly_gear(
                     world,
                     slot,
@@ -240,34 +241,38 @@ pub fn apply_arts_infliction(
         enh_rate,
     } = args;
     let now = world.clock.combat_ms;
-    let primary = (scope != TargetScope::SecondaryOnly)
-        .then(|| world.target.primary.apply_inflict(elem, now));
-    let secondary = world
-        .target
-        .secondary
-        .as_mut()
-        .filter(|_| scope != TargetScope::PrimaryOnly)
-        .map(|sec| {
-            let outcome = sec.apply_inflict(elem, now);
-            if let InflictOutcome::CrossElement {
-                anomaly_kind,
-                consumed_stacks,
-                ..
-            } = outcome
-            {
-                sec.apply_anomaly(anomaly_kind, now, consumed_stacks, duration);
-            }
-            outcome
-        });
+    let hits_primary = !matches!(scope, TargetScope::SecondaryOnly | TargetScope::UpTo(0));
+    let primary = hits_primary.then(|| world.target.primary.apply_inflict(elem, now));
+    let sec_limit = match scope {
+        TargetScope::PrimaryOnly => 0,
+        TargetScope::SecondaryOnly | TargetScope::AllTargets => world.target.secondary_count(),
+        TargetScope::UpTo(limit) => usize::from(limit.saturating_sub(1)),
+    };
+    let mut distinct_sec_outcomes: [Option<InflictOutcome>; 3] = [None; 3];
+    let mut distinct_sec_len = 0usize;
+    for sec in world.target.secondaries_mut().iter_mut().take(sec_limit) {
+        let outcome = sec.apply_inflict(elem, now);
+        if let InflictOutcome::CrossElement {
+            anomaly_kind,
+            consumed_stacks,
+            ..
+        } = outcome
+        {
+            sec.apply_anomaly(anomaly_kind, now, consumed_stacks, duration);
+        }
+        if Some(outcome) != primary
+            && !distinct_sec_outcomes[..distinct_sec_len].contains(&Some(outcome))
+        {
+            distinct_sec_outcomes[distinct_sec_len] = Some(outcome);
+            distinct_sec_len += 1;
+        }
+    }
     // Reacting targets lose their infliction, while untouched targets can retain one.
     let mut count = u8::from(world.target.primary.active_inflict_elem() == Some(elem));
-    if world
-        .target
-        .secondary
-        .as_ref()
-        .is_some_and(|a| a.active_inflict_elem() == Some(elem))
-    {
-        count += world.target.target_count - 1;
+    for sec in world.target.secondaries() {
+        if sec.active_inflict_elem() == Some(elem) {
+            count += 1;
+        }
     }
     weapon_event(
         world,
@@ -278,7 +283,11 @@ pub fn apply_arts_infliction(
     );
     // Identical outcomes are one team trigger. Divergent secondary auras still
     // notify the squad, without adding secondary damage to the primary DPS.
-    if let Some(secondary) = secondary.filter(|&outcome| Some(outcome) != primary) {
+    for secondary in distinct_sec_outcomes[..distinct_sec_len]
+        .iter()
+        .flatten()
+        .copied()
+    {
         infliction_facts(facts, elem, secondary, false);
         match secondary {
             InflictOutcome::CrossElement {
@@ -420,25 +429,37 @@ pub fn consume_arts_infliction(
         emit_consume_fact,
         scope,
     } = args;
-    let secondary_res = if scope != TargetScope::PrimaryOnly {
-        world
-            .target
-            .secondary
-            .as_mut()
-            .and_then(|sec| sec.consume_inflict(filter, max_stacks))
-    } else {
-        None
-    };
-    let secondary_consumed = secondary_res.map(|(_, c)| c).unwrap_or(0);
-    let secondary_elem_consumed = secondary_res.map(|(e, _)| e);
-
-    let primary_res = if scope != TargetScope::SecondaryOnly {
+    let hits_primary = !matches!(scope, TargetScope::SecondaryOnly | TargetScope::UpTo(0));
+    let primary_res = if hits_primary {
         world.target.primary.consume_inflict(filter, max_stacks)
     } else {
         None
     };
     let primary_consumed = primary_res.map(|(_, c)| c).unwrap_or(0);
     let primary_elem_consumed = primary_res.map(|(e, _)| e);
+
+    let sec_limit = match scope {
+        TargetScope::PrimaryOnly => 0,
+        TargetScope::SecondaryOnly | TargetScope::AllTargets => world.target.secondary_count(),
+        TargetScope::UpTo(limit) => usize::from(limit.saturating_sub(1)),
+    };
+    let mut secondary_consumed = 0u8;
+    let mut secondary_elem_consumed: Option<Elem> = None;
+    if sec_limit > 0 {
+        let mut consumed_targets = 0usize;
+        for sec in world.target.secondaries_mut() {
+            if consumed_targets >= sec_limit {
+                break;
+            }
+            if let Some((e, c)) = sec.consume_inflict(filter, max_stacks) {
+                consumed_targets += 1;
+                if c > secondary_consumed {
+                    secondary_consumed = c;
+                    secondary_elem_consumed = Some(e);
+                }
+            }
+        }
+    }
 
     let highest = primary_consumed.max(secondary_consumed);
     if highest == 0 {
@@ -477,47 +498,74 @@ pub fn consume_arts_anomalies(
         if !enabled {
             continue;
         }
-        for primary in [true, false] {
-            let aura = match (args.scope, primary) {
-                (TargetScope::PrimaryOnly, false) | (TargetScope::SecondaryOnly, true) => continue,
-                (_, true) => &mut world.target.primary,
-                (_, false) => {
-                    let Some(secondary) = &mut world.target.secondary else {
-                        continue;
-                    };
-                    secondary
-                }
-            };
-            let level = match kind {
+        let consume_one = |aura: &mut crate::combat::engine::world::TargetAuraState| -> Option<u8> {
+            match kind {
                 ArtsAnomalyKind::Burning if aura.is_burning(now) => {
                     aura.burning_until_ms = 0;
-                    if primary {
-                        world.target.burning = None;
-                    }
-                    aura.burning_level
+                    Some(aura.burning_level)
                 }
                 ArtsAnomalyKind::Conduct if aura.is_conduct(now) => {
                     aura.conduct_until_ms = 0;
-                    if primary {
-                        world.buffs.retain(|b| b.stat != BuffStat::ConductOmni);
-                    }
-                    std::mem::take(&mut aura.conduct_level).max(1)
+                    Some(std::mem::take(&mut aura.conduct_level).max(1))
                 }
                 ArtsAnomalyKind::Frozen if aura.is_frozen(now) => {
                     aura.frozen_until_ms = 0;
-                    aura.frozen_level
+                    Some(aura.frozen_level)
                 }
                 ArtsAnomalyKind::Corrupt if aura.is_corrupt(now) => {
                     aura.corrupt_until_ms = 0;
-                    if primary && let Some(trace) = trace.as_deref_mut() {
+                    Some(std::mem::take(&mut aura.corrupt_level).max(1))
+                }
+                _ => None,
+            }
+        };
+
+        if !matches!(
+            args.scope,
+            TargetScope::SecondaryOnly | TargetScope::UpTo(0)
+        ) && let Some(level) = consume_one(&mut world.target.primary)
+        {
+            match kind {
+                ArtsAnomalyKind::Burning => world.target.burning = None,
+                ArtsAnomalyKind::Conduct => world.buffs.retain(|b| b.stat != BuffStat::ConductOmni),
+                ArtsAnomalyKind::Corrupt => {
+                    if let Some(trace) = trace.as_deref_mut() {
                         trace.close_buff_span("status_corrupt", None, world.clock);
                     }
-                    std::mem::take(&mut aura.corrupt_level).max(1)
                 }
-                _ => continue,
-            };
+                _ => {}
+            }
             trigger_arts_consumed_gear(world, slot_idx, squad, (kind, level), trace.as_deref_mut());
             pending_facts.push(CombatFact::ArtsAnomalyConsumed { kind });
+        }
+
+        let sec_limit = match args.scope {
+            TargetScope::PrimaryOnly => 0,
+            TargetScope::SecondaryOnly | TargetScope::AllTargets => world.target.secondary_count(),
+            TargetScope::UpTo(limit) => usize::from(limit.saturating_sub(1)),
+        };
+        if sec_limit > 0 {
+            let mut max_sec_level = 0u8;
+            let mut consumed_targets = 0usize;
+            for secondary in world.target.secondaries_mut() {
+                if consumed_targets >= sec_limit {
+                    break;
+                }
+                if let Some(level) = consume_one(secondary) {
+                    consumed_targets += 1;
+                    max_sec_level = max_sec_level.max(level);
+                }
+            }
+            if max_sec_level > 0 {
+                trigger_arts_consumed_gear(
+                    world,
+                    slot_idx,
+                    squad,
+                    (kind, max_sec_level),
+                    trace.as_deref_mut(),
+                );
+                pending_facts.push(CombatFact::ArtsAnomalyConsumed { kind });
+            }
         }
     }
 }

@@ -27,6 +27,7 @@ pub enum Cue {
 pub struct Kit {
     attack_chain: AttackChainSpec,
     battle_mult: f64,
+    battle_airborne_ms: u64,
     combo_cd_ms: u64,
     combo_mult: f64,
     combo_crush_multi: f64,
@@ -60,6 +61,7 @@ impl OperatorKit for Kit {
         Self {
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "display_atk_scale", 3.0),
+            battle_airborne_ms: (bb_val(&bbb, "airborne_duration", 1.8) * 1000.0).round() as u64,
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_mult: bb_val(&cbb, "atk_scale", 6.5),
             combo_crush_multi: bb_val(&cbb, "crush_multi", 1.2),
@@ -139,6 +141,11 @@ impl OperatorKit for Kit {
                 state: TargetStateReq::ArmorBreak,
                 min_stacks: Some(4),
             })
+        } else if view.active_combo_prompt.is_none() {
+            Some(MoveBlock::MissingComboPrompt {
+                unlock_by_final_strikes: 0,
+                trigger: ComboTriggerKind::TargetMaxArmorBreak,
+            })
         } else {
             None
         };
@@ -151,7 +158,7 @@ impl OperatorKit for Kit {
             Cue::ComboHeavySlam,
             combo_block,
         );
-        combo.consumes_combo_prompt = false;
+        combo.consumes_combo_prompt = true;
         combo.consumes_team_reaction_for_self = true;
         combo.cue_hint_key = "crush_consume_break";
         combo.visual_tag = "crush";
@@ -193,7 +200,7 @@ impl OperatorKit for Kit {
             Cue::BattleWokToss => {
                 fx.emit(WorldEffect::PhysicalControl {
                     kind: super::PhysicalControl::Launch,
-                    duration_ms: 0,
+                    duration_ms: self.battle_airborne_ms,
                     forced: false,
                     from_battle: true,
                 });
@@ -242,7 +249,6 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::DealHit(hit));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -307,19 +313,31 @@ impl OperatorKit for Kit {
     ) {
         if let CombatFact::PhysAnomalyApplied {
             source_slot,
+            kind,
+            new_break_stacks,
             consumed_break_stacks,
             ..
         } = *fact
-            && source_slot == view.my_slot
-            && consumed_break_stacks > 0
-            && self.crush_dmg_per_stack > 0.0
         {
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg(
-                "da_pan_crush_phys",
-                ElemFilter::Exact(Elem::Physical),
-                self.crush_dmg_per_stack * (consumed_break_stacks.min(4) as f64),
-                10_000,
-            )));
+            if kind == PhysAnomalyKind::Break && new_break_stacks >= 4 {
+                fx.emit(WorldEffect::OpenComboOpportunity {
+                    trigger: ComboTriggerKind::TargetMaxArmorBreak,
+                    dur_combat_ms: 4000,
+                    consumed_stacks: new_break_stacks,
+                    elem: Some(Elem::Physical),
+                });
+            }
+            if source_slot == view.my_slot
+                && consumed_break_stacks > 0
+                && self.crush_dmg_per_stack > 0.0
+            {
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg(
+                    "da_pan_crush_phys",
+                    ElemFilter::Exact(Elem::Physical),
+                    self.crush_dmg_per_stack * (consumed_break_stacks.min(4) as f64),
+                    10_000,
+                )));
+            }
         }
     }
 

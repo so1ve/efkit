@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AttrKey, ComboTriggerKind, Elem, ElemResMap, InstructionActionKind, MoveBlockReason,
+    AttrKey, ComboTriggerKind, Elem, ElemResMap, HoldKind, InstructionActionKind, MoveBlockReason,
     MultiLaneReport, ProgramInstruction, ResolvedRole, RoleBadgeKey, RoleIntent, SectionKind,
-    SkillSlotKey, StanceId, TierKey,
+    SkillSlotKey, StanceId, TargetStateReq, TierKey,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -278,6 +278,205 @@ pub enum CoverageWarning {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum CueWaitKind {
+    GlobalInputLock,
+    ActorAnimationLock,
+    SpRegen,
+    ComboTrigger {
+        trigger: ComboTriggerKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        source_slot: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional, type = "number"))]
+        source_program_index: Option<usize>,
+    },
+    SkillCooldown {
+        skill: SkillSlotKey,
+    },
+    StanceLockout {
+        stance_key: String,
+    },
+    FinalStrikeUnlock {
+        required_strikes: u8,
+    },
+    FieldWindow {
+        field_key: String,
+    },
+    TargetStacks {
+        state: TargetStateReq,
+        target_stacks: u8,
+    },
+    TacticalEnergy {
+        item_slot: u8,
+    },
+    InflightEnergy,
+    InflightDamageDrain,
+    EnemyReactionWindow,
+    ExplicitHold {
+        hold_kind: HoldKind,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CueWaitReport {
+    pub reason: CueWaitKind,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub wait_combat_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub wait_elapsed_ms: u64,
+    pub controller_slot: u8,
+    pub basic_stages: u8,
+    pub final_strikes: u8,
+    pub enhanced_attacks: u8,
+    pub aerial_attacks: u8,
+    pub had_finisher: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum CueLinkageKind {
+    ComboFromTrigger {
+        trigger: ComboTriggerKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        source_slot: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional, type = "number"))]
+        source_program_index: Option<usize>,
+        trigger_event_seq: u32,
+    },
+    DerivedFollowUp {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional, type = "number"))]
+        parent_program_index: Option<usize>,
+        window_key: String,
+        is_precise_timing: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        window_remain_ms: Option<u32>,
+    },
+    FieldInteraction {
+        field_key: String,
+        field_owner_slot: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional, type = "number"))]
+        field_program_index: Option<usize>,
+        remain_combat_ms: u32,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum PlayerOperationKind {
+    EnhancedBasicStance {
+        stance_key: String,
+        duration_combat_ms: u32,
+        actual_duration_combat_ms: u32,
+        takes_forced_control: bool,
+        chains_completed: u8,
+        enhanced_stages: u8,
+        has_auto_finisher: bool,
+    },
+    AerialVolleyWindow {
+        window_key: String,
+        shots_fired: u8,
+        max_shots: u8,
+        duration_combat_ms: u32,
+        ended_with_controller_heavy: bool,
+    },
+    ChanneledCast {
+        duration_combat_ms: u32,
+        grants_transient_link: bool,
+    },
+    FinalStrikeCounterWindow {
+        window_key: String,
+        required_final_strikes: u8,
+        window_combat_ms: u32,
+    },
+    PlungeFieldWindow {
+        field_key: String,
+        window_combat_ms: u32,
+    },
+    ManualControllerSwitch {
+        from_slot: u8,
+        to_slot: u8,
+    },
+    ControllerGroundPickup {
+        controller_slot: u8,
+        footwork_ms: u32,
+    },
+    GuardCounterWindow {
+        window_combat_ms: u32,
+        triggered_counter: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ChargeUltRole {
+    SpBattery,
+    ComboCdAccelerator,
+    ReactionSeeder,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ChargeUltReport {
+    pub role: ChargeUltRole,
+    pub sp_recovered: f64,
+    pub sp_convert_team_energy: f64,
+    pub combo_cd_reduced_ms: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TailExecutionReport {
+    pub controller_slot: u8,
+    pub controller_operator_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub active_stance_key: Option<String>,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub start_elapsed_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub end_elapsed_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub start_combat_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub end_combat_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub duration_combat_ms: u64,
+    pub basic_stages: u8,
+    pub enhanced_attacks: u8,
+    pub aerial_attacks: u8,
+    pub final_strikes: u8,
+    pub has_auto_finisher: bool,
+    pub tail_damage: f64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -349,6 +548,29 @@ pub struct CueInstructionReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub reaction_breakdown: Option<DamageBreakdownReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub wait_before: Option<CueWaitReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub linkage: Option<CueLinkageKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub player_op: Option<PlayerOperationKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub charge_ult: Option<ChargeUltReport>,
+    #[serde(default)]
+    pub grants_link: bool,
+    #[serde(default)]
+    pub consumed_link_stacks: u8,
+    #[serde(default)]
+    pub controller_slot_at_press: u8,
+    #[serde(default)]
+    pub controller_slot_after: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub active_stance_owner_slot: Option<u8>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -643,6 +865,9 @@ pub struct TierSolutionReport {
     #[serde(default)]
     pub mastery_by_slot: Vec<OperatorMasteryPriorityReport>,
     pub issues: Vec<AuditIssueReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub tail_span: Option<TailExecutionReport>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

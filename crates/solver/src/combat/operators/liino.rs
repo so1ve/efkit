@@ -381,7 +381,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -579,9 +578,13 @@ impl Kit {
             } else {
                 super::HealTarget::Team
             },
-            amount: mult * (base + scale * f64::from(view.runtime_will)),
+            amount: mult * (base + scale * f64::from(view.runtime_agi)),
             extra_ratio: 0.0,
-            source: if idx == 1 {super::HitSkillKind::Combo} else {super::HitSkillKind::Battle},
+            source: match idx {
+                0 => super::HitSkillKind::Battle,
+                1 => super::HitSkillKind::Combo,
+                _ => super::HitSkillKind::Ultimate,
+            },
         });
     }
 }

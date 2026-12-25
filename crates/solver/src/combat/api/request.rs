@@ -24,6 +24,20 @@ pub struct TargetConditions {
     pub assume_overheal: bool,
     // Replace the first basic hit during each full stagger with a finisher.
     pub enable_finisher: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub pickup_footwork_ms: Option<u32>,
+}
+
+impl TargetConditions {
+    #[inline]
+    pub const fn effective_pickup_footwork_ms(&self) -> u32 {
+        match self.pickup_footwork_ms {
+            Some(ms) if ms > 5_000 => 5_000,
+            Some(ms) => ms,
+            None => 1_100,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -175,6 +189,7 @@ pub enum InstructionActionKind {
     UltimateP2,
     Plunge,
     Pickup,
+    SwitchController,
     Hold,
 }
 

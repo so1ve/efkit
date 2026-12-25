@@ -147,6 +147,7 @@ pub struct GearArtsConsumedCtx<'a> {
 pub struct GearPreBuffCtx<'a> {
     pub event: GearEvent,
     pub attacker_slot: usize,
+    pub attacker_hp_ratio: f64,
     pub hit_elem: Elem,
 
     pub weapon_passive: &'a CompiledWeaponPassive,

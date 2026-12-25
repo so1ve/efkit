@@ -124,11 +124,27 @@ pub fn weapon_passive_static_policy(skill_id: &str) -> WeaponPassiveStaticPolicy
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtkTriggerCondition {
+    BattleHit,
+    ComboCast,
+    FinalStrike,
+}
+
 /// Rank-dependent effects. Trigger windows and stack limits are fixed across ranks.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum CompiledWeaponPassive {
     #[default]
     None,
+    ConditionalAtk {
+        trigger: AtkTriggerCondition,
+        attack: f64,
+        dur_ms: u32,
+    },
+    HighHpAtk {
+        attack: f64,
+        threshold: f64,
+    },
     Exemplar {
         damage: f64,
     },
@@ -385,6 +401,26 @@ pub enum CompiledWeaponPassive {
 impl CompiledWeaponPassive {
     pub fn compile(skill_id: &str, b: &FxHashMap<String, f64>) -> Self {
         match skill_id {
+            "sk_wpn_claym_0003" | "sk_wpn_funnel_0003" | "sk_wpn_lance_0008"
+            | "sk_wpn_pistol_0002" | "sk_wpn_sword_0008" => Self::ConditionalAtk {
+                trigger: AtkTriggerCondition::BattleHit,
+                attack: b["atk_up"],
+                dur_ms: (b.get("duration").copied().unwrap_or(20.0) * 1000.0).round() as u32,
+            },
+            "sk_wpn_pistol_0003" | "sk_wpn_sword_0009" => Self::ConditionalAtk {
+                trigger: AtkTriggerCondition::ComboCast,
+                attack: b["atk_up"],
+                dur_ms: (b.get("duration").copied().unwrap_or(20.0) * 1000.0).round() as u32,
+            },
+            "sk_wpn_claym_0009" => Self::ConditionalAtk {
+                trigger: AtkTriggerCondition::FinalStrike,
+                attack: b["atk_up"],
+                dur_ms: (b.get("duration").copied().unwrap_or(10.0) * 1000.0).round() as u32,
+            },
+            "sk_wpn_funnel_0001" | "sk_wpn_lance_0003" => Self::HighHpAtk {
+                attack: b["atk_up"],
+                threshold: b.get("hp_ratio_c").copied().unwrap_or(0.8),
+            },
             "sk_wpn_claym_0004" => Self::Exemplar {
                 damage: b["phy_damage_up2"],
             },

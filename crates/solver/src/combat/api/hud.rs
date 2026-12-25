@@ -13,6 +13,10 @@ pub struct ChainStageSpan {
     pub total_stages: u8,
     pub is_final_strike: bool,
     pub is_enhanced_form: bool,
+    #[serde(default)]
+    pub is_finisher: bool,
+    #[serde(default)]
+    pub is_aerial: bool,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub start_elapsed_ms: u64,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
@@ -260,6 +264,66 @@ pub struct HudKeyframe {
     pub enemy: HudEnemySnap,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ControllerSpanKind {
+    Base,
+    ForcedTakeover,
+    ManualSwitch,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ControllerSpanReport {
+    pub slot: u8,
+    pub operator_id: String,
+    pub kind: ControllerSpanKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "number"))]
+    pub source_program_index: Option<usize>,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub start_elapsed_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub end_elapsed_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub start_combat_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub end_combat_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum StanceWindowKind {
+    EnhancedBasicStance,
+    AerialVolley,
+    ChanneledCast,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StanceWindowSpan {
+    pub slot: u8,
+    pub operator_id: String,
+    pub kind: StanceWindowKind,
+    pub stance_key: String,
+    pub takes_forced_control: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "number"))]
+    pub source_program_index: Option<usize>,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub start_elapsed_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub end_elapsed_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub start_combat_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub end_combat_ms: u64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -274,4 +338,8 @@ pub struct MultiLaneReport {
     pub hits: Vec<HitTickReport>,
     pub buff_spans: Vec<BuffCoverageSpan>,
     pub hud_keyframes: Vec<HudKeyframe>,
+    #[serde(default)]
+    pub controller_spans: Vec<ControllerSpanReport>,
+    #[serde(default)]
+    pub stance_spans: Vec<StanceWindowSpan>,
 }

@@ -28,6 +28,7 @@ pub struct HillClimbCtx<'a> {
     pub team_total_damage: f64,
     pub force_stances: &'a [Option<StanceId>; 4],
     pub req_charge_effs: &'a [f64; 4],
+    pub allow_below_req_eff: bool,
 }
 
 /// Score each neighborhood on the same squad, then apply its best swap
@@ -179,7 +180,7 @@ pub fn hill_climb_equips_exact<S: Copy + PartialOrd, F>(
                                 suit_adj,
                                 &sum_v,
                             );
-                            if ev.ult_charge_eff + 1e-4 < req_eff {
+                            if !ctx.allow_below_req_eff && ev.ult_charge_eff + 1e-4 < req_eff {
                                 continue;
                             }
                             if let Some(rst) = force_st
@@ -286,7 +287,9 @@ pub fn hill_climb_equips_exact<S: Copy + PartialOrd, F>(
                     // can let an `OnReady` Ultimate wait ~0.1-0.3s to catch an in-flight energy cue and drop
                     // true `required_eff`; `eval_fn` (`score_real_sim`) still enforces exact post-sim feasibility
                     // and tier charge cushion.
-                    let min_trial_eff = if req_eff > 1.0005 {
+                    let min_trial_eff = if ctx.allow_below_req_eff {
+                        1.0
+                    } else if req_eff > 1.0005 {
                         (req_eff - 0.25).max(1.0)
                     } else {
                         1.0

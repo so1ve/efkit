@@ -82,12 +82,17 @@ fn team_stacks(
 
 pub(super) fn pre_buff_hit_stats(ctx: &GearPreBuffCtx<'_>, out: &mut GearPreBuffStats) {
     let now = ctx.event.now_ms;
-    if let Weapon::SunderingSteel { attack }
-    | Weapon::Living { attack }
-    | Weapon::Seeker { attack }
-    | Weapon::TwelveQuestions { attack } = *ctx.weapon_passive
-    {
-        out.atk_pct += attack * f64::from(ctx.weapon_state.count(now));
+    match *ctx.weapon_passive {
+        Weapon::HighHpAtk { attack, threshold } if ctx.attacker_hp_ratio > threshold + 1e-9 => {
+            out.atk_pct += attack;
+        }
+        Weapon::SunderingSteel { attack }
+        | Weapon::Living { attack }
+        | Weapon::Seeker { attack }
+        | Weapon::TwelveQuestions { attack } => {
+            out.atk_pct += attack * f64::from(ctx.weapon_state.count(now));
+        }
+        _ => {}
     }
     let slots = &ctx.team_weapons.slots[..ctx.team_weapons.len];
     for (owner, &(wp, state)) in slots.iter().flatten().enumerate() {
@@ -257,6 +262,6 @@ pub(super) fn on_post_hit_crit(ctx: &GearPostHitCritCtx<'_>, state: &mut WeaponL
     {
         *icd_until_ms = clamp_ms(ctx.event.now_ms + 100);
         let proc_prob = 1.0 - (1.0 - ctx.c_rate).powi(ctx.hits as i32);
-        stacks.add_weighted_stack(ctx.event.now_ms, ctx.event.now_ms + 30_000, proc_prob);
+        stacks.add_weighted_batch(ctx.event.now_ms, ctx.event.now_ms + 30_000, proc_prob, 1);
     }
 }

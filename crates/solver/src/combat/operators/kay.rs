@@ -206,10 +206,6 @@ impl OperatorKit for Kit {
             Some(MoveBlock::NeedsPriorState {
                 key: "kay_ground_pickup",
             })
-        } else if !view.is_controlled() && view.my_actor_busy_remain_ms > 0 {
-            Some(MoveBlock::ActorBusy {
-                remain_combat_ms: view.my_actor_busy_remain_ms,
-            })
         } else {
             None
         };
@@ -223,12 +219,14 @@ impl OperatorKit for Kit {
             pickup_block,
         );
         pickup.action = InstructionActionKind::Pickup;
+        pickup.variant_key = Some("kay_pickup");
         pickup.icon_kind = "attack";
-        pickup.can_off_field = true;
+        pickup.can_off_field = false;
         pickup.preserves_controller_chain = false;
         pickup.cue_hint_key = "pickup_sp_gain";
         pickup.derived_policy_key = Some("kay_pickup");
         pickup.ergonomics_cost = 24;
+        pickup.execution_locus = super::MoveExecutionLocus::ActiveControllerFootwork;
         out.push(pickup);
     }
 
@@ -291,7 +289,6 @@ impl OperatorKit for Kit {
                 });
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }

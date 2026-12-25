@@ -2,9 +2,10 @@ use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec, TargetStateReq};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget,
-    CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, FinalStrikeCapability,
+    HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
+    ScopedEffectEmitter, StanceMetadata, StartView, TargetScope, TeamStaticView, WorldEffect,
+    WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -61,14 +62,12 @@ pub struct Kit {
 
 fn burning_or_corrupt_target_count(view: WorldView<'_>) -> u8 {
     let primary = u8::from(view.target_burning || view.target_corrupt);
-    if view
-        .secondary_aura
-        .is_some_and(|sec| sec.burning || sec.corrupt)
-    {
-        primary.saturating_add(view.extra_target_count())
-    } else {
-        primary
-    }
+    let secondary = view
+        .secondaries()
+        .iter()
+        .filter(|sec| sec.burning || sec.corrupt)
+        .count() as u8;
+    primary.saturating_add(secondary)
 }
 
 impl OperatorKit for Kit {
@@ -189,6 +188,26 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn controller_final_strike_effects(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+    ) -> FinalStrikeCapability {
+        FinalStrikeCapability::CONSUMES_FIRE_INFLICTION
+    }
+
+    fn active_enhanced_stance(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+    ) -> Option<(&'static str, u64, bool)> {
+        (state.twilight_expires_ms > now_ms).then_some((
+            "laevatain_twilight",
+            state.twilight_expires_ms,
+            true,
+        ))
+    }
+
     fn initial_state(&self, _start: StartView) -> Self::State {
         State::default()
     }
@@ -251,6 +270,11 @@ impl OperatorKit for Kit {
                 state: TargetStateReq::BurningOrCorrupt,
                 min_stacks: None,
             })
+        } else if view.active_combo_prompt.is_none() {
+            Some(MoveBlock::MissingComboPrompt {
+                unlock_by_final_strikes: 0,
+                trigger: ComboTriggerKind::TargetBurningOrCorrupt,
+            })
         } else {
             None
         };
@@ -263,7 +287,7 @@ impl OperatorKit for Kit {
             Cue::ComboStart,
             combo_block,
         );
-        combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
+        combo.consumes_combo_prompt = true;
         combo.cue_hint_key = "followup_stack_molten";
         out.push(combo);
 
@@ -284,7 +308,13 @@ impl OperatorKit for Kit {
             ult_block,
         );
         ult.can_off_field = false;
-        ult.cue_hint_key = "";
+        ult.cue_hint_key = "twilight_enhanced_basic";
+        ult.opens_enhanced_stance = Some(StanceMetadata {
+            stance_key: "laevatain_twilight",
+            duration_combat_ms: self.ult_dur_ms as u32,
+            takes_forced_control: true,
+            has_auto_finisher: false,
+        });
         out.push(ult);
     }
 
@@ -373,7 +403,6 @@ impl OperatorKit for Kit {
                 if !enhanced {
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.molten_usp * 1000.0) as i64,
-                        flat: false,
                         source: EnergySourceTag::Battle,
                     });
                 }
@@ -391,19 +420,20 @@ impl OperatorKit for Kit {
                     2 => self.combo_usp_2,
                     _ => self.combo_usp_3,
                 };
-                if view.target_burning || view.target_corrupt {
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
-                        Elem::Fire,
-                        self.combo_mult,
-                        HitSkillKind::Combo,
-                        "combo",
-                        10.0,
-                    )));
+                let mut hit = HitOrder::new(
+                    Elem::Fire,
+                    self.combo_mult,
+                    HitSkillKind::Combo,
+                    "combo",
+                    10.0,
+                );
+                if !(view.target_burning || view.target_corrupt) {
+                    hit.scope = TargetScope::SecondaryOnly;
                 }
+                fx.emit(WorldEffect::DealHit(hit));
                 self.gain(state, 1, fx);
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (energy * 1000.0) as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }

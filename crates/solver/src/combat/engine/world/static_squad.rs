@@ -1,10 +1,340 @@
-use crate::combat::api::{Elem, ResolvedRole, RoleBadgeKey, SlotLoadoutInput, StanceId};
+use crate::combat::api::{
+    Elem, InstructionActionKind, ResolvedRole, RoleBadgeKey, SlotLoadoutInput, StanceId,
+};
 use crate::combat::build::panel::CompiledSlotPanel;
 use crate::combat::build::roles::resolve_slot_role_badge;
 use crate::combat::catalog::CATALOG;
 use crate::combat::operators::{
-    CompileView, CompiledKitEnum, WorldView, compile_discovered_kit, query_operator_stances,
+    BuffStat, BuffTarget, CombatFact, CompileView, CompiledKitEnum, DefaultRoleClass,
+    EffectEmitter, EffectList, LocalCueEnum, MoveList, PhysAnomalyKind, StartView, TeamStaticView,
+    WorldEffect, WorldView, compile_discovered_kit, query_operator_stances,
 };
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UltimateChargeProfile {
+    pub convertible_sp_gain_milli: u32,
+    pub ally_combo_cd_reset_ms: u32,
+    pub seeds_reaction_or_infliction: bool,
+    pub self_energy_lock_ms: u32,
+    pub short_burst_window_ms: Option<u32>,
+}
+
+impl UltimateChargeProfile {
+    #[inline]
+    pub const fn can_accelerate_mid_charge(&self) -> bool {
+        self.self_energy_lock_ms == 0
+            && self.short_burst_window_ms.is_none()
+            && (self.convertible_sp_gain_milli >= 25_000
+                || self.ally_combo_cd_reset_ms > 0
+                || self.seeds_reaction_or_infliction)
+    }
+
+    #[inline]
+    pub const fn dual_purpose_lead_in_window_ms(&self) -> Option<u32> {
+        match self.short_burst_window_ms {
+            Some(w) if self.ally_combo_cd_reset_ms > 0 || self.convertible_sp_gain_milli > 0 => {
+                Some(w)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn probe(
+        kit: &CompiledKitEnum,
+        panel: &CompiledSlotPanel,
+        slot0_elem: Elem,
+    ) -> Self {
+        let mut profile = Self::default();
+        let make_view = |inflict: Option<(Elem, u8)>| WorldView {
+            my_slot: 0,
+            controller_slot: 0,
+            slot0_elem,
+            combat_ms: 0,
+            sp_milli: 200_000,
+            my_energy_milli: panel.ult_cost_milli,
+            my_ult_cost_milli: panel.ult_cost_milli,
+            my_combo_cd_remain_ms: 0,
+            my_ult_cd_remain_ms: 0,
+            my_actor_busy_remain_ms: 0,
+            runtime_str: panel.report.str_val,
+            runtime_agi: panel.report.agi_val,
+            defense: panel.report.def,
+            max_hp: panel.report.hp,
+            shielded: false,
+            controller_hp_ratio: 1.0,
+            target_charging: false,
+            target_vuln_elem_mask: 0,
+            target_airborne: false,
+            runtime_wisd: panel.report.wisd_val,
+            runtime_will: panel.report.will_val,
+            runtime_crit_rate: panel.report.crit_rate,
+            runtime_arts_intensity: panel.arts_intensity_f64,
+            target_count: 1,
+            conditions: Default::default(),
+            link_stacks: 0,
+            cast_link_stacks: 0,
+            target_inflict_elem: inflict.map(|(e, _)| e),
+            target_inflict_stacks: inflict.map_or(0, |(_, n)| n),
+            conduct_remaining_ms: 0,
+            target_break_stacks: 0,
+            target_staggered: false,
+            target_burning: false,
+            target_conduct_level: 0,
+            target_frozen: false,
+            target_corrupt: false,
+            secondary_auras: [crate::combat::operators::TargetAuraView::default(); 3],
+            target_fracture: false,
+            target_slowed: false,
+            target_attachments: &[],
+            active_fields: &[],
+            target_damage_pool_remain_ms: 0,
+            active_combo_prompt: None,
+        };
+
+        let view = make_view(None);
+        let mut init_state = kit.initial_state(StartView { hot_start: false });
+        let mut pre_moves = MoveList::default();
+        kit.describe_moves(&init_state, view, &mut pre_moves);
+        let Some(ult_mv) = pre_moves
+            .items
+            .iter()
+            .copied()
+            .find(|m| m.action == InstructionActionKind::Ultimate)
+        else {
+            return profile;
+        };
+
+        let pre_unblocked_zero_sp: Vec<(&'static str, InstructionActionKind)> = pre_moves
+            .items
+            .iter()
+            .filter(|m| {
+                m.block.is_none()
+                    && m.sp_cost_milli == 0
+                    && matches!(
+                        m.action,
+                        InstructionActionKind::Battle | InstructionActionKind::Pickup
+                    )
+            })
+            .map(|m| (m.form_id, m.action))
+            .collect();
+
+        let is_primary_carry =
+            kit.default_role_class(TeamStaticView { slot0_elem }) == DefaultRoleClass::PrimaryCore;
+
+        fn drain_cues_and_effects(
+            kit: &CompiledKitEnum,
+            state: &mut crate::combat::operators::LocalStateEnum,
+            view: WorldView<'_>,
+            initial_cues: impl IntoIterator<Item = LocalCueEnum>,
+            profile: &mut UltimateChargeProfile,
+            allow_seed_flag: bool,
+        ) {
+            let mut cue_queue: smallvec::SmallVec<[LocalCueEnum; 16]> =
+                initial_cues.into_iter().collect();
+            let mut steps = 0usize;
+            while let Some(cue) = cue_queue.pop() {
+                if steps >= 24 {
+                    break;
+                }
+                steps += 1;
+                let mut fx = EffectList::new();
+                kit.resolve_cue(state, cue, view, &mut EffectEmitter::new(&mut fx));
+                harvest_effects(fx, view.combat_ms, profile, &mut cue_queue, allow_seed_flag);
+            }
+        }
+
+        fn harvest_effects(
+            effects: impl IntoIterator<Item = WorldEffect>,
+            now_ms: u64,
+            profile: &mut UltimateChargeProfile,
+            cue_queue: &mut smallvec::SmallVec<[LocalCueEnum; 16]>,
+            allow_seed_flag: bool,
+        ) {
+            for fx in effects {
+                match fx {
+                    WorldEffect::RecoverSkillSp { sp_milli } if sp_milli > 0 => {
+                        profile.convertible_sp_gain_milli = profile
+                            .convertible_sp_gain_milli
+                            .saturating_add(sp_milli.min(i64::from(u32::MAX)) as u32);
+                    }
+                    WorldEffect::ReduceSlotComboCd { amount_ms, .. }
+                    | WorldEffect::ReduceSelfComboCd { amount_ms } => {
+                        profile.ally_combo_cd_reset_ms = profile
+                            .ally_combo_cd_reset_ms
+                            .saturating_add(amount_ms.min(u64::from(u32::MAX)) as u32);
+                    }
+                    WorldEffect::ScaleSelfComboCdRemaining { keep_ratio } if keep_ratio < 1.0 => {
+                        let est = ((1.0 - keep_ratio.clamp(0.0, 1.0)) * 10_000.0).round() as u32;
+                        profile.ally_combo_cd_reset_ms =
+                            profile.ally_combo_cd_reset_ms.saturating_add(est);
+                    }
+                    WorldEffect::ApplyArtsInfliction { .. }
+                    | WorldEffect::TriggerForcedArtsAnomaly { .. }
+                    | WorldEffect::ApplyPhysAnomaly { .. }
+                    | WorldEffect::AddBreakStacksDirectly { .. }
+                        if allow_seed_flag =>
+                    {
+                        profile.seeds_reaction_or_infliction = true;
+                    }
+                    WorldEffect::PhysicalControl { forced: true, .. } if allow_seed_flag => {
+                        profile.seeds_reaction_or_infliction = true;
+                    }
+                    WorldEffect::LockSelfEnergyGain { until_combat_ms } => {
+                        let dur = until_combat_ms
+                            .saturating_sub(now_ms)
+                            .min(u64::from(u32::MAX)) as u32;
+                        profile.self_energy_lock_ms = profile.self_energy_lock_ms.max(dur);
+                    }
+                    WorldEffect::ApplyBuff(req) => {
+                        let is_short_burst_buff = req.dur_combat_ms > 0
+                            && req.dur_combat_ms <= 15_000
+                            && ((matches!(req.stat, BuffStat::Amp)
+                                && matches!(
+                                    req.target,
+                                    BuffTarget::AllAllies | BuffTarget::OtherAllies
+                                ))
+                                || (matches!(
+                                    req.stat,
+                                    BuffStat::Vuln | BuffStat::IgnoreRes | BuffStat::BurstTaken
+                                ) && req.target == BuffTarget::Enemy));
+                        if is_short_burst_buff {
+                            let d = req.dur_combat_ms as u32;
+                            profile.short_burst_window_ms =
+                                Some(profile.short_burst_window_ms.map_or(d, |prev| prev.max(d)));
+                        }
+                    }
+                    WorldEffect::OpenField {
+                        dur_combat_ms,
+                        consume_on_plunge,
+                        ..
+                    } if dur_combat_ms > 0 && (consume_on_plunge || dur_combat_ms <= 15_000) => {
+                        let d = dur_combat_ms.min(u64::from(u32::MAX)) as u32;
+                        profile.short_burst_window_ms =
+                            Some(profile.short_burst_window_ms.map_or(d, |prev| prev.max(d)));
+                    }
+                    WorldEffect::ScheduleLocalCue { cue, .. }
+                    | WorldEffect::ScheduleNamedCue { cue, .. } => {
+                        // Push at front so FIFO order is preserved when popped from back.
+                        cue_queue.insert(0, cue);
+                    }
+                    WorldEffect::FinishNamedCue { effects, .. }
+                    | WorldEffect::WithPreservedCast { effects, .. } => {
+                        harvest_effects(effects, now_ms, profile, cue_queue, allow_seed_flag);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // 1. Resolve the Ultimate's own cues in chronological order.
+        let mut init_cues: smallvec::SmallVec<[LocalCueEnum; 8]> =
+            ult_mv.cues.iter().map(|(_, c)| c).collect();
+        init_cues.reverse();
+        drain_cues_and_effects(
+            kit,
+            &mut init_state,
+            view,
+            init_cues,
+            &mut profile,
+            !is_primary_carry,
+        );
+
+        // 2. Probe newly-unlocked 0-SP derived Battle / Pickup actions (e.g. Camille Hunt, Kay food).
+        for _ in 0..4 {
+            let mut post_moves = MoveList::default();
+            kit.describe_moves(&init_state, view, &mut post_moves);
+            let unlocked = post_moves.items.iter().copied().find(|m| {
+                m.block.is_none()
+                    && m.sp_cost_milli == 0
+                    && matches!(
+                        m.action,
+                        InstructionActionKind::Battle | InstructionActionKind::Pickup
+                    )
+                    && (m.derived_policy_key.is_some() || m.action == InstructionActionKind::Pickup)
+                    && !pre_unblocked_zero_sp.contains(&(m.form_id, m.action))
+            });
+            let Some(derived) = unlocked else {
+                break;
+            };
+            let mut dcues: smallvec::SmallVec<[LocalCueEnum; 8]> =
+                derived.cues.iter().map(|(_, c)| c).collect();
+            dcues.reverse();
+            let prev_state = init_state.clone();
+            drain_cues_and_effects(
+                kit,
+                &mut init_state,
+                view,
+                dcues,
+                &mut profile,
+                !is_primary_carry,
+            );
+            if init_state == prev_state {
+                break;
+            }
+        }
+
+        // 3. Probe charge-triggered reactive effects armed by the Ultimate (e.g. Pogranichnik 5x Oath).
+        let phys_fact = CombatFact::PhysAnomalyApplied {
+            source_slot: 0,
+            kind: PhysAnomalyKind::Break,
+            new_break_stacks: 1,
+            consumed_break_stacks: 0,
+            applied_cc: false,
+        };
+        for _ in 0..5 {
+            let prev_state = init_state.clone();
+            let mut fx = EffectList::new();
+            kit.on_fact(
+                &mut init_state,
+                &phys_fact,
+                view,
+                &mut EffectEmitter::new(&mut fx),
+            );
+            if fx.is_empty() && init_state == prev_state {
+                break;
+            }
+            let mut q = smallvec::SmallVec::new();
+            harvest_effects(fx, view.combat_ms, &mut profile, &mut q, !is_primary_carry);
+            if !q.is_empty() {
+                drain_cues_and_effects(
+                    kit,
+                    &mut init_state,
+                    view,
+                    q,
+                    &mut profile,
+                    !is_primary_carry,
+                );
+            }
+        }
+
+        // 4. Secondary conditional infliction check when target already holds 2 stacks of caster element
+        // (e.g. Fluorite Ult stacking or early bomb detonation).
+        if !is_primary_carry
+            && !profile.seeds_reaction_or_infliction
+            && panel.report.element.is_spell()
+        {
+            let stacked_view = make_view(Some((panel.report.element, 2)));
+            let mut alt_state = kit.initial_state(StartView { hot_start: false });
+            let mut alt_profile = Self::default();
+            let mut alt_cues: smallvec::SmallVec<[LocalCueEnum; 8]> =
+                ult_mv.cues.iter().map(|(_, c)| c).collect();
+            alt_cues.reverse();
+            drain_cues_and_effects(
+                kit,
+                &mut alt_state,
+                stacked_view,
+                alt_cues,
+                &mut alt_profile,
+                true,
+            );
+            if alt_profile.seeds_reaction_or_infliction {
+                profile.seeds_reaction_or_infliction = true;
+            }
+        }
+
+        profile
+    }
+}
 
 #[derive(Clone)]
 pub struct SquadSlotStatic {
@@ -19,6 +349,7 @@ pub struct SquadSlotStatic {
     pub finisher_mult: Option<f64>,
     pub plunge_elem: Elem,
     pub accepts_sp_convert: bool,
+    pub ult_charge_profile: UltimateChargeProfile,
 }
 
 impl SquadSlotStatic {
@@ -60,7 +391,7 @@ impl SquadSlotStatic {
             target_conduct_level: 0,
             target_frozen: false,
             target_corrupt: false,
-            secondary_aura: None,
+            secondary_auras: [crate::combat::operators::TargetAuraView::default(); 3],
             target_fracture: false,
             target_slowed: false,
             target_attachments: &[],
@@ -77,6 +408,11 @@ pub fn compile_squad_static(
     roles: &[(ResolvedRole, Option<RoleBadgeKey>)],
 ) -> Vec<SquadSlotStatic> {
     let catalog = &*CATALOG;
+    let slot0_elem = panels
+        .first()
+        .and_then(|p| p.as_ref())
+        .map(|p| p.report.element)
+        .unwrap_or(Elem::Physical);
     let mut out = Vec::with_capacity(4);
     for (idx, (input, opt_panel)) in squad_inputs.iter().zip(panels.iter()).take(4).enumerate() {
         let Some(panel) = opt_panel.as_ref() else {
@@ -92,8 +428,8 @@ pub fn compile_squad_static(
                 elite: input.elite,
                 potential: input.potential.min(5),
                 skill_levels: input.skill_levels,
-                wisd: panel.report.wisd_val,
-                will: panel.report.will_val,
+                wisd: panel.stance_attrs.0,
+                will: panel.stance_attrs.1,
             },
         );
         let (_, _, _, _, plunge_mult, atk_is_phys) =
@@ -104,6 +440,7 @@ pub fn compile_squad_static(
             cat_op.element
         };
         let accepts_sp_convert = kit.accepts_team_sp_convert();
+        let ult_charge_profile = UltimateChargeProfile::probe(&kit, panel, slot0_elem);
         let (role, role_badge) = roles
             .get(idx)
             .cloned()
@@ -121,6 +458,7 @@ pub fn compile_squad_static(
             finisher_mult: cat_op.finisher_mult(input.skill_levels[0]),
             plunge_elem,
             accepts_sp_convert,
+            ult_charge_profile,
         });
     }
     out
@@ -132,6 +470,7 @@ pub struct PreCompiledSlotTemplate {
     pub level: u8,
     pub operator_id: &'static str,
     pub kits_by_stance: Vec<(StanceId, CompiledKitEnum)>,
+    pub profiles_by_stance: Vec<(StanceId, UltimateChargeProfile)>,
     pub plunge_mult: f64,
     pub finisher_mult: Option<f64>,
     pub plunge_elem: Elem,
@@ -146,6 +485,15 @@ impl PreCompiledSlotTemplate {
             .find(|(sid, _)| *sid == stance_id)
             .map(|(_, k)| k)
             .unwrap_or(&self.kits_by_stance[0].1)
+    }
+
+    #[inline]
+    pub fn profile_for_stance(&self, stance_id: StanceId) -> UltimateChargeProfile {
+        self.profiles_by_stance
+            .iter()
+            .find(|(sid, _)| *sid == stance_id)
+            .map(|(_, p)| *p)
+            .unwrap_or(self.profiles_by_stance[0].1)
     }
 }
 
@@ -182,6 +530,7 @@ impl PreCompiledSquadTemplate {
             };
             let stances = query_operator_stances(panel.op_idx);
             let mut kits_by_stance = Vec::with_capacity(stances.len().max(1));
+            let mut profiles_by_stance = Vec::with_capacity(stances.len().max(1));
             if stances.is_empty() {
                 let kit = compile_discovered_kit(
                     panel.op_idx,
@@ -194,7 +543,9 @@ impl PreCompiledSquadTemplate {
                         will: 0,
                     },
                 );
+                let prof = UltimateChargeProfile::probe(&kit, panel, slot0_elem);
                 kits_by_stance.push((StanceId::Default, kit));
+                profiles_by_stance.push((StanceId::Default, prof));
             } else {
                 for st in stances {
                     let (probe_wisd, probe_will) = st.condition.probe_wisd_will();
@@ -209,7 +560,9 @@ impl PreCompiledSquadTemplate {
                             will: probe_will,
                         },
                     );
+                    let prof = UltimateChargeProfile::probe(&kit, panel, slot0_elem);
                     kits_by_stance.push((st.id, kit));
+                    profiles_by_stance.push((st.id, prof));
                 }
             }
 
@@ -226,6 +579,7 @@ impl PreCompiledSquadTemplate {
                 level: input.level.clamp(1, 90),
                 operator_id: cat_op.id.as_str(),
                 kits_by_stance,
+                profiles_by_stance,
                 plunge_mult,
                 finisher_mult: cat_op.finisher_mult(input.skill_levels[0]),
                 plunge_elem,
@@ -252,6 +606,7 @@ impl PreCompiledSquadTemplate {
             let role = explicit_roles[idx];
             let badge = resolve_slot_role_badge(panel, role);
             let kit = tmpl.kit_for_stance(panel.report.stance_id).clone();
+            let ult_charge_profile = tmpl.profile_for_stance(panel.report.stance_id);
             out.push(SquadSlotStatic {
                 slot: tmpl.slot,
                 level: tmpl.level,
@@ -264,6 +619,7 @@ impl PreCompiledSquadTemplate {
                 finisher_mult: tmpl.finisher_mult,
                 plunge_elem: tmpl.plunge_elem,
                 accepts_sp_convert: tmpl.accepts_sp_convert,
+                ult_charge_profile,
             });
         }
         out
@@ -280,6 +636,7 @@ impl PreCompiledSquadTemplate {
             && let Some(tmpl) = self.slots.get(slot_idx).and_then(|s| s.as_ref())
         {
             entry.kit = tmpl.kit_for_stance(panel.report.stance_id).clone();
+            entry.ult_charge_profile = tmpl.profile_for_stance(panel.report.stance_id);
         }
         entry.panel = panel;
     }

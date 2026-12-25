@@ -4,7 +4,8 @@ use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget,
     CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
     LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    StanceMetadata, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    hash_remain_bucket,
 };
 
 #[derive(Debug, PartialEq, Eq, Hash, Default)]
@@ -39,6 +40,7 @@ impl Clone for State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     BattleSwords(bool),
+    BattleWindup(bool),
     Lightning {
         enhanced: bool,
         level: u8,
@@ -178,6 +180,14 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn active_enhanced_stance(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+    ) -> Option<(&'static str, u64, bool)> {
+        (state.ult_expires_ms > now_ms).then_some(("zhuang_fangyi_ult", state.ult_expires_ms, false))
+    }
+
     fn initial_state(&self, _start: StartView) -> Self::State {
         State::default()
     }
@@ -267,7 +277,13 @@ impl OperatorKit for Kit {
             [(180, Cue::UltEnterForm)],
             ult_block,
         );
-        ult.cue_hint_key = "";
+        ult.cue_hint_key = "zhuang_enhanced_stance";
+        ult.opens_enhanced_stance = Some(StanceMetadata {
+            stance_key: "zhuang_fangyi_ult",
+            duration_combat_ms: self.ult_dur_ms as u32,
+            takes_forced_control: false,
+            has_auto_finisher: false,
+        });
         out.push(ult);
     }
 
@@ -280,10 +296,14 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleSwords(was_free) => {
-                let in_ult = state.ult_expires_ms > view.combat_ms;
                 if was_free {
                     state.free_battle_ready = false;
                 }
+                self.amplify(0, 0, fx);
+                fx.schedule_cue(240, Cue::BattleWindup(was_free));
+            }
+            Cue::BattleWindup(was_free) => {
+                let in_ult = state.ult_expires_ms > view.combat_ms;
                 let level = if was_free {
                     0
                 } else {
@@ -324,12 +344,11 @@ impl OperatorKit for Kit {
                 // Oldest swords strike first. A sword may expire during the windup.
                 state.sword_expiries.sort_unstable();
                 let count = state.sword_expiries.iter().fold(0u8, |index, &end| {
-                    index + u8::from(end > view.combat_ms + lightning_delay(index))
+                    index + u8::from(end > view.combat_ms + lightning_windup_delay(index))
                 });
-                self.amplify(0, 0, fx);
                 for index in 0..count {
                     fx.schedule_cue(
-                        lightning_delay(index),
+                        lightning_windup_delay(index),
                         Cue::Lightning {
                             enhanced: in_ult,
                             level,
@@ -366,7 +385,6 @@ impl OperatorKit for Kit {
                 if !enhanced {
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.usp_per_sword * 1000.0) as i64,
-                        flat: false,
                         source: EnergySourceTag::Battle,
                     });
                 } else if last {
@@ -417,7 +435,6 @@ impl OperatorKit for Kit {
                 if !in_ult {
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (usp * 1000.0) as i64,
-                        flat: false,
                         source: EnergySourceTag::Combo,
                     });
                 }
@@ -539,6 +556,10 @@ impl State {
 
 fn lightning_delay(index: u8) -> u64 {
     320 + 60 * u64::from(index)
+}
+
+fn lightning_windup_delay(index: u8) -> u64 {
+    80 + 60 * u64::from(index)
 }
 
 impl Kit {

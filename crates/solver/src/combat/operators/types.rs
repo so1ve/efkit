@@ -51,6 +51,7 @@ pub enum TargetScope {
     PrimaryOnly,
     SecondaryOnly,
     AllTargets,
+    UpTo(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -96,8 +97,16 @@ pub enum EnergySourceTag {
     Battle,
     Combo,
     SpConvert,
+    TalentScaled,
     TalentFlat,
     TacticalItem,
+}
+
+impl EnergySourceTag {
+    #[inline]
+    pub const fn is_flat(self) -> bool {
+        matches!(self, Self::TalentFlat | Self::TacticalItem)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -248,6 +257,7 @@ pub struct ActiveFieldInstance {
     pub key: &'static str,
     pub visual_tag: &'static str,
     pub consume_on_plunge: bool,
+    pub plunge_policy_key: Option<&'static str>,
     pub cast_kind: HitSkillKind,
     pub cast_bonus: Option<(&'static str, f64)>,
     pub weapon_stacks: u8,
@@ -607,7 +617,7 @@ pub struct WorldView<'a> {
     pub target_conduct_level: u8,
     pub target_frozen: bool,
     pub target_corrupt: bool,
-    pub secondary_aura: Option<TargetAuraView>,
+    pub secondary_auras: [TargetAuraView; 3],
     pub target_fracture: bool,
     pub target_slowed: bool,
     pub target_attachments: &'a [TargetAttachment],
@@ -632,21 +642,25 @@ impl<'a> WorldView<'a> {
         self.target_count.saturating_sub(1)
     }
 
+    #[inline]
+    pub fn secondaries(&self) -> &[TargetAuraView] {
+        let n = usize::from(self.extra_target_count()).min(3);
+        &self.secondary_auras[..n]
+    }
+
     /// Total arts infliction stacks matching `elem` across primary and secondary targets.
     #[inline]
-    pub const fn total_inflict_stacks_matching(&self, elem: Elem) -> u8 {
-        let primary = match self.target_inflict_elem {
+    pub fn total_inflict_stacks_matching(&self, elem: Elem) -> u8 {
+        let mut total = match self.target_inflict_elem {
             Some(e) if e as u8 == elem as u8 => self.target_inflict_stacks,
             _ => 0,
         };
-        let secondary_per = match self.secondary_aura {
-            Some(sec) => match sec.inflict_elem {
-                Some(e) if e as u8 == elem as u8 => sec.inflict_stacks,
-                _ => 0,
-            },
-            None => 0,
-        };
-        primary.saturating_add(secondary_per.saturating_mul(self.extra_target_count()))
+        for sec in self.secondaries() {
+            if sec.inflict_elem.is_some_and(|e| e as u8 == elem as u8) {
+                total = total.saturating_add(sec.inflict_stacks);
+            }
+        }
+        total
     }
 
     #[inline]
@@ -732,6 +746,107 @@ pub enum MoveTacticalRole {
     PlungeEnabler,
     /// Completes a chain whose first derived press spent its per-round allowance.
     ChainContinuation,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FinalStrikeCapability(pub u8);
+
+impl FinalStrikeCapability {
+    pub const NONE: Self = Self(0);
+    pub const DEALS_POISE: Self = Self(1 << 0);
+    pub const CONSUMES_FIRE_INFLICTION: Self = Self(1 << 1);
+    pub const APPLIES_CRYST_INFLICTION: Self = Self(1 << 2);
+
+    #[inline]
+    pub const fn contains(self, flag: Self) -> bool {
+        (self.0 & flag.0) == flag.0
+    }
+
+    #[inline]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub fn can_satisfy_combo_trigger(
+        self,
+        trigger: ComboTriggerKind,
+        view: &WorldView<'_>,
+    ) -> bool {
+        match trigger {
+            ComboTriggerKind::FinalStrike => true,
+            ComboTriggerKind::FinalStrikeCleanTarget => {
+                view.target_inflict_stacks == 0
+                    && view.target_break_stacks == 0
+                    && !view.target_burning
+                    && view.target_conduct_level == 0
+                    && !view.target_frozen
+                    && !view.target_corrupt
+                    && !view.target_fracture
+            }
+            ComboTriggerKind::FinalStrikeFrozenTarget => view.target_frozen,
+            ComboTriggerKind::FinalStrikePulseInflict => {
+                view.target_inflict_elem == Some(Elem::Pulse) && view.target_inflict_stacks > 0
+            }
+            ComboTriggerKind::FinalStrikePulseInflictOrConduct => {
+                (view.target_inflict_elem == Some(Elem::Pulse) && view.target_inflict_stacks > 0)
+                    || view.target_conduct_level > 0
+            }
+            ComboTriggerKind::FinalStrikePhysVulnOrFracture => {
+                view.target_fracture || view.target_has_vuln(Elem::Physical)
+            }
+            ComboTriggerKind::FireInflictConsumed
+            | ComboTriggerKind::CrystOrFireInflictConsumed => {
+                self.contains(Self::CONSUMES_FIRE_INFLICTION)
+                    && view.total_inflict_stacks_matching(Elem::Fire) > 0
+            }
+            ComboTriggerKind::ArtsInflictOrAnomalyOrCrystalConsumed => {
+                (self.contains(Self::CONSUMES_FIRE_INFLICTION)
+                    && view.total_inflict_stacks_matching(Elem::Fire) > 0)
+                    || (self.contains(Self::APPLIES_CRYST_INFLICTION)
+                        && view.target_inflict_elem.is_some_and(|e| e != Elem::Cryst)
+                        && view.target_inflict_stacks > 0)
+            }
+            ComboTriggerKind::ArtsInflictApplied
+            | ComboTriggerKind::ArtsInflictOnFocus
+            | ComboTriggerKind::ArtsInflictOrBreakOnFocus
+            | ComboTriggerKind::CrystInflictOrSpellBurst => {
+                self.contains(Self::APPLIES_CRYST_INFLICTION)
+            }
+            ComboTriggerKind::TargetCrystOrNaturalTwoStacks
+            | ComboTriggerKind::NaturalOrTwoArtsInflict => {
+                self.contains(Self::APPLIES_CRYST_INFLICTION)
+                    && view.target_inflict_elem == Some(Elem::Cryst)
+                    && view.target_inflict_stacks >= 1
+            }
+            ComboTriggerKind::TargetCrystThreeStacks => {
+                self.contains(Self::APPLIES_CRYST_INFLICTION)
+                    && view.target_inflict_elem == Some(Elem::Cryst)
+                    && view.target_inflict_stacks >= 2
+            }
+            ComboTriggerKind::ArtsAnomalyApplied | ComboTriggerKind::TargetFrozen => {
+                self.contains(Self::APPLIES_CRYST_INFLICTION)
+                    && view.target_inflict_elem.is_some_and(|e| e != Elem::Cryst)
+                    && view.target_inflict_stacks > 0
+            }
+            ComboTriggerKind::TargetStaggered => self.contains(Self::DEALS_POISE),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MoveExecutionLocus {
+    #[default]
+    Caster,
+    ActiveControllerFootwork,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StanceMetadata {
+    pub stance_key: &'static str,
+    pub duration_combat_ms: u32,
+    pub takes_forced_control: bool,
+    pub has_auto_finisher: bool,
 }
 
 #[derive(Clone, Copy, Debug)]

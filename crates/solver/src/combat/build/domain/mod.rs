@@ -5,7 +5,8 @@ mod sensitivity;
 
 pub use self::candidates::{
     EQUIP_VEC_DIMS, EquipTupleQuery, SlotChargeEnvelope, SlotEquipUniverse, count_charge_pieces,
-    enumerate_equip_tuples_for_suit, enumerate_weapon_candidates, panel_satisfies_suit_lock,
+    enumerate_equip_tuples_for_suit, enumerate_weapon_candidates, panel_satisfies_suit_constraint,
+    panel_satisfies_suit_lock,
 };
 pub use self::hill_climb::{HillClimbCtx, hill_climb_equips_exact};
 pub use self::sensitivity::{ShortlistQuery, rank_stat_potions, score_panel_with_sensitivity};

@@ -186,7 +186,7 @@ impl OperatorKit for Kit {
             Cue::ComboRiver => {
                 fx.emit(WorldEffect::PhysicalControl {
                     kind: super::PhysicalControl::Launch,
-                    duration_ms: 0,
+                    duration_ms: super::DEFAULT_LAUNCH_AIRBORNE_MS,
                     forced: false,
                     from_battle: false,
                 });
@@ -200,7 +200,6 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::DealHit(hit));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }

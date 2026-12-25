@@ -184,7 +184,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::PhysicalControl {
                     kind: super::PhysicalControl::Launch,
                     forced: true,
-                    duration_ms: 0,
+                    duration_ms: super::DEFAULT_LAUNCH_AIRBORNE_MS,
                     from_battle: false,
                 });
                 let mult = if frozen_at_impact {
@@ -201,7 +201,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -220,7 +219,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::PhysicalControl {
                         kind: super::PhysicalControl::Launch,
                         forced: true,
-                        duration_ms: 0,
+                        duration_ms: super::DEFAULT_LAUNCH_AIRBORNE_MS,
                         from_battle: false,
                     });
                 }
@@ -251,8 +250,7 @@ impl OperatorKit for Kit {
                 state.freeze_ready_ms = view.combat_ms + 1000;
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: 5000,
-                    flat: false,
-                    source: EnergySourceTag::TalentFlat,
+                    source: EnergySourceTag::TalentScaled,
                 });
             }
             fx.emit(WorldEffect::OpenComboOpportunity {

@@ -74,75 +74,168 @@ impl<const N: usize> FixedStacks<N> {
     }
 }
 
-/// Fixed-size 10-slot deterministic weighted stack tracker (supports fractional expected crit
-/// weights in milli-units while remaining `Copy`, `Eq`, `Hash`, and 60 bytes).
+/// Fixed-size 9-bucket batched weighted stack tracker (`Copy`, `Eq`, `Hash`, 64 bytes).
+/// Merges same-expiry identical-probability hits into a single bucket (supporting multi-segment
+/// hits like 20+ segment Ultimates losslessly) and merges the closest adjacent buckets on
+/// overflow instead of truncating unexpired stacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub struct WeightedStacks10 {
-    expiries_ms: [u32; 10],
-    weights_milli: [u16; 10],
+pub struct WeightedStacks {
+    expiries_ms: [u32; 9],
+    weights_milli: [u16; 9],
+    counts: [u8; 9],
 }
 
-impl WeightedStacks10 {
-    #[inline]
-    pub(super) fn weighted_stacks(&self, now_ms: u64, max_stacks: u8) -> f64 {
+impl WeightedStacks {
+    fn capped_distribution(&self, now_ms: u64, cap: usize) -> [f64; 6] {
+        debug_assert!(cap <= 5);
         let now = clamp_ms(now_ms);
-        let mut sum_milli: u32 = 0;
-        for (&exp, &w) in self.expiries_ms.iter().zip(self.weights_milli.iter()) {
-            if exp > now {
-                sum_milli += w as u32;
+        let mut probs = [0.0_f64; 6];
+        probs[0] = 1.0;
+        let mut total_trials = 0usize;
+        for i in 0..9 {
+            let count = usize::from(self.counts[i]);
+            if self.expiries_ms[i] <= now || count == 0 {
+                continue;
+            }
+            let p = (f64::from(self.weights_milli[i]) / 1000.0).clamp(0.0, 1.0);
+            if p >= 1.0 - 1e-9 {
+                let shift = count.min(cap);
+                if shift > 0 {
+                    let mut top = 0.0;
+                    for &v in &probs[cap.saturating_sub(shift)..=cap] {
+                        top += v;
+                    }
+                    for n in (shift..cap).rev() {
+                        probs[n] = probs[n - shift];
+                    }
+                    for v in &mut probs[..shift.min(cap)] {
+                        *v = 0.0;
+                    }
+                    probs[cap] = top;
+                }
+                total_trials += count;
+                if probs[cap] >= 1.0 - 1e-12 {
+                    break;
+                }
+                continue;
+            }
+            let q = 1.0 - p;
+            for _ in 0..count {
+                total_trials += 1;
+                let upper = total_trials.min(cap);
+                if upper == cap {
+                    probs[cap] += probs[cap - 1] * p;
+                    for n in (1..cap).rev() {
+                        probs[n] = probs[n] * q + probs[n - 1] * p;
+                    }
+                } else {
+                    for n in (1..=upper).rev() {
+                        probs[n] = probs[n] * q + probs[n - 1] * p;
+                    }
+                }
+                probs[0] *= q;
             }
         }
-        let cap_milli = (max_stacks as u32) * 1000;
-        (sum_milli.min(cap_milli) as f64) / 1000.0
+        probs
+    }
+
+    #[inline]
+    pub(super) fn expected_and_full(&self, now_ms: u64, max_stacks: u8) -> (f64, f64) {
+        let cap = usize::from(max_stacks.min(5));
+        if cap == 0 {
+            return (0.0, 0.0);
+        }
+        let probs = self.capped_distribution(now_ms, cap);
+        let expected: f64 = (1..=cap).map(|k| (k as f64) * probs[k]).sum();
+        (expected, probs[cap])
+    }
+
+    #[inline]
+    pub(super) fn weighted_stacks(&self, now_ms: u64, max_stacks: u8) -> f64 {
+        self.expected_and_full(now_ms, max_stacks).0
     }
 
     // Probability of at least five successes, separate from the expected attack stacks.
+    #[inline]
     pub(super) fn full_probability(&self, now_ms: u64) -> f64 {
-        let mut probabilities = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-        let mut count = 0;
-        for (&expiry, &weight) in self.expiries_ms.iter().zip(&self.weights_milli) {
-            if expiry <= clamp_ms(now_ms) {
-                continue;
-            }
-            let p = f64::from(weight) / 1000.0;
-            count += 1;
-            for n in (1..=count.min(5)).rev() {
-                let moved = probabilities[n - 1] * p;
-                probabilities[n] += moved;
-                probabilities[n - 1] -= moved;
-            }
-        }
-        probabilities[5]
+        self.capped_distribution(now_ms, 5)[5]
     }
 
-    pub(super) fn add_weighted_stack(&mut self, now_ms: u64, expires_ms: u64, weight: f64) {
-        let w_milli = (weight * 1000.0).round() as u16;
-        if w_milli == 0 {
+    pub(super) fn add_weighted_batch(
+        &mut self,
+        now_ms: u64,
+        expires_ms: u64,
+        weight: f64,
+        count: u8,
+    ) {
+        let w_milli = (weight.clamp(0.0, 1.0) * 1000.0).round() as u16;
+        if w_milli == 0 || count == 0 {
             return;
         }
         let now = clamp_ms(now_ms);
         let exp = clamp_ms(expires_ms);
         let mut active = 0usize;
-        for i in 0..10 {
+        for i in 0..9 {
             let cur = self.expiries_ms[i];
-            if cur > now {
+            if cur > now && self.counts[i] > 0 {
                 self.expiries_ms[active] = cur;
                 self.weights_milli[active] = self.weights_milli[i];
+                self.counts[active] = self.counts[i];
                 active += 1;
             }
         }
-        if active < 10 {
-            self.expiries_ms[active] = exp;
-            self.weights_milli[active] = w_milli;
-            active += 1;
-        } else {
-            self.expiries_ms.copy_within(1..10, 0);
-            self.weights_milli.copy_within(1..10, 0);
-            self.expiries_ms[9] = exp;
-            self.weights_milli[9] = w_milli;
+        for i in 0..active {
+            if self.expiries_ms[i] == exp && self.weights_milli[i] == w_milli {
+                self.counts[i] = self.counts[i].saturating_add(count);
+                self.expiries_ms[active..9].fill(0);
+                self.weights_milli[active..9].fill(0);
+                self.counts[active..9].fill(0);
+                return;
+            }
         }
-        self.expiries_ms[active..10].fill(0);
-        self.weights_milli[active..10].fill(0);
+        if active == 9 {
+            // Merge the two closest-expiry active buckets instead of dropping active stacks.
+            let mut best_i = 0usize;
+            let mut best_key = (u32::MAX, 2u8);
+            for i in 0..8 {
+                let gap = self.expiries_ms[i + 1].saturating_sub(self.expiries_ms[i]);
+                let diff_w = u8::from(self.weights_milli[i] != self.weights_milli[i + 1]);
+                let key = (gap, diff_w);
+                if key < best_key {
+                    best_key = key;
+                    best_i = i;
+                }
+            }
+            let n1 = u32::from(self.counts[best_i]);
+            let n2 = u32::from(self.counts[best_i + 1]);
+            let n_sum = n1 + n2;
+            let merged_exp = ((u64::from(self.expiries_ms[best_i]) * u64::from(n1)
+                + u64::from(self.expiries_ms[best_i + 1]) * u64::from(n2))
+                / u64::from(n_sum)) as u32;
+            let merged_w = ((u32::from(self.weights_milli[best_i]) * n1
+                + u32::from(self.weights_milli[best_i + 1]) * n2
+                + n_sum / 2)
+                / n_sum)
+                .min(1000) as u16;
+            self.expiries_ms[best_i] = merged_exp;
+            self.weights_milli[best_i] = merged_w;
+            self.counts[best_i] = n_sum.min(255) as u8;
+            self.expiries_ms.copy_within(best_i + 2..9, best_i + 1);
+            self.weights_milli.copy_within(best_i + 2..9, best_i + 1);
+            self.counts.copy_within(best_i + 2..9, best_i + 1);
+            active = 8;
+        }
+        let pos = self.expiries_ms[..active].partition_point(|&e| e <= exp);
+        self.expiries_ms.copy_within(pos..active, pos + 1);
+        self.weights_milli.copy_within(pos..active, pos + 1);
+        self.counts.copy_within(pos..active, pos + 1);
+        self.expiries_ms[pos] = exp;
+        self.weights_milli[pos] = w_milli;
+        self.counts[pos] = count;
+        active += 1;
+        self.expiries_ms[active..9].fill(0);
+        self.weights_milli[active..9].fill(0);
+        self.counts[active..9].fill(0);
     }
 }
 
@@ -172,7 +265,7 @@ pub enum WeaponLocalState {
         fury_until_ms: u32,
     },
     ArtzyTyrannical {
-        stacks: WeightedStacks10,
+        stacks: WeightedStacks,
         icd_until_ms: u32,
     },
     NightDebut {
@@ -286,7 +379,7 @@ pub enum SuitLocalState {
         extra_until_ms: u32,
     },
     MiSecurity {
-        stacks: WeightedStacks10,
+        stacks: WeightedStacks,
     },
 }
 
@@ -309,7 +402,7 @@ impl SuitLocalState {
                 extra_until_ms: 0,
             },
             SuitProcKind::MiSecurity => Self::MiSecurity {
-                stacks: WeightedStacks10::default(),
+                stacks: WeightedStacks::default(),
             },
             _ => Self::None,
         }
@@ -331,6 +424,24 @@ mod tests {
             std::mem::size_of::<SuitLocalState>() <= 72,
             "SuitLocalState grew to {} bytes",
             std::mem::size_of::<SuitLocalState>()
+        );
+    }
+
+    #[test]
+    fn weighted_stacks_keeps_all_twenty_same_time_crit_hits_without_truncating() {
+        let mut ws = WeightedStacks::default();
+        for _ in 0..20 {
+            ws.add_weighted_batch(240, 5_240, 0.10, 1);
+        }
+        let (expected, full_prob) = ws.expected_and_full(240, 5);
+        // Binomial(n=20, p=0.10): E[min(S, 5)] = 1.986026..., P(S >= 5) = 0.043174...
+        assert!(
+            (expected - 1.986_026).abs() < 1e-3,
+            "expected ~1.986 capped stacks from 20 hits @ 10% crit, got {expected}"
+        );
+        assert!(
+            (full_prob - 0.043_174).abs() < 1e-4,
+            "expected ~4.3174% full-stack prob from 20 hits @ 10% crit, got {full_prob}"
         );
     }
 }

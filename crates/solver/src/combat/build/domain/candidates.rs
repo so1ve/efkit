@@ -751,28 +751,18 @@ pub fn candidate_relevant_suits(
         }
     }
 
+    let deals_phys = deals_physical_damage(op);
     let mut out: Vec<Option<&'static str>> = Vec::with_capacity(catalog.active_suit_ids.len() + 1);
     for sid in &catalog.active_suit_ids {
-        let keep = match sid.as_str() {
-            "suit_generaltype" => false,
-            "suit_heal01" => role == ResolvedRole::PureSupport,
-            "suit_usp02" | "suit_atb01" => role != ResolvedRole::PrimaryCore,
-            "suit_phy01" | "suit_poise01" | "suit_crush_fracture" => deals_physical_damage(op),
-            "suit_fire_natr01" => {
-                matches!(op.element, Elem::Fire | Elem::Natural)
-                    || role == ResolvedRole::PureSupport
-            }
-            "suit_pulse_cryst01" => {
-                matches!(op.element, Elem::Pulse | Elem::Cryst) || role == ResolvedRole::PureSupport
-            }
-            _ => true,
-        };
-        if keep {
+        if crate::combat::equipment::suits::suit_id_matches_candidate_profile(
+            sid, op.element, deals_phys, role,
+        ) {
             out.push(Some(sid.as_str()));
         }
     }
-    if out.is_empty() && catalog.raw.suits.contains_key("suit_generaltype") {
-        out.push(Some("suit_generaltype"));
+    let starter = crate::combat::equipment::suits::starter_suit_id();
+    if out.is_empty() && catalog.raw.suits.contains_key(starter) {
+        out.push(Some(starter));
     }
     out.push(None);
     out
@@ -805,6 +795,20 @@ fn locked_suit(slot: &SlotLoadoutInput) -> Option<&str> {
 
 pub fn panel_satisfies_suit_lock(slot: &SlotLoadoutInput, panel: &CompiledSlotPanel) -> bool {
     satisfies_suit_lock(slot, panel.report.active_suit_id.as_deref())
+}
+
+/// Checks whether `panel` satisfies `slot`'s suit constraints.
+/// Starter suits are excluded when generating new equipment tuples, while
+/// unchanged existing equips remain legal unless an explicit suit lock forbids them.
+pub fn panel_satisfies_suit_constraint(
+    slot: &SlotLoadoutInput,
+    panel: &CompiledSlotPanel,
+    equips_unchanged: bool,
+) -> bool {
+    if equips_unchanged && locked_suit(slot).is_none() {
+        return true;
+    }
+    panel_satisfies_suit_lock(slot, panel)
 }
 
 #[inline]
@@ -840,7 +844,9 @@ pub(super) fn active_suit_of_indices(idx: [u16; 4]) -> Option<&'static str> {
 #[inline]
 pub(super) fn satisfies_suit_lock(slot: &SlotLoadoutInput, active_suit: Option<&str>) -> bool {
     match locked_suit(slot) {
-        None => active_suit != Some("suit_generaltype"),
+        None => {
+            active_suit.is_none_or(|sid| !crate::combat::equipment::suits::is_starter_suit_id(sid))
+        }
         Some("scatter" | "__scatter__") => active_suit.is_none(),
         Some(lsid) => active_suit == Some(lsid),
     }
@@ -1011,8 +1017,11 @@ impl SlotEquipUniverse {
             if is_fully_locked || slot.equip_locked.contains(&true) {
                 let panel = compute_single_slot_panel(&trial, team_auras)?;
                 if panel.report.stance_id == stance
-                    && ((gear_scope == GearScope::LockedOnly && locked_suit.is_none())
-                        || panel_satisfies_suit_lock(&trial, &panel))
+                    && panel_satisfies_suit_constraint(
+                        &trial,
+                        &panel,
+                        gear_scope == GearScope::LockedOnly,
+                    )
                 {
                     if panel.report.ult_charge_eff > max_eff {
                         max_eff = panel.report.ult_charge_eff;

@@ -10,9 +10,10 @@ pub use crate::combat::build::domain::SlotChargeEnvelope;
 use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::engine::world::{NATURAL_SP_PER_COMBAT_MS, SquadSlotStatic};
 use crate::combat::operators::{MoveBlock, MoveDescriptor, MoveList, MoveTacticalRole, StartView};
-use crate::combat::plan::ultimate_can_cycle_in_charge_loop;
+use crate::combat::plan::{slot_can_accelerate_mid_charge, slot_dual_purpose_lead_in_ms};
 
-pub(in crate::combat::plan) const BURST_LEAD_IN_MIN_PRIMARY_PROGRESS: f64 = 0.45;
+pub(in crate::combat::plan) const BURST_LEAD_IN_MIN_PRIMARY_PROGRESS: f64 = 0.50;
+pub(in crate::combat::plan) const MAX_INFLIGHT_PROBE_MS: u64 = 3_500;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SynthesizedProgram {
@@ -71,6 +72,7 @@ pub(super) struct ChargeBeamNode<'a> {
     pub stepper: SimStepper<'a>,
     pub steps: Vec<RawActionStep>,
     pub potential_score: f64,
+    pub link_waste_penalty: f64,
     pub progress_bucket: u8,
     pub low_charge_viable: bool,
     pub participation_score: u8,
@@ -102,6 +104,7 @@ pub(super) struct RolloutCtx<'a> {
     pub beam_width: usize,
     pub max_burst_steps: usize,
     pub allowed_ult_mask: u8,
+    pub allow_inflight_combo_ult: bool,
     pub envelopes: &'a [SlotChargeEnvelope; 4],
     pub calib: &'a SquadPotentialCalibration,
     pub policy_map: &'a FxHashMap<&'a str, DerivedMovePolicyMode>,
@@ -270,8 +273,8 @@ pub(in crate::combat::plan) fn primary_core_max_progress(
 ) -> f64 {
     let progress = |i: usize| {
         let sw = &stepper.world.active_slots()[i];
-        let energy = sw.spend_acc.start_milli
-            + sw.spend_acc.flat_milli
+        let energy = i64::from(sw.spend_acc.start_milli)
+            + i64::from(sw.spend_acc.flat_milli)
             + (sw.spend_acc.total_base_milli() as f64 * envelopes[i].max_eff).round() as i64;
         (energy as f64 / sw.ult_cost_milli.max(1) as f64).clamp(0.0, 1.0)
     };
@@ -284,16 +287,314 @@ pub(in crate::combat::plan) fn primary_core_max_progress(
         .unwrap_or_else(|| progress(0))
 }
 
-pub(super) fn allows_burst_ultimate(
+pub(super) fn allows_burst_ultimate(stepper: &SimStepper<'_>, slot_idx: usize) -> bool {
+    let slot = &stepper.squad()[slot_idx];
+    if stepper.scenario() != ScenarioMode::Sustained || slot.role == ResolvedRole::PrimaryCore {
+        return true;
+    }
+    let sw = &stepper.world.active_slots()[slot_idx];
+    let max_eff = stepper
+        .world
+        .virtual_max_charge_eff
+        .map_or(slot.panel.report.ult_charge_eff, |arr| arr[slot_idx]);
+    let open_ok = current_open_interval_req_eff(stepper, slot_idx) <= max_eff + 1e-4;
+    if sw.stats.ult_casts == 0 {
+        open_ok
+    } else {
+        (slot_can_accelerate_mid_charge(slot) || slot_dual_purpose_lead_in_ms(slot).is_some())
+            && stepper.world.clock.combat_ms >= sw.ult_cd_until_ms
+            && open_ok
+    }
+}
+
+const IMMEDIATE_INFLIGHT_ULT_MS: u64 = 450;
+
+pub(super) fn allows_burst_ultimate_with_probes(
+    stepper: &SimStepper<'_>,
+    probes: [Option<&SimStepper<'_>>; 3],
+    slot_idx: usize,
+    immediate_ult_max_3pc_eff: Option<f64>,
+) -> bool {
+    if allows_burst_ultimate(stepper, slot_idx) {
+        return true;
+    }
+    let Some(max_3pc_eff) = immediate_ult_max_3pc_eff else {
+        return false;
+    };
+    let deadline_ms = stepper
+        .world
+        .clock
+        .combat_ms
+        .saturating_add(IMMEDIATE_INFLIGHT_ULT_MS);
+    probes
+        .into_iter()
+        .flatten()
+        .filter(|pr| pr.world.clock.combat_ms <= deadline_ms)
+        .any(|pr| {
+            allows_burst_ultimate(pr, slot_idx)
+                && (pr.scenario() != ScenarioMode::Sustained
+                    || pr.squad()[slot_idx].role == ResolvedRole::PrimaryCore
+                    || current_open_interval_req_eff(pr, slot_idx) <= max_3pc_eff + 1e-4)
+        })
+}
+
+pub(in crate::combat::plan) fn has_unclosed_energy_locked_p2(
+    stepper: &SimStepper<'_>,
+    move_scratch: &mut MoveList,
+) -> bool {
+    let now = stepper.world.clock.combat_ms;
+    let n = stepper.squad().len().min(4);
+    for i in 0..n {
+        if stepper.world.active_slots()[i].energy_lock_until_ms <= now {
+            continue;
+        }
+        stepper.describe_slot_moves(i, false, move_scratch);
+        if move_scratch
+            .items
+            .iter()
+            .any(|m| m.action == InstructionActionKind::UltimateP2 && m.block.is_none())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn slot_charge_checkpoint_fulfilled(
     stepper: &SimStepper<'_>,
     slot_idx: usize,
-    mv: &MoveDescriptor,
+    max_eff: f64,
 ) -> bool {
+    if current_open_interval_req_eff(stepper, slot_idx) <= max_eff + 1e-4 {
+        return true;
+    }
+    let Some(sw) = stepper.world.slot(slot_idx) else {
+        return false;
+    };
+    if sw.stats.ult_casts == 0 || stepper.world.slot_peak_required_eff(slot_idx) > max_eff + 1e-4 {
+        return false;
+    }
     let slot = &stepper.squad()[slot_idx];
-    stepper.scenario() != ScenarioMode::Sustained
-        || slot.role == ResolvedRole::PrimaryCore
-        || stepper.world.active_slots()[slot_idx].stats.ult_casts == 0
-        || ultimate_can_cycle_in_charge_loop(slot, mv)
+    if slot_can_accelerate_mid_charge(slot) || slot.role == ResolvedRole::PrimaryCore {
+        return true;
+    }
+    let now = stepper.world.clock.combat_ms;
+    slot_dual_purpose_lead_in_ms(slot).is_some()
+        && stepper
+            .world
+            .buffs
+            .iter()
+            .any(|b| usize::from(b.owner_slot) == slot_idx && b.expires_combat_ms > now + 3_500)
+}
+
+pub(super) fn controller_final_strike_unlocks_combo(
+    stepper: &SimStepper<'_>,
+    slot_idx: usize,
+    block: Option<MoveBlock>,
+) -> bool {
+    if stepper.world.combo_cd_remain_ms(slot_idx) > 2_500 {
+        return false;
+    }
+    let trigger = match block {
+        Some(MoveBlock::MissingComboPrompt {
+            unlock_by_final_strikes: 0,
+            trigger,
+        }) => trigger,
+        Some(MoveBlock::NeedsTargetState { .. }) => stepper.squad()[slot_idx].kit.combo_trigger(),
+        _ => return false,
+    };
+    if trigger == crate::combat::api::ComboTriggerKind::TargetStaggered {
+        let t = &stepper.world.target;
+        if t.stagger_until_ms <= stepper.world.clock.combat_ms
+            && (t.poise_max <= 0.0 || t.poise_current + 28.0 < t.poise_max)
+        {
+            return false;
+        }
+    }
+    stepper.controller_final_strike_can_trigger(trigger)
+}
+
+pub(super) fn preferred_controller_switch_targets(
+    stepper: &SimStepper<'_>,
+    probes: [Option<&SimStepper<'_>>; 3],
+    steps: &[RawActionStep],
+) -> smallvec::SmallVec<[u8; 2]> {
+    let mut out = smallvec::SmallVec::new();
+    let squad = stepper.squad();
+    let n = squad.len().min(4);
+    if n <= 1 || stepper.world.forced_controller_lock_remain_ms() > 0 {
+        return out;
+    }
+    let now = stepper.world.clock.combat_ms;
+    let cur_ctrl = stepper.world.current_controller_slot() as usize;
+    if stepper
+        .world
+        .slot_active_enhanced_stance(cur_ctrl, squad)
+        .is_some_and(|(_, until, _)| until > now.saturating_add(1_200))
+    {
+        return out;
+    }
+
+    // 1. Immediate switch to an off-controller operator who activated (or has an in-flight cue
+    //    activating) an enhanced-basic stance without forced control.
+    let stance_target = stepper
+        .off_controller_enhanced_stance_slot()
+        .filter(|&idx| {
+            stepper
+                .world
+                .slot_active_enhanced_stance(idx as usize, squad)
+                .is_some_and(|(_, until, _)| until > now.saturating_add(1_500))
+        })
+        .or_else(|| {
+            probes.into_iter().flatten().find_map(|pr| {
+                pr.off_controller_enhanced_stance_slot().filter(|&idx| {
+                    usize::from(idx) != cur_ctrl
+                        && pr
+                            .world
+                            .slot_active_enhanced_stance(idx as usize, squad)
+                            .is_some_and(|(_, until, forced)| {
+                                !forced && until > pr.world.clock.combat_ms.saturating_add(1_500)
+                            })
+                })
+            })
+        });
+    if let Some(target) = stance_target {
+        if usize::from(target) != cur_ctrl && stepper.can_switch_controller_to(target as usize) {
+            out.push(target);
+        }
+        return out;
+    }
+
+    // 2. After a forced takeover or temporary switch expires, allow switching back to the
+    //    base/primary basic-attack controller or an ally with active Final Strike synergy.
+    let base_ctrl = stepper.world.base_controller_slot;
+    if cur_ctrl == usize::from(base_ctrl) {
+        return out;
+    }
+    let recent_switch = steps.iter().rev().take(6).any(|s| {
+        s.action == InstructionActionKind::SwitchController
+            && now < s.press_combat_ms.saturating_add(3_500)
+    });
+    if recent_switch {
+        return out;
+    }
+    if usize::from(base_ctrl) < n && stepper.can_switch_controller_to(base_ctrl as usize) {
+        out.push(base_ctrl);
+    }
+    let cur_fs_caps = stepper.world.controller_final_strike_effects(squad);
+    let cur_kit_fs = squad.get(cur_ctrl).map_or(0, |s| {
+        s.kit
+            .controller_final_strike_effects(
+                &stepper.world.active_slots()[cur_ctrl].local_state,
+                stepper.world.make_world_view(cur_ctrl, squad),
+            )
+            .0
+    });
+    for (i, s) in squad.iter().enumerate().take(n) {
+        if i == cur_ctrl || out.contains(&(i as u8)) || !stepper.can_switch_controller_to(i) {
+            continue;
+        }
+        let view = stepper.world.make_world_view(i, squad);
+        let caps = s
+            .kit
+            .controller_final_strike_effects(&stepper.world.active_slots()[i].local_state, view);
+        let unlocks_ally_combo = caps.0 != 0
+            && cur_kit_fs == 0
+            && (0..n).any(|ally| {
+                stepper.world.combo_cd_remain_ms(ally) <= 2_500
+                    && caps.can_satisfy_combo_trigger(squad[ally].kit.combo_trigger(), &view)
+                    && !cur_fs_caps
+                        .can_satisfy_combo_trigger(squad[ally].kit.combo_trigger(), &view)
+            });
+        let restores_primary = cur_ctrl != usize::from(base_ctrl)
+            && s.role == ResolvedRole::PrimaryCore
+            && squad[cur_ctrl].role != ResolvedRole::PrimaryCore;
+        if unlocks_ally_combo || restores_primary {
+            out.push(i as u8);
+            if out.len() >= 2 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[inline]
+pub(super) fn available_link_window(
+    stepper: &SimStepper<'_>,
+    probes: [Option<&SimStepper<'_>>; 3],
+) -> (u8, u64) {
+    let mut best_links = stepper.world.link_stacks;
+    let mut best_exp = if best_links > 0 {
+        stepper
+            .world
+            .link_expiries
+            .get(usize::from(best_links - 1))
+            .copied()
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    for pr in probes.into_iter().flatten() {
+        let l = pr.world.link_stacks;
+        if l > best_links {
+            best_links = l;
+            best_exp = pr
+                .world
+                .link_expiries
+                .get(usize::from(l - 1))
+                .copied()
+                .unwrap_or(0);
+        }
+    }
+    (best_links, best_exp)
+}
+
+pub(super) fn step_wasted_link_penalty(
+    before: &SimStepper<'_>,
+    avail_link: (u8, u64),
+    settled_after_links: u8,
+    after_press_cb: u64,
+    step: &RawActionStep,
+    ref_dps: f64,
+) -> f64 {
+    let (prev_links, link_exp_ms) = avail_link;
+    if prev_links == 0
+        || settled_after_links >= prev_links
+        || after_press_cb >= link_exp_ms
+        || !matches!(
+            step.action,
+            InstructionActionKind::Battle | InstructionActionKind::Ultimate
+        )
+    {
+        return 0.0;
+    }
+    let squad = before.squad();
+    let slot_idx = usize::from(step.slot_idx);
+    if squad
+        .get(slot_idx)
+        .is_none_or(|s| s.role != ResolvedRole::PureSupport)
+    {
+        return 0.0;
+    }
+    let now = before.world.clock.combat_ms;
+    let link_rem_ms = link_exp_ms.saturating_sub(now);
+    if link_rem_ms <= 650 {
+        return 0.0;
+    }
+    let core_can_cash_in = squad.iter().enumerate().any(|(i, s)| {
+        i != slot_idx
+            && s.role != ResolvedRole::PureSupport
+            && (before.world.sp_milli >= 75_000
+                || link_rem_ms >= 3_500
+                || before.world.effective_energy_milli(i)
+                    >= before.world.active_slots()[i].ult_cost_milli)
+    });
+    if core_can_cash_in {
+        f64::from(1 + prev_links) * (ref_dps * 0.80)
+    } else {
+        0.0
+    }
 }
 
 pub(super) fn squad_opening_setup_priorities(squad: &[SquadSlotStatic]) -> [Option<u8>; 4] {
@@ -454,7 +755,10 @@ pub(super) fn current_open_interval_req_eff(stepper: &SimStepper<'_>, slot_idx: 
     let Some(sw) = stepper.world.slot(slot_idx) else {
         return 9.99;
     };
-    let needed = (sw.ult_cost_milli - sw.spend_acc.start_milli - sw.spend_acc.flat_milli).max(0);
+    let needed = (sw.ult_cost_milli
+        - i64::from(sw.spend_acc.start_milli)
+        - i64::from(sw.spend_acc.flat_milli))
+    .max(0);
     let base = sw.spend_acc.total_base_milli();
     if needed == 0 {
         1.0
@@ -475,12 +779,17 @@ pub(super) fn preferred_steps_bonus(steps: &[RawActionStep], ref_dps: f64) -> f6
     (cnt as f64) * (ref_dps * 2.4)
 }
 
-/// Upgrades `move_scratch` in-place with moves unlocked once in-flight skill cues land (+380ms / +950ms).
+/// Upgrades `move_scratch` in-place with moves unlocked once in-flight `drains_tail` cues land
+/// (event-driven up to `3500ms`: e.g. `1320ms` freezes, `1760ms` detonations, `2120ms` airborne volleys, `3260ms` bombs).
+/// When `unlock_inflight_stance` is true (e.g. immediately after a 0-SP stance-closing cue on this slot),
+/// also lets the first probe clear `MoveBlock::AlreadyInStance`.
 pub(super) fn merge_probed_inflight_moves(
     slot_idx: usize,
     include_plunge: bool,
+    unlock_inflight_stance: bool,
+    immediate_ult_window: Option<(u64, f64)>,
     move_scratch: &mut MoveList,
-    probes: Option<[&SimStepper<'_>; 2]>,
+    probes: [Option<&SimStepper<'_>>; 3],
     probe_list: &mut MoveList,
 ) {
     let is_hard_locked = |b: Option<MoveBlock>| {
@@ -495,19 +804,37 @@ pub(super) fn merge_probed_inflight_moves(
                 )
         })
     };
-    for pr in probes.into_iter().flatten() {
+    for (probe_idx, pr) in probes.into_iter().flatten().enumerate() {
+        let allow_stance_exit = unlock_inflight_stance && probe_idx == 0;
+        let allow_immediate_ult = immediate_ult_window.is_some_and(|(now_ms, max_3pc_eff)| {
+            pr.world.clock.combat_ms <= now_ms.saturating_add(IMMEDIATE_INFLIGHT_ULT_MS)
+                && (pr.scenario() != ScenarioMode::Sustained
+                    || pr.squad()[slot_idx].role == ResolvedRole::PrimaryCore
+                    || current_open_interval_req_eff(pr, slot_idx) <= max_3pc_eff + 1e-4)
+        });
         pr.describe_slot_moves(slot_idx, include_plunge, probe_list);
         for pm in &probe_list.items {
-            if is_hard_locked(pm.block) {
+            if is_hard_locked(pm.block)
+                || matches!(pm.block, Some(MoveBlock::AlreadyInStance { .. }))
+            {
                 continue;
             }
+            let pm_ready = matches!(pm.block, None | Some(MoveBlock::ActorBusy { .. }));
             if let Some(existing) = move_scratch
                 .items
                 .iter_mut()
                 .find(|m| m.action == pm.action && m.form_id == pm.form_id)
             {
-                if is_hard_locked(existing.block) {
-                    existing.block = pm.block;
+                let inflight_ult_unlocked = allow_immediate_ult
+                    && pm.action == InstructionActionKind::Ultimate
+                    && pm_ready
+                    && matches!(existing.block, Some(MoveBlock::InsufficientEnergy { .. }));
+                if is_hard_locked(existing.block)
+                    || inflight_ult_unlocked
+                    || (allow_stance_exit
+                        && matches!(existing.block, Some(MoveBlock::AlreadyInStance { .. })))
+                {
+                    *existing = *pm;
                 }
             } else {
                 move_scratch.items.push(*pm);
@@ -518,17 +845,74 @@ pub(super) fn merge_probed_inflight_moves(
 
 pub(super) fn make_inflight_probes<'s, 'a>(
     cur_st: &SimStepper<'a>,
-    scratch: &'s mut [Option<SimStepper<'a>>; 2],
-) -> Option<[&'s SimStepper<'a>; 2]> {
+    scratch: &'s mut [Option<SimStepper<'a>>; 3],
+) -> [Option<&'s SimStepper<'a>>; 3] {
     if !cur_st.has_pending_active_cues() {
-        return None;
+        return [None, None, None];
     }
-    let [first, second] = scratch;
-    let first = copy_stepper(first, cur_st);
-    first.advance_by_combat_ms(380);
-    let second = copy_stepper(second, first);
-    second.advance_by_combat_ms(570);
-    Some([first, second])
+    let [s0, s1, s2] = scratch;
+    let mut total_ms = 0u64;
+
+    let offs0 = cur_st.pending_active_cue_offsets_ms(MAX_INFLIGHT_PROBE_MS);
+    let Some(&first0) = offs0.first() else {
+        return [None, None, None];
+    };
+    let step0 = if first0 <= 450 {
+        offs0
+            .iter()
+            .copied()
+            .take_while(|&d| d <= (first0 + 180).min(450))
+            .last()
+            .unwrap_or(first0)
+    } else {
+        first0
+    };
+    let p0 = copy_stepper(s0, cur_st);
+    p0.advance_by_combat_ms(step0);
+    total_ms += step0;
+
+    let rem1 = MAX_INFLIGHT_PROBE_MS.saturating_sub(total_ms);
+    let offs1 = p0.pending_active_cue_offsets_ms(rem1);
+    let Some(&first1) = offs1.first() else {
+        return [Some(&*p0), None, None];
+    };
+    let p1 = copy_stepper(s1, p0);
+    if total_ms + first1 <= 1_350 {
+        for _ in 0..6 {
+            let rem = 1_350u64.saturating_sub(total_ms);
+            if rem == 0 {
+                break;
+            }
+            let next_offs = p1.pending_active_cue_offsets_ms(rem);
+            let Some(&d) = next_offs.last() else {
+                break;
+            };
+            p1.advance_by_combat_ms(d);
+            total_ms += d;
+        }
+    } else {
+        p1.advance_by_combat_ms(first1);
+        total_ms += first1;
+    }
+
+    let rem2 = MAX_INFLIGHT_PROBE_MS.saturating_sub(total_ms);
+    if rem2 == 0 || p1.pending_active_cue_offsets_ms(rem2).is_empty() {
+        return [Some(&*p0), Some(&*p1), None];
+    }
+    let p2 = copy_stepper(s2, p1);
+    for _ in 0..8 {
+        let rem = MAX_INFLIGHT_PROBE_MS.saturating_sub(total_ms);
+        if rem == 0 {
+            break;
+        }
+        let next_offs = p2.pending_active_cue_offsets_ms(rem);
+        let Some(&d) = next_offs.last() else {
+            break;
+        };
+        p2.advance_by_combat_ms(d);
+        total_ms += d;
+    }
+    [Some(&*p0), Some(&*p1), Some(&*p2)]
 }
 
 pub(super) fn copy_stepper<'s, 'a>(

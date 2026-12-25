@@ -2,12 +2,17 @@ pub mod beam;
 pub mod contract;
 pub mod solve;
 
-use crate::combat::api::{Elem, ScenarioMode, TierSolutionReport};
+use crate::combat::api::{ScenarioMode, TierSolutionReport};
 use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::operators::MoveDescriptor;
 
-fn ultimate_can_cycle_in_charge_loop(slot: &SquadSlotStatic, mv: &MoveDescriptor) -> bool {
-    mv.fuels_charge_loop || slot.panel.report.element == Elem::Physical
+#[inline]
+pub(crate) fn slot_can_accelerate_mid_charge(slot: &SquadSlotStatic) -> bool {
+    slot.ult_charge_profile.can_accelerate_mid_charge()
+}
+
+#[inline]
+pub(crate) fn slot_dual_purpose_lead_in_ms(slot: &SquadSlotStatic) -> Option<u32> {
+    slot.ult_charge_profile.dual_purpose_lead_in_window_ms()
 }
 
 /// Default combat-time window (seconds) for `ScenarioMode::HotBurst` when callers omit

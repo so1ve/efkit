@@ -155,8 +155,9 @@ pub fn deal_hit_damage(
     }
     let attr_pct = world.runtime_all_attr_pct(slot_idx);
     let ability_scalar = panel.ability_scalar(attr_pct);
-    let runtime_atk = ((r.base_atk_total as f64) * (1.0 + zones.runtime_atk_pct) + r.flat_atk)
-        * (1.0 + ability_scalar);
+    let runtime_atk = (((r.base_atk_total as f64) * (1.0 + zones.runtime_atk_pct) + r.flat_atk)
+        * (1.0 + ability_scalar))
+        .max(0.0);
     let level = f64::from(slot_static.level) - 1.0;
     let level_coeff = match kind {
         DamageKind::Direct => 1.0,
@@ -169,9 +170,9 @@ pub fn deal_hit_damage(
         1.0
     };
     let c_rate = (r.crit_rate + zones.extra_crit_rate).clamp(0.0, 1.0);
-    let crit_mult = 1.0 + c_rate * (r.crit_dmg + zones.extra_crit_dmg);
-    let amp_mult = 1.0 + zones.amp;
-    let vuln_mult = (1.0 + zones.vuln) * (1.0 + zones.status_taken);
+    let crit_mult = (1.0 + c_rate * (r.crit_dmg + zones.extra_crit_dmg)).max(0.0);
+    let amp_mult = (1.0 + zones.amp).max(0.0);
+    let vuln_mult = (1.0 + zones.vuln).max(0.0) * (1.0 + zones.status_taken).max(0.0);
     let stagger_mult = if zones.is_staggered { 1.3 } else { 1.0 };
     let def_mult = 100.0 / (100.0 + world.target.def);
     let base_res = world.target.base_res[hit_elem.idx()];
@@ -179,7 +180,7 @@ pub fn deal_hit_damage(
     let res_mult = (1.0 - eff_res / 100.0).max(0.1);
 
     let hits = hit.hit_segments.max(1) as usize;
-    let base_expected = (runtime_atk * hit.mult + hit.flat_damage) / hits as f64
+    let base_expected = ((runtime_atk * hit.mult + hit.flat_damage).max(0.0) / hits as f64)
         * hit.link_mult
         * level_coeff
         * arts_mult
@@ -201,7 +202,7 @@ pub fn deal_hit_damage(
             now,
         );
         wb_sum += wb_bonus;
-        let seg_dmg = base_expected * (1.0 + zones.dmg_bonus + wb_bonus);
+        let seg_dmg = base_expected * (1.0 + zones.dmg_bonus + wb_bonus).max(0.0);
         total_expected += seg_dmg;
 
         // Exclude subsequent true damage settlements from the pool.
@@ -326,7 +327,7 @@ pub fn deal_hit_damage(
             level_coeff,
             arts_mult,
             crit_mult,
-            dmg_bonus_mult: 1.0 + zones.dmg_bonus + avg_wb,
+            dmg_bonus_mult: (1.0 + zones.dmg_bonus + avg_wb).max(0.0),
             amp_mult,
             vuln_mult,
             stagger_mult,

@@ -227,7 +227,6 @@ impl OperatorKit for Kit {
                 }
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -307,8 +306,7 @@ impl OperatorKit for Kit {
             state.freeze_ready_ms = view.combat_ms + 3000;
             fx.emit(WorldEffect::GrantSelfEnergy {
                 amount_milli: (amount * 1000.0) as i64,
-                flat: false,
-                source: EnergySourceTag::TalentFlat,
+                source: EnergySourceTag::TalentScaled,
             });
         }
     }

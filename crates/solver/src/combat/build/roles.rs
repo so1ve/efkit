@@ -89,8 +89,8 @@ pub fn resolve_squad_roles(
                 elite: inp.elite,
                 potential: inp.potential.min(5),
                 skill_levels: inp.skill_levels,
-                wisd: panel.report.wisd_val,
-                will: panel.report.will_val,
+                wisd: panel.stance_attrs.0,
+                will: panel.stance_attrs.1,
             },
         );
         let tv = TeamStaticView { slot0_elem };

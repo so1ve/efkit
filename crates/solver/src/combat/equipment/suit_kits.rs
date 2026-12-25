@@ -9,7 +9,7 @@ use super::hooks::{
     GearCastStartCtx, GearExtraHits, GearHealCtx, GearHitCtx, GearHitDmgMods, GearPostHitCritCtx,
     GearPreBuffStats,
 };
-use super::state::{FixedStacks, SuitLocalState, WeightedStacks10, clamp_ms};
+use super::state::{FixedStacks, SuitLocalState, WeightedStacks, clamp_ms};
 use super::suits::{
     CompiledSuitPassive, SUIT_BUFF_ETERNAL_XIRANITE_OTHERS_DMG, SUIT_BUFF_FRONTIERS_TEAM_DMG,
     SUIT_BUFF_LYNX_DMG_RED, SuitProcKind,
@@ -363,9 +363,9 @@ pub(super) fn pre_buff_hit_stats(
     if sp.kind == SuitProcKind::MiSecurity
         && let SuitLocalState::MiSecurity { stacks } = state
     {
-        let w = stacks.weighted_stacks(now_ms, 5);
-        out.atk_pct += sp.val1 * w;
-        out.crit_rate += sp.val2 * stacks.full_probability(now_ms);
+        let (expected, full_prob) = stacks.expected_and_full(now_ms, 5);
+        out.atk_pct += sp.val1 * expected;
+        out.crit_rate += sp.val2 * full_prob;
     }
 }
 
@@ -424,16 +424,15 @@ pub(super) fn on_post_hit_crit(ctx: &GearPostHitCritCtx<'_>, state: &mut SuitLoc
     }
     if !matches!(state, SuitLocalState::MiSecurity { .. }) {
         *state = SuitLocalState::MiSecurity {
-            stacks: WeightedStacks10::default(),
+            stacks: WeightedStacks::default(),
         };
     }
     if let SuitLocalState::MiSecurity { stacks } = state {
-        for _ in 0..ctx.hits {
-            stacks.add_weighted_stack(
-                ctx.event.now_ms,
-                ctx.event.now_ms + ctx.suit_passive.dur_ms,
-                ctx.c_rate,
-            );
-        }
+        stacks.add_weighted_batch(
+            ctx.event.now_ms,
+            ctx.event.now_ms + ctx.suit_passive.dur_ms,
+            ctx.c_rate,
+            ctx.hits.min(usize::from(u8::MAX)) as u8,
+        );
     }
 }

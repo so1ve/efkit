@@ -331,6 +331,7 @@ pub(crate) struct SlotPreGearBase {
     pub(crate) base_attrs: [i32; 4],
     pub(crate) raw_attrs: [f64; 4],
     pub(crate) pct_attrs: [f64; 4],
+    potion_all_attrs: f64,
     pub(crate) ult_cost_mult: f64,
     pub(crate) potential_combo_cd_delta: f64,
     pub(crate) permanent_atk_pct: f64,
@@ -522,6 +523,7 @@ impl SlotPreGearBase {
             base_attrs,
             raw_attrs,
             pct_attrs: [0.0; 4],
+            potion_all_attrs: 0.0,
             ult_cost_mult: 1.0,
             potential_combo_cd_delta: 0.0,
             permanent_atk_pct: loadout.extra_atk_pct / 100.0,
@@ -563,6 +565,7 @@ impl SlotPreGearBase {
                 base.combo_cd_mult *= potion.combo_cd_mult;
             }
             if potion.all_attrs != 0.0 {
+                base.potion_all_attrs += potion.all_attrs;
                 for attr in &mut base.raw_attrs {
                     *attr += potion.all_attrs;
                 }
@@ -682,14 +685,18 @@ impl SlotPreGearBase {
             self.permanent_atk_pct + suit.permanent_atk_pct + passives.permanent_atk_pct + v[19];
         let flat_atk = self.flat_atk + v[18];
         let base_atk_total = self.base_op_atk + self.base_weapon_atk;
-        let panel_atk =
-            (base_atk_total * (1.0 + perm_atk_pct) + flat_atk) * (1.0 + ability_atk_scalar);
+        let panel_atk = ((base_atk_total * (1.0 + perm_atk_pct) + flat_atk)
+            * (1.0 + ability_atk_scalar))
+            .max(0.0);
 
-        let crit_rate = self.crit_rate + suit.crit_rate + passives.crit_rate + v[6];
-        let ult_charge_eff = self.ult_charge_eff + suit.ult_charge_eff + v[7];
+        let crit_rate =
+            (self.crit_rate + suit.crit_rate + passives.crit_rate + v[6]).clamp(0.0, 1.0);
+        let crit_dmg = self.crit_dmg.max(0.0);
+        let ult_charge_eff = (self.ult_charge_eff + suit.ult_charge_eff + v[7]).max(0.0);
         let arts_intensity =
-            (self.arts_intensity + suit.arts_intensity + passives.arts_intensity + v[8]).round()
-                as i32;
+            (self.arts_intensity + suit.arts_intensity + passives.arts_intensity + v[8])
+                .max(0.0)
+                .round() as i32;
 
         // `v[10..=12]` already folds equip `AllSkillDamageIncrease` into battle/combo/ult
         let normal_dmg = self.normal_attack_dmg_bonus + v[9];
@@ -707,8 +714,12 @@ impl SlotPreGearBase {
         elem_dmg[Elem::Pulse.idx()] += v[15];
         elem_dmg[Elem::Cryst.idx()] += v[15];
 
+        let stance_wisd =
+            ((raw[2] - self.potion_all_attrs).max(0.0) * (1.0 + pct[2])).floor() as i32;
+        let stance_will =
+            ((raw[3] - self.potion_all_attrs).max(0.0) * (1.0 + pct[3])).floor() as i32;
         let stance_id = if has_multi_stance {
-            query_active_stance(self.op_idx, final_attrs[2], final_attrs[3])
+            query_active_stance(self.op_idx, stance_wisd, stance_will)
                 .map(|s| s.id)
                 .unwrap_or(StanceId::Default)
         } else {
@@ -722,7 +733,7 @@ impl SlotPreGearBase {
             flat_atk,
             panel_atk,
             crit_rate,
-            crit_dmg: self.crit_dmg,
+            crit_dmg,
             ult_charge_eff,
             arts_intensity,
             normal_dmg,
@@ -859,8 +870,9 @@ pub fn compute_single_slot_panel(
     let ability_atk_scalar =
         (main_stat_val as f64) * bc.atk_rate_of_main + (sub_stat_val as f64) * bc.atk_rate_of_sub;
     let base_atk_total = st.base_op_atk + st.base_weapon_atk;
-    let panel_atk =
-        (base_atk_total * (1.0 + st.permanent_atk_pct) + st.flat_atk) * (1.0 + ability_atk_scalar);
+    let panel_atk = ((base_atk_total * (1.0 + st.permanent_atk_pct) + st.flat_atk)
+        * (1.0 + ability_atk_scalar))
+        .max(0.0);
 
     st.hp += (final_attrs[0] as f64) * bc.efficiency_of_str;
     let total_def = if st.def_pct != 0.0 {
@@ -880,11 +892,18 @@ pub fn compute_single_slot_panel(
     let spell_res = ((final_attrs[2] as f64) * bc.efficiency_of_wisd).clamp(0.0, max_res_frac);
     let heal_taken_bonus = (final_attrs[3] as f64) * bc.recover_efficiency_of_will;
     let dmg_taken_reduction = (1.0 - st.dmg_taken_scalar).max(0.0);
-    let active_stance_spec = query_active_stance(st.op_idx, final_attrs[2], final_attrs[3]);
+    let stance_wisd =
+        ((st.raw_attrs[2] - st.potion_all_attrs).max(0.0) * (1.0 + st.pct_attrs[2])).floor() as i32;
+    let stance_will =
+        ((st.raw_attrs[3] - st.potion_all_attrs).max(0.0) * (1.0 + st.pct_attrs[3])).floor() as i32;
+    let active_stance_spec = query_active_stance(st.op_idx, stance_wisd, stance_will);
     let stance_badge = active_stance_spec.map(|s| s.badge);
     let stance_id = active_stance_spec
         .map(|s| s.id)
         .unwrap_or(StanceId::Default);
+    let arts_intensity_f64 = st.arts_intensity.max(0.0);
+    let crit_dmg = st.crit_dmg.max(0.0);
+    let ult_charge_eff = st.ult_charge_eff.max(0.0);
 
     let base_ult_cost = if op.skills.ultimate.ult_cost > 0.0 {
         op.skills.ultimate.ult_cost.max(60.0)
@@ -918,11 +937,11 @@ pub fn compute_single_slot_panel(
         flat_atk: st.flat_atk,
         panel_atk,
         crit_rate: st.crit_rate.clamp(0.0, 1.0),
-        crit_dmg: st.crit_dmg,
-        ult_charge_eff: st.ult_charge_eff,
+        crit_dmg,
+        ult_charge_eff,
         effective_ult_cost,
         potential_combo_cd_delta: st.potential_combo_cd_delta,
-        arts_intensity: st.arts_intensity.round() as i32,
+        arts_intensity: arts_intensity_f64.round() as i32,
         combo_cd_reduction: effective_combo_cd_reduction,
         poise_bonus: st.poise_bonus,
         broken_dmg_bonus: st.broken_dmg_bonus,
@@ -957,7 +976,8 @@ pub fn compute_single_slot_panel(
         report,
         raw_attrs: st.raw_attrs,
         pct_attrs: st.pct_attrs,
-        arts_intensity_f64: st.arts_intensity,
+        stance_attrs: (stance_wisd, stance_will),
+        arts_intensity_f64,
         ult_cost_milli,
         weapon_passive,
         suit_passive,

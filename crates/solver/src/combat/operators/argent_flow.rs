@@ -228,7 +228,7 @@ impl OperatorKit for Kit {
             Cue::BattleNormal => {
                 fx.emit(WorldEffect::PhysicalControl {
                     kind: super::PhysicalControl::Launch,
-                    duration_ms: 0,
+                    duration_ms: super::DEFAULT_LAUNCH_AIRBORNE_MS,
                     forced: false,
                     from_battle: true,
                 });
@@ -278,12 +278,19 @@ impl OperatorKit for Kit {
                         ));
                     }
                 }
-                if let Some(sec) = view.secondary_aura {
-                    let level = if sec.inflict_elem == Some(Elem::Pulse) {
-                        (1 + sec.inflict_stacks).min(4)
-                    } else {
-                        1
-                    };
+                let secondaries = view.secondaries();
+                if !secondaries.is_empty() {
+                    let level = secondaries
+                        .iter()
+                        .map(|sec| {
+                            if sec.inflict_elem == Some(Elem::Pulse) {
+                                (1 + sec.inflict_stacks).min(4)
+                            } else {
+                                1
+                            }
+                        })
+                        .max()
+                        .unwrap_or(1);
                     fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                         kind: ArtsAnomalyKind::Conduct,
                         scope: TargetScope::SecondaryOnly,
@@ -350,7 +357,6 @@ impl OperatorKit for Kit {
                 });
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }

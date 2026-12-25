@@ -281,7 +281,7 @@ fn arcane_locks_energy_and_blocks_first_ultimate_through_pending_second_ultimate
 
     let assert_locked = |step: &mut SimStepper<'_>, moves: &mut MoveList| {
         step.world
-            .grant_energy(0, &team, 10_000, true, EnergySourceTag::TalentFlat);
+            .grant_energy(0, &team, 10_000, EnergySourceTag::TalentFlat);
         assert_eq!(step.world.effective_energy_milli(0), 0);
         step.describe_slot_moves(0, false, moves);
         let ult = moves.items.iter().find(|m| m.action == Ultimate).unwrap();
@@ -313,7 +313,7 @@ fn arcane_locks_energy_and_blocks_first_ultimate_through_pending_second_ultimate
     assert!(lock_end > array_end);
     step.advance_by_combat_ms(lock_end - step.world.clock.combat_ms);
     step.world
-        .grant_energy(0, &team, 10_000, true, EnergySourceTag::TalentFlat);
+        .grant_energy(0, &team, 10_000, EnergySourceTag::TalentFlat);
     assert_eq!(step.world.effective_energy_milli(0), 10_000);
     step.describe_slot_moves(0, false, &mut moves);
     assert!(matches!(
@@ -341,7 +341,7 @@ fn arcane_second_ultimate_releases_energy_lock_on_its_cue() {
     step.advance_by_combat_ms(220);
     assert!(step.world.clock.combat_ms < lock_end);
     step.world
-        .grant_energy(0, &team, 10_000, true, EnergySourceTag::TalentFlat);
+        .grant_energy(0, &team, 10_000, EnergySourceTag::TalentFlat);
     assert_eq!(step.world.effective_energy_milli(0), 10_000);
 }
 
@@ -476,19 +476,16 @@ fn argent_flow_enhanced_window_and_stacks_cover_secondary_targets() {
     assert!(step.step_instruction(0, &press(0, Combo), &mut MoveList::default()));
     step.advance_by_combat_ms(15_000);
     step.world.target.primary.apply_inflict(Elem::Pulse, 15000);
-    step.world
-        .target
-        .secondary
-        .as_mut()
-        .unwrap()
-        .apply_inflict(Elem::Pulse, 15000);
+    for sec in step.world.target.secondaries_mut() {
+        sec.apply_inflict(Elem::Pulse, 15000);
+    }
     assert!(step.step_instruction(
         1,
         &form(0, Battle, "argent_flow_benting"),
         &mut MoveList::default()
     ));
     step.advance_by_combat_ms(500);
-    assert!(step.world.target.secondary.as_ref().unwrap().conduct_level >= 2);
+    assert!(step.world.target.secondaries()[0].conduct_level >= 2);
     assert!(
         step.world
             .buffs
@@ -594,6 +591,7 @@ fn catcher_requires_an_attack_inside_guard_and_charge_for_intercept() {
     let mut target = target();
     target.conditions.enemy_attacks = true;
     target.conditions.enemy_charge_ms = Some(500);
+    target.conditions.enemy_hit_damage = Some(0);
     let (sim, _) = run(&team, &target, Some(3200), &[press(0, Combo)]);
     assert_eq!(sim.executed_mask, [true]);
     assert!(sim.world.health(0).shield > 0.0);
@@ -953,7 +951,7 @@ fn ardelia_pickups_use_the_lowest_hp_and_expire() {
     step.advance_by_combat_ms(1000);
     let pickup = press(0, InstructionActionKind::Pickup);
     assert!(step.step_instruction(1, &pickup, &mut MoveList::default()));
-    step.advance_by_combat_ms(500);
+    step.advance_by_combat_ms(1100);
     let healed = 1000.0 - step.world.health(1).missing_hp;
     near(
         healed,

@@ -208,6 +208,14 @@ impl<'a> SimStepper<'a> {
             } else {
                 ("hold_timeout", None)
             };
+            let ctrl_fslot = self
+                .world
+                .formation_slot(self.world.current_controller_slot());
+            let active_stance_owner = (0..squad.len()).find_map(|i| {
+                self.world
+                    .slot_active_enhanced_stance(i, squad)
+                    .map(|_| squad[i].slot)
+            });
             trace.cue_records.push(ExecutedCueRecord {
                 press_number: None,
                 resolved_slot: squad[slot_idx].slot,
@@ -222,6 +230,16 @@ impl<'a> SimStepper<'a> {
                 elem_hint: None,
                 is_off_field: false,
                 combo_source_slot: None,
+                wait_started_elapsed_ms: start_el,
+                wait_started_combat_ms: start_cb,
+                wait_controller_slot: ctrl_fslot,
+                wait_reason: Some(crate::combat::api::CueWaitKind::ExplicitHold { hold_kind: hk }),
+                linkage: None,
+                pending_player_op: None,
+                consumed_link_stacks: 0,
+                controller_slot_at_press: ctrl_fslot,
+                controller_slot_after: ctrl_fslot,
+                active_stance_owner_slot: active_stance_owner,
                 press_elapsed_ms: start_el,
                 release_elapsed_ms: self.world.clock.elapsed_ms,
                 press_combat_ms: start_cb,

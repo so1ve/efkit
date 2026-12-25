@@ -207,6 +207,7 @@ pub struct ShortlistQuery<'a> {
     pub base_slot: &'a SlotLoadoutInput,
     pub weapon_id: &'a str,
     pub req_eff: f64,
+    pub include_below_req_eff: bool,
     pub role: ResolvedRole,
     pub sens: &'a SlotDamageSensitivity,
     pub anomaly_procs: u32,
@@ -299,12 +300,28 @@ impl SlotEquipUniverse {
             .next()
     }
 
+    /// Returns the highest-sensitivity tuple among candidates achieving the minimum
+    /// `ult_charge_eff` (e.g. 0-charge gear), used when `<50%` threshold tactical items
+    /// make charge non-monotonic and lower charge can unlock extra energy triggers.
+    pub fn lowest_charge_tuple_by_sensitivity(
+        &self,
+        query: &ShortlistQuery<'_>,
+    ) -> Option<[String; 4]> {
+        self.shortlist_by_sensitivity(query, TupleSelection::LowestCharge)
+            .into_iter()
+            .next()
+    }
+
     fn shortlist_by_sensitivity(
         &self,
         query: &ShortlistQuery<'_>,
         selection: TupleSelection,
     ) -> Vec<[String; 4]> {
-        let best_only = selection == TupleSelection::Best;
+        let best_only = matches!(
+            selection,
+            TupleSelection::Best | TupleSelection::LowestCharge
+        );
+        let lowest_charge_only = selection == TupleSelection::LowestCharge;
         if self.is_fully_locked || self.compact_by_suit.is_empty() {
             return vec![query.base_slot.equip_ids.clone()];
         }
@@ -321,8 +338,11 @@ impl SlotEquipUniverse {
 
         let mut chosen = Vec::new();
         let mut best = None;
+        let mut best_lowest_charge: Option<(i32, f64, [u16; 4])> = None;
+        let mut any_met_req = false;
         let mut best_deficit_fallback: Option<(f64, f64, [u16; 4])> = None;
         let mut best_global_will_over_wisd: Option<(f64, [u16; 4])> = None;
+        let retain_below = !best_only && query.include_below_req_eff;
 
         let eval_ctx = FastEvalCtx {
             op,
@@ -359,11 +379,23 @@ impl SlotEquipUniverse {
             let suit_adj = &bucket.suit_adj;
             let tuples = &bucket.tuples;
             let mut leaders = Vec::new();
+            let mut best_below_score: Option<(f64, [u16; 4])> = None;
+            let mut lowest_eff_below: Option<(i32, f64, [u16; 4])> = None;
             let mut max_will = None;
             let mut max_wisd = None;
             let mut best_will_over_wisd: Option<(f64, [u16; 4])> = None;
             let mut consider = |arr: &[u16; 4], ev: FastEvalOut| {
+                if lowest_charge_only {
+                    let eff_bucket = (ev.ult_charge_eff * 100.0).round() as i32;
+                    if best_lowest_charge.as_ref().is_none_or(|&(be, bs, _)| {
+                        eff_bucket < be || (eff_bucket == be && ev.sens_score > bs)
+                    }) {
+                        best_lowest_charge = Some((eff_bucket, ev.sens_score, *arr));
+                    }
+                    return;
+                }
                 if ev.ult_charge_eff + 1e-4 >= query.req_eff {
+                    any_met_req = true;
                     let entry = (ev.sens_score, *arr);
                     if best_only {
                         if best.is_none_or(|(score, _): (f64, _)| {
@@ -395,11 +427,35 @@ impl SlotEquipUniverse {
                     {
                         best_will_over_wisd = Some(entry);
                     }
-                } else if best_deficit_fallback
-                    .as_ref()
-                    .is_none_or(|&(be, bs, _)| (ev.ult_charge_eff, ev.sens_score) > (be, bs))
-                {
-                    best_deficit_fallback = Some((ev.ult_charge_eff, ev.sens_score, *arr));
+                    if retain_below {
+                        let eff_bucket = (ev.ult_charge_eff * 100.0).round() as i32;
+                        if lowest_eff_below.as_ref().is_none_or(|&(be, bs, _)| {
+                            eff_bucket < be || (eff_bucket == be && ev.sens_score > bs)
+                        }) {
+                            lowest_eff_below = Some((eff_bucket, ev.sens_score, *arr));
+                        }
+                    }
+                } else {
+                    if best_deficit_fallback
+                        .as_ref()
+                        .is_none_or(|&(be, bs, _)| (ev.ult_charge_eff, ev.sens_score) > (be, bs))
+                    {
+                        best_deficit_fallback = Some((ev.ult_charge_eff, ev.sens_score, *arr));
+                    }
+                    if retain_below {
+                        if best_below_score
+                            .as_ref()
+                            .is_none_or(|&(bs, _)| ev.sens_score > bs)
+                        {
+                            best_below_score = Some((ev.sens_score, *arr));
+                        }
+                        let eff_bucket = (ev.ult_charge_eff * 100.0).round() as i32;
+                        if lowest_eff_below.as_ref().is_none_or(|&(be, bs, _)| {
+                            eff_bucket < be || (eff_bucket == be && ev.sens_score > bs)
+                        }) {
+                            lowest_eff_below = Some((eff_bucket, ev.sens_score, *arr));
+                        }
+                    }
                 }
             };
             let bonus = suit_adj.suit_passive.estimate_sensitivity_bonus(
@@ -458,11 +514,13 @@ impl SlotEquipUniverse {
                 max_will.map(|(_, e)| e),
                 max_wisd.map(|(_, e)| e),
                 best_will_over_wisd,
+                best_below_score,
+                lowest_eff_below.map(|(_, score, arr)| (score, arr)),
             ]
             .into_iter()
             .flatten()
             {
-                if !leaders.contains(&entry) {
+                if !leaders.iter().any(|(_, arr)| *arr == entry.1) {
                     leaders.push(entry);
                 }
             }
@@ -476,15 +534,20 @@ impl SlotEquipUniverse {
             }
         }
 
-        if let Some(entry) = best {
+        if let Some((_, score, arr)) = best_lowest_charge {
+            chosen.push((score, arr));
+        } else if let Some(entry) = best {
             chosen.push(entry);
         }
+        if !lowest_charge_only
+            && !any_met_req
+            && let Some((_, score, arr)) = best_deficit_fallback
+            && !chosen.iter().any(|(_, existing)| *existing == arr)
+        {
+            chosen.push((score, arr));
+        }
         if chosen.is_empty() {
-            if let Some((_, score, arr)) = best_deficit_fallback {
-                chosen.push((score, arr));
-            } else {
-                return Vec::new();
-            }
+            return Vec::new();
         }
         if !best_only && query.weapon_id != query.base_slot.weapon_id {
             chosen.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -515,4 +578,5 @@ enum TupleSelection {
     PerSuit,
     First,
     Best,
+    LowestCharge,
 }

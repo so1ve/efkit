@@ -10,7 +10,7 @@ use crate::combat::build::domain::consumables::{
 };
 use crate::combat::build::domain::{
     HillClimbCtx, ShortlistQuery, SlotEquipUniverse, count_charge_pieces, hill_climb_equips_exact,
-    panel_satisfies_suit_lock, rank_stat_potions, weapon_has_wisd_will_threshold,
+    panel_satisfies_suit_constraint, rank_stat_potions, weapon_has_wisd_will_threshold,
 };
 use crate::combat::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel, compute_squad_panels,
@@ -23,7 +23,7 @@ use crate::combat::engine::scheduler::{
 use crate::combat::engine::world::{PreCompiledSquadTemplate, SquadSlotStatic, WorldState};
 use crate::combat::equipment::SlotDamageSensitivity;
 use crate::combat::equipment::suits::CompiledSuitPassive;
-use crate::combat::operators::{MoveList, TeamPanelAura, instruction_matches_operator};
+use crate::combat::operators::{MoveList, TeamPanelAura, resolve_instruction_slot};
 use crate::combat::plan::beam::{
     sanitize_candidate_via_dry_run, sanitize_candidate_with_sensitivity,
 };
@@ -37,6 +37,7 @@ pub(super) type LoadoutOptOutcome = (Vec<SlotLoadoutInput>, Vec<ProgramInstructi
 pub(super) enum LoadoutPass {
     Screen,
     Finalist,
+    PolishGear,
     UpgradeWeapons,
     RecheckWeapons,
     ExactProgram,
@@ -54,6 +55,32 @@ pub(super) struct LoadoutOptRequest<'a> {
     pub raw_program: &'a [ProgramInstruction],
     pub charge_cushion: f64,
     pub pass: LoadoutPass,
+}
+
+impl LoadoutOptRequest<'_> {
+    #[inline]
+    fn require_primary_ult_closure(&self) -> bool {
+        self.pass != LoadoutPass::ExactProgram
+    }
+}
+
+#[inline]
+fn is_threshold_tactical_item(id: Option<&str>) -> bool {
+    id.and_then(|id| CATALOG.tactical_item_by_id(id))
+        .is_some_and(|item| item.threshold_ratio < 1.0 - 1e-6)
+}
+
+#[inline]
+fn squad_has_threshold_tactical_item(inputs: &[SlotLoadoutInput]) -> bool {
+    inputs
+        .iter()
+        .any(|s| is_threshold_tactical_item(s.tactical_item_id.as_deref()))
+}
+
+#[inline]
+fn is_charge_potion(id: Option<&str>) -> bool {
+    id.and_then(|id| CATALOG.prebattle_potion_by_id(id))
+        .is_some_and(|p| p.ult_charge_eff > 0.0)
 }
 
 fn slot_triggered_team_aura_suit(
@@ -108,8 +135,7 @@ fn squad_micro_tie_bonus(
         if !dup_aura && slot_triggered_team_aura_suit(&sim.world, d_idx as u8, sp) {
             bonus += 0.015;
         }
-        let is_beginner = s.panel.report.active_suit_id.as_deref() == Some("suit_generaltype");
-        if sp.is_active() && !is_beginner && !dup_aura {
+        if sp.is_active() && !sp.is_starter_suit() && !dup_aura {
             bonus += 0.008;
         }
         let cp = inputs
@@ -168,17 +194,22 @@ fn probe_program_with_virtual_charge(
 }
 
 fn scheduled_ults_for(sq: &[SquadSlotStatic], prog: &[ProgramInstruction]) -> [u32; 4] {
-    std::array::from_fn(|d_idx| {
-        let Some(s) = sq.get(d_idx) else {
-            return 0;
-        };
-        prog.iter()
-            .filter(|inst| {
-                inst.action == InstructionActionKind::Ultimate
-                    && (instruction_matches_operator(inst, s.operator_id) || inst.slot == s.slot)
-            })
-            .count() as u32
-    })
+    let mut counts = [0u32; 4];
+    for inst in prog {
+        if inst.action == InstructionActionKind::Ultimate
+            && let Some(d_idx) = resolve_instruction_slot(
+                sq,
+                inst.slot,
+                &inst.operator_id,
+                |s| s.slot,
+                |s| s.operator_id,
+            )
+            && d_idx < 4
+        {
+            counts[d_idx] += 1;
+        }
+    }
+    counts
 }
 
 // The program is fixed within a search, so completed counts compare the
@@ -234,8 +265,14 @@ fn score_real_sim(
     sim: &SimulationResult,
     sched_ults: &[u32; 4],
 ) -> Option<LoadoutScore> {
-    let charges =
-        program_charge_intervals(sq, &sim.world, prog, req.scenario, req.charge_cushion, true);
+    let charges = program_charge_intervals(
+        sq,
+        &sim.world,
+        prog,
+        req.scenario,
+        req.charge_cushion,
+        req.require_primary_ult_closure(),
+    );
     let mut complete = !sim.any_blocked;
     let mut tight = 0;
     let mut negative_gap = 0.0;
@@ -352,8 +389,10 @@ impl<'a> LoadoutOptCtx<'a> {
                 None
             };
             let panel = updated.as_ref().unwrap_or(&member.panel);
+            let equips_unchanged =
+                input.equip_ids == base.equip_ids || self.req.gear_scope == GearScope::LockedOnly;
             if panel.report.stance_id != self.req.hyp.stances[slot]
-                || !panel_satisfies_suit_lock(input, panel)
+                || !panel_satisfies_suit_constraint(input, panel, equips_unchanged)
             {
                 return None;
             }
@@ -428,6 +467,41 @@ impl<'a> LoadoutOptCtx<'a> {
                 base_slot: &inputs[slot],
                 weapon_id: &inputs[slot].weapon_id,
                 req_eff,
+                include_below_req_eff: false,
+                role: self.req.hyp.roles[slot],
+                sens: &self.slot_sens[slot],
+                anomaly_procs: self.slot_anom[slot],
+                team_total_damage: self.probe_team_dmg,
+                team_auras: auras,
+                force_stance: self.force_stances[slot],
+                per_suit_cap: 1,
+            })
+            .filter(|eq| *eq != inputs[slot].equip_ids)
+        else {
+            return false;
+        };
+        inputs[slot].equip_ids = equips;
+        true
+    }
+
+    fn adapt_lowest_charge_equips(
+        &self,
+        inputs: &mut [SlotLoadoutInput],
+        slot: usize,
+        auras: &[(usize, TeamPanelAura)],
+    ) -> bool {
+        let Some(univ) = self.req.hyp.universes[slot]
+            .as_deref()
+            .filter(|u| !u.is_fully_locked)
+        else {
+            return false;
+        };
+        let Some(equips) = univ
+            .lowest_charge_tuple_by_sensitivity(&ShortlistQuery {
+                base_slot: &inputs[slot],
+                weapon_id: &inputs[slot].weapon_id,
+                req_eff: 1.0,
+                include_below_req_eff: false,
                 role: self.req.hyp.roles[slot],
                 sens: &self.slot_sens[slot],
                 anomaly_procs: self.slot_anom[slot],
@@ -451,7 +525,7 @@ impl<'a> LoadoutOptCtx<'a> {
             &self.active_prog,
             self.req.scenario,
             self.req.charge_cushion,
-            true,
+            self.req.require_primary_ult_closure(),
         )
         .collect();
         let needs_energy =
@@ -466,9 +540,11 @@ impl<'a> LoadoutOptCtx<'a> {
         let max_charge = max_charge_potion();
         let cdr = best_cdr_potion();
         let mut inputs = self.best_inputs.clone();
+        let mut low_charge_inputs = self.best_inputs.clone();
         let auras = collect_team_panel_auras(&inputs);
         let mut changed = false;
-        for (member, _, charge) in charges {
+        let mut low_charge_changed = false;
+        for (d_idx, (member, _, charge)) in charges.into_iter().enumerate() {
             let slot = member.slot as usize;
             let input = &mut inputs[slot];
             if !input.tactical_item_locked
@@ -478,6 +554,20 @@ impl<'a> LoadoutOptCtx<'a> {
             {
                 input.tactical_item_id = Some(id.to_owned());
                 changed = true;
+                low_charge_inputs[slot].tactical_item_id = Some(id.to_owned());
+                low_charge_changed = true;
+            }
+            if is_threshold_tactical_item(low_charge_inputs[slot].tactical_item_id.as_deref()) {
+                if !low_charge_inputs[slot].prebattle_potion_locked
+                    && is_charge_potion(low_charge_inputs[slot].prebattle_potion_id.as_deref())
+                {
+                    low_charge_inputs[slot].prebattle_potion_id = None;
+                    low_charge_changed = true;
+                }
+                if self.req.gear_scope != GearScope::LockedOnly {
+                    low_charge_changed |=
+                        self.adapt_lowest_charge_equips(&mut low_charge_inputs, slot, &auras);
+                }
             }
             if input.prebattle_potion_locked {
                 continue;
@@ -488,8 +578,13 @@ impl<'a> LoadoutOptCtx<'a> {
                     .zip(&sim.executed_mask)
                     .any(|(inst, &ok)| {
                         !ok && inst.action == InstructionActionKind::Combo
-                            && (instruction_matches_operator(inst, member.operator_id)
-                                || inst.slot == member.slot)
+                            && resolve_instruction_slot(
+                                squad,
+                                inst.slot,
+                                &inst.operator_id,
+                                |s| s.slot,
+                                |s| s.operator_id,
+                            ) == Some(d_idx)
                     });
             let potion = if blocked_combo && cdr.is_some() {
                 cdr
@@ -504,14 +599,28 @@ impl<'a> LoadoutOptCtx<'a> {
                 input.prebattle_potion_id = Some(id.to_owned());
                 self.adapt_consumable_equips(&mut inputs, slot, self.req_charge_effs[slot], &auras);
                 changed = true;
+                if blocked_combo && cdr == Some(id) {
+                    low_charge_inputs[slot].prebattle_potion_id = Some(id.to_owned());
+                    low_charge_changed = true;
+                }
             }
         }
+        let mut sims = 0;
+        let mut best = None;
         if changed {
-            let mut sims = 0;
-            let trial = self.evaluate_consumable_trial(inputs, squad, &auras, &mut sims);
-            *self.sims_counter += sims;
-            self.accept_consumable_trial(trial);
+            keep_better_consumable_trial(
+                &mut best,
+                self.evaluate_consumable_trial(inputs, squad, &auras, &mut sims),
+            );
         }
+        if low_charge_changed {
+            keep_better_consumable_trial(
+                &mut best,
+                self.evaluate_consumable_trial(low_charge_inputs, squad, &auras, &mut sims),
+            );
+        }
+        *self.sims_counter += sims;
+        self.accept_consumable_trial(best);
     }
 
     fn optimize_consumables(&mut self) -> bool {
@@ -543,6 +652,7 @@ impl<'a> LoadoutOptCtx<'a> {
                 let mut best =
                     self.evaluate_consumable_trial(inputs.clone(), &squad, &auras, &mut sims);
                 let mut adapted = false;
+                let mut target_inputs = inputs.clone();
                 if self.req.gear_scope != GearScope::LockedOnly
                     && let Some(trial) = &best
                 {
@@ -552,22 +662,59 @@ impl<'a> LoadoutOptCtx<'a> {
                         &self.active_prog,
                         self.req.scenario,
                         self.req.charge_cushion,
-                        true,
+                        self.req.require_primary_ult_closure(),
                     );
                     for (member, _, charge) in charges {
-                        let slot = member.slot as usize;
+                        let m_slot = member.slot as usize;
                         let target = charge_target(charge.required_eff, self.req.charge_cushion);
-                        if target + 1e-4 < self.req_charge_effs[slot] {
-                            adapted |=
-                                self.adapt_consumable_equips(&mut inputs, slot, target, &auras);
+                        if target + 1e-4 < self.req_charge_effs[m_slot] {
+                            adapted |= self.adapt_consumable_equips(
+                                &mut target_inputs,
+                                m_slot,
+                                target,
+                                &auras,
+                            );
                         }
                     }
                 }
                 if adapted {
                     keep_better_consumable_trial(
                         &mut best,
-                        self.evaluate_consumable_trial(inputs, &squad, &auras, &mut sims),
+                        self.evaluate_consumable_trial(target_inputs, &squad, &auras, &mut sims),
                     );
+                }
+                // Threshold tactical items (<50% energy) can fail to trigger when charge
+                // gear or a charge potion pushes energy above 50% too early. Test dropping
+                // charge alongside the tactical item as well.
+                if is_threshold_tactical_item(id) {
+                    let is_team = id
+                        .and_then(|tid| CATALOG.tactical_item_by_id(tid))
+                        .is_some_and(|item| item.is_team);
+                    let mut low_inputs = inputs;
+                    let mut low_changed = false;
+                    if !low_inputs[slot].prebattle_potion_locked
+                        && is_charge_potion(low_inputs[slot].prebattle_potion_id.as_deref())
+                    {
+                        low_inputs[slot].prebattle_potion_id = None;
+                        low_changed = true;
+                    }
+                    if self.req.gear_scope != GearScope::LockedOnly {
+                        for m_slot in 0..low_inputs.len().min(4) {
+                            if m_slot == slot || is_team {
+                                low_changed |= self.adapt_lowest_charge_equips(
+                                    &mut low_inputs,
+                                    m_slot,
+                                    &auras,
+                                );
+                            }
+                        }
+                    }
+                    if low_changed {
+                        keep_better_consumable_trial(
+                            &mut best,
+                            self.evaluate_consumable_trial(low_inputs, &squad, &auras, &mut sims),
+                        );
+                    }
                 }
                 (sims, best)
             });
@@ -591,6 +738,7 @@ impl<'a> LoadoutOptCtx<'a> {
                     base_slot: input,
                     weapon_id: &input.weapon_id,
                     req_eff: self.req_charge_effs[slot],
+                    include_below_req_eff: false,
                     role: self.req.hyp.roles[slot],
                     sens: &self.slot_sens[slot],
                     anomaly_procs: self.slot_anom[slot],
@@ -628,17 +776,27 @@ impl<'a> LoadoutOptCtx<'a> {
                 inputs[slot].prebattle_potion_id = id.map(str::to_owned);
                 let mut best =
                     self.evaluate_consumable_trial(inputs.clone(), &squad, &auras, &mut sims);
+                let mut adapted_inputs = inputs.clone();
                 let adapted = self.req.gear_scope != GearScope::LockedOnly
                     && id
                         .and_then(|id| CATALOG.prebattle_potion_by_id(id))
                         .is_some_and(|p| p.ult_charge_eff > 0.0 || p.all_attrs > 0.0)
                     && self.adapt_consumable_equips(
-                        &mut inputs,
+                        &mut adapted_inputs,
                         slot,
                         self.req_charge_effs[slot],
                         &auras,
                     );
                 if adapted {
+                    keep_better_consumable_trial(
+                        &mut best,
+                        self.evaluate_consumable_trial(adapted_inputs, &squad, &auras, &mut sims),
+                    );
+                }
+                if self.req.gear_scope != GearScope::LockedOnly
+                    && squad_has_threshold_tactical_item(&inputs)
+                    && self.adapt_lowest_charge_equips(&mut inputs, slot, &auras)
+                {
                     keep_better_consumable_trial(
                         &mut best,
                         self.evaluate_consumable_trial(inputs, &squad, &auras, &mut sims),
@@ -711,7 +869,7 @@ impl<'a> LoadoutOptCtx<'a> {
             &self.active_prog,
             self.req.scenario,
             self.req.charge_cushion,
-            true,
+            self.req.require_primary_ult_closure(),
         );
         self.probe_team_dmg = sim.world.total_damage.max(1.0);
         for (d_idx, (s, state, charge)) in charges.enumerate() {
@@ -757,6 +915,7 @@ impl<'a> LoadoutOptCtx<'a> {
                     base_slot: &self.best_inputs[slot_idx],
                     weapon_id: &self.best_inputs[slot_idx].weapon_id,
                     req_eff: self.req_charge_effs[slot_idx],
+                    include_below_req_eff: squad_has_threshold_tactical_item(&self.best_inputs),
                     role: self.req.hyp.roles[slot_idx],
                     sens: &self.slot_sens[slot_idx],
                     anomaly_procs: self.slot_anom[slot_idx],
@@ -885,6 +1044,7 @@ impl<'a> LoadoutOptCtx<'a> {
         let sched_ults = &self.sched_ults;
         let sims_counter = &mut *self.sims_counter;
 
+        let allow_below_req_eff = squad_has_threshold_tactical_item(&self.best_inputs);
         hill_climb_equips_exact(
             &HillClimbCtx {
                 universes: &univ_refs,
@@ -894,6 +1054,7 @@ impl<'a> LoadoutOptCtx<'a> {
                 team_total_damage: self.probe_team_dmg,
                 force_stances: &self.force_stances,
                 req_charge_effs: &self.req_charge_effs,
+                allow_below_req_eff,
             },
             &mut self.best_inputs,
             &mut self.best_score,
@@ -960,6 +1121,7 @@ impl<'a> LoadoutOptCtx<'a> {
             let sched_ults = &self.sched_ults;
 
             let evals = crate::par_map(&trial_wids, |&wid| {
+                let threshold_tactical = squad_has_threshold_tactical_item(base_inputs);
                 // The final sweep compares single weapon swaps on the winning equips.
                 let adapted_eqs = if req.pass == LoadoutPass::RecheckWeapons {
                     Vec::new()
@@ -968,6 +1130,7 @@ impl<'a> LoadoutOptCtx<'a> {
                         base_slot: &base_inputs[slot_idx],
                         weapon_id: wid,
                         req_eff,
+                        include_below_req_eff: threshold_tactical,
                         role: req.hyp.roles[slot_idx],
                         sens,
                         anomaly_procs: anom,
@@ -977,7 +1140,7 @@ impl<'a> LoadoutOptCtx<'a> {
                         per_suit_cap: 1,
                     })
                 };
-                let adapted_cap = if weapon_has_wisd_will_threshold(wid) {
+                let adapted_cap = if weapon_has_wisd_will_threshold(wid) || threshold_tactical {
                     2
                 } else {
                     1
@@ -994,14 +1157,19 @@ impl<'a> LoadoutOptCtx<'a> {
                 let mut local_sims = 0u32;
                 let mut scored = Vec::with_capacity(1 + adapted_cap);
                 for eqs in choices {
+                    let equips_unchanged = eqs == *orig_eqs;
                     trial_inputs[slot_idx].equip_ids = eqs.clone();
                     let panels = compute_squad_panels(&trial_inputs);
                     let Some(p) = &panels[slot_idx] else {
                         continue;
                     };
-                    if !panel_satisfies_suit_lock(&trial_inputs[slot_idx], p)
-                        || p.report.stance_id != req.hyp.stances[slot_idx]
-                        || (req.pass != LoadoutPass::ExactProgram
+                    if !panel_satisfies_suit_constraint(
+                        &trial_inputs[slot_idx],
+                        p,
+                        equips_unchanged,
+                    ) || p.report.stance_id != req.hyp.stances[slot_idx]
+                        || (!threshold_tactical
+                            && req.pass != LoadoutPass::ExactProgram
                             && p.report.ult_charge_eff + 1e-4 < req_eff - req.charge_cushion)
                     {
                         continue;
@@ -1181,7 +1349,7 @@ pub(super) fn optimize_loadout_for_program(
         req.raw_program,
         req.scenario,
         req.charge_cushion,
-        true,
+        req.require_primary_ult_closure(),
     );
 
     let mut req_charge_effs = [1.0_f64; 4];
@@ -1205,14 +1373,19 @@ pub(super) fn optimize_loadout_for_program(
         }
     });
 
+    let warm_only = matches!(
+        req.pass,
+        LoadoutPass::PolishGear | LoadoutPass::UpgradeWeapons | LoadoutPass::RecheckWeapons
+    );
     let warm_wpn_only = matches!(
         req.pass,
         LoadoutPass::UpgradeWeapons | LoadoutPass::RecheckWeapons
     );
 
+    let pre_seed_inputs = best_inputs.clone();
     // Pre-seed each unlocked slot with its top sensitivity-ranked charge-feasible 3+1 tuple
-    // (skipped when `warm_wpn_only`, where `hyp.seed_inputs` is already the converged `KeepWeapons` winner!)
-    if !warm_wpn_only {
+    // (skipped when warm-starting from an already-converged loadout).
+    if !warm_only {
         let team_auras = collect_team_panel_auras(&best_inputs);
         for slot_idx in 0..n_slots {
             let Some(univ) = req.hyp.universes[slot_idx].as_deref() else {
@@ -1225,6 +1398,7 @@ pub(super) fn optimize_loadout_for_program(
                 base_slot: &best_inputs[slot_idx],
                 weapon_id: &best_inputs[slot_idx].weapon_id,
                 req_eff: req_charge_effs[slot_idx],
+                include_below_req_eff: false,
                 role: req.hyp.roles[slot_idx],
                 sens: &slot_sens[slot_idx],
                 anomaly_procs: slot_anom[slot_idx],
@@ -1242,7 +1416,7 @@ pub(super) fn optimize_loadout_for_program(
     // Realize charge borrowed by the beam before the dry run can drop an
     // ultimate. Keep the incumbent weapon if it already meets the requirement.
     if req.gear_scope == GearScope::WeaponsAndEquips
-        && !warm_wpn_only
+        && !warm_only
         && req.pass != LoadoutPass::ExactProgram
     {
         let auras = collect_team_panel_auras(&best_inputs);
@@ -1270,7 +1444,7 @@ pub(super) fn optimize_loadout_for_program(
     *sims_counter += 1;
     let mut init_sens = [SlotDamageSensitivity::default(); 4];
     let (active_prog, init_sim) =
-        if req.auto_consumables || req.pass == LoadoutPass::ExactProgram || warm_wpn_only {
+        if req.auto_consumables || req.pass == LoadoutPass::ExactProgram || warm_only {
             (
                 req.raw_program.to_vec(),
                 execute_program_observed(
@@ -1296,7 +1470,7 @@ pub(super) fn optimize_loadout_for_program(
         };
 
     let sched_ults = scheduled_ults_for(&init_sq, &active_prog);
-    let best_score = score_real_sim(
+    let mut best_score = score_real_sim(
         req,
         &best_inputs,
         &init_sq,
@@ -1310,6 +1484,45 @@ pub(super) fn optimize_loadout_for_program(
         damage_rate: 0.0,
         consumable_tie: 0.0,
     });
+    let mut init_sq = init_sq;
+    let mut init_sim = init_sim;
+    // When a threshold tactical item is equipped, pre-seeding toward higher charge can
+    // push energy above 50% early and lose an entire trigger. Keep the lower-charge
+    // baseline seed if it outperforms the charge-adapted seed on the real simulation.
+    if !warm_only
+        && squad_has_threshold_tactical_item(&pre_seed_inputs)
+        && pre_seed_inputs
+            .iter()
+            .zip(&best_inputs)
+            .any(|(a, b)| a.equip_ids != b.equip_ids || a.weapon_id != b.weapon_id)
+    {
+        let mut pre_sens = [SlotDamageSensitivity::default(); 4];
+        *sims_counter += 1;
+        let pre_sim = execute_program_observed(
+            &base_sq,
+            req.target,
+            req.scenario,
+            req.horizon_ms,
+            req.controller_slot,
+            &active_prog,
+            &mut SimObservers::with_sensitivity(&mut pre_sens),
+        );
+        if let Some(pre_score) = score_real_sim(
+            req,
+            &pre_seed_inputs,
+            &base_sq,
+            &active_prog,
+            &pre_sim,
+            &sched_ults,
+        ) && pre_score > best_score
+        {
+            best_inputs = pre_seed_inputs;
+            best_score = pre_score;
+            init_sq = base_sq;
+            init_sim = pre_sim;
+            init_sens = pre_sens;
+        }
+    }
 
     // Order slots: PureSupport (back -> front) -> SubCore -> PrimaryCore
     let mut slot_order: Vec<usize> = (0..n_slots).collect();
@@ -1384,6 +1597,11 @@ pub(super) fn optimize_loadout_for_program(
         if !optimized {
             ctx.optimize_consumables();
         }
+        return ctx.finalize_and_validate();
+    }
+
+    if req.pass == LoadoutPass::PolishGear {
+        ctx.run_hill_climb();
         return ctx.finalize_and_validate();
     }
 

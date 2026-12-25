@@ -236,6 +236,12 @@ impl OperatorKit for Kit {
             det.ergonomics_cost = 12;
             det.consumes_team_reaction_for_self =
                 !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
+            det.followup_window = Some((
+                "arcane_detonate",
+                (state.prison_expires_ms > view.combat_ms).then(|| {
+                    (state.prison_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32
+                }),
+            ));
             out.push(det);
         } else {
             let mut battle = MoveDescriptor::battle(
@@ -278,6 +284,12 @@ impl OperatorKit for Kit {
             det.ergonomics_cost = 12;
             det.consumes_team_reaction_for_self =
                 !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
+            det.followup_window = Some((
+                "arcane_detonate",
+                (state.prison_expires_ms > view.combat_ms).then(|| {
+                    (state.prison_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32
+                }),
+            ));
             out.push(det);
         }
 
@@ -317,7 +329,8 @@ impl OperatorKit for Kit {
             [(240, Cue::UltP1OpenArray)],
             ult_block,
         );
-        ult.cue_hint_key = "";
+        ult.cue_hint_key = "open_arcane_matrix";
+        ult.opens_final_strike_window = Some(("arcane_matrix", 2, self.array_dur_ms as u32));
         out.push(ult);
 
         let p2_block = if state.p2_expires_ms <= view.combat_ms {
@@ -348,6 +361,12 @@ impl OperatorKit for Kit {
         p2.spends_ult_energy = false;
         p2.starts_ult_cd_ms = None;
         p2.cue_hint_key = "ult_p2_burst";
+        if state.p2_expires_ms > view.combat_ms {
+            p2.followup_window = Some((
+                "arcane_ult_p2",
+                Some((state.p2_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
+            ));
+        }
         out.push(p2);
     }
 
@@ -432,7 +451,6 @@ impl OperatorKit for Kit {
                 fx.schedule_named_cue(TIMER_PRISON, self.prison_dur_ms, Cue::ComboNaturalExpire);
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -451,6 +469,7 @@ impl OperatorKit for Kit {
                 state.array_expires_ms = view.combat_ms + self.array_dur_ms;
                 state.cluster_hits = 0;
                 state.p2_expires_ms = 0;
+                fx.preserve_cast(self.array_dur_ms);
                 fx.emit(WorldEffect::LockSelfEnergyGain {
                     until_combat_ms: state.array_expires_ms,
                 });
@@ -459,6 +478,7 @@ impl OperatorKit for Kit {
                     visual_tag: "arcane_matrix",
                     dur_combat_ms: self.array_dur_ms,
                     consume_on_plunge: false,
+                    plunge_policy_key: None,
                 });
                 if self.is_wisd_stance && self.wisd_ult_amp > 0.0 {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
@@ -503,6 +523,20 @@ impl OperatorKit for Kit {
                     if self.potential >= 5 {
                         fx.emit(WorldEffect::ScaleSelfComboCdRemaining { keep_ratio: 0.7 });
                     }
+                }
+                if self.is_wisd_stance && self.wisd_ult_amp > 0.0 {
+                    // Ensure amp covers a P2 cast pressed right before expiry whose impact lands after p2_expires_ms.
+                    fx.emit(WorldEffect::ApplyBuff(
+                        BuffRequest::new(
+                            "arcane_wisd_ult_amp",
+                            super::BuffTarget::SelfOnly,
+                            super::BuffStat::Amp,
+                            ElemFilter::AllSpell,
+                            self.wisd_ult_amp,
+                            1,
+                        )
+                        .with_stack_mode(super::BuffStackMode::Recalculate),
+                    ));
                 }
                 let mult = if self.is_wisd_stance {
                     self.p2_wisd_mult
@@ -558,22 +592,39 @@ impl OperatorKit for Kit {
                 state.cluster_hits += 1;
                 if state.cluster_hits >= 2 {
                     state.p2_expires_ms = view.combat_ms + 15_000;
+                    let until = state.p2_expires_ms.max(state.array_expires_ms);
                     fx.emit(WorldEffect::LockSelfEnergyGain {
-                        until_combat_ms: state.p2_expires_ms.max(state.array_expires_ms),
+                        until_combat_ms: until,
                     });
+                    if self.is_wisd_stance && self.wisd_ult_amp > 0.0 {
+                        fx.emit(WorldEffect::ApplyBuff(
+                            BuffRequest::new(
+                                "arcane_wisd_ult_amp",
+                                super::BuffTarget::SelfOnly,
+                                super::BuffStat::Amp,
+                                ElemFilter::AllSpell,
+                                self.wisd_ult_amp,
+                                until - view.combat_ms,
+                            )
+                            .with_stack_mode(super::BuffStackMode::Recalculate),
+                        ));
+                    }
                 }
                 if !self.is_wisd_stance {
                     self.emit_will_ult_vuln(view, fx);
                 }
-                let mut hit = HitOrder::new(
-                    Elem::Natural,
-                    self.cluster_mult,
-                    HitSkillKind::Ultimate,
-                    "arcane_ult_cluster",
-                    0.0,
-                );
-                hit.hit_segments = self.cluster_hits;
-                fx.emit(WorldEffect::DealHit(hit));
+                let consume = state.cluster_hits >= 2;
+                fx.with_preserved_cast(HitSkillKind::Ultimate, consume, |fx| {
+                    let mut hit = HitOrder::new(
+                        Elem::Natural,
+                        self.cluster_mult,
+                        HitSkillKind::Ultimate,
+                        "arcane_ult_cluster",
+                        0.0,
+                    );
+                    hit.hit_segments = self.cluster_hits;
+                    fx.emit(WorldEffect::DealHit(hit));
+                });
             }
             _ => {}
         }

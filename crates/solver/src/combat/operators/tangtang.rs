@@ -166,7 +166,7 @@ impl OperatorKit for Kit {
             [(240, Cue::UltOpenField)],
             view.ult_block(),
         );
-        ult.cue_hint_key = "";
+        ult.cue_hint_key = "open_water_field";
         ult.tactical_role = MoveTacticalRole::PlungeEnabler;
         out.push(ult);
     }
@@ -245,7 +245,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -257,6 +256,7 @@ impl OperatorKit for Kit {
                     visual_tag: "water_field",
                     dur_combat_ms: self.graphic_dur_ms,
                     consume_on_plunge: true,
+                    plunge_policy_key: Some("tangtang_plunge"),
                 });
                 fx.emit(WorldEffect::SetTargetControl {
                     immobilize_ms: 3000,
@@ -309,6 +309,7 @@ impl OperatorKit for Kit {
                         self.plunge_poise,
                     );
                     hit.is_anchor_payoff = true;
+                    hit.finishes_ultimate = true;
                     fx.emit(WorldEffect::DealHit(hit));
                     if self.plunge_tornado_scale > 0.0 {
                         self.start_tornadoes(state, view, true, fx);
@@ -329,6 +330,7 @@ impl OperatorKit for Kit {
                     15.0,
                 );
                 hit.is_anchor_payoff = true;
+                hit.finishes_ultimate = true;
                 fx.emit(WorldEffect::DealHit(hit));
             }
             _ => {}

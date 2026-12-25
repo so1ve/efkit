@@ -1,7 +1,7 @@
 use crate::combat::api::{
-    ChargeGearTierRowReport, CombatError, CombatErrorCode, CombatTablesRequest,
-    CombatTablesResponse, PotentialLadderRowReport, SuitTableRowReport, WeaponPotentialTierReport,
-    WeaponTableRowReport,
+    ChargeGearTierRowReport, ChargeStatusCode, CombatError, CombatErrorCode, CombatTablesRequest,
+    CombatTablesResponse, PotentialLadderRowReport, SuitTableRowReport, TierKey,
+    WeaponPotentialTierReport, WeaponTableRowReport,
 };
 use crate::combat::build::domain::{
     EquipTupleQuery, count_charge_pieces, enumerate_equip_tuples_for_suit,
@@ -16,7 +16,33 @@ use crate::combat::engine::world::compile_squad_static;
 use crate::combat::equipment::SlotDamageSensitivity;
 use crate::combat::operators::find_op_idx_by_char_id;
 use crate::combat::plan::scenario_horizon_ms;
-use crate::combat::report::energy::compute_slot_charge_reports;
+use crate::combat::report::energy::program_charge_reports;
+
+#[derive(Clone, Copy)]
+struct VariantMetrics {
+    panel_atk: f64,
+    ult_charge_eff: f64,
+    effective_ult_cost: f64,
+    personal_damage: f64,
+    team_elapsed_dps: f64,
+    meets_charge: bool,
+}
+
+/// Decomposes a weapon's 3-skill rank array into `(r0, r1, r2, ess3)` matching
+/// both weapon potential comparison rows and the potential ladder.
+fn decompose_weapon_ranks(weapon_ranks: [u8; 3]) -> (u8, u8, u8, u8) {
+    let r0 = weapon_ranks[0].clamp(1, 9);
+    let r1 = weapon_ranks[1].clamp(1, 9);
+    let r2 = weapon_ranks[2].clamp(1, 9);
+    let ess3 = if r0 >= 8 && r1 >= 8 {
+        r2.saturating_sub(1).min(3)
+    } else if r0 <= 4 && r1 <= 4 {
+        0
+    } else {
+        r2.saturating_sub(1).min(1)
+    };
+    (r0, r1, r2, ess3)
+}
 
 pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResponse {
     let catalog = &*CATALOG;
@@ -66,46 +92,82 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
         &req.program,
         &mut SimObservers::with_sensitivity(&mut base_sens),
     );
-    let charge_reports = compute_slot_charge_reports(
+    let charge_reports = program_charge_reports(
         &base_squad,
         &base_sim.world,
         &req.program,
         req.scenario,
-        crate::combat::api::TierKey::Standard.charge_cushion(),
+        TierKey::Standard.charge_cushion(),
+        false,
     );
     let req_charge_eff = charge_reports
         .get(focus_static_pos)
         .map(|c| c.required_eff)
         .unwrap_or(1.0);
+    let has_threshold_tactical = req.squad.iter().any(|s| {
+        s.tactical_item_id
+            .as_deref()
+            .and_then(|id| catalog.tactical_item_by_id(id))
+            .is_some_and(|item| item.threshold_ratio < 1.0 - 1e-6)
+    });
 
-    let eval_variant =
-        |mod_squad_in: &[crate::combat::api::SlotLoadoutInput]| -> (f64, f64, f64, f64, f64) {
-            let panels = compute_squad_panels(mod_squad_in);
-            let (roles, _, _) = resolve_squad_roles(mod_squad_in, &panels);
-            let sq = compile_squad_static(mod_squad_in, &panels, &roles);
-            let Some(fs) = sq.get(focus_static_pos) else {
-                return (0.0, 1.0, 100.0, 0.0, 0.0);
+    let eval_variant = |mod_squad_in: &[crate::combat::api::SlotLoadoutInput]| -> VariantMetrics {
+        let panels = compute_squad_panels(mod_squad_in);
+        let (roles, _, _) = resolve_squad_roles(mod_squad_in, &panels);
+        let sq = compile_squad_static(mod_squad_in, &panels, &roles);
+        let Some(fs) = sq.get(focus_static_pos) else {
+            return VariantMetrics {
+                panel_atk: 0.0,
+                ult_charge_eff: 1.0,
+                effective_ult_cost: 100.0,
+                personal_damage: 0.0,
+                team_elapsed_dps: 0.0,
+                meets_charge: false,
             };
-            let panel_atk = fs.panel.report.panel_atk;
-            let eff = fs.panel.report.ult_charge_eff;
-            let ucost = fs.panel.report.effective_ult_cost;
-
-            let sim = execute_program(
-                &sq,
-                &req.target,
-                req.scenario,
-                horizon_ms,
-                ctrl_slot,
-                &req.program,
-            );
-            let st = &sim.world.active_slots()[focus_static_pos].stats;
-            let personal = st.direct_damage + st.reaction_damage + st.true_damage;
-            let el_sec = (sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
-            let team_dps = sim.world.total_damage / el_sec;
-            (panel_atk, eff, ucost, personal, team_dps)
         };
+        let panel_atk = fs.panel.report.panel_atk;
+        let eff = fs.panel.report.ult_charge_eff;
+        let ucost = fs.panel.report.effective_ult_cost;
 
-    let (_, _, _, base_personal, base_team_dps) = eval_variant(&req.squad);
+        let sim = execute_program(
+            &sq,
+            &req.target,
+            req.scenario,
+            horizon_ms,
+            ctrl_slot,
+            &req.program,
+        );
+        let variant_charges = program_charge_reports(
+            &sq,
+            &sim.world,
+            &req.program,
+            req.scenario,
+            TierKey::Standard.charge_cushion(),
+            false,
+        );
+        let meets_charge = variant_charges.get(focus_static_pos).is_some_and(|c| {
+            !matches!(
+                c.status,
+                ChargeStatusCode::Deficit | ChargeStatusCode::Unreachable
+            )
+        });
+        let st = &sim.world.active_slots()[focus_static_pos].stats;
+        let personal = st.direct_damage + st.reaction_damage + st.true_damage;
+        let el_sec = (sim.world.clock.elapsed_ms.max(500) as f64) / 1000.0;
+        let team_dps = sim.world.total_damage / el_sec;
+        VariantMetrics {
+            panel_atk,
+            ult_charge_eff: eff,
+            effective_ult_cost: ucost,
+            personal_damage: personal,
+            team_elapsed_dps: team_dps,
+            meets_charge,
+        }
+    };
+
+    let base_metrics = eval_variant(&req.squad);
+    let base_personal = base_metrics.personal_damage;
+    let base_team_dps = base_metrics.team_elapsed_dps;
     let rel_pct = |val: f64, base: f64| -> f64 {
         if base > 1e-6 {
             (val / base) * 100.0
@@ -188,7 +250,7 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
             continue;
         };
         mod_squad[focus_idx].equip_ids = eqs.clone();
-        let (patk, eff, _, pers, tdps) = eval_variant(&mod_squad);
+        let m = eval_variant(&mod_squad);
         let panels_tmp = compute_squad_panels(&mod_squad);
         let suit_id = panels_tmp[focus_idx]
             .as_ref()
@@ -198,13 +260,13 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
             is_current: eqs == focus_in.equip_ids,
             equip_ids: eqs,
             charge_pieces: cp as u8,
-            ult_charge_eff: eff,
-            panel_atk: patk,
-            personal_damage: pers,
-            team_elapsed_dps: tdps,
-            rel_personal_pct: rel_pct(pers, base_personal),
-            rel_team_pct: rel_pct(tdps, base_team_dps),
-            meets_requirement: eff + 1e-4 >= req_charge_eff,
+            ult_charge_eff: m.ult_charge_eff,
+            panel_atk: m.panel_atk,
+            personal_damage: m.personal_damage,
+            team_elapsed_dps: m.team_elapsed_dps,
+            rel_personal_pct: rel_pct(m.personal_damage, base_personal),
+            rel_team_pct: rel_pct(m.team_elapsed_dps, base_team_dps),
+            meets_requirement: m.meets_charge,
         });
     }
 
@@ -220,16 +282,7 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
     compat_weapons.sort_by(|a, b| b.rarity.cmp(&a.rarity).then_with(|| a.id.cmp(&b.id)));
 
     // Decompose focus slot's current weapon_ranks into essence bonuses + weapon potential (0..=5)
-    let r0 = focus_in.weapon_ranks[0].clamp(1, 9);
-    let r1 = focus_in.weapon_ranks[1].clamp(1, 9);
-    let r2 = focus_in.weapon_ranks[2].clamp(1, 9);
-    let ess3 = if r0 >= 8 && r1 >= 8 {
-        r2.saturating_sub(1).min(3)
-    } else if r0 <= 4 && r1 <= 4 {
-        0
-    } else {
-        r2.saturating_sub(1).min(1)
-    };
+    let (r0, r1, r2, ess3) = decompose_weapon_ranks(focus_in.weapon_ranks);
     let cur_wpn_pot = r2.saturating_sub(1 + ess3).min(5);
     let sig_wpn_id = cat_op.recommended_weapons.first().map(|s| s.as_str());
 
@@ -241,17 +294,17 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
             let ranks = [r0, r1, (1 + ess3 + pot).clamp(1, 9)];
             mod_squad[focus_idx].weapon_id = wpn.id.clone();
             mod_squad[focus_idx].weapon_ranks = ranks;
-            let (patk, eff, _, pers, tdps) = eval_variant(&mod_squad);
+            let m = eval_variant(&mod_squad);
             tiers.push(WeaponPotentialTierReport {
                 potential: pot,
                 weapon_ranks: ranks,
-                panel_atk: patk,
-                ult_charge_eff: eff,
-                personal_damage: pers,
-                team_elapsed_dps: tdps,
-                rel_personal_pct: rel_pct(pers, base_personal),
-                rel_team_pct: rel_pct(tdps, base_team_dps),
-                meets_charge: eff + 1e-4 >= req_charge_eff,
+                panel_atk: m.panel_atk,
+                ult_charge_eff: m.ult_charge_eff,
+                personal_damage: m.personal_damage,
+                team_elapsed_dps: m.team_elapsed_dps,
+                rel_personal_pct: rel_pct(m.personal_damage, base_personal),
+                rel_team_pct: rel_pct(m.team_elapsed_dps, base_team_dps),
+                meets_charge: m.meets_charge,
             });
         }
 
@@ -350,19 +403,38 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
                 .then_with(|| b.2.total_cmp(&a.2))
         });
 
-        type SuitEvalMetrics = (f64, f64, f64, f64, f64);
-        let mut best_sim_row: Option<([String; 4], SuitEvalMetrics)> = None;
-        for (_, _, _, cand_eq) in ranked_eqs.into_iter().take(3) {
+        let mut eval_cands: Vec<[String; 4]> = ranked_eqs
+            .iter()
+            .take(3)
+            .map(|(_, _, _, eqs)| eqs.clone())
+            .collect();
+        if has_threshold_tactical
+            && let Some(low_eq) = ranked_eqs
+                .iter()
+                .min_by(|a, b| {
+                    ((a.1 * 100.0).round() as i32)
+                        .cmp(&((b.1 * 100.0).round() as i32))
+                        .then_with(|| b.2.total_cmp(&a.2))
+                })
+                .map(|(_, _, _, eqs)| eqs)
+            && !eval_cands.contains(low_eq)
+        {
+            eval_cands.push(low_eq.clone());
+        }
+
+        let mut best_sim_row: Option<([String; 4], VariantMetrics)> = None;
+        for cand_eq in eval_cands {
             mod_squad[focus_idx].equip_ids = cand_eq.clone();
             let res = eval_variant(&mod_squad);
-            if best_sim_row
-                .as_ref()
-                .is_none_or(|(_, prev)| res.4 > prev.4 + 1e-5)
-            {
+            if best_sim_row.as_ref().is_none_or(|(_, prev)| {
+                (res.meets_charge && !prev.meets_charge)
+                    || (res.meets_charge == prev.meets_charge
+                        && res.team_elapsed_dps > prev.team_elapsed_dps + 1e-5)
+            }) {
                 best_sim_row = Some((cand_eq, res));
             }
         }
-        let Some((chosen_eq, (patk, eff, _, pers, tdps))) = best_sim_row else {
+        let Some((chosen_eq, m)) = best_sim_row else {
             continue;
         };
         let cp = count_charge_pieces(&chosen_eq);
@@ -372,13 +444,13 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
             suit_id: target_sid.map(str::to_string),
             equip_ids: chosen_eq,
             charge_pieces: cp,
-            panel_atk: patk,
-            ult_charge_eff: eff,
-            personal_damage: pers,
-            team_elapsed_dps: tdps,
-            rel_personal_pct: rel_pct(pers, base_personal),
-            rel_team_pct: rel_pct(tdps, base_team_dps),
-            meets_charge: eff + 1e-4 >= req_charge_eff,
+            panel_atk: m.panel_atk,
+            ult_charge_eff: m.ult_charge_eff,
+            personal_damage: m.personal_damage,
+            team_elapsed_dps: m.team_elapsed_dps,
+            rel_personal_pct: rel_pct(m.personal_damage, base_personal),
+            rel_team_pct: rel_pct(m.team_elapsed_dps, base_team_dps),
+            meets_charge: m.meets_charge,
             is_current: is_cur,
         });
     }
@@ -388,38 +460,39 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
     let ladder: &[(u8, u8)] = &[(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (5, 6)];
     let mut potential_rows = Vec::new();
     mod_squad = req.squad.clone();
-    let cur_ref = focus_in.weapon_ranks[2].saturating_sub(3).clamp(1, 6);
+    let cur_ranks = [r0, r1, r2];
     let mut p0r1_pers = 0.0;
     let mut p0r1_team = 0.0;
     let mut prev_team = 0.0;
 
     for (step_i, &(pot, refine)) in ladder.iter().enumerate() {
+        let row_ranks = [r0, r1, (1 + ess3 + refine.saturating_sub(1)).clamp(1, 9)];
         mod_squad[focus_idx].potential = pot;
-        mod_squad[focus_idx].weapon_ranks = [9, 9, 3 + refine];
-        let (patk, _, ucost, pers, tdps) = eval_variant(&mod_squad);
+        mod_squad[focus_idx].weapon_ranks = row_ranks;
+        let m = eval_variant(&mod_squad);
         if step_i == 0 {
-            p0r1_pers = pers.max(1.0);
-            p0r1_team = tdps.max(1.0);
-            prev_team = tdps.max(1.0);
+            p0r1_pers = m.personal_damage.max(1.0);
+            p0r1_team = m.team_elapsed_dps.max(1.0);
+            prev_team = m.team_elapsed_dps.max(1.0);
         }
         let step_gain = if step_i == 0 || prev_team <= 1e-6 {
             0.0
         } else {
-            ((tdps - prev_team) / prev_team) * 100.0
+            ((m.team_elapsed_dps - prev_team) / prev_team) * 100.0
         };
-        prev_team = tdps.max(1.0);
+        prev_team = m.team_elapsed_dps.max(1.0);
 
         potential_rows.push(PotentialLadderRowReport {
             potential: pot,
             refine,
-            effective_ult_cost: ucost,
-            panel_atk: patk,
-            personal_damage: pers,
-            team_elapsed_dps: tdps,
-            rel_from_p0r1_personal_pct: (pers / p0r1_pers) * 100.0,
-            rel_from_p0r1_team_pct: (tdps / p0r1_team) * 100.0,
+            effective_ult_cost: m.effective_ult_cost,
+            panel_atk: m.panel_atk,
+            personal_damage: m.personal_damage,
+            team_elapsed_dps: m.team_elapsed_dps,
+            rel_from_p0r1_personal_pct: (m.personal_damage / p0r1_pers) * 100.0,
+            rel_from_p0r1_team_pct: (m.team_elapsed_dps / p0r1_team) * 100.0,
             step_gain_pct: step_gain,
-            is_current: focus_in.potential == pot && cur_ref == refine,
+            is_current: focus_in.potential == pot && cur_ranks == row_ranks,
         });
     }
 

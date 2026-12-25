@@ -1,7 +1,7 @@
 use crate::combat::api::{
     AuditSeverity, CombatError, CombatErrorCode, CombatReplayRequest, CombatReplayResponse,
-    GearScope, ProgramInstruction, ResolvedRole, ScenarioMode, SlotLoadoutInput, SlotRoleReport,
-    TierKey, TierSolutionReport,
+    GearScope, ProgramInstruction, ResolvedRole, RoleIntent, ScenarioMode, SlotLoadoutInput,
+    SlotRoleReport, TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::build::roles::{resolve_slot_role_badge, resolve_squad_roles};
@@ -47,12 +47,39 @@ pub(super) fn is_clean_report(rep: &TierSolutionReport) -> bool {
             .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error))
 }
 
+pub(super) fn explicit_subcore_ult_count(report: &TierSolutionReport) -> usize {
+    report
+        .resolved_roles
+        .iter()
+        .filter(|r| {
+            r.intent == RoleIntent::SubCore
+                && report
+                    .by_operator
+                    .iter()
+                    .any(|o| o.slot == r.slot && o.ult_casts > 0)
+        })
+        .count()
+}
+
+pub(super) fn tier_selection_metric(
+    tier: TierKey,
+    scenario: ScenarioMode,
+    report: &TierSolutionReport,
+) -> f64 {
+    let base = report_primary_metric(scenario, report);
+    if tier == TierKey::Limit {
+        base
+    } else {
+        base * (1.0 + 0.14 * explicit_subcore_ult_count(report) as f64)
+    }
+}
+
 pub(super) fn tier_objective_score(
     tier: TierKey,
     scenario: ScenarioMode,
     report: &TierSolutionReport,
 ) -> f64 {
-    let mut score = report_primary_metric(scenario, report);
+    let mut score = tier_selection_metric(tier, scenario, report);
     if scenario == ScenarioMode::Sustained
         && report
             .resolved_roles
@@ -136,12 +163,13 @@ pub(super) fn select_tier_solution(
     let req = ctx.req;
     for prev in carry_over_solutions.iter() {
         let prev_metric = report_primary_metric(req.scenario, &prev.report);
+        let prev_sel = tier_selection_metric(tier, req.scenario, &prev.report);
         let needs_fallback = best_report.as_ref().is_none_or(|cur| {
             !cur.report.feasible
                 || preference_score(
-                    report_primary_metric(req.scenario, &cur.report),
+                    tier_selection_metric(tier, req.scenario, &cur.report),
                     cur.preferred_count,
-                ) < preference_score(prev_metric, prev.preferred_count)
+                ) < preference_score(prev_sel, prev.preferred_count)
         });
         if !needs_fallback {
             continue;
@@ -215,17 +243,17 @@ pub(super) fn select_tier_solution(
                 }
             };
 
-        let cand_metric = report_primary_metric(req.scenario, &report);
+        let cand_sel = tier_selection_metric(tier, req.scenario, &report);
         if best_report.as_ref().is_none_or(|cur| {
             let cur_rep = &cur.report;
             let cur_clean = is_clean_report(cur_rep);
-            let cur_metric = report_primary_metric(req.scenario, cur_rep);
+            let cur_sel = tier_selection_metric(tier, req.scenario, cur_rep);
             (cand_clean && !cur_clean)
                 || (cand_clean == cur_clean
                     && ((report.feasible && !cur_rep.feasible)
                         || (report.feasible == cur_rep.feasible
-                            && preference_score(cand_metric, prev.preferred_count)
-                                > preference_score(cur_metric, cur.preferred_count))))
+                            && preference_score(cand_sel, prev.preferred_count)
+                                > preference_score(cur_sel, cur.preferred_count))))
         }) {
             best_report = Some(WinningNative {
                 preferred_count: prev.preferred_count,

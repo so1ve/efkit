@@ -183,7 +183,6 @@ impl OperatorKit for Kit {
                 if self.shield_usp > 0.0 {
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.shield_usp * 1000.0) as i64,
-                        flat: false,
                         source: EnergySourceTag::Battle,
                     });
                 }
@@ -216,7 +215,6 @@ impl OperatorKit for Kit {
                 if n == 0 {
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.combo_usp * 1000.0) as i64,
-                        flat: false,
                         source: EnergySourceTag::Combo,
                     });
                 }

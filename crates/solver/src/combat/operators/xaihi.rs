@@ -112,6 +112,7 @@ impl OperatorKit for Kit {
         );
         battle.preserves_controller_chain = true;
         battle.cue_hint_key = "summon_crystal";
+        battle.opens_final_strike_window = Some(("xaihi_crystal", 2, self.crystal_ms as u32));
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
@@ -189,7 +190,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }

@@ -222,7 +222,7 @@ impl OperatorKit for Kit {
             Cue::ComboAirborne => {
                 fx.emit(WorldEffect::PhysicalControl {
                     kind: super::PhysicalControl::Launch,
-                    duration_ms: 0,
+                    duration_ms: super::DEFAULT_LAUNCH_AIRBORNE_MS,
                     from_battle: false,
                     forced: true,
                 });
@@ -235,7 +235,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }

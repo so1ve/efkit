@@ -1,0 +1,2238 @@
+use endfield_solver::combat;
+use endfield_solver::combat::api::*;
+use endfield_solver::combat::catalog::CATALOG;
+
+fn default_equips() -> [String; 4] {
+    let cat = &*CATALOG;
+    [
+        cat.raw.t4_equips[cat.equips_by_part[0][0]].id.clone(),
+        cat.raw.t4_equips[cat.equips_by_part[1][0]].id.clone(),
+        cat.raw.t4_equips[cat.equips_by_part[2][0]].id.clone(),
+        cat.raw.t4_equips[cat.equips_by_part[2][1]].id.clone(),
+    ]
+}
+
+fn zero_charge_equips() -> [String; 4] {
+    let cat = &*CATALOG;
+    let pick = |part: usize, skip: Option<&str>| {
+        cat.equips_by_part[part]
+            .iter()
+            .map(|&idx| &cat.raw.t4_equips[idx])
+            .find(|eq| {
+                eq.suit_id != "suit_generaltype"
+                    && eq.mods.iter().all(|m| m.attr != "UltimateSpGainScalar")
+                    && skip.is_none_or(|s| eq.id != s)
+            })
+            .unwrap()
+            .id
+            .clone()
+    };
+    let a1 = pick(2, None);
+    let a2 = pick(2, Some(&a1));
+    [pick(0, None), pick(1, None), a1, a2]
+}
+
+fn suit_equips(suit_id: &str) -> [String; 4] {
+    let cat = &*CATALOG;
+    let pick = |part: usize, skip: Option<&str>| {
+        cat.equips_by_part[part]
+            .iter()
+            .map(|&idx| &cat.raw.t4_equips[idx])
+            .find(|eq| eq.suit_id == suit_id && skip.is_none_or(|s| eq.id != s))
+            .unwrap()
+            .id
+            .clone()
+    };
+    let a1 = pick(2, None);
+    let a2 = pick(2, Some(&a1));
+    [pick(0, None), pick(1, None), a1, a2]
+}
+
+fn default_target() -> TargetInput {
+    let enemy = &CATALOG.raw.enemies[0];
+    TargetInput {
+        enemy_id: enemy.id.clone(),
+        level: 90,
+        def: enemy.def,
+        poise: enemy.poise,
+        res: enemy.res.clone(),
+        target_count: 1,
+        conditions: Default::default(),
+    }
+}
+
+fn mk_op(key: &str) -> SlotLoadoutInput {
+    let op = CATALOG
+        .resolve_operator(key)
+        .unwrap_or_else(|| panic!("unknown operator {key}"));
+    SlotLoadoutInput {
+        operator_id: op.id.clone(),
+        level: 90,
+        elite: 4,
+        potential: 0,
+        skill_levels: [12, 12, 12, 12],
+        weapon_id: op
+            .recommended_weapons
+            .first()
+            .cloned()
+            .unwrap_or_else(|| op.default_weapon_id.clone()),
+        weapon_level: 90,
+        weapon_ranks: [9, 9, 4],
+        equip_ids: default_equips(),
+        equip_forge: 3,
+        role_intent: RoleIntent::Auto,
+        weapon_locked: false,
+        equip_locked: [false; 4],
+        locked_suit_id: None,
+        tactical_item_id: None,
+        tactical_item_locked: false,
+        prebattle_potion_id: None,
+        prebattle_potion_locked: false,
+        extra_atk_pct: 0.0,
+        extra_elem_dmg: 0.0,
+        extra_crit_rate: 0.0,
+        extra_crit_dmg: 0.0,
+        extra_ult_charge: 0.0,
+        extra_arts_intensity: 0.0,
+    }
+}
+
+fn step(slot: u8, op: &str, action: InstructionActionKind) -> ProgramInstruction {
+    let op_id = CATALOG.resolve_operator(op).unwrap().id.clone();
+    ProgramInstruction {
+        slot,
+        operator_id: op_id,
+        action,
+        form_id: None,
+        cue: CueConditionKind::OnReady,
+        cue_value: 0,
+        hold_kind: None,
+        hold_ms: None,
+        section: SectionKind::BurstPayoff,
+        loop_round: 0,
+    }
+}
+
+fn hold_ms(slot: u8, op: &str, ms: u32) -> ProgramInstruction {
+    let mut inst = step(slot, op, InstructionActionKind::Hold);
+    inst.hold_kind = Some(HoldKind::CustomDuration);
+    inst.hold_ms = Some(ms);
+    inst
+}
+
+fn replay(
+    squad: Vec<SlotLoadoutInput>,
+    target: TargetInput,
+    scenario: ScenarioMode,
+    timed_seconds: f64,
+    ctrl_op: &str,
+    program: Vec<ProgramInstruction>,
+) -> TierSolutionReport {
+    let ctrl = CATALOG.resolve_operator(ctrl_op).unwrap().id.clone();
+    let resp = combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad,
+        target,
+        scenario,
+        timed_seconds,
+        main_control_operator_id: ctrl,
+        program,
+        benchmark_program: None,
+    });
+    assert!(resp.ok, "replay failed: {:?}", resp.error);
+    resp.report.expect("missing replay report")
+}
+
+// =========================================================================
+// C-P0-1: TalentScaled energy scales with ult_charge_eff AND spend-interval
+// accounting uses the same formula (Avywenna 190% eff, U -> 7x B -> U).
+// =========================================================================
+#[test]
+fn c_p0_1_avywenna_talent_scaled_energy_matches_charge_report() {
+    let mut avy = mk_op("avywenna");
+    avy.equip_ids = zero_charge_equips();
+    let base_panel = combat::compute_panels(&ComputePanelsRequest {
+        squad: vec![avy.clone()],
+    });
+    let cur_eff = base_panel.panels[0].as_ref().unwrap().ult_charge_eff;
+    avy.extra_ult_charge = (1.90 - cur_eff) * 100.0;
+
+    let mut prog = vec![step(0, "avywenna", InstructionActionKind::Ultimate)];
+    for _ in 0..7 {
+        prog.push(step(0, "avywenna", InstructionActionKind::Battle));
+    }
+    prog.push(step(0, "avywenna", InstructionActionKind::Ultimate));
+
+    let rep = replay(
+        vec![avy],
+        default_target(),
+        ScenarioMode::HotBurst,
+        60.0,
+        "avywenna",
+        prog,
+    );
+    assert!(rep.feasible, "expected feasible, issues: {:?}", rep.issues);
+    let cr = &rep.charge_by_slot[0];
+    assert_eq!(cr.ult_casts, 2);
+    assert!(
+        matches!(
+            cr.status,
+            ChargeStatusCode::Surplus | ChargeStatusCode::Tight
+        ),
+        "expected non-shortfall status, got {:?}",
+        cr.status
+    );
+    assert!(cr.margin_pct_points > 2.5);
+    assert!(
+        (cr.required_eff - 100.0 / 53.5).abs() < 0.02,
+        "expected ~186.92% required_eff, got {:.4}",
+        cr.required_eff
+    );
+}
+
+// =========================================================================
+// C-P0-2: has_pending_tactical_energy recognizes cooldown/recovery future
+// triggers within the wait budget (Perlica + 3 team-item allies -> U @ 12s).
+// =========================================================================
+#[test]
+fn c_p0_2_tactical_item_cooldown_wait_unlocks_ultimate() {
+    let mut perlica = mk_op("perlica");
+    perlica.equip_ids = zero_charge_equips();
+    perlica.tactical_item_id = Some("item_inkbiter_1_wgshoal_1_1".into());
+    let mut allies = [mk_op("arclight"), mk_op("gilberta"), mk_op("akekuri")];
+    for ally in &mut allies {
+        ally.equip_ids = zero_charge_equips();
+        ally.tactical_item_id = Some("item_slimeml_1_agrange_1_moss_2_1".into());
+    }
+    let squad = vec![
+        perlica,
+        allies[0].clone(),
+        allies[1].clone(),
+        allies[2].clone(),
+    ];
+    let rep = replay(
+        squad,
+        default_target(),
+        ScenarioMode::Timed,
+        20.0,
+        "perlica",
+        vec![step(0, "perlica", InstructionActionKind::Ultimate)],
+    );
+    assert!(rep.feasible, "expected feasible, issues: {:?}", rep.issues);
+    assert_eq!(rep.charge_by_slot[0].ult_casts, 1);
+    assert!(
+        rep.cues[0].blocked_reason.is_none(),
+        "Ult should not be blocked during tactical cooldown"
+    );
+}
+
+// =========================================================================
+// C-P0-3: Pre-battle potions do not alter Arcane's stance (WisdDominant).
+// =========================================================================
+#[test]
+fn c_p0_3_prebattle_potion_preserves_arcane_stance() {
+    let mut base = mk_op("arcane");
+    base.weapon_id = "wpn_funnel_0013".into();
+    base.weapon_ranks = [1, 1, 1];
+    base.equip_forge = 0;
+    base.equip_ids = [
+        "item_equip_t4_parts_wuling01_body_01".into(),
+        "item_equip_t4_parts_wuling02_hand_02".into(),
+        "item_equip_t4_parts_wuling01_edc_04".into(),
+        "item_equip_t4_suit_burst01_edc_03".into(),
+    ];
+    let mut with_tea = base.clone();
+    with_tea.prebattle_potion_id = Some("item_inn_drink_5".into());
+
+    let p_base = combat::compute_panels(&ComputePanelsRequest {
+        squad: vec![base.clone()],
+    })
+    .panels[0]
+        .clone()
+        .unwrap();
+    let p_tea = combat::compute_panels(&ComputePanelsRequest {
+        squad: vec![with_tea.clone()],
+    })
+    .panels[0]
+        .clone()
+        .unwrap();
+
+    assert_eq!(p_base.stance_id, StanceId::WisdDominant);
+    assert_eq!(
+        p_tea.stance_id,
+        StanceId::WisdDominant,
+        "Pear Tea (+27 all attrs) must not flip Arcane's stance (wisd={}, will={})",
+        p_tea.wisd_val,
+        p_tea.will_val
+    );
+    assert!(p_tea.will_val > p_tea.wisd_val);
+
+    // Battle skill damage with Pear Tea must exceed base (still using 5.0x Wisd scale, not 3.0x Will).
+    let r_base = replay(
+        vec![base],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "arcane",
+        vec![step(0, "arcane", InstructionActionKind::Battle)],
+    );
+    let r_tea = replay(
+        vec![with_tea],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "arcane",
+        vec![step(0, "arcane", InstructionActionKind::Battle)],
+    );
+    assert!(
+        r_tea.total_damage > r_base.total_damage,
+        "Pear Tea should increase damage in Wisd stance ({} vs {})",
+        r_tea.total_damage,
+        r_base.total_damage
+    );
+}
+
+// =========================================================================
+// C-P0-4: All 4 categories of 4-star weapon conditional ATK% passives.
+// =========================================================================
+#[test]
+fn c_p0_4_four_star_weapon_conditional_atk_passives() {
+    // 1. BattleHit: Perlica + wpn_funnel_0003 (ranks [1,1,1] => +12% ATK for 20s)
+    let mut perlica = mk_op("perlica");
+    perlica.weapon_id = "wpn_funnel_0003".into();
+    perlica.weapon_ranks = [1, 1, 1];
+    perlica.equip_ids = zero_charge_equips();
+    let rep = replay(
+        vec![perlica],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "perlica",
+        vec![
+            step(0, "perlica", InstructionActionKind::Battle),
+            step(0, "perlica", InstructionActionKind::Battle),
+            step(0, "perlica", InstructionActionKind::Ultimate),
+        ],
+    );
+    let atk0 = rep.cues[0]
+        .primary_breakdown
+        .as_ref()
+        .unwrap()
+        .runtime_atk_pct;
+    let atk1 = rep.cues[1]
+        .primary_breakdown
+        .as_ref()
+        .unwrap()
+        .runtime_atk_pct;
+    let atk2 = rep.cues[2]
+        .primary_breakdown
+        .as_ref()
+        .unwrap()
+        .runtime_atk_pct;
+    assert!(
+        (atk1 - atk0 - 0.12).abs() < 1e-4,
+        "BattleHit passive should add +0.12 runtime_atk_pct on 2nd B ({atk0} -> {atk1})"
+    );
+    assert!(
+        (atk2 - atk0 - 0.12).abs() < 1e-4,
+        "BattleHit passive should still be active on U ({atk0} -> {atk2})"
+    );
+
+    // 2. HighHpAtk (>80% HP): Perlica + wpn_funnel_0001 (ranks [1,1,1] => +15% ATK at full HP)
+    let mut high_hp = mk_op("perlica");
+    high_hp.weapon_id = "wpn_funnel_0001".into();
+    high_hp.weapon_ranks = [1, 1, 1];
+    high_hp.equip_ids = zero_charge_equips();
+    let panel_hp = combat::compute_panels(&ComputePanelsRequest {
+        squad: vec![high_hp.clone()],
+    })
+    .panels[0]
+        .clone()
+        .unwrap();
+    let rep_hp = replay(
+        vec![high_hp],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "perlica",
+        vec![step(0, "perlica", InstructionActionKind::Battle)],
+    );
+    let hit_atk = rep_hp.cues[0]
+        .primary_breakdown
+        .as_ref()
+        .unwrap()
+        .runtime_atk_pct;
+    assert!(
+        (hit_atk - panel_hp.permanent_atk_pct - 0.15).abs() < 1e-4,
+        "HighHpAtk passive should add +0.15 ATK% at full HP (panel={}, runtime={hit_atk})",
+        panel_hp.permanent_atk_pct
+    );
+
+    // 3. FinalStrike: Ember + wpn_claym_0009 (ranks [1,1,1] => +12% ATK)
+    let mut claym = mk_op("ember");
+    claym.weapon_id = "wpn_claym_0009".into();
+    claym.weapon_ranks = [1, 1, 1];
+    claym.equip_ids = zero_charge_equips();
+    let panel_cl = combat::compute_panels(&ComputePanelsRequest {
+        squad: vec![claym.clone()],
+    })
+    .panels[0]
+        .clone()
+        .unwrap();
+    let mut after_fs = step(0, "ember", InstructionActionKind::Battle);
+    after_fs.cue = CueConditionKind::AfterFinalStrike;
+    after_fs.cue_value = 1;
+    let rep_cl = replay(
+        vec![claym],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "ember",
+        vec![after_fs],
+    );
+    let cl_atk = rep_cl.cues[0]
+        .primary_breakdown
+        .as_ref()
+        .unwrap()
+        .runtime_atk_pct;
+    assert!(
+        (cl_atk - panel_cl.permanent_atk_pct - 0.12).abs() < 1e-4,
+        "FinalStrike passive should add +0.12 ATK% (panel={}, runtime={cl_atk})",
+        panel_cl.permanent_atk_pct
+    );
+}
+
+// =========================================================================
+// C-P0-5: Delayed follow-ups preserve generic CastContext (Last Rite mirage
+// Link 1.3x + Khravengger Cryo buff; Arcane cluster hits Link 1.2x).
+// =========================================================================
+#[test]
+fn c_p0_5_delayed_followups_preserve_cast_context() {
+    // Last Rite + Akekuri
+    let lr = mk_op("last_rite");
+    let ake = mk_op("akekuri");
+    let no_link = replay(
+        vec![lr.clone(), ake.clone()],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "last_rite",
+        vec![
+            step(0, "last_rite", InstructionActionKind::Battle),
+            hold_ms(0, "last_rite", 3500),
+        ],
+    );
+    let with_link = replay(
+        vec![lr, ake],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "last_rite",
+        vec![
+            step(1, "akekuri", InstructionActionKind::Ultimate),
+            hold_ms(0, "last_rite", 180),
+            step(0, "last_rite", InstructionActionKind::Battle),
+            hold_ms(0, "last_rite", 3500),
+        ],
+    );
+    let lr_dmg_no = no_link
+        .by_operator
+        .iter()
+        .find(|d| d.slot == 0)
+        .unwrap()
+        .total_damage;
+    let lr_dmg_yes = with_link
+        .by_operator
+        .iter()
+        .find(|d| d.slot == 0)
+        .unwrap()
+        .total_damage;
+    assert!(
+        lr_dmg_yes > lr_dmg_no * 1.14,
+        "Last Rite mirage must inherit Akekuri Link 1.3x ({lr_dmg_no:.1} vs {lr_dmg_yes:.1})"
+    );
+    assert!(
+        no_link
+            .multi_lane
+            .buff_spans
+            .iter()
+            .any(|b| b.buff_key.contains("khravengger") || b.buff_key.contains("cryst")),
+        "Last Rite mirage Cryo infliction must carry from_battle=true to proc Khravengger: {:?}",
+        no_link
+            .multi_lane
+            .buff_spans
+            .iter()
+            .map(|b| &b.buff_key)
+            .collect::<Vec<_>>()
+    );
+
+    // Arcane + Akekuri: cluster hits inherit 1.2x Link multiplier
+    let arc = mk_op("arcane");
+    let ake = mk_op("akekuri");
+    let arc_no = replay(
+        vec![arc.clone(), ake.clone()],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "arcane",
+        vec![
+            step(0, "arcane", InstructionActionKind::Ultimate),
+            hold_ms(0, "arcane", 7000),
+        ],
+    );
+    let arc_yes = replay(
+        vec![arc, ake],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "arcane",
+        vec![
+            step(1, "akekuri", InstructionActionKind::Ultimate),
+            step(0, "arcane", InstructionActionKind::Ultimate),
+            hold_ms(0, "arcane", 7000),
+        ],
+    );
+    let a_no = arc_no
+        .by_operator
+        .iter()
+        .find(|d| d.slot == 0)
+        .unwrap()
+        .total_damage;
+    let a_yes = arc_yes
+        .by_operator
+        .iter()
+        .find(|d| d.slot == 0)
+        .unwrap()
+        .total_damage;
+    assert!(
+        a_yes > a_no * 1.10,
+        "Arcane cluster follow-ups must inherit Ult Link 1.2x ({a_no:.1} vs {a_yes:.1})"
+    );
+}
+
+// =========================================================================
+// C-P0-6: Typhoeus multi-target Nature burst dedup & max-2 aerial consumption.
+// =========================================================================
+#[test]
+fn c_p0_6_typhoeus_multitarget_burst_dedup_and_bounded_consumption() {
+    // Part A: Same-ms Nature burst across 2 targets only grants 1 Revelation (Combo stays blocked)
+    for target_count in [1u8, 2u8] {
+        let mut t = default_target();
+        t.target_count = target_count;
+        let rep = replay(
+            vec![mk_op("typhoeus"), mk_op("gilberta"), mk_op("fluorite")],
+            t,
+            ScenarioMode::Timed,
+            25.0,
+            "typhoeus",
+            vec![
+                hold_ms(0, "typhoeus", 10_500),
+                step(1, "gilberta", InstructionActionKind::Battle),
+                step(1, "gilberta", InstructionActionKind::Battle),
+                step(2, "fluorite", InstructionActionKind::Combo),
+                step(1, "gilberta", InstructionActionKind::Battle),
+                step(0, "typhoeus", InstructionActionKind::Combo),
+            ],
+        );
+        assert!(
+            rep.cues[5].blocked_reason.is_some(),
+            "Typhoeus Combo should stay blocked on target_count={target_count} (only 7 Revelation)"
+        );
+    }
+
+    // Part B: 4 targets, Typhoeus aerial consumes at most 2 targets, leaving 2 with Nature
+    // so Alesh Ult triggers Freeze and unlocks Gilberta Combo!
+    let mut t4 = default_target();
+    t4.target_count = 4;
+    let rep4 = replay(
+        vec![mk_op("typhoeus"), mk_op("gilberta"), mk_op("alesh")],
+        t4,
+        ScenarioMode::HotBurst,
+        0.0,
+        "typhoeus",
+        vec![
+            step(1, "gilberta", InstructionActionKind::Battle),
+            step(0, "typhoeus", InstructionActionKind::Battle),
+            hold_ms(0, "typhoeus", 900),
+            step(2, "alesh", InstructionActionKind::Ultimate),
+            step(1, "gilberta", InstructionActionKind::Combo),
+        ],
+    );
+    assert!(
+        rep4.cues[4].blocked_reason.is_none(),
+        "Gilberta Combo must execute on 4 targets because Typhoeus only consumes <=2 Nature targets: {:?}",
+        rep4.cues[4].blocked_reason
+    );
+}
+
+// =========================================================================
+// C-P0-7: M.I. Police 3pc preserves all 20 Liino Ult crit hits (no 10-hit cap).
+// =========================================================================
+#[test]
+fn c_p0_7_mi_police_keeps_all_twenty_liino_ult_hits() {
+    let mut liino = mk_op("liino");
+    liino.equip_ids = suit_equips("suit_criti01");
+    let panel = combat::compute_panels(&ComputePanelsRequest {
+        squad: vec![liino.clone()],
+    })
+    .panels[0]
+        .clone()
+        .unwrap();
+    let mut liino_0 = liino.clone();
+    liino_0.extra_crit_rate = -100.0;
+    // Adjust crit_rate to exactly 10%
+    liino.extra_crit_rate = (0.10 - panel.crit_rate) * 100.0;
+    let prog = vec![
+        step(0, "liino", InstructionActionKind::Ultimate),
+        step(0, "liino", InstructionActionKind::Combo),
+    ];
+    let rep_0 = replay(
+        vec![liino_0],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "liino",
+        prog.clone(),
+    );
+    let rep_10 = replay(
+        vec![liino],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "liino",
+        prog,
+    );
+    let atk_0 = rep_0.cues[1]
+        .primary_breakdown
+        .as_ref()
+        .unwrap()
+        .runtime_atk_pct;
+    let atk_10 = rep_10.cues[1]
+        .primary_breakdown
+        .as_ref()
+        .unwrap()
+        .runtime_atk_pct;
+    // 20+1 Ult hits @ 10% crit => E[min(S,5)] ~2.08 => ~10.4% ATK% (not truncated 5.0%!)
+    let mi_atk_gain = atk_10 - atk_0;
+    assert!(
+        mi_atk_gain > 0.095,
+        "Expected ~10.4% M.I. Police ATK% from 20+1 Liino Ult hits (not truncated 5%), got {mi_atk_gain:.4}"
+    );
+}
+
+// =========================================================================
+// C-P0-8: Arcane Wisd ult amp stays active through extended p2_expires_ms.
+// =========================================================================
+#[test]
+fn c_p0_8_arcane_wisd_ult_amp_covers_extended_p2_window() {
+    let rep = replay(
+        vec![mk_op("arcane")],
+        default_target(),
+        ScenarioMode::HotBurst,
+        30.0,
+        "arcane",
+        vec![
+            step(0, "arcane", InstructionActionKind::Ultimate),
+            hold_ms(0, "arcane", 20_100),
+            step(0, "arcane", InstructionActionKind::UltimateP2),
+        ],
+    );
+    assert!(
+        rep.cues[2].blocked_reason.is_none(),
+        "Arcane P2 at ~20.1s should be legal"
+    );
+    let amp = rep.cues[2].primary_breakdown.as_ref().unwrap().amp_mult;
+    assert!(
+        (amp - 1.24).abs() < 1e-4,
+        "Arcane Wisd P2 must keep 1.24 amp_mult past 20s, got {amp:.4}"
+    );
+}
+
+// =========================================================================
+// C-P0-9: Laevatain secondary-only combo emits AllyComboExecuted without
+// inflating primary-target damage.
+// =========================================================================
+#[test]
+fn c_p0_9_laevatain_secondary_only_combo_unlocks_endministrator() {
+    let mut t2 = default_target();
+    t2.target_count = 2;
+    let rep = replay(
+        vec![
+            mk_op("wulfgard"),
+            mk_op("laevatain"),
+            mk_op("endministrator"),
+        ],
+        t2,
+        ScenarioMode::HotBurst,
+        0.0,
+        "laevatain",
+        vec![
+            step(0, "wulfgard", InstructionActionKind::Ultimate),
+            step(0, "wulfgard", InstructionActionKind::Battle),
+            hold_ms(1, "laevatain", 900),
+            step(1, "laevatain", InstructionActionKind::Combo),
+            step(2, "endministrator", InstructionActionKind::Combo),
+        ],
+    );
+    assert!(rep.cues[3].blocked_reason.is_none());
+    assert!(
+        rep.cues[3].total_damage.abs() < 1e-6,
+        "Secondary-only Laevatain Combo must not inflate primary damage (got {})",
+        rep.cues[3].total_damage
+    );
+    assert!(
+        rep.cues[4].blocked_reason.is_none(),
+        "Endministrator Combo must unlock after secondary-only Laevatain Combo: {:?}",
+        rep.cues[4].blocked_reason
+    );
+}
+
+// =========================================================================
+// C-P0-10: Negative extra* derived multipliers clamped >= 0.0 (no negative DPS).
+// =========================================================================
+#[test]
+fn c_p0_10_negative_extra_stats_clamped_non_negative() {
+    let mut op = mk_op("perlica");
+    op.extra_atk_pct = -500.0;
+    op.extra_elem_dmg = -500.0;
+    op.extra_crit_rate = -500.0;
+    op.extra_crit_dmg = -500.0;
+    op.extra_ult_charge = -500.0;
+    op.extra_arts_intensity = -500.0;
+
+    let panel = combat::compute_panels(&ComputePanelsRequest {
+        squad: vec![op.clone()],
+    })
+    .panels[0]
+        .clone()
+        .unwrap();
+    assert!(panel.panel_atk >= 0.0 && panel.panel_atk.is_finite());
+    assert!((0.0..=1.0).contains(&panel.crit_rate));
+    assert!(panel.crit_dmg >= 0.0);
+    assert!(panel.ult_charge_eff >= 0.0);
+    assert!(panel.arts_intensity >= 0);
+
+    let rep = replay(
+        vec![op],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "perlica",
+        vec![step(0, "perlica", InstructionActionKind::Battle)],
+    );
+    assert!(rep.total_damage >= 0.0 && rep.total_damage.is_finite());
+    assert!(rep.elapsed_dps >= 0.0 && rep.elapsed_dps.is_finite());
+}
+
+// =========================================================================
+// C-P1-2: Mifu chain source policies & Tangtang plunge policy key.
+// =========================================================================
+#[test]
+fn c_p1_2_mifu_chain_and_tangtang_plunge_policies() {
+    // Mifu: solve with mifu_combo_chain forbidden vs preferred doesn't leak forbidden chains
+    let mut req = CombatSolveRequest {
+        squad: vec![mk_op("mifu"), mk_op("perlica")],
+        target: default_target(),
+        scenario: ScenarioMode::HotBurst,
+        timed_seconds: 15.0,
+        gear_scope: GearScope::LockedOnly,
+        pinned_main_control: Some("mifu".into()),
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: vec![
+            DerivedPolicyEntry {
+                key: "mifu_combo_chain".into(),
+                mode: DerivedMovePolicyMode::Forbid,
+            },
+            DerivedPolicyEntry {
+                key: "mifu_ult_chain".into(),
+                mode: DerivedMovePolicyMode::Forbid,
+            },
+        ],
+    };
+    let resp = combat::solve(&req);
+    assert!(resp.ok, "mifu solve failed: {:?}", resp.error);
+
+    // Tangtang: forbidding tangtang_plunge excludes Plunge steps
+    req.squad = vec![mk_op("tangtang"), mk_op("perlica")];
+    req.pinned_main_control = Some("tangtang".into());
+    req.derived_policies = vec![DerivedPolicyEntry {
+        key: "tangtang_plunge".into(),
+        mode: DerivedMovePolicyMode::Forbid,
+    }];
+    let tt_resp = combat::solve(&req);
+    assert!(tt_resp.ok, "tangtang solve failed: {:?}", tt_resp.error);
+    for tier in &tt_resp.tiers {
+        assert!(
+            !tier
+                .program
+                .iter()
+                .any(|p| p.action == InstructionActionKind::Plunge),
+            "tangtang_plunge Forbid must exclude Plunge moves in tier {:?}",
+            tier.tier
+        );
+    }
+}
+
+// =========================================================================
+// C-P1-4: Non-monotonic <50% tactical item threshold (Perlica solo, all
+// lock combos feasible & auto_consumables never lowers pre-selected DPS).
+// =========================================================================
+fn perlica_threshold_repro() -> (SlotLoadoutInput, TargetInput, Vec<ProgramInstruction>) {
+    let mut perlica = mk_op("perlica");
+    perlica.role_intent = RoleIntent::PrimaryCore;
+    perlica.equip_ids = zero_charge_equips();
+    let mut target = default_target();
+    target.target_count = 2;
+    target.poise = 10_000.0;
+    let prog = vec![
+        hold_ms(0, "perlica", 2_000),
+        step(0, "perlica", InstructionActionKind::Battle),
+        hold_ms(0, "perlica", 5_000),
+        step(0, "perlica", InstructionActionKind::Battle),
+        step(0, "perlica", InstructionActionKind::Battle),
+        step(0, "perlica", InstructionActionKind::Ultimate),
+    ];
+    (perlica, target, prog)
+}
+
+#[test]
+fn c_p1_4_non_monotonic_tactical_threshold_and_auto_consumables_monotonicity() {
+    let (perlica, target, prog) = perlica_threshold_repro();
+
+    // Test representative equip_locked masks (including only-hand unlocked & all unlocked)
+    for mask in [
+        [true, false, true, true],
+        [false, false, true, true],
+        [false, false, false, false],
+    ] {
+        let mut p = perlica.clone();
+        p.equip_locked = mask;
+        let resp = combat::solve(&CombatSolveRequest {
+            squad: vec![p],
+            target: target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: Some("perlica".into()),
+            auto_consumables: true,
+            pinned_program: Some(prog.clone()),
+            derived_policies: Vec::new(),
+        });
+        let pinned = resp.pinned_solution.expect("missing pinned solution");
+        assert!(
+            pinned.feasible,
+            "equip_locked={mask:?} must find feasible low-charge + tactical item solution (issues={:?})",
+            pinned.issues
+        );
+    }
+
+    // Pre-selected unlocked consumables: turning auto_consumables ON must never drop DPS
+    for scope in [GearScope::KeepWeapons, GearScope::WeaponsAndEquips] {
+        let mut p = perlica.clone();
+        p.tactical_item_id = Some("item_inkbiter_1_wgshoal_1_1".into());
+        p.prebattle_potion_id = Some("item_inn_drink_10".into());
+        let off = combat::solve(&CombatSolveRequest {
+            squad: vec![p.clone()],
+            target: target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: scope,
+            pinned_main_control: Some("perlica".into()),
+            auto_consumables: false,
+            pinned_program: Some(prog.clone()),
+            derived_policies: Vec::new(),
+        })
+        .pinned_solution
+        .unwrap();
+        let on = combat::solve(&CombatSolveRequest {
+            squad: vec![p],
+            target: target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: scope,
+            pinned_main_control: Some("perlica".into()),
+            auto_consumables: true,
+            pinned_program: Some(prog.clone()),
+            derived_policies: Vec::new(),
+        })
+        .pinned_solution
+        .unwrap();
+        assert!(off.feasible && on.feasible);
+        assert!(
+            on.elapsed_dps + 1e-3 >= off.elapsed_dps,
+            "scope={scope:?}: auto_consumables ON ({:.2}) dropped below OFF ({:.2})",
+            on.elapsed_dps,
+            off.elapsed_dps
+        );
+    }
+}
+
+// =========================================================================
+// C-P1-5: locked_only starter suit allows consumable trials without equipLocked.
+// =========================================================================
+#[test]
+fn c_p1_5_locked_only_starter_suit_allows_auto_consumables() {
+    let mut perlica = mk_op("perlica");
+    perlica.role_intent = RoleIntent::PrimaryCore;
+    perlica.equip_ids = suit_equips("suit_generaltype");
+    perlica.equip_locked = [false; 4];
+
+    let mut target = default_target();
+    target.poise = 10_000.0;
+    let prog = vec![
+        hold_ms(0, "perlica", 7_000),
+        step(0, "perlica", InstructionActionKind::Battle),
+        step(0, "perlica", InstructionActionKind::Battle),
+        step(0, "perlica", InstructionActionKind::Battle),
+        step(0, "perlica", InstructionActionKind::Ultimate),
+    ];
+
+    let unlocked = combat::solve(&CombatSolveRequest {
+        squad: vec![perlica.clone()],
+        target: target.clone(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::LockedOnly,
+        pinned_main_control: Some("perlica".into()),
+        auto_consumables: true,
+        pinned_program: Some(prog.clone()),
+        derived_policies: Vec::new(),
+    })
+    .pinned_solution
+    .unwrap();
+
+    perlica.equip_locked = [true; 4];
+    let locked = combat::solve(&CombatSolveRequest {
+        squad: vec![perlica],
+        target,
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::LockedOnly,
+        pinned_main_control: Some("perlica".into()),
+        auto_consumables: true,
+        pinned_program: Some(prog),
+        derived_policies: Vec::new(),
+    })
+    .pinned_solution
+    .unwrap();
+
+    assert!(unlocked.feasible && locked.feasible);
+    assert!(
+        (unlocked.elapsed_dps - locked.elapsed_dps).abs() < 1e-2,
+        "locked_only starter suit must not depend on equip_locked ({:.2} vs {:.2})",
+        unlocked.elapsed_dps,
+        locked.elapsed_dps
+    );
+}
+
+// =========================================================================
+// C-P1-6: Pinned manual program without Ultimate optimizes DPS instead of
+// fabricating a PrimaryCore Ultimate charge requirement.
+// =========================================================================
+#[test]
+fn c_p1_6_no_ult_pinned_program_does_not_optimize_for_missing_ult() {
+    let mut perlica = mk_op("perlica");
+    perlica.role_intent = RoleIntent::PrimaryCore;
+    perlica.equip_ids = zero_charge_equips();
+    perlica.tactical_item_id = None;
+    perlica.tactical_item_locked = true;
+
+    let mut target = default_target();
+    target.poise = 10_000.0;
+    let prog = vec![
+        step(0, "perlica", InstructionActionKind::Battle),
+        step(0, "perlica", InstructionActionKind::Battle),
+    ];
+
+    let auto_sol = combat::solve(&CombatSolveRequest {
+        squad: vec![perlica.clone()],
+        target: target.clone(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::LockedOnly,
+        pinned_main_control: Some("perlica".into()),
+        auto_consumables: true,
+        pinned_program: Some(prog.clone()),
+        derived_policies: Vec::new(),
+    })
+    .pinned_solution
+    .unwrap();
+
+    let mut with_atk = perlica.clone();
+    with_atk.prebattle_potion_id = Some("item_inn_drink_10".into());
+    with_atk.prebattle_potion_locked = true;
+    let manual_atk = replay(
+        vec![with_atk],
+        target.clone(),
+        ScenarioMode::Sustained,
+        0.0,
+        "perlica",
+        prog.clone(),
+    );
+
+    assert!(auto_sol.feasible);
+    assert!(
+        auto_sol.elapsed_dps + 1.0 >= manual_atk.elapsed_dps,
+        "No-ult pinned program should pick DPS potion (auto={:.2} vs atk={:.2})",
+        auto_sol.elapsed_dps,
+        manual_atk.elapsed_dps
+    );
+
+    let tables = combat::compute_tables(&CombatTablesRequest {
+        squad: vec![perlica],
+        target,
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        main_control_operator_id: CATALOG.resolve_operator("perlica").unwrap().id.clone(),
+        program: prog,
+        focus_slot: 0,
+    });
+    assert!(tables.ok);
+    assert!(
+        tables.required_charge_eff <= 1.01,
+        "No-ult program must not report phantom charge requirement (got {:.4})",
+        tables.required_charge_eff
+    );
+}
+
+// =========================================================================
+// C-P1-7 & C-P1-8: Theorycraft tables per-variant meetsRequirement/meetsCharge
+// AND potential ladder unified r0/r1/ess3 decomposition & exact isCurrent.
+// =========================================================================
+#[test]
+fn c_p1_7_and_8_tables_per_variant_charge_and_potential_ladder_is_current() {
+    // Part A (C-P1-7): Unreachable single-U program without consumables marks 0 variants feasible
+    let mut perlica = mk_op("perlica");
+    perlica.equip_ids = zero_charge_equips();
+    let unreachable_tables = combat::compute_tables(&CombatTablesRequest {
+        squad: vec![perlica.clone()],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        main_control_operator_id: perlica.operator_id.clone(),
+        program: vec![step(0, "perlica", InstructionActionKind::Ultimate)],
+        focus_slot: 0,
+    });
+    assert!(unreachable_tables.ok);
+    assert!(
+        unreachable_tables
+            .charge_rows
+            .iter()
+            .all(|r| !r.meets_requirement),
+        "Unreachable U-only program must not mark charge rows as meeting requirement"
+    );
+    assert!(
+        unreachable_tables
+            .weapon_rows
+            .iter()
+            .flat_map(|w| &w.tiers)
+            .all(|t| !t.meets_charge),
+        "Unreachable U-only program must not mark weapon rows as meeting charge"
+    );
+    assert!(
+        unreachable_tables.suit_rows.iter().all(|s| !s.meets_charge),
+        "Unreachable U-only program must not mark suit rows as meeting charge"
+    );
+
+    // Part B (C-P1-7): Non-monotonic Perlica tactical program — every row's meets flag matches replay
+    let (mut p_tac, target2, prog2) = perlica_threshold_repro();
+    p_tac.tactical_item_id = Some("item_inkbiter_1_wgshoal_1_1".into());
+    p_tac.prebattle_potion_id = Some("item_inn_drink_10".into());
+    let tac_tables = combat::compute_tables(&CombatTablesRequest {
+        squad: vec![p_tac.clone()],
+        target: target2.clone(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        main_control_operator_id: p_tac.operator_id.clone(),
+        program: prog2.clone(),
+        focus_slot: 0,
+    });
+    assert!(tac_tables.ok);
+    for row in &tac_tables.charge_rows {
+        let mut s = p_tac.clone();
+        s.equip_ids = row.equip_ids.clone();
+        let rep = replay(
+            vec![s],
+            target2.clone(),
+            ScenarioMode::Sustained,
+            0.0,
+            "perlica",
+            prog2.clone(),
+        );
+        let actual_ok = !matches!(
+            rep.charge_by_slot[0].status,
+            ChargeStatusCode::Deficit | ChargeStatusCode::Unreachable
+        );
+        assert_eq!(
+            row.meets_requirement, actual_ok,
+            "charge_row cp={} (eff={:.4}) meets_requirement mismatch vs replay",
+            row.charge_pieces, row.ult_charge_eff
+        );
+    }
+
+    // Part C (C-P1-8): Potential ladder with [4,4,4] P0 (ess3=0, cur_pot=3) must NOT mark P0R1 current
+    let mut arc = mk_op("arcane");
+    arc.potential = 0;
+    arc.weapon_ranks = [4, 4, 4];
+    let t_444 = combat::compute_tables(&CombatTablesRequest {
+        squad: vec![arc.clone()],
+        target: default_target(),
+        scenario: ScenarioMode::HotBurst,
+        timed_seconds: 20.0,
+        main_control_operator_id: arc.operator_id.clone(),
+        program: vec![step(0, "arcane", InstructionActionKind::Battle)],
+        focus_slot: 0,
+    });
+    assert!(t_444.ok);
+    assert!(
+        t_444.potential_rows.iter().all(|r| !r.is_current),
+        "[4,4,4] P0 must not match P0R1 ([4,4,1]) in potential ladder"
+    );
+
+    arc.weapon_ranks = [4, 4, 1];
+    let t_441 = combat::compute_tables(&CombatTablesRequest {
+        squad: vec![arc],
+        target: default_target(),
+        scenario: ScenarioMode::HotBurst,
+        timed_seconds: 20.0,
+        main_control_operator_id: CATALOG.resolve_operator("arcane").unwrap().id.clone(),
+        program: vec![step(0, "arcane", InstructionActionKind::Battle)],
+        focus_slot: 0,
+    });
+    assert!(t_441.ok);
+    let current_rows: Vec<_> = t_441
+        .potential_rows
+        .iter()
+        .filter(|r| r.is_current)
+        .map(|r| (r.potential, r.refine))
+        .collect();
+    assert_eq!(current_rows, vec![(0, 1)]);
+}
+
+// =========================================================================
+// C-P1-9: Duplicate-operator squad slot matching prefers (slot, operator_id).
+// =========================================================================
+#[test]
+fn c_p1_9_duplicate_operator_slot_routing() {
+    let p0 = mk_op("perlica");
+    let p1 = mk_op("perlica");
+    let rep = replay(
+        vec![p0, p1],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "perlica",
+        vec![
+            step(1, "perlica", InstructionActionKind::Battle),
+            step(1, "perlica", InstructionActionKind::Ultimate),
+        ],
+    );
+    assert!(rep.feasible);
+    assert_eq!(rep.charge_by_slot[0].ult_casts, 0);
+    assert_eq!(rep.charge_by_slot[1].ult_casts, 1);
+    assert!(rep.by_operator[1].total_damage > 0.0);
+}
+
+// =========================================================================
+// C-P1-10: Sustained tactical-item dependency audit checks ALL cast intervals.
+// =========================================================================
+#[test]
+fn c_p1_10_sustained_tactical_dependency_catches_earlier_cast() {
+    let mut perlica = mk_op("perlica");
+    perlica.equip_ids = zero_charge_equips();
+    perlica.tactical_item_id = Some("item_inkbiter_1_wgshoal_1_1".into());
+    let base_eff = combat::compute_panels(&ComputePanelsRequest {
+        squad: vec![perlica.clone()],
+    })
+    .panels[0]
+        .as_ref()
+        .unwrap()
+        .ult_charge_eff;
+    perlica.extra_ult_charge = (1.3739 - base_eff) * 100.0;
+
+    let mut prog = vec![
+        hold_ms(0, "perlica", 7_000),
+        step(0, "perlica", InstructionActionKind::Battle),
+        step(0, "perlica", InstructionActionKind::Battle),
+        step(0, "perlica", InstructionActionKind::Battle),
+        step(0, "perlica", InstructionActionKind::Ultimate),
+    ];
+    for _ in 0..9 {
+        prog.push(step(0, "perlica", InstructionActionKind::Battle));
+    }
+    prog.push(step(0, "perlica", InstructionActionKind::Ultimate));
+
+    let rep = replay(
+        vec![
+            perlica,
+            mk_op("zhuang_fangyi"),
+            mk_op("arclight"),
+            mk_op("gilberta"),
+        ],
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        "perlica",
+        prog,
+    );
+    assert!(rep.feasible);
+    assert_eq!(rep.charge_by_slot[0].ult_casts, 2);
+    let dep = rep
+        .issues
+        .iter()
+        .find(|i| i.code == AuditIssueCode::TacticalItemFiniteCharges)
+        .expect("Expected TacticalItemFiniteCharges audit issue for cast #1");
+    assert_eq!(
+        dep.limiting_cast,
+        Some(LimitingCastKind::NthCast { cast_number: 1 })
+    );
+}
+
+// =========================================================================
+// P2 #1: PhysicalControl::Launch uses .max(...) & valid airborne durations.
+// =========================================================================
+#[test]
+fn p2_1_launch_airborne_duration_enables_gilberta_extend_airborne() {
+    let rep = replay(
+        vec![mk_op("da_pan"), mk_op("gilberta"), mk_op("chen_qianyu")],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "da_pan",
+        vec![
+            step(2, "chen_qianyu", InstructionActionKind::Battle),
+            step(0, "da_pan", InstructionActionKind::Ultimate),
+            step(1, "gilberta", InstructionActionKind::Ultimate),
+        ],
+    );
+    assert!(rep.feasible);
+    assert!(rep.cues.iter().all(|c| c.blocked_reason.is_none()));
+}
+
+// =========================================================================
+// P2 #3: Solo Si sustained charge loop recognizes in-flight AlreadyInStance
+// expiration and reaches a real Ultimate cycle instead of 1-step fallback.
+// =========================================================================
+#[test]
+fn p2_3_solo_si_sustained_charge_loop_closes_ultimate() {
+    let mut si = mk_op("si");
+    si.role_intent = RoleIntent::PrimaryCore;
+    let resp = combat::solve(&CombatSolveRequest {
+        squad: vec![si],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::LockedOnly,
+        pinned_main_control: Some("si".into()),
+        auto_consumables: true,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(resp.ok, "solo si solve failed: {:?}", resp.error);
+    let std_tier = &resp.tiers[1];
+    assert!(
+        std_tier.feasible,
+        "solo si must find a feasible sustained loop (issues={:?})",
+        std_tier.issues
+    );
+    assert!(
+        std_tier.charge_by_slot[0].ult_casts >= 1,
+        "solo si must close at least 1 Ultimate, got program len {}",
+        std_tier.program.len()
+    );
+}
+
+// =========================================================================
+// P2 #4: Bounded final polish inserts ready UltimateP2 in Sustained and
+// prunes newly redundant steps on the winning loadout.
+// =========================================================================
+#[test]
+fn p2_4_final_polish_inserts_sustained_p2_and_prunes_redundant_step() {
+    // 1. cryst_si_last_rite (locked_only, sustained, auto_consumables=true):
+    // Limit tier should include Arcane's UltimateP2 if Arcane casts Ultimate.
+    let si_lr = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("last_rite"),
+            mk_op("si"),
+            mk_op("liino"),
+            mk_op("arcane"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::LockedOnly,
+        pinned_main_control: Some("last_rite".into()),
+        auto_consumables: true,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(si_lr.ok);
+    let limit = &si_lr.tiers[2];
+    assert!(limit.feasible);
+    let arcane_cast_p1 = limit
+        .program
+        .iter()
+        .any(|p| p.slot == 3 && p.action == InstructionActionKind::Ultimate);
+    let arcane_cast_p2 = limit
+        .program
+        .iter()
+        .any(|p| p.slot == 3 && p.action == InstructionActionKind::UltimateP2);
+    if arcane_cast_p1 {
+        assert!(
+            arcane_cast_p2,
+            "Final polish should insert ready Arcane UltimateP2 in Sustained Limit"
+        );
+    }
+
+    // 2. fire_laevatain_si (weapons_and_equips, sustained, auto_consumables=true):
+    // Verify no single non-Ultimate step deletion improves DPS while preserving casts & cleanliness.
+    let fire_req = CombatSolveRequest {
+        squad: vec![
+            mk_op("laevatain"),
+            mk_op("si"),
+            mk_op("liino"),
+            mk_op("arcane"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: Some("laevatain".into()),
+        auto_consumables: true,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    };
+    let fire = combat::solve(&fire_req);
+    assert!(fire.ok);
+    let fire_limit = &fire.tiers[2];
+    assert!(fire_limit.feasible);
+    let mut solved_sq = fire_req.squad.clone();
+    for choice in &fire_limit.squad_loadout {
+        let s = &mut solved_sq[choice.slot as usize];
+        s.weapon_id.clone_from(&choice.weapon_id);
+        s.equip_ids.clone_from(&choice.equip_ids);
+        s.tactical_item_id.clone_from(&choice.tactical_item_id);
+        s.prebattle_potion_id
+            .clone_from(&choice.prebattle_potion_id);
+    }
+    let base_clean = !fire_limit
+        .issues
+        .iter()
+        .any(|i| matches!(i.severity, AuditSeverity::Error | AuditSeverity::Warn));
+    for i in 0..fire_limit.program.len() {
+        if matches!(
+            fire_limit.program[i].action,
+            InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
+        ) {
+            continue;
+        }
+        let mut trial = fire_limit.program.clone();
+        trial.remove(i);
+        let cand = combat::replay(&CombatReplayRequest {
+            tier: Some(TierKey::Limit),
+            resolved_roles: Some(
+                fire_limit
+                    .resolved_roles
+                    .iter()
+                    .map(|r| r.resolved)
+                    .collect(),
+            ),
+            squad: solved_sq.clone(),
+            target: fire_req.target.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            main_control_operator_id: fire_limit.main_control_operator_id.clone(),
+            program: trial,
+            benchmark_program: None,
+        })
+        .report
+        .unwrap();
+        let cand_clean = !cand
+            .issues
+            .iter()
+            .any(|x| matches!(x.severity, AuditSeverity::Error | AuditSeverity::Warn));
+        let keeps_casts = fire_limit
+            .charge_by_slot
+            .iter()
+            .zip(&cand.charge_by_slot)
+            .all(|(a, b)| b.ult_casts >= a.ult_casts);
+        if cand.feasible && (!base_clean || cand_clean) && keeps_casts {
+            assert!(
+                cand.elapsed_dps <= fire_limit.elapsed_dps * 1.005,
+                "Deleting step {i} ({:?}) jumped Limit DPS {:.2} -> {:.2}",
+                fire_limit.program[i].action,
+                fire_limit.elapsed_dps,
+                cand.elapsed_dps
+            );
+        }
+    }
+}
+
+// =========================================================================
+// Linkage, Player Operations & Charge-Accelerating Ultimates Regressions
+// =========================================================================
+
+#[test]
+fn indirect_final_strike_combos_and_link_ordering_fire_laevatain() {
+    let squad = vec![
+        mk_op("laevatain"),
+        mk_op("si"),
+        mk_op("camille"),
+        mk_op("antal"),
+    ];
+    let resp = combat::solve(&CombatSolveRequest {
+        squad,
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: Some("chr_0016_laevat".into()),
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(resp.ok, "solve failed: {:?}", resp.error);
+    let std_tier = &resp.tiers[1];
+    assert!(std_tier.feasible, "issues: {:?}", std_tier.issues);
+
+    // Both Si (slot 1) and Camille (slot 2) must fire an early Combo (< 8.5s) via
+    // Laevatain's Final Strike Fire absorption rather than timing out at 250ms.
+    let early_si_combo = std_tier
+        .cues
+        .iter()
+        .find(|c| c.slot == 1 && c.action == InstructionActionKind::Combo);
+    let early_camille_combo = std_tier
+        .cues
+        .iter()
+        .find(|c| c.slot == 2 && c.action == InstructionActionKind::Combo);
+    assert!(
+        early_si_combo.is_some_and(|c| c.press_combat_ms < 8_500),
+        "expected early Si Combo via Laevatain Final Strike Fire consume, cues: {:?}",
+        std_tier
+            .cues
+            .iter()
+            .map(|c| (c.slot, c.action, c.press_combat_ms))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        early_camille_combo.is_some_and(|c| c.press_combat_ms < 8_500),
+        "expected early Camille Combo via Laevatain Final Strike Fire consume, cues: {:?}",
+        std_tier
+            .cues
+            .iter()
+            .map(|c| (c.slot, c.action, c.press_combat_ms))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        std_tier.cues.iter().any(|c| {
+            matches!(
+                c.linkage,
+                Some(CueLinkageKind::ComboFromTrigger {
+                    trigger: ComboTriggerKind::FireInflictConsumed
+                        | ComboTriggerKind::CrystOrFireInflictConsumed,
+                    ..
+                })
+            )
+        }),
+        "expected ComboFromTrigger linkage on Fire-consumed combos"
+    );
+    assert!(
+        std_tier.cues.iter().any(|c| c.wait_before.is_some()),
+        "expected causal wait_before reports on cues"
+    );
+
+    // PureSupport Ultimates (Si slot 1, Camille slot 2, Antal slot 3) must not steal
+    // active Link in BurstPayoff across any tier, and FFI grants_link / consumed_link_stacks
+    // accounting must remain consistent.
+    for tier_rep in &resp.tiers {
+        assert!(tier_rep.feasible, "tier {:?} infeasible", tier_rep.tier);
+        assert!(
+            tier_rep.cues.iter().any(|c| c.grants_link),
+            "tier {:?}: expected Camille Combo/Hunt to report grants_link == true",
+            tier_rep.tier
+        );
+        for (idx, cue) in tier_rep.cues.iter().enumerate() {
+            if cue.grants_link
+                && let Some(consumer) = tier_rep.cues[idx + 1..]
+                    .iter()
+                    .find(|c| c.consumed_link_stacks > 0)
+            {
+                assert!(
+                    matches!(
+                        consumer.action,
+                        InstructionActionKind::Battle | InstructionActionKind::Ultimate
+                    ),
+                    "tier {:?}: only Battle or Ultimate may consume Link, got {:?}",
+                    tier_rep.tier,
+                    consumer.action
+                );
+                let consumer_is_pure_support = tier_rep
+                    .resolved_roles
+                    .iter()
+                    .any(|r| r.slot == consumer.slot && r.resolved == ResolvedRole::PureSupport);
+                assert!(
+                    !((cue.section == SectionKind::BurstPayoff
+                        || consumer.section == SectionKind::BurstPayoff)
+                        && consumer_is_pure_support
+                        && consumer.action == InstructionActionKind::Ultimate),
+                    "tier {:?}: PureSupport Ultimate (slot {}) stole BurstPayoff Link at step #{idx}: {:?}",
+                    tier_rep.tier,
+                    consumer.slot,
+                    consumer
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn off_controller_zhuang_fangyi_switches_controller_and_forced_takeover_persists() {
+    // 1. Palette exposes SwitchController for every occupied squad slot.
+    let panels_resp = combat::compute_panels(&ComputePanelsRequest {
+        squad: vec![mk_op("perlica"), mk_op("zhuang_fangyi")],
+    });
+    assert!(panels_resp.ok);
+    for pal in &panels_resp.palette_by_slot {
+        assert!(
+            pal.moves.iter().any(|m| {
+                m.action == InstructionActionKind::SwitchController
+                    && m.cue_hint_key == "switch_controller"
+                    && !m.needs_main_control
+            }),
+            "palette for slot {} missing SwitchController",
+            pal.slot
+        );
+    }
+
+    // 2. Off-controller Zhuang Fangyi in HotBurst: solver emits SwitchController so she
+    //    actually performs her 3-stage enhanced basic attacks during her 25s Ultimate.
+    let mut perlica = mk_op("perlica");
+    perlica.role_intent = RoleIntent::PureSupport;
+    let mut zhuang = mk_op("zhuang_fangyi");
+    zhuang.role_intent = RoleIntent::PrimaryCore;
+    let solve_resp = combat::solve(&CombatSolveRequest {
+        squad: vec![perlica, zhuang, mk_op("arcane"), mk_op("liino")],
+        target: default_target(),
+        scenario: ScenarioMode::HotBurst,
+        timed_seconds: 22.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: Some("perlica".into()),
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(solve_resp.ok, "solve failed: {:?}", solve_resp.error);
+    let std_tier = &solve_resp.tiers[1];
+    assert!(std_tier.feasible);
+    assert!(
+        std_tier.cues.iter().any(|c| {
+            c.slot == 1
+                && c.action == InstructionActionKind::SwitchController
+                && c.blocked_reason.is_none()
+        }),
+        "expected solver to emit SwitchController to off-controller Zhuang Fangyi: {:?}",
+        std_tier
+            .cues
+            .iter()
+            .map(|c| (c.slot, c.action, &c.action_key))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        std_tier
+            .multi_lane
+            .controller_chains
+            .iter()
+            .any(|ch| ch.slot == 1 && ch.is_enhanced_form),
+        "expected Zhuang Fangyi (slot 1) to execute enhanced basic chain stages after SwitchController"
+    );
+
+    // 3. Yvonne 7s forced takeover persists active controller after expiry (no 0ms magic teleport)
+    //    and populates tail_span when finishing in stance, plus explicit SwitchController back.
+    let tail_rep = replay(
+        vec![mk_op("perlica"), mk_op("yvonne")],
+        default_target(),
+        ScenarioMode::HotBurst,
+        0.0,
+        "perlica",
+        vec![step(1, "yvonne", InstructionActionKind::Ultimate)],
+    );
+    assert!(tail_rep.feasible);
+    let tail = tail_rep
+        .tail_span
+        .as_ref()
+        .expect("expected tail_span for trailing Yvonne shooter stance");
+    assert!(
+        tail.duration_combat_ms >= 6_000 && tail.enhanced_attacks > 0 && tail.tail_damage > 0.0
+    );
+    assert!(tail.has_auto_finisher);
+
+    let persist_rep = replay(
+        vec![mk_op("perlica"), mk_op("yvonne")],
+        default_target(),
+        ScenarioMode::HotBurst,
+        14.0,
+        "perlica",
+        vec![
+            step(1, "yvonne", InstructionActionKind::Ultimate),
+            hold_ms(1, "yvonne", 9_500),
+            step(0, "perlica", InstructionActionKind::SwitchController),
+            hold_ms(0, "perlica", 2_000),
+        ],
+    );
+    assert!(persist_rep.feasible, "issues: {:?}", persist_rep.issues);
+    // Between 7.3s (after Yvonne's 7s forced lock expires) and 9.5s (before explicit SwitchController),
+    // controller must remain on Yvonne (slot 1), NOT teleport back to Perlica (slot 0).
+    let post_lock_chains: Vec<_> = persist_rep
+        .multi_lane
+        .controller_chains
+        .iter()
+        .filter(|c| c.hit_combat_ms > 7_400 && c.hit_combat_ms < 9_400)
+        .collect();
+    assert!(
+        !post_lock_chains.is_empty() && post_lock_chains.iter().all(|c| c.slot == 1),
+        "controller should persist on Yvonne after forced takeover expiry until explicit switch: {post_lock_chains:?}"
+    );
+    let sw_cue = &persist_rep.cues[2];
+    assert!(sw_cue.blocked_reason.is_none());
+    assert_eq!(sw_cue.controller_slot_at_press, 1);
+    assert_eq!(sw_cue.controller_slot_after, 0);
+    assert_eq!(
+        sw_cue.player_op,
+        Some(PlayerOperationKind::ManualControllerSwitch {
+            from_slot: 1,
+            to_slot: 0,
+        })
+    );
+    assert!(
+        persist_rep
+            .multi_lane
+            .controller_spans
+            .iter()
+            .any(|s| s.slot == 0 && s.kind == ControllerSpanKind::ManualSwitch),
+        "expected ManualSwitch controller span in multi_lane.controller_spans"
+    );
+}
+
+#[test]
+fn active_controller_footwork_pickup_kay_and_ardelia_respects_custom_duration() {
+    // 1. Kay pickup defaults to 1100ms on active controller (is_off_field == false) and honors custom pickup_footwork_ms.
+    for (custom_ms, expected_ms) in [(None, 1_100u32), (Some(600), 600), (Some(1_800), 1_800)] {
+        let mut target = default_target();
+        target.conditions.pickup_footwork_ms = custom_ms;
+        let rep = replay(
+            vec![mk_op("laevatain"), mk_op("kay")],
+            target,
+            ScenarioMode::HotBurst,
+            15.0,
+            "laevatain",
+            vec![
+                step(1, "kay", InstructionActionKind::Ultimate),
+                step(1, "kay", InstructionActionKind::Pickup),
+            ],
+        );
+        let pickup = &rep.cues[1];
+        assert!(
+            pickup.blocked_reason.is_none(),
+            "{:?}",
+            pickup.blocked_reason
+        );
+        assert!(
+            !pickup.is_off_field,
+            "Pickup must run on active controller (not off-field)"
+        );
+        assert_eq!(
+            pickup.release_combat_ms - pickup.press_combat_ms,
+            u64::from(expected_ms)
+        );
+        assert_eq!(
+            pickup.player_op,
+            Some(PlayerOperationKind::ControllerGroundPickup {
+                controller_slot: 0,
+                footwork_ms: expected_ms,
+            })
+        );
+    }
+
+    // 2. Ardelia exposes ardelia_pickup in derived_policies & palette, and runs via active controller footwork.
+    let panels = combat::compute_panels(&ComputePanelsRequest {
+        squad: vec![mk_op("laevatain"), mk_op("ardelia")],
+    });
+    assert!(panels.ok);
+    assert!(
+        panels
+            .derived_policies
+            .iter()
+            .any(|p| p.key == "ardelia_pickup"),
+        "expected ardelia_pickup in derived_policies: {:?}",
+        panels.derived_policies
+    );
+    assert!(
+        panels.palette_by_slot[1]
+            .moves
+            .iter()
+            .any(|m| m.action == InstructionActionKind::Pickup),
+        "expected Pickup in Ardelia palette moves"
+    );
+    let ard_rep = replay(
+        vec![mk_op("laevatain"), mk_op("ardelia")],
+        default_target(),
+        ScenarioMode::HotBurst,
+        15.0,
+        "laevatain",
+        vec![
+            step(1, "ardelia", InstructionActionKind::Ultimate),
+            hold_ms(0, "laevatain", 3_200),
+            step(1, "ardelia", InstructionActionKind::Pickup),
+        ],
+    );
+    let ard_pickup = &ard_rep.cues[2];
+    assert!(
+        ard_pickup.blocked_reason.is_none(),
+        "Ardelia pickup blocked: {:?}",
+        ard_pickup.blocked_reason
+    );
+    assert!(!ard_pickup.is_off_field);
+    assert_eq!(
+        ard_pickup.player_op,
+        Some(PlayerOperationKind::ControllerGroundPickup {
+            controller_slot: 0,
+            footwork_ms: 1_100,
+        })
+    );
+}
+
+#[test]
+fn charge_accelerating_ultimates_vs_pure_burst_ultimates_and_ffi_badges() {
+    // 1. Mimino (Physical 12s Vuln) must NEVER leak into ChargeLoop, while Pogranichnik is eligible.
+    let phys_resp = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("endministrator"),
+            mk_op("mimino"),
+            mk_op("pogranichnik"),
+            mk_op("chen_qianyu"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(phys_resp.ok, "{:?}", phys_resp.error);
+    for tier in &phys_resp.tiers {
+        assert!(tier.feasible);
+        assert!(
+            !tier.cues.iter().any(|c| {
+                c.slot == 1
+                    && c.action == InstructionActionKind::Ultimate
+                    && c.section == SectionKind::ChargeLoop
+            }),
+            "Mimino 12s Physical Vuln Ultimate leaked into ChargeLoop in {:?}: {:?}",
+            tier.tier,
+            tier.cues
+                .iter()
+                .map(|c| (c.slot, c.action, c.section, c.press_combat_ms))
+                .collect::<Vec<_>>()
+        );
+        for cue in tier.cues.iter().filter(|c| {
+            c.slot == 2
+                && c.action == InstructionActionKind::Ultimate
+                && c.section == SectionKind::ChargeLoop
+        }) {
+            assert!(
+                cue.charge_ult.is_some(),
+                "Pogranichnik ChargeLoop Ultimate must populate charge_ult badge"
+            );
+        }
+    }
+
+    // 2. Camille (+80 SP via Ult + 0-SP Hunt) & Akekuri (+80 SP) populate ChargeUltReport in ChargeLoop,
+    //    while Arcane / Liino / Xaihi stay strictly out of ChargeLoop.
+    let mut camille_chg = mk_op("camille");
+    camille_chg.extra_ult_charge = 650.0;
+    let mut ake_chg = mk_op("akekuri");
+    ake_chg.extra_ult_charge = 650.0;
+    let mut chg_ult_cam = step(1, "camille", InstructionActionKind::Ultimate);
+    chg_ult_cam.section = SectionKind::ChargeLoop;
+    let mut chg_hunt = step(1, "camille", InstructionActionKind::Battle);
+    chg_hunt.form_id = Some("camille_hunt".into());
+    chg_hunt.section = SectionKind::ChargeLoop;
+    let mut chg_ult_ake = step(2, "akekuri", InstructionActionKind::Ultimate);
+    chg_ult_ake.section = SectionKind::ChargeLoop;
+    let mut chg_laev_b = step(0, "laevatain", InstructionActionKind::Battle);
+    chg_laev_b.section = SectionKind::ChargeLoop;
+
+    let battery_rep = replay(
+        vec![mk_op("laevatain"), camille_chg, ake_chg],
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        "laevatain",
+        vec![
+            chg_laev_b.clone(),
+            chg_laev_b.clone(),
+            chg_laev_b.clone(),
+            chg_ult_cam,
+            chg_hunt,
+            chg_ult_ake,
+            chg_laev_b,
+        ],
+    );
+    let cam_cu = battery_rep.cues[3]
+        .charge_ult
+        .as_ref()
+        .expect("Camille ChargeLoop Ult should report charge_ult");
+    assert_eq!(cam_cu.role, ChargeUltRole::SpBattery);
+    assert!(
+        cam_cu.sp_recovered >= 79.0,
+        "Camille charge_ult should aggregate Ult + 0-SP Hunt SP recovery, got {}",
+        cam_cu.sp_recovered
+    );
+    let ake_cu = battery_rep.cues[5]
+        .charge_ult
+        .as_ref()
+        .expect("Akekuri ChargeLoop Ult should report charge_ult");
+    assert_eq!(ake_cu.role, ChargeUltRole::SpBattery);
+    assert!(ake_cu.sp_recovered >= 79.0);
+
+    // 3. fire_laevatain_si with auto_consumables: Arcane stays out of ChargeLoop while Camille can accelerate ChargeLoop.
+    let fire_si_resp = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("laevatain"),
+            mk_op("si"),
+            mk_op("camille"),
+            mk_op("arcane"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: Some("laevatain".into()),
+        auto_consumables: true,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(fire_si_resp.ok, "{:?}", fire_si_resp.error);
+    for tier in &fire_si_resp.tiers {
+        assert!(tier.feasible);
+        assert!(
+            !tier.cues.iter().any(|c| {
+                c.slot == 3
+                    && matches!(
+                        c.action,
+                        InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
+                    )
+                    && c.section == SectionKind::ChargeLoop
+            }),
+            "Arcane Ultimate must stay out of ChargeLoop in {:?}",
+            tier.tier
+        );
+    }
+}
+
+#[test]
+fn dynamic_inflight_probes_enemy_reaction_defaults_and_multilane_spans() {
+    // 1. Fluorite 3260ms sticky bomb unlocks Kay Combo via dynamic in-flight probing (< 7.5s).
+    let fk_resp = combat::solve(&CombatSolveRequest {
+        squad: vec![mk_op("fluorite"), mk_op("kay")],
+        target: default_target(),
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 12.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: Some("fluorite".into()),
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(fk_resp.ok, "{:?}", fk_resp.error);
+    let fk_std = &fk_resp.tiers[1];
+    assert!(
+        fk_std.cues.iter().any(|c| {
+            c.slot == 1 && c.action == InstructionActionKind::Combo && c.press_combat_ms < 7_500
+        }),
+        "expected Kay Combo after Fluorite 3260ms sticky bomb explosion, cues: {:?}",
+        fk_std
+            .cues
+            .iter()
+            .map(|c| (c.slot, c.action, c.press_combat_ms))
+            .collect::<Vec<_>>()
+    );
+
+    // 2. enemy_attacks == true without explicit enemy_charge_ms / enemy_hit_damage uses defaults
+    //    so Catcher & Snowshine reactive combos trigger cleanly.
+    let mut enemy_target = default_target();
+    enemy_target.conditions.enemy_attacks = true;
+    enemy_target.conditions.enemy_charge_ms = None;
+    enemy_target.conditions.enemy_hit_damage = None;
+    let react_rep = replay(
+        vec![mk_op("catcher"), mk_op("snowshine")],
+        enemy_target,
+        ScenarioMode::Timed,
+        20.0,
+        "catcher",
+        vec![
+            step(0, "catcher", InstructionActionKind::Combo),
+            hold_ms(0, "catcher", 9_500),
+            step(1, "snowshine", InstructionActionKind::Combo),
+        ],
+    );
+    assert!(
+        react_rep.cues[0].blocked_reason.is_none(),
+        "Catcher reactive Combo should unlock with default enemy_charge_ms: {:?}",
+        react_rep.cues[0].blocked_reason
+    );
+    assert!(
+        react_rep.cues[2].blocked_reason.is_none(),
+        "Snowshine reactive Combo should unlock with default enemy_hit_damage: {:?}",
+        react_rep.cues[2].blocked_reason
+    );
+
+    // 3. Typhoeus aerial volley records is_aerial ChainStageSpans + stance_spans, and stagger Finisher
+    //    records is_finisher (~950ms) without swallowing Final Strikes.
+    let mut stag_target = default_target();
+    stag_target.poise = 15.0;
+    stag_target.conditions.enable_finisher = true;
+    let typh_rep = replay(
+        vec![mk_op("typhoeus")],
+        stag_target,
+        ScenarioMode::Timed,
+        10.0,
+        "typhoeus",
+        vec![
+            step(0, "typhoeus", InstructionActionKind::Battle),
+            hold_ms(0, "typhoeus", 6_500),
+        ],
+    );
+    assert!(
+        typh_rep
+            .multi_lane
+            .controller_chains
+            .iter()
+            .any(|c| c.is_aerial),
+        "expected is_aerial ChainStageSpan for Typhoeus airborne shots"
+    );
+    assert!(
+        typh_rep
+            .multi_lane
+            .stance_spans
+            .iter()
+            .any(|s| s.kind == StanceWindowKind::AerialVolley),
+        "expected AerialVolley StanceWindowSpan in multi_lane.stance_spans"
+    );
+    assert!(
+        typh_rep
+            .multi_lane
+            .controller_chains
+            .iter()
+            .any(|c| c.is_finisher && (c.end_elapsed_ms - c.start_elapsed_ms) >= 900),
+        "expected 950ms is_finisher ChainStageSpan during stagger: {:?}",
+        typh_rep.multi_lane.controller_chains
+    );
+    assert!(
+        typh_rep
+            .multi_lane
+            .controller_chains
+            .iter()
+            .any(|c| c.is_final_strike),
+        "stagger Finisher must not swallow controller Final Strike"
+    );
+}
+
+#[test]
+fn wait_cause_distinguishes_tactical_energy_inflight_energy_and_binding_animation_lock() {
+    // 1. Perlica Combo -> Perlica Ult without tactical items:
+    //    Combo hit lands at +240ms and tops off Perlica's Ultimate energy, while Perlica's own
+    //    Combo cast animation continues until +680ms (+440ms > 150ms). Must report ActorAnimationLock
+    //    and NEVER TacticalEnergy.
+    let mut perlica = mk_op("perlica");
+    perlica.equip_ids = zero_charge_equips();
+    perlica.extra_ult_charge = 600.0;
+    let perlica_rep = replay(
+        vec![perlica],
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        "perlica",
+        vec![
+            step(0, "perlica", InstructionActionKind::Battle),
+            step(0, "perlica", InstructionActionKind::Combo),
+            step(0, "perlica", InstructionActionKind::Ultimate),
+        ],
+    );
+    assert!(
+        perlica_rep.feasible,
+        "expected feasible Perlica B -> C -> U, issues: {:?}",
+        perlica_rep.issues
+    );
+    let ult_wait = perlica_rep.cues[2]
+        .wait_before
+        .as_ref()
+        .expect("expected wait_before on Perlica Ult after Combo");
+    assert_eq!(ult_wait.wait_combat_ms, 680);
+    assert_eq!(
+        ult_wait.reason,
+        CueWaitKind::ActorAnimationLock,
+        "440ms trailing animation recovery past +240ms Combo hit must report ActorAnimationLock, got {:?}",
+        ult_wait.reason
+    );
+
+    // 2. Idle operator waiting on an ally's in-flight hit to finish Ultimate energy (0ms trailing
+    //    actor lock) reports InflightEnergy — even if a tactical item is in flight (2000ms cast)
+    //    when an in-flight Freeze hit at +580ms fills energy first without any item landing.
+    let tangtang = mk_op("tangtang");
+    let yvonne = mk_op("yvonne");
+    let mut alesh = mk_op("alesh");
+    alesh.equip_ids = zero_charge_equips();
+    let cur_eff = combat::compute_panels(&ComputePanelsRequest {
+        squad: vec![alesh.clone()],
+    })
+    .panels[0]
+        .as_ref()
+        .unwrap()
+        .ult_charge_eff;
+    alesh.extra_ult_charge = (7.4 - cur_eff) * 100.0;
+    let freeze_prog = vec![
+        step(0, "tangtang", InstructionActionKind::Battle),
+        hold_ms(0, "tangtang", 300),
+        step(1, "yvonne", InstructionActionKind::Battle),
+        step(2, "alesh", InstructionActionKind::Ultimate),
+    ];
+    let inflight_rep = replay(
+        vec![tangtang.clone(), yvonne.clone(), alesh.clone()],
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        "tangtang",
+        freeze_prog.clone(),
+    );
+    assert!(
+        inflight_rep.cues[3].blocked_reason.is_none(),
+        "Alesh Ult should unlock from Yvonne in-flight Freeze hit: {:?}",
+        inflight_rep.cues[3].blocked_reason
+    );
+    let alesh_wait = inflight_rep.cues[3]
+        .wait_before
+        .as_ref()
+        .expect("expected wait_before on Alesh Ult");
+    assert_eq!(
+        alesh_wait.reason,
+        CueWaitKind::InflightEnergy,
+        "expected InflightEnergy when ally in-flight hit fills energy without tactical item, got {:?}",
+        alesh_wait.reason
+    );
+
+    let mut alesh_with_item = alesh;
+    alesh_with_item.tactical_item_id = Some("item_inkbiter_1_wgshoal_1_1".into());
+    let preempted_item_rep = replay(
+        vec![tangtang, yvonne, alesh_with_item],
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        "tangtang",
+        freeze_prog,
+    );
+    assert!(preempted_item_rep.cues[3].blocked_reason.is_none());
+    let preempted_wait = preempted_item_rep.cues[3]
+        .wait_before
+        .as_ref()
+        .expect("expected wait_before on Alesh Ult with unlanded tactical item");
+    assert_eq!(
+        preempted_wait.reason,
+        CueWaitKind::InflightEnergy,
+        "must downgrade to InflightEnergy when no tactical item landed in (wait_started_combat_ms, press_combat_ms]"
+    );
+
+    // 3. Genuine tactical item landing during Ultimate wait still reports TacticalEnergy.
+    let mut tac_perlica = mk_op("perlica");
+    tac_perlica.equip_ids = zero_charge_equips();
+    tac_perlica.tactical_item_id = Some("item_inkbiter_1_wgshoal_1_1".into());
+    let mut tac_allies = [mk_op("arclight"), mk_op("gilberta"), mk_op("akekuri")];
+    for ally in &mut tac_allies {
+        ally.equip_ids = zero_charge_equips();
+        ally.tactical_item_id = Some("item_slimeml_1_agrange_1_moss_2_1".into());
+    }
+    let tac_rep = replay(
+        vec![
+            tac_perlica,
+            tac_allies[0].clone(),
+            tac_allies[1].clone(),
+            tac_allies[2].clone(),
+        ],
+        default_target(),
+        ScenarioMode::Timed,
+        20.0,
+        "perlica",
+        vec![step(0, "perlica", InstructionActionKind::Ultimate)],
+    );
+    assert!(matches!(
+        tac_rep.cues[0].wait_before.as_ref().map(|w| &w.reason),
+        Some(CueWaitKind::TacticalEnergy { .. })
+    ));
+
+    // 4. Full solve of pulse_zhuang_fangyi_conduct without consumables never emits TacticalEnergy.
+    let zfy_resp = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("zhuang_fangyi"),
+            mk_op("perlica"),
+            mk_op("arcane"),
+            mk_op("liino"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: Some("zhuang_fangyi".into()),
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(zfy_resp.ok, "{:?}", zfy_resp.error);
+    for tier in &zfy_resp.tiers {
+        assert!(
+            tier.tactical_item_events.is_empty(),
+            "expected zero tactical item events when auto_consumables is false"
+        );
+        for cue in &tier.cues {
+            assert!(
+                !matches!(
+                    cue.wait_before.as_ref().map(|w| &w.reason),
+                    Some(CueWaitKind::TacticalEnergy { .. })
+                ),
+                "tier {:?} cue #{} ({} {:?}) emitted bogus TacticalEnergy without tactical items: {:?}",
+                tier.tier,
+                cue.program_index,
+                cue.operator_id,
+                cue.action,
+                cue.wait_before
+            );
+        }
+    }
+}
+
+#[test]
+fn natural_typhoeus_super_four_target_orders_liino_ult_before_typhoeus_and_closes_arcane_p2() {
+    let mut target = default_target();
+    target.target_count = 4;
+    let resp = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("typhoeus"),
+            mk_op("kay"),
+            mk_op("arcane"),
+            mk_op("liino"),
+        ],
+        target,
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(
+        resp.ok,
+        "4-target natural_typhoeus_super failed: {:?}",
+        resp.error
+    );
+    assert_eq!(resp.tiers.len(), 3);
+
+    for tier in &resp.tiers {
+        assert!(
+            tier.feasible,
+            "tier {:?} infeasible: {:?}",
+            tier.tier, tier.issues
+        );
+        assert!(
+            !tier
+                .issues
+                .iter()
+                .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error)),
+            "tier {:?} emitted audit warnings/errors: {:?}",
+            tier.tier,
+            tier.issues
+        );
+        assert!(
+            tier.charge_by_slot
+                .iter()
+                .any(|c| c.slot == 1 && c.ult_casts >= 1),
+            "tier {:?} left Kay without an Ultimate cast in 4-target Sustained: {:?}",
+            tier.tier,
+            tier.charge_by_slot
+        );
+
+        let typhoeus_ult = tier.cues.iter().find(|c| {
+            c.slot == 0
+                && c.section == SectionKind::BurstPayoff
+                && c.action == InstructionActionKind::Ultimate
+        });
+        let liino_ult = tier.cues.iter().find(|c| {
+            c.slot == 3
+                && c.section == SectionKind::BurstPayoff
+                && c.action == InstructionActionKind::Ultimate
+        });
+        if let (Some(liino_u), Some(typh_u)) = (liino_ult, typhoeus_ult) {
+            assert!(
+                liino_u.program_index < typh_u.program_index
+                    && liino_u.press_combat_ms <= typh_u.press_combat_ms,
+                "tier {:?} must cast Liino Ultimate before Typhoeus Ultimate in BurstPayoff, cues: {:?}",
+                tier.tier,
+                tier.cues
+                    .iter()
+                    .map(|c| (c.program_index, c.slot, c.action, c.press_combat_ms))
+                    .collect::<Vec<_>>()
+            );
+        }
+
+        let arcane_is_will = tier
+            .resolved_roles
+            .iter()
+            .any(|r| r.slot == 2 && r.badge == Some(RoleBadgeKey::ArcaneWill));
+        if arcane_is_will
+            && let Some(arc_ult) = tier
+                .cues
+                .iter()
+                .find(|c| c.slot == 2 && c.action == InstructionActionKind::Ultimate)
+        {
+            // Array opens at Ultimate cue (+240ms) for 20s.
+            let array_open_ms = arc_ult.press_combat_ms + 240;
+            let array_close_ms = array_open_ms + 20_000;
+            let fs_in_array = tier
+                .multi_lane
+                .controller_chains
+                .iter()
+                .filter(|ch| {
+                    ch.is_final_strike
+                        && ch.hit_combat_ms > array_open_ms
+                        && ch.hit_combat_ms <= array_close_ms
+                })
+                .count();
+            if fs_in_array >= 2 {
+                let arc_p2 = tier.cues.iter().find(|c| {
+                    c.slot == 2
+                        && c.action == InstructionActionKind::UltimateP2
+                        && c.program_index > arc_ult.program_index
+                        && c.blocked_reason.is_none()
+                });
+                assert!(
+                    arc_p2.is_some(),
+                    "tier {:?} cast Arcane Ultimate (arcane_will) with {fs_in_array} Final Strikes in array but never closed UltimateP2, cues: {:?}",
+                    tier.tier,
+                    tier.cues
+                        .iter()
+                        .map(|c| (
+                            c.program_index,
+                            c.slot,
+                            c.action,
+                            &c.action_key,
+                            c.press_combat_ms
+                        ))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}

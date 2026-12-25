@@ -167,7 +167,6 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: ((total_recalled as f64) * self.usp_per_lance * 1000.0)
                             .round() as i64,
-                        flat: false,
                         source: EnergySourceTag::Battle,
                     });
                 }
@@ -226,7 +225,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: ((self.combo_usp + extra) * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -235,8 +233,7 @@ impl OperatorKit for Kit {
                 if self.usp_per_lance > 0.0 {
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.usp_per_lance * 1000.0).round() as i64,
-                        flat: false,
-                        source: EnergySourceTag::TalentFlat,
+                        source: EnergySourceTag::TalentScaled,
                     });
                 }
                 if self.ult_vuln > 0.0 {

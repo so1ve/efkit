@@ -1,12 +1,7 @@
-use crate::combat::api::{Elem, ProgramInstruction};
+use crate::combat::api::Elem;
 
 use super::OperatorId;
 use super::types::{AttackChainSpec, AttackStageSpec};
-
-#[inline]
-pub(crate) fn instruction_matches_operator(inst: &ProgramInstruction, op_id: &str) -> bool {
-    instruction_id_matches_operator(&inst.operator_id, op_id)
-}
 
 #[inline]
 pub(crate) fn instruction_id_matches_operator(id: &str, op_id: &str) -> bool {
@@ -18,6 +13,30 @@ pub(crate) fn instruction_id_matches_operator(id: &str, op_id: &str) -> bool {
         return true;
     }
     OperatorId::from_id_or_alias(id).is_some_and(|resolved| resolved.as_char_id() == op_id)
+}
+
+/// Match an instruction to a dense squad slot index, preferring exact `(slot, operator_id)`
+/// before pure `operator_id` and pure `slot` fallbacks (handles duplicate-operator squads cleanly).
+#[inline]
+pub(crate) fn resolve_instruction_slot<T>(
+    squad: &[T],
+    inst_slot: u8,
+    inst_operator_id: &str,
+    get_slot: impl Fn(&T) -> u8,
+    get_op_id: impl Fn(&T) -> &str,
+) -> Option<usize> {
+    squad
+        .iter()
+        .position(|s| {
+            get_slot(s) == inst_slot
+                && instruction_id_matches_operator(inst_operator_id, get_op_id(s))
+        })
+        .or_else(|| {
+            squad
+                .iter()
+                .position(|s| instruction_id_matches_operator(inst_operator_id, get_op_id(s)))
+        })
+        .or_else(|| squad.iter().position(|s| get_slot(s) == inst_slot))
 }
 
 pub fn standard_attack_chain(

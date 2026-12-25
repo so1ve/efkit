@@ -21,6 +21,7 @@ pub struct CompiledSlotPanel {
     pub report: OperatorPanelReport,
     pub raw_attrs: [f64; 4],
     pct_attrs: [f64; 4],
+    pub stance_attrs: (i32, i32),
     pub arts_intensity_f64: f64,
     pub ult_cost_milli: i64,
     pub weapon_passive: CompiledWeaponPassive,
@@ -48,7 +49,7 @@ impl CompiledSlotPanel {
 /// (never used to prune equipment candidates before simulation).
 pub fn score_panel_damage_proxy(panel: &CompiledSlotPanel, role: ResolvedRole) -> f64 {
     let r = &panel.report;
-    let crit_mult = 1.0 + r.crit_rate.clamp(0.0, 1.0) * r.crit_dmg;
+    let crit_mult = (1.0 + r.crit_rate.clamp(0.0, 1.0) * r.crit_dmg.max(0.0)).max(0.0);
     let elem_arr = r.elem_dmg_bonus.to_array();
     let my_elem_bonus = elem_arr[r.element.idx()];
     let spell_bonus = if r.element.is_spell() {
@@ -76,6 +77,7 @@ pub fn score_panel_damage_proxy(panel: &CompiledSlotPanel, role: ResolvedRole) -
     };
     let arts_factor = 1.0 + (r.arts_intensity.max(0) as f64) * 0.0010;
     let bonus_mult =
-        1.0 + r.all_dmg_bonus + r.all_skill_dmg_bonus + my_elem_bonus + spell_bonus + skill_avg;
-    r.panel_atk * crit_mult * bonus_mult * arts_factor
+        (1.0 + r.all_dmg_bonus + r.all_skill_dmg_bonus + my_elem_bonus + spell_bonus + skill_avg)
+            .max(0.0);
+    r.panel_atk.max(0.0) * crit_mult * bonus_mult * arts_factor
 }

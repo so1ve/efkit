@@ -4,18 +4,32 @@ use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView,
     DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
     MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TargetScope, TeamStaticView, WorldEffect, WorldView,
+    TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 const TIMER_AIRBORNE: u8 = 0;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct State {
     pub revelation: u8,
     pub arrows: u8,
     pub ult_rain_charges: u8,
     pub airborne_shots_left: u8,
     shield_ready_ms: u64,
+    last_burst_rev_ms: u64,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            revelation: 0,
+            arrows: 0,
+            ult_rain_charges: 0,
+            airborne_shots_left: 0,
+            shield_ready_ms: 0,
+            last_burst_rev_ms: u64::MAX,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -136,7 +150,23 @@ impl OperatorKit for Kit {
             ult_rain_charges: 0,
             airborne_shots_left: 0,
             shield_ready_ms: 0,
+            last_burst_rev_ms: u64::MAX,
         }
+    }
+
+    fn state_dedup_hash(
+        &self,
+        state: &Self::State,
+        now_ms: u64,
+        hasher: &mut rustc_hash::FxHasher,
+    ) {
+        use std::hash::Hash;
+        state.revelation.hash(hasher);
+        state.arrows.hash(hasher);
+        state.ult_rain_charges.hash(hasher);
+        state.airborne_shots_left.hash(hasher);
+        hash_remain_bucket(state.shield_ready_ms, now_ms, hasher);
+        (state.last_burst_rev_ms == now_ms).hash(hasher);
     }
 
     fn describe_moves(
@@ -150,7 +180,7 @@ impl OperatorKit for Kit {
             "battle",
             100_000,
             200,
-            900,
+            560,
             Cue::BattleTakeoff,
             view.sp_block(100_000),
         );
@@ -159,6 +189,7 @@ impl OperatorKit for Kit {
         } else {
             "five_shot_consume_natural"
         };
+        battle.opens_aerial_volley = Some(("typhoeus_aerial", 5, 1920));
         out.push(battle);
 
         let combo_block = if let Some(cd) = view.combo_cd_block() {
@@ -179,8 +210,11 @@ impl OperatorKit for Kit {
             Cue::ComboConvertArrows,
             combo_block,
         );
-        combo.consumes_combo_prompt = false;
+        combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
         combo.cue_hint_key = "convert_to_arrows";
+        if state.airborne_shots_left > 0 {
+            combo.opens_aerial_volley = Some(("typhoeus_aerial", 5, 1920));
+        }
         out.push(combo);
 
         let mut ult = MoveDescriptor::ultimate(
@@ -188,11 +222,12 @@ impl OperatorKit for Kit {
             "ultimate",
             self.ult_cd_ms,
             1350,
-            840,
+            660,
             [(300, Cue::UltArrowStorm)],
             view.ult_block(),
         );
         ult.cue_hint_key = "load_enhanced_arrows";
+        ult.opens_aerial_volley = Some(("typhoeus_aerial", 5, 1920));
         out.push(ult);
     }
 
@@ -224,17 +259,26 @@ impl OperatorKit for Kit {
                 let consumed = view.target_inflict_elem == Some(Elem::Natural);
                 if consumed
                     || view
-                        .secondary_aura
-                        .is_some_and(|a| a.inflict_elem == Some(Elem::Natural))
+                        .secondaries()
+                        .iter()
+                        .any(|a| a.inflict_elem == Some(Elem::Natural))
                 {
+                    let prev_rev = state.revelation;
                     state.revelation = (state.revelation + 1).min(8);
+                    if prev_rev < 8 && state.revelation == 8 {
+                        fx.emit(WorldEffect::OpenComboOpportunity {
+                            trigger: ComboTriggerKind::RevelationEightStacks,
+                            dur_combat_ms: 20_000,
+                            consumed_stacks: 8,
+                            elem: Some(Elem::Natural),
+                        });
+                    }
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (self.per_stack_usp * 1000.0) as i64,
-                        flat: false,
                         source: EnergySourceTag::Battle,
                     });
                     fx.emit(WorldEffect::ConsumeArtsInfliction {
-                        scope: TargetScope::AllTargets,
+                        scope: TargetScope::UpTo(2),
                         filter: Some(Elem::Natural),
                         max_stacks: 1,
                         emit_consume_fact: true,
@@ -258,6 +302,7 @@ impl OperatorKit for Kit {
                 );
                 shot.is_final_strike = heavy;
                 shot.is_anchor_payoff = heavy || spend;
+                shot.aerial_chain_stage = Some((n, 5, if n == 5 { 400 } else { 380 }));
                 fx.emit(WorldEffect::DealHit(shot));
                 if state.ult_rain_charges > 0 {
                     state.ult_rain_charges -= 1;
@@ -312,6 +357,7 @@ impl OperatorKit for Kit {
             Cue::ComboConvertArrows => {
                 state.arrows = (state.arrows + state.revelation / 2).min(4);
                 state.revelation = 0;
+                fx.emit(WorldEffect::CloseComboOpportunity);
                 if state.airborne_shots_left > 0 {
                     self.takeoff(state, view, fx);
                 }
@@ -340,7 +386,6 @@ impl OperatorKit for Kit {
                 );
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0) as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -386,7 +431,19 @@ impl OperatorKit for Kit {
         match *fact {
             CombatFact::SpellBurstTriggered {
                 elem: Elem::Natural,
-            } => state.revelation = (state.revelation + 1).min(8),
+            } if state.last_burst_rev_ms != view.combat_ms => {
+                state.last_burst_rev_ms = view.combat_ms;
+                let prev_rev = state.revelation;
+                state.revelation = (state.revelation + 1).min(8);
+                if prev_rev < 8 && state.revelation == 8 {
+                    fx.emit(WorldEffect::OpenComboOpportunity {
+                        trigger: ComboTriggerKind::RevelationEightStacks,
+                        dur_combat_ms: 20_000,
+                        consumed_stacks: 8,
+                        elem: Some(Elem::Natural),
+                    });
+                }
+            }
             CombatFact::ControllerAttacked { damaged: true, .. }
                 if view.is_controlled()
                     && state.airborne_shots_left > 0

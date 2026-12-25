@@ -309,7 +309,6 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::DealHit(hit));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -343,13 +342,15 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::DealHit(stroke));
             }
             Cue::UltFinisher => {
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let mut hit = HitOrder::new(
                     Elem::Cryst,
                     self.ult_final_mult,
                     HitSkillKind::Ultimate,
                     "si_ult_final",
                     20.0,
-                )));
+                );
+                hit.finishes_ultimate = true;
+                fx.emit(WorldEffect::DealHit(hit));
             }
         }
     }

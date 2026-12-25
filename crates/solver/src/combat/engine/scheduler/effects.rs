@@ -1,5 +1,6 @@
 use crate::combat::api::{
-    BuffCategory, BuffCoverageSpan, BuffScope, BuffStatKind, DamageWindowEnd,
+    BuffCategory, BuffCoverageSpan, BuffScope, BuffStatKind, ChainStageSpan, ControllerSpanKind,
+    DamageWindowEnd, StanceWindowKind,
 };
 use crate::combat::engine::damage::{
     BuffOrigin, DamageKind, FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage,
@@ -14,25 +15,19 @@ use crate::combat::engine::reactions::{
     weapon_event,
 };
 use crate::combat::engine::world::{
-    ActiveFieldInstance, DamagePoolInstance, MAX_SP_MILLI, OneShotSpRefundCoupon, WorldState,
+    ActiveFieldInstance, CastContext, DamagePoolInstance, MAX_SP_MILLI, OneShotSpRefundCoupon,
+    WorldState,
 };
 use crate::combat::operators::{
     BuffConsumeOn, BuffStackMode, BuffTarget, CombatFact, EffectEmitter, ElemFilter,
-    EnergySourceTag, HitSkillKind, PhysAnomalyKind, ShieldTarget, TargetAttachment, WorldEffect,
+    EnergySourceTag, HitSkillKind, PhysAnomalyKind, ShieldTarget, TargetAttachment, TargetScope,
+    WorldEffect,
 };
 
 use super::healing::Heal;
 use super::stepper::{EventPayload, SchedulerCtx};
 use crate::combat::equipment::hooks::{SupportEvent, WeaponEvent};
 use crate::combat::equipment::weapons::CompiledWeaponPassive as Weapon;
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct CastContext {
-    pub kind: HitSkillKind,
-    pub link_stacks: u8,
-    pub weapon_stacks: u8,
-    pub bonus: Option<(&'static str, f64)>,
-}
 
 impl CastContext {
     pub fn begin(world: &mut WorldState, slot: u8, kind: HitSkillKind, weapon: Weapon) -> Self {
@@ -116,6 +111,9 @@ impl<'a> SchedulerCtx<'a> {
         facts: crate::combat::operators::FactList,
         observers: &mut SimObservers<'_>,
     ) {
+        if !facts.is_empty() {
+            world.next_combo_trigger_seq = world.next_combo_trigger_seq.wrapping_add(1).max(1);
+        }
         self.dispatch_facts(
             world,
             PendingFacts {
@@ -237,6 +235,7 @@ impl<'a> SchedulerCtx<'a> {
         batch: CueEffectBatch,
         observers: &mut SimObservers<'_>,
     ) {
+        world.next_combo_trigger_seq = world.next_combo_trigger_seq.wrapping_add(1).max(1);
         let prev_trace_ctx =
             if let (Some(pidx), Some(trace)) = (batch.program_index, observers.trace_mut()) {
                 let prev = (trace.active_program_index, trace.active_press_slot);
@@ -271,7 +270,6 @@ impl<'a> SchedulerCtx<'a> {
                             tidx,
                             self.squad,
                             base_usp_milli,
-                            false,
                             EnergySourceTag::SpConvert,
                         );
                     }
@@ -301,9 +299,9 @@ impl<'a> SchedulerCtx<'a> {
         let slot_idx = origin.slot_idx;
         let now = world.clock.combat_ms;
         let prev_cast_kind = world.active_slots()[slot_idx].active_cast_kind;
-        if origin.cast.kind != HitSkillKind::Other {
-            world.active_slots_mut()[slot_idx].active_cast_kind = Some(origin.cast.kind);
-        }
+        let mut saw_ult_hit = origin.cast.kind == HitSkillKind::Ultimate;
+        world.active_slots_mut()[slot_idx].active_cast_kind =
+            (origin.cast.kind != HitSkillKind::Other).then_some(origin.cast.kind);
 
         for fx in effects {
             let pending_facts = &mut queue.facts;
@@ -322,31 +320,101 @@ impl<'a> SchedulerCtx<'a> {
                     );
                 }
                 WorldEffect::DealHit(mut hit) => {
+                    if hit.kind == HitSkillKind::Ultimate {
+                        saw_ult_hit = true;
+                    }
                     origin.cast.apply(&mut hit);
-                    let damage = deal_hit_damage(
-                        world,
-                        slot_idx,
-                        self.squad,
-                        &hit,
-                        DamageKind::Direct,
-                        pending_facts,
-                        observers,
-                    );
-                    if world.target.conditions.allow_target_kill
-                        && hit.finishes_ultimate
-                        && damage > 0.0
-                    {
-                        pending_facts.push(CombatFact::TargetDefeated);
-                    }
-                    if hit.is_final_strike
-                        && damage > 0.0
-                        && world.current_controller_slot() == slot_idx as u8
-                    {
-                        self.final_strikes_completed += 1;
-                    }
+                    let hit_landed = if hit.scope == TargetScope::SecondaryOnly {
+                        if (hit.mult > 0.0 || hit.flat_damage > 0.0)
+                            && world.target.target_count > 1
+                        {
+                            if self.squad[slot_idx].panel.weapon_passive.listens_to_hit() {
+                                let cold = world.target.secondaries().iter().any(|s| {
+                                    s.active_inflict_elem() == Some(crate::combat::api::Elem::Cryst)
+                                });
+                                weapon_event(
+                                    world,
+                                    slot_idx,
+                                    self.squad,
+                                    WeaponEvent::Hit {
+                                        kind: hit.kind,
+                                        final_strike: hit.is_final_strike,
+                                        controller: world.current_controller_slot()
+                                            == slot_idx as u8,
+                                        cold,
+                                    },
+                                    observers.trace_mut(),
+                                );
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        let damage = deal_hit_damage(
+                            world,
+                            slot_idx,
+                            self.squad,
+                            &hit,
+                            DamageKind::Direct,
+                            pending_facts,
+                            observers,
+                        );
+                        if let Some((stage_index, total_stages, dur_ms)) = hit.aerial_chain_stage {
+                            if hit.is_final_strike
+                                && damage > 0.0
+                                && world.current_controller_slot() == slot_idx as u8
+                            {
+                                world.active_slots_mut()[slot_idx].stats.attack_chains += 1;
+                            }
+                            if let Some(trace) = observers.trace_mut() {
+                                let fslot = self.squad[slot_idx].slot;
+                                let is_dup = trace.controller_chains.last().is_some_and(|prev| {
+                                    prev.is_aerial
+                                        && prev.slot == fslot
+                                        && prev.hit_combat_ms == now
+                                        && prev.stage_index == stage_index
+                                });
+                                if !is_dup {
+                                    let dur_u64 = u64::from(dur_ms.max(80));
+                                    let start_el =
+                                        world.clock.elapsed_ms.saturating_sub(dur_u64 / 2);
+                                    trace.chain_source_program.push(trace.active_program_index);
+                                    trace.controller_chains.push(ChainStageSpan {
+                                        slot: fslot,
+                                        operator_id: self.squad[slot_idx].operator_id.to_string(),
+                                        stage_index,
+                                        total_stages,
+                                        is_final_strike: hit.is_final_strike && damage > 0.0,
+                                        is_enhanced_form: false,
+                                        is_finisher: false,
+                                        is_aerial: true,
+                                        start_elapsed_ms: start_el,
+                                        end_elapsed_ms: start_el + dur_u64,
+                                        hit_elapsed_ms: world.clock.elapsed_ms,
+                                        hit_combat_ms: now,
+                                        damage,
+                                    });
+                                }
+                            }
+                        }
+                        if world.target.conditions.allow_target_kill
+                            && hit.finishes_ultimate
+                            && damage > 0.0
+                        {
+                            pending_facts.push(CombatFact::TargetDefeated);
+                        }
+                        if hit.is_final_strike
+                            && damage > 0.0
+                            && world.current_controller_slot() == slot_idx as u8
+                        {
+                            self.final_strikes_completed += 1;
+                        }
+                        damage > 0.0
+                    };
                     if origin.cast.kind == HitSkillKind::Combo
                         && hit.kind == HitSkillKind::Combo
-                        && damage > 0.0
+                        && hit_landed
                         && std::mem::take(&mut world.active_slots_mut()[slot_idx].combo_hit_pending)
                     {
                         pending_facts.push(CombatFact::AllyComboExecuted {
@@ -360,6 +428,19 @@ impl<'a> SchedulerCtx<'a> {
                     from_battle,
                     scope,
                 } => {
+                    if let Some(trace) = observers.trace_mut() {
+                        let bidx = if saw_ult_hit {
+                            trace.last_ult_program_index_by_slot[slot_idx]
+                                .or(trace.active_program_index)
+                        } else {
+                            trace.active_program_index
+                        };
+                        if let Some(pidx) = bidx
+                            && let Some(b) = trace.step_buckets.get_mut(pidx)
+                        {
+                            b.seeded_reaction = true;
+                        }
+                    }
                     apply_arts_infliction(
                         world,
                         slot_idx,
@@ -403,6 +484,19 @@ impl<'a> SchedulerCtx<'a> {
                     from_battle,
                     scope,
                 } => {
+                    if let Some(trace) = observers.trace_mut() {
+                        let bidx = if saw_ult_hit {
+                            trace.last_ult_program_index_by_slot[slot_idx]
+                                .or(trace.active_program_index)
+                        } else {
+                            trace.active_program_index
+                        };
+                        if let Some(pidx) = bidx
+                            && let Some(b) = trace.step_buckets.get_mut(pidx)
+                        {
+                            b.seeded_reaction = true;
+                        }
+                    }
                     trigger_forced_arts_anomaly(
                         world,
                         slot_idx,
@@ -447,6 +541,19 @@ impl<'a> SchedulerCtx<'a> {
                     from_battle,
                     crush_mult_scale,
                 } => {
+                    if let Some(trace) = observers.trace_mut() {
+                        let bidx = if saw_ult_hit {
+                            trace.last_ult_program_index_by_slot[slot_idx]
+                                .or(trace.active_program_index)
+                        } else {
+                            trace.active_program_index
+                        };
+                        if let Some(pidx) = bidx
+                            && let Some(b) = trace.step_buckets.get_mut(pidx)
+                        {
+                            b.seeded_reaction = true;
+                        }
+                    }
                     apply_phys_anomaly(
                         world,
                         slot_idx,
@@ -468,6 +575,19 @@ impl<'a> SchedulerCtx<'a> {
                     forced,
                     from_battle,
                 } => {
+                    if let Some(trace) = observers.trace_mut() {
+                        let bidx = if saw_ult_hit {
+                            trace.last_ult_program_index_by_slot[slot_idx]
+                                .or(trace.active_program_index)
+                        } else {
+                            trace.active_program_index
+                        };
+                        if let Some(pidx) = bidx
+                            && let Some(b) = trace.step_buckets.get_mut(pidx)
+                        {
+                            b.seeded_reaction = true;
+                        }
+                    }
                     use crate::combat::operators::PhysicalControl;
                     if forced || world.target.break_stacks > 0 {
                         weapon_event(
@@ -480,7 +600,7 @@ impl<'a> SchedulerCtx<'a> {
                         world.target.airborne_until_ms = match kind {
                             PhysicalControl::Launch => {
                                 pending_facts.push(CombatFact::TargetLaunched);
-                                now + duration_ms
+                                world.target.airborne_until_ms.max(now + duration_ms)
                             }
                             PhysicalControl::Knockdown => 0,
                         };
@@ -506,6 +626,19 @@ impl<'a> SchedulerCtx<'a> {
                 }
                 WorldEffect::AddBreakStacksDirectly { count } => {
                     if count > 0 {
+                        if let Some(trace) = observers.trace_mut() {
+                            let bidx = if saw_ult_hit {
+                                trace.last_ult_program_index_by_slot[slot_idx]
+                                    .or(trace.active_program_index)
+                            } else {
+                                trace.active_program_index
+                            };
+                            if let Some(pidx) = bidx
+                                && let Some(b) = trace.step_buckets.get_mut(pidx)
+                            {
+                                b.seeded_reaction = true;
+                            }
+                        }
                         apply_break_stacks(
                             world,
                             slot_idx,
@@ -539,6 +672,21 @@ impl<'a> SchedulerCtx<'a> {
                     world.expected_extra_sp_milli += sp_milli
                 }
                 WorldEffect::ReduceSelfComboCd { amount_ms } => {
+                    if let Some(trace) = observers.trace_mut() {
+                        let bidx = if saw_ult_hit {
+                            trace.last_ult_program_index_by_slot[slot_idx]
+                                .or(trace.active_program_index)
+                        } else {
+                            trace.active_program_index
+                        };
+                        if let Some(pidx) = bidx
+                            && let Some(b) = trace.step_buckets.get_mut(pidx)
+                        {
+                            b.combo_cd_reduced_ms = b
+                                .combo_cd_reduced_ms
+                                .saturating_add(amount_ms.min(u64::from(u32::MAX)) as u32);
+                        }
+                    }
                     let sw = &mut world.active_slots_mut()[slot_idx];
                     sw.combo_cd_work_remain_x100 =
                         sw.combo_cd_work_remain_x100.saturating_sub(amount_ms * 100);
@@ -653,6 +801,19 @@ impl<'a> SchedulerCtx<'a> {
                 }
                 WorldEffect::RecoverSkillSp { sp_milli } => {
                     if sp_milli > 0 {
+                        if let Some(trace) = observers.trace_mut() {
+                            let bidx = if saw_ult_hit {
+                                trace.last_ult_program_index_by_slot[slot_idx]
+                                    .or(trace.active_program_index)
+                            } else {
+                                trace.active_program_index
+                            };
+                            if let Some(pidx) = bidx
+                                && let Some(b) = trace.step_buckets.get_mut(pidx)
+                            {
+                                b.sp_recovered_milli += sp_milli;
+                            }
+                        }
                         let next_sp = world.sp_milli + sp_milli;
                         if next_sp > MAX_SP_MILLI {
                             world.sp_overflow_total_milli += next_sp - MAX_SP_MILLI;
@@ -671,10 +832,9 @@ impl<'a> SchedulerCtx<'a> {
                 }
                 WorldEffect::GrantSelfEnergy {
                     amount_milli,
-                    flat,
                     source,
                 } => {
-                    world.grant_energy(slot_idx, self.squad, amount_milli, flat, source);
+                    world.grant_energy(slot_idx, self.squad, amount_milli, source);
                 }
                 WorldEffect::ApplyBuff(req) => {
                     upsert_buff(
@@ -808,6 +968,7 @@ impl<'a> SchedulerCtx<'a> {
                     visual_tag,
                     dur_combat_ms,
                     consume_on_plunge,
+                    plunge_policy_key,
                 } => {
                     let exp = now + dur_combat_ms;
                     let field_key_prefix = format!("field_{key}_");
@@ -825,6 +986,7 @@ impl<'a> SchedulerCtx<'a> {
                         key,
                         visual_tag,
                         consume_on_plunge,
+                        plunge_policy_key,
                         cast_kind: origin.cast.kind,
                         cast_bonus: origin.cast.bonus,
                         weapon_stacks: origin.cast.weapon_stacks,
@@ -833,6 +995,16 @@ impl<'a> SchedulerCtx<'a> {
                         expires_combat_ms: exp,
                     });
                     if let Some(trace) = observers.trace_mut() {
+                        if let Some(pidx) = trace.active_program_index {
+                            trace.last_field_program_index.retain(|(k, _)| *k != key);
+                            trace.last_field_program_index.push((key, pidx));
+                            if (consume_on_plunge || plunge_policy_key.is_some())
+                                && let Some(b) = trace.step_buckets.get_mut(pidx)
+                            {
+                                b.opened_plunge_field =
+                                    Some((key, dur_combat_ms.min(u64::from(u32::MAX)) as u32));
+                            }
+                        }
                         let owner_fslot = self.squad[slot_idx].slot;
                         trace.buff_spans.push(BuffCoverageSpan {
                             key: format!("{field_key_prefix}{now}"),
@@ -910,6 +1082,12 @@ impl<'a> SchedulerCtx<'a> {
                     }
                 }
                 WorldEffect::GainLink { duration_ms } => {
+                    if let Some(trace) = observers.trace_mut()
+                        && let Some(pidx) = trace.active_program_index
+                        && let Some(b) = trace.step_buckets.get_mut(pidx)
+                    {
+                        b.grants_link = true;
+                    }
                     let index = usize::from(world.link_stacks.min(3));
                     let expiry = now + duration_ms;
                     if world.link_stacks < 4 || world.link_expiries[index] < expiry {
@@ -937,9 +1115,10 @@ impl<'a> SchedulerCtx<'a> {
                     consumed_stacks,
                     elem,
                 } => {
-                    world.open_prompt_for_slot(
+                    world.open_prompt_for_slot_with_prog(
                         slot_idx as u8,
                         origin.trigger_slot,
+                        observers.active_program_index(),
                         trigger,
                         dur_combat_ms,
                         consumed_stacks,
@@ -950,6 +1129,21 @@ impl<'a> SchedulerCtx<'a> {
                     target_slot,
                     amount_ms,
                 } => {
+                    if let Some(trace) = observers.trace_mut() {
+                        let bidx = if saw_ult_hit {
+                            trace.last_ult_program_index_by_slot[slot_idx]
+                                .or(trace.active_program_index)
+                        } else {
+                            trace.active_program_index
+                        };
+                        if let Some(pidx) = bidx
+                            && let Some(b) = trace.step_buckets.get_mut(pidx)
+                        {
+                            b.combo_cd_reduced_ms = b
+                                .combo_cd_reduced_ms
+                                .saturating_add(amount_ms.min(u64::from(u32::MAX)) as u32);
+                        }
+                    }
                     if let Some(d_idx) = self.squad.iter().position(|s| s.slot == target_slot)
                         && let Some(sw) = world.slot_mut(d_idx)
                     {
@@ -974,9 +1168,30 @@ impl<'a> SchedulerCtx<'a> {
                 }
                 WorldEffect::SetForcedController { until_combat_ms } => {
                     let prev_ctrl = world.current_controller_slot();
+                    world.base_controller_slot = slot_idx as u8;
                     world.forced_controller = Some((slot_idx as u8, until_combat_ms));
+                    let prog_idx = observers.active_program_index();
                     if prev_ctrl != slot_idx as u8 {
                         self.cancel_controller_swing(true, observers.trace_mut());
+                    }
+                    if let Some(trace) = observers.trace_mut() {
+                        let fslot = self.squad[slot_idx].slot;
+                        trace.record_controller_transition(
+                            fslot,
+                            self.squad[slot_idx].operator_id,
+                            ControllerSpanKind::ForcedTakeover,
+                            prog_idx.or(trace.last_ult_program_index_by_slot[slot_idx]),
+                            world.clock,
+                        );
+                        if let Some(sp) = trace.stance_spans.iter_mut().rev().find(|s| {
+                            s.slot == fslot
+                                && s.kind == StanceWindowKind::EnhancedBasicStance
+                                && until_combat_ms > s.end_combat_ms
+                        }) {
+                            let extra = until_combat_ms - sp.end_combat_ms;
+                            sp.end_combat_ms = until_combat_ms;
+                            sp.end_elapsed_ms += extra;
+                        }
                     }
                 }
                 WorldEffect::LockSelfEnergyGain { until_combat_ms } => {
@@ -1097,6 +1312,33 @@ impl<'a> SchedulerCtx<'a> {
                     let tslot = (timer_slot as usize).min(3);
                     self.named_timer_gen[slot_idx][tslot] =
                         self.named_timer_gen[slot_idx][tslot].wrapping_add(1);
+                }
+                WorldEffect::PreserveCastContext { dur_combat_ms } => {
+                    if origin.cast.kind != HitSkillKind::Other {
+                        world.save_cast_context(slot_idx as u8, origin.cast, now + dur_combat_ms);
+                    }
+                }
+                WorldEffect::WithPreservedCast {
+                    kind,
+                    consume,
+                    effects,
+                } => {
+                    let cast = world
+                        .lookup_saved_cast(slot_idx as u8, kind, consume)
+                        .unwrap_or(CastContext {
+                            kind,
+                            link_stacks: 0,
+                            weapon_stacks: 0,
+                            bonus: None,
+                        });
+                    self.apply_effect_batch(
+                        world,
+                        EffectOrigin { cast, ..origin },
+                        effects,
+                        queue,
+                        observers,
+                    );
+                    continue; // Nested effects have already notified synchronous listeners.
                 }
             }
             if observers.trace_enabled() {

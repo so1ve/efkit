@@ -47,8 +47,8 @@ fn recompile_slot_with_skills(
             elite,
             potential: potential.min(5),
             skill_levels,
-            wisd: base_slot.panel.report.wisd_val,
-            will: base_slot.panel.report.will_val,
+            wisd: base_slot.panel.stance_attrs.0,
+            will: base_slot.panel.stance_attrs.1,
         },
     );
     let (_, _, _, _, plunge_mult, atk_is_phys) = cat_op.standard_attack_compile(skill_levels[0]);
@@ -323,7 +323,7 @@ pub fn compute_squad_mastery_priorities(
         ];
         let ref_pers_dmg = sim_slot_damage(ref_sim, dense_idx);
 
-        let is_wisd_dominant = saved_slot.panel.report.wisd_val >= saved_slot.panel.report.will_val;
+        let is_wisd_dominant = saved_slot.panel.stance_attrs.0 >= saved_slot.panel.stance_attrs.1;
         let all9_slot =
             recompile_slot_with_skills(&saved_slot, inp.elite.max(4), inp.potential, [9, 9, 9, 9]);
         let eff_combo_9 = compiled_combo_base_cd_sec(&all9_slot, slot0_elem)

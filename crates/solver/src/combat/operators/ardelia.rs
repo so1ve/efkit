@@ -1,10 +1,10 @@
-use crate::combat::api::{ComboTriggerKind, Elem};
+use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, InstructionActionKind};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
     ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor,
-    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
-    WorldEffect, WorldView,
+    MoveExecutionLocus, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StartView,
+    TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -160,6 +160,7 @@ impl OperatorKit for Kit {
             view.ult_block(),
         );
         ult.cue_hint_key = "multi_natural_strike";
+        ult.channeled_duration_ms = Some(self.duration);
         out.push(ult);
         let block = (state
             .shadows
@@ -168,10 +169,24 @@ impl OperatorKit for Kit {
         .then_some(super::MoveBlock::NeedsPriorState {
             key: "ardelia_shadow",
         });
-        let mut pickup =
-            MoveDescriptor::battle("pickup", "pickup", 0, 160, 320, Cue::Pickup, block);
-        pickup.action = crate::combat::api::InstructionActionKind::Pickup;
+        let mut pickup = MoveDescriptor::battle(
+            "pickup",
+            "ardelia_pickup",
+            0,
+            160,
+            320,
+            Cue::Pickup,
+            block,
+        );
+        pickup.action = InstructionActionKind::Pickup;
+        pickup.variant_key = Some("ardelia_pickup");
         pickup.icon_kind = "attack";
+        pickup.can_off_field = false;
+        pickup.preserves_controller_chain = false;
+        pickup.cue_hint_key = "emergency_heal";
+        pickup.derived_policy_key = Some("ardelia_pickup");
+        pickup.ergonomics_cost = 24;
+        pickup.execution_locus = MoveExecutionLocus::ActiveControllerFootwork;
         out.push(pickup);
     }
 
@@ -202,7 +217,7 @@ impl OperatorKit for Kit {
                 state.drop_shadows(view.combat_ms, self.shadow_count);
                 if self.followup
                     && view.target_corrupt
-                    && view.secondary_aura.is_some_and(|a| a.corrupt)
+                    && view.secondaries().iter().any(|a| a.corrupt)
                 {
                     // The repeat hits a different enemy and cannot add damage to the primary.
                     fx.emit(WorldEffect::ConsumeArtsAnomalies {
@@ -232,7 +247,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -308,5 +322,21 @@ impl OperatorKit for Kit {
                 elem: Some(Elem::Natural),
             });
         }
+    }
+
+    fn derived_policies(&self, _view: TeamStaticView, out: &mut Vec<DerivedPolicyMeta>) {
+        out.push(DerivedPolicyMeta {
+            key: "ardelia_pickup".to_string(),
+            operator_id: Self::OP.as_char_id().to_string(),
+        });
+    }
+
+    fn extra_palette_moves(&self, _view: TeamStaticView, out: &mut Vec<PaletteExtraMove>) {
+        out.push(PaletteExtraMove {
+            action: InstructionActionKind::Pickup,
+            form_id: "pickup",
+            variant_key: "ardelia_pickup",
+            cue_hint_key: "emergency_heal",
+        });
     }
 }

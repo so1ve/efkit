@@ -9,11 +9,31 @@ use crate::combat::operators::{
     TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+enum ChainSource {
+    #[default]
+    Battle,
+    Combo,
+    Ultimate,
+}
+
+impl ChainSource {
+    #[inline]
+    const fn policy_key(self) -> &'static str {
+        match self {
+            Self::Battle => "mifu_battle_chain",
+            Self::Combo => "mifu_combo_chain",
+            Self::Ultimate => "mifu_ult_chain",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct State {
     shield_ready_ms: u64,
     pub stage: u8,
     pub stage_expires_ms: u64,
+    chain_source: ChainSource,
 }
 
 impl Default for State {
@@ -22,6 +42,7 @@ impl Default for State {
             shield_ready_ms: 0,
             stage: 1,
             stage_expires_ms: 0,
+            chain_source: ChainSource::Battle,
         }
     }
 }
@@ -131,6 +152,9 @@ impl OperatorKit for Kit {
             0
         };
         live_stage.hash(hasher);
+        if live_stage > 1 {
+            state.chain_source.hash(hasher);
+        }
         hash_remain_bucket(state.shield_ready_ms, now_ms, hasher);
         hash_remain_bucket(state.stage_expires_ms, now_ms, hasher);
     }
@@ -145,6 +169,11 @@ impl OperatorKit for Kit {
             state.stage
         } else {
             1
+        };
+        let chain_policy = if eff_stage > 1 {
+            state.chain_source.policy_key()
+        } else {
+            ChainSource::Battle.policy_key()
         };
 
         let mut s1 = MoveDescriptor::battle(
@@ -182,7 +211,7 @@ impl OperatorKit for Kit {
         );
         s2.variant_key = Some("mifu_s2");
         s2.icon_kind = "battle_sub1";
-        s2.derived_policy_key = Some("mifu_battle_chain");
+        s2.derived_policy_key = Some(chain_policy);
         s2.ergonomics_cost = 6;
         s2.consumes_team_reaction_for_self = true;
         s2.cue_hint_key = if view.target_break_stacks >= 3 {
@@ -192,6 +221,12 @@ impl OperatorKit for Kit {
         };
         s2.visual_tag = "crush";
         s2.elem_hint = Some(Elem::Physical);
+        if eff_stage == 2 {
+            s2.followup_window = Some((
+                "mifu_s2",
+                Some((state.stage_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
+            ));
+        }
         out.push(s2);
 
         let mut s3 = MoveDescriptor::battle(
@@ -212,9 +247,15 @@ impl OperatorKit for Kit {
         s3.variant_key = Some("mifu_s3");
         s3.icon_kind = "battle_sub2";
         s3.tactical_role = MoveTacticalRole::ChainContinuation;
-        s3.derived_policy_key = Some("mifu_battle_chain");
+        s3.derived_policy_key = Some(chain_policy);
         s3.ergonomics_cost = 6;
         s3.cue_hint_key = "half_sp_s3_slash";
+        if eff_stage == 3 {
+            s3.followup_window = Some((
+                "mifu_s3",
+                Some((state.stage_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
+            ));
+        }
         out.push(s3);
 
         let combo_block = if let Some(cd) = view.combo_cd_block() {
@@ -223,6 +264,11 @@ impl OperatorKit for Kit {
             Some(MoveBlock::NeedsTargetState {
                 state: TargetStateReq::ArmorBreak,
                 min_stacks: Some(3),
+            })
+        } else if view.active_combo_prompt.is_none() {
+            Some(MoveBlock::MissingComboPrompt {
+                unlock_by_final_strikes: 0,
+                trigger: ComboTriggerKind::TargetThreeArmorBreak,
             })
         } else {
             None
@@ -236,7 +282,7 @@ impl OperatorKit for Kit {
             Cue::ComboPunch,
             combo_block,
         );
-        combo.consumes_combo_prompt = false;
+        combo.consumes_combo_prompt = true;
         combo.cue_hint_key = "apply_phys_vuln_window";
         combo.visual_tag = "vuln";
         combo.elem_hint = Some(Elem::Physical);
@@ -268,6 +314,7 @@ impl OperatorKit for Kit {
             Cue::BattleStage1 => {
                 state.stage = 2;
                 state.stage_expires_ms = view.combat_ms + 12_000;
+                state.chain_source = ChainSource::Battle;
                 fx.emit(WorldEffect::RefundCastSp { sp_milli: 50_000 });
                 fx.emit(WorldEffect::DealHit(HitOrder::new(
                     Elem::Physical,
@@ -298,11 +345,13 @@ impl OperatorKit for Kit {
                 } else {
                     state.stage = 1;
                     state.stage_expires_ms = 0;
+                    state.chain_source = ChainSource::Battle;
                 }
             }
             Cue::BattleStage3 => {
                 state.stage = 1;
                 state.stage_expires_ms = 0;
+                state.chain_source = ChainSource::Battle;
                 let has_vuln = view.target_staggered || view.target_has_vuln(Elem::Physical);
                 let mult = self.s3_mult * if has_vuln { self.s3_vuln_mult } else { 1.0 };
                 let hit = HitOrder::new(Elem::Physical, mult, HitSkillKind::Other, "mifu_s3", 10.0);
@@ -314,6 +363,7 @@ impl OperatorKit for Kit {
             Cue::ComboPunch => {
                 state.stage = 2;
                 state.stage_expires_ms = view.combat_ms + 12_000;
+                state.chain_source = ChainSource::Combo;
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
                     "mifu_phys_vuln",
                     ElemFilter::Exact(Elem::Physical),
@@ -345,7 +395,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::GrantSelfEnergy {
                     amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    flat: false,
                     source: EnergySourceTag::Combo,
                 });
             }
@@ -367,6 +416,7 @@ impl OperatorKit for Kit {
             Cue::UltStrike2 => {
                 state.stage = 2;
                 state.stage_expires_ms = view.combat_ms + 12_000;
+                state.chain_source = ChainSource::Ultimate;
                 let mut hit = HitOrder::new(
                     Elem::Physical,
                     self.ult_hit2_mult,
@@ -378,6 +428,29 @@ impl OperatorKit for Kit {
                 hit.is_anchor_payoff = true;
                 fx.emit(WorldEffect::DealHit(hit));
             }
+        }
+    }
+
+    fn on_fact(
+        &self,
+        _state: &mut Self::State,
+        fact: &super::CombatFact,
+        _view: WorldView<'_>,
+        fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
+    ) {
+        if let super::CombatFact::PhysAnomalyApplied {
+            kind: PhysAnomalyKind::Break,
+            new_break_stacks,
+            ..
+        } = *fact
+            && new_break_stacks >= 3
+        {
+            fx.emit(WorldEffect::OpenComboOpportunity {
+                trigger: ComboTriggerKind::TargetThreeArmorBreak,
+                dur_combat_ms: 4000,
+                consumed_stacks: new_break_stacks,
+                elem: Some(Elem::Physical),
+            });
         }
     }
 

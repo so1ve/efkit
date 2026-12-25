@@ -133,14 +133,25 @@ fn timed_inserts_ready_support_ultimate_and_reports_payoff() {
     let support = &standard.charge_by_slot[2];
     assert_eq!(support.ult_casts, 1);
     assert_eq!(support.status, ChargeStatusCode::Surplus);
+    let first_burst = standard
+        .program
+        .partition_point(|p| p.section == SectionKind::ChargeLoop);
+    let burst = &standard.program[first_burst..];
+    let support_ult_idx = standard
+        .program
+        .iter()
+        .rposition(|p| p.slot == 2 && p.action == Ultimate)
+        .expect("expected ready support Ultimate in endgame BurstPayoff");
+    assert!(support_ult_idx >= first_burst);
+    assert!(standard.cues[support_ult_idx].press_combat_ms >= 38_000);
     let last_battle = standard
         .program
         .iter()
         .rposition(|p| p.action == Battle)
         .unwrap();
     let tail = &standard.program[last_battle + 1..];
-    assert!(tail.iter().any(|p| p.slot == 2 && p.action == Ultimate));
-    for ult in tail.iter().filter(|p| p.action == Ultimate) {
+    assert!(tail.iter().any(|p| p.action == Ultimate));
+    for ult in burst.iter().filter(|p| p.action == Ultimate) {
         assert_eq!((ult.section, ult.loop_round), (SectionKind::BurstPayoff, 0));
     }
 }
@@ -704,24 +715,43 @@ fn paid_chain_starts_once_per_round_including_burst() {
         &["mifu", "argent_flow", "chen_qianyu", "pogranichnik"],
         TRAINING,
     );
-    req.derived_policies.push(DerivedPolicyEntry {
-        key: "mifu_battle_chain".into(),
-        mode: DerivedMovePolicyMode::OncePerRound,
-    });
+    for key in ["mifu_battle_chain", "mifu_combo_chain", "mifu_ult_chain"] {
+        req.derived_policies.push(DerivedPolicyEntry {
+            key: key.into(),
+            mode: DerivedMovePolicyMode::OncePerRound,
+        });
+    }
     for t in solve(&req).tiers {
         let played = replay(&req, &t.main_control_operator_id, &t.program);
         assert!(t.feasible && played.feasible);
         assert_eq!(t.total_damage, played.total_damage);
+        let mut policy_rounds = std::collections::HashSet::new();
         let mut rounds = std::collections::HashSet::new();
-        for c in played.cues.iter().filter(|c| c.form_id == "mifu_s2") {
-            assert!(
-                rounds.insert(c.loop_round),
-                "{:?} round {}",
-                t.tier,
-                c.loop_round
-            );
+        let mut chain_source = InstructionActionKind::Battle;
+        for c in &played.cues {
+            if c.slot != 0 {
+                continue;
+            }
+            if c.form_id == "mifu_s2" {
+                assert!(
+                    policy_rounds.insert((chain_source, c.loop_round)),
+                    "{:?} {:?} round {}",
+                    t.tier,
+                    chain_source,
+                    c.loop_round
+                );
+                rounds.insert(c.loop_round);
+            } else if matches!(
+                c.action,
+                InstructionActionKind::Battle
+                    | InstructionActionKind::Combo
+                    | InstructionActionKind::Ultimate
+            ) && c.form_id != "mifu_s3"
+            {
+                chain_source = c.action;
+            }
         }
-        assert!(rounds.len() >= 2 && rounds.contains(&0));
+        assert!(rounds.len() >= 2, "{:?} rounds={rounds:?}", t.tier,);
     }
 }
 

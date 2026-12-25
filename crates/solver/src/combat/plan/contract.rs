@@ -201,6 +201,13 @@ pub fn build_squad_palettes(
                 cue_hint_key: "ult_ready".to_string(),
                 needs_main_control: false,
             },
+            PaletteMoveSpecReport {
+                action: InstructionActionKind::SwitchController,
+                form_id: None,
+                variant_key: None,
+                cue_hint_key: "switch_controller".to_string(),
+                needs_main_control: false,
+            },
         ];
 
         let mut extra: Vec<PaletteExtraMove> = Vec::new();
