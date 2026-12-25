@@ -17,6 +17,7 @@ pub(super) struct RoomCandidateQuery<'a> {
     pub lock: &'a ParsedLock,
     pub other_locked: u64,
     pub allow_assist: bool,
+    pub allow_underfill: bool,
     pub clue_policy: &'a CluePolicy,
     pub is_paired_category: bool,
 }
@@ -30,6 +31,7 @@ pub(super) struct CrewMember {
 pub(super) struct SigGroup {
     pub(super) unit: f64,
     pub(super) drain: f64,
+    pub(super) count: u8,
     pub(super) unit_q: i64,
     pub(super) drain_q: i64,
     pub(super) clue_sig: u32,

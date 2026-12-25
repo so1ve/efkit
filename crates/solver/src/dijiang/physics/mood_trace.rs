@@ -8,6 +8,7 @@ struct OperatorCurveParams<'a> {
     hour: f64,
     drain: f64,
     start_mood: f64,
+    prev_midnight_mood: f64,
     assist_eligible: bool,
 }
 
@@ -29,20 +30,25 @@ pub(crate) fn trace_facility_mood_curves(
     let assist_b = schedule.assist.map(|a| !a.on_shift_a).unwrap_or(false);
 
     let mut curves = Vec::with_capacity(sim.steady_start_moods.len());
-    for &(op_idx, is_a, start_mood) in &sim.steady_start_moods {
-        let drain = if is_a { st_a.drain } else { st_b.drain };
-        let assist_eligible = if is_a {
-            assist_a && ((target_mask & (1u64 << op_idx)) != 0)
+    for &sm in &sim.steady_start_moods {
+        let drain = if sm.is_shift_a {
+            st_a.drain
         } else {
-            assist_b && ((target_mask & (1u64 << op_idx)) != 0)
+            st_b.drain
+        };
+        let assist_eligible = if sm.is_shift_a {
+            assist_a && ((target_mask & (1u64 << sm.op_idx)) != 0)
+        } else {
+            assist_b && ((target_mask & (1u64 << sm.op_idx)) != 0)
         };
         curves.push(trace_single_operator_curve(
             OperatorCurveParams {
-                operator_id: &ops[op_idx].id,
-                is_a,
+                operator_id: &ops[sm.op_idx].id,
+                is_a: sm.is_shift_a,
                 hour: schedule.hour as f64,
                 drain,
-                start_mood,
+                start_mood: sm.start_mood,
+                prev_midnight_mood: sm.prev_midnight_mood,
                 assist_eligible,
             },
             timeline,
@@ -76,6 +82,7 @@ pub(crate) fn trace_center_mood_curves(
                 hour: h,
                 drain: COST_BASE,
                 start_mood: mood,
+                prev_midnight_mood: mood,
                 assist_eligible: false,
             },
             timeline,
@@ -83,12 +90,13 @@ pub(crate) fn trace_center_mood_curves(
     }
     for &idx in b_indices {
         let mut mood = 1.0f64;
+        let mut prev_midnight = 1.0f64;
+        let len_b = 24.0 - h;
         for _ in 0..80 {
-            let len_b = 24.0 - h;
             let leave = h + len_b.min(mood / COST_BASE);
-            let rec =
-                timeline.integrate_wrap(leave, 24.0) + timeline.integrate_wrap(24.0, 24.0 + h);
-            mood = (mood - COST_BASE * (leave - h) + rec).clamp(0.0, 1.0);
+            prev_midnight = (mood - COST_BASE * (leave - h) + timeline.integrate_wrap(leave, 24.0))
+                .clamp(0.0, 1.0);
+            mood = (prev_midnight + timeline.integrate_wrap(24.0, 24.0 + h)).clamp(0.0, 1.0);
         }
         curves.push(trace_single_operator_curve(
             OperatorCurveParams {
@@ -97,6 +105,7 @@ pub(crate) fn trace_center_mood_curves(
                 hour: h,
                 drain: COST_BASE,
                 start_mood: mood,
+                prev_midnight_mood: prev_midnight,
                 assist_eligible: false,
             },
             timeline,
@@ -115,6 +124,7 @@ fn trace_single_operator_curve(
         hour: h,
         drain: d,
         start_mood,
+        prev_midnight_mood,
         assist_eligible,
     } = params;
 
@@ -129,11 +139,13 @@ fn trace_single_operator_curve(
         None
     };
 
-    // For shift B, `start_mood` is the mood at shift start `t = h`.
+    // Half-open [start, end) shift intervals:
+    // - Shift A works [0, leave), burns out [leave, h) if burned_out, rests [h, 24].
+    // - Shift B rests [0, h) from prev_midnight_mood, works [h, leave), burns out [leave, 24) if burned_out.
     let eval_at = |t: f64| -> (f64, MoodState) {
         if is_a {
             let leave = leave_hour.unwrap_or(h);
-            if t <= leave + EPS {
+            if t < leave - EPS {
                 let mut m = start_mood - d * t;
                 if let Some(ah) = assist_hour
                     && t >= ah - EPS
@@ -157,17 +169,14 @@ fn trace_single_operator_curve(
                 ((m_at_leave + rec).clamp(0.0, 1.0), state)
             }
         } else {
-            // Shift B works [h, 24), rests [0, h) (carrying over from t=24 of previous steady day)
             let leave = leave_hour.unwrap_or(24.0);
             if t < h - EPS {
-                let m_at_leave = (usable - d * (leave - h)).clamp(0.0, 1.0);
-                let rec_prev = timeline.integrate_wrap(leave, 24.0);
-                let rec_now = timeline.integrate_wrap(24.0, 24.0 + t);
+                let rec_now = timeline.integrate_wrap(0.0, t);
                 (
-                    (m_at_leave + rec_prev + rec_now).clamp(0.0, 1.0),
+                    (prev_midnight_mood + rec_now).clamp(0.0, 1.0),
                     MoodState::Resting,
                 )
-            } else if t <= leave + EPS {
+            } else if t < leave - EPS {
                 let dt = t - h;
                 let mut m = start_mood - d * dt;
                 if let Some(ah) = assist_hour
@@ -184,7 +193,12 @@ fn trace_single_operator_curve(
             } else {
                 let m_at_leave = (usable - d * (leave - h)).clamp(0.0, 1.0);
                 let rec = timeline.integrate_wrap(leave, t);
-                ((m_at_leave + rec).clamp(0.0, 1.0), MoodState::Burnout)
+                let state = if burned_out && t < 24.0 - EPS {
+                    MoodState::Burnout
+                } else {
+                    MoodState::Resting
+                };
+                ((m_at_leave + rec).clamp(0.0, 1.0), state)
             }
         }
     };

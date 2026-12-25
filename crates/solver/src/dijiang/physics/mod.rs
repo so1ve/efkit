@@ -211,20 +211,21 @@ pub(crate) fn build_room_specs(
     specs
 }
 
+#[inline]
+pub(crate) fn mfg_exp_per_eq_hour(level: u8) -> f64 {
+    let (total_progress, exp_per_item) = match level {
+        1 => (92_000.0, 200.0),
+        2 => (420_000.0, 1_000.0),
+        _ => (3_520_000.0, 10_000.0),
+    };
+    PROGRESS_PER_HOUR / total_progress * exp_per_item
+}
+
 pub(crate) fn build_production_summary(
     rooms: &[RoomResult],
     levels: FacilityLevels,
     grow: GrowAllocation,
 ) -> ProductionSummary {
-    let exp_per_eq_hour = |level: u8| -> f64 {
-        let (total_progress, exp_per_item) = match level {
-            1 => (92_000.0, 200.0),
-            2 => (420_000.0, 1_000.0),
-            _ => (3_520_000.0, 10_000.0),
-        };
-        PROGRESS_PER_HOUR / total_progress * exp_per_item
-    };
-
     let mut op_exp_daily = 0.0;
     let mut wp_exp_daily = 0.0;
     let mut clue_daily = 0.0;
@@ -233,10 +234,10 @@ pub(crate) fn build_production_summary(
     for r in rooms {
         match r.category {
             Category::OpExp => {
-                op_exp_daily += r.daily_eq_hours * exp_per_eq_hour(r.level);
+                op_exp_daily += r.daily_eq_hours * mfg_exp_per_eq_hour(r.level);
             }
             Category::WpExp => {
-                wp_exp_daily += r.daily_eq_hours * exp_per_eq_hour(r.level);
+                wp_exp_daily += r.daily_eq_hours * mfg_exp_per_eq_hour(r.level);
             }
             Category::Clue => {
                 clue_daily += r.daily_eq_hours / CLUE_HOURS_PER_UNIT;

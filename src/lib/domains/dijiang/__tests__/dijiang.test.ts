@@ -1,0 +1,252 @@
+import { describe, expect, it } from "vitest";
+import { sampleMoodCurveAt } from "#lib/domains/dijiang/mood";
+import { parseRiicWebImport } from "#lib/domains/dijiang/riic-import";
+import {
+  defaultDijiangConfig,
+  hasDuplicateRoomLocks,
+  sanitizeDijiangConfig,
+  type DijiangMoodCurve,
+  type DijiangSolveOutput,
+} from "#lib/domains/dijiang/types";
+import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
+import { buildManualAssignments } from "../../../../routes/dijiang/schedule-actions";
+
+describe("dijiang config sanitization, RIIC import & mood sampling", () => {
+  it("caps grow plot sum to levels.grow * 3 and deduplicates room/operator locks", () => {
+    const capped = sanitizeDijiangConfig({
+      levels: { center: 5, mfg1: 3, mfg2: 3, grow: 1, guest: 3 },
+      grow: { crystal: 9, fungus: 2, mineral: 2 },
+    });
+    expect(capped.grow).toEqual({ crystal: 3, fungus: 0, mineral: 0 });
+    expect(capped.grow.crystal + capped.grow.fungus + capped.grow.mineral).toBeLessThanOrEqual(
+      capped.levels.grow * 3,
+    );
+
+    const disabledGrow = sanitizeDijiangConfig({
+      levels: { center: 5, mfg1: 3, mfg2: 3, grow: 0, guest: 3 },
+      grow: { crystal: 5, fungus: 2, mineral: 2 },
+    });
+    expect(disabledGrow.grow).toEqual({ crystal: 0, fungus: 0, mineral: 0 });
+
+    const rawLocks = [
+      {
+        room_key: "reception",
+        hour: 13,
+        locked_a: [OPERATOR_ID.arclight, OPERATOR_ID.arclight],
+        locked_b: [OPERATOR_ID.perlica],
+      },
+      {
+        room_key: "reception",
+        hour: 8,
+        locked_a: [OPERATOR_ID.laevatain],
+        locked_b: [],
+      },
+      {
+        room_key: "manufacture1",
+        hour: 12,
+        locked_a: [OPERATOR_ID.arclight, OPERATOR_ID.laevatain],
+        locked_b: [],
+      },
+    ];
+    expect(hasDuplicateRoomLocks(rawLocks)).toBe(true);
+    const deduped = sanitizeDijiangConfig({ locks: rawLocks });
+    expect(deduped.locks).toEqual([
+      {
+        room_key: "reception",
+        hour: 13,
+        locked_a: [OPERATOR_ID.arclight],
+        locked_b: [OPERATOR_ID.perlica],
+      },
+      {
+        room_key: "manufacture1",
+        hour: 12,
+        locked_a: [OPERATOR_ID.laevatain],
+        locked_b: [],
+      },
+    ]);
+  });
+
+  it("rejects all-invalid RIIC operator payloads and omits absent config fields from patches", () => {
+    // Regression A02: non-empty all-invalid operators must return null, never []
+    expect(
+      parseRiicWebImport({
+        version: 2,
+        operators: [{ id: "bad_operator_id" }],
+      }),
+    ).toBeNull();
+
+    // Version 2 with only operators must NOT emit a configPatch that overwrites assist/mfg/levels
+    const rosterOnly = parseRiicWebImport({
+      version: 2,
+      operators: [{ id: OPERATOR_ID.laevatain, elite: 4 }],
+    });
+    expect(rosterOnly).not.toBeNull();
+    expect(rosterOnly!.operators?.map((o) => o.id)).toEqual([OPERATOR_ID.laevatain]);
+    expect(rosterOnly!.configPatch).toBeUndefined();
+
+    // Partial top-level config only patches fields actually present and caps grow by levels.grow * 3
+    const partial = parseRiicWebImport({
+      version: 2,
+      operators: [{ id: OPERATOR_ID.perlica, elite: 4 }],
+      levels: { center: 5, mfg1: 3, mfg2: 3, grow: 1, guest: 3 },
+      grow: { crystal: 9, fungus: 0, mineral: 0 },
+    });
+    expect(partial).not.toBeNull();
+    expect(partial!.configPatch).toEqual({
+      levels: { center: 5, mfg1: 3, mfg2: 3, grow: 1, guest: 3 },
+      grow: { crystal: 3, fungus: 0, mineral: 0 },
+    });
+    expect("assist" in (partial!.configPatch ?? {})).toBe(false);
+
+    // Reject duplicate room locks in imported workspace JSON
+    expect(
+      parseRiicWebImport({
+        version: 2,
+        operators: [{ id: OPERATOR_ID.perlica, elite: 4 }],
+        locks: [
+          { room_key: "reception", hour: 13, locked_a: [], locked_b: [] },
+          { room_key: "reception", hour: 8, locked_a: [], locked_b: [] },
+        ],
+      }),
+    ).toBeNull();
+  });
+
+  it("deep-clones assist payloads in buildManualAssignments so Proxies pass structuredClone", () => {
+    const rawAssist = {
+      points: 1,
+      shift: "A",
+      cycle: [[OPERATOR_ID.arclight], [OPERATOR_ID.perlica]],
+    };
+    // Wrap assist & nested cycle arrays in Proxies simulating Svelte 5 $state proxies
+    const proxiedAssist = new Proxy(rawAssist, {
+      get(target, prop, receiver) {
+        const val = Reflect.get(target, prop, receiver);
+        if (prop === "cycle" && Array.isArray(val)) {
+          return new Proxy(
+            val.map((day) => new Proxy(day, {})),
+            {},
+          );
+        }
+        return val;
+      },
+    });
+    const fakeResult: DijiangSolveOutput = {
+      ok: true,
+      error: null,
+      nodes_visited: 1,
+      centers_evaluated: 1,
+      search_complete: true,
+      verified: true,
+      verification_notes: [],
+      center: {
+        hour: 12,
+        a: [OPERATOR_ID.laevatain],
+        b: [OPERATOR_ID.chen_qianyu],
+        recovery_a: 0.16,
+        recovery_b: 0.16,
+        timeline: [],
+        mood_curves: [],
+      },
+      rooms: [
+        {
+          room_key: "reception",
+          category: "clue",
+          level: 1,
+          slots: 1,
+          hour: 16,
+          a: [OPERATOR_ID.arclight],
+          b: [OPERATOR_ID.perlica],
+          bonus_a: 0.4,
+          bonus_b: 0.4,
+          drain_a: 0.072,
+          drain_b: 0.072,
+          stable_a: true,
+          stable_b: true,
+          daily_eq_hours: 33.6,
+          avg_by_kind: [["clue", 33.6]],
+          converged: true,
+          cycle_len: 1,
+          sim_days: 2,
+          assist: proxiedAssist,
+          mood_curves: [],
+        },
+      ],
+      clue_distribution: null,
+      production: {
+        op_exp_daily: 0,
+        op_exp_sanity: 0,
+        wp_exp_daily: 0,
+        wp_exp_sanity: 0,
+        total_exp_sanity: 0,
+        clue_daily: 1.375,
+        grow_items: [],
+      },
+    };
+
+    const assignments = buildManualAssignments(fakeResult);
+    expect(() => structuredClone(assignments)).not.toThrow();
+    assignments[1].assist!.cycle[0].push(OPERATOR_ID.wulfgard);
+    expect(rawAssist.cycle[0]).toEqual([OPERATOR_ID.arclight]);
+  });
+
+  it("samples mood curves with half-open [start, end) intervals without early shift swaps", () => {
+    const shiftA: DijiangMoodCurve = {
+      operator_id: OPERATOR_ID.arclight,
+      shift: "A",
+      start_mood: 1,
+      min_mood: 0.136,
+      end_mood: 1,
+      leave_hour: null,
+      assist_hour: 4.17,
+      burned_out: false,
+      hourly: [],
+      keyframes: [
+        { t: 0, mood: 1.0, state: "working" },
+        { t: 4, mood: 0.712, state: "working" },
+        { t: 4.169, mood: 0.7, state: "working" },
+        { t: 4.17, mood: 1.0, state: "assist" },
+        { t: 5, mood: 0.94, state: "working" },
+        { t: 11, mood: 0.508, state: "working" },
+        { t: 12, mood: 0.436, state: "resting" },
+        { t: 24, mood: 1.0, state: "resting" },
+      ],
+    };
+    const shiftB: DijiangMoodCurve = {
+      operator_id: OPERATOR_ID.perlica,
+      shift: "B",
+      start_mood: 0.136,
+      min_mood: 0.136,
+      end_mood: 0.136,
+      leave_hour: null,
+      assist_hour: null,
+      burned_out: false,
+      hourly: [],
+      keyframes: [
+        { t: 0, mood: 0.136, state: "resting" },
+        { t: 11, mood: 0.928, state: "resting" },
+        { t: 12, mood: 1.0, state: "working" },
+        { t: 23, mood: 0.208, state: "working" },
+        { t: 24, mood: 0.136, state: "resting" },
+      ],
+    };
+
+    // At 11:30 (t = 11.5): A is still working, B is still resting (no premature swap!)
+    expect(sampleMoodCurveAt(shiftA, 11.5).state).toBe("working");
+    expect(sampleMoodCurveAt(shiftB, 11.5).state).toBe("resting");
+    expect(sampleMoodCurveAt(shiftB, 11.5).mood).toBeCloseTo(0.964, 3);
+
+    // At 12:00 (t = 12.0): A has switched to resting, B is working (no double working!)
+    expect(sampleMoodCurveAt(shiftA, 12.0).state).toBe("resting");
+    expect(sampleMoodCurveAt(shiftB, 12.0).state).toBe("working");
+
+    // Near assist_hour 4.17: 4.25 shows assist, 4.50 returns to working
+    expect(sampleMoodCurveAt(shiftA, 4.25).state).toBe("assist");
+    expect(sampleMoodCurveAt(shiftA, 4.5).state).toBe("working");
+
+    // Default config sanity
+    const def = defaultDijiangConfig();
+    expect(def.grow.crystal + def.grow.fungus + def.grow.mineral).toBeLessThanOrEqual(
+      def.levels.grow * 3,
+    );
+  });
+});

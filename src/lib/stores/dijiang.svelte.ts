@@ -2,8 +2,9 @@ import { browser } from "$app/env";
 import { clamp } from "#lib/utils/math";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { createBirpc, type BirpcReturn } from "birpc";
-import { PersistedState, useDebounce } from "runed";
+import { PersistedState } from "runed";
 import { toast } from "svelte-sonner";
+import { createSafeLocalStorageWindow } from "#lib/domains/archive";
 import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
 import {
   defaultDijiangConfig,
@@ -17,6 +18,7 @@ import {
   type MfgKind,
   type OperatorRosterInput,
   type SolveInput,
+  type VerifiedDijiangOutput,
 } from "#lib/domains/dijiang/types";
 import type { DijiangWorkerApi } from "#lib/domains/dijiang/dijiang.worker";
 import DijiangWorker from "#lib/domains/dijiang/dijiang.worker?worker";
@@ -29,6 +31,8 @@ import { profileRosterToSolverEntries, type ProfileRosterMap } from "#lib/domain
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 import { registerWasmHotReload } from "#lib/wasm-hmr";
 import { rosterStore } from "./roster.svelte";
+
+const SNIPE_DEBOUNCE_MS = 120;
 
 function buildKeepOtherLocks(base: DijiangSolveOutput | null): DijiangRoomLock[] {
   if (!base?.center) return [];
@@ -64,10 +68,21 @@ function computeDijiangFingerprint(
 }
 
 class DijiangStore {
+  private readonly storage = createSafeLocalStorageWindow({
+    onStorageUnavailable: () => {
+      if (typeof window !== "undefined") {
+        toast.warning("本地存储不可用，帝江号排班配置已切换为仅内存模式（刷新后不保留）", {
+          id: "efkit-storage-unavailable",
+        });
+      }
+    },
+  });
+
   private readonly persisted = new PersistedState<DijiangConfig>(
     "efkit:dijiang",
     defaultDijiangConfig(),
     {
+      window: this.storage.window,
       serializer: createMemoizedJsonSerializer<DijiangConfig>({
         label: "帝江号排班配置",
         fallback: defaultDijiangConfig,
@@ -76,25 +91,32 @@ class DijiangStore {
     },
   );
 
+  get isMemoryFallback(): boolean {
+    return this.storage.state.memoryFallback;
+  }
+
+  get lastPersistError(): unknown {
+    return this.storage.state.lastWriteError;
+  }
+
+  clearLastPersistError(): void {
+    this.storage.state.clearLastWriteError();
+  }
+
   result = $state<DijiangSolveOutput | null>(null);
   baseline = $state<DijiangSolveOutput | null>(null);
   keepOtherRooms = $state(false);
   solving = $state(false);
   lastError = $state<string | null>(null);
   private resultFingerprint = $state<string | null>(null);
+  private baselineFingerprint = $state<string | null>(null);
 
   private worker: Worker | null = null;
   private rpc: BirpcReturn<DijiangWorkerApi, Record<string, never>> | null = null;
   private workerBusy = false;
   private reqSeq = 0;
-  private initialized = false;
-
-  private readonly scheduleSnipeSolve = useDebounce(
-    (cfg: DijiangConfig, locks?: DijiangRoomLock[]) => {
-      void this.runSolve(cfg, locks);
-    },
-    120,
-  );
+  private inFlightFingerprint: string | null = null;
+  private snipeTimer: ReturnType<typeof setTimeout> | null = null;
 
   get config(): DijiangConfig {
     return this.persisted.current;
@@ -109,6 +131,38 @@ class DijiangStore {
     this.result !== null && this.resultFingerprint !== this.currentFingerprint,
   );
 
+  /**
+   * Verified, up-to-date daily output for downstream consumers (e.g. Planner).
+   * Returns `null` when unsolved, stale, failed, or unverified.
+   */
+  readonly verifiedDailyOutput = $derived.by<VerifiedDijiangOutput | null>(() => {
+    const res = this.result;
+    if (!res || !res.ok || !res.verified) return null;
+    if (this.resultFingerprint !== this.currentFingerprint) return null;
+    const growDailyEqHoursByKind = { crystal: 0, fungus: 0, mineral: 0 };
+    for (const item of res.production.grow_items) {
+      if (
+        item.kind === "crystal" ||
+        item.kind === "fungus" ||
+        item.kind === "mineral"
+      ) {
+        growDailyEqHoursByKind[item.kind] += item.eq_hours;
+      }
+    }
+    return {
+      opExpDaily: res.production.op_exp_daily,
+      wpExpDaily: res.production.wp_exp_daily,
+      clueDaily: res.production.clue_daily,
+      growLevel: this.persisted.current.levels.grow,
+      growDailyEqHoursByKind,
+      growDailyEqHoursTotal:
+        growDailyEqHoursByKind.crystal +
+        growDailyEqHoursByKind.fungus +
+        growDailyEqHoursByKind.mineral,
+      production: res.production,
+    };
+  });
+
   updateConfig(
     nextOrUpdater: DijiangConfig | ((prev: DijiangConfig) => DijiangConfig),
   ): DijiangConfig {
@@ -117,6 +171,13 @@ class DijiangStore {
     const next = sanitizeDijiangConfig(raw);
     this.persisted.current = next;
     return next;
+  }
+
+  private cancelSnipeTimer(): void {
+    if (this.snipeTimer !== null) {
+      clearTimeout(this.snipeTimer);
+      this.snipeTimer = null;
+    }
   }
 
   private ensureClient(
@@ -129,8 +190,10 @@ class DijiangStore {
     if (!this.worker || !this.rpc) {
       const w = new DijiangWorker();
       w.onerror = () => {
+        if (this.worker !== w) return;
         this.workerBusy = false;
         this.solving = false;
+        this.inFlightFingerprint = null;
         this.lastError = "排班计算线程异常，请重试";
         toast.error(this.lastError);
         this.terminateWorker();
@@ -160,12 +223,14 @@ class DijiangStore {
     this.worker = null;
     this.rpc = null;
     this.workerBusy = false;
+    this.solving = false;
+    this.inFlightFingerprint = null;
   }
 
   async ensureInitialSolve(): Promise<void> {
     if (!browser) return;
-    if (this.initialized && !this.isResultStale) return;
-    this.initialized = true;
+    if (this.verifiedDailyOutput !== null) return;
+    if (this.solving && this.inFlightFingerprint === this.currentFingerprint) return;
     await this.runSolve();
   }
 
@@ -173,6 +238,7 @@ class DijiangStore {
     explicitCfg?: DijiangConfig,
     overrideLocks?: DijiangRoomLock[],
   ): Promise<void> {
+    this.cancelSnipeTimer();
     const shipCatalog = await ensureShipCatalog();
     const cfg = explicitCfg
       ? snapshotClone(explicitCfg)
@@ -184,11 +250,15 @@ class DijiangStore {
       owned: true,
       elite: entry.elite,
       ...(entry.latestSpaceshipSkillNodes
-        ? { active_skill_ids: entry.latestSpaceshipSkillNodes }
+        ? { active_skill_ids: [...entry.latestSpaceshipSkillNodes] }
         : {}),
     }));
 
     if (!ops.length) {
+      if (this.workerBusy) {
+        this.reqSeq += 1;
+        this.terminateWorker();
+      }
       this.lastError = "当前可用干员为空，请先在干员名册勾选已持有干员";
       toast.warning(this.lastError);
       return;
@@ -201,9 +271,10 @@ class DijiangStore {
     const fp = computeDijiangFingerprint(cfg, roster);
     this.workerBusy = true;
     this.solving = true;
+    this.inFlightFingerprint = fp;
     this.lastError = null;
 
-    const payload: SolveInput = {
+    const payload: SolveInput = snapshotClone({
       operators: ops,
       levels: cfg.levels,
       mfg: cfg.mfg,
@@ -215,14 +286,12 @@ class DijiangStore {
       clue_policy: cfg.cluePolicy,
       locks: overrideLocks ?? cfg.locks,
       max_nodes: 2_000_000,
-    };
+    });
 
     const isDailyBaseline = cfg.cluePolicy.snipe_clues.length === 0 && !overrideLocks;
     try {
       const output = await rpc.solve(payload);
       if (seq !== this.reqSeq) return;
-      this.workerBusy = false;
-      this.solving = false;
       if (!output.ok) {
         this.lastError = output.error
           ? formatDijiangError(output.error)
@@ -232,19 +301,26 @@ class DijiangStore {
       }
       this.result = output;
       this.resultFingerprint = fp;
-      if (isDailyBaseline) {
+      if (isDailyBaseline && output.verified) {
         this.baseline = output;
+        this.baselineFingerprint = fp;
       }
     } catch (err) {
       if (seq !== this.reqSeq) return;
-      this.workerBusy = false;
-      this.solving = false;
       this.lastError = err instanceof Error ? err.message : "排班计算失败";
       toast.error(this.lastError);
+    } finally {
+      if (seq === this.reqSeq) {
+        this.workerBusy = false;
+        this.solving = false;
+        this.inFlightFingerprint = null;
+      }
     }
   }
 
   async runManualEvaluate(assignments: DijiangManualAssignment[]): Promise<void> {
+    this.cancelSnipeTimer();
+    const plainAssignments = snapshotClone(assignments);
     const shipCatalog = await ensureShipCatalog();
     const cfg = snapshotClone(this.persisted.current);
     const roster = snapshotClone(rosterStore.roster);
@@ -254,19 +330,22 @@ class DijiangStore {
         owned: true,
         elite: entry.elite,
         ...(entry.latestSpaceshipSkillNodes
-          ? { active_skill_ids: entry.latestSpaceshipSkillNodes }
+          ? { active_skill_ids: [...entry.latestSpaceshipSkillNodes] }
           : {}),
       }),
     );
 
-    const rpc = this.ensureClient(false);
+    const rpc = this.ensureClient(true);
     if (!rpc) return;
 
     const seq = ++this.reqSeq;
     const fp = computeDijiangFingerprint(cfg, roster);
+    this.workerBusy = true;
+    this.solving = false;
+    this.inFlightFingerprint = fp;
     this.lastError = null;
 
-    const payload: EvaluateInput = {
+    const payload: EvaluateInput = snapshotClone({
       operators: ops,
       levels: cfg.levels,
       mfg: cfg.mfg,
@@ -274,8 +353,8 @@ class DijiangStore {
       priority: cfg.priority,
       assist: cfg.assist,
       clue_policy: cfg.cluePolicy,
-      assignments,
-    };
+      assignments: plainAssignments,
+    });
 
     try {
       const output = await rpc.evaluate(payload);
@@ -293,22 +372,48 @@ class DijiangStore {
       if (seq !== this.reqSeq) return;
       this.lastError = err instanceof Error ? err.message : "实时评估失败";
       toast.error(this.lastError);
+    } finally {
+      if (seq === this.reqSeq) {
+        this.workerBusy = false;
+        this.solving = false;
+        this.inFlightFingerprint = null;
+      }
     }
   }
 
   runQuickSnipe(nextCfg: DijiangConfig, nextKeep: boolean): void {
+    const prevWasDaily = this.persisted.current.cluePolicy.snipe_clues.length === 0;
+    const prevFingerprint = this.currentFingerprint;
+    if (
+      prevWasDaily &&
+      this.result &&
+      this.result.ok &&
+      this.result.verified &&
+      this.resultFingerprint === prevFingerprint
+    ) {
+      this.baseline = this.result;
+      this.baselineFingerprint = prevFingerprint;
+    }
+
     const snapshotCfg = this.updateConfig(nextCfg);
     this.keepOtherRooms = nextKeep;
-    this.scheduleSnipeSolve.cancel();
+    this.cancelSnipeTimer();
 
     if (snapshotCfg.cluePolicy.snipe_clues.length === 0) {
       if (this.workerBusy) {
         this.reqSeq += 1;
         this.terminateWorker();
-        this.solving = false;
       }
-      if (this.baseline && this.resultFingerprint === this.currentFingerprint) {
+      const targetFp = computeDijiangFingerprint(snapshotCfg, rosterStore.roster);
+      if (
+        this.baseline &&
+        this.baseline.ok &&
+        this.baseline.verified &&
+        this.baselineFingerprint === targetFp
+      ) {
         this.result = this.baseline;
+        this.resultFingerprint = targetFp;
+        this.lastError = null;
       } else {
         void this.runSolve(snapshotCfg);
       }
@@ -316,11 +421,11 @@ class DijiangStore {
     }
 
     const baseForLock = this.baseline ?? this.result;
-    if (!this.baseline && this.result) {
-      this.baseline = this.result;
-    }
     const locksToUse = nextKeep ? buildKeepOtherLocks(baseForLock) : undefined;
-    void this.scheduleSnipeSolve(snapshotCfg, locksToUse);
+    this.snipeTimer = setTimeout(() => {
+      this.snipeTimer = null;
+      void this.runSolve(snapshotCfg, locksToUse);
+    }, SNIPE_DEBOUNCE_MS);
   }
 
   applyRecommendedMfg(nextMfg: [MfgKind, MfgKind]): void {
@@ -351,11 +456,11 @@ class DijiangStore {
   handleWasmHotReload(): void {
     if (!browser) return;
     const shouldRecompute = this.result !== null || this.solving;
-    this.scheduleSnipeSolve.cancel();
+    this.cancelSnipeTimer();
     this.reqSeq += 1;
     this.terminateWorker("WASM 模块已热更新");
-    this.solving = false;
     this.baseline = null;
+    this.baselineFingerprint = null;
     this.resultFingerprint = null;
 
     if (!shouldRecompute) return;
@@ -364,10 +469,9 @@ class DijiangStore {
   }
 
   dispose(): void {
-    this.scheduleSnipeSolve.cancel();
+    this.cancelSnipeTimer();
     this.reqSeq += 1;
     this.terminateWorker();
-    this.solving = false;
   }
 }
 

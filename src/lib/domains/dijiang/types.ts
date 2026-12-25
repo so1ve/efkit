@@ -12,9 +12,11 @@ import type {
   FacilityLevels,
   GrowAllocation,
   MfgKind,
+  MoodState,
   ObjectiveMode,
   ObjectiveWeights,
   OperatorMoodCurve,
+  ProductionSummary,
   RoomKey,
   RoomResult,
   SolveOutput,
@@ -97,6 +99,24 @@ export interface DijiangConfig {
   cluePolicy: CluePolicy;
   locks: DijiangRoomLock[];
 }
+
+export interface GrowDailyEqHoursByKind {
+  crystal: number;
+  fungus: number;
+  mineral: number;
+}
+
+export interface VerifiedDijiangOutput {
+  opExpDaily: number;
+  wpExpDaily: number;
+  clueDaily: number;
+  growLevel: number;
+  growDailyEqHoursByKind: GrowDailyEqHoursByKind;
+  growDailyEqHoursTotal: number;
+  production: ProductionSummary;
+}
+
+export type { MoodState };
 
 const VALID_CATEGORIES = new Set<Category>(["clue", "op_exp", "wp_exp", "grow"]);
 const VALID_ROOM_KEYS = new Set<RoomKey>([
@@ -229,7 +249,7 @@ function sanitizePriority(raw: unknown, fallback: Category[]): Category[] {
   return out.length === 4 ? out : [...fallback];
 }
 
-function sanitizeCluePolicy(raw: unknown, fallback: CluePolicy): CluePolicy {
+export function sanitizeCluePolicy(raw: unknown, fallback: CluePolicy): CluePolicy {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return {
       ...fallback,
@@ -272,27 +292,92 @@ function sanitizeCluePolicy(raw: unknown, fallback: CluePolicy): CluePolicy {
   };
 }
 
-function sanitizeLocks(raw: unknown): DijiangRoomLock[] {
+function roomSlotLimit(roomKey: RoomKey, levels: FacilityLevels): number {
+  switch (roomKey) {
+    case "control_center":
+      return Math.min(levels.center, 3);
+    case "reception":
+      return levels.guest;
+    case "manufacture1":
+      return levels.mfg1;
+    case "manufacture2":
+      return levels.mfg2;
+    case "growth_chamber":
+      return levels.grow;
+  }
+}
+
+export function hasDuplicateRoomLocks(rawLocks: unknown): boolean {
+  if (!Array.isArray(rawLocks)) return false;
+  const seen = new Set<RoomKey>();
+  for (const item of rawLocks) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const roomKey = (item as Record<string, unknown>).room_key;
+    if (typeof roomKey !== "string" || !VALID_ROOM_KEYS.has(roomKey as RoomKey)) {
+      continue;
+    }
+    if (seen.has(roomKey as RoomKey)) return true;
+    seen.add(roomKey as RoomKey);
+  }
+  return false;
+}
+
+export function clampGrowAllocation(
+  raw: GrowAllocation,
+  maxPlots: number,
+): GrowAllocation {
+  const cap = Math.max(0, Math.floor(maxPlots));
+  const crystal = clampInt(raw.crystal, 0, cap, 0);
+  const fungus = clampInt(raw.fungus, 0, cap - crystal, 0);
+  const mineral = clampInt(raw.mineral, 0, cap - crystal - fungus, 0);
+  return { crystal, fungus, mineral };
+}
+
+export function sanitizeLocks(
+  raw: unknown,
+  levels: FacilityLevels = defaultDijiangConfig().levels,
+): DijiangRoomLock[] {
   if (!Array.isArray(raw)) return [];
   const out: DijiangRoomLock[] = [];
+  const seenRooms = new Set<RoomKey>();
+  const seenOps = new Set<OperatorId>();
+
   for (const item of raw) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
     if (typeof rec.room_key !== "string" || !VALID_ROOM_KEYS.has(rec.room_key as RoomKey)) {
       continue;
     }
+    const roomKey = rec.room_key as RoomKey;
+    if (seenRooms.has(roomKey)) continue;
+    const maxSlots = roomSlotLimit(roomKey, levels);
+    if (maxSlots <= 0) continue;
+
     const hour =
       typeof rec.hour === "number" && Number.isFinite(rec.hour)
         ? clampInt(rec.hour, 1, 23, 12)
         : null;
-    const lockedA = Array.isArray(rec.locked_a)
-      ? rec.locked_a.filter((x): x is OperatorId => typeof x === "string" && isOperatorId(x))
-      : [];
-    const lockedB = Array.isArray(rec.locked_b)
-      ? rec.locked_b.filter((x): x is OperatorId => typeof x === "string" && isOperatorId(x))
-      : [];
+
+    const takeUnique = (list: unknown): OperatorId[] => {
+      if (!Array.isArray(list)) return [];
+      const res: OperatorId[] = [];
+      for (const x of list) {
+        if (res.length >= maxSlots) break;
+        if (typeof x === "string" && isOperatorId(x) && !seenOps.has(x)) {
+          seenOps.add(x);
+          res.push(x);
+        }
+      }
+      return res;
+    };
+
+    const lockedA = takeUnique(rec.locked_a);
+    const lockedB = takeUnique(rec.locked_b);
+    if (hour === null && lockedA.length === 0 && lockedB.length === 0) continue;
+
+    seenRooms.add(roomKey);
     out.push({
-      room_key: rec.room_key as RoomKey,
+      room_key: roomKey,
       hour,
       locked_a: lockedA,
       locked_b: lockedB,
@@ -319,19 +404,41 @@ export function sanitizeDijiangConfig(raw: unknown): DijiangConfig {
       ? (obj.weights as Record<string, unknown>)
       : {};
 
+  const levels: FacilityLevels = {
+    center: clampInt(rawLevels.center, 1, 5, base.levels.center),
+    mfg1: clampInt(rawLevels.mfg1, 1, 3, base.levels.mfg1),
+    mfg2: clampInt(rawLevels.mfg2, 1, 3, base.levels.mfg2),
+    grow: clampInt(rawLevels.grow, 0, 3, base.levels.grow),
+    guest: clampInt(rawLevels.guest, 0, 3, base.levels.guest),
+  };
+
+  const maxGrowPlots = levels.grow * 3;
+  const rawCrystal = clampInt(
+    rawGrow.crystal,
+    0,
+    maxGrowPlots,
+    Math.min(base.grow.crystal, maxGrowPlots),
+  );
+  const rawFungus = clampInt(
+    rawGrow.fungus,
+    0,
+    maxGrowPlots - rawCrystal,
+    Math.min(base.grow.fungus, maxGrowPlots - rawCrystal),
+  );
+  const rawMineral = clampInt(
+    rawGrow.mineral,
+    0,
+    maxGrowPlots - rawCrystal - rawFungus,
+    Math.min(base.grow.mineral, maxGrowPlots - rawCrystal - rawFungus),
+  );
+
   return {
-    levels: {
-      center: clampInt(rawLevels.center, 1, 5, base.levels.center),
-      mfg1: clampInt(rawLevels.mfg1, 1, 3, base.levels.mfg1),
-      mfg2: clampInt(rawLevels.mfg2, 1, 3, base.levels.mfg2),
-      grow: clampInt(rawLevels.grow, 0, 3, base.levels.grow),
-      guest: clampInt(rawLevels.guest, 0, 3, base.levels.guest),
-    },
+    levels,
     mfg: sanitizeMfg(obj.mfg, base.mfg),
     grow: {
-      crystal: clampInt(rawGrow.crystal, 0, 9, base.grow.crystal),
-      fungus: clampInt(rawGrow.fungus, 0, 9, base.grow.fungus),
-      mineral: clampInt(rawGrow.mineral, 0, 9, base.grow.mineral),
+      crystal: rawCrystal,
+      fungus: rawFungus,
+      mineral: rawMineral,
     },
     priority: sanitizePriority(obj.priority, base.priority),
     objective: obj.objective === "weighted" ? "weighted" : "lexicographic",
@@ -343,6 +450,6 @@ export function sanitizeDijiangConfig(raw: unknown): DijiangConfig {
     },
     assist: Boolean(obj.assist),
     cluePolicy: sanitizeCluePolicy(obj.cluePolicy, base.cluePolicy),
-    locks: sanitizeLocks(obj.locks),
+    locks: sanitizeLocks(obj.locks, levels),
   };
 }

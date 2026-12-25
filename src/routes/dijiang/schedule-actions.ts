@@ -77,7 +77,13 @@ export function buildManualAssignments(
       hour: r.hour,
       a: [...r.a],
       b: [...r.b],
-      assist: r.assist,
+      assist: r.assist
+        ? {
+            points: r.assist.points,
+            shift: r.assist.shift,
+            cycle: r.assist.cycle.map((day) => [...day]),
+          }
+        : null,
     })),
   ];
 }

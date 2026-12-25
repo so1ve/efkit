@@ -2,15 +2,17 @@ mod candidates;
 mod finalize;
 mod search;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::combat::operators::OperatorId;
 
 use super::catalog::DIJIANG_CATALOG;
-use super::physics::{AssistPlanInternal, RoomSpec, Timeline, build_room_specs};
+use super::physics::{
+    AssistPlanInternal, RoomSpec, Timeline, build_room_specs, mfg_exp_per_eq_hour,
+};
 use super::types::{
     Category, CluePolicy, ClueSnipeMode, DijiangError, DijiangErrorCode, FacilityLevels,
-    ResolvedOperator, RoomKey, RoomLock, SolveInput, SolveOutput,
+    GrowAllocation, ResolvedOperator, RoomKey, RoomLock, SolveInput, SolveOutput,
 };
 use candidates::{RoomCandidateQuery, enumerate_centers, generate_room_candidates};
 use finalize::finalize_solution;
@@ -56,6 +58,13 @@ pub(super) struct RoomCandidate {
     pub value: f64,
     /// For Guest room: clue balance/policy score (0.0 for non-guest)
     pub clue_score: f64,
+}
+
+impl RoomCandidate {
+    #[inline]
+    pub(super) fn total_ops(&self) -> u32 {
+        self.used.count_ones() + u32::from(self.fill_a) + u32::from(self.fill_b)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -117,6 +126,59 @@ pub(super) fn effective_clue_speed_tol(policy: &CluePolicy) -> f64 {
     }
 }
 
+pub(super) fn validate_facilities(
+    levels: FacilityLevels,
+    grow: GrowAllocation,
+) -> Result<(), DijiangError> {
+    if !(1..=5).contains(&levels.center) {
+        return Err(DijiangError::simple(
+            DijiangErrorCode::InvalidControlCenterLevel,
+        ));
+    }
+    if !(1..=3).contains(&levels.mfg1) {
+        return Err(DijiangError {
+            room: Some(RoomKey::Manufacture1),
+            value: Some(u32::from(levels.mfg1)),
+            limit: Some(3),
+            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
+        });
+    }
+    if !(1..=3).contains(&levels.mfg2) {
+        return Err(DijiangError {
+            room: Some(RoomKey::Manufacture2),
+            value: Some(u32::from(levels.mfg2)),
+            limit: Some(3),
+            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
+        });
+    }
+    if levels.grow > 3 {
+        return Err(DijiangError {
+            room: Some(RoomKey::GrowthChamber),
+            value: Some(u32::from(levels.grow)),
+            limit: Some(3),
+            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
+        });
+    }
+    if levels.guest > 3 {
+        return Err(DijiangError {
+            room: Some(RoomKey::Reception),
+            value: Some(u32::from(levels.guest)),
+            limit: Some(3),
+            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
+        });
+    }
+    let max_grow_slots = u32::from(levels.grow) * 3;
+    if u32::from(grow.total()) > max_grow_slots {
+        return Err(DijiangError {
+            room: Some(RoomKey::GrowthChamber),
+            value: Some(u32::from(grow.total())),
+            limit: Some(max_grow_slots),
+            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
+        });
+    }
+    Ok(())
+}
+
 fn validate_solve_input(ops: &[ResolvedOperator], input: &SolveInput) -> Result<(), DijiangError> {
     if ops.is_empty() {
         return Err(DijiangError::simple(DijiangErrorCode::EmptyRoster));
@@ -127,21 +189,7 @@ fn validate_solve_input(ops: &[ResolvedOperator], input: &SolveInput) -> Result<
             64,
         ));
     }
-    if !(1..=5).contains(&input.levels.center) {
-        return Err(DijiangError::simple(
-            DijiangErrorCode::InvalidControlCenterLevel,
-        ));
-    }
-    let max_grow_slots = u32::from(input.levels.grow) * 3;
-    if u32::from(input.grow.total()) > max_grow_slots {
-        return Err(DijiangError {
-            room: Some(RoomKey::GrowthChamber),
-            value: Some(u32::from(input.grow.total())),
-            limit: Some(max_grow_slots),
-            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
-        });
-    }
-    Ok(())
+    validate_facilities(input.levels, input.grow)
 }
 
 pub(super) fn build_op_index_map(ops: &[ResolvedOperator]) -> FxHashMap<&str, usize> {
@@ -167,6 +215,7 @@ fn parse_locks(
 ) -> Result<(FxHashMap<RoomKey, ParsedLock>, u64), DijiangError> {
     let id_to_idx = build_op_index_map(ops);
     let mut map: FxHashMap<RoomKey, ParsedLock> = FxHashMap::default();
+    let mut seen_rooms: FxHashSet<RoomKey> = FxHashSet::default();
     let mut global_locked = 0u64;
 
     let max_slots = |key: RoomKey| -> u8 {
@@ -180,6 +229,13 @@ fn parse_locks(
     };
 
     for l in locks {
+        if !seen_rooms.insert(l.room_key) {
+            return Err(DijiangError {
+                room: Some(l.room_key),
+                detail: Some("duplicate room lock".to_string()),
+                ..DijiangError::simple(DijiangErrorCode::InvalidInput)
+            });
+        }
         let slots = max_slots(l.room_key);
         if slots == 0 {
             continue;
@@ -197,7 +253,11 @@ fn parse_locks(
         let mut lock_b = 0u64;
         for raw_id in &l.locked_a {
             let Some(idx) = lookup_op_idx(&id_to_idx, raw_id) else {
-                continue;
+                return Err(DijiangError {
+                    room: Some(l.room_key),
+                    operator_id: Some(raw_id.clone()),
+                    ..DijiangError::simple(DijiangErrorCode::UnknownRosterOperator)
+                });
             };
             let bit = 1u64 << idx;
             if (global_locked & bit) != 0 || (lock_a & bit) != 0 {
@@ -212,7 +272,11 @@ fn parse_locks(
         }
         for raw_id in &l.locked_b {
             let Some(idx) = lookup_op_idx(&id_to_idx, raw_id) else {
-                continue;
+                return Err(DijiangError {
+                    room: Some(l.room_key),
+                    operator_id: Some(raw_id.clone()),
+                    ..DijiangError::simple(DijiangErrorCode::UnknownRosterOperator)
+                });
             };
             let bit = 1u64 << idx;
             if (global_locked & bit) != 0 || (lock_b & bit) != 0 {
@@ -269,28 +333,28 @@ fn build_step_groups(specs: &[RoomSpec], priority: &[Category; 4]) -> Vec<StepGr
 }
 
 fn build_center_spec_candidates(
-    ops: &[ResolvedOperator],
-    input: &SolveInput,
-    specs: &[RoomSpec],
-    step_groups: &[StepGroup],
-    locks: &FxHashMap<RoomKey, ParsedLock>,
-    global_locked: u64,
+    cfg: &SearchPassConfig<'_>,
     center: &CenterCandidate,
+    allow_underfill: bool,
 ) -> Option<Vec<Vec<Vec<RoomCandidate>>>> {
-    let mut spec_cands = Vec::with_capacity(specs.len());
-    for (si, spec) in specs.iter().enumerate() {
-        let lock = locks.get(&spec.key).cloned().unwrap_or_default();
-        let other_locked = global_locked & !(lock.lock_a | lock.lock_b);
-        let is_paired = step_groups.iter().any(|g| g.rooms.contains_pair_member(si));
+    let mut spec_cands = Vec::with_capacity(cfg.specs.len());
+    for (si, spec) in cfg.specs.iter().enumerate() {
+        let lock = cfg.locks.get(&spec.key).cloned().unwrap_or_default();
+        let other_locked = cfg.global_locked & !(lock.lock_a | lock.lock_b);
+        let is_paired = cfg
+            .step_groups
+            .iter()
+            .any(|g| g.rooms.contains_pair_member(si));
         let query = RoomCandidateQuery {
-            ops,
+            ops: cfg.ops,
             spec,
             timeline: &center.timeline,
             center_used: center.used,
             lock: &lock,
             other_locked,
-            allow_assist: input.assist,
-            clue_policy: &input.clue_policy,
+            allow_assist: cfg.input.assist,
+            allow_underfill,
+            clue_policy: cfg.clue_policy,
             is_paired_category: is_paired,
         };
         let cands = generate_room_candidates(&query);
@@ -300,6 +364,115 @@ fn build_center_spec_candidates(
         spec_cands.push(cands);
     }
     Some(spec_cands)
+}
+
+fn mfg_daily_from_picks(specs: &[RoomSpec], picks: &[(usize, RoomCandidate)]) -> (f64, f64) {
+    let mut op_daily = 0.0;
+    let mut wp_daily = 0.0;
+    for (si, cand) in picks {
+        let spec = &specs[*si];
+        match spec.category {
+            Category::OpExp => op_daily += cand.value * mfg_exp_per_eq_hour(spec.level),
+            Category::WpExp => wp_daily += cand.value * mfg_exp_per_eq_hour(spec.level),
+            _ => {}
+        }
+    }
+    (op_daily, wp_daily)
+}
+
+struct SearchPassConfig<'a> {
+    ops: &'a [ResolvedOperator],
+    input: &'a SolveInput,
+    clue_policy: &'a CluePolicy,
+    specs: &'a [RoomSpec],
+    priority: [Category; 4],
+    step_groups: &'a [StepGroup],
+    locks: &'a FxHashMap<RoomKey, ParsedLock>,
+    global_locked: u64,
+    extra_center: Option<&'a CenterCandidate>,
+    min_cat_scores: [f64; 4],
+    min_mfg_daily: Option<(f64, f64)>,
+}
+
+fn run_search_pass(
+    cfg: &SearchPassConfig<'_>,
+) -> Result<(BestSolution, SearchProgress), DijiangError> {
+    let mut centers = enumerate_centers(
+        cfg.ops,
+        cfg.input,
+        cfg.clue_policy,
+        cfg.locks,
+        cfg.global_locked,
+    );
+    if let Some(extra) = cfg.extra_center
+        && !centers.iter().any(|c| {
+            c.h_center == extra.h_center && c.rec_a == extra.rec_a && c.rec_b == extra.rec_b
+        })
+    {
+        centers.push(extra.clone());
+    }
+    if centers.is_empty() {
+        return Err(DijiangError::simple(
+            DijiangErrorCode::NoFeasibleCenterSchedule,
+        ));
+    }
+
+    let eff_clue_tol = effective_clue_speed_tol(cfg.clue_policy);
+    let strong_snipe = is_strong_snipe(cfg.clue_policy);
+    let n_ops = cfg.ops.len() as u32;
+    let total_prod_slots: u32 = cfg.specs.iter().map(|s| u32::from(s.slots) * 2).sum();
+    let max_assist = if cfg.input.assist { 2usize } else { 0usize };
+
+    let mut progress = SearchProgress {
+        best: None,
+        nodes_visited: 0,
+        centers_evaluated: 0,
+        search_complete: true,
+        max_nodes: cfg.input.max_nodes.max(50_000),
+    };
+
+    for center in centers {
+        if progress.nodes_visited >= progress.max_nodes {
+            progress.search_complete = false;
+            break;
+        }
+        progress.centers_evaluated += 1;
+
+        let allow_underfill = n_ops.saturating_sub(center.used.count_ones()) < total_prod_slots;
+        let Some(spec_cands) = build_center_spec_candidates(cfg, &center, allow_underfill) else {
+            continue;
+        };
+
+        let step_symmetric =
+            compute_step_symmetry(cfg.step_groups, cfg.specs, cfg.locks, &spec_cands);
+        let (step_ub, clue_score_ub) =
+            compute_step_bounds(cfg.step_groups, &spec_cands, cfg.specs, max_assist);
+
+        let ctx = DfsContext {
+            specs: cfg.specs,
+            step_groups: cfg.step_groups,
+            spec_cands: &spec_cands,
+            step_ub: &step_ub,
+            step_symmetric: &step_symmetric,
+            priority: cfg.priority,
+            objective: cfg.input.objective,
+            weights: &cfg.input.weights,
+            clue_speed_tol: eff_clue_tol,
+            strong_snipe,
+            clue_score_ub,
+            min_cat_scores: cfg.min_cat_scores,
+            min_mfg_daily: cfg.min_mfg_daily,
+            n_ops,
+            center: &center,
+        };
+
+        search_center(&ctx, &mut progress, max_assist);
+    }
+
+    let Some(sol) = progress.best.take() else {
+        return Err(DijiangError::simple(DijiangErrorCode::NoFeasibleSchedule));
+    };
+    Ok((sol, progress))
 }
 
 pub fn solve(input: &SolveInput) -> SolveOutput {
@@ -317,73 +490,77 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
     let priority = normalize_priority(&input.priority);
     let step_groups = build_step_groups(&specs, &priority);
 
-    let centers = enumerate_centers(&ops, input, &locks, global_locked);
-    if centers.is_empty() {
-        return SolveOutput::err(DijiangError::simple(
-            DijiangErrorCode::NoFeasibleCenterSchedule,
-        ));
-    }
+    let is_zero_loss_snipe = !input.clue_policy.snipe_clues.is_empty()
+        && input.clue_policy.snipe_mode == ClueSnipeMode::ZeroLoss;
 
-    let eff_clue_tol = effective_clue_speed_tol(&input.clue_policy);
-    let strong_snipe = is_strong_snipe(&input.clue_policy);
-    let n_ops = ops.len() as u32;
-    let center_slots_total = (input.levels.center.min(3) as u32) * 2;
-    let max_assist = if input.assist { 2usize } else { 0usize };
-
-    let mut progress = SearchProgress {
-        best: None,
-        nodes_visited: 0,
-        centers_evaluated: 0,
-        search_complete: true,
-        max_nodes: input.max_nodes.max(50_000),
-    };
-
-    for center in centers {
-        if progress.nodes_visited >= progress.max_nodes {
-            progress.search_complete = false;
-            break;
-        }
-        progress.centers_evaluated += 1;
-
-        let Some(spec_cands) = build_center_spec_candidates(
-            &ops,
+    let (sol, progress) = if is_zero_loss_snipe {
+        // Solve the daily baseline first so zero-loss snipe strictly preserves daily clue & factory output.
+        let daily_policy = CluePolicy {
+            snipe_clues: Vec::new(),
+            ..input.clue_policy.clone()
+        };
+        let (base_sol, base_progress) = match run_search_pass(&SearchPassConfig {
+            ops: &ops,
             input,
-            &specs,
-            &step_groups,
-            &locks,
-            global_locked,
-            &center,
-        ) else {
-            continue;
-        };
-
-        let step_symmetric = compute_step_symmetry(&step_groups, &specs, &locks, &spec_cands);
-        let (step_ub, clue_score_ub) =
-            compute_step_bounds(&step_groups, &spec_cands, &specs, max_assist);
-
-        let ctx = DfsContext {
-            step_groups: &step_groups,
-            spec_cands: &spec_cands,
-            step_ub: &step_ub,
-            step_symmetric: &step_symmetric,
+            clue_policy: &daily_policy,
+            specs: &specs,
             priority,
-            objective: input.objective,
-            weights: &input.weights,
-            clue_speed_tol: eff_clue_tol,
-            strong_snipe,
-            clue_score_ub,
-            n_ops,
-            center: &center,
+            step_groups: &step_groups,
+            locks: &locks,
+            global_locked,
+            extra_center: None,
+            min_cat_scores: [0.0; 4],
+            min_mfg_daily: None,
+        }) {
+            Ok(res) => res,
+            Err(err) => return SolveOutput::err(err),
         };
 
-        let center_fillers = center_slots_total
-            .saturating_sub(center.used.count_ones())
-            .min(n_ops.saturating_sub(center.used.count_ones()));
-        search_center(&ctx, &mut progress, center_fillers, max_assist);
-    }
+        let mut min_cat_scores = [0.0f64; 4];
+        for (pi, &cat) in priority.iter().enumerate() {
+            if matches!(cat, Category::Clue | Category::OpExp | Category::WpExp) {
+                min_cat_scores[pi] = (base_sol.cat_scores[pi] - 1e-4).max(0.0);
+            }
+        }
+        let (base_op_daily, base_wp_daily) = mfg_daily_from_picks(&specs, &base_sol.picks);
+        let min_mfg_daily = Some((
+            (base_op_daily - 1e-2).max(0.0),
+            (base_wp_daily - 1e-2).max(0.0),
+        ));
 
-    let Some(sol) = progress.best.take() else {
-        return SolveOutput::err(DijiangError::simple(DijiangErrorCode::NoFeasibleSchedule));
+        match run_search_pass(&SearchPassConfig {
+            ops: &ops,
+            input,
+            clue_policy: &input.clue_policy,
+            specs: &specs,
+            priority,
+            step_groups: &step_groups,
+            locks: &locks,
+            global_locked,
+            extra_center: Some(&base_sol.center),
+            min_cat_scores,
+            min_mfg_daily,
+        }) {
+            Ok(res) => res,
+            Err(_) => (base_sol, base_progress),
+        }
+    } else {
+        match run_search_pass(&SearchPassConfig {
+            ops: &ops,
+            input,
+            clue_policy: &input.clue_policy,
+            specs: &specs,
+            priority,
+            step_groups: &step_groups,
+            locks: &locks,
+            global_locked,
+            extra_center: None,
+            min_cat_scores: [0.0; 4],
+            min_mfg_daily: None,
+        }) {
+            Ok(res) => res,
+            Err(err) => return SolveOutput::err(err),
+        }
     };
 
     finalize_solution(&ops, input, &specs, sol, &progress)

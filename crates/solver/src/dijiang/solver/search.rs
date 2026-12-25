@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use rustc_hash::FxHashMap;
 
-use super::super::physics::{EPS, RoomKind, RoomSpec};
+use super::super::physics::{EPS, RoomKind, RoomSpec, mfg_exp_per_eq_hour};
 use super::super::types::{Category, ObjectiveMode, ObjectiveWeights, RoomKey};
 use super::{BestSolution, CenterCandidate, ParsedLock, RoomCandidate, StepGroup, StepRooms};
 
@@ -15,6 +15,7 @@ pub(super) struct SearchProgress {
 }
 
 pub(super) struct DfsContext<'a> {
+    pub specs: &'a [RoomSpec],
     pub step_groups: &'a [StepGroup],
     pub spec_cands: &'a [Vec<Vec<RoomCandidate>>],
     pub step_ub: &'a [[f64; 3]],
@@ -25,6 +26,8 @@ pub(super) struct DfsContext<'a> {
     pub clue_speed_tol: f64,
     pub strong_snipe: bool,
     pub clue_score_ub: f64,
+    pub min_cat_scores: [f64; 4],
+    pub min_mfg_daily: Option<(f64, f64)>,
     pub n_ops: u32,
     pub center: &'a CenterCandidate,
 }
@@ -138,9 +141,13 @@ pub(super) fn compute_step_bounds(
 pub(super) fn search_center(
     ctx: &DfsContext<'_>,
     progress: &mut SearchProgress,
-    center_fillers: u32,
     max_assist: usize,
 ) {
+    for (si, group) in ctx.step_groups.iter().enumerate() {
+        if ctx.step_ub[si][max_assist] < ctx.min_cat_scores[group.priority_idx] {
+            return;
+        }
+    }
     if let Some(inc) = progress.best.as_ref()
         && !can_beat_incumbent_for_center(ctx, inc, max_assist)
     {
@@ -158,7 +165,7 @@ pub(super) fn search_center(
         StepCursor {
             step: 0,
             used: ctx.center.used,
-            fillers_used: center_fillers,
+            fillers_used: 0,
             assist_left: max_assist,
             cur_clue: 0.0,
         },
@@ -221,6 +228,27 @@ fn dfs(ctx: &DfsContext<'_>, state: &mut DfsState<'_>, cur: StepCursor) {
 }
 
 fn maybe_update_best(ctx: &DfsContext<'_>, state: &mut DfsState<'_>, cur_clue: f64) {
+    for (i, &floor) in ctx.min_cat_scores.iter().enumerate() {
+        if state.cur_scores[i] < floor {
+            return;
+        }
+    }
+    if let Some((min_op, min_wp)) = ctx.min_mfg_daily {
+        let mut op_daily = 0.0;
+        let mut wp_daily = 0.0;
+        for &(si, pts, ci) in &state.cur_picks {
+            let spec = &ctx.specs[si];
+            let val = ctx.spec_cands[si][pts][ci].value;
+            match spec.category {
+                Category::OpExp => op_daily += val * mfg_exp_per_eq_hour(spec.level),
+                Category::WpExp => wp_daily += val * mfg_exp_per_eq_hour(spec.level),
+                _ => {}
+            }
+        }
+        if op_daily < min_op || wp_daily < min_wp {
+            return;
+        }
+    }
     let w_score = weighted_value(&state.cur_scores, &ctx.priority, ctx.weights, cur_clue);
     let is_better = match state.progress.best.as_ref() {
         None => true,
@@ -255,6 +283,11 @@ fn maybe_update_best(ctx: &DfsContext<'_>, state: &mut DfsState<'_>, cur_clue: f
 }
 
 fn is_pruned_at_step(ctx: &DfsContext<'_>, state: &DfsState<'_>, cur: StepCursor) -> bool {
+    for (s, group) in ctx.step_groups.iter().enumerate().skip(cur.step) {
+        if ctx.step_ub[s][cur.assist_left] < ctx.min_cat_scores[group.priority_idx] {
+            return true;
+        }
+    }
     let Some(inc) = state.progress.best.as_ref() else {
         return false;
     };
@@ -320,7 +353,11 @@ fn branch_single_room(
     });
 
     for &p in &assist_order[..n_assist] {
+        let min_req = ctx.min_cat_scores[pi];
         for (ci, cand) in ctx.spec_cands[s_idx][p].iter().enumerate() {
+            if cand.value < min_req {
+                continue;
+            }
             if (cur.used & cand.used) != 0 {
                 continue;
             }
@@ -363,6 +400,7 @@ fn collect_pareto_pairs(
     cur: StepCursor,
     s1: usize,
     s2: usize,
+    min_req: f64,
 ) -> Vec<PairedChoice> {
     let use_symmetry = ctx.step_symmetric[cur.step];
     let mut pairs: Vec<PairedChoice> = Vec::new();
@@ -377,6 +415,9 @@ fn collect_pareto_pairs(
             }
             let max2 = list2[0].value;
             for (i1, c1) in list1.iter().enumerate() {
+                if c1.value + max2 < min_req {
+                    break;
+                }
                 if best_sum_seen > 0.0 && c1.value + max2 < best_sum_seen - 12.0 {
                     break;
                 }
@@ -387,6 +428,9 @@ fn collect_pareto_pairs(
                 let start2 = if use_symmetry && p1 == p2 { i1 } else { 0 };
                 for (offset, c2) in list2[start2..].iter().enumerate() {
                     let sum_val = c1.value + c2.value;
+                    if sum_val < min_req {
+                        break;
+                    }
                     if best_sum_seen > 0.0 && sum_val < best_sum_seen - 12.0 {
                         break;
                     }
@@ -423,10 +467,11 @@ fn collect_pareto_pairs(
     let mut kept_pairs: Vec<PairedChoice> = Vec::new();
     for item in pairs {
         let comb_pts = item.p1 + item.p2;
+        let item_total = item.comb_mask.count_ones() + item.fillers;
         if kept_pairs.iter().any(|k| {
             (k.comb_mask & item.comb_mask) == k.comb_mask
                 && (k.p1 + k.p2) <= comb_pts
-                && k.fillers <= item.fillers
+                && k.comb_mask.count_ones() + k.fillers <= item_total
                 && k.sum_val >= item.sum_val - 1e-5
         }) {
             continue;
@@ -448,7 +493,7 @@ fn branch_paired_rooms(
     s2: usize,
 ) {
     let pi = group.priority_idx;
-    let kept_pairs = collect_pareto_pairs(ctx, cur, s1, s2);
+    let kept_pairs = collect_pareto_pairs(ctx, cur, s1, s2, ctx.min_cat_scores[pi]);
     for item in kept_pairs {
         if is_candidate_lex_pruned(ctx, state, cur, group, item.sum_val, cur.cur_clue) {
             continue;

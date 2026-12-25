@@ -48,6 +48,7 @@ fn center_opportunity_cost(
 pub(in super::super) fn enumerate_centers(
     ops: &[ResolvedOperator],
     input: &SolveInput,
+    clue_policy: &CluePolicy,
     locks: &FxHashMap<RoomKey, ParsedLock>,
     global_locked: u64,
 ) -> Vec<CenterCandidate> {
@@ -59,7 +60,7 @@ pub(in super::super) fn enumerate_centers(
     let other_locked = global_locked & !(c_lock.lock_a | c_lock.lock_b);
     let op_costs: Vec<f64> = ops
         .iter()
-        .map(|op| center_opportunity_cost(op, input.mfg, input.grow, &input.clue_policy))
+        .map(|op| center_opportunity_cost(op, input.mfg, input.grow, clue_policy))
         .collect();
 
     let rec_pool: Vec<usize> = ops

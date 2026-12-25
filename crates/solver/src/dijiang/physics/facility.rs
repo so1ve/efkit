@@ -98,10 +98,15 @@ pub(crate) fn shift_work_upper_bound(
     if len <= EPS {
         return (0.0, true);
     }
-    let c = (d * len).min(1.0);
+    let max_usable = 1.0 + assist_avg_mood.max(0.0);
+    let c = (d * len).min(max_usable);
     let r_eff = r_window + assist_avg_mood;
     let stable = r_eff >= c - EPS;
-    let cap = if d > EPS { 1.0 / d } else { f64::INFINITY };
+    let cap = if d > EPS {
+        max_usable / d
+    } else {
+        f64::INFINITY
+    };
     let work = if stable {
         len.min(cap)
     } else {
@@ -220,14 +225,25 @@ pub(super) fn assist_budget(mood: f64, d: f64, len: f64, is_target: bool) -> (f6
     (mood + ASSIST_MOOD, Some(at))
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SteadyOpMood {
+    pub op_idx: usize,
+    pub is_shift_a: bool,
+    pub start_mood: f64,
+    /// For shift B, exact mood at midnight (`t = 0.0`) carried over from the previous steady-state cycle day.
+    pub prev_midnight_mood: f64,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SimOutcome {
     pub avg: f64,
+    pub avg_shift_a: f64,
+    pub avg_shift_b: f64,
     pub avg_by_kind: [f64; 3],
     pub converged: bool,
     pub cycle_len: u32,
     pub sim_days: u32,
-    pub steady_start_moods: Vec<(usize, bool, f64)>, // (op_idx, is_shift_a, start_mood)
+    pub steady_start_moods: Vec<SteadyOpMood>,
     pub steady_phase: usize,
 }
 
@@ -245,17 +261,23 @@ impl SimCrew {
         let mut k = 0usize;
 
         let mut ma = crew_a;
-        while ma != 0 {
+        while ma != 0 && k < 6 {
             let idx = ma.trailing_zeros() as usize;
             ma &= ma - 1;
+            if idx >= ops.len() {
+                continue;
+            }
             ids[k] = idx;
             is_a[k] = true;
             k += 1;
         }
         let mut mb = crew_b;
-        while mb != 0 {
+        while mb != 0 && k < 6 {
             let idx = mb.trailing_zeros() as usize;
             mb &= mb - 1;
+            if idx >= ops.len() {
+                continue;
+            }
             ids[k] = idx;
             is_a[k] = false;
             k += 1;
@@ -361,30 +383,41 @@ fn simulate_shift(
     (usable, leave)
 }
 
+struct SimHistory<'a> {
+    daily: &'a [f64],
+    daily_a: &'a [f64],
+    daily_b: &'a [f64],
+    daily_kind: &'a [[f64; 3]],
+    start_mood_history: &'a [[f64; 6]],
+    midnight_after_day: &'a [[f64; 6]],
+}
+
 fn build_drift_fallback(
     crew: &SimCrew,
     spec: &RoomSpec,
-    daily: &[f64],
-    daily_kind: &[[f64; 3]],
-    start_mood_history: &[[f64; 6]],
+    hist: &SimHistory<'_>,
     cycle_days: usize,
 ) -> SimOutcome {
     let w_start = BURN_IN_DAYS.min(MAX_SIM_DAYS - 1);
     let w_days = MAX_SIM_DAYS - w_start;
     let half = w_days / 2;
     let mut sum_all = 0.0;
+    let mut sum_a = 0.0;
+    let mut sum_b = 0.0;
     let mut sum_first = 0.0;
     let mut sum_second = 0.0;
     let mut avg_k = [0.0f64; 3];
     for d in w_start..MAX_SIM_DAYS {
-        sum_all += daily[d];
+        sum_all += hist.daily[d];
+        sum_a += hist.daily_a[d];
+        sum_b += hist.daily_b[d];
         if d - w_start < half {
-            sum_first += daily[d];
+            sum_first += hist.daily[d];
         } else {
-            sum_second += daily[d];
+            sum_second += hist.daily[d];
         }
         for (j, ak) in avg_k.iter_mut().enumerate().take(spec.num_kinds) {
-            *ak += daily_kind[d][j];
+            *ak += hist.daily_kind[d][j];
         }
     }
     let mean = sum_all / (w_days as f64);
@@ -395,8 +428,18 @@ fn build_drift_fallback(
         *ak /= w_days as f64;
     }
     let last_idx = MAX_SIM_DAYS - 1;
+    let prev_idx = last_idx.saturating_sub(1);
     let steady_moods = (0..crew.k)
-        .map(|s| (crew.ids[s], crew.is_a[s], start_mood_history[last_idx][s]))
+        .map(|s| SteadyOpMood {
+            op_idx: crew.ids[s],
+            is_shift_a: crew.is_a[s],
+            start_mood: hist.start_mood_history[last_idx][s],
+            prev_midnight_mood: if crew.is_a[s] {
+                hist.start_mood_history[last_idx][s]
+            } else {
+                hist.midnight_after_day[prev_idx][s]
+            },
+        })
         .collect();
     let steady_phase = if cycle_days > 0 {
         last_idx % cycle_days
@@ -405,6 +448,8 @@ fn build_drift_fallback(
     };
     SimOutcome {
         avg: mean,
+        avg_shift_a: sum_a / (w_days as f64),
+        avg_shift_b: sum_b / (w_days as f64),
         avg_by_kind: avg_k,
         converged,
         cycle_len: 0,
@@ -425,6 +470,8 @@ pub(crate) fn simulate_facility(
     if crew.k == 0 {
         return SimOutcome {
             avg: 0.0,
+            avg_shift_a: 0.0,
+            avg_shift_b: 0.0,
             avg_by_kind: [0.0; 3],
             converged: true,
             cycle_len: 1,
@@ -442,8 +489,11 @@ pub(crate) fn simulate_facility(
 
     let mut mood = [1.0f64; 6];
     let mut daily = vec![0.0f64; MAX_SIM_DAYS];
+    let mut daily_a = vec![0.0f64; MAX_SIM_DAYS];
+    let mut daily_b = vec![0.0f64; MAX_SIM_DAYS];
     let mut daily_kind = vec![[0.0f64; 3]; MAX_SIM_DAYS];
     let mut start_mood_history = vec![[1.0f64; 6]; MAX_SIM_DAYS];
+    let mut midnight_after_day = vec![[1.0f64; 6]; MAX_SIM_DAYS];
 
     let cycle_days = schedule.assist.map(|a| a.cycle.len()).unwrap_or(0);
     let assist_a = schedule.assist.map(|a| a.on_shift_a).unwrap_or(false);
@@ -456,7 +506,7 @@ pub(crate) fn simulate_facility(
         let phase = if cycle_days > 0 { day % cycle_days } else { 0 };
         let target_mask = schedule.assist.map(|a| a.cycle[phase]).unwrap_or(0);
 
-        let mut day_k = [0.0f64; 3];
+        let mut day_k_a = [0.0f64; 3];
         let (usable_a, leave_a) = simulate_shift(
             &crew,
             spec,
@@ -469,8 +519,9 @@ pub(crate) fn simulate_facility(
                 target_mask,
             },
             &mood,
-            &mut day_k,
+            &mut day_k_a,
         );
+        let mut day_k_b = [0.0f64; 3];
         let (usable_b, leave_b) = simulate_shift(
             &crew,
             spec,
@@ -483,30 +534,40 @@ pub(crate) fn simulate_facility(
                 target_mask,
             },
             &mood,
-            &mut day_k,
+            &mut day_k_b,
         );
 
-        // Next day mood after recovery
+        let mut day_k = [0.0f64; 3];
+        for ((dk, &a), &b) in day_k
+            .iter_mut()
+            .zip(day_k_a.iter())
+            .zip(day_k_b.iter())
+            .take(spec.num_kinds)
+        {
+            *dk = a + b;
+        }
+        daily_a[day] = day_k_a[0] + day_k_a[1] + day_k_a[2];
+        daily_b[day] = day_k_b[0] + day_k_b[1] + day_k_b[2];
+
+        // Next day mood after recovery, recording exact midnight (`t = 24.0`) mood for shift B traces
         for s in 0..crew.k {
-            let (base, consumed, recover) = if crew.is_a[s] {
-                (
-                    usable_a[s],
-                    d_a * leave_a[s],
-                    timeline.integrate_wrap(leave_a[s], 24.0),
-                )
+            if crew.is_a[s] {
+                let next = (usable_a[s] - d_a * leave_a[s]
+                    + timeline.integrate_wrap(leave_a[s], 24.0))
+                .clamp(0.0, 1.0);
+                midnight_after_day[day][s] = next;
+                mood[s] = next;
             } else {
-                (
-                    usable_b[s],
-                    d_b * (leave_b[s] - len_a),
-                    timeline.integrate_wrap(leave_b[s], 24.0)
-                        + timeline.integrate_wrap(24.0, 24.0 + len_a),
-                )
-            };
-            mood[s] = (base - consumed + recover).clamp(0.0, 1.0);
+                let midnight = (usable_b[s] - d_b * (leave_b[s] - len_a)
+                    + timeline.integrate_wrap(leave_b[s], 24.0))
+                .clamp(0.0, 1.0);
+                midnight_after_day[day][s] = midnight;
+                mood[s] = (midnight + timeline.integrate_wrap(24.0, 24.0 + len_a)).clamp(0.0, 1.0);
+            }
         }
 
         daily_kind[day] = day_k;
-        daily[day] = day_k[0] + day_k[1] + day_k[2];
+        daily[day] = daily_a[day] + daily_b[day];
 
         let mut q = [0i64; 6];
         for s in 0..crew.k {
@@ -520,9 +581,13 @@ pub(crate) fn simulate_facility(
         if let Some(&start) = seen.get(&(next_phase, q)) {
             let cycle_len = day + 1 - start;
             let mut sum = 0.0;
+            let mut sum_a = 0.0;
+            let mut sum_b = 0.0;
             let mut avg_k = [0.0f64; 3];
             for d in start..=day {
                 sum += daily[d];
+                sum_a += daily_a[d];
+                sum_b += daily_b[d];
                 for (j, ak) in avg_k.iter_mut().enumerate().take(spec.num_kinds) {
                     *ak += daily_kind[d][j];
                 }
@@ -531,8 +596,19 @@ pub(crate) fn simulate_facility(
             for ak in avg_k.iter_mut().take(spec.num_kinds) {
                 *ak /= cl;
             }
+            // In the periodic cycle [start..=day], `day` immediately precedes `start`,
+            // so `midnight_after_day[day]` is the exact midnight mood entering `start`.
             let steady_moods = (0..crew.k)
-                .map(|s| (crew.ids[s], crew.is_a[s], start_mood_history[start][s]))
+                .map(|s| SteadyOpMood {
+                    op_idx: crew.ids[s],
+                    is_shift_a: crew.is_a[s],
+                    start_mood: start_mood_history[start][s],
+                    prev_midnight_mood: if crew.is_a[s] {
+                        start_mood_history[start][s]
+                    } else {
+                        midnight_after_day[day][s]
+                    },
+                })
                 .collect();
             let steady_phase = if cycle_days > 0 {
                 start % cycle_days
@@ -541,6 +617,8 @@ pub(crate) fn simulate_facility(
             };
             return SimOutcome {
                 avg: sum / cl,
+                avg_shift_a: sum_a / cl,
+                avg_shift_b: sum_b / cl,
                 avg_by_kind: avg_k,
                 converged: true,
                 cycle_len: cycle_len as u32,
@@ -555,9 +633,59 @@ pub(crate) fn simulate_facility(
     build_drift_fallback(
         &crew,
         spec,
-        &daily,
-        &daily_kind,
-        &start_mood_history,
+        &SimHistory {
+            daily: &daily,
+            daily_a: &daily_a,
+            daily_b: &daily_b,
+            daily_kind: &daily_kind,
+            start_mood_history: &start_mood_history,
+            midnight_after_day: &midnight_after_day,
+        },
         cycle_days,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dijiang::types::RoomKey;
+
+    #[test]
+    fn sim_crew_from_masks_guards_excess_and_oob_bits() {
+        let ops = vec![
+            ResolvedOperator {
+                id: "op_0".to_string(),
+                ..Default::default()
+            },
+            ResolvedOperator {
+                id: "op_1".to_string(),
+                ..Default::default()
+            },
+        ];
+        let spec = RoomSpec {
+            kind: RoomKind::Mfg1,
+            key: RoomKey::Manufacture1,
+            category: Category::OpExp,
+            level: 3,
+            slots: 3,
+            weights: [1.0, 0.0, 0.0],
+            num_kinds: 1,
+        };
+        // 8 bits in crew_a + 8 bits in crew_b, including out-of-range operator indices
+        let crew = SimCrew::from_masks(&ops, &spec, 0xFF, 0xFF00);
+        assert!(crew.k <= 6);
+        assert_eq!(crew.k, 2);
+        assert_eq!(crew.ids[0], 0);
+        assert_eq!(crew.ids[1], 1);
+
+        // Even with 10 valid operators, k is strictly capped at 6 without panicking
+        let many_ops: Vec<ResolvedOperator> = (0..10)
+            .map(|i| ResolvedOperator {
+                id: format!("op_{i}"),
+                ..Default::default()
+            })
+            .collect();
+        let capped = SimCrew::from_masks(&many_ops, &spec, 0b11111, 0b1111100000);
+        assert_eq!(capped.k, 6);
+    }
 }

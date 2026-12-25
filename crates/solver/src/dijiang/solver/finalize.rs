@@ -14,9 +14,16 @@ use super::super::types::{
     RoomResult, SolveInput, SolveOutput,
 };
 use super::search::SearchProgress;
-use super::{BestSolution, build_op_index_map, lookup_op_idx};
+use super::{BestSolution, build_op_index_map, lookup_op_idx, validate_facilities};
 
-type RoomPickEntry = (u64, u64, u8, Option<AssistPlanInternal>);
+struct RoomPickEntry {
+    crew_a: u64,
+    crew_b: u64,
+    planned_fill_a: u8,
+    planned_fill_b: u8,
+    hour: u8,
+    assist_plan: Option<AssistPlanInternal>,
+}
 
 fn mask_to_ids(ops: &[ResolvedOperator], mut m: u64) -> Vec<String> {
     let mut out = Vec::new();
@@ -38,6 +45,16 @@ fn mask_to_indices(mut m: u64) -> Vec<usize> {
     out
 }
 
+fn sum_center_recovery(ops: &[ResolvedOperator], mut mask: u64) -> f64 {
+    let mut sum = 0.0;
+    while mask != 0 {
+        let i = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        sum += ops[i].center_recovery;
+    }
+    sum
+}
+
 pub(super) fn finalize_solution(
     ops: &[ResolvedOperator],
     input: &SolveInput,
@@ -51,7 +68,14 @@ pub(super) fn finalize_solution(
         used |= cand.used;
         pick_map.insert(
             *s_idx,
-            (cand.rel_a, cand.rel_b, cand.h, cand.assist_plan.clone()),
+            RoomPickEntry {
+                crew_a: cand.rel_a,
+                crew_b: cand.rel_b,
+                planned_fill_a: cand.fill_a,
+                planned_fill_b: cand.fill_b,
+                hour: cand.h,
+                assist_plan: cand.assist_plan.clone(),
+            },
         );
     }
 
@@ -59,20 +83,60 @@ pub(super) fn finalize_solution(
         .filter(|&i| (used & (1u64 << i)) == 0)
         .collect();
 
-    fill_guest_room_slots(ops, specs, &input.clue_policy, &mut pick_map, &mut unused);
-    fill_standard_room_slots(specs, &mut pick_map, &mut unused);
+    // Pass 1: honor exact DFS-planned per-shift filler counts so small rosters preserve A/B balance across rooms.
+    fill_guest_room_slots(
+        ops,
+        specs,
+        &input.clue_policy,
+        &mut pick_map,
+        &mut unused,
+        true,
+    );
+    fill_standard_room_slots(ops, specs, &mut pick_map, &mut unused, true);
+
+    // Pass 2: if idle operators remain, top up any open production slots, then fill control center.
+    fill_guest_room_slots(
+        ops,
+        specs,
+        &input.clue_policy,
+        &mut pick_map,
+        &mut unused,
+        false,
+    );
+    fill_standard_room_slots(ops, specs, &mut pick_map, &mut unused, false);
+    let center_slots = input.levels.center.min(3);
     let (center_a, center_b) = fill_center_slots(
+        ops,
         sol.center.rec_a,
         sol.center.rec_b,
-        input.levels.center.min(3) as u32,
+        u32::from(center_slots),
         &mut unused,
     );
+
+    // Rebuild Timeline from final center slots whenever recovery changed so solve and evaluate_manual match 100%.
+    let final_u_a = sum_center_recovery(ops, center_a);
+    let final_u_b = sum_center_recovery(ops, center_b);
+    let final_timeline = if (final_u_a - sol.center.timeline.u_a).abs() > EPS
+        || (final_u_b - sol.center.timeline.u_b).abs() > EPS
+    {
+        Timeline::build(sol.center.h_center, final_u_a, final_u_b)
+    } else {
+        sol.center.timeline
+    };
 
     let mut room_results = Vec::with_capacity(specs.len());
     let mut clue_dist: Option<ClueDistribution> = None;
 
     for (s_idx, spec) in specs.iter().enumerate() {
-        let (crew_a, crew_b, h, old_ap) = pick_map.get(&s_idx).cloned().unwrap_or((0, 0, 12, None));
+        let (crew_a, crew_b, h, old_ap) = match pick_map.get(&s_idx) {
+            Some(entry) => (
+                entry.crew_a,
+                entry.crew_b,
+                entry.hour,
+                entry.assist_plan.clone(),
+            ),
+            None => (0, 0, 12, None),
+        };
         let concrete_ap = old_ap.and_then(|ap| {
             let target_crew = if ap.on_shift_a { crew_a } else { crew_b };
             build_assist_plan(target_crew, ap.points, ap.on_shift_a)
@@ -86,7 +150,7 @@ pub(super) fn finalize_solution(
                 hour: h,
                 assist: concrete_ap.as_ref(),
             },
-            &sol.center.timeline,
+            &final_timeline,
             &input.clue_policy,
         );
         if maybe_clue.is_some() {
@@ -95,8 +159,9 @@ pub(super) fn finalize_solution(
         room_results.push(rr);
     }
 
-    let center_result = build_center_result(ops, center_a, center_b, &sol.center.timeline);
-    let (verified, verification_notes) = verify_concrete_output(&center_result, &room_results);
+    let center_result = build_center_result(ops, center_a, center_b, &final_timeline);
+    let (verified, verification_notes) =
+        verify_concrete_output(&center_result, &room_results, center_slots);
     let production = build_production_summary(&room_results, input.levels, input.grow);
 
     SolveOutput {
@@ -120,6 +185,7 @@ fn fill_guest_room_slots(
     clue_policy: &CluePolicy,
     pick_map: &mut FxHashMap<usize, RoomPickEntry>,
     unused: &mut Vec<usize>,
+    planned_only: bool,
 ) {
     let Some((g_idx, g_spec)) = specs
         .iter()
@@ -128,14 +194,14 @@ fn fill_guest_room_slots(
     else {
         return;
     };
-    let Some((crew_a, crew_b, _, _)) = pick_map.get_mut(&g_idx) else {
+    let Some(entry) = pick_map.get_mut(&g_idx) else {
         return;
     };
 
     let clue_weights = resolve_clue_weights(clue_policy);
-    let slots = g_spec.slots as u32;
+    let slots = u32::from(g_spec.slots);
     let mut already_clues = [false; 7];
-    for mask in [*crew_a, *crew_b] {
+    for mask in [entry.crew_a, entry.crew_b] {
         let mut m = mask;
         while m != 0 {
             let i = m.trailing_zeros() as usize;
@@ -189,55 +255,128 @@ fn fill_guest_room_slots(
         Some(chosen)
     };
 
-    while crew_a.count_ones() < slots {
-        let Some(idx) = pick_best(unused, &mut already_clues) else {
-            break;
-        };
-        *crew_a |= 1u64 << idx;
-    }
-    while crew_b.count_ones() < slots {
-        let Some(idx) = pick_best(unused, &mut already_clues) else {
-            break;
-        };
-        *crew_b |= 1u64 << idx;
+    if planned_only {
+        let target_a = (entry.crew_a.count_ones() + u32::from(entry.planned_fill_a)).min(slots);
+        let target_b = (entry.crew_b.count_ones() + u32::from(entry.planned_fill_b)).min(slots);
+        while entry.crew_a.count_ones() < target_a {
+            let Some(idx) = pick_best(unused, &mut already_clues) else {
+                break;
+            };
+            entry.crew_a |= 1u64 << idx;
+        }
+        while entry.crew_b.count_ones() < target_b {
+            let Some(idx) = pick_best(unused, &mut already_clues) else {
+                break;
+            };
+            entry.crew_b |= 1u64 << idx;
+        }
+    } else {
+        while entry.crew_a.count_ones() < slots {
+            let Some(idx) = pick_best(unused, &mut already_clues) else {
+                break;
+            };
+            entry.crew_a |= 1u64 << idx;
+        }
+        while entry.crew_b.count_ones() < slots {
+            let Some(idx) = pick_best(unused, &mut already_clues) else {
+                break;
+            };
+            entry.crew_b |= 1u64 << idx;
+        }
     }
 }
 
+fn pop_highest_center_recovery(ops: &[ResolvedOperator], unused: &mut Vec<usize>) -> Option<usize> {
+    if unused.is_empty() {
+        return None;
+    }
+    // Prefer using center-recovery idle ops in standard rooms so zero-recovery fillers remain available for center.
+    let mut best_pos = unused.len() - 1;
+    let mut best_rec = ops[unused[best_pos]].center_recovery;
+    for (pos, &idx) in unused.iter().enumerate() {
+        let rec = ops[idx].center_recovery;
+        if rec > best_rec + EPS {
+            best_rec = rec;
+            best_pos = pos;
+        }
+    }
+    Some(unused.remove(best_pos))
+}
+
 fn fill_standard_room_slots(
+    ops: &[ResolvedOperator],
     specs: &[RoomSpec],
     pick_map: &mut FxHashMap<usize, RoomPickEntry>,
     unused: &mut Vec<usize>,
+    planned_only: bool,
 ) {
     for (s_idx, spec) in specs.iter().enumerate() {
         if spec.kind == RoomKind::Guest {
             continue;
         }
-        if let Some((crew_a, crew_b, _, _)) = pick_map.get_mut(&s_idx) {
-            let slots = spec.slots as u32;
-            while crew_a.count_ones() < slots {
-                let Some(idx) = unused.pop() else { break };
-                *crew_a |= 1u64 << idx;
+        if let Some(entry) = pick_map.get_mut(&s_idx) {
+            let slots = u32::from(spec.slots);
+            let (target_a, target_b) = if planned_only {
+                (
+                    (entry.crew_a.count_ones() + u32::from(entry.planned_fill_a)).min(slots),
+                    (entry.crew_b.count_ones() + u32::from(entry.planned_fill_b)).min(slots),
+                )
+            } else {
+                (slots, slots)
+            };
+            while entry.crew_a.count_ones() < target_a {
+                let Some(idx) = pop_highest_center_recovery(ops, unused) else {
+                    break;
+                };
+                entry.crew_a |= 1u64 << idx;
             }
-            while crew_b.count_ones() < slots {
-                let Some(idx) = unused.pop() else { break };
-                *crew_b |= 1u64 << idx;
+            while entry.crew_b.count_ones() < target_b {
+                let Some(idx) = pop_highest_center_recovery(ops, unused) else {
+                    break;
+                };
+                entry.crew_b |= 1u64 << idx;
             }
         }
     }
 }
 
+fn pop_lowest_center_recovery(ops: &[ResolvedOperator], unused: &mut Vec<usize>) -> Option<usize> {
+    if unused.is_empty() {
+        return None;
+    }
+    // Prefer zero center_recovery fillers so filling empty center slots does not alter solved recovery when avoidable.
+    let mut best_pos = unused.len() - 1;
+    let mut best_rec = ops[unused[best_pos]].center_recovery;
+    for (pos, &idx) in unused.iter().enumerate() {
+        let rec = ops[idx].center_recovery;
+        if rec < best_rec - EPS {
+            best_rec = rec;
+            best_pos = pos;
+            if best_rec <= EPS {
+                break;
+            }
+        }
+    }
+    Some(unused.remove(best_pos))
+}
+
 fn fill_center_slots(
+    ops: &[ResolvedOperator],
     mut center_a: u64,
     mut center_b: u64,
     c_slots: u32,
     unused: &mut Vec<usize>,
 ) -> (u64, u64) {
     while center_a.count_ones() < c_slots {
-        let Some(idx) = unused.pop() else { break };
+        let Some(idx) = pop_lowest_center_recovery(ops, unused) else {
+            break;
+        };
         center_a |= 1u64 << idx;
     }
     while center_b.count_ones() < c_slots {
-        let Some(idx) = unused.pop() else { break };
+        let Some(idx) = pop_lowest_center_recovery(ops, unused) else {
+            break;
+        };
         center_b |= 1u64 << idx;
     }
     (center_a, center_b)
@@ -321,8 +460,14 @@ fn build_verified_room_result(
         .collect();
 
     let clue_dist = if spec.kind == RoomKind::Guest {
-        let (cd, _) =
-            evaluate_clue_distribution(ops, spec, schedule, sim.avg, timeline, clue_policy);
+        let (cd, _) = evaluate_clue_distribution(
+            ops,
+            schedule.crew_a,
+            schedule.crew_b,
+            sim.avg_shift_a,
+            sim.avg_shift_b,
+            clue_policy,
+        );
         Some(cd)
     } else {
         None
@@ -353,11 +498,24 @@ fn build_verified_room_result(
     (rr, clue_dist)
 }
 
-fn verify_concrete_output(center: &CenterResult, rooms: &[RoomResult]) -> (bool, Vec<DijiangNote>) {
+fn verify_concrete_output(
+    center: &CenterResult,
+    rooms: &[RoomResult],
+    center_slots: u8,
+) -> (bool, Vec<DijiangNote>) {
     let mut notes = Vec::new();
     let mut seen: FxHashSet<&str> = FxHashSet::default();
     let mut ok = true;
 
+    if center.a.len() as u8 > center_slots || center.b.len() as u8 > center_slots {
+        ok = false;
+        notes.push(DijiangNote {
+            code: DijiangNoteCode::RoomExceedsSlots,
+            room: Some(RoomKey::ControlCenter),
+            operator_id: None,
+            limit: Some(u32::from(center_slots)),
+        });
+    }
     for op_id in center.a.iter().chain(center.b.iter()) {
         if !seen.insert(op_id.as_str()) {
             ok = false;
@@ -420,6 +578,20 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
             64,
         ));
     }
+    if let Err(err) = validate_facilities(input.levels, input.grow) {
+        return SolveOutput::err(err);
+    }
+
+    let mut seen_rooms = FxHashSet::default();
+    for asgn in &input.assignments {
+        if !seen_rooms.insert(asgn.room_key) {
+            return SolveOutput::err(DijiangError {
+                room: Some(asgn.room_key),
+                detail: Some("duplicate room assignment".to_string()),
+                ..DijiangError::simple(DijiangErrorCode::InvalidInput)
+            });
+        }
+    }
 
     let id_to_idx = build_op_index_map(&ops);
 
@@ -440,55 +612,87 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
         });
     }
 
-    let ids_to_mask = |ids: &[String]| -> Result<u64, DijiangError> {
+    let center_slots = input.levels.center.min(3);
+    if center_asgn.a.len() > usize::from(center_slots)
+        || center_asgn.b.len() > usize::from(center_slots)
+        || center_asgn.a.len() + center_asgn.b.len() > 6
+    {
+        return SolveOutput::err(DijiangError {
+            room: Some(RoomKey::ControlCenter),
+            value: Some(center_asgn.a.len().max(center_asgn.b.len()) as u32),
+            limit: Some(u32::from(center_slots)),
+            ..DijiangError::simple(DijiangErrorCode::LockExceedsSlots)
+        });
+    }
+
+    let ids_to_mask = |room: RoomKey, ids: &[String]| -> Result<u64, DijiangError> {
         let mut mask = 0u64;
         for raw_id in ids {
             let Some(idx) = lookup_op_idx(&id_to_idx, raw_id) else {
                 return Err(DijiangError {
+                    room: Some(room),
                     operator_id: Some(raw_id.clone()),
                     ..DijiangError::simple(DijiangErrorCode::UnknownRosterOperator)
                 });
             };
-            mask |= 1u64 << idx;
+            let bit = 1u64 << idx;
+            if (mask & bit) != 0 {
+                return Err(DijiangError {
+                    room: Some(room),
+                    operator_id: Some(ops[idx].id.clone()),
+                    ..DijiangError::simple(DijiangErrorCode::DuplicateLockedOperator)
+                });
+            }
+            mask |= bit;
         }
         Ok(mask)
     };
 
-    let c_mask_a = match ids_to_mask(&center_asgn.a) {
+    let c_mask_a = match ids_to_mask(RoomKey::ControlCenter, &center_asgn.a) {
         Ok(m) => m,
         Err(e) => return SolveOutput::err(e),
     };
-    let c_mask_b = match ids_to_mask(&center_asgn.b) {
+    let c_mask_b = match ids_to_mask(RoomKey::ControlCenter, &center_asgn.b) {
         Ok(m) => m,
         Err(e) => return SolveOutput::err(e),
     };
 
-    let sum_rec = |mut m: u64| -> f64 {
-        let mut s = 0.0;
-        while m != 0 {
-            let i = m.trailing_zeros() as usize;
-            m &= m - 1;
-            s += ops[i].center_recovery;
-        }
-        s
-    };
-
-    let timeline = Timeline::build(center_asgn.hour, sum_rec(c_mask_a), sum_rec(c_mask_b));
     let specs = build_room_specs(input.levels, input.mfg, input.grow);
-    let mut room_results = Vec::with_capacity(specs.len());
-    let mut clue_dist = None;
+    let mut parsed_rooms: Vec<(u64, u64, u8, Option<AssistPlanInternal>)> =
+        Vec::with_capacity(specs.len());
 
+    // Validate all room assignments and slot capacities BEFORE simulating.
     for spec in &specs {
         let asgn = input.assignments.iter().find(|a| a.room_key == spec.key);
-        let (crew_a, crew_b, h, ap) = if let Some(a) = asgn {
-            let ma = match ids_to_mask(&a.a) {
+        let parsed = if let Some(a) = asgn {
+            let max_slots = usize::from(spec.slots);
+            if a.a.len() > max_slots || a.b.len() > max_slots || a.a.len() + a.b.len() > 6 {
+                return SolveOutput::err(DijiangError {
+                    room: Some(spec.key),
+                    value: Some(a.a.len().max(a.b.len()) as u32),
+                    limit: Some(u32::from(spec.slots)),
+                    ..DijiangError::simple(DijiangErrorCode::LockExceedsSlots)
+                });
+            }
+            let ma = match ids_to_mask(spec.key, &a.a) {
                 Ok(m) => m,
                 Err(e) => return SolveOutput::err(e),
             };
-            let mb = match ids_to_mask(&a.b) {
+            let mb = match ids_to_mask(spec.key, &a.b) {
                 Ok(m) => m,
                 Err(e) => return SolveOutput::err(e),
             };
+            if ma.count_ones() as usize > max_slots
+                || mb.count_ones() as usize > max_slots
+                || (ma.count_ones() + mb.count_ones()) as usize > 6
+            {
+                return SolveOutput::err(DijiangError {
+                    room: Some(spec.key),
+                    value: Some(ma.count_ones().max(mb.count_ones())),
+                    limit: Some(u32::from(spec.slots)),
+                    ..DijiangError::simple(DijiangErrorCode::LockExceedsSlots)
+                });
+            }
             let assist_internal = if input.assist {
                 a.assist.as_ref().and_then(|ar| {
                     let on_a = ar.shift == "A";
@@ -502,6 +706,18 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
         } else {
             (0, 0, 12, None)
         };
+        parsed_rooms.push(parsed);
+    }
+
+    let timeline = Timeline::build(
+        center_asgn.hour,
+        sum_center_recovery(&ops, c_mask_a),
+        sum_center_recovery(&ops, c_mask_b),
+    );
+    let mut room_results = Vec::with_capacity(specs.len());
+    let mut clue_dist = None;
+
+    for (spec, (crew_a, crew_b, h, ap)) in specs.iter().zip(parsed_rooms) {
         let (rr, maybe_clue) = build_verified_room_result(
             &ops,
             spec,
@@ -521,7 +737,8 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
     }
 
     let center_result = build_center_result(&ops, c_mask_a, c_mask_b, &timeline);
-    let (verified, verification_notes) = verify_concrete_output(&center_result, &room_results);
+    let (verified, verification_notes) =
+        verify_concrete_output(&center_result, &room_results, center_slots);
     let production = build_production_summary(&room_results, input.levels, input.grow);
 
     SolveOutput {

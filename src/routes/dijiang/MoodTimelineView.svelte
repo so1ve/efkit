@@ -1,10 +1,10 @@
 <script lang="ts">
   import { clamp } from "#lib/utils/math";
+  import { sampleMoodCurveAt } from "#lib/domains/dijiang/mood";
   import type {
     DijiangCenterResult,
     DijiangMoodCurve,
     DijiangRoomResult,
-    MoodState,
     RoomKey,
   } from "#lib/domains/dijiang/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
@@ -25,33 +25,6 @@
 
   const LINE_COLORS = ["#0284c7", "#0d9488", "#4f46e5", "#d97706", "#dc2626", "#9333ea"];
   let hoverHour = $state<number | null>(null);
-
-  function sampleAt(curve: DijiangMoodCurve, t: number): { mood: number; state: MoodState } {
-    const pts = curve.keyframes;
-    if (!pts.length) return { mood: 1, state: "working" };
-    if (t <= pts[0].t) return { mood: pts[0].mood, state: pts[0].state };
-    if (t >= pts[pts.length - 1].t) {
-      const last = pts[pts.length - 1];
-      return { mood: last.mood, state: last.state };
-    }
-    for (let i = 1; i < pts.length; i++) {
-      if (t <= pts[i].t) {
-        const p0 = pts[i - 1];
-        const p1 = pts[i];
-        const dt = p1.t - p0.t;
-        const mood = dt < 1e-6 ? p1.mood : p0.mood + (p1.mood - p0.mood) * ((t - p0.t) / dt);
-        const state: MoodState =
-          Math.abs(t - p0.t) < 1e-3
-            ? p0.state
-            : p1.state === "assist" && Math.abs(t - p1.t) > 0.15
-              ? p0.state
-              : p1.state;
-        return { mood, state };
-      }
-    }
-    const last = pts[pts.length - 1];
-    return { mood: last.mood, state: last.state };
-  }
 
   const roomTabs = $derived([
     {
@@ -160,7 +133,7 @@
         {#if hoverHour !== null}
           <line x1={xOf(hoverHour)} y1={padT} x2={xOf(hoverHour)} y2={height - padB} stroke="var(--ink-muted)" stroke-width="1" />
           {#each active.curves as curve, idx (curve.operator_id)}
-            {const pt = $derived(sampleAt(curve, hoverHour))}
+            {const pt = $derived(sampleMoodCurveAt(curve, hoverHour))}
             <circle cx={xOf(hoverHour)} cy={yOf(pt.mood)} r="3.5" fill={LINE_COLORS[idx % LINE_COLORS.length]}>
               <title>{OPERATOR_META[curve.operator_id].name} {hoverHour.toFixed(2)}h {Math.round(pt.mood * 100)}% {formatMoodState(pt.state)}</title>
             </circle>
@@ -170,7 +143,7 @@
 
       <div class="mt-curve-legend">
         {#each active.curves as curve, idx (curve.operator_id)}
-          {const pt = $derived(hoverHour !== null ? sampleAt(curve, hoverHour) : null)}
+          {const pt = $derived(hoverHour !== null ? sampleMoodCurveAt(curve, hoverHour) : null)}
           <div
             class="mt-curve-chip tabular-nums"
             title={pt ? `${OPERATOR_META[curve.operator_id].name} ${formatMoodState(pt.state)}` : curve.burned_out ? formatMoodState("burnout") : undefined}

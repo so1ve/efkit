@@ -5,10 +5,17 @@ import {
 } from "#lib/domains/operators/operators.gen";
 import { clampInt } from "#lib/utils/math";
 import {
-  sanitizeDijiangConfig,
+  clampGrowAllocation,
+  defaultDijiangConfig,
+  hasDuplicateRoomLocks,
+  sanitizeCluePolicy,
+  sanitizeLocks,
   type Category,
   type DijiangConfig,
+  type FacilityLevels,
+  type GrowAllocation,
   type MfgKind,
+  type ObjectiveWeights,
   type RosterSolverEntry,
 } from "./types";
 
@@ -28,6 +35,14 @@ const CAT_MAP: Record<string, Category> = {
   grow: "grow",
   "培养": "grow",
 };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasFiniteNumber(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value);
+}
 
 function parseMfg(raw: unknown): [MfgKind, MfgKind] | null {
   if (raw === "1干员1武器") return ["op_exp", "wp_exp"];
@@ -58,22 +73,82 @@ function parsePriority(raw: unknown): Category[] | null {
   return out.length === 4 ? out : null;
 }
 
+function parseLevels(raw: unknown): FacilityLevels | null {
+  if (!isPlainObject(raw)) return null;
+  const hasAny =
+    hasFiniteNumber(raw.center) ||
+    hasFiniteNumber(raw.mfg1) ||
+    hasFiniteNumber(raw.mfg2) ||
+    hasFiniteNumber(raw.grow) ||
+    hasFiniteNumber(raw.guest);
+  if (!hasAny) return null;
+  const defaults = defaultDijiangConfig().levels;
+  return {
+    center: clampInt(raw.center, 1, 5, defaults.center),
+    mfg1: clampInt(raw.mfg1, 1, 3, defaults.mfg1),
+    mfg2: clampInt(raw.mfg2, 1, 3, defaults.mfg2),
+    grow: clampInt(raw.grow, 0, 3, defaults.grow),
+    guest: clampInt(raw.guest, 0, 3, defaults.guest),
+  };
+}
+
+function parseGrow(raw: unknown, maxPlots: number): GrowAllocation | null {
+  if (!isPlainObject(raw)) return null;
+  const rawCrystal = raw["晶植"] ?? raw.crystal;
+  const rawFungus = raw["菌类"] ?? raw.fungus;
+  const rawMineral = raw["矿物"] ?? raw.mineral;
+  if (
+    !hasFiniteNumber(rawCrystal) &&
+    !hasFiniteNumber(rawFungus) &&
+    !hasFiniteNumber(rawMineral)
+  ) {
+    return null;
+  }
+  return clampGrowAllocation(
+    {
+      crystal: clampInt(rawCrystal, 0, 9, 0),
+      fungus: clampInt(rawFungus, 0, 9, 0),
+      mineral: clampInt(rawMineral, 0, 9, 0),
+    },
+    maxPlots,
+  );
+}
+
+function parseWeights(raw: unknown): ObjectiveWeights | null {
+  if (!isPlainObject(raw)) return null;
+  const defaults = defaultDijiangConfig().weights;
+  const validNonNeg = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  if (
+    !validNonNeg(raw.clue) &&
+    !validNonNeg(raw.op_exp) &&
+    !validNonNeg(raw.wp_exp) &&
+    !validNonNeg(raw.grow)
+  ) {
+    return null;
+  }
+  return {
+    clue: validNonNeg(raw.clue) ? (raw.clue as number) : defaults.clue,
+    op_exp: validNonNeg(raw.op_exp) ? (raw.op_exp as number) : defaults.op_exp,
+    wp_exp: validNonNeg(raw.wp_exp) ? (raw.wp_exp as number) : defaults.wp_exp,
+    grow: validNonNeg(raw.grow) ? (raw.grow as number) : defaults.grow,
+  };
+}
+
 function normalizeOperators(list: unknown): RosterSolverEntry[] {
   if (!Array.isArray(list)) return [];
   const seen = new Set<OperatorId>();
   const out: RosterSolverEntry[] = [];
   for (const item of list) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const rec = item as Record<string, unknown>;
+    if (!isPlainObject(item)) continue;
     const id =
-      resolveOperatorId(typeof rec.id === "string" ? rec.id : undefined) ??
-      resolveOperatorId(typeof rec.charId === "string" ? rec.charId : undefined) ??
-      resolveOperatorId(typeof rec.name === "string" ? rec.name : undefined);
+      resolveOperatorId(typeof item.id === "string" ? item.id : undefined) ??
+      resolveOperatorId(typeof item.charId === "string" ? item.charId : undefined) ??
+      resolveOperatorId(typeof item.name === "string" ? item.name : undefined);
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const elite = clampInt(rec.elite, 0, 4, 4);
-    const nodes = Array.isArray(rec.latestSpaceshipSkillNodes)
-      ? rec.latestSpaceshipSkillNodes.filter(
+    const elite = clampInt(item.elite, 0, 4, 4);
+    const nodes = Array.isArray(item.latestSpaceshipSkillNodes)
+      ? item.latestSpaceshipSkillNodes.filter(
           (x): x is string => typeof x === "string" && x.length > 0,
         )
       : undefined;
@@ -86,6 +161,65 @@ function normalizeOperators(list: unknown): RosterSolverEntry[] {
     out.push(entry);
   }
   return out;
+}
+
+function extractConfigPatch(
+  source: Record<string, unknown>,
+  allowExtendedFields: boolean,
+): Partial<DijiangConfig> | null {
+  const patch: Partial<DijiangConfig> = {};
+
+  if (source.levels !== undefined) {
+    const levels = parseLevels(source.levels);
+    if (levels) patch.levels = levels;
+  }
+
+  if (source.mfg !== undefined) {
+    const mfg = parseMfg(source.mfg);
+    if (mfg) patch.mfg = mfg;
+  }
+
+  if (source.grow !== undefined) {
+    const maxPlots = patch.levels ? patch.levels.grow * 3 : 9;
+    const grow = parseGrow(source.grow, maxPlots);
+    if (grow) patch.grow = grow;
+  }
+
+  if (source.priority !== undefined) {
+    const priority = parsePriority(source.priority);
+    if (priority) patch.priority = priority;
+  }
+
+  if (typeof source.assist === "boolean") {
+    patch.assist = source.assist;
+  }
+
+  if (allowExtendedFields) {
+    if (source.objective === "lexicographic" || source.objective === "weighted") {
+      patch.objective = source.objective;
+    }
+    if (source.weights !== undefined) {
+      const weights = parseWeights(source.weights);
+      if (weights) patch.weights = weights;
+    }
+    if (isPlainObject(source.cluePolicy)) {
+      patch.cluePolicy = sanitizeCluePolicy(
+        source.cluePolicy,
+        defaultDijiangConfig().cluePolicy,
+      );
+    }
+    if (source.locks !== undefined) {
+      if (!Array.isArray(source.locks) || hasDuplicateRoomLocks(source.locks)) {
+        return null;
+      }
+      patch.locks = sanitizeLocks(
+        source.locks,
+        patch.levels ?? defaultDijiangConfig().levels,
+      );
+    }
+  }
+
+  return patch;
 }
 
 /**
@@ -105,89 +239,57 @@ export function parseRiicWebImport(raw: unknown): RiicImportResult | null {
     };
   }
 
-  if (!raw || typeof raw !== "object") return null;
-  const obj = raw as Record<string, unknown>;
+  if (!isPlainObject(raw)) return null;
+  if (raw.kind === "efkit-archive") return null;
+  if (!Array.isArray(raw.operators)) return null;
 
-  if (obj.kind === "efkit-archive") return null;
+  const operators = normalizeOperators(raw.operators);
+  if (raw.operators.length > 0 && operators.length === 0) {
+    return null;
+  }
 
   const hasTopLevelConfig =
-    obj.levels !== undefined ||
-    obj.mfg !== undefined ||
-    obj.grow !== undefined ||
-    obj.priority !== undefined ||
-    obj.cluePolicy !== undefined ||
-    obj.objective !== undefined ||
-    obj.weights !== undefined ||
-    obj.locks !== undefined;
+    raw.levels !== undefined ||
+    raw.mfg !== undefined ||
+    raw.grow !== undefined ||
+    raw.priority !== undefined ||
+    raw.cluePolicy !== undefined ||
+    raw.objective !== undefined ||
+    raw.weights !== undefined ||
+    raw.locks !== undefined ||
+    typeof raw.assist === "boolean";
 
-  if (Array.isArray(obj.operators) && (obj.version === 2 || hasTopLevelConfig)) {
-    const operators = normalizeOperators(obj.operators);
-    const normalizedObj: Record<string, unknown> = { ...obj };
-    const parsedMfg = parseMfg(obj.mfg);
-    if (parsedMfg) normalizedObj.mfg = parsedMfg;
-    const parsedPriority = parsePriority(obj.priority);
-    if (parsedPriority) normalizedObj.priority = parsedPriority;
-    const configPatch = sanitizeDijiangConfig(normalizedObj);
+  if (hasTopLevelConfig) {
+    const configPatch = extractConfigPatch(raw, true);
+    if (configPatch === null) return null;
+    const hasPatch = Object.keys(configPatch).length > 0;
+    if (operators.length === 0 && !hasPatch) return null;
     return {
-      operators,
-      configPatch,
-      summary: `已导入完整配置（${operators.length} 名干员）`,
+      ...(operators.length > 0 ? { operators } : {}),
+      ...(hasPatch ? { configPatch } : {}),
+      summary: hasPatch
+        ? `已导入完整配置（${operators.length} 名干员）`
+        : `已导入干员名册（${operators.length} 名干员）`,
     };
   }
 
-  if (Array.isArray(obj.operators)) {
-    const operators = normalizeOperators(obj.operators);
-    if (operators.length === 0 && obj.operators.length > 0) {
-      return null;
-    }
-
-    if (obj.options && typeof obj.options === "object" && !Array.isArray(obj.options)) {
-      const opt = obj.options as Record<string, unknown>;
-      const configPatch: Partial<DijiangConfig> = {};
-
-      const mfg = parseMfg(opt.mfg);
-      if (mfg) configPatch.mfg = mfg;
-
-      if (opt.levels && typeof opt.levels === "object" && !Array.isArray(opt.levels)) {
-        const lv = opt.levels as Record<string, unknown>;
-        configPatch.levels = {
-          center: clampInt(lv.center, 1, 5, 5),
-          mfg1: clampInt(lv.mfg1, 1, 3, 3),
-          mfg2: clampInt(lv.mfg2, 1, 3, 3),
-          grow: clampInt(lv.grow, 0, 3, 3),
-          guest: clampInt(lv.guest, 0, 3, 3),
-        };
-      }
-
-      if (opt.grow && typeof opt.grow === "object" && !Array.isArray(opt.grow)) {
-        const g = opt.grow as Record<string, unknown>;
-        configPatch.grow = {
-          crystal: clampInt(g["晶植"] ?? g.crystal, 0, 9, 9),
-          fungus: clampInt(g["菌类"] ?? g.fungus, 0, 9, 0),
-          mineral: clampInt(g["矿物"] ?? g.mineral, 0, 9, 0),
-        };
-      }
-
-      const priority = parsePriority(opt.priority);
-      if (priority) configPatch.priority = priority;
-
-      if (typeof opt.assist === "boolean") {
-        configPatch.assist = opt.assist;
-      }
-
-      return {
-        operators,
-        configPatch,
-        summary: `已兼容导入 RIIC-Web 存档（${operators.length} 名干员与设施配置）`,
-      };
-    }
-
-    if (operators.length === 0) return null;
+  if (isPlainObject(raw.options)) {
+    const configPatch = extractConfigPatch(raw.options, false);
+    if (configPatch === null) return null;
+    const hasPatch = Object.keys(configPatch).length > 0;
+    if (operators.length === 0 && !hasPatch) return null;
     return {
-      operators,
-      summary: `已导入干员名册（${operators.length} 名干员）`,
+      ...(operators.length > 0 ? { operators } : {}),
+      ...(hasPatch ? { configPatch } : {}),
+      summary: hasPatch
+        ? `已兼容导入 RIIC-Web 存档（${operators.length} 名干员与设施配置）`
+        : `已导入干员名册（${operators.length} 名干员）`,
     };
   }
 
-  return null;
+  if (operators.length === 0) return null;
+  return {
+    operators,
+    summary: `已导入干员名册（${operators.length} 名干员）`,
+  };
 }
