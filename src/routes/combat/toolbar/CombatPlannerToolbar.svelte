@@ -60,7 +60,7 @@
       <button
         type="button"
         data-testid="mobile-combat-config-toggle"
-        aria-label={`${showMobileConfig ? "收起" : "展开"}战斗场景与配装设置${conditionCount ? `，已开启${conditionCount}项条件` : ""}${combatStore.state.autoConsumables ? `，${CONSUMABLE_LABELS.auto}` : ""}`}
+        aria-label={`${showMobileConfig ? "收起" : "展开"}战斗场景与配装设置${conditionCount ? `，已开启${conditionCount}项条件` : ""}${combatStore.hasAutoConsumables ? `，${CONSUMABLE_LABELS.auto}` : ""}`}
         aria-expanded={showMobileConfig}
         class={["cpt-mob-toggle", showMobileConfig && "is-open"]}
         onclick={() => (showMobileConfig = !showMobileConfig)}
@@ -73,7 +73,7 @@
         <span>
           {SCENARIO_MODE_LABELS[combatStore.state.scenario]}{isFixedWindow ? ` ${activeWindowSec}s` : ""}{targetCount > 1 ? ` ${targetCount}目标` : ""}{#if conditionCount}<span class="cpt-conditions">{conditionCount}条件</span>{/if}
         </span>
-        {#if combatStore.state.autoConsumables}<span class="cpt-auto-marker">{CONSUMABLE_LABELS.auto}</span>{/if}
+        {#if combatStore.hasAutoConsumables}<span class="cpt-auto-marker">{CONSUMABLE_LABELS.auto}{combatStore.autoConsumableSlotCount < 8 ? ` ${combatStore.autoConsumableSlotCount}` : ""}</span>{/if}
         <span class={["cpt-chev", showMobileConfig && "is-open"]}><ChevronDown size={12} /></span>
       </button>
     </div>

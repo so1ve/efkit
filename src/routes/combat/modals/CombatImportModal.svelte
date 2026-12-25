@@ -13,7 +13,11 @@
     formatProgramBlueprint,
     formatProgramJson,
   } from "#lib/domains/combat/rotation-io/formatter";
-  import { parseRotationText } from "#lib/domains/combat/rotation-io/parser";
+  import {
+    parseRotationText,
+    resolveImportedPinnedMainControl,
+    resolveRotationImportSquad,
+  } from "#lib/domains/combat/rotation-io/parser";
   import type { CombatPlannerState } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
@@ -33,6 +37,7 @@
   let syncSquad = $state(true);
 
   const squad = $derived(combatStore.resolvedSquad);
+  const squadIds = $derived(squad.map((s) => s.operatorId));
   const mainControlOperatorId = $derived(combatStore.mainControlOperatorId);
   const currentProgram = $derived(
     combatStore.state.customProgram ?? combatStore.activeAutoSolution?.program ?? [],
@@ -49,22 +54,27 @@
     ),
   );
   const parsed = $derived(parseRotationText(text, squad, mainControlOperatorId));
+  const importPlan = $derived(resolveRotationImportSquad(parsed, squadIds, syncSquad));
+  const previewIds = $derived(
+    parsed.detectedSquad && parsed.detectedSquad.length > 0
+      ? parsed.detectedSquad
+      : parsed.mentionedOperators,
+  );
   const previewMembers = $derived(
-    parsed.mentionedOperators.length > 0
+    previewIds.length > 0
       ? buildSquadMemberPreviewsFromIds(
-          parsed.mentionedOperators.slice(0, 4),
+          previewIds.slice(0, 4),
           parsed.detectedMainControl ?? mainControlOperatorId,
           new Set(parsed.missingFromSquad),
         )
       : [],
   );
-  const canImport = $derived(parsed.program.length > 0 || Boolean(parsed.detectedSquad?.length));
-  const canSyncSquad = $derived(
-    (parsed.missingFromSquad.length > 0 ||
-      parsed.detectedSquad?.some((id, i) => id !== squad[i]?.operatorId)) &&
-      parsed.mentionedOperators.length >= 1 &&
-      parsed.mentionedOperators.length <= 4,
+  const hasImportContent = $derived(
+    parsed.program.length > 0 || Boolean(parsed.detectedSquad?.length),
   );
+  const missingOperators = $derived(importPlan.missingInstructionOperators);
+  const canImport = $derived(hasImportContent && missingOperators.length === 0);
+  const canSyncSquad = $derived(importPlan.canSyncSquad);
 
   function closeModal() {
     open = false;
@@ -83,33 +93,28 @@
   function handleImport() {
     if (!canImport) return;
     const prev = snapshotClone(combatStore.state);
-    let nextSquad: CombatPlannerState["squad"] = [...prev.squad] as CombatPlannerState["squad"];
+    const nextSquad = importPlan.targetSquad.map((id) =>
+      prev.squad.find((s) => s.operatorId === id) ??
+        createSlotUserInput(id, {
+          rosterEntry: prev.progressionSource === "roster" ? rosterStore.roster[id] : undefined,
+        }),
+    ) as CombatPlannerState["squad"];
 
-    if (canSyncSquad && syncSquad) {
-      const order = new Set([...parsed.mentionedOperators, ...prev.squad.map((s) => s.operatorId)]);
-      nextSquad = [...order].slice(0, 4).map((id) =>
-        prev.squad.find((s) => s.operatorId === id) ??
-          createSlotUserInput(id, {
-            rosterEntry: prev.progressionSource === "roster" ? rosterStore.roster[id] : undefined,
-          }),
-      ) as CombatPlannerState["squad"];
-    }
-
-    const reindexedProgram = parsed.program.map((inst) => {
-      const idx = nextSquad.findIndex((s) => s.operatorId === inst.operatorId);
-      return idx >= 0 ? { ...inst, slot: idx } : inst;
+    const reindexedProgram = importPlan.reindexedProgram;
+    const nextScenario = parsed.detectedScenario ?? prev.scenario;
+    const nextPinned = resolveImportedPinnedMainControl({
+      prevPinnedMainControl: prev.pinnedMainControl,
+      prevSquad: prev.squad.map((s) => s.operatorId),
+      nextSquad: nextSquad.map((s) => s.operatorId),
+      prevScenario: prev.scenario,
+      nextScenario,
+      activeMainControlId: mainControlOperatorId,
+      detectedMainControl: parsed.detectedMainControl,
     });
-    const detectedMainId = parsed.detectedMainControl ?? null;
-    const nextPinned =
-      detectedMainId && nextSquad.some((s) => s.operatorId === detectedMainId)
-        ? detectedMainId
-        : prev.pinnedMainControl && nextSquad.some((s) => s.operatorId === prev.pinnedMainControl)
-          ? prev.pinnedMainControl
-          : null;
 
     combatStore.replaceState({
       ...prev,
-      scenario: parsed.detectedScenario ?? prev.scenario,
+      scenario: nextScenario,
       pinnedMainControl: nextPinned,
       squad: nextSquad,
       customProgram: reindexedProgram,
@@ -159,7 +164,7 @@
       class="imp-textarea"
     ></textarea>
 
-    {#if canImport}
+    {#if hasImportContent}
       <div class="ef-subcard imp-preview">
         <div class="imp-preview-head">
           <span class="imp-preview-count">已识别 {parsed.program.length} 个操作步骤</span>
@@ -167,6 +172,13 @@
             <span class="imp-unparsed">忽略未识别词条: {parsed.unparsedTokens.join(", ")}</span>
           {/if}
         </div>
+        {#if parsed.warnings.length > 0}
+          <div class="imp-warnings" role="status">
+            {#each parsed.warnings as warning (warning)}
+              <span class="imp-unparsed">{warning}</span>
+            {/each}
+          </div>
+        {/if}
         <div class="imp-tokens">
           {#each parsed.program.slice(0, 28) as inst, idx (idx)}
             <span class="imp-token">#{idx + 1} {formatInstructionToken(inst)}</span>
@@ -190,6 +202,14 @@
         </span>
         <Switch checked={syncSquad} ariaLabel="同步编队与站位" onchange={(next) => (syncSquad = next)} />
       </label>
+    {/if}
+
+    {#if missingOperators.length > 0}
+      <div class="ef-banner ef-banner--danger" role="alert">
+        <span>
+          以下动作所属干员不在当前编队中，无法导入：<strong>{missingOperators.map((id) => OPERATOR_META[id].name).join("、")}</strong>{canSyncSquad && !syncSquad ? "（可开启上方「同步编队与站位」）" : ""}
+        </span>
+      </div>
     {/if}
 
     <div class="imp-foot">
@@ -220,6 +240,7 @@
   @media (min-width: 640px) { .imp-textarea { font-size: 0.75rem; } }
   .imp-preview { padding: 0.5rem; font-size: 0.75rem; }
   .imp-preview-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .imp-warnings { margin-top: 0.25rem; display: flex; flex-direction: column; gap: 0.125rem; }
   .imp-preview-count { font-weight: 600; color: var(--ink); }
   .imp-unparsed { font-size: 0.6875rem; color: var(--warn); }
   .imp-tokens { margin-top: 0.375rem; display: flex; flex-wrap: wrap; gap: 0.25rem; }

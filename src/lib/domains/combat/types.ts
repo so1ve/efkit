@@ -11,7 +11,9 @@ export type ProgressionSource = "roster" | "benchmark_01" | "benchmark_56" | "cu
 export type TargetCount = 1 | 2 | 3 | 4;
 export type SceneConditions = Pick<TargetConditions,
   "enemyAttacks" | "enableFinisher" | "targetBelowHalfHp" | "allowTargetKill" | "assumeOverheal"
->;
+> & {
+  pickupFootworkMs: number;
+};
 export type EnemyTargetConfig = Omit<TargetInput, "conditions"> & { conditions: SceneConditions };
 export type GearOverrideSource = "locked" | "auto";
 
@@ -37,9 +39,9 @@ export interface SlotUserInput {
   suitOverride: string | null;
   equipOverrides: [string | null, string | null, string | null, string | null];
   tacticalItemId: string | null;
-  tacticalItemLocked: boolean;
+  tacticalItemAuto: boolean;
   prebattlePotionId: string | null;
-  prebattlePotionLocked: boolean;
+  prebattlePotionAuto: boolean;
   extraAtkPct: number;
   extraElemDmg: number;
   extraCritRate: number;
@@ -67,7 +69,6 @@ export interface CombatPlannerState {
   activeTier: TierKey;
   progressionSource: ProgressionSource;
   gearScope: GearScope;
-  autoConsumables: boolean;
   pinnedMainControl: OperatorId | null;
   squad: [SlotUserInput, SlotUserInput, SlotUserInput, SlotUserInput];
   target: EnemyTargetConfig;

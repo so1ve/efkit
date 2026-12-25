@@ -54,6 +54,7 @@ export function disposeCombatWorker(reason = "战斗求解线程已释放"): voi
 export function invalidateCombatWorkerForWasm(version: number): void {
   if (version <= wasmVersion) return;
   wasmVersion = version;
+  solveSeq += 1;
   disposeCombatWorker("WASM 模块已热更新");
 }
 
@@ -123,8 +124,15 @@ export function solveCombatAsync(
     if (seq !== solveSeq || isStale?.()) return null;
     const tStart = performance.now();
     const handle = getCombatWorker();
-    const { response, wasmElapsedMs } = await handle.rpc.solve(req);
+    let result: { response: CombatSolveResponse; wasmElapsedMs: number };
+    try {
+      result = await handle.rpc.solve(req);
+    } catch (err) {
+      if (seq !== solveSeq || isStale?.()) return null;
+      throw err;
+    }
     if (seq !== solveSeq || isStale?.()) return null;
+    const { response, wasmElapsedMs } = result;
     const totalElapsedMs = Math.round((performance.now() - tStart) * 10) / 10;
     return {
       response,

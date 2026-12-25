@@ -42,7 +42,7 @@ export interface StepOperationGuide {
 }
 
 export interface LitComboPrompt {
-  stepIndex: number;
+  stepIndex: number | null;
   slot: number;
   operatorId: OperatorId;
   slotNumber: number;
@@ -133,6 +133,12 @@ export function buildStepOperationGuide(
       };
     case "ultimate_p2":
       return { ...base, beats: [makeBeat({ label: "二段", keyToken: String(slotNumber), impactFrac: 0.35, motion: "ult_burst", isHeavyFinal: true, poiseHit: 20 })] };
+    case "switch_controller":
+      return {
+        ...base,
+        isOnFieldMain: true,
+        beats: [makeBeat({ label: "切主控", keyToken: `切${slotNumber}`, impactFrac: 0.4, motion: "micro_cancel", damageWeight: 0 })],
+      };
     case "hold":
     case "pickup":
       return {
@@ -153,13 +159,30 @@ export function buildChainOperationGuide(chain: PlaybackChainStage): {
 } {
   const opMeta = getCombatOperator(chain.operatorId);
   const stageNum = Math.max(1, chain.stageIndex);
+  const label = chain.isFinisher
+    ? "失衡处决"
+    : chain.isAerial
+      ? (chain.isFinalStrike ? `空射${stageNum}发 重击` : `空射${stageNum}发`)
+      : chain.isFinalStrike
+        ? `第${stageNum}段 重击`
+        : chain.isEnhancedForm
+          ? `强普${stageNum}段`
+          : `普攻${stageNum}段`;
+  const keyToken = chain.isFinisher
+    ? "处"
+    : chain.isAerial
+      ? (chain.isFinalStrike ? "空重" : "空")
+      : chain.isFinalStrike
+        ? "重"
+        : "A";
+  const isHeavy = chain.isFinalStrike || chain.isFinisher;
   const beat = makeBeat({
     segmentNumber: stageNum,
-    label: chain.isFinalStrike ? `第${stageNum}段 重击` : `普攻${stageNum}段`,
-    keyToken: chain.isFinalStrike ? "重" : "A",
+    label,
+    keyToken,
     impactFrac: 0.55,
-    motion: chain.isFinalStrike ? "heavy_strike" : "light_slash",
-    isHeavyFinal: chain.isFinalStrike,
+    motion: isHeavy ? "heavy_strike" : "light_slash",
+    isHeavyFinal: isHeavy,
   });
   return {
     operation: {
@@ -167,7 +190,7 @@ export function buildChainOperationGuide(chain: PlaybackChainStage): {
       operatorId: chain.operatorId,
       isOnFieldMain: true,
       weaponType: opMeta?.weaponType ?? 1,
-      actionElement: chain.isEnhancedForm ? (opMeta?.element ?? "Physical") : "Physical",
+      actionElement: chain.isEnhancedForm || chain.isAerial ? (opMeta?.element ?? "Physical") : "Physical",
       attackSegmentCount: chain.totalStages,
       beats: [beat],
     },
@@ -187,6 +210,7 @@ function resolveCueKeyToken(
     case "plunge": return { key: "下落", category: "heavy", actionTag: "下落" };
     case "hold": return { key: "等", category: "wait", actionTag: actionLabel };
     case "pickup": return { key: "拾取", category: "move", actionTag: "拾取" };
+    case "switch_controller": return { key: `切${slotNumber}`, category: "move", actionTag: "切主控" };
     case "battle": return { key: String(slotNumber), category: "skill", actionTag: "战技" };
   }
 }
@@ -200,11 +224,20 @@ export function buildRecentKeyTokens(
   for (const c of window.chains) {
     if (c.startElapsedMs > timeMs) break;
     if (timeMs - c.startElapsedMs > 9000) continue;
+    const isHeavy = c.isFinalStrike || c.isFinisher;
+    const key = c.isFinisher ? "处" : c.isAerial ? (c.isFinalStrike ? "空重" : "空") : c.isFinalStrike ? "重" : "A";
+    const actionTag = c.isFinisher
+      ? "处决"
+      : c.isAerial
+        ? (c.isFinalStrike ? "空射重击" : `空${Math.max(1, c.stageIndex)}`)
+        : c.isFinalStrike
+          ? "重击"
+          : `A${Math.max(1, c.stageIndex)}`;
     tokens.push({
-      key: c.isFinalStrike ? "重" : "A",
-      category: c.isFinalStrike ? "heavy" : "attack",
+      key,
+      category: isHeavy ? "heavy" : "attack",
       operatorId: c.operatorId,
-      actionTag: c.isFinalStrike ? "重击" : `A${Math.max(1, c.stageIndex)}`,
+      actionTag,
       slotNumber: c.slot + 1,
       timeSec: c.startElapsedMs / 1000,
       isLatest: false,
@@ -233,7 +266,6 @@ export function buildRecentKeyTokens(
 
 export function buildLitComboPrompts(
   activeStep: SimulatedTimelineStep | null,
-  prevStep: SimulatedTimelineStep | null,
   stepProgress: number,
   kf: PlaybackHudKeyframe | null,
   window: PlaybackWindow,
@@ -265,7 +297,7 @@ export function buildLitComboPrompts(
       (s) => !s.blockedReason && s.timeStart >= timeSec - 0.05 && s.action === "combo" && s.operatorId === p.operatorId,
     );
     return {
-      stepIndex: nextCombo?.index ?? prevStep?.index ?? 0,
+      stepIndex: nextCombo?.index ?? null,
       slot: p.slot,
       operatorId: p.operatorId,
       slotNumber: p.slot + 1,

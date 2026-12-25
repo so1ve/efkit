@@ -7,9 +7,9 @@
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
   import {
     getCombatCatalog,
-    getCombatOperator,
     PROGRESSION_SOURCE_LABELS,
   } from "#lib/domains/combat/catalog";
+  import { resolveValidRosterWeaponId } from "#lib/domains/combat/loadout";
   import {
     ELITE_MAX_LEVEL,
     ELITE_MIN_LEVEL,
@@ -54,7 +54,6 @@
   const activeIdx = $derived(slotIndex ?? 0);
   const resolved = $derived(combatStore.resolvedSquad[activeIdx]);
   const operatorLabel = $derived(OPERATOR_META[resolved.operatorId].name);
-  const op = $derived(getCombatOperator(resolved.operatorId));
   const weapon = $derived(getCombatCatalog().weapons[resolved.weaponId]);
   const rosterEntry = $derived(rosterStore.getEntry(resolved.operatorId));
   const masteryReport = $derived(
@@ -97,8 +96,7 @@
 
   function syncFromRoster() {
     if (!rosterEntry?.owned) return;
-    const rWpn = rosterEntry.weaponId ? getCombatCatalog().weapons[rosterEntry.weaponId] : undefined;
-    const validWpn = rWpn && op && rWpn.weaponType === op.weaponType ? rWpn.id : undefined;
+    const validWpn = resolveValidRosterWeaponId(resolved.operatorId, rosterEntry);
     combatStore.updateSlot(
       activeIdx,
       {

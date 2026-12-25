@@ -1,15 +1,24 @@
 import { OPERATOR_ID, resolveOperatorId, type OperatorId } from "#lib/domains/operators/operators.gen";
 import { clamp, clampInt } from "#lib/utils/math";
 import { getCombatCatalog, getEquipById, getPrebattlePotionById, getTacticalItemById, isCombatCatalogLoaded, type CombatCatalog } from "./catalog";
-import { clearAllSlotOverrides, createSlotUserInput, toPlainSlotLoadoutInput, toSolverSlotInput, weaponRanksFromRefine } from "./loadout";
+import { clearAllSlotOverrides, createSlotUserInput, hasAutoConsumables, resolveValidRosterWeaponId, toPlainSlotLoadoutInput, toSolverSlotInput, weaponRanksFromRefine } from "./loadout";
 import { getCombatPresets, isCombatPresetsLoaded } from "./presets";
 import type {
   CombatPlannerState, CombatReplayRequest, CombatRosterEntry, CombatSolveRequest,
   CombatTablesRequest, CueConditionKind, DerivedMovePolicyMode, EnemyTargetConfig,
   GearScope, HoldKind, InstructionActionKind, ProgramInstruction, ProgressionSource,
   ResolvedSlotLoadout, RoleIntent, ScenarioMode, SceneConditions, SectionKind, SlotLoadoutInput,
-  SlotUserInput, TargetCount, TierKey, TierSolutionReport,
+  SlotRoleReport, SlotUserInput, TargetCount, TierKey, TierSolutionReport,
 } from "./types";
+
+export const EXTRA_STAT_BOUNDS = {
+  extraAtkPct: { min: -50, max: 500 },
+  extraElemDmg: { min: -50, max: 500 },
+  extraCritRate: { min: -50, max: 100 },
+  extraCritDmg: { min: -50, max: 500 },
+  extraUltCharge: { min: -50, max: 300 },
+  extraArtsIntensity: { min: 0, max: 1000 },
+} as const;
 
 const DEFAULT_PRESET_ID = "cryst_si_last_rite";
 const ROLES = new Set<RoleIntent>(["auto", "primary_core", "sub_core", "pure_support"]);
@@ -18,7 +27,7 @@ const TIERS = new Set<TierKey>(["easy", "standard", "limit"]);
 const SOURCES = new Set<ProgressionSource>(["roster", "benchmark_01", "benchmark_56", "custom"]);
 const SCOPES = new Set<GearScope>(["keep_weapons", "weapons_and_equips", "locked_only"]);
 const POLICIES = new Set<DerivedMovePolicyMode>(["auto", "prefer", "once_per_round", "forbid"]);
-const ACTIONS = new Set<InstructionActionKind>(["battle", "combo", "ultimate", "ultimate_p2", "plunge", "pickup", "hold"]);
+const ACTIONS = new Set<InstructionActionKind>(["battle", "combo", "ultimate", "ultimate_p2", "plunge", "pickup", "switch_controller", "hold"]);
 const CUES = new Set<CueConditionKind>(["on_ready", "after_final_strike", "at_inflict_stacks", "at_break_stacks", "inside_field", "after_p2_open", "immediate"]);
 const HOLDS = new Set<HoldKind>(["max_stacks", "pool_settle", "custom_duration"]);
 const SECTIONS = new Set<SectionKind>(["opener", "charge_loop", "charge_tail", "burst_payoff"]);
@@ -26,6 +35,8 @@ const SECTIONS = new Set<SectionKind>(["opener", "charge_loop", "charge_tail", "
 const inSet = <T extends string>(set: ReadonlySet<T>, v: unknown, fb: T): T => (typeof v === "string" && set.has(v as T) ? (v as T) : fb);
 const finiteOr = (v: unknown, fb: number) => (typeof v === "number" && Number.isFinite(v) ? v : fb);
 const optStr = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+export const DEFAULT_PICKUP_FOOTWORK_MS = 1100;
 
 export function sanitizeTargetCount(raw: unknown): TargetCount {
   const n = Math.round(Number(raw));
@@ -40,7 +51,19 @@ export function sanitizeConditions(raw?: unknown): SceneConditions {
     targetBelowHalfHp: flags.targetBelowHalfHp === true,
     allowTargetKill: flags.allowTargetKill === true,
     assumeOverheal: flags.assumeOverheal === true,
+    pickupFootworkMs: clampInt(flags.pickupFootworkMs, 0, 5000, DEFAULT_PICKUP_FOOTWORK_MS),
   };
+}
+
+export function countActiveSceneConditions(conditions: SceneConditions): number {
+  return (
+    Number(conditions.enemyAttacks) +
+    Number(conditions.enableFinisher) +
+    Number(conditions.targetBelowHalfHp) +
+    Number(conditions.allowTargetKill) +
+    Number(conditions.assumeOverheal) +
+    Number(conditions.pickupFootworkMs !== DEFAULT_PICKUP_FOOTWORK_MS)
+  );
 }
 
 export function resolveTargetForEnemy(enemyId?: string, prev?: Partial<EnemyTargetConfig>): EnemyTargetConfig {
@@ -62,16 +85,21 @@ export function applyProgressionSourceToSquad(
   squad: CombatPlannerState["squad"],
   source: ProgressionSource,
   roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
+  opts?: { materializeRosterWeapon?: boolean },
 ): CombatPlannerState["squad"] {
   if (source === "custom") return squad.map((s) => ({ ...s })) as CombatPlannerState["squad"];
   if (source === "roster") {
     return squad.map((slot) => {
       const r = roster?.[slot.operatorId];
       if (!r?.owned) return { ...slot };
+      const rosterWeapon = opts?.materializeRosterWeapon && slot.weaponOverride === null
+        ? resolveValidRosterWeaponId(slot.operatorId, r)
+        : null;
       return {
         ...slot, elite: clampInt(r.elite, 0, 4, slot.elite), level: clampInt(r.level, 1, 90, slot.level),
         skillLevels: [0, 1, 2, 3].map((k) => clampInt(r.skills[k], 1, 12, slot.skillLevels[k])) as [number, number, number, number],
         weaponLevel: clampInt(r.weaponLevel, 1, 90, slot.weaponLevel),
+        ...(rosterWeapon ? { weaponOverride: rosterWeapon } : {}),
       };
     }) as CombatPlannerState["squad"];
   }
@@ -112,11 +140,17 @@ export function buildCombatSolveRequest(
   options?: { pinCurrentProgram?: boolean },
 ): CombatSolveRequest {
   const workingSquad = applyProgressionSourceToSquad(state.squad, state.progressionSource, roster);
+  const useRosterWeapons = state.progressionSource === "roster" && Boolean(roster);
   return {
-    squad: workingSquad.map((slot) => toSolverSlotInput(slot, state.autoConsumables)),
+    squad: workingSquad.map((slot) =>
+      toSolverSlotInput(
+        slot,
+        useRosterWeapons ? resolveValidRosterWeaponId(slot.operatorId, roster?.[slot.operatorId]) : null,
+      ),
+    ),
     target: buildTargetInput(state.target),
     scenario: state.scenario, timedSeconds: effectiveWindowSeconds(state), gearScope: state.gearScope,
-    autoConsumables: state.autoConsumables,
+    autoConsumables: hasAutoConsumables(workingSquad),
     pinnedMainControl: state.pinnedMainControl,
     derivedPolicies: Object.entries(state.derivedPolicies)
       .filter(([, m]) => m && m !== "auto")
@@ -137,13 +171,15 @@ export function buildCombatReplayRequest(
     mainControlOperatorId?: OperatorId;
     program: ProgramInstruction[];
     autoSolution?: TierSolutionReport | null;
+    resolvedRoles?: readonly SlotRoleReport[];
   },
 ): CombatReplayRequest {
   const auto = opts.autoSolution;
+  const roles = opts.resolvedRoles?.length ? opts.resolvedRoles : auto?.resolvedRoles;
   return {
     ...buildExecBase(state, opts),
     tier: state.activeTier,
-    resolvedRoles: auto?.resolvedRoles.map((role) => role.resolved),
+    resolvedRoles: roles?.length ? roles.map((role) => role.resolved) : undefined,
     benchmarkProgram: auto?.feasible ? auto.program : undefined,
   };
 }
@@ -162,7 +198,7 @@ export function createDefaultCombatState(roster?: Readonly<Partial<Record<Operat
     : [createSlotUserInput(OPERATOR_ID.si), createSlotUserInput(OPERATOR_ID.last_rite), createSlotUserInput(OPERATOR_ID.tangtang), createSlotUserInput(OPERATOR_ID.arcane)];
   return {
     version: 10, presetId: preset?.id ?? DEFAULT_PRESET_ID, scenario: "sustained", hotBurstSeconds: 20, timedSeconds: 45,
-    activeTier: "standard", progressionSource: "benchmark_01", gearScope: "keep_weapons", autoConsumables: false,
+    activeTier: "standard", progressionSource: "benchmark_01", gearScope: "keep_weapons",
     pinnedMainControl: null,
     squad, target: defaultTargetConfig(), derivedPolicies: {}, customProgram: null,
   };
@@ -181,16 +217,29 @@ function sanitizeConsumableId(raw: unknown, lookup: (id: string) => unknown): st
   return id && (!isCombatCatalogLoaded() || lookup(id)) ? id : null;
 }
 
-function sanitizeConsumables(slot: Record<string, unknown> | SlotUserInput, autoConsumables: boolean) {
-  const tacticalItemId = sanitizeConsumableId(slot.tacticalItemId, getTacticalItemById);
-  const prebattlePotionId = sanitizeConsumableId(slot.prebattlePotionId, getPrebattlePotionById);
-  const locked = (flag: unknown, id: string | null) =>
-    (autoConsumables || id !== null) && (typeof flag === "boolean" ? flag : id !== null);
+function sanitizeConsumables(slot: Record<string, unknown> | SlotUserInput, legacyAutoConsumables = false) {
+  const rawTactical = sanitizeConsumableId(slot.tacticalItemId, getTacticalItemById);
+  const rawPotion = sanitizeConsumableId(slot.prebattlePotionId, getPrebattlePotionById);
+  const resolveAuto = (autoFlag: unknown, legacyLocked: unknown, rawId: string | null) => {
+    if (typeof autoFlag === "boolean") return autoFlag;
+    if (!legacyAutoConsumables) return false;
+    return typeof legacyLocked === "boolean" ? !legacyLocked : rawId === null;
+  };
+  const tacticalItemAuto = resolveAuto(
+    "tacticalItemAuto" in slot ? slot.tacticalItemAuto : undefined,
+    "tacticalItemLocked" in slot ? slot.tacticalItemLocked : undefined,
+    rawTactical,
+  );
+  const prebattlePotionAuto = resolveAuto(
+    "prebattlePotionAuto" in slot ? slot.prebattlePotionAuto : undefined,
+    "prebattlePotionLocked" in slot ? slot.prebattlePotionLocked : undefined,
+    rawPotion,
+  );
   return {
-    tacticalItemId,
-    tacticalItemLocked: locked(slot.tacticalItemLocked, tacticalItemId),
-    prebattlePotionId,
-    prebattlePotionLocked: locked(slot.prebattlePotionLocked, prebattlePotionId),
+    tacticalItemId: tacticalItemAuto ? null : rawTactical,
+    tacticalItemAuto,
+    prebattlePotionId: prebattlePotionAuto ? null : rawPotion,
+    prebattlePotionAuto,
   };
 }
 
@@ -201,17 +250,30 @@ export function sanitizeProgram(raw: unknown, squad: readonly Pick<SlotUserInput
     if (!item || typeof item !== "object") continue;
     const r = item as Record<string, unknown>;
     if (typeof r.action !== "string" || !ACTIONS.has(r.action as InstructionActionKind)) continue;
+    const action = r.action as InstructionActionKind;
     const opId = resolveOperatorId(optStr(r.operatorId));
     if (!opId) continue;
     const slot = squad.findIndex((s) => s.operatorId === opId);
     const formId = optStr(r.formId) ?? undefined;
-    const holdKind = typeof r.holdKind === "string" && HOLDS.has(r.holdKind as HoldKind) ? (r.holdKind as HoldKind) : undefined;
+    const rawHoldKind = typeof r.holdKind === "string" ? r.holdKind : undefined;
+    const holdKind: HoldKind | undefined =
+      action !== "hold"
+        ? undefined
+        : rawHoldKind && HOLDS.has(rawHoldKind as HoldKind)
+          ? (rawHoldKind as HoldKind)
+          : "custom_duration";
+    const holdMs =
+      action === "hold" && holdKind === "custom_duration"
+        ? clampInt(r.holdMs, 100, 20000, 1500)
+        : typeof r.holdMs === "number"
+          ? clampInt(r.holdMs, 100, 20000, 1500)
+          : undefined;
     out.push({
       slot: slot >= 0 ? slot : clampInt(r.slot, 0, 3, 0),
       operatorId: opId,
-      action: r.action as InstructionActionKind, ...(formId ? { formId } : {}),
+      action, ...(formId ? { formId } : {}),
       cue: inSet(CUES, r.cue, "on_ready"), cueValue: clampInt(r.cueValue, 0, 255, 0),
-      ...(holdKind ? { holdKind } : {}), ...(typeof r.holdMs === "number" ? { holdMs: clampInt(r.holdMs, 100, 20000, 1500) } : {}),
+      ...(holdKind ? { holdKind } : {}), ...(holdMs !== undefined ? { holdMs } : {}),
       section: inSet(SECTIONS, r.section, "charge_loop"), loopRound: clampInt(r.loopRound, 0, 255, 0),
     });
   }
@@ -224,7 +286,7 @@ export function sanitizeCombatState(raw: unknown, roster?: Readonly<Partial<Reco
   const rec = raw as Record<string, unknown>;
   if (rec.version !== undefined && rec.version !== 10) return fb;
 
-  const autoConsumables = rec.autoConsumables === true;
+  const legacyAutoConsumables = rec.autoConsumables === true;
   const catalog = isCombatCatalogLoaded() ? getCombatCatalog() : null;
   const rawSquad = Array.isArray(rec.squad) && rec.squad.length === 4 ? rec.squad : null;
   const squad = (
@@ -247,10 +309,13 @@ export function sanitizeCombatState(raw: unknown, roster?: Readonly<Partial<Reco
             equipForge: clampInt(s.equipForge, 0, 3, 3) as 0 | 1 | 2 | 3,
             roleIntent: inSet(ROLES, s.roleIntent, "auto"),
             ...validateOverrides(optStr(s.weaponOverride), optStr(s.suitOverride), [0, 1, 2, 3].map((k) => optStr(eqOv[k])), catalog),
-            ...sanitizeConsumables(s, autoConsumables),
-            extraAtkPct: finiteOr(s.extraAtkPct, 0), extraElemDmg: finiteOr(s.extraElemDmg, 0),
-            extraCritRate: finiteOr(s.extraCritRate, 0), extraCritDmg: finiteOr(s.extraCritDmg, 0),
-            extraUltCharge: finiteOr(s.extraUltCharge, 0), extraArtsIntensity: finiteOr(s.extraArtsIntensity, 0),
+            ...sanitizeConsumables(s, legacyAutoConsumables),
+            extraAtkPct: clamp(finiteOr(s.extraAtkPct, 0), EXTRA_STAT_BOUNDS.extraAtkPct.min, EXTRA_STAT_BOUNDS.extraAtkPct.max),
+            extraElemDmg: clamp(finiteOr(s.extraElemDmg, 0), EXTRA_STAT_BOUNDS.extraElemDmg.min, EXTRA_STAT_BOUNDS.extraElemDmg.max),
+            extraCritRate: clamp(finiteOr(s.extraCritRate, 0), EXTRA_STAT_BOUNDS.extraCritRate.min, EXTRA_STAT_BOUNDS.extraCritRate.max),
+            extraCritDmg: clamp(finiteOr(s.extraCritDmg, 0), EXTRA_STAT_BOUNDS.extraCritDmg.min, EXTRA_STAT_BOUNDS.extraCritDmg.max),
+            extraUltCharge: clamp(finiteOr(s.extraUltCharge, 0), EXTRA_STAT_BOUNDS.extraUltCharge.min, EXTRA_STAT_BOUNDS.extraUltCharge.max),
+            extraArtsIntensity: clamp(finiteOr(s.extraArtsIntensity, 0), EXTRA_STAT_BOUNDS.extraArtsIntensity.min, EXTRA_STAT_BOUNDS.extraArtsIntensity.max),
           };
         })
       : fb.squad
@@ -272,7 +337,6 @@ export function sanitizeCombatState(raw: unknown, roster?: Readonly<Partial<Reco
     scenario: inSet(SCENARIOS, rec.scenario, "sustained"), hotBurstSeconds: clampInt(rec.hotBurstSeconds, 3, 300, 20), timedSeconds: clampInt(rec.timedSeconds, 3, 300, 45),
     activeTier: inSet(TIERS, rec.activeTier, "standard"), progressionSource: inSet(SOURCES, rec.progressionSource, "benchmark_01"),
     gearScope: inSet(SCOPES, rec.gearScope, "keep_weapons"),
-    autoConsumables,
     pinnedMainControl: pinId && squad.some((s) => s.operatorId === pinId) ? pinId : null,
     squad,
     target: {
@@ -292,11 +356,11 @@ export function hydrateCombatStateWithCatalog(state: CombatPlannerState, _roster
   let changed = false;
   const squad = state.squad.map((slot) => {
     const next = validateOverrides(slot.weaponOverride, slot.suitOverride, slot.equipOverrides, catalog);
-    const consumables = sanitizeConsumables(slot, state.autoConsumables);
+    const consumables = sanitizeConsumables(slot);
     if (next.weaponOverride !== slot.weaponOverride || next.suitOverride !== slot.suitOverride ||
         next.equipOverrides.some((v, i) => v !== slot.equipOverrides[i]) ||
         consumables.tacticalItemId !== slot.tacticalItemId || consumables.prebattlePotionId !== slot.prebattlePotionId ||
-        consumables.tacticalItemLocked !== slot.tacticalItemLocked || consumables.prebattlePotionLocked !== slot.prebattlePotionLocked) {
+        consumables.tacticalItemAuto !== slot.tacticalItemAuto || consumables.prebattlePotionAuto !== slot.prebattlePotionAuto) {
       changed = true;
       return { ...slot, ...next, ...consumables };
     }
@@ -326,7 +390,7 @@ export function summarizeCombatOverrides(state: CombatPlannerState) {
 
 export function resetCombatOverridesToAuto(state: CombatPlannerState): CombatPlannerState {
   return {
-    ...state, pinnedMainControl: null, autoConsumables: false,
+    ...state, pinnedMainControl: null,
     squad: state.squad.map(clearAllSlotOverrides) as CombatPlannerState["squad"],
     derivedPolicies: {}, customProgram: null,
   };

@@ -507,6 +507,7 @@ const BATTLE_SUB1_FORM_IDS = new Set([
   "si_ink_open",
   "si_ink_close",
   "argent_flow_benting",
+  "purrchena_headbutt",
 ]);
 
 export function resolveCueSkillIcon(
@@ -541,6 +542,7 @@ export function resolveCueSkillIcon(
         return "/images/skills/icon_attackskillbig_down.png";
       case "attack":
       case "pickup":
+      case "switch_controller":
       case "hold":
         return op.skills.attack.icon;
       case "battle":
@@ -574,6 +576,7 @@ export function resolveCueSkillIcon(
     case "ultimate_p2":
       return ultSubIcon();
     case "pickup":
+    case "switch_controller":
     case "hold":
       return op.skills.attack.icon;
     case "battle": {

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { clampInt } from "#lib/utils/math";
   import type { PotentialLadderRowReport } from "#lib/domains/combat/api.gen";
-  import { weaponRanksFromRefine } from "#lib/domains/combat/loadout";
-  import type { SlotUserInput } from "#lib/domains/combat/types";
+  import { decomposeWeaponRanks, weaponRanksForPotential } from "#lib/domains/combat/loadout";
+  import type { ResolvedSlotLoadout, SlotUserInput } from "#lib/domains/combat/types";
   import { formatPotentialLadderLabel, formatPotentialLadderNote } from "#lib/i18n/combat-reports";
   import { EMPTY_CELL, formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
@@ -13,19 +13,29 @@
     rows,
     metricBasis,
     activeSlotIdx,
+    focusSlot,
   }: {
     rows: readonly PotentialLadderRowReport[];
     metricBasis: MetricBasis;
     activeSlotIdx: number;
+    focusSlot: ResolvedSlotLoadout;
   } = $props();
 
   const store = useCombatUi().store;
+  const curWeaponRanks = $derived(decomposeWeaponRanks(focusSlot.weaponRanks).ranks);
   const ladder = $derived(rows.map((row, index) => {
     const previous = rows[index - 1]?.personalDamage;
     const stepGainPct = metricBasis === "team"
       ? row.stepGainPct
       : previous > 0 ? ((row.personalDamage - previous) / previous) * 100 : 0;
-    return { ...row, stepGainPct };
+    const rowRanks = weaponRanksForPotential(clampInt(row.refine - 1, 0, 5, 0), curWeaponRanks);
+    const isCurrent =
+      row.isCurrent &&
+      focusSlot.potential === row.potential &&
+      rowRanks[0] === curWeaponRanks[0] &&
+      rowRanks[1] === curWeaponRanks[1] &&
+      rowRanks[2] === curWeaponRanks[2];
+    return { ...row, stepGainPct, rowRanks, isCurrent };
   }));
   const maxBar = $derived(
     Math.max(
@@ -36,9 +46,9 @@
     ),
   );
 
-  function applyPotential(p: PotentialLadderRowReport) {
+  function applyPotential(p: PotentialLadderRowReport & { rowRanks: [number, number, number] }) {
     const clampedPot = clampInt(p.potential, 0, 5, 0) as SlotUserInput["potential"];
-    store.applyTablePotential(activeSlotIdx, clampedPot, weaponRanksFromRefine(p.refine));
+    store.applyTablePotential(activeSlotIdx, clampedPot, p.rowRanks);
   }
 </script>
 

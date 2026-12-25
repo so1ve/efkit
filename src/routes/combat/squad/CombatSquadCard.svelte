@@ -3,7 +3,7 @@
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
+  import { CONSUMABLE_EDITOR_LABELS, CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
   import { useCombatUi } from "../context";
@@ -130,19 +130,28 @@
     onOpenFineTune={() => ui.openFineTune(slotIndex)}
   />
 
-  {#if equipped.tacticalItem || equipped.prebattlePotion}
+  {#if equipped.tacticalItem || equipped.prebattlePotion || equipped.tacticalItemAuto || equipped.prebattlePotionAuto}
     <div class="csc-consumables">
-      {#each [{ item: equipped.tacticalItem, source: equipped.tacticalItemSource }, { item: equipped.prebattlePotion, source: equipped.prebattlePotionSource }] as { item, source } (item?.id)}
-        {#if item}
+      {#each [
+        { kind: "tactical" as const, item: equipped.tacticalItem, isAuto: equipped.tacticalItemAuto },
+        { kind: "potion" as const, item: equipped.prebattlePotion, isAuto: equipped.prebattlePotionAuto },
+      ] as entry (entry.kind)}
+        {#if entry.item || entry.isAuto}
           <button
             type="button"
-            class={["csc-consumable", source === "auto" && "is-auto"]}
-            title={`${item.name} / ${source === "auto" ? CONSUMABLE_LABELS.autoRecommended : CONSUMABLE_LABELS.locked}`}
+            class={["csc-consumable", entry.isAuto && "is-auto"]}
+            title={entry.item
+              ? `${entry.item.name} / ${entry.isAuto ? CONSUMABLE_LABELS.autoRecommended : CONSUMABLE_LABELS.locked}`
+              : `${CONSUMABLE_EDITOR_LABELS[entry.kind].label} / ${CONSUMABLE_EDITOR_LABELS[entry.kind].autoEmpty}`}
             onclick={() => ui.openFineTune(slotIndex)}
           >
-            <EnhancedImg picture={getItemPicture(item.icon)} class="csc-consumable-img" />
-            <span>{item.name}</span>
-            {#if source === "auto"}<Sparkles size={9} />{:else}<Lock size={9} />{/if}
+            {#if entry.item}
+              <EnhancedImg picture={getItemPicture(entry.item.icon)} class="csc-consumable-img" />
+              <span>{entry.item.name}</span>
+            {:else}
+              <span>{CONSUMABLE_EDITOR_LABELS[entry.kind].shortLabel} {combatStore.activeSolution && !combatStore.isSolving ? CONSUMABLE_LABELS.autoNoneShort : CONSUMABLE_LABELS.autoPending}</span>
+            {/if}
+            {#if entry.isAuto}<Sparkles size={9} />{:else}<Lock size={9} />{/if}
           </button>
         {/if}
       {/each}

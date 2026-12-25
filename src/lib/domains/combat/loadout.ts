@@ -1,6 +1,6 @@
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import { clamp, clampInt } from "#lib/utils/math";
-import { getCombatOperator, getEquipsByPart, isCombatCatalogLoaded, type AttrKey, type CombatT4Equip } from "./catalog";
+import { getCombatCatalog, getCombatOperator, getEquipsByPart, isCombatCatalogLoaded, type AttrKey, type CombatT4Equip } from "./catalog";
 import type {
   CombatRosterEntry, GearOverrideSource, ResolvedSlotLoadout, RoleIntent,
   SlotGearChoice, SlotLoadoutInput, SlotUserInput,
@@ -112,6 +112,17 @@ export function createNeutralWeaponId(opId: OperatorId): string {
   return op ? (op.recommendedWeapons[0] ?? op.defaultWeaponId ?? "") : "";
 }
 
+export function resolveValidRosterWeaponId(
+  operatorId: OperatorId,
+  rosterEntry?: CombatRosterEntry | null,
+): string | null {
+  if (!rosterEntry?.owned || !rosterEntry.weaponId) return null;
+  if (!isCombatCatalogLoaded()) return rosterEntry.weaponId;
+  const op = getCombatOperator(operatorId);
+  const wpn = getCombatCatalog().weapons[rosterEntry.weaponId];
+  return op && wpn && wpn.weaponType === op.weaponType ? wpn.id : null;
+}
+
 export function createNeutralEquipIds(opId: OperatorId): [string, string, string, string] {
   const op = getCombatOperator(opId);
   return op ? pickEquipsByAttrs(op.mainAttr, op.subAttr, null, false) : ["", "", "", ""];
@@ -146,28 +157,47 @@ export function createSlotUserInput(
     roleIntent: opts?.roleIntent ?? "auto",
     weaponOverride: opts?.weaponOverride ?? null, suitOverride: opts?.suitOverride ?? null,
     equipOverrides: opts?.equipOverrides ? [...opts.equipOverrides] : [null, null, null, null],
-    tacticalItemId: null, tacticalItemLocked: false,
-    prebattlePotionId: null, prebattlePotionLocked: false,
+    tacticalItemId: null, tacticalItemAuto: false,
+    prebattlePotionId: null, prebattlePotionAuto: false,
     extraAtkPct: 0, extraElemDmg: 0, extraCritRate: 0, extraCritDmg: 0, extraUltCharge: 0, extraArtsIntensity: 0,
   };
 }
 
+export function countAutoConsumableSlots(squad: readonly SlotUserInput[]): number {
+  let count = 0;
+  for (const slot of squad) {
+    if (slot.tacticalItemAuto) count += 1;
+    if (slot.prebattlePotionAuto) count += 1;
+  }
+  return count;
+}
+
+export function hasAutoConsumables(squad: readonly SlotUserInput[]): boolean {
+  return squad.some((slot) => slot.tacticalItemAuto || slot.prebattlePotionAuto);
+}
+
 function buildResolvedCore(
   slot: SlotUserInput,
-  autoConsumables: boolean,
   solverChoice?: SlotGearChoice | null,
+  defaultWeaponId?: string | null,
 ): SlotLoadoutInput & { operatorId: OperatorId } {
-  const { weaponOverride, suitOverride, equipOverrides, tacticalItemId, prebattlePotionId, ...rest } = slot;
-  const tactical = autoConsumables && !slot.tacticalItemLocked ? solverChoice?.tacticalItemId : tacticalItemId;
-  const potion = autoConsumables && !slot.prebattlePotionLocked ? solverChoice?.prebattlePotionId : prebattlePotionId;
-  const fbWeapon = createNeutralWeaponId(slot.operatorId);
+  const {
+    weaponOverride, suitOverride, equipOverrides,
+    tacticalItemId, tacticalItemAuto, prebattlePotionId, prebattlePotionAuto,
+    ...rest
+  } = slot;
+  const tactical = tacticalItemAuto ? solverChoice?.tacticalItemId : tacticalItemId;
+  const potion = prebattlePotionAuto ? solverChoice?.prebattlePotionId : prebattlePotionId;
+  const fbWeapon = defaultWeaponId || createNeutralWeaponId(slot.operatorId);
   const fbEquips = suitOverride && suitOverride !== "__scatter__"
     ? pickRecommendedEquipSetForSuit(slot, suitOverride)
     : createNeutralEquipIds(slot.operatorId);
   return {
     ...rest,
     ...(tactical != null ? { tacticalItemId: tactical } : {}),
+    tacticalItemLocked: !tacticalItemAuto,
     ...(potion != null ? { prebattlePotionId: potion } : {}),
+    prebattlePotionLocked: !prebattlePotionAuto,
     skillLevels: [...slot.skillLevels], weaponRanks: [...slot.weaponRanks],
     weaponId: weaponOverride ?? solverChoice?.weaponId ?? fbWeapon,
     equipIds: [0, 1, 2, 3].map((i) => equipOverrides[i] ?? solverChoice?.equipIds[i] ?? fbEquips[i]) as [string, string, string, string],
@@ -177,8 +207,11 @@ function buildResolvedCore(
   };
 }
 
-export function toSolverSlotInput(slot: SlotUserInput, autoConsumables = false): SlotLoadoutInput {
-  return buildResolvedCore(slot, autoConsumables);
+export function toSolverSlotInput(
+  slot: SlotUserInput,
+  defaultWeaponId?: string | null,
+): SlotLoadoutInput {
+  return buildResolvedCore(slot, null, defaultWeaponId);
 }
 
 export function toPlainSlotLoadoutInput(s: ResolvedSlotLoadout | SlotLoadoutInput): SlotLoadoutInput {
@@ -189,15 +222,19 @@ export function toPlainSlotLoadoutInput(s: ResolvedSlotLoadout | SlotLoadoutInpu
   return s;
 }
 
-function resolveSlotLoadout(slot: SlotUserInput, solverChoice: SlotGearChoice | undefined, autoConsumables: boolean): ResolvedSlotLoadout {
+function resolveSlotLoadout(
+  slot: SlotUserInput,
+  solverChoice: SlotGearChoice | undefined,
+  defaultWeaponId?: string | null,
+): ResolvedSlotLoadout {
   const src = (v: string | null): GearOverrideSource => (v !== null ? "locked" : "auto");
   return {
-    ...buildResolvedCore(slot, autoConsumables, solverChoice),
+    ...buildResolvedCore(slot, solverChoice, defaultWeaponId),
     weaponSource: src(slot.weaponOverride),
     suitSource: src(slot.suitOverride),
     equipSources: [src(slot.equipOverrides[0]), src(slot.equipOverrides[1]), src(slot.equipOverrides[2]), src(slot.equipOverrides[3])],
-    tacticalItemSource: slot.tacticalItemLocked || (!autoConsumables && slot.tacticalItemId !== null) ? "locked" : "auto",
-    prebattlePotionSource: slot.prebattlePotionLocked || (!autoConsumables && slot.prebattlePotionId !== null) ? "locked" : "auto",
+    tacticalItemSource: slot.tacticalItemAuto ? "auto" : "locked",
+    prebattlePotionSource: slot.prebattlePotionAuto ? "auto" : "locked",
     userInput: slot,
   };
 }
@@ -205,33 +242,36 @@ function resolveSlotLoadout(slot: SlotUserInput, solverChoice: SlotGearChoice | 
 export function resolveSquadLoadout(
   squad: readonly SlotUserInput[],
   solverLoadout?: readonly SlotGearChoice[] | null,
-  autoConsumables = false,
+  rosterForWeaponFallback?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
 ): [ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout] {
   return squad.map((slot, idx) => {
     const choice = solverLoadout?.find(
       (c) => c.slot === idx && c.operatorId === slot.operatorId,
     );
-    return resolveSlotLoadout(slot, choice, autoConsumables);
+    const rosterWeaponId = rosterForWeaponFallback
+      ? resolveValidRosterWeaponId(slot.operatorId, rosterForWeaponFallback[slot.operatorId])
+      : null;
+    return resolveSlotLoadout(slot, choice, rosterWeaponId);
   }) as [ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout];
 }
 
-export function lockResolvedIntoUserInput(slot: SlotUserInput, resolved: ResolvedSlotLoadout, autoConsumables = false): SlotUserInput {
+export function lockResolvedIntoUserInput(slot: SlotUserInput, resolved: ResolvedSlotLoadout): SlotUserInput {
   return {
     ...slot,
     weaponOverride: resolved.weaponId || slot.weaponOverride,
     equipOverrides: [0, 1, 2, 3].map((i) => resolved.equipIds[i] || slot.equipOverrides[i]) as [string | null, string | null, string | null, string | null],
     tacticalItemId: resolved.tacticalItemId ?? null,
-    tacticalItemLocked: autoConsumables || resolved.tacticalItemId != null,
+    tacticalItemAuto: false,
     prebattlePotionId: resolved.prebattlePotionId ?? null,
-    prebattlePotionLocked: autoConsumables || resolved.prebattlePotionId != null,
+    prebattlePotionAuto: false,
   };
 }
 
 export function clearAllSlotOverrides(slot: SlotUserInput): SlotUserInput {
   return {
     ...slot, roleIntent: "auto", weaponOverride: null, suitOverride: null, equipOverrides: [null, null, null, null],
-    tacticalItemId: null, tacticalItemLocked: false,
-    prebattlePotionId: null, prebattlePotionLocked: false,
+    tacticalItemId: null, tacticalItemAuto: false,
+    prebattlePotionId: null, prebattlePotionAuto: false,
   };
 }
 

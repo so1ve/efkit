@@ -25,6 +25,7 @@ function formatActionToken(inst: ProgramInstruction): string {
     return `停手${sec}s`;
   }
   const opName = resolveOperatorName(inst.operatorId);
+  if (inst.action === "switch_controller") return `${opName}切主控`;
   if (inst.action === "plunge") return `${opName}下落`;
   if (inst.action === "pickup") return `${opName}拾取`;
   if (inst.action === "ultimate_p2") return `${opName}二段`;
@@ -54,6 +55,8 @@ function formatActionToken(inst: ProgramInstruction): string {
       return `${opName}开天`;
     case "argent_flow_benting":
       return `${opName}奔霆`;
+    case "purrchena_headbutt":
+      return `${opName}头槌`;
     default:
       return `${opName}战技`;
   }
@@ -64,6 +67,9 @@ export function formatInstructionToken(inst: ProgramInstruction): string {
   if (inst.cue === "on_ready" && inst.action !== "hold") return action;
   if (inst.cue === "at_inflict_stacks") return `${action}@附着${inst.cueValue}层`;
   if (inst.cue === "at_break_stacks") return `${action}@破防${inst.cueValue}层`;
+  if (inst.cue === "after_final_strike" && inst.cueValue >= 2) {
+    return `${action}@重击${inst.cueValue}次后`;
+  }
   return `${action}@${CUE_SUFFIXES[inst.cue]}`;
 }
 

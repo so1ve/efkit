@@ -4,7 +4,7 @@
   import type { SlotChargeReport, TierSolutionReport } from "#lib/domains/combat/api.gen";
   import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import { RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
-  import { formatChargeMargin, formatChargeStatus } from "#lib/i18n/combat-reports";
+  import { formatChargeMargin, formatChargeStatus, formatLimitingCast } from "#lib/i18n/combat-reports";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { EMPTY_CELL } from "#lib/utils/format";
@@ -58,6 +58,7 @@
               {:else}
                 <span class="ctt-mreq">
                   需 <strong class="font-display-num">{(ch.requiredEff * 100).toFixed(1)}%</strong>
+                  {#if ch.limitingCast.kind !== "none"}<small class="ctt-lim">({formatLimitingCast(ch.limitingCast)})</small>{/if}
                   / 面板 <strong class="font-display-num">{(ch.actualEff * 100).toFixed(1)}%</strong>
                 </span>
                 {#if ch.status === "deficit"}
@@ -69,7 +70,7 @@
             </div>
           </div>
           <div class="ctt-mgrid">
-            <span>能量 <strong>{Math.round(ch.ultCost)}</strong></span>
+            <span>能量 <strong>{Math.round(ch.ultCost)}{#if ch.ultCasts > 1} <small class="ctt-casts">(×{ch.ultCasts}大)</small>{/if}</strong></span>
             <span>耗技 <strong>{ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL}</strong></span>
             <span>战技 <strong>+{ch.baseFromBattle.toFixed(1)}</strong></span>
             <span>连携 <strong>+{ch.baseFromCombo.toFixed(1)}</strong></span>
@@ -109,7 +110,9 @@
                   <span class="ctt-role">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
                 </div>
               </td>
-              <td class="r ctt-semi">{Math.round(ch.ultCost)}</td>
+              <td class="r ctt-semi">
+                {Math.round(ch.ultCost)}{#if ch.ultCasts > 1}<small class="ctt-casts"> (×{ch.ultCasts}大)</small>{/if}
+              </td>
               <td class="r ctt-sec">{ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : "不吃耗技"}</td>
               <td class="r ctt-sec">+{ch.baseFromBattle.toFixed(1)}</td>
               <td class="r ctt-sec">+{ch.baseFromCombo.toFixed(1)}</td>
@@ -117,7 +120,18 @@
                 {talentEnergy(ch) > 0 ? `+${talentEnergy(ch).toFixed(1)}` : "0.0"}
                 {@render itemEnergy(ch, CONSUMABLE_LABELS.chargeBadge)}
               </td>
-              <td class="r ctt-big font-display-num">{ch.status === "no_target" || ch.status === "unreachable" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`}</td>
+              <td class="r">
+                {#if ch.status === "no_target" || ch.status === "unreachable"}
+                  <span class="ctt-big font-display-num">{EMPTY_CELL}</span>
+                {:else}
+                  <div class="ctt-req-cell">
+                    <span class="ctt-big font-display-num">{(ch.requiredEff * 100).toFixed(1)}%</span>
+                    {#if ch.limitingCast.kind !== "none"}
+                      <small class="ctt-lim">{formatLimitingCast(ch.limitingCast)}</small>
+                    {/if}
+                  </div>
+                {/if}
+              </td>
               <td class="r ctt-big font-display-num">{(ch.actualEff * 100).toFixed(1)}%</td>
               <td class="r">
                 {#if ch.status === "no_target"}
@@ -163,6 +177,9 @@
   .ctt-semi { font-weight: 600; color: var(--ink); }
   .ctt-sec { color: var(--ink-secondary); }
   .ctt-big { font-size: 0.875rem; font-weight: 700; color: var(--ink); }
+  .ctt-casts { font-size: 0.656rem; font-weight: 700; color: var(--auto); }
+  .ctt-req-cell { display: inline-flex; flex-direction: column; align-items: flex-end; line-height: 1.2; }
+  .ctt-lim { font-size: 0.625rem; font-weight: 500; color: var(--ink-muted); }
   .ctt-status { display: inline-flex; align-items: center; justify-content: flex-end; gap: 0.25rem; font-weight: 600; }
   .ctt-status.is-danger { font-weight: 700; color: var(--danger); }
   .ctt-status.is-warn { color: var(--warn); }

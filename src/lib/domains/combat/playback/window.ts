@@ -156,7 +156,11 @@ export function cueToSimulatedStep(
     ultPctAfter: cue.ultPctAfter,
     section: cue.section,
     loopRound: cue.loopRound,
-    cueBadge: formatCueHint(cue.cueHintKey, cue.cueHintSec),
+    cueBadge: formatCueHint(cue.cueHintKey, cue.cueHintSec, {
+      operatorId,
+      action: cue.action,
+      formId: cue.formId,
+    }),
     enemyBadges: cue.enemyBadges.map(formatEnemyBadge),
     coveredBuffs: cue.coveredBuffs.map(formatBuffKey),
     ...(cue.blockedReason

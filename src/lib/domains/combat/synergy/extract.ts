@@ -168,7 +168,12 @@ function resolveTriggerSource(
     comboCue.slot,
     comboCue.operatorId,
   );
-  const trigger = opening?.trigger ?? roleBySlot.get(comboCue.slot)?.comboTrigger;
+  const comboLinkage =
+    comboCue.linkage?.kind === "combo_from_trigger" ? comboCue.linkage : undefined;
+  const trigger =
+    comboLinkage?.trigger ??
+    opening?.trigger ??
+    roleBySlot.get(comboCue.slot)?.comboTrigger;
   const catOp = getCombatOperator(comboOpId);
   const stanceBadge = panelBySlot.get(comboCue.slot)?.stanceBadge;
   const activeStanceLabel = stanceBadge ? ROLE_BADGE_LABELS[stanceBadge] : null;
@@ -176,7 +181,21 @@ function resolveTriggerSource(
     ? COMBO_TRIGGER_LABELS[trigger]
     : resolveInterpolatedTriggerHint(catOp, undefined, activeStanceLabel);
   const openMs = opening?.openedElapsedMs ?? comboCue.pressElapsedMs;
-  const sourceSlot = comboCue.comboSourceSlot;
+  const sourceSlot = comboLinkage?.sourceSlot ?? comboCue.comboSourceSlot;
+  if (comboLinkage?.sourceProgramIndex != null) {
+    const srcCue = solution.cues.find(
+      (c) => c.programIndex === comboLinkage.sourceProgramIndex,
+    );
+    if (srcCue) {
+      return {
+        fromSlot: srcCue.slot,
+        fromOperatorId: resolveSlotOperatorId(squad, srcCue.slot, srcCue.operatorId),
+        sourceAction: shortActionLabel(srcCue),
+        reason,
+        hasRuntimePromptReason: true,
+      };
+    }
+  }
   if (trigger && isFinalStrikeComboTrigger(trigger)) {
     const ctrlSlot = sourceSlot ?? opening?.controllerSlot ?? solution.mainControlSlot;
     return {
@@ -498,7 +517,9 @@ export function extractSquadSynergyFacts(
       activeNonIdleSlots += 1;
     }
 
-    if (!reactiveOnly) {
+    const openedCount = openingCountBySlot.get(slot) ?? 0;
+
+    if (!reactiveOnly || openedCount > 0 || comboCasts > 0) {
       eligibleComboSlots += 1;
       if (comboCasts > 0) triggeredEligibleSlots += 1;
     }
@@ -513,7 +534,15 @@ export function extractSquadSynergyFacts(
         reason: `整轮 0 战技 / 0 连携 / 0 终结（未参与循环）。连携条件：${hint}`,
       });
     } else if (comboCasts === 0) {
-      if (reactiveOnly) {
+      if (openedCount > 0) {
+        comboStatus = "unmet";
+        unmetTriggers.push({
+          slot,
+          operatorId: s.operatorId,
+          kind: "unused_prompt",
+          reason: `轴内曾亮起 ${openedCount} 次连携窗口，但受当前排轴节奏或收益权衡未编入`,
+        });
+      } else if (reactiveOnly) {
         comboStatus = "reactive_hit";
         unmetTriggers.push({
           slot,
@@ -523,15 +552,11 @@ export function extractSquadSynergyFacts(
         });
       } else {
         comboStatus = "unmet";
-        const openedCount = openingCountBySlot.get(slot) ?? 0;
         unmetTriggers.push({
           slot,
           operatorId: s.operatorId,
-          kind: openedCount > 0 ? "unused_prompt" : "missing_prereq",
-          reason:
-            openedCount > 0
-              ? `轴内曾亮起 ${openedCount} 次连携窗口，但受当前排轴节奏或收益权衡未编入`
-              : hint,
+          kind: "missing_prereq",
+          reason: hint,
         });
       }
     }

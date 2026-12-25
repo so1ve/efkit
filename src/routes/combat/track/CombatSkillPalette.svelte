@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Clock, Layers, Package } from "@lucide/svelte";
+  import { ArrowLeftRight, Clock, Layers, Package } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { HoldKind, InstructionActionKind } from "#lib/domains/combat/api.gen";
@@ -25,12 +25,15 @@
     "liino_cancel",
     "arcane_detonate",
     "mimino_cancel",
+    "purrchena_headbutt",
     "si_ink_close",
   ]);
+  const isEditLocked = $derived(store.isCustomReplayStale);
 
   function chipTone(action: InstructionActionKind, formId?: string): string {
     if (action === "ultimate" || action === "ultimate_p2") return "is-ult";
     if (action === "combo") return "is-combo";
+    if (action === "switch_controller") return "is-switch";
     if (action === "plunge" || action === "pickup" || (formId && SPEC_FORM_IDS.has(formId))) {
       return "is-spec";
     }
@@ -39,22 +42,24 @@
   }
 
   function insertMove(operatorId: OperatorId, action: InstructionActionKind, formId?: string) {
-    ui.selectedStepIndex = store.insertInstruction({
+    const next = store.insertInstruction({
       operatorId,
       action,
       formId,
       afterProgramIndex: ui.selectedStepIndex,
     });
+    if (next != null) ui.selectedStepIndex = next;
   }
 
   function insertHold(holdKind: HoldKind, holdMs?: number) {
-    ui.selectedStepIndex = store.insertInstruction({
+    const next = store.insertInstruction({
       operatorId: mainControlOperatorId,
       action: "hold",
       holdKind,
       holdMs,
       afterProgramIndex: ui.selectedStepIndex,
     });
+    if (next != null) ui.selectedStepIndex = next;
   }
 </script>
 
@@ -73,6 +78,7 @@
           {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(slot.operatorId, m.action, m.formId)))}
           <button
             type="button"
+            disabled={isEditLocked}
             class={["csp-chip", chipTone(m.action, m.formId)]}
             title="插入 {opLabel} {m.label}（主控普攻与重击会自动补齐）"
             {@attach efDraggable({
@@ -89,6 +95,8 @@
           >
             {#if m.action === "pickup"}
               <Package size={13} />
+            {:else if m.action === "switch_controller"}
+              <ArrowLeftRight size={12} />
             {:else}
               <EnhancedImg picture={iconPic} alt="" class="csp-chip-ic" />
             {/if}
@@ -102,6 +110,7 @@
   <div class="csp-holds">
     <button
       type="button"
+      disabled={isEditLocked}
       class="csp-hold-btn"
       title="刻意憋技能直到敌方叠满 4 层法术附着或破防"
       onclick={() => insertHold("max_stacks")}
@@ -111,6 +120,7 @@
     {#if hasDamagePool}
       <button
         type="button"
+        disabled={isEditLocked}
         class="csp-hold-btn is-pool"
         title="等待当前真伤记录池自然到期结算"
         onclick={() => insertHold("pool_settle")}
@@ -120,6 +130,7 @@
     {/if}
     <button
       type="button"
+      disabled={isEditLocked}
       class="csp-hold-btn"
       title="插入自定义停手等待节点"
       onclick={() => insertHold("custom_duration", 1500)}
@@ -158,6 +169,7 @@
   .csp-chip:hover { filter: brightness(1.1); }
   .csp-chip.is-ult { border-color: #d8b11e; background: #211f19; color: #f7db5a; }
   .csp-chip.is-combo { border-color: #26966b; background: #172821; color: #6ee7b7; }
+  .csp-chip.is-switch { border-color: var(--accent); background: #232018; color: var(--accent-bright); }
   .csp-chip.is-spec { border-color: #b55e28; background: #281c16; color: #fdba74; }
   .csp-chip.is-wait { border-style: dashed; border-color: var(--border-strong); background: var(--surface-subtle); color: var(--ink-secondary); }
   .csp-chip :global(.csp-chip-ic) { width: 1rem; height: 1rem; object-fit: contain; pointer-events: none; }

@@ -8,9 +8,9 @@
   import SelectMenu, { type SelectOption } from "#lib/components/ui/SelectMenu.svelte";
   import type { ScenarioMode } from "#lib/domains/combat/api.gen";
   import { getCombatCatalog, SCENARIO_MODE_LABELS } from "#lib/domains/combat/catalog";
-  import { sanitizeConditions } from "#lib/domains/combat/state";
+  import { DEFAULT_PICKUP_FOOTWORK_MS, sanitizeConditions } from "#lib/domains/combat/state";
   import type { TargetCount } from "#lib/domains/combat/types";
-  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getEnemyPicture } from "#lib/utils/assets/enemies";
   import { clampInt } from "#lib/utils/math";
@@ -40,6 +40,7 @@
 
   const ui = useCombatUi();
   let editingTimed = $state<string | null>(null);
+  let editingFootwork = $state<string | null>(null);
   let mainCtrlOpen = $state(false);
 
   const stacked = $derived(layout === "stacked");
@@ -72,6 +73,11 @@
     isHotBurst ? combatStore.state.hotBurstSeconds : combatStore.state.timedSeconds,
   );
   const timedValue = $derived(editingTimed ?? String(activeWindowSeconds));
+  const pickupFootworkMs = $derived(
+    combatStore.state.target.conditions.pickupFootworkMs ?? DEFAULT_PICKUP_FOOTWORK_MS,
+  );
+  const footworkValue = $derived(editingFootwork ?? String(pickupFootworkMs));
+  const footworkHint = `${OPERATOR_META[OPERATOR_ID.kay].name}武器/蜜饼与多利影子主控触碰耗时`;
 
   function setActiveWindowSeconds(next: number) {
     if (isHotBurst) {
@@ -94,6 +100,25 @@
     const clamped = clampInt(editingTimed, 3, 300, activeWindowSeconds);
     if (clamped !== activeWindowSeconds) setActiveWindowSeconds(clamped);
     editingTimed = null;
+  }
+
+  function setPickupFootworkMs(next: number) {
+    combatStore.patchTarget({ conditions: { pickupFootworkMs: next } });
+  }
+
+  function onFootworkInput(raw: string) {
+    editingFootwork = raw;
+    const parsed = Number(raw);
+    if (raw.trim() !== "" && Number.isFinite(parsed) && parsed >= 0 && parsed <= 5000) {
+      setPickupFootworkMs(Math.round(parsed));
+    }
+  }
+
+  function commitFootwork() {
+    if (editingFootwork === null) return;
+    const clamped = clampInt(editingFootwork, 0, 5000, pickupFootworkMs);
+    if (clamped !== pickupFootworkMs) setPickupFootworkMs(clamped);
+    editingFootwork = null;
   }
 </script>
 
@@ -202,9 +227,35 @@
             />
           </label>
         {/each}
+        <label class="seb-condition seb-condition--num">
+          <span>走位拾取耗时<small>{footworkHint}</small></span>
+          <span class="seb-footwork-ctrl">
+            <span class="seb-ms-box">
+              <input
+                type="number"
+                min="0"
+                max="5000"
+                step="1"
+                aria-label="走位拾取耗时"
+                value={footworkValue}
+                oninput={(e) => onFootworkInput((e.currentTarget as HTMLInputElement).value)}
+                onblur={commitFootwork}
+                onkeydown={(e) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }}
+              />
+              <small>ms</small>
+            </span>
+          </span>
+        </label>
         {#if conditionCount}
           <div class="seb-reset">
-            <button type="button" class="ef-btn ef-btn--sm" onclick={() => combatStore.patchTarget({ conditions: sanitizeConditions() })}>
+            <button
+              type="button"
+              class="ef-btn ef-btn--sm"
+              onclick={() => {
+                editingFootwork = null;
+                combatStore.patchTarget({ conditions: sanitizeConditions() });
+              }}
+            >
               重置
             </button>
           </div>
@@ -276,8 +327,19 @@
   }
   .seb-condition:hover, .seb-condition:focus-within { background: var(--surface-subtle); }
   .seb-condition small { display: block; color: var(--ink-secondary); font-size: 0.6875rem; font-weight: 400; }
-  .seb-condition input { width: 1rem; height: 1rem; flex-shrink: 0; accent-color: var(--accent); cursor: pointer; }
-  .seb-condition input:focus-visible, .seb-conditions-btn:focus-visible, .seb-reset button:focus-visible {
+  .seb-condition input[type="checkbox"] { width: 1rem; height: 1rem; flex-shrink: 0; accent-color: var(--accent); cursor: pointer; }
+  .seb-condition--num { cursor: default; }
+  .seb-footwork-ctrl { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.25rem; }
+  .seb-ms-box {
+    display: inline-flex; height: 1.75rem; width: 4.85rem; align-items: center; justify-content: space-between;
+    border-radius: 4px; border: 1px solid var(--border-strong); background: var(--surface); padding: 0 0.375rem;
+  }
+  .seb-ms-box input {
+    width: 3rem; border: 0; background: transparent; text-align: right;
+    font-family: var(--font-display); font-size: 0.75rem; font-weight: 700; color: var(--ink); outline: none;
+  }
+  .seb-ms-box small { display: inline; font-size: 0.656rem; font-weight: 500; color: var(--ink-muted); }
+  .seb-condition input[type="checkbox"]:focus-visible, .seb-ms-box:focus-within, .seb-conditions-btn:focus-visible, .seb-reset button:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 2px;
   }
   .seb-reset { display: flex; justify-content: flex-end; border-top: 1px solid var(--border-subtle); padding: 0.375rem 0.5rem 0; }

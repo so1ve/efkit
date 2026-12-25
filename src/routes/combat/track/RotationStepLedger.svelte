@@ -3,8 +3,17 @@
   import type { CueInstructionReport } from "#lib/domains/combat/api.gen";
   import { formatSpBars, SECTION_KIND_LABELS } from "#lib/domains/combat/catalog";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
-  import { formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-keys";
-  import { formatCoverageWarning, formatMoveBlockReason } from "#lib/i18n/combat-reports";
+  import { formatCueActionLabel } from "#lib/i18n/combat-keys";
+  import {
+    formatCoverageWarning,
+    formatCueWaitPill,
+    formatMoveBlockReason,
+    formatOrbEffectiveNote,
+    formatOrbTopTag,
+    formatStanceCapsuleWing,
+    isStanceCapsuleOp,
+    shouldShowCueWaitPill,
+  } from "#lib/i18n/combat-reports";
   import { EMPTY_CELL, formatWan } from "#lib/utils/format";
 
   let {
@@ -16,6 +25,14 @@
     selectedStepIndex: number | null;
     onSelectStep: (programIndex: number) => void;
   } = $props();
+
+  function formatLedgerNote(c: CueInstructionReport): string {
+    if (isStanceCapsuleOp(c.playerOp)) {
+      const wing = formatStanceCapsuleWing(c.playerOp);
+      return `[${wing.badge}] ${wing.directive}`;
+    }
+    return formatOrbEffectiveNote(c);
+  }
 </script>
 
 <section class="ef-panel ef-panel--clip">
@@ -23,7 +40,9 @@
     {#each cues as c (`m-cue-${c.programIndex}`)}
       {const isSel = $derived(selectedStepIndex === c.programIndex)}
       {const actLabel = $derived(formatCueActionLabel(c.operatorId, c.action, c.actionKey, c.variantKey).actionLabel)}
-      {const hintText = $derived(formatCueHint(c.cueHintKey, c.cueHintSec))}
+      {const hintText = $derived(formatLedgerNote(c))}
+      {const topTag = $derived(formatOrbTopTag(c))}
+      {const waitPill = $derived(shouldShowCueWaitPill(c) && c.waitBefore ? formatCueWaitPill(c.waitBefore) : null)}
       <button type="button" class={["rsl-mcard", isSel && "is-sel"]} onclick={() => onSelectStep(c.programIndex)}>
         <div class="rsl-mtop">
           <div class="rsl-mid">
@@ -44,9 +63,13 @@
             {:else if c.coverageWarning}
               <strong class="is-warn">{formatCoverageWarning(c.coverageWarning, c.operatorId)}</strong>
             {:else}
-              {[hintText, c.isOffField ? "脱手" : ""].filter(Boolean).join(" / ") || EMPTY_CELL}
+              {[
+                waitPill ? `前置${waitPill.top} ${waitPill.bottom}` : "",
+                hintText,
+                topTag ? topTag.text : "",
+                c.grantsLink ? "赋连击" : c.consumedLinkStacks > 0 ? "吃连击" : "",
+              ].filter(Boolean).join(" / ") || EMPTY_CELL}
             {/if}
-            {!c.blockedReason && c.coverageWarning && c.isOffField ? " / 脱手" : ""}
           </span>
           <span class="rsl-sp">技力 {formatSpBars(c.spBefore)} → {formatSpBars(c.spAfter)}</span>
         </div>
@@ -63,7 +86,7 @@
           <th>操作时间</th>
           <th>停表时间</th>
           <th>干员与动作</th>
-          <th>本步作用</th>
+          <th>前置与本步作用</th>
           <th class="r">技力变化</th>
           <th class="r">本步伤害</th>
           <th class="r">按键归因累计</th>
@@ -73,7 +96,9 @@
         {#each cues as c (`d-cue-${c.programIndex}`)}
           {const isSel = $derived(selectedStepIndex === c.programIndex)}
           {const actLabel = $derived(formatCueActionLabel(c.operatorId, c.action, c.actionKey, c.variantKey).actionLabel)}
-          {const hintText = $derived(formatCueHint(c.cueHintKey, c.cueHintSec))}
+          {const hintText = $derived(formatLedgerNote(c))}
+          {const topTag = $derived(formatOrbTopTag(c))}
+          {const waitPill = $derived(shouldShowCueWaitPill(c) && c.waitBefore ? formatCueWaitPill(c.waitBefore) : null)}
           <tr class={["rsl-tr", isSel && "is-cur"]} onclick={() => onSelectStep(c.programIndex)}>
             <td class="rsl-no-td font-display-num">{c.pressNumber != null ? `#${c.pressNumber}` : "等"}</td>
             <td class="rsl-muted">{SECTION_KIND_LABELS[c.section]}</td>
@@ -83,7 +108,9 @@
               <div class="rsl-op-cell">
                 <OperatorAvatar name={c.operatorId} size="xs" />
                 <strong>{resolveOperatorName(c.operatorId)} {actLabel}</strong>
-                {#if c.isOffField && !c.blockedReason}<span class="ef-badge">脱手</span>{/if}
+                {#if topTag}<span class={["ef-badge", topTag.tone === "charge" && "ef-badge--auto"]}>{topTag.text}</span>{/if}
+                {#if !c.blockedReason && c.grantsLink}<span class="ef-badge ef-badge--ok">赋连击</span>{/if}
+                {#if !c.blockedReason && c.consumedLinkStacks > 0}<span class="ef-badge ef-badge--accent">吃连击</span>{/if}
               </div>
             </td>
             <td class="rsl-note-td">
@@ -92,7 +119,7 @@
               {:else if c.coverageWarning}
                 <strong class="is-warn">{formatCoverageWarning(c.coverageWarning, c.operatorId)}</strong>
               {:else}
-                {hintText || EMPTY_CELL}
+                {#if waitPill}<span class="rsl-wait-chip font-display-num">{waitPill.top} {waitPill.bottom}</span> {/if}{hintText || EMPTY_CELL}
               {/if}
             </td>
             <td class="r rsl-sec">{formatSpBars(c.spBefore)} → {formatSpBars(c.spAfter)}</td>
@@ -128,7 +155,17 @@
   .rsl-sec { color: var(--ink-secondary); }
   .rsl-muted { color: var(--ink-muted); }
   .rsl-op-cell { display: inline-flex; align-items: center; gap: 0.35rem; }
-  .rsl-note-td { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; color: var(--ink-secondary); }
+  .rsl-note-td { max-width: 17rem; overflow: hidden; text-overflow: ellipsis; color: var(--ink-secondary); }
+  .rsl-wait-chip {
+    display: inline-block;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+    background: var(--surface-subtle);
+    padding: 0 4px;
+    font-size: 0.625rem;
+    font-weight: 700;
+    color: var(--ink-secondary);
+  }
   .is-danger { color: var(--danger); }
   .is-warn { color: var(--warn); }
   .r { text-align: right; }

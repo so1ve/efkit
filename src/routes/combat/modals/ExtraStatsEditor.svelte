@@ -1,9 +1,11 @@
 <script lang="ts">
   import { ChevronDown } from "@lucide/svelte";
   import { hasExtraStats } from "#lib/domains/combat/loadout";
+  import { EXTRA_STAT_BOUNDS } from "#lib/domains/combat/state";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import { clamp } from "#lib/utils/math";
 
   const EXTRA_FIELDS = [
     ["extraAtkPct", "攻击%"],
@@ -57,16 +59,22 @@
   {#if expanded}
     <div class="ese-grid">
       {#each EXTRA_FIELDS as [field, label] (field)}
+        {const bounds = $derived(EXTRA_STAT_BOUNDS[field])}
         <label class="ese-in">
           <span>{label}</span>
           <input
             type="number"
+            min={bounds.min}
+            max={bounds.max}
             step="0.1"
             value={slot[field]}
             aria-label="{OPERATOR_META[slot.operatorId].name} 额外{label}"
             onchange={(e) => {
-              const val = Number((e.currentTarget as HTMLInputElement).value);
-              combatStore.updateSlot(slotIndex, { [field]: Number.isFinite(val) ? val : 0 });
+              const input = e.currentTarget as HTMLInputElement;
+              const raw = Number(input.value);
+              const next = Number.isFinite(raw) ? clamp(raw, bounds.min, bounds.max) : 0;
+              input.value = String(next);
+              combatStore.updateSlot(slotIndex, { [field]: next });
             }}
           />
         </label>

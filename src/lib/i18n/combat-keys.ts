@@ -1,4 +1,8 @@
-import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
+import {
+  OPERATOR_ID,
+  resolveOperatorId,
+  type OperatorId,
+} from "#lib/domains/operators/operators.gen";
 import { getCombatOperator } from "#lib/domains/combat/catalog";
 import type {
   AttrKey,
@@ -22,6 +26,7 @@ function formatUnknownKeyFallback(key: string): string {
 export const VARIANT_KEY_LABELS: Record<string, string> = {
   arcane_detonate: "引爆",
   arcane_ult_p2: "二段",
+  ardelia_pickup: "拾取",
   argent_flow_benting: "奔霆",
   blocked_horizon: "超时",
   blocked_missing_operator: "缺失",
@@ -32,9 +37,11 @@ export const VARIANT_KEY_LABELS: Record<string, string> = {
   mifu_s3: "开天",
   mimino_cancel: "肃清",
   plunge: "下落",
+  purrchena_headbutt: "头槌",
   rossi_combo_p2: "二段连",
   si_ink_close: "收笔",
   si_ink_open: "起墨",
+  switch_controller: "切主控",
   hold_max_stacks: "憋满4层状态",
   hold_pool_settle: "等待真伤池结算",
   hold_custom_duration: "主控持续平A",
@@ -57,6 +64,7 @@ const ACTION_KEY_SPECS: Record<string, ActionKeySpec> = {
   ultimate_p2: { full: "二段终结技", short: "二段", skillSlot: "ultimate" },
   plunge: { full: "下落攻击", short: "下落" },
   pickup: { full: "场地拾取", short: "拾取" },
+  switch_controller: { full: "切换主控", short: "切主控" },
   hold: { full: "战术停手", short: "停手" },
   hold_max_stacks: { full: "憋满4层状态", short: "等满层" },
   hold_pool_settle: { full: "等待真伤池结算", short: "等结算" },
@@ -66,6 +74,7 @@ const ACTION_KEY_SPECS: Record<string, ActionKeySpec> = {
   blocked_missing_operator: { full: "不在队伍中", short: "缺失" },
   arcane_detonate: { full: "引爆囹圄", short: "引爆", skillSlot: "battle", subSuffix: "引爆囹圄" },
   arcane_ult_p2: { full: "破晦诀明", short: "诀明" },
+  ardelia_pickup: { full: "触碰多利影子", short: "拾取" },
   argent_flow_benting: { full: "奔霆", short: "奔霆" },
   camille_hunt: { full: "追猎", short: "追猎" },
   kay_pickup: { full: "顺路拾武捡点心", short: "拾取" },
@@ -75,6 +84,7 @@ const ACTION_KEY_SPECS: Record<string, ActionKeySpec> = {
   mifu_s3: { full: "开天", short: "开天", skillSlot: "battle", subSuffix: "开天" },
   mimino_deploy: { full: "区域标记", short: "布雷", skillSlot: "battle", subSuffix: "区域标记" },
   mimino_cancel: { full: "区域肃清", short: "肃清", skillSlot: "battle", subSuffix: "区域肃清" },
+  purrchena_headbutt: { full: "离我的朋友远点！", short: "头槌" },
   rossi_combo_p2: { full: "燎影时刻 二段", short: "二段连", skillSlot: "combo", subSuffix: "二段" },
   si_ink_open: { full: "起墨", short: "起墨" },
   si_ink_close: { full: "收笔", short: "收笔" },
@@ -286,16 +296,63 @@ export const CUE_HINT_LABELS: Record<string, string> = {
   stack_molten: "叠熔火层数",
   summon_crystal: "召唤支援晶",
   summon_sword_lightning: "唤剑落雷",
+  switch_controller: "切换驻场主控",
+  tangtang_water_field: "铺4s水阵待下落",
   throw_spear: "投枪雷击",
   throw_weapon_sp: "掷武器回技",
+  twilight_enhanced_basic: "4段强普攒熔火",
   two_vortex_sp: "2涡流返技",
   ult_p2_burst: "二段大爆发",
   ult_ready: "满能即按",
   ult_sp_gain: "三段回技力",
+  arcane_open_matrix: "破晦阵需2重击",
+  cancel_sing_stance: "中止演唱姿态",
+  iron_oath_sp_gain: "铁誓5次返技",
+  open_arcane_matrix: "破晦阵需2重击",
+  open_water_field: "铺4s水阵待下落",
+  zhuang_enhanced_stance: "3段强普+0耗铸剑",
 };
 
-export function formatCueHint(cueHintKey: string, cueHintSec?: number): string {
-  if (!cueHintKey) return "";
+const EMPTY_ULT_HINT_BY_OPERATOR: Partial<Record<OperatorId, string>> = {
+  [OPERATOR_ID.laevatain]: "4段强普攒熔火",
+  [OPERATOR_ID.zhuang_fangyi]: "3段强普+0耗铸剑",
+  [OPERATOR_ID.tangtang]: "铺4s水阵待下落",
+  [OPERATOR_ID.arcane]: "破晦阵需2重击",
+  [OPERATOR_ID.pogranichnik]: "铁誓5次返技",
+};
+
+export const STANCE_DIRECTIVE_LABELS: Record<string, string> = {
+  yvonne_ult: "连射叠暴→尾刀",
+  yvonne_rapid: "连射叠暴→尾刀",
+  laevatain_twilight: "4段魔剑吸火",
+  zhuang_fangyi_ult: "3段强普+铸剑",
+  typhoeus_aerial: "点射浮空猎矢",
+  typhoeus_float: "点射浮空猎矢",
+  liino_high_song: "禁中止保终幕",
+  liino_sing: "驻唱全队攻刃",
+};
+
+export function formatCueHint(
+  cueHintKey: string,
+  cueHintSec?: number,
+  fallbackCtx?: {
+    operatorId?: string;
+    action?: InstructionActionKind;
+    formId?: string;
+  },
+): string {
+  if (!cueHintKey) {
+    if (fallbackCtx?.formId === "liino_cancel") {
+      return CUE_HINT_LABELS.cancel_sing_stance;
+    }
+    if (fallbackCtx?.action === "ultimate" && fallbackCtx.operatorId) {
+      const opId = resolveOperatorId(fallbackCtx.operatorId);
+      if (opId && EMPTY_ULT_HINT_BY_OPERATOR[opId]) {
+        return EMPTY_ULT_HINT_BY_OPERATOR[opId]!;
+      }
+    }
+    return "";
+  }
   if (cueHintKey === "hold_duration" && cueHintSec !== undefined) {
     return `${cueHintSec.toFixed(1)}s`;
   }
@@ -386,6 +443,8 @@ export const BUFF_KEY_LABELS: Record<string, string> = {
   pogranichnik_banner_arts: "活着的旗帜技艺",
   pogranichnik_banner_atk: "活着的旗帜攻刃",
   pogranichnik_oath_team_atk: "战术教导攻刃",
+  purrchena_guard: "立盾庇护",
+  purrchena_special: "特别礼物法术脆弱",
   rossi_claw_fire_vuln: "斫痕灼热脆弱",
   rossi_claw_phys_vuln: "斫痕物理脆弱",
   rossi_combo2_crit: "红狼暴击提升",
@@ -560,11 +619,15 @@ export const BADGE_KEY_LABELS: Record<string, string> = {
   si_ink_pool: "笔意",
   si_ink_soul: "墨魂",
   tangtang_vortex: "涡流",
+  typhoeus_aerial: "浮空连射",
   typhoeus_arrows: "猎矢",
+  ultimate: "持续引导",
+  battle: "持续引导",
   water_field: "水阵",
   xaihi_crystal: "晶球",
   yvonne_instant_heavy: "瞬重击",
   yvonne_rapid: "速射",
+  yvonne_ult: "冷冻射手",
   zhuang_fangyi_swords: "青霆剑",
   zhuang_fangyi_ult: "天理合真",
 };
@@ -627,12 +690,15 @@ export function formatBadgeValue(badge: HudBadgeSpec): string {
 }
 
 export const ALREADY_IN_STANCE_LABELS: Record<string, string> = {
+  active_controller: "该干员已是当前驻场主控",
+  arcane_matrix: "破晦阵持续中",
   camille_hunt: "当前处于追猎免费派生窗口，请先施放追猎",
   laevatain_twilight: "黄昏强化状态持续中",
   liino_high_song: "高歌终结姿态持续中",
   liino_sing: "已处于演唱或高歌姿态，需先中止姿态方可重开闪耀焦点",
   mifu_chain_window: "当前处于多段派生窗口，请先施放追形或开天",
   mimino_unit_active: "场上已有守备单元，可触发连携或施放区域肃清",
+  purrchena_guard: "当前处于立盾庇护姿态，可施放头槌撞击",
   rossi_combo_p2: "当前处于二段连携窗口",
   si_ink_soul: "已拉出墨魂，请施放收笔结算或重铺河山共影",
   yvonne_ult: "冷冻射手状态持续中",
@@ -643,6 +709,7 @@ export const NEEDS_PRIOR_STATE_LABELS: Record<string, string> = {
   arcane_array: "未开启破晦阵，破晦诀明未解锁",
   arcane_prison: "场上无囹圄可引爆",
   arcane_wisd_stance: "需切换至阵诀 智姿态方可由战技引爆囹圄",
+  ardelia_shadow: "场地上暂无可触碰的多利影子",
   camille_ult_hunt: "需先施放猩红坠雨解锁追猎",
   kay_ground_pickup: "场地上暂无可拾取的武器或蜜饼点心",
   kay_held_weapon: "手中无可用武器，需战技召回或走位拾取",
@@ -650,6 +717,7 @@ export const NEEDS_PRIOR_STATE_LABELS: Record<string, string> = {
   mifu_s2_window: "需先施放断云、拳出无悔或绝心进入追形二段",
   mifu_s3_window: "需在目标3层破防下施放追形解锁三段开天",
   mimino_unit_active: "需场上存在存活的便携式守备单元",
+  purrchena_guard: "需先施放战技立盾方可施放头槌撞击",
   rossi_combo_p1: "需先施放一段连携解锁燎影时刻二段",
   si_ink_soul: "需先在笔意期间施放起墨拉出墨魂方可收笔",
   typhoeus_revelation_8: "启示未满8层，野棘丛生未就绪",
@@ -720,6 +788,7 @@ const HIT_KEY_SPECS: Record<string, HitKeySpec> = {
   mimino_cancel: { label: "区域肃清", skillSlot: "battle", subSuffix: "区域肃清" },
   mimino_deploy: { label: "区域标记", skillSlot: "battle", subSuffix: "区域标记" },
   pogranichnik_ult_oath: { label: "终结技 铁誓", skillSlot: "ultimate", subSuffix: "铁誓" },
+  purrchena_headbutt: { label: "离我的朋友远点！" },
   rossi_battle_wolf: { label: "战技 狼之珀", skillSlot: "battle", subSuffix: "狼之珀" },
   rossi_bleed: { label: "斫痕 流血" },
   rossi_combo_p2: { label: "燎影时刻 二段", skillSlot: "combo", subSuffix: "二段" },

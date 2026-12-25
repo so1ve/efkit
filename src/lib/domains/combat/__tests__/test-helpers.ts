@@ -79,6 +79,10 @@ export function makeCueReport(
     slackMs: 400,
     enemyBadges: [],
     coveredBuffs: [],
+    grantsLink: false,
+    consumedLinkStacks: 0,
+    controllerSlotAtPress: 0,
+    controllerSlotAfter: 0,
     ...overrides,
   };
 }
@@ -205,6 +209,8 @@ export function makeSyntheticSolution(
       hits: [],
       buffSpans: [],
       hudKeyframes: [],
+      controllerSpans: [],
+      stanceSpans: [],
     },
     byOperator: squad.map((s, slot) => ({
       slot,

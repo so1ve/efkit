@@ -113,9 +113,10 @@
 
       {#if frame.litComboPrompts.length > 0}
         <div data-testid="lit-combo-qte-overlay" class="cscv-qte-row">
-          {#each frame.litComboPrompts as prompt (`qte-${prompt.stepIndex}-${prompt.operatorId}`)}
+          {#each frame.litComboPrompts as prompt (`qte-${prompt.stepIndex ?? "unscheduled"}-${prompt.slot}-${prompt.operatorId}`)}
             {const opLabel = $derived(OPERATOR_META[prompt.operatorId].name)}
             {const isFiring = $derived(prompt.state === "firing")}
+            {const canJump = $derived(prompt.stepIndex !== null)}
             {const elemAccent = $derived(ELEM_PALETTES[prompt.element].mid)}
             {const ringR = $derived(27)}
             {const ringCirc = $derived(2 * Math.PI * ringR)}
@@ -126,11 +127,12 @@
             <button
               type="button"
               class="cscv-qte-btn"
-              aria-label="{opLabel} 连携技 {prompt.skillName}"
-              title="{opLabel}：{prompt.skillName}（{prompt.triggerSource}）"
+              disabled={!canJump}
+              aria-label={canJump ? `${opLabel} 连携技 ${prompt.skillName}` : `${opLabel} 连携技 ${prompt.skillName}（未编入排轴）`}
+              title={canJump ? `${opLabel}：${prompt.skillName}（${prompt.triggerSource}）` : `${opLabel}：${prompt.skillName}（${prompt.triggerSource}，未编入当前排轴）`}
               style:opacity={firingOpacity}
               style:transform="scale({firingScale.toFixed(3)})"
-              onclick={() => onClickComboPrompt(prompt)}
+              onclick={() => { if (prompt.stepIndex !== null) onClickComboPrompt(prompt); }}
             >
               <svg viewBox="0 0 60 60" class="cscv-qte-svg" aria-hidden="true">
                 <circle cx="30" cy="30" r={ringR} fill="rgba(18,22,28,0.82)" stroke={isFiring ? "rgba(235,224,40,0.85)" : "rgba(255,255,255,0.28)"} stroke-width={isFiring ? 3 : 2.4} />
@@ -170,6 +172,7 @@
   .cscv-qte-row { pointer-events: auto; position: absolute; top: 46%; right: 0.375rem; display: flex; transform: translateY(-50%); align-items: center; gap: 0.5rem; }
   @media (min-width: 640px) { .cscv-qte-row { top: 50%; right: 0.75rem; gap: 0.625rem; } }
   .cscv-qte-btn { position: relative; display: inline-flex; width: 3rem; height: 3rem; align-items: center; justify-content: center; border: 0; border-radius: 999px; background: transparent; padding: 0; transition: transform 75ms linear; }
+  .cscv-qte-btn:disabled { cursor: default; }
   @media (min-width: 640px) { .cscv-qte-btn { width: 3.5rem; height: 3.5rem; } }
   .cscv-qte-svg { pointer-events: none; position: absolute; inset: -2px; width: calc(100% + 4px); height: calc(100% + 4px); transform: rotate(-90deg); overflow: visible; }
   .cscv-qte-pic { display: inline-flex; width: 2.625rem; height: 2.625rem; overflow: hidden; border-radius: 999px; border: 1px solid rgba(255,255,255,0.45); background: #1b2028; }

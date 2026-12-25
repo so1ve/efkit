@@ -231,6 +231,7 @@ export function interpolatePlaybackFrame(
   mainControlOperatorId: OperatorId,
   rawTimeSec: number,
   targetMaxHp?: number,
+  pinnedStepIndex?: number | null,
 ): PlaybackFrameSnapshot {
   const timeSec = clamp(rawTimeSec, window.startSec, window.endSec);
   const timeMs = timeSec * 1000;
@@ -266,8 +267,20 @@ export function interpolatePlaybackFrame(
   const effectiveMaxHp = targetMaxHp ?? (solution.enemyHp > 0 ? solution.enemyHp : 1_500_000);
   const metrics = computeLiveCombatMetrics(solution, timeSec, timeMs, effectiveMaxHp);
   let activeCueIdx = -1;
-  for (let i = 0; i < window.steps.length; i += 1) {
-    if (timeSec >= window.steps[i].timeStart && timeSec <= window.steps[i].timeEnd) activeCueIdx = i;
+  if (pinnedStepIndex != null) {
+    const pinnedPos = window.steps.findIndex((s) => s.programIndex === pinnedStepIndex);
+    if (
+      pinnedPos >= 0 &&
+      timeSec >= window.steps[pinnedPos].timeStart - 1e-4 &&
+      timeSec <= window.steps[pinnedPos].timeEnd + 1e-4
+    ) {
+      activeCueIdx = pinnedPos;
+    }
+  }
+  if (activeCueIdx < 0) {
+    for (let i = 0; i < window.steps.length; i += 1) {
+      if (timeSec >= window.steps[i].timeStart && timeSec <= window.steps[i].timeEnd) activeCueIdx = i;
+    }
   }
 
   let activeStep: SimulatedTimelineStep | null = null;
@@ -320,7 +333,7 @@ export function interpolatePlaybackFrame(
   return {
     timeSec, combatTimeSec: kf ? kf.combatMs / 1000 : timeSec, progressPct,
     activeStep, prevStep, nextStep, activeChainStage, operation, activeBeat, activeBeatLocalProgress,
-    litComboPrompts: buildLitComboPrompts(activeStep, prevStep, stepProgress, kf, window, squad, timeSec),
+    litComboPrompts: buildLitComboPrompts(activeStep, stepProgress, kf, window, squad, timeSec),
     recentKeys: buildRecentKeyTokens(window, timeMs),
     ...metrics,
     consumedStacksFlash: null, stepProgress, stepRemainingSec, liveSp, liveUltPctByOp,

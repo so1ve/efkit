@@ -2,23 +2,40 @@
   import { RotateCcw } from "@lucide/svelte";
   import type { ComponentProps } from "svelte";
   import ConstraintPill from "#lib/components/ui/ConstraintPill.svelte";
-  import type { GearOverrideSource } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { CONSTRAINT_LABELS as labels, CONSUMABLE_LABELS as medicines } from "#lib/i18n/combat-consumables";
+  import { CONSTRAINT_LABELS as labels, CONSUMABLE_EDITOR_LABELS, CONSUMABLE_LABELS as medicines } from "#lib/i18n/combat-consumables";
   import { useCombatUi } from "../context";
 
   const ui = useCombatUi();
   const store = ui.store;
 
-  function summarizeConsumables(source: GearOverrideSource) {
+  function summarizeAutoConsumables() {
+    let slotCount = 0;
+    const lines = store.activeConsumablesBySlot.flatMap((slot, index) => {
+      const items: string[] = [];
+      if (slot.tacticalItemAuto) {
+        slotCount += 1;
+        items.push(slot.tacticalItem?.name ?? CONSUMABLE_EDITOR_LABELS.tactical.autoEmpty);
+      }
+      if (slot.prebattlePotionAuto) {
+        slotCount += 1;
+        items.push(slot.prebattlePotion?.name ?? CONSUMABLE_EDITOR_LABELS.potion.autoEmpty);
+      }
+      const name = OPERATOR_META[store.resolvedSquad[index].operatorId].name;
+      return items.length ? [`${name}：${items.join(" / ")}`] : [];
+    });
+    return { slotCount, title: lines.join("\n") };
+  }
+
+  function summarizeManualConsumables() {
     let count = 0;
     const lines = store.activeConsumablesBySlot.flatMap((slot, index) => {
       const items: string[] = [];
-      if (slot.tacticalItemSource === source && (slot.tacticalItem || slot.tacticalItemLocked)) {
-        items.push(slot.tacticalItem?.name ?? medicines.lockedNoTactical);
+      if (!slot.tacticalItemAuto && slot.tacticalItem) {
+        items.push(slot.tacticalItem.name);
       }
-      if (slot.prebattlePotionSource === source && (slot.prebattlePotion || slot.prebattlePotionLocked)) {
-        items.push(slot.prebattlePotion?.name ?? medicines.lockedNoPotion);
+      if (!slot.prebattlePotionAuto && slot.prebattlePotion) {
+        items.push(slot.prebattlePotion.name);
       }
       count += items.length;
       const name = OPERATOR_META[store.resolvedSquad[index].operatorId].name;
@@ -37,10 +54,19 @@
     store.clearAllConstraints();
   }
 
+  const eligibleConsumableSlots = $derived(
+    store.state.squad.reduce((sum, slot, idx) => {
+      const charge = store.activeSolution?.chargeBySlot.find(
+        (c) => c.slot === idx && c.operatorId === slot.operatorId,
+      );
+      return sum + (charge && !charge.acceptsSpConvert ? 1 : 2);
+    }, 0),
+  );
+
   const pills = $derived.by(() => {
     const { pinnedMainControl, roleCount, weaponCount, equipLockCount, policyCount, customProgram } = store.overrideSummary;
-    const auto = store.state.autoConsumables;
-    const locked = summarizeConsumables("locked");
+    const auto = summarizeAutoConsumables();
+    const manual = summarizeManualConsumables();
     const entries: ComponentProps<typeof ConstraintPill>[] = [];
     if (pinnedMainControl) {
       entries.push({ label: labels.mainControl, detail: OPERATOR_META[pinnedMainControl].name, clearLabel: labels.clearMainControl, onClear: () => store.clearPinnedMainControl() });
@@ -54,19 +80,19 @@
     if (equipLockCount) {
       entries.push({ label: labels.equip, detail: String(equipLockCount), clearLabel: labels.clearEquips, onClear: () => store.clearEquipOverrides() });
     }
-    if (auto) {
-      const picked = summarizeConsumables("auto");
+    if (auto.slotCount) {
       entries.push({
-        tone: "auto", label: medicines.auto, detail: picked.count ? String(picked.count) : undefined,
-        title: picked.title || medicines.autoHelp, clearLabel: medicines.disableAuto,
-        onClear: () => store.setAutoConsumables(false),
+        tone: "auto", label: medicines.auto,
+        detail: auto.slotCount >= eligibleConsumableSlots ? medicines.allSquadBadge : `${auto.slotCount}/${eligibleConsumableSlots}`,
+        title: auto.title || medicines.autoHelp, clearLabel: medicines.disableAuto,
+        onClear: () => store.clearAutoConsumables(),
       });
     }
-    if (locked.count) {
+    if (manual.count) {
       entries.push({
-        label: auto ? medicines.lockedPill : medicines.equippedPill, detail: String(locked.count),
-        title: locked.title, clearLabel: auto ? medicines.clearLocks : medicines.clearAll,
-        onClear: () => auto ? store.clearConsumableLocks() : store.clearAllConsumables(),
+        label: auto.slotCount ? medicines.lockedPill : medicines.equippedPill, detail: String(manual.count),
+        title: manual.title, clearLabel: auto.slotCount ? medicines.clearManual : medicines.clearAll,
+        onClear: () => store.clearManualConsumables(),
       });
     }
     if (policyCount) {

@@ -4,8 +4,8 @@
   import type { GearScope } from "#lib/domains/combat/api.gen";
   import { GEAR_SCOPE_LABELS, PROGRESSION_SOURCE_LABELS } from "#lib/domains/combat/catalog";
   import type { ProgressionSource } from "#lib/domains/combat/types";
-  import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import AutoConsumablesPopover from "./AutoConsumablesPopover.svelte";
 
   const PROGRESSION_OPTIONS: readonly { value: ProgressionSource; label: string; title: string }[] = [
     { value: "roster", label: PROGRESSION_SOURCE_LABELS.roster, title: "读取干员名册中已录入的个人等级、专精与武器" },
@@ -26,18 +26,6 @@
     layout?: "inline" | "stacked";
   } = $props();
 </script>
-
-{#snippet autoConsumablesToggle()}
-  <button
-    type="button"
-    class="psc-consumables-toggle"
-    aria-pressed={combatStore.state.autoConsumables}
-    title={CONSUMABLE_LABELS.autoHelp}
-    onclick={() => combatStore.setAutoConsumables(!combatStore.state.autoConsumables)}
-  >
-    <Sparkles size={11} />{CONSUMABLE_LABELS.auto}
-  </button>
-{/snippet}
 
 {#if layout === "stacked"}
   <div class="psc-stack">
@@ -62,7 +50,7 @@
         ariaLabel="自动配装范围"
         onchange={(next) => combatStore.setGearScope(next)}
       />
-      {@render autoConsumablesToggle()}
+      <AutoConsumablesPopover layout="stacked" />
     </div>
   </div>
 {:else}
@@ -86,7 +74,7 @@
         onchange={(next) => combatStore.setGearScope(next)}
       />
     </div>
-    {@render autoConsumablesToggle()}
+    <AutoConsumablesPopover layout="inline" />
   </div>
 {/if}
 
@@ -106,13 +94,4 @@
   }
   .psc-lbl.is-auto { font-weight: 600; color: var(--auto); }
   .psc-div { height: 0.875rem; width: 1px; background: var(--border); }
-  .psc-consumables-toggle {
-    display: inline-flex; height: 1.75rem; align-items: center; justify-content: center; gap: 0.25rem;
-    padding: 0 0.5rem; border-radius: 4px; border: 1px solid var(--border);
-    background: var(--surface-subtle); color: var(--ink-secondary); font-size: 0.6875rem; font-weight: 600;
-    white-space: nowrap;
-  }
-  .psc-consumables-toggle[aria-pressed="true"] { border-color: var(--auto-border); background: var(--auto-bg); color: var(--auto); }
-  .psc-consumables-toggle:hover { border-color: currentColor; }
-  .psc-stack .psc-consumables-toggle { height: 2.25rem; }
 </style>

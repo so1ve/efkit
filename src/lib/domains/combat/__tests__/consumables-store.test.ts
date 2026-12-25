@@ -45,7 +45,7 @@ it("syncs or clears consumables across the squad in one state edit", async () =>
   flushSync();
   expect(combatStore.revision).toBe(beforeSync + 1);
   expect(combatStore.state.squad.map((slot) => slot.prebattlePotionId)).toEqual(Array(4).fill(potionId));
-  expect(combatStore.state.squad.every((slot) => slot.prebattlePotionLocked)).toBe(true);
+  expect(combatStore.state.squad.every((slot) => !slot.prebattlePotionAuto)).toBe(true);
   expect(combatStore.state.squad[0].tacticalItemId).toBe(tacticalItemId);
 
   combatStore.undo();
@@ -55,27 +55,27 @@ it("syncs or clears consumables across the squad in one state edit", async () =>
   flushSync();
   expect(combatStore.state.squad.map((slot) => slot.prebattlePotionId)).toEqual(Array(4).fill(potionId));
 
-  combatStore.setAutoConsumables(true);
+  combatStore.setSquadAutoConsumablesScope("all");
   combatStore.applyPrebattlePotionToSquad(null);
   expect(combatStore.state.squad.map((slot) => slot.prebattlePotionId)).toEqual(Array(4).fill(null));
-  expect(combatStore.state.squad.every((slot) => slot.prebattlePotionLocked)).toBe(true);
+  expect(combatStore.state.squad.every((slot) => !slot.prebattlePotionAuto)).toBe(true);
   expect(combatStore.state.squad[0].tacticalItemId).toBe(tacticalItemId);
+  expect(combatStore.state.squad[1].tacticalItemAuto).toBe(true);
 
   combatStore.applyPrebattlePotionToSquad(potionId);
   const beforeClear = combatStore.revision;
   combatStore.clearAllConsumables();
   expect(combatStore.revision).toBe(beforeClear + 1);
   for (const slot of combatStore.state.squad) {
-    expect(slot).toMatchObject({ tacticalItemId: null, prebattlePotionId: null, tacticalItemLocked: false, prebattlePotionLocked: false });
+    expect(slot).toMatchObject({ tacticalItemId: null, prebattlePotionId: null, tacticalItemAuto: false, prebattlePotionAuto: false });
   }
   expect(combatStore.state.squad[0].extraAtkPct).toBe(5);
 });
 
 function constrainedState() {
   const state = createDefaultCombatState();
-  const [first, second] = state.squad;
+  const [first, second, third, fourth] = state.squad;
   state.gearScope = "weapons_and_equips";
-  state.autoConsumables = true;
   state.pinnedMainControl = first.operatorId;
   state.derivedPolicies = { sample: "forbid" };
   state.customProgram = [];
@@ -83,10 +83,16 @@ function constrainedState() {
   first.weaponOverride = createNeutralWeaponId(first.operatorId);
   first.suitOverride = "__scatter__";
   first.equipOverrides[0] = createNeutralEquipIds(first.operatorId)[0];
-  first.tacticalItemLocked = true;
+  first.tacticalItemAuto = false;
+  first.prebattlePotionAuto = true;
+  second.tacticalItemAuto = true;
   second.prebattlePotionId = potionId;
-  second.prebattlePotionLocked = true;
+  second.prebattlePotionAuto = false;
   second.extraAtkPct = 5;
+  third.tacticalItemAuto = true;
+  third.prebattlePotionAuto = true;
+  fourth.tacticalItemAuto = true;
+  fourth.prebattlePotionAuto = true;
   return state;
 }
 
@@ -110,21 +116,35 @@ it.each<Action>([
     },
   },
   {
-    name: "clearConsumableLocks", apply: (s) => s.clearConsumableLocks(), expected: (s) => {
-      s.squad[0].tacticalItemLocked = false;
-      s.squad[1].prebattlePotionLocked = false;
+    name: "clearManualConsumables", apply: (s) => s.clearManualConsumables(), expected: (s) => {
+      s.squad[1].prebattlePotionId = null;
     },
   },
   {
-    name: "setAutoConsumables", apply: (s) => s.setAutoConsumables(false), expected: (s) => {
-      s.autoConsumables = false;
-      s.squad[0].tacticalItemLocked = false;
+    name: "clearAutoConsumables", apply: (s) => s.clearAutoConsumables(), expected: (s) => {
+      for (const slot of s.squad) {
+        slot.tacticalItemAuto = false;
+        slot.prebattlePotionAuto = false;
+      }
+    },
+  },
+  {
+    name: "setSlotConsumablesAuto(single operator)", apply: (s) => s.setSlotConsumablesAuto(0, true), expected: (s) => {
+      s.squad[0].tacticalItemAuto = true;
+      s.squad[0].prebattlePotionAuto = true;
+    },
+  },
+  {
+    name: "setSquadAutoConsumablesScope(tactical)", apply: (s) => s.setSquadAutoConsumablesScope("tactical"), expected: (s) => {
+      for (const slot of s.squad) {
+        slot.tacticalItemAuto = true;
+        slot.prebattlePotionAuto = false;
+      }
     },
   },
   { name: "clearDerivedPolicies", apply: (s) => s.clearDerivedPolicies(), expected: (s) => { s.derivedPolicies = {}; } },
   {
     name: "clearAllConstraints", apply: (s) => s.clearAllConstraints(), expected: (s) => {
-      s.autoConsumables = false;
       s.pinnedMainControl = null;
       s.derivedPolicies = {};
       s.customProgram = null;
@@ -134,9 +154,9 @@ it.each<Action>([
         slot.suitOverride = null;
         slot.equipOverrides = [null, null, null, null];
         slot.tacticalItemId = null;
-        slot.tacticalItemLocked = false;
+        slot.tacticalItemAuto = false;
         slot.prebattlePotionId = null;
-        slot.prebattlePotionLocked = false;
+        slot.prebattlePotionAuto = false;
       }
     },
   },
@@ -159,26 +179,35 @@ it.each<Action>([
   expect(combatStore.state).toEqual(after);
 });
 
-it("clears manual consumables when automation is off and invalidates resolved outputs on lock changes", async () => {
+it("supports per-slot auto toggling and invalidates resolved outputs without resurrecting cleared items", async () => {
   const { combatStore } = await import("#lib/stores/combat.svelte");
-  const state = constrainedState();
+  const state = createDefaultCombatState();
   combatStore.replaceState(state);
-  combatStore.setSlotTacticalItem(0, tacticalItemId, true);
+  expect(combatStore.hasAutoConsumables).toBe(false);
+  expect(combatStore.autoConsumableSlotCount).toBe(0);
+
+  // Enable auto for ONLY slot 1's tactical item
+  combatStore.setSlotTacticalItem(1, null, true);
+  expect(combatStore.hasAutoConsumables).toBe(true);
+  expect(combatStore.autoConsumableSlotCount).toBe(1);
+  expect(combatStore.activeConsumablesBySlot[1]).toMatchObject({ tacticalItemAuto: true, tacticalItemSource: "auto", prebattlePotionAuto: false });
+  expect(combatStore.activeConsumablesBySlot[0]).toMatchObject({ tacticalItemAuto: false, prebattlePotionAuto: false });
+
+  // Equip manual item on slot 0, verify invalidation when switching to auto
+  combatStore.setSlotTacticalItem(0, tacticalItemId, false);
   const { resolvedSquad } = combatStore;
   const options = { squad: resolvedSquad, program: [], mainControlOperatorId: resolvedSquad[0].operatorId };
   combatStore.panelsResponse = computeCombatPanelsSync(resolvedSquad);
-  combatStore.tablesResponse = computeCombatTablesSync(buildCombatTablesRequest(state, { ...options, focusSlot: 0 }));
-  combatStore.customReplay = replayCombatSync(buildCombatReplayRequest(state, options));
-  combatStore.setSlotTacticalItem(0, tacticalItemId, false);
+  combatStore.tablesResponse = computeCombatTablesSync(buildCombatTablesRequest(combatStore.state, { ...options, focusSlot: 0 }));
+  combatStore.customReplay = replayCombatSync(buildCombatReplayRequest(combatStore.state, options));
+  combatStore.setSlotTacticalItem(0, null, true);
   expect(combatStore.panelsResponse).toBeNull();
   expect(combatStore.tablesResponse).toBeNull();
   expect(combatStore.customReplay).toBeNull();
-  expect(combatStore.activeConsumablesBySlot[0]).toMatchObject({ tacticalItemSource: "auto", tacticalItemLocked: false });
-  combatStore.setSlotPrebattlePotion(0, potionId, true);
-  expect(combatStore.activeConsumablesBySlot[0]).toMatchObject({ prebattlePotionSource: "locked", prebattlePotionLocked: true });
-  combatStore.setAutoConsumables(false);
-  combatStore.clearConsumableLocks();
-  expect(combatStore.state.squad.every((slot) =>
-    !slot.tacticalItemId && !slot.prebattlePotionId && !slot.tacticalItemLocked && !slot.prebattlePotionLocked,
-  )).toBe(true);
+  expect(combatStore.state.squad[0]).toMatchObject({ tacticalItemId: null, tacticalItemAuto: true });
+
+  // Disabling auto does NOT resurrect the old manual tacticalItemId
+  combatStore.clearAutoConsumables();
+  expect(combatStore.hasAutoConsumables).toBe(false);
+  expect(combatStore.state.squad[0]).toMatchObject({ tacticalItemId: null, tacticalItemAuto: false });
 });

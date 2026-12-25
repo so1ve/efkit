@@ -5,7 +5,7 @@
     ChevronRight,
     ChevronUp,
     Lock,
-    Sparkles,
+    Unlock,
   } from "@lucide/svelte";
   import type { SlotRoleReport } from "#lib/domains/combat/api.gen";
   import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
@@ -75,10 +75,11 @@
     <button
       type="button"
       class={["sch-mc-pill", isMainControl && (isMainPinned ? "is-pinned" : "is-auto")]}
-      title={isMainPinned ? "已锁定驻场主控，点击恢复自动选择" : isMainControl ? "自动选为主控，点击锁定为驻场主控" : "点击锁定为驻场主控"}
+      aria-pressed={isMainPinned}
+      title={isMainPinned ? "已锁定驻场主控，点击解锁恢复自动选择" : isMainControl ? "自动选为主控，点击锁定为驻场主控" : "点击锁定为驻场主控"}
       onclick={onTogglePinMainControl}
     >
-      {#if isMainControl && isMainPinned}<Lock size={10} />{:else if isMainControl}<Sparkles size={10} />{/if}
+      {#if isMainControl && isMainPinned}<Lock size={10} />{:else if isMainControl}<Unlock size={10} />{/if}
       <span>{isMainControl ? (isMainPinned ? "锁主控" : "主控") : "设为主控"}</span>
     </button>
 

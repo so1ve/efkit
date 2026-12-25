@@ -17,6 +17,7 @@ import {
   CUE_SUFFIXES,
   getCatalogSkillRules,
   matchOperatorPrefix,
+  matchSwitchControllerPrefix,
   resolveActionSuffix,
   resolveHoldKeyword,
   resolveOperatorIdToken,
@@ -36,6 +37,93 @@ export interface ParsedProgramResult {
   detectedMainControl?: OperatorId;
   detectedScenario?: ScenarioMode;
   unparsedTokens: string[];
+  warnings: string[];
+}
+
+export interface RotationImportPlan {
+  canSyncSquad: boolean;
+  targetSquad: OperatorId[];
+  missingInstructionOperators: OperatorId[];
+  reindexedProgram: ProgramInstruction[];
+}
+
+export function resolveRotationImportSquad(
+  parsed: ParsedProgramResult,
+  currentSquad: readonly OperatorId[],
+  syncSquad: boolean,
+): RotationImportPlan {
+  const orderedCandidates =
+    parsed.detectedSquad && parsed.detectedSquad.length > 0
+      ? parsed.detectedSquad
+      : parsed.mentionedOperators;
+  const canSyncSquad =
+    (parsed.missingFromSquad.length > 0 ||
+      Boolean(parsed.detectedSquad?.some((id, i) => id !== currentSquad[i]))) &&
+    orderedCandidates.length >= 1 &&
+    orderedCandidates.length <= 4;
+
+  const targetSquad =
+    canSyncSquad && syncSquad
+      ? [...new Set([...orderedCandidates, ...currentSquad])].slice(0, 4)
+      : [...currentSquad];
+
+  const missingSet = new Set<OperatorId>();
+  const reindexedProgram: ProgramInstruction[] = [];
+  for (const inst of parsed.program) {
+    const opId = resolveOperatorId(inst.operatorId);
+    const idx = opId ? targetSquad.indexOf(opId) : -1;
+    if (!opId || idx < 0) {
+      if (opId) missingSet.add(opId);
+      continue;
+    }
+    reindexedProgram.push({ ...inst, slot: idx, operatorId: opId });
+  }
+
+  return {
+    canSyncSquad,
+    targetSquad,
+    missingInstructionOperators: [...missingSet],
+    reindexedProgram,
+  };
+}
+
+export function resolveImportedPinnedMainControl(opts: {
+  prevPinnedMainControl: OperatorId | null;
+  prevSquad: readonly OperatorId[];
+  nextSquad: readonly OperatorId[];
+  prevScenario: ScenarioMode;
+  nextScenario: ScenarioMode;
+  activeMainControlId: OperatorId;
+  detectedMainControl?: OperatorId;
+}): OperatorId | null {
+  const {
+    prevPinnedMainControl,
+    prevSquad,
+    nextSquad,
+    prevScenario,
+    nextScenario,
+    activeMainControlId,
+    detectedMainControl,
+  } = opts;
+  const detectedId = detectedMainControl ?? null;
+  const squadUnchanged =
+    nextSquad.length === prevSquad.length &&
+    nextSquad.every((id, idx) => id === prevSquad[idx]);
+  if (
+    prevPinnedMainControl === null &&
+    squadUnchanged &&
+    nextScenario === prevScenario &&
+    (detectedId === null || detectedId === activeMainControlId)
+  ) {
+    return null;
+  }
+  if (detectedId && nextSquad.includes(detectedId)) {
+    return detectedId;
+  }
+  if (prevPinnedMainControl && nextSquad.includes(prevPinnedMainControl)) {
+    return prevPinnedMainControl;
+  }
+  return null;
 }
 
 interface ParsedAtom {
@@ -54,9 +142,29 @@ function parseCueSuffix(suffix: string): Pick<ProgramInstruction, "cue" | "cueVa
       cueValue: Number(stacks[2]),
     };
   }
+  const finalStrikes = /^重击(\d+)次后$/.exec(suffix);
+  if (finalStrikes) {
+    const count = Number(finalStrikes[1]);
+    if (count >= 1 && count <= 255) {
+      return {
+        cue: "after_final_strike",
+        cueValue: count === 1 ? 0 : count,
+      };
+    }
+    return null;
+  }
   const cue = (Object.keys(CUE_SUFFIXES) as (keyof typeof CUE_SUFFIXES)[])
     .find((key) => CUE_SUFFIXES[key] === suffix);
   return cue ? { cue, cueValue: 0 } : null;
+}
+
+function stripNonHoldTrailingParens(input: string): string {
+  let cur = input.trim();
+  while (/[（(][^）)]*[）)]$/.test(cur)) {
+    if (resolveHoldKeyword(cur)) break;
+    cur = cur.replace(/\s*[（(][^）)]*[）)]$/, "").trim();
+  }
+  return cur;
 }
 
 function parseSingleToken(
@@ -64,19 +172,18 @@ function parseSingleToken(
   squadIds: readonly OperatorId[],
   defaultControlId: OperatorId,
 ): ParsedAtom[] | null {
-  let tok = rawToken
-    .trim()
-    .replace(/^(?:#?\d+[.)、:：]\s*)/, "")
-    .replace(/[（(][^）)]*[）)]$/g, (m) =>
-      /\d+(?:\.\d+)?\s*(?:s|秒)/i.test(m) ? m : "",
-    )
-    .trim();
+  let tok = stripNonHoldTrailingParens(
+    rawToken
+      .trim()
+      .replace(/^(?:#?\d+[.)、:：]\s*)/, "")
+      .trim(),
+  );
   if (!tok) return [];
 
   let repeat = 1;
   const repMatch = /^(.*?)\s*(?:[*xX×])\s*(\d+)$/.exec(tok);
   if (repMatch && repMatch[1].trim().length > 0) {
-    tok = repMatch[1].trim();
+    tok = stripNonHoldTrailingParens(repMatch[1]);
     repeat = clampInt(repMatch[2], 1, 8, 1);
   }
 
@@ -102,6 +209,13 @@ function parseSingleToken(
   }
 
   const rules = getCatalogSkillRules();
+  const switchTarget = matchSwitchControllerPrefix(tok, squadIds);
+  if (switchTarget) {
+    return Array.from({ length: repeat }, () => ({
+      operatorId: switchTarget,
+      action: "switch_controller" as const,
+    }));
+  }
   const opPref = matchOperatorPrefix(tok, squadIds);
   if (opPref) {
     const cleanedRest = opPref.rest.replace(/^[-_:：\s]+/, "");
@@ -160,8 +274,28 @@ function tryParseJsonProgram(
     ? data.squad.map((id) => typeof id === "string" ? resolveOperatorId(id) : null)
         .filter((id) => id != null)
     : undefined;
+  const rawProgram = data ? data.program : parsed;
+  const warnings: string[] = [];
+  if (Array.isArray(rawProgram)) {
+    let legacyEndTakeoverCount = 0;
+    for (const item of rawProgram) {
+      if (
+        item &&
+        typeof item === "object" &&
+        (item as Record<string, unknown>).action === "hold" &&
+        (item as Record<string, unknown>).holdKind === "end_takeover"
+      ) {
+        legacyEndTakeoverCount += 1;
+      }
+    }
+    if (legacyEndTakeoverCount > 0) {
+      warnings.push(
+        `检测到 ${legacyEndTakeoverCount} 处旧版「结束接管 (end_takeover)」停手步骤，已统一转换为 1.5s 自定义停手`,
+      );
+    }
+  }
   const program = sanitizeProgram(
-    data ? data.program : parsed,
+    rawProgram,
     detectedSquad?.map((operatorId) => ({ operatorId })) ?? squad,
   );
   if (!program) return null;
@@ -182,6 +316,7 @@ function tryParseJsonProgram(
       ? resolveOperatorId(data.mainControlOperatorId) ?? undefined : undefined,
     missingFromSquad: mentionedOperators.filter((id) => !squadIds.includes(id)),
     unparsedTokens: [],
+    warnings,
   };
 }
 
@@ -203,6 +338,7 @@ export function parseRotationText(
       mentionedOperators: [],
       missingFromSquad: [],
       unparsedTokens: [],
+      warnings: [],
     };
   }
 
@@ -212,6 +348,7 @@ export function parseRotationText(
   const program: ProgramInstruction[] = [];
   const unparsedTokens: string[] = [];
   const mentioned = new Set<OperatorId>();
+  let detectedSquad: OperatorId[] | undefined;
   let detectedMainControl: OperatorId | undefined;
   let detectedScenario: ScenarioMode | undefined;
   let currentSection: SectionKind | undefined;
@@ -238,9 +375,16 @@ export function parseRotationText(
       }
       const squadMatch = /编队\s*[:：]\s*([^|#]+)/.exec(line);
       if (squadMatch) {
+        const headerSquad: OperatorId[] = [];
         for (const chunk of squadMatch[1].split(/[/、,，+\s]+/)) {
           const id = resolveOperatorIdToken(chunk.trim());
-          if (id) mentioned.add(id);
+          if (id) {
+            mentioned.add(id);
+            if (!headerSquad.includes(id)) headerSquad.push(id);
+          }
+        }
+        if (headerSquad.length > 0 && !detectedSquad) {
+          detectedSquad = headerSquad;
         }
       }
       continue;
@@ -258,12 +402,12 @@ export function parseRotationText(
 
     if (tailHeader) {
       currentSection = "charge_tail";
-      currentRound = Math.max(1, Number(tailHeader[1]));
+      currentRound = clampInt(tailHeader[1], 1, 255, 1);
       body = tailHeader[2];
     } else if (chargeHeader) {
-      const rNum = Number(chargeHeader[1] || chargeHeader[2] || chargeHeader[3] || chargeHeader[4] || 1);
+      const rRaw = chargeHeader[1] || chargeHeader[2] || chargeHeader[3] || chargeHeader[4] || "1";
       currentSection = "charge_loop";
-      currentRound = Math.max(1, rNum);
+      currentRound = clampInt(rRaw, 1, 255, 1);
       body = chargeHeader[5] ?? "";
     } else if (cnRoundHeader) {
       const mapCn: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4 };
@@ -286,25 +430,51 @@ export function parseRotationText(
 
     if (!body.trim()) continue;
 
-    const rawTokens = shieldMultiPartSkillKeywords(
-      body.replace(/->|=>|→|➡|›|»/g, "|"),
-    )
+    const shieldedBody = shieldMultiPartSkillKeywords(body).replace(
+      /->|=>|→|➡|›|»/g,
+      "|",
+    );
+    const splitTokens = shieldedBody
       .split(/[|,，;；/、>]+|\s{1,}/)
       .map((t) => unshieldToken(t).trim())
       .filter(Boolean);
+
+    const rawTokens: string[] = [];
+    for (const part of splitTokens) {
+      if (/^[（(][^）)]*[）)]$/.test(part)) {
+        const prev = rawTokens[rawTokens.length - 1];
+        if (prev && resolveHoldKeyword(`${prev}${part}`)) {
+          rawTokens[rawTokens.length - 1] = `${prev}${part}`;
+        }
+        continue;
+      }
+      rawTokens.push(part);
+    }
 
     const mergedTokens: string[] = [];
     for (let i = 0; i < rawTokens.length; i += 1) {
       const cur = rawTokens[i];
       const next = rawTokens[i + 1];
+      if (next && /^(?:切换主控|切主控|切换|切|换主控)$/.test(cur)) {
+        const atIdx = next.indexOf("@");
+        const nextOpRaw = stripNonHoldTrailingParens(atIdx < 0 ? next : next.slice(0, atIdx));
+        const nextOpId = resolveOperatorIdToken(nextOpRaw);
+        if (nextOpId) {
+          const suffix = atIdx < 0 ? "" : next.slice(atIdx);
+          mergedTokens.push(`${OPERATOR_META[nextOpId].name}切主控${suffix}`);
+          i += 1;
+          continue;
+        }
+      }
       const curOpId = resolveOperatorIdToken(cur);
+      const nextClean = next ? stripNonHoldTrailingParens(next.split("@")[0]) : "";
       const nextMatchesCurOpSkill =
-        Boolean(curOpId && next) &&
-        (resolveActionSuffix(next.split("@")[0]) !== null ||
+        Boolean(curOpId && nextClean) &&
+        (resolveActionSuffix(nextClean) !== null ||
           rules.some(
             (r) =>
               r.operatorId === curOpId &&
-              (next === r.keyword || next.includes(r.keyword)),
+              (nextClean === r.keyword || nextClean.includes(r.keyword)),
           ));
       if (curOpId && next && nextMatchesCurOpSkill) {
         mergedTokens.push(`${OPERATOR_META[curOpId].name}${next}`);
@@ -314,10 +484,13 @@ export function parseRotationText(
       }
     }
 
-    for (const tok of mergedTokens) {
+    const slotSource = detectedSquad ?? squadIds;
+    for (const rawMergedTok of mergedTokens) {
+      const tok = stripNonHoldTrailingParens(rawMergedTok);
+      if (!tok) continue;
       const at = tok.indexOf("@");
       const condition = at < 0 ? null : parseCueSuffix(tok.slice(at + 1));
-      const parsedList = parseSingleToken(at < 0 ? tok : tok.slice(0, at), squadIds, mainCtrlId);
+      const parsedList = parseSingleToken(at < 0 ? tok : tok.slice(0, at), slotSource, mainCtrlId);
       if (!parsedList || (at >= 0 && !condition)) {
         unparsedTokens.push(tok);
         continue;
@@ -325,12 +498,10 @@ export function parseRotationText(
       for (const atom of parsedList) {
         if (atom.action === "ignore_normal") continue;
         mentioned.add(atom.operatorId);
-        const slotIdx = Math.max(
-          0,
-          squad.findIndex((s) => s.operatorId === atom.operatorId),
-        );
+        const matchedSlot = slotSource.indexOf(atom.operatorId);
+        const slotIdx = matchedSlot >= 0 ? matchedSlot : 0;
         const section = currentSection ??
-          (atom.action === "ultimate" || atom.action === "ultimate_p2" ? "burst_payoff" : "charge_loop");
+          ((atom.action === "ultimate" || atom.action === "ultimate_p2") ? "burst_payoff" : "charge_loop");
         program.push({
           slot: slotIdx,
           operatorId: atom.operatorId,
@@ -341,7 +512,7 @@ export function parseRotationText(
           holdKind: atom.holdKind,
           holdMs: atom.holdMs,
           section,
-          loopRound: section === "charge_loop" || section === "charge_tail" ? currentRound : 0,
+          loopRound: section === "charge_loop" || section === "charge_tail" ? clampInt(currentRound, 1, 255, 1) : 0,
         });
       }
     }
@@ -352,8 +523,10 @@ export function parseRotationText(
     program,
     mentionedOperators,
     missingFromSquad: mentionedOperators.filter((id) => !squadIds.includes(id)),
+    ...(detectedSquad ? { detectedSquad } : {}),
     detectedMainControl,
     detectedScenario,
     unparsedTokens,
+    warnings: [],
   };
 }

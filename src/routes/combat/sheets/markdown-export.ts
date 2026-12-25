@@ -27,8 +27,9 @@ export function buildTheorycraftMarkdown(opts: {
     if (!ch) continue;
     const spText = ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL;
     const reqText = ch.status === "no_target" || ch.status === "unreachable" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`;
+    const costText = ch.ultCasts > 1 ? `${Math.round(ch.ultCost)} (×${ch.ultCasts}大)` : `${Math.round(ch.ultCost)}`;
     lines.push(
-      `| ${OPERATOR_META[squad[i].operatorId].name} | ${rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]} | ${Math.round(ch.ultCost)} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${formatChargeStatus(ch)} |`,
+      `| ${OPERATOR_META[squad[i].operatorId].name} | ${rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]} | ${costText} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${formatChargeStatus(ch)} |`,
     );
   }
 
@@ -50,7 +51,10 @@ export function buildTheorycraftMarkdown(opts: {
     lines.push("");
   }
 
-  const weaponRows = tables?.weaponRows ?? [];
+  const weaponRows =
+    tables?.ok && (!tables.focusOperatorId || tables.focusOperatorId === focusSlot.operatorId)
+      ? tables.weaponRows
+      : [];
   if (weaponRows.length > 0) {
     lines.push(`### ${focusName} 武器对比`);
     lines.push("| 武器 | 0潜全队秒伤 | 0潜相对% | 满潜全队秒伤 | 满潜相对% | 面板攻 | 充能 |");

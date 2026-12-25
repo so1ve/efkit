@@ -1,12 +1,19 @@
 <script lang="ts">
+  import { Tooltip } from "bits-ui";
   import { Flag, Flame, Zap } from "@lucide/svelte";
   import type {
-    ChainStageSpan,
+    ComboTriggerKind,
     CueInstructionReport,
     OperatorPanelReport,
+    SlotRoleReport,
+    TailExecutionReport,
   } from "#lib/domains/combat/api.gen";
   import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
   import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
+  import {
+    formatTailSpanCard,
+    shouldShowCueWaitPill,
+  } from "#lib/i18n/combat-reports";
   import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
   import { formatWan } from "#lib/utils/format";
   import CueGapPill from "./CueGapPill.svelte";
@@ -16,26 +23,76 @@
   let {
     row,
     cueByProgramIdx,
-    controllerChains,
+    squadOperatorIds,
+    resolvedRoles,
     panels,
+    tailSpan,
     selectedStepIndex,
     onSelectStep,
     onDropCue,
   }: {
     row: TrackRow;
     cueByProgramIdx: ReadonlyMap<number, CueInstructionReport>;
-    controllerChains: readonly ChainStageSpan[];
+    squadOperatorIds: readonly string[];
+    resolvedRoles: readonly SlotRoleReport[];
     panels: readonly OperatorPanelReport[];
+    tailSpan?: TailExecutionReport;
     selectedStepIndex: number | null;
     onSelectStep: (programIndex: number) => void;
     onDropCue: (payload: CombatStepDragPayload, target: CueDropTarget) => void;
   } = $props();
+
+  let tailTipOpen = $state(false);
 
   const stanceByOp = $derived.by(() => {
     const map = new Map<string, string | null>();
     for (const p of panels) map.set(p.operatorId, p.stanceBadge ? ROLE_BADGE_LABELS[p.stanceBadge] : null);
     return map;
   });
+
+  const comboTriggerBySlot = $derived.by(() => {
+    const map = new Map<number, ComboTriggerKind>();
+    for (const r of resolvedRoles) map.set(r.slot, r.comboTrigger);
+    return map;
+  });
+
+  const tailCard = $derived(
+    tailSpan && tailSpan.durationCombatMs >= 600 ? formatTailSpanCard(tailSpan) : null,
+  );
+
+  function areSimultaneousCombos(
+    a: CueInstructionReport | undefined,
+    b: CueInstructionReport | undefined,
+  ): boolean {
+    if (!a || !b || a.blockedReason || b.blockedReason) return false;
+    if (shouldShowCueWaitPill(b)) return false;
+    if (a.action !== "combo" || b.action !== "combo") return false;
+    if (a.linkage?.kind !== "combo_from_trigger" || b.linkage?.kind !== "combo_from_trigger") {
+      return false;
+    }
+    return a.linkage.triggerEventSeq > 0 && a.linkage.triggerEventSeq === b.linkage.triggerEventSeq;
+  }
+
+  function isDirectLinkFromPrev(
+    prevPIdx: number | undefined,
+    prevCue: CueInstructionReport | undefined,
+    cue: CueInstructionReport,
+  ): boolean {
+    if (prevPIdx == null || !prevCue || cue.blockedReason || prevCue.blockedReason) return false;
+    if (shouldShowCueWaitPill(cue) || areSimultaneousCombos(prevCue, cue)) return false;
+    const lk = cue.linkage;
+    if (!lk) return false;
+    if (lk.kind === "combo_from_trigger") {
+      return lk.sourceProgramIndex === prevPIdx;
+    }
+    if (lk.kind === "derived_follow_up") {
+      return lk.parentProgramIndex === prevPIdx || (lk.parentProgramIndex == null && prevCue.slot === cue.slot);
+    }
+    if (lk.kind === "field_interaction") {
+      return lk.fieldProgramIndex === prevPIdx;
+    }
+    return false;
+  }
 </script>
 
 <div class={["crr-round", `is-${row.rowKind}`]}>
@@ -57,46 +114,92 @@
       <span>{(row.startElapsedMs / 1000).toFixed(1)}s - {(row.endElapsedMs / 1000).toFixed(1)}s</span>
       <b>{row.indices.length}步{row.totalDamage > 0 ? ` / ${formatWan(row.totalDamage)}` : ""}</b>
     </div>
-
   </div>
 
   <div class="crr-flow">
-    {#each row.indices as pIdx (`cue-item-${pIdx}`)}
+    {#each row.indices as pIdx, idxInRow (`cue-item-${pIdx}`)}
       {const cue = $derived(cueByProgramIdx.get(pIdx))}
       {#if cue}
-        {const prevCue = $derived(cueByProgramIdx.get(pIdx - 1))}
-        {const gapStartCombatMs = $derived(
-          prevCue?.isOffField && !prevCue.blockedReason && prevCue.action !== "hold"
-            ? prevCue.pressCombatMs
-            : prevCue?.releaseCombatMs ?? 0,
+        {const prevPIdx = $derived(idxInRow > 0 ? row.indices[idxInRow - 1] : undefined)}
+        {const nextPIdx = $derived(idxInRow + 1 < row.indices.length ? row.indices[idxInRow + 1] : undefined)}
+        {const prevCue = $derived(prevPIdx != null ? cueByProgramIdx.get(prevPIdx) : undefined)}
+        {const nextCue = $derived(nextPIdx != null ? cueByProgramIdx.get(nextPIdx) : undefined)}
+        {const showGap = $derived(shouldShowCueWaitPill(cue))}
+        {const simulPrev = $derived(areSimultaneousCombos(prevCue, cue))}
+        {const simulNext = $derived(areSimultaneousCombos(cue, nextCue))}
+        {const simulRole = $derived<"start" | "mid" | "end" | null>(
+          !simulPrev && simulNext
+            ? "start"
+            : simulPrev && simulNext
+              ? "mid"
+              : simulPrev && !simulNext
+                ? "end"
+                : null,
         )}
-        {const gapMs = $derived(cue.pressCombatMs - gapStartCombatMs)}
-        {const showGap = $derived(gapMs >= 2400)}
-        {const needsSp = $derived(cue.spCost > 0 && (prevCue?.spAfter ?? cue.spBefore) < cue.spCost - 0.5)}
-        {const heavyCount = $derived(
-          showGap
-            ? controllerChains.filter(
-                (ch) =>
-                  ch.isFinalStrike &&
-                  ch.hitCombatMs > gapStartCombatMs &&
-                  ch.hitCombatMs <= cue.pressCombatMs,
-              ).length
-            : 0,
-        )}
+        {const directPrev = $derived(isDirectLinkFromPrev(prevPIdx, prevCue, cue))}
         <div class="crr-step-wrap">
-          {#if showGap}
-            <CueGapPill {gapMs} {heavyCount} {needsSp} />
+          {#if showGap && cue.waitBefore}
+            <CueGapPill
+              wait={cue.waitBefore}
+              targetOperatorId={cue.operatorId}
+              {squadOperatorIds}
+              {cueByProgramIdx}
+              hasStanceRail={cue.activeStanceOwnerSlot != null}
+            />
+          {:else if simulPrev}
+            <span class="crr-conn is-simul" title="同次触发并发连携" aria-hidden="true">═</span>
+          {:else if directPrev}
+            <span
+              class={["crr-conn", cue.linkage?.kind === "combo_from_trigger" ? "is-combo" : "is-derived"]}
+              aria-hidden="true"
+            >─▸</span>
           {/if}
           <CueOrbItem
             {cue}
             selected={selectedStepIndex === pIdx}
+            rowKind={row.rowKind}
             activeStance={stanceByOp.get(cue.operatorId) ?? null}
+            fallbackComboTrigger={comboTriggerBySlot.get(cue.slot)}
+            simulGroupRole={simulRole}
             onSelect={onSelectStep}
             onDrop={onDropCue}
           />
         </div>
       {/if}
     {/each}
+
+    {#if tailCard && tailSpan}
+      <Tooltip.Provider>
+        <Tooltip.Root bind:open={tailTipOpen} delayDuration={140} disableCloseOnTriggerClick>
+          <Tooltip.Trigger
+            type="button"
+            class={["crr-tail-card", tailSpan.activeStanceKey != null && "has-rail"]}
+            onclick={() => (tailTipOpen = !tailTipOpen)}
+          >
+            <div class="crr-tail-top">
+              <span class="crr-tail-badge font-display-num">{tailCard.badge}</span>
+              {#if tailSpan.tailDamage > 0}
+                <strong class="font-display-num crr-tail-dmg">{formatWan(tailSpan.tailDamage)}</strong>
+              {/if}
+            </div>
+            <span class="crr-tail-sum">{tailCard.summary}</span>
+          </Tooltip.Trigger>
+          <Tooltip.Portal>
+            <Tooltip.Content side="top" sideOffset={6} collisionPadding={10} class="ef-tooltip-content">
+              <div class="crr-tail-tip">
+                <strong>行末驻场收尾详情</strong>
+                {#each tailCard.detailLines as line (line)}
+                  <span>{line}</span>
+                {/each}
+                {#if tailSpan.tailDamage > 0}
+                  <span class="crr-tail-tip-dmg">收尾阶段伤害：{formatWan(tailSpan.tailDamage)}</span>
+                {/if}
+              </div>
+            </Tooltip.Content>
+          </Tooltip.Portal>
+        </Tooltip.Root>
+      </Tooltip.Provider>
+    {/if}
   </div>
 </div>
 
@@ -187,5 +290,104 @@
     min-width: 0;
     flex: 1;
   }
-  .crr-step-wrap { display: flex; flex-shrink: 0; align-items: flex-start; gap: 0.25rem; }
+  .crr-step-wrap {
+    display: flex;
+    flex-shrink: 0;
+    align-items: flex-start;
+    gap: 0.15rem;
+  }
+  .crr-conn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding-top: 1.95rem;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -1px;
+    user-select: none;
+  }
+  .crr-conn.is-combo,
+  .crr-conn.is-simul {
+    color: var(--ok);
+  }
+  .crr-conn.is-simul {
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+  .crr-conn.is-derived {
+    color: var(--accent);
+  }
+  :global(.crr-tail-card) {
+    display: flex;
+    max-width: 10.25rem;
+    flex-shrink: 0;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    margin-top: 1.15rem;
+    border-radius: 6px;
+    border: 1px dashed color-mix(in srgb, var(--accent) 65%, var(--border-strong));
+    background: color-mix(in srgb, var(--accent-bg) 24%, var(--surface));
+    padding: 5px 7px;
+    font-family: inherit;
+    text-align: left;
+    cursor: help;
+    user-select: none;
+  }
+  :global(.crr-tail-card.has-rail) {
+    border-bottom: 2px solid var(--accent);
+  }
+  :global(.crr-tail-card:hover),
+  :global(.crr-tail-card:focus-visible) {
+    border-color: var(--accent);
+  }
+  :global(.crr-tail-card:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .crr-tail-top {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+  }
+  .crr-tail-badge {
+    border-radius: 3px;
+    background: var(--accent-bg);
+    padding: 1px 4px;
+    font-size: 9.5px;
+    font-weight: 800;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .crr-tail-dmg {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--ink-secondary);
+    white-space: nowrap;
+  }
+  .crr-tail-sum {
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--ink);
+  }
+  .crr-tail-tip {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 0.7rem;
+    color: var(--ink-secondary);
+  }
+  .crr-tail-tip strong {
+    font-size: 0.75rem;
+    color: var(--ink);
+  }
+  .crr-tail-tip-dmg {
+    margin-top: 2px;
+    font-weight: 700;
+    color: var(--ink);
+  }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { clamp } from "#lib/utils/math";
   import { Loader2 } from "@lucide/svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
@@ -41,7 +42,7 @@
   const focusCharge = $derived(
     solution?.chargeBySlot.find((c) => c.slot === activeSlotIdx),
   );
-  const tables = $derived(store.tablesResponse);
+  const tables = $derived(store.activeTablesResponse);
   const hasTablesForSlot = $derived(
     Boolean(
       tables?.ok &&
@@ -54,25 +55,33 @@
   }
 
   $effect(() => {
-    const sol = store.activeSolution;
-    const rev = store.revision;
+    const ready = store.catalogReady;
+    const busy = store.isSolving || store.isReplaying;
+    const tablesKey = store.currentTablesKey;
     const tab = subTab;
     const slot = activeSlotIdx;
-    if (store.catalogReady && sol && tab !== "mastery" && rev >= 0) {
-      store.loadTablesForSlot(slot);
+    if (ready && !busy && tablesKey && tab !== "mastery") {
+      untrack(() => {
+        void store.loadTablesForSlot(slot);
+      });
     }
   });
 
   async function handleRequestMarkdown(): Promise<string> {
-    if (!solution || !focusSlot) return "";
-    if (!hasTablesForSlot) {
-      await store.loadTablesForSlot(activeSlotIdx);
+    if (!solution || !focusSlot || store.isSolving || store.isReplaying || store.isCustomReplayStale) {
+      return "";
     }
+    const expectedKey = store.currentTablesKey;
+    const freshTables = await store.loadTablesForSlot(activeSlotIdx);
+    const matchedTables =
+      expectedKey && store.currentTablesKey === expectedKey && freshTables?.ok
+        ? freshTables
+        : null;
     return buildTheorycraftMarkdown({
       focusSlot,
       squad,
       solution,
-      tables: store.tablesResponse,
+      tables: matchedTables,
     });
   }
 </script>
@@ -114,7 +123,14 @@
         </div>
       {:else if tables && !tables.ok}
         <div class="ef-banner ef-banner--danger tcp-error" role="alert">
-          {formatCombatError(tables.error, "计算拉表失败")}
+          <span>{formatCombatError(tables.error, "计算拉表失败")}</span>
+          <button
+            type="button"
+            class="ef-btn ef-btn--xs"
+            onclick={() => store.loadTablesForSlot(activeSlotIdx, true)}
+          >
+            重试
+          </button>
         </div>
       {:else if tables && hasTablesForSlot}
         {#key activeSlotIdx}
@@ -146,6 +162,7 @@
               rows={tables.potentialRows}
               {metricBasis}
               {activeSlotIdx}
+              {focusSlot}
             />
           {/if}
         {/key}

@@ -35,8 +35,9 @@
 
   const hasUnlockedGearDiff = $derived.by(() => {
     if (store.isCustom || !solution) return false;
-    if (store.state.autoConsumables && store.resolvedSquad.some((slot) =>
-      (slot.tacticalItemId && !slot.tacticalItemLocked) || (slot.prebattlePotionId && !slot.prebattlePotionLocked),
+    if (store.resolvedSquad.some((slot) =>
+      (slot.userInput.tacticalItemAuto && slot.tacticalItemId) ||
+      (slot.userInput.prebattlePotionAuto && slot.prebattlePotionId),
     )) return true;
     if (store.state.gearScope === "locked_only") return false;
     return store.state.squad.some(

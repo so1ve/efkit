@@ -2,15 +2,21 @@ import { describe, expect, it } from "vitest";
 import { replayCombatSync } from "#lib/domains/combat/client";
 import { resolveSquadLoadout, toSolverSlotInput } from "#lib/domains/combat/loadout";
 import {
+  applyProgressionSourceToSquad,
   buildCombatReplayRequest,
   buildCombatSolveRequest,
   areTierSolutionsIdentical,
+  countActiveSceneConditions,
+  DEFAULT_PICKUP_FOOTWORK_MS,
+  EXTRA_STAT_BOUNDS,
   getTierAvailability,
   sanitizeCombatState,
+  sanitizeConditions,
   solveContextSignature,
 } from "#lib/domains/combat/state";
 import { deleteProgramInstruction, insertProgramInstruction } from "#lib/domains/combat/timeline-editor";
-import type { CombatPlannerState } from "#lib/domains/combat/types";
+import type { CombatPlannerState, CombatRosterEntry } from "#lib/domains/combat/types";
+import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { makeSyntheticSolution, stateForPreset } from "./test-helpers";
 
 describe("custom rotation state", () => {
@@ -47,9 +53,10 @@ describe("custom rotation state", () => {
       (s) => { s.pinnedMainControl = s.squad[1].operatorId; },
       (s) => { s.progressionSource = "benchmark_56"; },
       (s) => { s.gearScope = "weapons_and_equips"; },
-      (s) => { s.autoConsumables = true; },
+      (s) => { s.squad[0].tacticalItemAuto = true; },
       (s) => { s.squad[0].prebattlePotionId = "item_inn_drink_5"; },
       (s) => { s.target.conditions.enemyAttacks = true; },
+      (s) => { s.target.conditions.pickupFootworkMs = 600; },
       (s) => { s.derivedPolicies.a = "forbid"; },
     ];
     for (const change of changes) {
@@ -92,18 +99,32 @@ describe("custom rotation state", () => {
 });
 
 describe("automatic consumable state", () => {
-  it("round-trips the toggle and empty locks while enabled, and clears empty locks when disabled", () => {
+  it("round-trips per-slot auto flags and migrates legacy global autoConsumables", () => {
     const state = stateForPreset("cryst_si_last_rite");
-    expect(state.autoConsumables).toBe(false);
-    state.autoConsumables = true;
-    state.squad[0].tacticalItemLocked = true;
+    expect(buildCombatSolveRequest(state).autoConsumables).toBe(false);
+    state.squad[0].tacticalItemAuto = true;
     state.squad[0].prebattlePotionId = "item_inn_drink_5";
-    state.squad[0].prebattlePotionLocked = true;
+    state.squad[1].prebattlePotionAuto = true;
     const restored = sanitizeCombatState(JSON.parse(JSON.stringify(state)));
     expect(restored).toEqual(state);
-    expect(buildCombatSolveRequest(restored).autoConsumables).toBe(true);
-    const disabled = sanitizeCombatState({ ...restored, autoConsumables: false });
-    expect(disabled.squad[0]).toMatchObject({ tacticalItemLocked: false, prebattlePotionLocked: true });
+    const req = buildCombatSolveRequest(restored);
+    expect(req.autoConsumables).toBe(true);
+    expect(req.squad[0]).toMatchObject({ tacticalItemLocked: false, prebattlePotionId: "item_inn_drink_5", prebattlePotionLocked: true });
+    expect(req.squad[1]).toMatchObject({ tacticalItemLocked: true, prebattlePotionLocked: false });
+    expect(req.squad[2]).toMatchObject({ tacticalItemLocked: true, prebattlePotionLocked: true });
+
+    const legacy = sanitizeCombatState({
+      version: 10,
+      autoConsumables: true,
+      squad: [
+        { operatorId: state.squad[0].operatorId, tacticalItemLocked: true, prebattlePotionId: "item_inn_drink_5", prebattlePotionLocked: true },
+        { operatorId: state.squad[1].operatorId },
+        { operatorId: state.squad[2].operatorId },
+        { operatorId: state.squad[3].operatorId },
+      ],
+    });
+    expect(legacy.squad[0]).toMatchObject({ tacticalItemId: null, tacticalItemAuto: false, prebattlePotionId: "item_inn_drink_5", prebattlePotionAuto: false });
+    expect(legacy.squad[1]).toMatchObject({ tacticalItemId: null, tacticalItemAuto: true, prebattlePotionId: null, prebattlePotionAuto: true });
   });
 
   it.each([
@@ -118,5 +139,118 @@ describe("automatic consumable state", () => {
     const easy = makeSyntheticSolution(resolved, { tier: "easy", squadLoadout: [{ ...gear, [key]: id }] });
     expect(areTierSolutionsIdentical(standard, easy)).toBe(false);
     expect(getTierAvailability([standard, easy]).easy.disabled).toBe(false);
+  });
+});
+
+describe("extra stat clamping and roster weapon adoption", () => {
+  it("clamps extreme negative/overflow extra* stats and keeps panels/damage positive", () => {
+    const raw = stateForPreset("cryst_si_last_rite");
+    raw.squad[0].extraAtkPct = -500;
+    raw.squad[0].extraElemDmg = -900;
+    raw.squad[0].extraCritRate = 999;
+    raw.squad[0].extraCritDmg = -300;
+    raw.squad[0].extraUltCharge = -200;
+    raw.squad[0].extraArtsIntensity = -50;
+    raw.squad[1].extraAtkPct = Number.NaN;
+    raw.squad[1].extraUltCharge = Number.POSITIVE_INFINITY;
+
+    const sanitized = sanitizeCombatState(raw);
+    expect(sanitized.squad[0]).toMatchObject({
+      extraAtkPct: EXTRA_STAT_BOUNDS.extraAtkPct.min,
+      extraElemDmg: EXTRA_STAT_BOUNDS.extraElemDmg.min,
+      extraCritRate: EXTRA_STAT_BOUNDS.extraCritRate.max,
+      extraCritDmg: EXTRA_STAT_BOUNDS.extraCritDmg.min,
+      extraUltCharge: EXTRA_STAT_BOUNDS.extraUltCharge.min,
+      extraArtsIntensity: EXTRA_STAT_BOUNDS.extraArtsIntensity.min,
+    });
+    expect(sanitized.squad[1].extraAtkPct).toBe(0);
+    expect(sanitized.squad[1].extraUltCharge).toBe(0);
+
+    const squad = resolveSquadLoadout(sanitized.squad);
+    const program = insertProgramInstruction([], squad, {
+      action: "battle",
+      operatorId: squad[0].operatorId,
+      afterProgramIndex: null,
+      scenario: sanitized.scenario,
+    }).program;
+    const replay = replayCombatSync(buildCombatReplayRequest(sanitized, { squad, program }));
+    expect(replay.ok).toBe(true);
+    expect(replay.report!.panels[0].panelAtk).toBeGreaterThan(0);
+    expect(replay.report!.panels[0].ultChargeEff).toBeGreaterThan(0);
+    expect(replay.report!.totalDamage).toBeGreaterThan(0);
+  });
+
+  it("adopts compatible roster weapons under progressionSource='roster' while respecting type validation and manual overrides", () => {
+    const state = stateForPreset("cryst_si_last_rite");
+    state.progressionSource = "roster";
+    state.gearScope = "keep_weapons";
+    const siId = OPERATOR_ID.si;
+    const lrId = OPERATOR_ID.last_rite;
+    const roster: Partial<Record<typeof siId, CombatRosterEntry>> = {
+      [siId]: {
+        owned: true,
+        elite: 3,
+        level: 70,
+        skills: [8, 9, 8, 10],
+        weaponId: "wpn_claym_0008",
+        weaponLevel: 63,
+      },
+      [lrId]: {
+        owned: true,
+        elite: 3,
+        level: 70,
+        skills: [8, 8, 8, 8],
+        // Wrong weapon type (funnel instead of claymore/sword)
+        weaponId: "wpn_funnel_0001",
+        weaponLevel: 60,
+      },
+    };
+
+    const req = buildCombatSolveRequest(state, roster);
+    expect(req.squad[0].weaponId).toBe("wpn_claym_0008");
+    expect(req.squad[0].weaponLevel).toBe(63);
+    expect(req.squad[0].weaponLocked).toBe(false);
+    // Incompatible roster weapon falls back to neutral weapon
+    expect(req.squad[1].weaponId).not.toBe("wpn_funnel_0001");
+
+    const resolved = resolveSquadLoadout(
+      applyProgressionSourceToSquad(state.squad, "roster", roster),
+      null,
+      roster,
+    );
+    expect(resolved[0].weaponId).toBe("wpn_claym_0008");
+    expect(resolved[0].weaponSource).toBe("auto");
+
+    // Manual override always takes precedence over roster weapon
+    state.squad[0].weaponOverride = "wpn_claym_0004";
+    const reqWithOverride = buildCombatSolveRequest(state, roster);
+    expect(reqWithOverride.squad[0].weaponId).toBe("wpn_claym_0004");
+    expect(reqWithOverride.squad[0].weaponLocked).toBe(true);
+
+    // Materializing roster -> custom preserves the valid roster weapon
+    state.squad[0].weaponOverride = null;
+    const materialized = applyProgressionSourceToSquad(state.squad, "roster", roster, {
+      materializeRosterWeapon: true,
+    });
+    expect(materialized[0].weaponOverride).toBe("wpn_claym_0008");
+    expect(materialized[1].weaponOverride).toBeNull();
+  });
+
+  it("defaults pickupFootworkMs to 1100, clamps to 0..5000, and excludes default 1100 from active condition count", () => {
+    const fresh = sanitizeConditions();
+    expect(fresh.pickupFootworkMs).toBe(DEFAULT_PICKUP_FOOTWORK_MS);
+    expect(fresh.pickupFootworkMs).toBe(1100);
+    expect(countActiveSceneConditions(fresh)).toBe(0);
+
+    expect(sanitizeConditions({ pickupFootworkMs: -250 }).pickupFootworkMs).toBe(0);
+    expect(sanitizeConditions({ pickupFootworkMs: 0 }).pickupFootworkMs).toBe(0);
+    expect(countActiveSceneConditions(sanitizeConditions({ pickupFootworkMs: 0 }))).toBe(1);
+
+    expect(sanitizeConditions({ pickupFootworkMs: 8888 }).pickupFootworkMs).toBe(5000);
+    expect(sanitizeConditions({ pickupFootworkMs: 649.6 }).pickupFootworkMs).toBe(650);
+    expect(sanitizeConditions({ pickupFootworkMs: Number.NaN }).pickupFootworkMs).toBe(1100);
+
+    const twoActive = sanitizeConditions({ enemyAttacks: true, pickupFootworkMs: 1800 });
+    expect(countActiveSceneConditions(twoActive)).toBe(2);
   });
 });

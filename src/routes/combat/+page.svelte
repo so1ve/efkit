@@ -107,7 +107,7 @@
   setCombatUiContext(uiCtx);
 
   watch(
-    [() => combatStore.catalogReady, () => combatStore.revision],
+    [() => combatStore.catalogReady, () => combatStore.revision, () => combatStore.stateSignature],
     ([ready]) => {
       if (ready) void combatStore.syncCompute();
     },

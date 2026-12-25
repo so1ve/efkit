@@ -14,7 +14,13 @@ import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { createDefaultProfileRoster, profileRosterToSolverEntries } from "#lib/domains/roster/profile";
 import { COMBO_TRIGGER_LABELS, formatCombatError } from "#lib/i18n/combat-core";
 import { formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-keys";
-import { formatMoveBlockReason } from "#lib/i18n/combat-reports";
+import {
+  formatMoveBlockReason,
+  formatOrbEffectiveNote,
+  formatOrbTopTag,
+  formatStanceCapsuleWing,
+  isStanceCapsuleOp,
+} from "#lib/i18n/combat-reports";
 import { solve_json } from "#lib/wasm/endfield_solver.js";
 import { stateForPreset } from "./test-helpers";
 
@@ -63,13 +69,12 @@ describe("WASM FFI contract smoke", () => {
     expect(allyCharge.tacticalItemEnergy).toBe(0);
   });
 
-  it("returns automatic consumable choices and preserves empty locks over WASM", () => {
+  it("returns automatic consumable choices only for auto slots and leaves non-auto slots untouched over WASM", () => {
     const state = stateForPreset("cryst_si_last_rite");
     state.scenario = "hot_burst";
     state.gearScope = "locked_only";
     state.pinnedMainControl = OPERATOR_ID.perlica;
-    state.squad[0] = { ...createSlotUserInput(OPERATOR_ID.perlica), tacticalItemLocked: true };
-    state.squad[1].prebattlePotionLocked = true;
+    state.squad[0] = createSlotUserInput(OPERATOR_ID.perlica);
     state.customProgram = [{
       slot: 0, operatorId: OPERATOR_ID.perlica, action: "ultimate", cue: "on_ready",
       cueValue: 0, section: "burst_payoff", loopRound: 0,
@@ -79,7 +84,9 @@ describe("WASM FFI contract smoke", () => {
       return solveCombatSync({ ...request, squad: request.squad.slice(0, 2) }).pinnedSolution!;
     };
     const baseline = solve();
-    state.autoConsumables = true;
+    // Enable auto ONLY for slot 0's potion and slot 1's tactical item
+    state.squad[0].prebattlePotionAuto = true;
+    state.squad[1].tacticalItemAuto = true;
     const result = solve();
     expect(result.feasible).toBe(true);
     expect(result.totalDamage).toBeGreaterThan(baseline.totalDamage);
@@ -91,11 +98,10 @@ describe("WASM FFI contract smoke", () => {
   it("recommends a tactical item that enables the requested ultimate", () => {
     const state = stateForPreset("cryst_si_last_rite");
     state.gearScope = "locked_only";
-    state.autoConsumables = true;
     state.target.poise = 10000;
     const operatorId = OPERATOR_ID.perlica;
     state.pinnedMainControl = operatorId;
-    state.squad[0] = { ...createSlotUserInput(operatorId), roleIntent: "primary_core", equipForge: 0 };
+    state.squad[0] = { ...createSlotUserInput(operatorId), roleIntent: "primary_core", equipForge: 0, tacticalItemAuto: true };
     state.customProgram = (["hold", "battle", "battle", "battle", "ultimate"] as const).map((action) => ({
       slot: 0, operatorId, action, cue: "on_ready", cueValue: 0,
       section: "burst_payoff", loopRound: 0,
@@ -214,5 +220,57 @@ describe("WASM FFI contract smoke", () => {
     expect(dj.center?.a.length).toBeGreaterThan(0);
     expect(dj.rooms[0]?.room_key).toBeTruthy();
     expect(dj.center?.mood_curves[0]?.operator_id).toBeTruthy();
+  });
+
+  it("replays SwitchController, enhanced stance, and custom pickupFootworkMs end-to-end over WASM FFI", () => {
+    const st = stateForPreset("cryst_si_last_rite");
+    st.scenario = "hot_burst";
+    st.hotBurstSeconds = 12;
+    st.target.conditions.pickupFootworkMs = 650;
+
+    const squad = [
+      createSlotUserInput(OPERATOR_ID.perlica),
+      createSlotUserInput(OPERATOR_ID.zhuang_fangyi),
+      createSlotUserInput(OPERATOR_ID.kay),
+      createSlotUserInput(OPERATOR_ID.arclight),
+    ].map((s) => toSolverSlotInput(s));
+
+    const panels = computeCombatPanelsSync(squad);
+    expect(panels.ok).toBe(true);
+    expect(panels.paletteBySlot[1]?.moves.some((m) => m.action === "switch_controller")).toBe(true);
+
+    const replay = replayCombatSync(
+      buildCombatReplayRequest(st, {
+        squad,
+        mainControlOperatorId: OPERATOR_ID.perlica,
+        program: [
+          { slot: 2, operatorId: OPERATOR_ID.kay, action: "ultimate", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
+          { slot: 2, operatorId: OPERATOR_ID.kay, action: "pickup", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
+          { slot: 1, operatorId: OPERATOR_ID.zhuang_fangyi, action: "ultimate", cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 },
+          { slot: 1, operatorId: OPERATOR_ID.zhuang_fangyi, action: "switch_controller", cue: "immediate", cueValue: 0, section: "burst_payoff", loopRound: 0 },
+        ],
+      }),
+    );
+    expect(replay.ok, formatCombatError(replay.error)).toBe(true);
+    const rep = replay.report!;
+    const pickupCue = rep.cues[1]!;
+    expect(pickupCue.blockedReason).toBeUndefined();
+    expect(pickupCue.isOffField).toBe(false);
+    expect(pickupCue.playerOp).toMatchObject({ kind: "controller_ground_pickup", footworkMs: 650 });
+    expect(formatOrbTopTag(pickupCue)?.text).toBe("主控走位");
+    expect(formatOrbEffectiveNote(pickupCue)).toBe("拾取 +0.7s");
+
+    const ultCue = rep.cues[2]!;
+    expect(isStanceCapsuleOp(ultCue.playerOp)).toBe(true);
+    if (isStanceCapsuleOp(ultCue.playerOp)) {
+      expect(formatStanceCapsuleWing(ultCue.playerOp).badge).toContain("驻场");
+    }
+
+    const switchCue = rep.cues[3]!;
+    expect(switchCue.blockedReason).toBeUndefined();
+    expect(switchCue.controllerSlotAfter).toBe(1);
+    expect(formatOrbTopTag(switchCue)?.text).toBe("切主控");
+    expect(rep.multiLane.controllerSpans.some((cs) => cs.slot === 1 && cs.kind === "manual_switch")).toBe(true);
+    expect(rep.multiLane.stanceSpans.some((ss) => ss.slot === 1 && ss.stanceKey === "zhuang_fangyi_ult")).toBe(true);
   });
 });

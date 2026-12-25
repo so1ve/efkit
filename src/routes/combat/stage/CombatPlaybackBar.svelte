@@ -59,6 +59,30 @@
   const isInspectingActiveStep = $derived(
     activeStep != null && selectedStepIndex === activeStep.programIndex,
   );
+  const liveCtrlName = $derived(OPERATOR_META[frame.liveMainControlOperatorId]?.name ?? "");
+  const liveCtrlUltWin = $derived(frame.liveHud.activeUltDurations[frame.liveMainControlOperatorId]);
+  const liveStatusText = $derived.by(() => {
+    if (activeStep) {
+      const op = OPERATOR_META[activeStep.operatorId]?.name ?? "";
+      const num = activeStep.pressNumber != null ? `#${activeStep.pressNumber} ` : "";
+      return `${num}${op}${activeStep.shortLabel}`;
+    }
+    if (frame.activeBeat) {
+      return `${liveCtrlName} ${frame.activeBeat.label}`;
+    }
+    if (liveCtrlUltWin) {
+      return `${liveCtrlName} ${liveCtrlUltWin.label} (${liveCtrlUltWin.remainSec.toFixed(1)}s)`;
+    }
+    return `${liveCtrlName} 驻场待机`;
+  });
+  const nextStepText = $derived.by(() => {
+    const nx = frame.nextStep;
+    if (!nx) return "";
+    const op = OPERATOR_META[nx.operatorId]?.name ?? "";
+    const num = nx.pressNumber != null ? `#${nx.pressNumber} ` : "";
+    const dt = Math.max(0, nx.timeStart - frame.timeSec);
+    return `${num}${op}${nx.shortLabel} (+${dt.toFixed(1)}s)`;
+  });
 
   $effect(() => {
     const latest = compactRecentKeys[compactRecentKeys.length - 1];
@@ -129,18 +153,24 @@
         {#if isPlaying}<Pause size={12} />暂停{:else if isAtEnd}<RotateCcw size={12} />重播{:else}<Play size={12} />播放{/if}
       </button>
       <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" aria-label="回到排轴起点" onclick={onRestart}><RotateCcw size={12} /></button>
-      <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={!activeStep || activeStep.index <= (playbackWindow.steps[0]?.index ?? 0)} aria-label="跳到上一步" onclick={onStepPrev}><ChevronLeft size={14} /></button>
-      <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={!activeStep || activeStep.index >= (playbackWindow.steps[playbackWindow.steps.length - 1]?.index ?? 0)} aria-label="跳到下一步" onclick={onStepNext}><ChevronRight size={14} /></button>
+      <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={!frame.prevStep} aria-label="跳到上一步" onclick={onStepPrev}><ChevronLeft size={14} /></button>
+      <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={!frame.nextStep} aria-label="跳到下一步" onclick={onStepNext}><ChevronRight size={14} /></button>
     </div>
 
     <div class="cpb-opts">
       <div class="cpb-speeds" role="group" aria-label="播放倍速">
         {#each PLAYBACK_SPEED_OPTIONS as spOpt (spOpt)}
-          <button type="button" class={["font-display-num", speed === spOpt && "is-active"]} onclick={() => onChangeSpeed(spOpt)}>{spOpt}x</button>
+          <button
+            type="button"
+            aria-pressed={speed === spOpt}
+            aria-label="播放倍速 {spOpt}x"
+            class={["font-display-num", speed === spOpt && "is-active"]}
+            onclick={() => onChangeSpeed(spOpt)}
+          >{spOpt}x</button>
         {/each}
       </div>
-      <button type="button" aria-pressed={loop} class={["ef-btn ef-btn--sm", loop && "is-on"]} onclick={onToggleLoop}><Repeat size={12} /><span class="hide-sm">循环</span></button>
-      <button type="button" aria-pressed={followInspect} class={["ef-btn ef-btn--sm", followInspect && "is-on"]} onclick={onToggleFollowInspect}><Eye size={12} /><span>跟随</span></button>
+      <button type="button" aria-pressed={loop} aria-label="循环播放" title="循环播放" class={["ef-btn ef-btn--sm", loop && "is-on"]} onclick={onToggleLoop}><Repeat size={12} /><span class="hide-sm">循环</span></button>
+      <button type="button" aria-pressed={followInspect} aria-label="跟随检视当前步骤" title="跟随检视当前步骤" class={["ef-btn ef-btn--sm", followInspect && "is-on"]} onclick={onToggleFollowInspect}><Eye size={12} /><span>跟随</span></button>
       {#if activeStep && !followInspect}
         <button type="button" class={["ef-btn ef-btn--sm", isInspectingActiveStep && "is-on"]} onclick={onInspectActiveStep}>{activeStep.pressNumber != null ? `#${activeStep.pressNumber}` : "停手"}</button>
       {/if}
@@ -148,6 +178,16 @@
   </div>
 
   <div data-testid="recent-key-history" class="cpb-keys">
+    <div class="cpb-live-strip tabular-nums">
+      <span class="cpb-live-ctrl">
+        <OperatorAvatar name={frame.liveMainControlOperatorId} shape="circle" size={15} />
+        <strong>主控 {liveCtrlName}</strong>
+      </span>
+      <span class="ef-trunc cpb-live-now">{liveStatusText}</span>
+      {#if nextStepText}
+        <span class="ef-trunc cpb-live-next">下一步 {nextStepText}</span>
+      {/if}
+    </div>
     <div bind:this={keyStripEl} class="cpb-keys-scroll">
       <span class="cpb-keys-lbl">键位</span>
       {#if compactRecentKeys.length === 0}
@@ -192,8 +232,33 @@
   .cpb-speeds button { height: 100%; border: 0; border-radius: 2px; background: transparent; padding: 0 0.375rem; font-size: 0.6875rem; font-weight: 700; color: var(--ink-secondary); }
   .cpb-speeds button.is-active { background: var(--ink); color: var(--surface); }
   .is-on { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); }
-  .cpb-keys { display: flex; min-height: 1.75rem; align-items: center; overflow: hidden; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 2px 0.5rem; }
-  .cpb-keys-scroll { display: flex; min-width: 0; flex: 1; align-items: center; gap: 0.25rem; overflow-x: auto; padding: 2px 0; }
+  .cpb-keys { display: flex; flex-direction: column; overflow: hidden; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 3px 0.5rem; gap: 2px; }
+  .cpb-live-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.625rem;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 2px;
+    font-size: 0.6875rem;
+    color: var(--ink-secondary);
+  }
+  .cpb-live-ctrl {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.25rem;
+    color: var(--ink);
+  }
+  .cpb-live-now {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .cpb-live-next {
+    margin-left: auto;
+    color: var(--ink-muted);
+  }
+  .cpb-keys-scroll { display: flex; min-width: 0; width: 100%; align-items: center; gap: 0.25rem; overflow-x: auto; padding: 2px 0; }
   .cpb-keys-lbl { flex-shrink: 0; font-size: 0.6875rem; font-weight: 700; color: var(--ink-muted); }
   .cpb-keys-empty { font-size: 0.6875rem; color: var(--ink-muted); }
   .cpb-key { display: inline-flex; height: 1.35rem; min-width: 1.35rem; flex-shrink: 0; align-items: center; justify-content: center; gap: 0.25rem; border-radius: 3px; border: 1px solid var(--border-strong); border-bottom-width: 2px; padding: 0 0.35rem; font-size: 0.6875rem; font-weight: 700; white-space: nowrap; opacity: 0.88; }

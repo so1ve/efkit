@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown, Lock } from "@lucide/svelte";
+  import { ChevronDown, Lock, Sparkles } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import {
     ELEMENT_COLORS,
@@ -124,10 +124,17 @@
             </span>
           {/if}
         </div>
-        {#if equipped.tacticalItem || equipped.prebattlePotion}
+        {#if equipped.tacticalItem || equipped.prebattlePotion || equipped.tacticalItemAuto || equipped.prebattlePotionAuto}
           <span class="sms-consumables">
-            {#each [{ item: equipped.tacticalItem, source: equipped.tacticalItemSource }, { item: equipped.prebattlePotion, source: equipped.prebattlePotionSource }] as { item, source } (item?.id)}
-              {#if item}<EnhancedImg picture={getItemPicture(item.icon)} alt={item.name} class={source === "auto" ? "sms-consumable-img is-auto" : "sms-consumable-img"} />{/if}
+            {#each [
+              { kind: "tactical" as const, item: equipped.tacticalItem, isAuto: equipped.tacticalItemAuto },
+              { kind: "potion" as const, item: equipped.prebattlePotion, isAuto: equipped.prebattlePotionAuto },
+            ] as entry (entry.kind)}
+              {#if entry.item}
+                <EnhancedImg picture={getItemPicture(entry.item.icon)} alt={entry.item.name} class={entry.isAuto ? "sms-consumable-img is-auto" : "sms-consumable-img"} />
+              {:else if entry.isAuto}
+                <span class="sms-consumable-auto" aria-hidden="true"><Sparkles size={9} /></span>
+              {/if}
             {/each}
           </span>
         {/if}
@@ -214,6 +221,10 @@
     border: 1px solid var(--accent); background: var(--surface); object-fit: contain;
   }
   .sms-consumables :global(.sms-consumable-img.is-auto) { border: 1px dashed var(--auto-border); background: var(--auto-bg); }
+  .sms-consumable-auto {
+    display: inline-grid; width: 14px; height: 14px; place-items: center; border-radius: 3px;
+    border: 1px dashed var(--auto-border); background: var(--auto-bg); color: var(--auto);
+  }
   .sms-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sms-deficit { font-weight: 700; color: var(--danger); }
   :global(.sms-ico-warn) { color: var(--warn); }

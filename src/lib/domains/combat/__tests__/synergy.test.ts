@@ -348,6 +348,8 @@ describe("declarative squad synergy scoring model", () => {
             ],
           }),
         ],
+        controllerSpans: [],
+        stanceSpans: [],
       },
     });
 
@@ -396,5 +398,20 @@ describe("declarative squad synergy scoring model", () => {
     expect(facts.eligibleComboSlots).toBe(3);
     expect(facts.operatorLoops[2].comboStatus).toBe("reactive_hit");
     expect(facts.unmetTriggers.some((u) => u.slot === 2 && u.kind === "reactive_hit")).toBe(true);
+
+    // When enemy attacks open actual combo windows for the reactive slot, report unused_prompt instead of zero-trigger copy
+    solution.multiLane.hudKeyframes = [
+      makeHudKeyframe(3000, {
+        prompts: [
+          { slot: 2, operatorId: squad[2].operatorId, remainSec: 4.0, trigger: "reactive_ally_hit" },
+        ],
+      }),
+    ];
+    const withPrompts = extractSquadSynergyFacts(squad, solution);
+    expect(withPrompts.eligibleComboSlots).toBe(4);
+    expect(withPrompts.operatorLoops[2].comboStatus).toBe("unmet");
+    const slot2Unmet = withPrompts.unmetTriggers.find((u) => u.slot === 2);
+    expect(slot2Unmet?.kind).toBe("unused_prompt");
+    expect(slot2Unmet?.reason).toContain("曾亮起 1 次连携窗口");
   });
 });

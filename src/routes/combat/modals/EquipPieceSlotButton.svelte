@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Lock, Sparkles } from "@lucide/svelte";
+  import { Lock, Unlock } from "@lucide/svelte";
   import { getCombatCatalog, getEquipById } from "#lib/domains/combat/catalog";
   import type { GearOverrideSource } from "#lib/domains/combat/types";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
@@ -98,14 +98,15 @@
     <button
       type="button"
       aria-pressed={isLocked}
-      class={["eps-lock-btn", isLocked ? "is-locked" : "is-auto"]}
-      title={isLocked ? `${partLabel}已手动锁定，点击恢复自动推荐` : `${partLabel}自动推荐中，点击锁定当前散件`}
+      aria-label={isLocked ? `解锁${partLabel}以恢复自动推荐` : `锁定当前${partLabel}`}
+      class={["eps-lock-btn", isLocked ? "is-locked" : "is-unlocked"]}
+      title={isLocked ? `${partLabel}已锁定，点击解锁恢复自动推荐` : `${partLabel}未锁定（自动推荐），点击锁定当前散件`}
       onclick={onToggleLock}
     >
       {#if isLocked}
         <Lock size={10} /><span>已锁</span>
       {:else}
-        <Sparkles size={10} /><span>自动</span>
+        <Unlock size={10} />
       {/if}
     </button>
   {/if}
@@ -145,5 +146,6 @@
     border-radius: 4px; padding: 0 0.3rem; font-size: 0.6rem; font-weight: 700;
   }
   .eps-lock-btn.is-locked { border: 1px solid var(--accent); background: var(--accent-bg); color: var(--ink); }
-  .eps-lock-btn.is-auto { border: 1px dashed var(--auto-border); background: var(--surface); color: var(--auto); }
+  .eps-lock-btn.is-unlocked { border: 1px solid var(--border); background: var(--surface); color: var(--ink-muted); }
+  .eps-lock-btn.is-unlocked:hover { border-color: var(--border-strong); color: var(--ink); }
 </style>

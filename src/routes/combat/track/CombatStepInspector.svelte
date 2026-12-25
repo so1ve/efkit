@@ -20,7 +20,16 @@
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
   import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import { formatBuffKey, formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-keys";
-  import { formatCoverageWarning, formatEnemyBadge, formatMoveBlockReason, formatSpDeltaNote } from "#lib/i18n/combat-reports";
+  import {
+    formatCoverageWarning,
+    formatEnemyBadge,
+    formatInspectorHandsOnGuide,
+    formatInspectorPreLinkage,
+    formatMoveBlockReason,
+    formatOrbEffectiveNote,
+    formatOrbTopTag,
+    formatSpDeltaNote,
+  } from "#lib/i18n/combat-reports";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
@@ -38,6 +47,7 @@
   const store = ui.store;
 
   const solution = $derived(store.activeSolution);
+  const isEditLocked = $derived(store.isCustomReplayStale);
   const totalCues = $derived(solution?.cues.length ?? 0);
   const cue = $derived(
     ui.selectedStepIndex != null && solution
@@ -47,8 +57,28 @@
   const editableProgram = $derived<readonly ProgramInstruction[]>(
     store.state.customProgram ?? store.activeAutoSolution?.program ?? [],
   );
-  const instruction = $derived(cue ? editableProgram[cue.programIndex] : undefined);
-  let holdDraft = $derived(String((instruction?.holdMs ?? 1500) / 1000));
+  const instruction = $derived(
+    cue
+      ? (isEditLocked ? solution?.program[cue.programIndex] : editableProgram[cue.programIndex])
+      : undefined,
+  );
+  let holdDraft = $state("");
+  let isEditingHold = $state(false);
+  let holdSyncedStep = -1;
+
+  $effect(() => {
+    const stepIdx = cue?.programIndex ?? -1;
+    const ms = instruction?.holdMs ?? 1500;
+    if (stepIdx !== holdSyncedStep) {
+      holdSyncedStep = stepIdx;
+      isEditingHold = false;
+      holdDraft = String(ms / 1000);
+      return;
+    }
+    if (!isEditingHold) {
+      holdDraft = String(ms / 1000);
+    }
+  });
 
   const cueOperatorLabel = $derived(cue ? resolveOperatorName(cue.operatorId) : "");
   const skillPicture = $derived(
@@ -73,7 +103,36 @@
   const cueActionLabels = $derived(
     cue ? formatCueActionLabel(cue.operatorId, cue.action, cue.actionKey, cue.variantKey) : null,
   );
-  const cueHintText = $derived(cue ? formatCueHint(cue.cueHintKey, cue.cueHintSec) : "");
+  const squadOperatorIds = $derived(store.resolvedSquad.map((s) => s.operatorId));
+  const cueByProgramIdx = $derived.by(() => {
+    const map = new Map<number, NonNullable<typeof solution>["cues"][number]>();
+    if (solution) for (const c of solution.cues) map.set(c.programIndex, c);
+    return map;
+  });
+  const topModeTag = $derived(cue ? formatOrbTopTag(cue) : null);
+  const cueHintText = $derived.by(() => {
+    if (!cue) return "";
+    return (
+      formatOrbEffectiveNote(cue) ||
+      formatCueHint(cue.cueHintKey, cue.cueHintSec, {
+        operatorId: cue.operatorId,
+        action: cue.action,
+        formId: cue.formId,
+      })
+    );
+  });
+  const preLinkageText = $derived(
+    cue
+      ? formatInspectorPreLinkage(cue, {
+          targetOperatorId: cue.operatorId,
+          squadOperatorIds,
+          cueByProgramIdx,
+        })
+      : "",
+  );
+  const handsOnGuideText = $derived(
+    cue ? formatInspectorHandsOnGuide(cue, squadOperatorIds) : "",
+  );
   const spDeltaText = $derived(
     cue ? formatSpDeltaNote(cue.spBefore, cue.spAfter, Boolean(cue.blockedReason)) : "",
   );
@@ -92,7 +151,8 @@
   });
 
   function commitHoldDraft() {
-    if (!cue) return;
+    isEditingHold = false;
+    if (!cue || isEditLocked) return;
     const curMs = instruction?.holdMs ?? 1500;
     const parsed = Number(holdDraft);
     const clampedMs =
@@ -126,17 +186,27 @@
           </span>
         {/if}
         <span class="ef-badge">{SECTION_KIND_LABELS[cue.section]}</span>
-        {#if cue.isOffField && !cue.blockedReason}<span class="ef-badge ef-badge--accent">后台脱手并发</span>{/if}
+        {#if topModeTag}
+          <span class={["ef-badge", topModeTag.tone === "charge" ? "ef-badge--auto" : "ef-badge--accent"]}>
+            {topModeTag.tone === "off" ? "后台脱手并发" : topModeTag.text}
+          </span>
+        {/if}
+        {#if !cue.blockedReason && cue.grantsLink}
+          <span class="ef-badge ef-badge--ok">赋连击</span>
+        {/if}
+        {#if !cue.blockedReason && cue.consumedLinkStacks > 0}
+          <span class="ef-badge ef-badge--accent">吃连击×{cue.consumedLinkStacks}</span>
+        {/if}
       </div>
 
       <div class="csi-head-r">
         <button type="button" class="ef-btn ef-btn--sm" onclick={() => { ui.selectedStepIndex = cue.programIndex; ui.showStageModal = true; }}>
           <Play size={12} /><span>从此处播放</span>
         </button>
-        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={cue.programIndex <= 0} title="前移一位" onclick={() => { const n = store.moveInstruction(cue.programIndex, -1); if (n != null) ui.selectedStepIndex = n; }}><ArrowLeft size={13} /></button>
-        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={cue.programIndex >= totalCues - 1} title="后移一位" onclick={() => { const n = store.moveInstruction(cue.programIndex, 1); if (n != null) ui.selectedStepIndex = n; }}><ArrowRight size={13} /></button>
-        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" title="复制此步" onclick={() => { const n = store.duplicateInstruction(cue.programIndex); if (n != null) ui.selectedStepIndex = n; }}><CopyPlus size={13} /></button>
-        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon csi-del" title="删除此步" onclick={() => { ui.selectedStepIndex = store.deleteInstruction(cue.programIndex, ui.selectedStepIndex); }}><Trash2 size={13} /></button>
+        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={isEditLocked || cue.programIndex <= 0} aria-label="前移一位" title="前移一位" onclick={() => { const n = store.moveInstruction(cue.programIndex, -1); if (n != null) ui.selectedStepIndex = n; }}><ArrowLeft size={13} /></button>
+        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={isEditLocked || cue.programIndex >= totalCues - 1} aria-label="后移一位" title="后移一位" onclick={() => { const n = store.moveInstruction(cue.programIndex, 1); if (n != null) ui.selectedStepIndex = n; }}><ArrowRight size={13} /></button>
+        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={isEditLocked} aria-label="复制此步" title="复制此步" onclick={() => { const n = store.duplicateInstruction(cue.programIndex); if (n != null) ui.selectedStepIndex = n; }}><CopyPlus size={13} /></button>
+        <button type="button" class="ef-btn ef-btn--sm ef-btn--icon csi-del" disabled={isEditLocked} aria-label="删除此步" title="删除此步" onclick={() => { ui.selectedStepIndex = store.deleteInstruction(cue.programIndex, ui.selectedStepIndex); }}><Trash2 size={13} /></button>
         <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" aria-label="关闭检视栏" onclick={() => (ui.selectedStepIndex = null)}><X size={13} /></button>
       </div>
     </div>
@@ -147,6 +217,17 @@
     {#if cue.coverageWarning}
       <div class="csi-alert is-warn"><AlertTriangle size={14} /><span>{cue.coverageWarning.kind === "tight_slack" ? "余量偏紧：" : "增益中断："}{formatCoverageWarning(cue.coverageWarning, cue.operatorId)}</span></div>
     {/if}
+
+    <div class="csi-guides">
+      <div class="csi-guide-item">
+        <em class="csi-guide-lbl">前置衔接</em>
+        <span>{preLinkageText}</span>
+      </div>
+      <div class="csi-guide-item is-op">
+        <em class="csi-guide-lbl">本步手操指引</em>
+        <span>{handsOnGuideText}</span>
+      </div>
+    </div>
 
     <div class="csi-telemetry tabular-nums">
       <div class="csi-tel-items">
@@ -183,18 +264,36 @@
       </div>
 
       {#if instruction}
-        <div class="csi-edit">
+        <div class={["csi-edit", isEditLocked && "is-locked"]}>
           {#if instruction.action === "hold"}
-            <SelectMenu value={instruction.holdKind ?? "custom_duration"} options={HOLD_OPTIONS} ariaLabel="停手等待类型" surface="subtle" onchange={(holdKind) => store.patchInstruction(cue.programIndex,
-              holdKind === "custom_duration" ? { holdKind, holdMs: instruction.holdMs ?? 1500 } : { holdKind },
-            )} />
+            <SelectMenu value={instruction.holdKind ?? "custom_duration"} options={HOLD_OPTIONS} ariaLabel="停手等待类型" surface="subtle" onchange={(holdKind) => {
+              if (isEditLocked) return;
+              store.patchInstruction(
+                cue.programIndex,
+                holdKind === "custom_duration" ? { holdKind, holdMs: instruction.holdMs ?? 1500 } : { holdKind },
+              );
+            }} />
             {#if (instruction.holdKind ?? "custom_duration") === "custom_duration"}
               <label class="csi-num-box">
-                <input type="number" min="0.1" max="20" step="0.1" aria-label="停手等待秒数" value={holdDraft}
+                <input
+                  type="number"
+                  inputmode="decimal"
+                  min="0.1"
+                  max="20"
+                  step="0.1"
+                  disabled={isEditLocked}
+                  aria-label="停手等待秒数"
+                  value={holdDraft}
+                  onfocus={() => (isEditingHold = true)}
                   oninput={(e) => {
+                    isEditingHold = true;
                     holdDraft = (e.currentTarget as HTMLInputElement).value;
-                    const p = Number(holdDraft);
-                    if (Number.isFinite(p) && p >= 0.1 && p <= 20) store.patchInstruction(cue.programIndex, { holdMs: Math.round(p * 1000) });
+                  }}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter") {
+                      commitHoldDraft();
+                      (e.currentTarget as HTMLInputElement).blur();
+                    }
                   }}
                   onblur={commitHoldDraft}
                 /><span>秒</span>
@@ -202,15 +301,21 @@
             {/if}
           {:else}
             <SelectMenu value={instruction.cue} options={CUE_OPTIONS} ariaLabel="施放时机" surface="subtle"
-              onchange={(nextCue) => store.patchInstruction(cue.programIndex, {
-                cue: nextCue,
-                cueValue: nextCue === "at_inflict_stacks" || nextCue === "at_break_stacks" ? Math.max(1, instruction.cueValue || 4) : 0,
-              })}
+              onchange={(nextCue) => {
+                if (isEditLocked) return;
+                store.patchInstruction(cue.programIndex, {
+                  cue: nextCue,
+                  cueValue: nextCue === "at_inflict_stacks" || nextCue === "at_break_stacks" ? Math.max(1, instruction.cueValue || 4) : 0,
+                });
+              }}
             />
             {#if instruction.cue === "at_inflict_stacks" || instruction.cue === "at_break_stacks"}
               <label class="csi-num-box">
-                <input type="number" min="1" max="4" step="1" aria-label="目标层数" value={instruction.cueValue || 4}
-                  onchange={(e) => store.patchInstruction(cue.programIndex, { cueValue: clampInt((e.currentTarget as HTMLInputElement).value, 1, 4, 4) })}
+                <input type="number" min="1" max="4" step="1" disabled={isEditLocked} aria-label="目标层数" value={instruction.cueValue || 4}
+                  onchange={(e) => {
+                    if (isEditLocked) return;
+                    store.patchInstruction(cue.programIndex, { cueValue: clampInt((e.currentTarget as HTMLInputElement).value, 1, 4, 4) });
+                  }}
                 /><span>层</span>
               </label>
             {/if}
@@ -248,6 +353,49 @@
   .csi-alert { display: flex; align-items: center; gap: 0.4rem; border-radius: 4px; padding: 0.375rem 0.625rem; font-size: 0.75rem; font-weight: 600; }
   .csi-alert.is-danger { border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); background: var(--danger-bg); color: var(--danger); }
   .csi-alert.is-warn { border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-bg); color: var(--warn); }
+  .csi-guides {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.35rem;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
+    padding: 0.4rem 0.55rem;
+    font-size: 0.72rem;
+    line-height: 1.45;
+  }
+  @media (min-width: 768px) {
+    .csi-guides {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.625rem;
+    }
+  }
+  .csi-guide-item {
+    display: flex;
+    align-items: baseline;
+    gap: 0.375rem;
+    min-width: 0;
+    color: var(--ink-secondary);
+  }
+  .csi-guide-item.is-op {
+    color: var(--ink);
+  }
+  .csi-guide-lbl {
+    flex-shrink: 0;
+    font-style: normal;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    padding: 1px 5px;
+    font-size: 0.625rem;
+    font-weight: 700;
+    color: var(--ink-secondary);
+  }
+  .csi-guide-item.is-op .csi-guide-lbl {
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+    background: var(--accent-bg);
+    color: var(--ink);
+  }
   .csi-telemetry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.75rem; color: var(--ink-secondary); }
   .csi-tel-items { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
   .csi-tel-items strong { color: var(--ink); }
@@ -257,6 +405,7 @@
   .csi-ult-chip { display: inline-flex; align-items: center; gap: 0.25rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: var(--surface-subtle); padding: 1px 5px; font-size: 0.625rem; font-weight: 700; color: var(--ink); }
   .csi-tags-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-top: 1px solid var(--border-subtle); padding-top: 0.45rem; font-size: 0.6875rem; }
   .csi-badges, .csi-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+  .csi-edit.is-locked { opacity: 0.55; pointer-events: none; }
   .csi-tag { display: inline-flex; align-items: center; gap: 0.25rem; border-radius: 3px; background: var(--surface-subtle); padding: 2px 5px; font-size: 0.656rem; font-weight: 600; color: var(--ink); }
   .csi-tag em { font-style: normal; color: var(--ink-muted); }
   .csi-tag.is-ok { border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); background: var(--ok-bg); }

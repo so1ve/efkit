@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, ChevronDown, Info, Lock, Sparkles } from "@lucide/svelte";
+  import { Check, ChevronDown, Info, Sparkles, X } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
@@ -31,17 +31,20 @@
   let category = $state<Category>("all");
 
   const { tacticalItems, prebattlePotions } = getCombatCatalog();
-  const auto = $derived(combatStore.state.autoConsumables);
   const equipped = $derived(combatStore.activeConsumablesBySlot[slotIndex]);
   const chargeReport = $derived(combatStore.activeSolution?.chargeBySlot.find((ch) => ch.slot === slotIndex));
+  const tacticalEligible = $derived(chargeReport ? chargeReport.acceptsSpConvert : true);
+  const slotAllAuto = $derived(
+    equipped.prebattlePotionAuto && (!tacticalEligible || equipped.tacticalItemAuto),
+  );
   const filteredPotions = $derived(category === "all"
     ? prebattlePotions
     : prebattlePotions.filter((item) => item.category === category));
 
-  function select(kind: ConsumableKind, id: string | null, locked: boolean) {
+  function select(kind: ConsumableKind, id: string | null, auto: boolean) {
     open[kind] = false;
-    if (kind === "tactical") combatStore.setSlotTacticalItem(slotIndex, id, locked);
-    else combatStore.setSlotPrebattlePotion(slotIndex, id, locked);
+    if (kind === "tactical") combatStore.setSlotTacticalItem(slotIndex, id, auto);
+    else combatStore.setSlotPrebattlePotion(slotIndex, id, auto);
   }
 </script>
 
@@ -69,15 +72,15 @@
   {const tactical = $derived(kind === "tactical")}
   {const copy = $derived(CONSUMABLE_EDITOR_LABELS[kind])}
   {const item = $derived(tactical ? equipped.tacticalItem : equipped.prebattlePotion)}
-  {const source = $derived(tactical ? equipped.tacticalItemSource : equipped.prebattlePotionSource)}
-  {const locked = $derived(source === "locked")}
-  {const empty = $derived(auto ? (locked ? copy.lockedEmpty : copy.autoEmpty) : copy.empty)}
-  {const emptySelected = $derived(!item && (!auto || locked))}
-  {const toggleLabel = $derived(locked ? (auto ? copy.unlock : copy.clear) : copy.lock)}
+  {const isAuto = $derived(tactical ? equipped.tacticalItemAuto : equipped.prebattlePotionAuto)}
+  {const isManual = $derived(!isAuto && Boolean(item))}
+  {const emptyText = $derived(isAuto ? copy.autoEmpty : copy.empty)}
+  {const emptySelected = $derived(!isAuto && !item)}
+  {const quickDisabled = $derived(tactical && !tacticalEligible && !isAuto && !isManual)}
   <div class="ce-field">
     <strong>{copy.label}</strong>
     <div class="ce-controls">
-      <div class={["ce-box", locked && "is-locked", auto && !locked && "is-auto"]}>
+      <div class={["ce-box", isManual && "is-locked", isAuto && "is-auto"]}>
         <ResponsivePopover
           bind:open={open[kind]}
           title={copy.label}
@@ -86,40 +89,61 @@
           panelStyle={tactical ? "width: 19rem;" : "width: 22rem;"}
         >
           {#snippet trigger({ props })}
-            <button {...props} type="button" class="ce-trigger" aria-label={`${copy.label} / ${item?.name ?? empty}`}>
-              {#if item}{@render itemFace(item)}{:else}<span>{empty}</span>{/if}
+            <button {...props} type="button" class="ce-trigger" aria-label={`${copy.label} / ${item?.name ?? emptyText}`}>
+              {#if item}{@render itemFace(item)}{:else}<span>{emptyText}</span>{/if}
               <ChevronDown size={13} class="ce-chevron" />
             </button>
           {/snippet}
           <div class="ce-options">
-            {#if auto}
-              <button type="button" class="ce-option is-auto" aria-pressed={!locked} onclick={() => select(kind, null, false)}>
-                <span class="ce-option-label"><Sparkles size={13} />{labels.restoreAuto}</span>
-                {#if !locked}<Check size={14} />{/if}
-              </button>
-            {/if}
-            <button type="button" class="ce-option" aria-pressed={emptySelected} onclick={() => select(kind, null, auto)}>
-              {auto ? copy.lockEmpty : copy.remove}
+            <button
+              type="button"
+              class="ce-option is-auto"
+              aria-pressed={isAuto}
+              disabled={tactical && !tacticalEligible && !isAuto}
+              onclick={() => select(kind, null, true)}
+            >
+              <span class="ce-option-label"><Sparkles size={13} />{labels.autoOption}</span>
+              {#if isAuto}<Check size={14} />{/if}
+            </button>
+            <button type="button" class="ce-option" aria-pressed={emptySelected} onclick={() => select(kind, null, false)}>
+              {copy.remove}
               {#if emptySelected}<Check size={14} />{/if}
             </button>
             {#each tactical ? tacticalItems : filteredPotions as option (option.id)}
-              {const selected = $derived(locked && item?.id === option.id)}
-              <button type="button" class="ce-option" aria-pressed={selected} onclick={() => select(kind, option.id, true)}>
+              {const selected = $derived(isManual && item?.id === option.id)}
+              {const recommended = $derived(isAuto && item?.id === option.id)}
+              <button type="button" class="ce-option" aria-pressed={selected} onclick={() => select(kind, option.id, false)}>
                 {@render itemFace(option)}
-                {#if selected}<Check size={14} />{/if}
+                {#if selected}
+                  <Check size={14} />
+                {:else if recommended}
+                  <span class="ce-rec-tag">{labels.currentRecommended}</span>
+                {/if}
               </button>
             {/each}
           </div>
         </ResponsivePopover>
-        {#if auto || item}
+        {#if isManual}
           <button
             type="button"
-            class="ce-lock-toggle"
-            aria-label={toggleLabel}
-            title={toggleLabel}
-            onclick={() => select(kind, locked ? null : item?.id ?? null, !locked)}
+            class="ce-side-btn is-clear"
+            aria-label={copy.clearManual}
+            title={copy.clearManual}
+            onclick={() => select(kind, null, false)}
           >
-            {#if locked}<Lock size={11} />{:else}<Sparkles size={11} />{/if}
+            <X size={12} />
+          </button>
+        {:else}
+          <button
+            type="button"
+            class={["ce-side-btn", isAuto ? "is-auto" : "is-idle"]}
+            aria-pressed={isAuto}
+            aria-label={isAuto ? copy.disableAuto : copy.enableAuto}
+            title={isAuto ? copy.disableAuto : copy.enableAuto}
+            disabled={quickDisabled}
+            onclick={() => select(kind, null, !isAuto)}
+          >
+            <Sparkles size={11} />
           </button>
         {/if}
       </div>
@@ -133,7 +157,7 @@
       {#if equipped.tacticalItem}
         <p class="ce-rule">{formatTacticalItemRule(equipped.tacticalItem)}</p>
       {/if}
-      {#if chargeReport && !chargeReport.acceptsSpConvert}
+      {#if !tacticalEligible}
         <p class="ce-warning"><Info size={13} class="ce-warning-icon" />{labels.ineligible}</p>
       {/if}
     {/if}
@@ -141,12 +165,25 @@
 {/snippet}
 
 <div class="ce-editor">
+  <div class="ce-head">
+    <strong>{labels.sectionTitle}</strong>
+    <button
+      type="button"
+      class={["ef-btn ef-btn--xs ce-auto-toggle", slotAllAuto && "is-active"]}
+      aria-pressed={slotAllAuto}
+      onclick={() => combatStore.setSlotConsumablesAuto(slotIndex, !slotAllAuto, tacticalEligible)}
+    >
+      <Sparkles size={10} />{labels.autoOperator}
+    </button>
+  </div>
   {@render consumableRow("tactical")}
   {@render consumableRow("potion")}
 </div>
 
 <style>
   .ce-editor { display: grid; gap: 0.55rem; }
+  .ce-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem; font-size: 0.75rem; }
+  .ce-auto-toggle.is-active { border-color: var(--auto-border); background: var(--auto-bg); color: var(--auto); }
   .ce-field { display: grid; min-width: 0; gap: 0.25rem; font-size: 0.75rem; }
   .ce-controls { display: flex; align-items: center; gap: 0.25rem; }
   .ce-trigger, .ce-option {
@@ -161,18 +198,33 @@
   .ce-box.is-auto { border-style: dashed; border-color: var(--auto-border); background: var(--auto-bg); }
   .ce-box.is-locked { border-color: var(--accent); background: var(--accent-bg); }
   .ce-trigger { flex: 1; border: 0; background: transparent; }
-  .ce-lock-toggle {
+  .ce-side-btn {
     display: grid; flex: 0 0 2rem; place-items: center; padding: 0;
-    border: 0; border-left: 1px solid color-mix(in srgb, var(--auto-border) 70%, transparent);
-    border-radius: 0 3px 3px 0; background: transparent; color: var(--auto);
+    border: 0; border-left: 1px solid var(--border);
+    border-radius: 0 3px 3px 0; background: transparent; color: var(--ink-muted);
   }
-  .is-locked .ce-lock-toggle { border-left-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--ink); }
-  .ce-trigger:hover, .ce-trigger[aria-expanded="true"], .ce-lock-toggle:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-  .ce-trigger:focus-visible, .ce-lock-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+  .ce-side-btn.is-auto {
+    border-left-color: color-mix(in srgb, var(--auto-border) 70%, transparent);
+    color: var(--auto);
+  }
+  .ce-side-btn.is-idle:hover:not(:disabled) { color: var(--auto); }
+  .ce-side-btn.is-clear {
+    border-left-color: color-mix(in srgb, var(--accent) 55%, transparent);
+    color: var(--ink-secondary);
+  }
+  .ce-side-btn.is-clear:hover { color: var(--ink); }
+  .ce-side-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .ce-trigger:hover, .ce-trigger[aria-expanded="true"], .ce-side-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  .ce-trigger:focus-visible, .ce-side-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+  .ce-rec-tag {
+    flex-shrink: 0; border-radius: 3px; border: 1px dashed var(--auto-border);
+    background: var(--auto-bg); padding: 1px 4px; font-size: 0.625rem; font-weight: 600; color: var(--auto);
+  }
   .ce-action { flex-shrink: 0; min-height: 2rem; white-space: nowrap; }
   .ce-options { display: grid; gap: 2px; }
   .ce-option { width: 100%; justify-content: space-between; border-color: transparent; background: transparent; }
-  .ce-option:hover { background: var(--surface-subtle); }
+  .ce-option:hover:not(:disabled) { background: var(--surface-subtle); }
+  .ce-option:disabled { opacity: 0.45; cursor: not-allowed; }
   .ce-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); }
   .ce-option.is-auto { color: var(--auto); }
   .ce-option.is-auto[aria-pressed="true"] { border-color: var(--auto-border); background: var(--auto-bg); }

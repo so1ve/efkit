@@ -43,6 +43,7 @@ export function buildOperatorPaletteMoves(
     { action: "battle", label: "战技" },
     { action: "combo", label: "连携" },
     { action: "ultimate", label: "终结" },
+    { action: "switch_controller", label: "切主控" },
   ];
 }
 

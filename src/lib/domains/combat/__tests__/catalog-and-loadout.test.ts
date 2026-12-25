@@ -92,11 +92,11 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
     expect(coveredIds.size).toBe(ALL_OPERATOR_IDS.length);
   });
 
-  it("migrates, sanitizes and preserves the five scene conditions across enemy changes", () => {
+  it("migrates, sanitizes and preserves scene conditions (including pickupFootworkMs) across enemy changes", () => {
     const initial = createDefaultCombatState();
     const off = {
       enemyAttacks: false, enableFinisher: false, targetBelowHalfHp: false,
-      allowTargetKill: false, assumeOverheal: false,
+      allowTargetKill: false, assumeOverheal: false, pickupFootworkMs: 1100,
     };
     expect(initial.target.conditions).toEqual(off);
     const legacy = { ...initial, target: { enemyId: initial.target.enemyId, level: 75 } };
@@ -106,7 +106,7 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
 
     const flags = {
       enemyAttacks: true, enableFinisher: true, targetBelowHalfHp: true,
-      allowTargetKill: true, assumeOverheal: true,
+      allowTargetKill: true, assumeOverheal: true, pickupFootworkMs: 750,
     };
     restored.target.conditions = flags;
     const saved = sanitizeCombatState(JSON.parse(JSON.stringify(restored)));

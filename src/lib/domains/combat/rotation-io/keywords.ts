@@ -55,6 +55,7 @@ const OPERATOR_VARIANT_SPECS: readonly OperatorVariantSpec[] = [
   { operatorId: OPERATOR_ID.mifu, action: "battle", skillSlot: "battle", variantKey: "mifu_s2", formId: "mifu_s2" },
   { operatorId: OPERATOR_ID.mifu, action: "battle", skillSlot: "battle", variantKey: "mifu_s3", formId: "mifu_s3" },
   { operatorId: OPERATOR_ID.mimino, action: "battle", skillSlot: "battle", variantKey: "mimino_cancel", formId: "mimino_cancel" },
+  { operatorId: OPERATOR_ID.purrchena, action: "battle", skillSlot: "battle", variantKey: "purrchena_headbutt", formId: "purrchena_headbutt" },
   { operatorId: OPERATOR_ID.rossi, action: "combo", skillSlot: "combo", variantKey: "rossi_combo_p2", formId: "rossi_combo_p2" },
   { operatorId: OPERATOR_ID.si, action: "battle", skillSlot: "battle", variantKey: "si_ink_open", formId: "si_ink_open" },
   { operatorId: OPERATOR_ID.si, action: "battle", skillSlot: "battle", variantKey: "si_ink_close", formId: "si_ink_close" },
@@ -116,6 +117,11 @@ const COMMUNITY_SKILL_ALIASES: Readonly<
   ],
   [OPERATOR_ID.mimino]: [
     { keyword: "区域标记", action: "battle" },
+  ],
+  [OPERATOR_ID.purrchena]: [
+    { keyword: "离我的朋友远点", action: "battle", formId: "purrchena_headbutt" },
+    { keyword: "头槌撞击", action: "battle", formId: "purrchena_headbutt" },
+    { keyword: "头槌", action: "battle", formId: "purrchena_headbutt" },
   ],
   [OPERATOR_ID.rossi]: [
     { keyword: "终结追猎", action: "combo", formId: "rossi_combo_p2" },
@@ -240,6 +246,27 @@ export function getCatalogSkillRules(): readonly SkillKeywordRule[] {
 const SPACE_SENTINEL = "\uE000";
 const COMMA_SENTINEL = "\uE001";
 const FCOMMA_SENTINEL = "\uE002";
+const PIPE_SENTINEL = "\uE003";
+const SLASH_SENTINEL = "\uE004";
+const SEMI_SENTINEL = "\uE005";
+const FSEMI_SENTINEL = "\uE006";
+const DUN_SENTINEL = "\uE007";
+const GT_SENTINEL = "\uE008";
+const RARROW_SENTINEL = "\uE009";
+
+function shieldDelimitersInSegment(segment: string): string {
+  return segment
+    .replace(/\s/g, SPACE_SENTINEL)
+    .replace(/,/g, COMMA_SENTINEL)
+    .replace(/，/g, FCOMMA_SENTINEL)
+    .replace(/\|/g, PIPE_SENTINEL)
+    .replace(/\//g, SLASH_SENTINEL)
+    .replace(/;/g, SEMI_SENTINEL)
+    .replace(/；/g, FSEMI_SENTINEL)
+    .replace(/、/g, DUN_SENTINEL)
+    .replace(/>/g, GT_SENTINEL)
+    .replace(/[→➡›»]/g, RARROW_SENTINEL);
+}
 
 export function shieldMultiPartSkillKeywords(input: string): string {
   const rules = getCatalogSkillRules();
@@ -249,7 +276,11 @@ export function shieldMultiPartSkillKeywords(input: string): string {
       (a, b) => b.length - a.length,
     );
 
-  let out = input.replace(
+  // Shield delimiters inside single-line parenthetical annotations or hold durations
+  // before arrow/delimiter splitting so `(切主控 7.0s → 尾刀)` stays intact as one unit.
+  let out = input.replace(/[（(][^）)\r\n]*[）)]/g, (m) => shieldDelimitersInSegment(m));
+
+  out = out.replace(
     /摧玉网格\s+引爆[^\s|,，;；/、>]*/g,
     (match) => match.replace(/\s+/g, SPACE_SENTINEL),
   );
@@ -268,7 +299,14 @@ export function unshieldToken(tok: string): string {
   return tok
     .replace(/\uE000/g, " ")
     .replace(/\uE001/g, ",")
-    .replace(/\uE002/g, "，");
+    .replace(/\uE002/g, "，")
+    .replace(/\uE003/g, "|")
+    .replace(/\uE004/g, "/")
+    .replace(/\uE005/g, ";")
+    .replace(/\uE006/g, "；")
+    .replace(/\uE007/g, "、")
+    .replace(/\uE008/g, ">")
+    .replace(/\uE009/g, "→");
 }
 
 export interface ActionSuffixMatch {
@@ -295,7 +333,9 @@ export const ACTION_SUFFIX_PATTERNS: ReadonlyArray<{
   { pattern: /^(清波三艺\s*追形|清波\s*追形|追形)$/, match: { action: "battle", formId: "mifu_s2" } },
   { pattern: /^(清波三艺\s*开天|清波\s*开天|开天)$/, match: { action: "battle", formId: "mifu_s3" } },
   { pattern: /^(奔霆)$/, match: { action: "battle", formId: "argent_flow_benting" } },
-  { pattern: /^(顺路拾武捡点心|拾取|捡武器|捡蜜饼|捡包|捡)$/, match: { action: "pickup" } },
+  { pattern: /^(离我的朋友远点[！!]?|头槌撞击|头槌)$/, match: { action: "battle", formId: "purrchena_headbutt" } },
+  { pattern: /^(顺路拾武捡点心|触碰多利影子|拾取掉落|拾取|捡武器|捡蜜饼|捡影子|捡包|捡)$/, match: { action: "pickup" } },
+  { pattern: /^(切换主控|切主控|切驻场|驻场主控|换主控|接管主控|switch_controller|switch)$/i, match: { action: "switch_controller" } },
   { pattern: /^(下落攻击|下落|跳劈|爆浪)$/, match: { action: "plunge" } },
   { pattern: /^(战技|技能|战|skill|E)$/i, match: { action: "battle" } },
   { pattern: /^(普攻连段\+重击|驻场重击|普攻连段|重击|普攻|平A|平a|重|A)$/, match: { action: "ignore_normal" } },
@@ -319,7 +359,7 @@ export const HOLD_KEYWORD_PATTERNS: ReadonlyArray<{
 ];
 
 const CUSTOM_WAIT_PATTERN =
-  /^(?:停手|走位回技|走位|等待|等|发呆|空等|wait)\s*[（(]?\s*(\d+(?:\.\d+)?)?\s*(?:s|sec|秒)?\s*[）)]?$/i;
+  /^(?:停手|走位回技|走位|等待|等|发呆|空等|wait|hold)\s*[（(]?\s*(\d+(?:\.\d+)?)?\s*(?:s|sec|秒)?\s*[）)]?$/i;
 
 export function resolveHoldKeyword(
   tok: string,
@@ -368,4 +408,25 @@ export function matchOperatorPrefix(
 
 export function resolveOperatorIdToken(tok: string): OperatorId | null {
   return resolveOperatorId(tok) ?? OPERATOR_ALIASES[tok] ?? null;
+}
+
+export function matchSwitchControllerPrefix(
+  token: string,
+  squadIds: readonly OperatorId[],
+): OperatorId | null {
+  const m = /^(?:切换主控|切主控|切换至|切换到|切换|切至|切|换主控|换)\s*[:：-]?\s*(.+?)(?:主控)?$/.exec(
+    token.trim(),
+  );
+  if (!m) return null;
+  const candidate = m[1].trim();
+  if (!candidate) return null;
+  const direct = resolveOperatorIdToken(candidate);
+  if (direct) return direct;
+  if (candidate.length === 1) {
+    const squadMatch = squadIds.find((id) =>
+      OPERATOR_META[id].name.startsWith(candidate),
+    );
+    if (squadMatch) return squadMatch;
+  }
+  return null;
 }

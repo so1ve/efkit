@@ -197,6 +197,8 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
             totalStages: 4,
             isFinalStrike: false,
             isEnhancedForm: false,
+            isFinisher: false,
+            isAerial: false,
             startElapsedMs: 0,
             endElapsedMs: 1200,
             hitElapsedMs: 600,
@@ -210,6 +212,8 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
             totalStages: 4,
             isFinalStrike: false,
             isEnhancedForm: false,
+            isFinisher: false,
+            isAerial: false,
             startElapsedMs: 4000,
             endElapsedMs: 5200,
             hitElapsedMs: 4600,
@@ -268,6 +272,8 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
             enemy: makeEmptyEnemySnap({ inflictElem: "Cryst", inflictStacks: 3, frozenRemainSec: 4 }),
           }),
         ],
+        controllerSpans: [],
+        stanceSpans: [],
       },
     });
 

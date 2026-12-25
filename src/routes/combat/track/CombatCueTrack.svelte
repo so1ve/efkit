@@ -39,6 +39,7 @@
   const trackRows = $derived(
     solution ? buildTrackRows(solution.sections, solution.cycleKind) : [],
   );
+  const squadOperatorIds = $derived(store.resolvedSquad.map((s) => s.operatorId));
 
   function handleSelectStep(programIndex: number) {
     ui.selectedStepIndex = ui.selectedStepIndex === programIndex ? null : programIndex;
@@ -91,13 +92,18 @@
     {#if store.isEmptyDraft}
       <div class="ef-empty">从下方选择技能，添加第一步</div>
     {:else if solution && trackRows.length > 0}
-      <div class={["cct-rounds", store.isSolving && !store.isCustom && "is-stale"]}>
-        {#each trackRows as row (row.key)}
+      <div
+        class={["cct-rounds", ((store.isSolving && !store.isCustom) || store.isCustomReplayStale) && "is-stale"]}
+        aria-busy={(store.isSolving && !store.isCustom) || store.isCustomReplayStale}
+      >
+        {#each trackRows as row, rowIdx (row.key)}
           <CueRoundRow
             {row}
             {cueByProgramIdx}
-            controllerChains={solution.multiLane.controllerChains}
+            {squadOperatorIds}
+            resolvedRoles={solution.resolvedRoles}
             panels={solution.panels}
+            tailSpan={rowIdx === trackRows.length - 1 ? solution.tailSpan : undefined}
             selectedStepIndex={ui.selectedStepIndex}
             onSelectStep={handleSelectStep}
             onDropCue={handleDropCue}

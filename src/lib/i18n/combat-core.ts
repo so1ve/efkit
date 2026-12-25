@@ -14,6 +14,7 @@ import type {
   DerivedPolicyMeta,
   DummyTriggerKind,
   Elem,
+  HoldKind,
   InstructionActionKind,
   MasteryTier,
   ResolvedRole,
@@ -81,6 +82,7 @@ export const ACTION_KIND_SHORT_LABELS: Record<InstructionActionKind, string> = {
   ultimate_p2: "二段",
   plunge: "下落",
   pickup: "拾取",
+  switch_controller: "切主控",
   hold: "停手",
 };
 
@@ -91,7 +93,14 @@ export const ACTION_KIND_FULL_LABELS: Record<InstructionActionKind, string> = {
   ultimate_p2: "二段终结技",
   plunge: "下落攻击",
   pickup: "场地拾取",
+  switch_controller: "切换主控",
   hold: "战术停手",
+};
+
+export const HOLD_KIND_SHORT_LABELS: Record<HoldKind, string> = {
+  max_stacks: "等满层",
+  pool_settle: "等真伤",
+  custom_duration: "停手",
 };
 
 export const TIER_LABELS: Record<TierKey, string> = {
@@ -265,6 +274,47 @@ export const COMBO_TRIGGER_LABELS: Record<ComboTriggerKind, string> = {
   reactive_ally_low_hp: "主控干员受击后生命值低于60%时",
 };
 
+export const COMBO_TRIGGER_SHORT_LABELS: Record<ComboTriggerKind, string> = {
+  final_strike: "重击亮E",
+  final_strike_clean_target: "净标重击",
+  final_strike_frozen_target: "冻标重击",
+  final_strike_pulse_inflict: "电标重击",
+  final_strike_pulse_inflict_or_conduct: "电导重击",
+  final_strike_phys_vuln_or_fracture: "物脆重击",
+  final_strike_deplete_crystal: "耗晶亮E",
+  final_strike_thunder_body: "雷躯重击",
+  ally_combo_hit: "友连携亮E",
+  target_staggered: "失衡亮E",
+  target_armor_break: "破防亮E",
+  target_max_armor_break: "4破亮E",
+  target_three_armor_break: "3破亮E",
+  armor_break_consumed: "消破亮E",
+  target_break_and_arts_inflict: "破+附亮E",
+  target_frozen: "冻结亮E",
+  target_burning_or_corrupt: "燃腐亮E",
+  target_controlled_in_zone: "受控亮E",
+  target_cryst_or_natural_two_stacks: "2寒自亮E",
+  target_cryst_three_stacks: "3寒亮E",
+  arts_inflict_applied: "挂附着亮E",
+  natural_or_two_arts_inflict: "挂自然亮E",
+  arts_inflict_or_break_on_focus: "焦点异常",
+  arts_inflict_on_focus: "焦点附着",
+  phys_anomaly_on_focus: "焦点物异",
+  arts_anomaly_applied: "法异常亮E",
+  arts_inflict_or_anomaly_or_crystal_consumed: "碎晶亮E",
+  conduct_applied_or_consumed: "导电亮E",
+  fire_inflict_consumed: "吞火亮E",
+  cryst_or_fire_inflict_consumed: "吞寒火亮E",
+  cryst_inflict_or_spell_burst: "挂冰亮E",
+  natural_inflict_or_spell_burst_with_weapon: "持武自然",
+  arts_anomaly_or_consume_while_singing: "驻唱异常",
+  revelation_eight_stacks: "8启示亮E",
+  reactive_enemy_charge: "蓄力反击",
+  reactive_ally_hit: "受击亮E",
+  reactive_enemy_attack: "受击反制",
+  reactive_ally_low_hp: "残血亮E",
+};
+
 export const REACTIVE_COMBO_TRIGGERS: ReadonlySet<ComboTriggerKind> = new Set([
   "reactive_enemy_charge",
   "reactive_ally_hit",
@@ -327,6 +377,10 @@ const DERIVED_POLICY_TEMPLATES: Record<string, DerivedPolicyTemplate> = {
   arcane_prison_detonate: {
     titleSuffix: "阵诀 智战技提前引爆囹圄",
     detail: "应龙四式 4s 囹圄存续期内施放摧玉网格提前引爆并返还 0.3 格技力。",
+  },
+  ardelia_pickup: {
+    titleSuffix: "走位触碰多利影子回技",
+    detail: "由驻场主控走位触碰场上的多利影子触发追击伤害并恢复队伍技力。",
   },
   camille_hunt: {
     titleSuffix: "大招后衔接0技力追猎",

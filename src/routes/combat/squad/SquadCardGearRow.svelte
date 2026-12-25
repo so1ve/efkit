@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Lock, SlidersHorizontal, Sparkles } from "@lucide/svelte";
+  import { Lock, SlidersHorizontal, Unlock } from "@lucide/svelte";
   import WeaponPicker from "#lib/components/game/WeaponPicker.svelte";
   import type { GearScope, OperatorPanelReport } from "#lib/domains/combat/api.gen";
   import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
@@ -44,7 +44,11 @@
   const mainLabel = $derived(op ? ATTR_LABELS[op.mainAttr] : "主能力");
   const subLabel = $derived(op ? ATTR_LABELS[op.subAttr] : "副能力");
   const hasFineTuneInputs = $derived(
-    resolved.tacticalItemSource === "locked" || resolved.prebattlePotionSource === "locked" || hasExtraStats(resolved.userInput),
+    resolved.userInput.tacticalItemAuto ||
+      resolved.userInput.tacticalItemId !== null ||
+      resolved.userInput.prebattlePotionAuto ||
+      resolved.userInput.prebattlePotionId !== null ||
+      hasExtraStats(resolved.userInput),
   );
 
   function toggleWeaponLock() {
@@ -93,15 +97,16 @@
       <button
         type="button"
         aria-pressed={weaponLocked}
-        aria-label={weaponLocked ? "武器已锁定，点击恢复自动推荐" : "武器自动推荐中，点击锁定当前武器"}
-        title={weaponLocked ? "武器已手动锁定，点击恢复自动" : "自动推荐中，点击锁定当前武器"}
+        aria-label={weaponLocked ? "解锁武器以恢复自动推荐" : "锁定当前推荐武器"}
+        title={weaponLocked ? "已锁定武器，点击解锁恢复自动" : "未锁定（自动推荐），点击锁定当前武器"}
+        disabled={isWeaponPending}
         class={["scg-lock-toggle", weaponLocked && "is-locked"]}
         onclick={toggleWeaponLock}
       >
         {#if weaponLocked}
           <Lock size={11} />
         {:else}
-          <Sparkles size={11} />
+          <Unlock size={11} />
         {/if}
       </button>
     {/if}
@@ -146,8 +151,9 @@
       <button
         type="button"
         aria-pressed={hasAnyEquipOverride}
-        aria-label={hasAnyEquipOverride ? "金装已锁定，点击恢复自动推荐" : "金装自动推荐中，点击锁定当前套装"}
-        title={hasAnyEquipOverride ? "已手动锁定金装，点击恢复全部自动" : "自动推荐中，点击锁定当前套装"}
+        aria-label={hasAnyEquipOverride ? "解锁金装以恢复自动推荐" : "锁定当前推荐套装"}
+        title={hasAnyEquipOverride ? "已锁定金装，点击解锁恢复全部自动" : "未锁定（自动推荐），点击锁定当前套装"}
+        disabled={isEquipPending}
         class={["scg-lock-toggle", hasAnyEquipOverride && "is-locked"]}
         onclick={toggleEquipLock}
       >
@@ -157,7 +163,7 @@
             <span>{lockedEquipCount}/4</span>
           {/if}
         {:else}
-          <Sparkles size={11} />
+          <Unlock size={11} />
         {/if}
       </button>
     {/if}
@@ -187,8 +193,10 @@
   .scg-lock-toggle {
     display: inline-flex; height: 100%; flex-shrink: 0; align-items: center; justify-content: center; gap: 2px;
     border: 0; border-left: 1px solid color-mix(in srgb, var(--auto-border) 70%, transparent);
-    background: transparent; padding: 0 0.375rem; font-size: 0.625rem; font-weight: 700; color: var(--auto);
+    background: transparent; padding: 0 0.375rem; font-size: 0.625rem; font-weight: 700; color: var(--ink-muted);
   }
+  .scg-lock-toggle:hover:not(:disabled) { color: var(--ink); }
+  .scg-lock-toggle:disabled { opacity: 0.4; cursor: not-allowed; }
   .scg-lock-toggle.is-locked { border-left-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--ink); }
   .scg-tune-btn {
     position: relative; display: inline-flex; height: 100%; flex-shrink: 0; align-items: center; gap: 0.25rem;

@@ -42,21 +42,34 @@
     wasOpen = open;
   });
 
+  function isInteractiveTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    if (target.isContentEditable) return true;
+    return Boolean(
+      target.closest(
+        'input, textarea, select, button, a[href], summary, [role="button"], [role="slider"], [role="switch"], [role="menuitem"], [role="option"], [role="tab"], [contenteditable="true"]',
+      ),
+    );
+  }
+
   function handleWindowKeydown(e: KeyboardEvent) {
     if (!ui.showStageModal) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (e.key === " ") {
+      if (isInteractiveTarget(e.target)) return;
       e.preventDefault();
       playback.togglePlay();
-    } else if (e.key === "ArrowLeft") {
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      if (
+        e.target instanceof HTMLElement &&
+        (e.target.isContentEditable ||
+          Boolean(e.target.closest('input, textarea, select, [role="slider"]')))
+      ) {
+        return;
+      }
       e.preventDefault();
-      if (e.shiftKey) playback.seekTime(playback.playTimeSec - 1);
-      else playback.stepJump(-1);
-    } else if (e.key === "ArrowRight") {
-      e.preventDefault();
-      if (e.shiftKey) playback.seekTime(playback.playTimeSec + 1);
-      else playback.stepJump(1);
+      const delta = e.key === "ArrowLeft" ? -1 : 1;
+      if (e.shiftKey) playback.seekTime(playback.playTimeSec + delta);
+      else playback.stepJump(delta);
     }
   }
 </script>
@@ -81,8 +94,9 @@
         {enemyLevel}
         frame={playback.playbackFrame}
         onClickComboPrompt={(prompt) => {
+          if (prompt.stepIndex == null) return;
           const target = playback.playbackWindow.steps.find((s) => s.index === prompt.stepIndex);
-          if (target) playback.seekTime(target.timeStart);
+          if (target) playback.seekToStep(target.programIndex);
         }}
       />
 
