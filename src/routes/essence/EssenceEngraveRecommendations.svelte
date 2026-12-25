@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ChevronDown, ChevronUp, ShieldAlert } from "@lucide/svelte";
-  import { getEssenceCatalog, termName } from "#lib/domains/essence/catalog";
+  import { getEssenceCatalog, getEssenceWeapon, termName } from "#lib/domains/essence/catalog";
   import { prioritizeSpotCoverage, recommendEssenceSpots } from "#lib/domains/essence/route";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
@@ -24,7 +24,9 @@
 
   const catalog = $derived(getEssenceCatalog());
   const mode = $derived(essenceStore.mode);
-  const focusedWeapon = $derived(effectiveFocusId ? catalog.weapons[effectiveFocusId] : undefined);
+  const focusedWeapon = $derived(
+    effectiveFocusId ? getEssenceWeapon(catalog, effectiveFocusId) : undefined,
+  );
 
   const recommendations = $derived(
     recommendEssenceSpots(activeTargetIds, mode, effectiveFocusId),

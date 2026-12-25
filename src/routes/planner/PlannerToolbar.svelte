@@ -46,11 +46,14 @@
 
   function resetToSample() {
     const cur = plannerStore.state;
-    plannerStore.replaceState({
-      ...defaultPlannerState(),
-      dailySanity: cur.dailySanity,
-      includeBaseOutput: cur.includeBaseOutput,
-    });
+    plannerStore.replaceState(
+      {
+        ...defaultPlannerState(),
+        dailySanity: cur.dailySanity,
+        includeBaseOutput: cur.includeBaseOutput,
+      },
+      { recordHistory: true },
+    );
     toast.info("已恢复示例养成规划队列");
   }
 
@@ -62,7 +65,7 @@
 
   function handleBaseToggle(checked: boolean) {
     plannerStore.setIncludeBaseOutput(checked);
-    if (checked && !dijiangStore.result) void dijiangStore.ensureInitialSolve();
+    if (checked && !dijiangStore.verifiedDailyOutput) void dijiangStore.ensureInitialSolve();
   }
 </script>
 

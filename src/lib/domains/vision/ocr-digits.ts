@@ -183,12 +183,155 @@ export function extractConnectedBlobs(
   return blobs;
 }
 
+export interface BadgeNumberResult {
+  value: number | null;
+  confidence: "high" | "low";
+  unitSuffix: "wan" | null;
+}
+
+export interface ReadBadgeOptions {
+  detectUnit?: boolean;
+}
+
+function extractRawComponents(
+  bin: Uint8Array,
+  width: number,
+  height: number,
+  visited = new Uint8Array(width * height),
+  queue = new Int32Array(width * height),
+): ConnectedBlob[] {
+  visited.fill(0);
+  const blobs: ConnectedBlob[] = [];
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const start = y * width + x;
+      if (!bin[start] || visited[start]) continue;
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = start;
+      visited[start] = 1;
+      let bx1 = x, bx2 = x, by1 = y, by2 = y;
+
+      while (head < tail) {
+        const cur = queue[head++];
+        const cy = Math.floor(cur / width);
+        const cx = cur - cy * width;
+        if (cx < bx1) bx1 = cx;
+        if (cx > bx2) bx2 = cx;
+        if (cy < by1) by1 = cy;
+        if (cy > by2) by2 = cy;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = cy + dy;
+          if (ny < 0 || ny >= height) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = cx + dx;
+            if ((dx === 0 && dy === 0) || nx < 0 || nx >= width) continue;
+            const ni = ny * width + nx;
+            if (bin[ni] && !visited[ni]) {
+              visited[ni] = 1;
+              queue[tail++] = ni;
+            }
+          }
+        }
+      }
+
+      const bw = bx2 - bx1 + 1;
+      const bh = by2 - by1 + 1;
+      if (tail >= 3 && bx1 > 0 && bx2 < width - 1) {
+        blobs.push({ x1: bx1, y1: by1, x2: bx2, y2: by2, w: bw, h: bh, area: tail });
+      }
+    }
+  }
+  return blobs;
+}
+
+function detectDecimalAndWanSuffix(
+  list: readonly ClassifiedDigitBlob[],
+  rawBlobs: readonly ConnectedBlob[],
+): { value: number; unitSuffix: "wan" | null } {
+  const lineH = list.reduce((s, d) => s + d.h, 0) / list.length;
+  const lineCy = list.reduce((s, d) => s + (d.y1 + d.y2) * 0.5, 0) / list.length;
+  const lineBottom = Math.max(...list.map((d) => d.y2));
+  const last = list[list.length - 1];
+
+  // Detect a trailing CJK "万" glyph immediately to the right of the rightmost digit.
+  let suffixMinX = Number.POSITIVE_INFINITY;
+  let suffixMaxX = Number.NEGATIVE_INFINITY;
+  let suffixMinY = Number.POSITIVE_INFINITY;
+  let suffixMaxY = Number.NEGATIVE_INFINITY;
+  let suffixArea = 0;
+
+  for (const b of rawBlobs) {
+    if (b.x1 < last.x2) continue;
+    if (b.x1 > last.x2 + lineH * 1.45) continue;
+    const bCy = (b.y1 + b.y2) * 0.5;
+    if (Math.abs(bCy - lineCy) > lineH * 0.55) continue;
+    if (b.h > lineH * 1.65) continue;
+    suffixMinX = Math.min(suffixMinX, b.x1);
+    suffixMaxX = Math.max(suffixMaxX, b.x2);
+    suffixMinY = Math.min(suffixMinY, b.y1);
+    suffixMaxY = Math.max(suffixMaxY, b.y2);
+    suffixArea += b.area;
+  }
+
+  let unitSuffix: "wan" | null = null;
+  if (suffixArea >= 12 && Number.isFinite(suffixMinX)) {
+    const sw = suffixMaxX - suffixMinX + 1;
+    const sh = suffixMaxY - suffixMinY + 1;
+    if (
+      suffixMinX - last.x2 <= lineH * 0.9 &&
+      sw >= lineH * 0.55 &&
+      sw <= lineH * 1.75 &&
+      sh >= lineH * 0.65 &&
+      sh <= lineH * 1.6
+    ) {
+      unitSuffix = "wan";
+    }
+  }
+
+  // Detect a decimal dot between adjacent digits (e.g. "42.5万") when unitSuffix === "wan".
+  let decimalAfterIdx = -1;
+  if (unitSuffix === "wan" && list.length >= 2) {
+    for (let i = 0; i < list.length - 1; i++) {
+      const left = list[i];
+      const right = list[i + 1];
+      if (right.x1 - left.x2 < lineH * 0.12) continue;
+      const hasDot = rawBlobs.some((b) => {
+        if (b.x1 < left.x2 - 1 || b.x2 > right.x1 + 1) return false;
+        const bCy = (b.y1 + b.y2) * 0.5;
+        return (
+          b.w <= lineH * 0.4 &&
+          b.h <= lineH * 0.4 &&
+          bCy >= lineCy + lineH * 0.1 &&
+          b.y2 <= lineBottom + lineH * 0.25
+        );
+      });
+      if (hasDot) {
+        decimalAfterIdx = i;
+        break;
+      }
+    }
+  }
+
+  const rawDigits = list.map((d) => String(d.digit)).join("");
+  const value =
+    decimalAfterIdx >= 0
+      ? Number(
+          `${rawDigits.slice(0, decimalAfterIdx + 1)}.${rawDigits.slice(decimalAfterIdx + 1)}`,
+        )
+      : Number(rawDigits);
+
+  return { value, unitSuffix };
+}
+
 export function decodeBadgeDigits(
   classified: readonly ClassifiedDigitBlob[],
   maxAllowed: number,
-): { value: number; score: number } | null {
+  rawBlobs?: readonly ConnectedBlob[],
+): { value: number; score: number; unitSuffix: "wan" | null } | null {
   if (classified.length === 0) return null;
-  let bestParsed: { value: number; score: number } | null = null;
+  const maxDigits = Math.max(5, String(Math.floor(Math.max(1, maxAllowed))).length);
+  let bestParsed: { value: number; score: number; unitSuffix: "wan" | null } | null = null;
 
   for (const anchor of classified) {
     const acy = (anchor.y1 + anchor.y2) * 0.5;
@@ -218,14 +361,16 @@ export function decodeBadgeDigits(
 
     for (let ci = clusters.length - 1; ci >= 0; ci--) {
       const cl = clusters[ci];
-      if (cl.length > 5) continue;
+      if (cl.length > maxDigits) continue;
       const subLists = maxAllowed <= 90 && cl.length > 2 ? [cl, cl.slice(-2)] : [cl];
       for (const list of subLists) {
-        const val = Number(list.map((d) => String(d.digit)).join(""));
+        const { value: val, unitSuffix } = rawBlobs
+          ? detectDecimalAndWanSuffix(list, rawBlobs)
+          : { value: Number(list.map((d) => String(d.digit)).join("")), unitSuffix: null };
         const avgCorr = list.reduce((s, d) => s + d.corr, 0) / list.length;
         const lineRank = avgCorr + Math.min(2, list.length - 1) * 0.035;
         if (val > 0 && val <= maxAllowed && (!bestParsed || lineRank > bestParsed.score)) {
-          bestParsed = { value: val, score: lineRank };
+          bestParsed = { value: val, score: lineRank, unitSuffix };
         }
       }
     }
@@ -237,11 +382,12 @@ export function readBadgeNumber(
   sourceCanvas: OffscreenCanvas,
   rx: number, ry: number, rw: number, rh: number,
   maxAllowed: number,
-): { value: number | null; confidence: "high" | "low" } {
+  options?: ReadBadgeOptions,
+): BadgeNumberResult {
   const x0 = Math.max(0, Math.round(rx)), y0 = Math.max(0, Math.round(ry));
   const w = Math.min(sourceCanvas.width - x0, Math.round(rw));
   const h = Math.min(sourceCanvas.height - y0, Math.round(rh));
-  if (w < 12 || h < 8) return { value: null, confidence: "low" };
+  if (w < 12 || h < 8) return { value: null, confidence: "low", unitSuffix: null };
 
   const scale = clamp(84 / h, 1.25, 2.4);
   const targetW = Math.max(20, Math.round(w * scale)), targetH = Math.max(16, Math.round(h * scale));
@@ -256,7 +402,7 @@ export function readBadgeNumber(
     lum[i] = l;
     if (l < minL) minL = l; if (l > maxL) maxL = l;
   }
-  if (maxL - minL < 0.24) return { value: null, confidence: "low" };
+  if (maxL - minL < 0.24) return { value: null, confidence: "low", unitSuffix: null };
 
   const glyphs = getDigitGlyphs();
   const [, boxCtx] = makeOffscreenCanvas(DIGIT_BOX_W, DIGIT_BOX_H);
@@ -264,7 +410,7 @@ export function readBadgeNumber(
   const bin = new Uint8Array(targetW * targetH);
   const visited = new Uint8Array(targetW * targetH);
   const queue = new Int32Array(targetW * targetH);
-  let bestParsed: { value: number; score: number } | null = null;
+  let bestParsed: { value: number; score: number; unitSuffix: "wan" | null } | null = null;
 
   for (const [bright, ratio] of [[true, 0.64], [true, 0.52], [false, 0.34]] as const) {
     const thresh = minL + (maxL - minL) * ratio;
@@ -286,11 +432,18 @@ export function readBadgeNumber(
       const { digit, corr } = scoreGlyphPatch(normalizeGlyphCanvas(patchCanvas, 0, 0, b.w, b.h, boxCtx), glyphs);
       if (digit >= 0 && corr >= 0.56) classified.push({ ...b, digit, corr });
     }
-    const parsed = decodeBadgeDigits(classified, maxAllowed);
+    const rawBlobs = options?.detectUnit
+      ? extractRawComponents(bin, targetW, targetH, visited, queue)
+      : undefined;
+    const parsed = decodeBadgeDigits(classified, maxAllowed, rawBlobs);
     if (parsed && (!bestParsed || parsed.score > bestParsed.score)) bestParsed = parsed;
   }
 
   return bestParsed
-    ? { value: bestParsed.value, confidence: bestParsed.score >= 0.7 ? "high" : "low" }
-    : { value: null, confidence: "low" };
+    ? {
+        value: bestParsed.value,
+        confidence: bestParsed.score >= 0.7 ? "high" : "low",
+        unitSuffix: bestParsed.unitSuffix,
+      }
+    : { value: null, confidence: "low", unitSuffix: null };
 }

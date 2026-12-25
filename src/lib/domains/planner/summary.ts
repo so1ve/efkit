@@ -1,9 +1,17 @@
-import type { GrowAllocation, MfgKind } from "#lib/domains/dijiang/types";
+import type {
+  GrowAllocation,
+  GrowDailyEqHoursByKind,
+  MfgKind,
+} from "#lib/domains/dijiang/types";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
 import { getPlannerCatalog, type CatalogItem } from "./catalog";
 import { DEFAULT_DAILY_SANITY } from "./constants";
-import { computeGoalCost } from "./cost";
+import {
+  computeGoalCost,
+  computeItemEquivalentSanity,
+  expToBooks,
+} from "./cost";
 import type { PlannerState, UpgradeGoal } from "./goal";
 
 const COMBAT_EXP_PER_80 = 170_000;
@@ -15,6 +23,22 @@ const COGNITIVE_EQUIV_FACTOR = COMBAT_EXP_PER_80 / COGNITIVE_RAW_EXP_PER_80;
 const TCREDS_PER_SANITY = TCREDS_PER_80 / 80;
 const PROGRESS_PER_HOUR = 360_000;
 
+export type GrowKind = "crystal" | "fungus" | "mineral";
+
+export type GrowKindStatus =
+  | "none"
+  | "ready"
+  | "insufficient_level"
+  | "unassigned_plots"
+  | "zero_output"
+  | "unsolved";
+
+export interface GrowInsufficientLevelInfo {
+  kind: GrowKind;
+  label: "晶植" | "菌类" | "矿物";
+  requiredLevel: number;
+}
+
 export interface MaterialRequirementRow {
   item: CatalogItem;
   gross: number;
@@ -22,18 +46,27 @@ export interface MaterialRequirementRow {
   net: number;
   /** Display unit ("本" | "万" | "个") */
   unit: string;
-  /** Dungeon runs if farmable */
+  /** Integer dungeon runs required if farmable */
   runs: number | null;
+  /** Actual integer-run stamina required if farmable */
   sanity: number | null;
-  /** Growth cabin days if growable (null if not growable, Infinity if 0 plots assigned) */
+  /** Proportional equivalent sanity if farmable */
+  equivSanity: number | null;
+  /** Growth cabin days if growable (null if not growable or Dijiang unsolved, Infinity if blocked) */
   growDays: number | null;
   growBaseHours: number | null;
+  growStatus?: GrowKindStatus;
+  requiredGrowLevel?: number;
 }
 
 export interface DungeonPlanRow {
   name: string;
+  /** Exact integer runs */
   runs: number;
+  /** Exact integer-run stamina (`runs * staminaPerRun`) */
   sanity: number;
+  /** Exact proportional equivalent sanity */
+  equivSanity: number;
   detail: string;
   altNote?: string;
   icons?: string[];
@@ -45,8 +78,13 @@ export interface PlannerBaseOutput {
   baseWpExpDaily: number;
   currentMfg: [MfgKind, MfgKind];
   currentGrow: GrowAllocation;
+  growLevel: number;
   maxGrowPlots: number;
-  growDailyEqHoursTotal: number;
+  /**
+   * Verified per-category daily equivalent hours from Dijiang solver,
+   * or `null` when Dijiang output is unsolved / stale / unverified.
+   */
+  growDailyEqHoursByKind: GrowDailyEqHoursByKind | null;
 }
 
 export interface AggregatedMaterialDemands {
@@ -54,6 +92,9 @@ export interface AggregatedMaterialDemands {
   grossCombatExp: number;
   grossCognitiveExp: number;
   grossWeaponExp: number;
+  grossCombatBooks: number;
+  grossCognitiveBooks: number;
+  grossWeaponBooks: number;
   grossTcreds: number;
   grossItems: Record<string, number>;
 }
@@ -62,12 +103,17 @@ export interface DeductedMaterialState {
   netCombatExp: number;
   netCognitiveExp: number;
   netWeaponExp: number;
+  netCombatBooks: number;
+  netCognitiveBooks: number;
+  netWeaponBooks: number;
   netTcreds: number;
   netOpExpEquiv: number;
   dungeonMatSanity: number;
   bossMatSanity: number;
+  dungeonMatEquivSanity: number;
+  bossMatEquivSanity: number;
   growBaseHoursByKind: { crystal: number; fungus: number; mineral: number };
-  eqHoursPerPlotPerDay: number;
+  growRequiredLevelByKind: { crystal: number; fungus: number; mineral: number };
   materials: {
     currencyExp: MaterialRequirementRow[];
     dungeon: MaterialRequirementRow[];
@@ -78,8 +124,16 @@ export interface DeductedMaterialState {
 
 export interface FarmingRoutesResult {
   fixedDungeonSanity: number;
+  fixedDungeonEquivSanity: number;
+  /** Integer-run route stamina without base EXP output */
   pureFarmSanity: number;
+  /** Proportional equivalent sanity without base EXP output */
+  pureFarmEquivSanity: number;
+  /** Days to complete integer-run farming routes without base EXP output */
   pureFarmDays: number;
+  /** Integer-run stamina remaining after base EXP output */
+  withBaseSanity: number;
+  /** Days to complete integer-run farming routes with base EXP output */
   withBaseDays: number;
   baseSavedSanity: number;
   daysSaved: number;
@@ -87,9 +141,14 @@ export interface FarmingRoutesResult {
 }
 
 export interface BaseAllocationRecommendation {
-  growDaysByKind: { crystal: number; fungus: number; mineral: number };
-  growTotalDays: number;
+  growDaysByKind: { crystal: number | null; fungus: number | null; mineral: number | null };
+  growStatusByKind: { crystal: GrowKindStatus; fungus: GrowKindStatus; mineral: GrowKindStatus };
+  growRequiredLevelByKind: { crystal: number; fungus: number; mineral: number };
+  growTotalDays: number | null;
   growMissingPlotKinds: ("晶植" | "菌类" | "矿物")[];
+  growInsufficientLevelKinds: GrowInsufficientLevelInfo[];
+  growZeroOutputKinds: ("晶植" | "菌类" | "矿物")[];
+  growHasUnsolved: boolean;
   recommendedGrow: GrowAllocation | null;
   recommendedGrowLabel: string | null;
   recommendedMfg: [MfgKind, MfgKind] | null;
@@ -107,16 +166,27 @@ export interface PlannerSummary {
   netWeaponExp: number;
   netTcreds: number;
   netOpExpEquiv: number;
+  /** Integer-run farming route total stamina (no base) */
   pureFarmSanity: number;
+  /** Proportional equivalent sanity (no base) */
+  pureFarmEquivSanity: number;
+  /** Days for integer-run farming routes (no base) */
   pureFarmDays: number;
   fixedDungeonSanity: number;
+  fixedDungeonEquivSanity: number;
+  withBaseSanity: number;
   withBaseDays: number;
   baseSavedSanity: number;
   daysSaved: number;
   growBaseHoursByKind: { crystal: number; fungus: number; mineral: number };
-  growDaysByKind: { crystal: number; fungus: number; mineral: number };
-  growTotalDays: number;
+  growDaysByKind: { crystal: number | null; fungus: number | null; mineral: number | null };
+  growStatusByKind: { crystal: GrowKindStatus; fungus: GrowKindStatus; mineral: GrowKindStatus };
+  growRequiredLevelByKind: { crystal: number; fungus: number; mineral: number };
+  growTotalDays: number | null;
   growMissingPlotKinds: ("晶植" | "菌类" | "矿物")[];
+  growInsufficientLevelKinds: GrowInsufficientLevelInfo[];
+  growZeroOutputKinds: ("晶植" | "菌类" | "矿物")[];
+  growHasUnsolved: boolean;
   recommendedGrow: GrowAllocation | null;
   recommendedGrowLabel: string | null;
   recommendedMfg: [MfgKind, MfgKind] | null;
@@ -130,6 +200,60 @@ export interface PlannerSummary {
   dungeonPlan: DungeonPlanRow[];
 }
 
+const GROW_KIND_LABELS: Record<GrowKind, "晶植" | "菌类" | "矿物"> = {
+  crystal: "晶植",
+  fungus: "菌类",
+  mineral: "矿物",
+};
+
+function evaluateGrowKind(
+  baseHours: number,
+  requiredLevel: number,
+  kind: GrowKind,
+  baseOutput: PlannerBaseOutput,
+): { status: GrowKindStatus; days: number | null } {
+  if (baseHours <= 0) {
+    return { status: "none", days: 0 };
+  }
+  if (baseOutput.growLevel < requiredLevel) {
+    return { status: "insufficient_level", days: Number.POSITIVE_INFINITY };
+  }
+  if (baseOutput.currentGrow[kind] <= 0) {
+    return { status: "unassigned_plots", days: Number.POSITIVE_INFINITY };
+  }
+  if (baseOutput.growDailyEqHoursByKind === null) {
+    return { status: "unsolved", days: null };
+  }
+  const eqHours = baseOutput.growDailyEqHoursByKind[kind];
+  if (!Number.isFinite(eqHours) || eqHours <= 0) {
+    return { status: "zero_output", days: Number.POSITIVE_INFINITY };
+  }
+  return { status: "ready", days: baseHours / eqHours };
+}
+
+/**
+ * Exact minimum integer runs across two EXP pools (`a`, `b`, already scaled to a common
+ * `unit` per run) after applying flexible base daily EXP coverage `covered`.
+ */
+function minSplitExpRuns(
+  a: number,
+  b: number,
+  covered: number,
+  unit: number,
+): number {
+  if (a <= 0 && b <= 0) return 0;
+  if (a <= 0) return Math.ceil(Math.max(0, b - covered) / unit);
+  if (b <= 0) return Math.ceil(Math.max(0, a - covered) / unit);
+  const rem = Math.max(0, a + b - covered);
+  if (rem <= 0) return 0;
+  const remA = a % unit;
+  const remB = b % unit;
+  if (remA > 0 && remB > 0 && covered < Math.min(remA, remB)) {
+    return Math.ceil(a / unit) + Math.ceil(b / unit);
+  }
+  return Math.ceil(rem / unit);
+}
+
 export function aggregateMaterialDemands(
   goals: readonly UpgradeGoal[],
   roster?: Partial<Record<OperatorId, OperatorProfileEntry>>,
@@ -138,6 +262,9 @@ export function aggregateMaterialDemands(
   let grossCombatExp = 0;
   let grossCognitiveExp = 0;
   let grossWeaponExp = 0;
+  let grossCombatBooks = 0;
+  let grossCognitiveBooks = 0;
+  let grossWeaponBooks = 0;
   let grossTcreds = 0;
   const grossItems: Record<string, number> = {};
 
@@ -148,6 +275,9 @@ export function aggregateMaterialDemands(
     grossCombatExp += c.combatExp;
     grossCognitiveExp += c.cognitiveExp;
     grossWeaponExp += c.weaponExp;
+    grossCombatBooks += expToBooks(c.combatExp);
+    grossCognitiveBooks += expToBooks(c.cognitiveExp);
+    grossWeaponBooks += expToBooks(c.weaponExp);
     grossTcreds += c.tcreds;
     for (const [iid, cnt] of Object.entries(c.items)) {
       grossItems[iid] = (grossItems[iid] ?? 0) + cnt;
@@ -159,6 +289,9 @@ export function aggregateMaterialDemands(
     grossCombatExp,
     grossCognitiveExp,
     grossWeaponExp,
+    grossCombatBooks,
+    grossCognitiveBooks,
+    grossWeaponBooks,
     grossTcreds,
     grossItems,
   };
@@ -188,25 +321,19 @@ export function deductInventory(
   const ownedWeaponBooks = Math.max(0, Number(inventory.item_weapon_expcard_high) || 0);
   const ownedTcredsWan = Math.max(0, Number(inventory.item_gold) || 0);
 
-  const netCombatExp = Math.max(0, demands.grossCombatExp - ownedCombatBooks * 10_000);
-  const netCognitiveExp = Math.max(
-    0,
-    demands.grossCognitiveExp - ownedCognitiveBooks * 10_000,
-  );
-  const netWeaponExp = Math.max(0, demands.grossWeaponExp - ownedWeaponBooks * 10_000);
+  // Per-goal book rounding matches `graduateGoal` and `selectOperatorsByItem` identically.
+  const netCombatBooks = Math.max(0, demands.grossCombatBooks - ownedCombatBooks);
+  const netCognitiveBooks = Math.max(0, demands.grossCognitiveBooks - ownedCognitiveBooks);
+  const netWeaponBooks = Math.max(0, demands.grossWeaponBooks - ownedWeaponBooks);
+
+  const netCombatExp = netCombatBooks * 10_000;
+  const netCognitiveExp = netCognitiveBooks * 10_000;
+  const netWeaponExp = netWeaponBooks * 10_000;
   const netTcreds = Math.max(0, demands.grossTcreds - ownedTcredsWan * 10_000);
   const netOpExpEquiv = netCombatExp + netCognitiveExp * COGNITIVE_EQUIV_FACTOR;
 
-  const curUsedPlots =
-    baseOutput.currentGrow.crystal +
-    baseOutput.currentGrow.fungus +
-    baseOutput.currentGrow.mineral;
-  const eqHoursPerPlotPerDay =
-    curUsedPlots > 0 && baseOutput.growDailyEqHoursTotal > 0
-      ? baseOutput.growDailyEqHoursTotal / curUsedPlots
-      : 24;
-
   const growBaseHoursByKind = { crystal: 0, fungus: 0, mineral: 0 };
+  const growRequiredLevelByKind = { crystal: 0, fungus: 0, mineral: 0 };
 
   const currencyExpRows: MaterialRequirementRow[] = [];
   const pushExpOrGold = (
@@ -216,20 +343,24 @@ export function deductInventory(
     unit: string,
     unitsPerRun: number,
     staminaPerRun: number,
+    exactNetUnits?: number,
   ) => {
     if (grossUnits <= 0.001) return;
     const item = catalog.items[itemId];
     if (!item) return;
-    const net = Math.max(0, grossUnits - ownedUnits);
-    const runs = net > 0 ? net / unitsPerRun : 0;
+    const rawNet =
+      exactNetUnits !== undefined ? exactNetUnits : Math.max(0, grossUnits - ownedUnits);
+    const exactRuns = rawNet > 0 ? rawNet / unitsPerRun : 0;
+    const intRuns = rawNet > 0 ? Math.ceil(exactRuns) : 0;
     currencyExpRows.push({
       item,
       gross: Math.ceil(grossUnits * 10) / 10,
       owned: ownedUnits,
-      net: Math.ceil(net * 10) / 10,
+      net: Math.ceil(rawNet * 10) / 10,
       unit,
-      runs,
-      sanity: runs * staminaPerRun,
+      runs: intRuns,
+      sanity: intRuns * staminaPerRun,
+      equivSanity: exactRuns * staminaPerRun,
       growDays: null,
       growBaseHours: null,
     });
@@ -237,27 +368,30 @@ export function deductInventory(
 
   pushExpOrGold(
     "item_expcard_stage1_high",
-    Math.ceil(demands.grossCombatExp / 10_000),
+    demands.grossCombatBooks,
     ownedCombatBooks,
     "本",
     17,
     80,
+    netCombatBooks,
   );
   pushExpOrGold(
     "item_expcard_stage2_high",
-    Math.ceil(demands.grossCognitiveExp / 10_000),
+    demands.grossCognitiveBooks,
     ownedCognitiveBooks,
     "本",
     6.8,
     80,
+    netCognitiveBooks,
   );
   pushExpOrGold(
     "item_weapon_expcard_high",
-    Math.ceil(demands.grossWeaponExp / 10_000),
+    demands.grossWeaponBooks,
     ownedWeaponBooks,
     "本",
     17,
     80,
+    netWeaponBooks,
   );
   pushExpOrGold(
     "item_gold",
@@ -266,6 +400,7 @@ export function deductInventory(
     "万",
     3.4,
     80,
+    netTcreds / 10_000,
   );
 
   const dungeonRows: MaterialRequirementRow[] = [];
@@ -274,6 +409,8 @@ export function deductInventory(
 
   let dungeonMatSanity = 0;
   let bossMatSanity = 0;
+  let dungeonMatEquivSanity = 0;
+  let bossMatEquivSanity = 0;
 
   const sortedGrossIds = Object.keys(demands.grossItems).sort((a, b) => {
     const ra = catalog.items[a]?.rarity ?? 0;
@@ -291,8 +428,10 @@ export function deductInventory(
 
     if (item.category === "dungeon" && item.dungeon) {
       const runs = net > 0 ? Math.ceil(net / item.dungeon.yield) : 0;
-      const exactSanity = (net / item.dungeon.yield) * item.dungeon.stamina;
-      dungeonMatSanity += exactSanity;
+      const routeSanity = runs * item.dungeon.stamina;
+      const equivSanity = computeItemEquivalentSanity(item, net);
+      dungeonMatSanity += routeSanity;
+      dungeonMatEquivSanity += equivSanity;
       dungeonRows.push({
         item,
         gross,
@@ -300,21 +439,27 @@ export function deductInventory(
         net,
         unit: "个",
         runs,
-        sanity: exactSanity,
+        sanity: routeSanity,
+        equivSanity,
         growDays: null,
         growBaseHours: null,
       });
     } else if (item.category === "grow_cabin" && item.grow) {
       const batches = net > 0 ? Math.ceil(net / item.grow.outputCount) : 0;
       const baseHours = batches * (item.grow.totalProgress / PROGRESS_PER_HOUR);
-      growBaseHoursByKind[item.grow.kind] += baseHours;
-      const assignedPlots = baseOutput.currentGrow[item.grow.kind];
-      const growDays =
-        net === 0
-          ? 0
-          : assignedPlots > 0
-            ? baseHours / (assignedPlots * eqHoursPerPlotPerDay)
-            : Number.POSITIVE_INFINITY;
+      if (net > 0) {
+        growBaseHoursByKind[item.grow.kind] += baseHours;
+        growRequiredLevelByKind[item.grow.kind] = Math.max(
+          growRequiredLevelByKind[item.grow.kind],
+          item.grow.cabinLevel,
+        );
+      }
+      const { status, days } = evaluateGrowKind(
+        baseHours,
+        item.grow.cabinLevel,
+        item.grow.kind,
+        baseOutput,
+      );
       growCabinRows.push({
         item,
         gross,
@@ -323,16 +468,21 @@ export function deductInventory(
         unit: "个",
         runs: null,
         sanity: null,
-        growDays,
+        equivSanity: null,
+        growDays: days,
         growBaseHours: baseHours,
+        growStatus: status,
+        requiredGrowLevel: item.grow.cabinLevel,
       });
     } else {
       const bossMeta = item.boss;
-      const runs = bossMeta && net > 0 ? Math.ceil(net / bossMeta.yield) : null;
-      const sanity =
-        bossMeta && net > 0 ? (net / bossMeta.yield) * bossMeta.stamina : null;
-      if (bossMeta && runs && sanity && net > 0) {
-        bossMatSanity += sanity;
+      const runs = bossMeta ? (net > 0 ? Math.ceil(net / bossMeta.yield) : 0) : null;
+      const routeSanity =
+        bossMeta && runs !== null ? runs * bossMeta.stamina : null;
+      const equivSanity = bossMeta ? computeItemEquivalentSanity(item, net) : null;
+      if (bossMeta && routeSanity !== null && equivSanity !== null && net > 0) {
+        bossMatSanity += routeSanity;
+        bossMatEquivSanity += equivSanity;
       }
       rareRows.push({
         item,
@@ -341,7 +491,8 @@ export function deductInventory(
         net,
         unit: "个",
         runs,
-        sanity,
+        sanity: routeSanity,
+        equivSanity,
         growDays: null,
         growBaseHours: null,
       });
@@ -356,12 +507,17 @@ export function deductInventory(
     netCombatExp,
     netCognitiveExp,
     netWeaponExp,
+    netCombatBooks,
+    netCognitiveBooks,
+    netWeaponBooks,
     netTcreds,
     netOpExpEquiv,
     dungeonMatSanity,
     bossMatSanity,
+    dungeonMatEquivSanity,
+    bossMatEquivSanity,
     growBaseHoursByKind,
-    eqHoursPerPlotPerDay,
+    growRequiredLevelByKind,
     materials: {
       currencyExp: currencyExpRows,
       dungeon: dungeonRows,
@@ -381,6 +537,7 @@ export function computeFarmingRoutes(
     {
       runs: number;
       sanity: number;
+      equivSanity: number;
       parts: string[];
       altNote?: string;
       icons: string[];
@@ -391,7 +548,8 @@ export function computeFarmingRoutes(
   const addDungeonPlan = (
     name: string,
     intRuns: number,
-    exactSanity: number,
+    routeSanity: number,
+    equivSanity: number,
     partText: string,
     opts?: { altNote?: string; icon?: string; kind?: "boss" | "protocol" },
   ) => {
@@ -399,13 +557,15 @@ export function computeFarmingRoutes(
     const prev = dungeonPlanMap.get(name) ?? {
       runs: 0,
       sanity: 0,
+      equivSanity: 0,
       parts: [],
       altNote: opts?.altNote,
       icons: [],
       kind: opts?.kind ?? "protocol",
     };
     prev.runs += intRuns;
-    prev.sanity += exactSanity;
+    prev.sanity += routeSanity;
+    prev.equivSanity += equivSanity;
     prev.parts.push(partText);
     if (opts?.altNote) prev.altNote = opts.altNote;
     if (opts?.icon && !prev.icons.includes(opts.icon)) {
@@ -414,45 +574,56 @@ export function computeFarmingRoutes(
     dungeonPlanMap.set(name, prev);
   };
 
+  let cogRuns = 0;
   if (deducted.netCognitiveExp > 0) {
     const exactR = deducted.netCognitiveExp / COGNITIVE_RAW_EXP_PER_80;
-    const intR = Math.ceil(exactR);
+    cogRuns = Math.ceil(exactR);
     addDungeonPlan(
       "协议空间 干员经验（噩梦昭显之地）",
-      intR,
+      cogRuns,
+      cogRuns * 80,
       exactR * 80,
-      `认知载体 缺 ${(deducted.netCognitiveExp / 10_000).toFixed(1)}万 (${intR}把)`,
+      `认知载体 缺 ${(deducted.netCognitiveExp / 10_000).toFixed(1)}万 (${cogRuns}把)`,
       { icon: "/images/items/item_expcard_stage2_high.png", kind: "protocol" },
     );
   }
+
+  let comRuns = 0;
   if (deducted.netCombatExp > 0) {
     const exactR = deducted.netCombatExp / COMBAT_EXP_PER_80;
-    const intR = Math.ceil(exactR);
+    comRuns = Math.ceil(exactR);
     addDungeonPlan(
       "协议空间 干员经验（噩梦昭显之地）",
-      intR,
+      comRuns,
+      comRuns * 80,
       exactR * 80,
-      `作战记录 缺 ${(deducted.netCombatExp / 10_000).toFixed(1)}万 (${intR}把)`,
+      `作战记录 缺 ${(deducted.netCombatExp / 10_000).toFixed(1)}万 (${comRuns}把)`,
       { icon: "/images/items/item_expcard_stage1_high.png", kind: "protocol" },
     );
   }
+
+  let wpRuns = 0;
   if (deducted.netWeaponExp > 0) {
     const exactR = deducted.netWeaponExp / WEAPON_EXP_PER_80;
-    const intR = Math.ceil(exactR);
+    wpRuns = Math.ceil(exactR);
     addDungeonPlan(
       "协议空间 武器经验（铳匠们的埋骨冢）",
-      intR,
+      wpRuns,
+      wpRuns * 80,
       exactR * 80,
       `武器经验 缺 ${(deducted.netWeaponExp / 10_000).toFixed(1)}万`,
       { icon: "/images/items/item_weapon_expcard_high.png", kind: "protocol" },
     );
   }
+
+  let tcredsRuns = 0;
   if (deducted.netTcreds > 0) {
     const exactR = deducted.netTcreds / TCREDS_PER_80;
-    const intR = Math.ceil(exactR);
+    tcredsRuns = Math.ceil(exactR);
     addDungeonPlan(
       "协议空间 钱币收集（金币之祝）",
-      intR,
+      tcredsRuns,
+      tcredsRuns * 80,
       exactR * 80,
       `折金票 缺 ${(deducted.netTcreds / 10_000).toFixed(1)}万`,
       { icon: "/images/items/item_gold.png", kind: "protocol" },
@@ -460,11 +631,20 @@ export function computeFarmingRoutes(
   }
 
   for (const row of deducted.materials.dungeon) {
-    if (row.net <= 0 || !row.item.dungeon || !row.runs || row.sanity === null) continue;
+    if (
+      row.net <= 0 ||
+      !row.item.dungeon ||
+      !row.runs ||
+      row.sanity === null ||
+      row.equivSanity === null
+    ) {
+      continue;
+    }
     addDungeonPlan(
       row.item.dungeon.dungeon,
       row.runs,
       row.sanity,
+      row.equivSanity,
       `${row.item.name} ×${row.net} (${row.runs}把)`,
       { icon: row.item.icon, kind: "protocol" },
     );
@@ -472,15 +652,24 @@ export function computeFarmingRoutes(
 
   for (const row of deducted.materials.rare) {
     const bossMeta = row.item.boss;
-    if (row.net <= 0 || !bossMeta || !row.runs || row.sanity === null) continue;
+    if (
+      row.net <= 0 ||
+      !bossMeta ||
+      !row.runs ||
+      row.sanity === null ||
+      row.equivSanity === null
+    ) {
+      continue;
+    }
     const altRuns = Math.ceil(row.net / bossMeta.altYield);
     addDungeonPlan(
       `${bossMeta.bossStage}（深潜）`,
       row.runs,
       row.sanity,
-      `${row.item.name} ×${row.net}（120理智/把，保底 ${bossMeta.yield} 个）`,
+      row.equivSanity,
+      `${row.item.name} ×${row.net}（${bossMeta.stamina}理智/把，保底 ${bossMeta.yield} 个）`,
       {
-        altNote: `或刷 ${bossMeta.altStage}（80理智 × ${altRuns} 把，保底 ${bossMeta.altYield} 个）`,
+        altNote: `或刷 ${bossMeta.altStage}（${bossMeta.altStamina}理智 × ${altRuns} 把，保底 ${bossMeta.altYield} 个）`,
         icon: row.item.icon,
         kind: "boss",
       },
@@ -488,49 +677,60 @@ export function computeFarmingRoutes(
   }
 
   const fixedDungeonSanity =
+    tcredsRuns * 80 + deducted.dungeonMatSanity + deducted.bossMatSanity;
+  const fixedDungeonEquivSanity =
     deducted.netTcreds / TCREDS_PER_SANITY +
-    deducted.dungeonMatSanity +
-    deducted.bossMatSanity;
-  const pureFarmSanity =
-    fixedDungeonSanity +
+    deducted.dungeonMatEquivSanity +
+    deducted.bossMatEquivSanity;
+
+  const pureFarmSanity = fixedDungeonSanity + (cogRuns + comRuns + wpRuns) * 80;
+  const pureFarmEquivSanity =
+    fixedDungeonEquivSanity +
     (deducted.netOpExpEquiv + deducted.netWeaponExp) / EXP_EQUIV_PER_SANITY;
+
   const dailySanity = Math.max(40, rawDailySanity || DEFAULT_DAILY_SANITY);
   const pureFarmDays = pureFarmSanity / dailySanity;
 
-  let lo = 0;
-  let hi = pureFarmDays;
-  for (let iter = 0; iter < 45; iter++) {
-    const mid = (lo + hi) * 0.5;
-    const remOpEquiv = Math.max(
-      0,
-      deducted.netOpExpEquiv - baseOutput.baseOpExpDaily * mid,
+  const neededRouteSanityAtDays = (days: number): number => {
+    const remOpRuns = minSplitExpRuns(
+      deducted.netCombatExp,
+      deducted.netCognitiveExp * COGNITIVE_EQUIV_FACTOR,
+      baseOutput.baseOpExpDaily * days,
+      COMBAT_EXP_PER_80,
     );
-    const remWp = Math.max(0, deducted.netWeaponExp - baseOutput.baseWpExpDaily * mid);
-    const neededSanity =
-      fixedDungeonSanity + (remOpEquiv + remWp) / EXP_EQUIV_PER_SANITY;
-    if (neededSanity <= mid * dailySanity) {
-      hi = mid;
-    } else {
-      lo = mid;
+    const remWp = Math.max(0, deducted.netWeaponExp - baseOutput.baseWpExpDaily * days);
+    const remWpRuns = remWp > 0 ? Math.ceil(remWp / WEAPON_EXP_PER_80) : 0;
+    return fixedDungeonSanity + (remOpRuns + remWpRuns) * 80;
+  };
+
+  let withBaseDays = pureFarmDays;
+  if (
+    pureFarmSanity > 0 &&
+    (baseOutput.baseOpExpDaily > 0 || baseOutput.baseWpExpDaily > 0)
+  ) {
+    let lo = 0;
+    let hi = pureFarmDays;
+    for (let iter = 0; iter < 50; iter++) {
+      const mid = (lo + hi) * 0.5;
+      if (neededRouteSanityAtDays(mid) <= mid * dailySanity) {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
     }
+    withBaseDays = hi;
   }
-  const withBaseDays = hi;
-  const baseCoveredOp = Math.min(
-    deducted.netOpExpEquiv,
-    baseOutput.baseOpExpDaily * withBaseDays,
-  );
-  const baseCoveredWp = Math.min(
-    deducted.netWeaponExp,
-    baseOutput.baseWpExpDaily * withBaseDays,
-  );
-  const baseSavedSanity = (baseCoveredOp + baseCoveredWp) / EXP_EQUIV_PER_SANITY;
+
+  const withBaseSanity = neededRouteSanityAtDays(withBaseDays);
+  const baseSavedSanity = Math.max(0, pureFarmSanity - withBaseSanity);
   const daysSaved = Math.max(0, pureFarmDays - withBaseDays);
 
   const dungeonPlan: DungeonPlanRow[] = [...dungeonPlanMap.entries()]
     .map(([name, info]) => ({
       name,
-      runs: Math.ceil(info.runs),
-      sanity: Math.ceil(info.sanity),
+      runs: info.runs,
+      sanity: info.sanity,
+      equivSanity: info.equivSanity,
       detail: info.parts.join(" / "),
       altNote: info.altNote,
       icons: info.icons,
@@ -540,8 +740,11 @@ export function computeFarmingRoutes(
 
   return {
     fixedDungeonSanity,
+    fixedDungeonEquivSanity,
     pureFarmSanity,
+    pureFarmEquivSanity,
     pureFarmDays,
+    withBaseSanity,
     withBaseDays,
     baseSavedSanity,
     daysSaved,
@@ -553,38 +756,100 @@ export function recommendBaseAllocation(
   deducted: DeductedMaterialState,
   baseOutput: PlannerBaseOutput,
 ): BaseAllocationRecommendation {
-  const { growBaseHoursByKind, eqHoursPerPlotPerDay } = deducted;
-  const { currentGrow, currentMfg, maxGrowPlots } = baseOutput;
+  const { growBaseHoursByKind, growRequiredLevelByKind } = deducted;
+  const { currentGrow, currentMfg, maxGrowPlots, growDailyEqHoursByKind } = baseOutput;
 
-  const calcKindDays = (kind: "crystal" | "fungus" | "mineral") => {
-    const hrs = growBaseHoursByKind[kind];
-    if (hrs <= 0) return 0;
-    const plots = currentGrow[kind];
-    if (plots <= 0) return Number.POSITIVE_INFINITY;
-    return hrs / (plots * eqHoursPerPlotPerDay);
-  };
-
-  const growDaysByKind = {
-    crystal: calcKindDays("crystal"),
-    fungus: calcKindDays("fungus"),
-    mineral: calcKindDays("mineral"),
-  };
-  const growTotalDays = Math.max(
-    growDaysByKind.crystal,
-    growDaysByKind.fungus,
-    growDaysByKind.mineral,
+  const crystalEval = evaluateGrowKind(
+    growBaseHoursByKind.crystal,
+    growRequiredLevelByKind.crystal,
+    "crystal",
+    baseOutput,
+  );
+  const fungusEval = evaluateGrowKind(
+    growBaseHoursByKind.fungus,
+    growRequiredLevelByKind.fungus,
+    "fungus",
+    baseOutput,
+  );
+  const mineralEval = evaluateGrowKind(
+    growBaseHoursByKind.mineral,
+    growRequiredLevelByKind.mineral,
+    "mineral",
+    baseOutput,
   );
 
+  const growDaysByKind = {
+    crystal: crystalEval.days,
+    fungus: fungusEval.days,
+    mineral: mineralEval.days,
+  };
+  const growStatusByKind = {
+    crystal: crystalEval.status,
+    fungus: fungusEval.status,
+    mineral: mineralEval.status,
+  };
+
   const growMissingPlotKinds: ("晶植" | "菌类" | "矿物")[] = [];
-  if (growBaseHoursByKind.crystal > 0 && currentGrow.crystal === 0) {
-    growMissingPlotKinds.push("晶植");
+  const growInsufficientLevelKinds: GrowInsufficientLevelInfo[] = [];
+  const growZeroOutputKinds: ("晶植" | "菌类" | "矿物")[] = [];
+  let growHasUnsolved = false;
+
+  for (const kind of ["crystal", "fungus", "mineral"] as const) {
+    const status = growStatusByKind[kind];
+    if (status === "unassigned_plots") {
+      growMissingPlotKinds.push(GROW_KIND_LABELS[kind]);
+    } else if (status === "insufficient_level") {
+      growInsufficientLevelKinds.push({
+        kind,
+        label: GROW_KIND_LABELS[kind],
+        requiredLevel: growRequiredLevelByKind[kind],
+      });
+    } else if (status === "zero_output") {
+      growZeroOutputKinds.push(GROW_KIND_LABELS[kind]);
+    } else if (status === "unsolved") {
+      growHasUnsolved = true;
+    }
   }
-  if (growBaseHoursByKind.fungus > 0 && currentGrow.fungus === 0) {
-    growMissingPlotKinds.push("菌类");
+
+  let growTotalDays: number | null;
+  if (
+    growInsufficientLevelKinds.length > 0 ||
+    growMissingPlotKinds.length > 0 ||
+    growZeroOutputKinds.length > 0
+  ) {
+    growTotalDays = Number.POSITIVE_INFINITY;
+  } else if (growHasUnsolved) {
+    growTotalDays = null;
+  } else {
+    growTotalDays = Math.max(
+      growDaysByKind.crystal ?? 0,
+      growDaysByKind.fungus ?? 0,
+      growDaysByKind.mineral ?? 0,
+    );
   }
-  if (growBaseHoursByKind.mineral > 0 && currentGrow.mineral === 0) {
-    growMissingPlotKinds.push("矿物");
+
+  // Estimate per-plot daily eq hours for hypothetical plot rebalance recommendations.
+  let activeEqHoursSum = 0;
+  let activePlotsSum = 0;
+  if (growDailyEqHoursByKind) {
+    for (const k of ["crystal", "fungus", "mineral"] as const) {
+      if (currentGrow[k] > 0 && growDailyEqHoursByKind[k] > 0) {
+        activeEqHoursSum += growDailyEqHoursByKind[k];
+        activePlotsSum += currentGrow[k];
+      }
+    }
   }
+  const fallbackEqHoursPerPlot = activePlotsSum > 0 ? activeEqHoursSum / activePlotsSum : 24;
+  const estEqHoursPerPlot = (kind: GrowKind): number => {
+    if (
+      growDailyEqHoursByKind &&
+      currentGrow[kind] > 0 &&
+      growDailyEqHoursByKind[kind] > 0
+    ) {
+      return growDailyEqHoursByKind[kind] / currentGrow[kind];
+    }
+    return fallbackEqHoursPerPlot;
+  };
 
   let recommendedGrow: GrowAllocation | null = null;
   let recommendedGrowLabel: string | null = null;
@@ -609,7 +874,7 @@ export function recommendBaseAllocation(
       let bottleneck = kinds[0];
       let worstTime = -1;
       for (const k of kinds) {
-        const t = growBaseHoursByKind[k] / alloc[k];
+        const t = growBaseHoursByKind[k] / (alloc[k] * estEqHoursPerPlot(k));
         if (t > worstTime) {
           worstTime = t;
           bottleneck = k;
@@ -625,18 +890,26 @@ export function recommendBaseAllocation(
       alloc.mineral === currentGrow.mineral;
     const recMaxDays = Math.max(
       alloc.crystal > 0
-        ? growBaseHoursByKind.crystal / (alloc.crystal * eqHoursPerPlotPerDay)
+        ? growBaseHoursByKind.crystal / (alloc.crystal * estEqHoursPerPlot("crystal"))
         : 0,
       alloc.fungus > 0
-        ? growBaseHoursByKind.fungus / (alloc.fungus * eqHoursPerPlotPerDay)
+        ? growBaseHoursByKind.fungus / (alloc.fungus * estEqHoursPerPlot("fungus"))
         : 0,
       alloc.mineral > 0
-        ? growBaseHoursByKind.mineral / (alloc.mineral * eqHoursPerPlotPerDay)
+        ? growBaseHoursByKind.mineral / (alloc.mineral * estEqHoursPerPlot("mineral"))
         : 0,
     );
+    const allZeroCrew =
+      growDailyEqHoursByKind !== null &&
+      activePlotsSum === 0 &&
+      growMissingPlotKinds.length === 0;
     if (
       !sameAsCurrent &&
-      (!Number.isFinite(growTotalDays) || growTotalDays - recMaxDays >= 1.0)
+      !allZeroCrew &&
+      (growMissingPlotKinds.length > 0 ||
+        (growTotalDays !== null &&
+          Number.isFinite(growTotalDays) &&
+          growTotalDays - recMaxDays >= 1.0))
     ) {
       recommendedGrow = alloc;
       recommendedGrowLabel = `晶植 ${alloc.crystal} / 菌类 ${alloc.fungus} / 矿物 ${alloc.mineral}`;
@@ -670,8 +943,13 @@ export function recommendBaseAllocation(
 
   return {
     growDaysByKind,
+    growStatusByKind,
+    growRequiredLevelByKind,
     growTotalDays,
     growMissingPlotKinds,
+    growInsufficientLevelKinds,
+    growZeroOutputKinds,
+    growHasUnsolved,
     recommendedGrow,
     recommendedGrowLabel,
     recommendedMfg,
@@ -715,15 +993,23 @@ export function computePlannerSummary(
     netTcreds: deducted.netTcreds,
     netOpExpEquiv: deducted.netOpExpEquiv,
     pureFarmSanity: routes.pureFarmSanity,
+    pureFarmEquivSanity: routes.pureFarmEquivSanity,
     pureFarmDays: routes.pureFarmDays,
     fixedDungeonSanity: routes.fixedDungeonSanity,
+    fixedDungeonEquivSanity: routes.fixedDungeonEquivSanity,
+    withBaseSanity: routes.withBaseSanity,
     withBaseDays: routes.withBaseDays,
     baseSavedSanity: routes.baseSavedSanity,
     daysSaved: routes.daysSaved,
     growBaseHoursByKind: deducted.growBaseHoursByKind,
     growDaysByKind: baseRec.growDaysByKind,
+    growStatusByKind: baseRec.growStatusByKind,
+    growRequiredLevelByKind: baseRec.growRequiredLevelByKind,
     growTotalDays: baseRec.growTotalDays,
     growMissingPlotKinds: baseRec.growMissingPlotKinds,
+    growInsufficientLevelKinds: baseRec.growInsufficientLevelKinds,
+    growZeroOutputKinds: baseRec.growZeroOutputKinds,
+    growHasUnsolved: baseRec.growHasUnsolved,
     recommendedGrow: baseRec.recommendedGrow,
     recommendedGrowLabel: baseRec.recommendedGrowLabel,
     recommendedMfg: baseRec.recommendedMfg,

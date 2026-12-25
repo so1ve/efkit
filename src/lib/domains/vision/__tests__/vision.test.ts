@@ -5,6 +5,11 @@ import {
   extractConnectedBlobs,
   scoreGlyphPatch,
 } from "#lib/domains/vision/ocr-digits";
+import {
+  resolveInventoryBadgeValue,
+  resolveRosterLevelBadge,
+  resolveTcredsBadgeValue,
+} from "#lib/domains/vision/scanner";
 
 describe("vision pure geometry & digit OCR helpers", () => {
   it("detects overlapping boxes and keeps higher-scoring detections in NMS", () => {
@@ -50,5 +55,84 @@ describe("vision pure geometry & digit OCR helpers", () => {
       90,
     );
     expect(decoded?.value).toBe(80);
+  });
+
+  it("A-P0-2: decodes 6-digit raw T-Creds and decimal 万 badges accurately", () => {
+    // 6-digit raw T-Creds: 425000
+    const rawSix = decodeBadgeDigits(
+      [4, 2, 5, 0, 0, 0].map((digit, i) => ({
+        x1: 4 + i * 8,
+        y1: 4,
+        x2: 9 + i * 8,
+        y2: 15,
+        w: 6,
+        h: 12,
+        area: 72,
+        digit,
+        corr: 0.9,
+      })),
+      99_999_999,
+    );
+    expect(rawSix?.value).toBe(425_000);
+    expect(rawSix?.unitSuffix).toBeNull();
+
+    // Decimal with trailing "万" glyph: 42.5万
+    const digits425 = [
+      { x1: 4, y1: 4, x2: 9, y2: 15, w: 6, h: 12, area: 72, digit: 4, corr: 0.9 },
+      { x1: 12, y1: 4, x2: 17, y2: 15, w: 6, h: 12, area: 72, digit: 2, corr: 0.9 },
+      { x1: 23, y1: 4, x2: 28, y2: 15, w: 6, h: 12, area: 72, digit: 5, corr: 0.9 },
+    ];
+    const dotBlob = { x1: 19, y1: 13, x2: 21, y2: 15, w: 3, h: 3, area: 9 };
+    const wanBlob = { x1: 31, y1: 4, x2: 41, y2: 15, w: 11, h: 12, area: 60 };
+    const parsedWan = decodeBadgeDigits(digits425, 99_999_999, [...digits425, dotBlob, wanBlob]);
+    expect(parsedWan?.value).toBe(42.5);
+    expect(parsedWan?.unitSuffix).toBe("wan");
+  });
+
+  it("A-P0-2: converts T-Creds raw vs 万 accurately and leaves unrecognized counts/levels unselected", () => {
+    // Raw 25000 T-Creds => 2.5 万 (not 25000 万!)
+    expect(resolveTcredsBadgeValue({ value: 25_000, confidence: "high", unitSuffix: null })).toEqual({
+      count: 2.5,
+      countRecognized: true,
+      countConfidence: "high",
+      selected: true,
+    });
+
+    // Explicit 42.5万 => 42.5 万
+    expect(resolveTcredsBadgeValue({ value: 42.5, confidence: "high", unitSuffix: "wan" })).toEqual({
+      count: 42.5,
+      countRecognized: true,
+      countConfidence: "high",
+      selected: true,
+    });
+
+    // Ambiguous small integer without 万 suffix => unselected, low confidence
+    const ambiguous = resolveTcredsBadgeValue({ value: 42, confidence: "high", unitSuffix: null });
+    expect(ambiguous.selected).toBe(false);
+    expect(ambiguous.countRecognized).toBe(false);
+    expect(ambiguous.countConfidence).toBe("low");
+
+    // Unrecognized inventory item count => unselected, count 0 (never 1!)
+    expect(
+      resolveInventoryBadgeValue("item_char_skill_level_1_6", {
+        value: null,
+        confidence: "low",
+        unitSuffix: null,
+      }),
+    ).toEqual({
+      count: 0,
+      countRecognized: false,
+      countConfidence: "low",
+      selected: false,
+    });
+
+    // Unrecognized operator level => unselected, neutral Lv.1 E0 (never Lv.80 E4!)
+    expect(resolveRosterLevelBadge({ value: null, confidence: "low" })).toEqual({
+      level: 1,
+      elite: 0,
+      levelRecognized: false,
+      levelConfidence: "low",
+      selected: false,
+    });
   });
 });

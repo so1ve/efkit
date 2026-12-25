@@ -88,7 +88,7 @@
       <div class="ef-banner ef-banner--ok fr-ok-box">当前养成队列中的所有配套武器均已标为「珠子已毕业」。</div>
     {:else}
       <div class="fr-stops">
-        {#each queueEssenceStops as st, sIdx (st.spot.id)}
+        {#each queueEssenceStops as st, sIdx (`${st.spot.id}:${st.plan.lockKind}:${st.plan.lockTermId}:${st.plan.primThree.join(",")}`)}
           <div class="fr-stop-card">
             <div class="fr-row">
               <div class="fr-dg-title">
@@ -175,13 +175,27 @@
     {#each growKinds as g (g.key)}
       {const hrs = $derived(summary.growBaseHoursByKind[g.key])}
       {const days = $derived(summary.growDaysByKind[g.key])}
+      {const status = $derived(summary.growStatusByKind[g.key])}
+      {const reqLv = $derived(summary.growRequiredLevelByKind[g.key])}
       <div class="fr-grow-cell">
         <div class="fr-row fr-muted">
           <span>{g.label}</span>
           <span>{g.plots} 地块</span>
         </div>
-        <div class="fr-grow-val font-display-num">
-          {hrs <= 0 ? "0 天" : !Number.isFinite(days) ? "未排地块" : `${days.toFixed(1)} 天`}
+        <div class={["fr-grow-val font-display-num", (status === "insufficient_level" || status === "unassigned_plots" || status === "zero_output") && "is-warn"]}>
+          {#if hrs <= 0}
+            0 天
+          {:else if status === "insufficient_level"}
+            需 Lv.{reqLv} 培养舱
+          {:else if status === "unassigned_plots"}
+            未排地块
+          {:else if status === "zero_output"}
+            排班 0 产出
+          {:else if status === "unsolved" || days === null}
+            {dijiangStore.solving ? "计算中..." : "待计算排班"}
+          {:else}
+            {days.toFixed(1)} 天
+          {/if}
         </div>
       </div>
     {/each}
@@ -219,4 +233,5 @@
   .fr-grow-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
   .fr-grow-cell { padding: 0.5rem 0.625rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 60%, transparent); }
   .fr-grow-val { margin-top: 0.25rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .fr-grow-val.is-warn { font-size: 0.8125rem; color: var(--warn); }
 </style>

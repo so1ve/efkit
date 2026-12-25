@@ -1,5 +1,10 @@
 import { toast } from "svelte-sonner";
-import { buildEfkitArchive, parseImportedArchive } from "#lib/domains/archive";
+import {
+  buildEfkitArchive,
+  isRealLocalStorageAvailable,
+  parseImportedArchive,
+  type EfkitArchiveSnapshot,
+} from "#lib/domains/archive";
 import { pickJsonFile } from "#lib/utils/file";
 import { downloadJson } from "#lib/utils/format";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
@@ -10,37 +15,178 @@ import { inventoryStore } from "./inventory.svelte";
 import { plannerStore } from "./planner.svelte";
 import { rosterStore } from "./roster.svelte";
 
-export function exportFullArchive(): void {
-  const archive = buildEfkitArchive({
+const ARCHIVE_STORAGE_KEYS = [
+  "efkit:roster",
+  "efkit:inventory",
+  "efkit:dijiang",
+  "efkit:planner",
+  "efkit:essence",
+  "efkit:combat",
+] as const;
+
+function captureCurrentSnapshot(): EfkitArchiveSnapshot {
+  return {
     roster: snapshotClone(rosterStore.roster),
     inventory: snapshotClone(inventoryStore.items),
     dijiang: snapshotClone(dijiangStore.config),
     planner: snapshotClone(plannerStore.state),
     essence: snapshotClone(essenceStore.state),
     combat: snapshotClone(combatStore.state),
-  });
+  };
+}
+
+function applySnapshotToStores(snapshot: EfkitArchiveSnapshot): void {
+  rosterStore.replaceRoster(snapshot.roster);
+  inventoryStore.replaceAll(snapshot.inventory);
+  dijiangStore.updateConfig(snapshot.dijiang);
+  plannerStore.replaceState(snapshot.planner);
+  essenceStore.replaceState(snapshot.essence);
+  combatStore.replaceState(snapshot.combat);
+}
+
+function jsonValuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!jsonValuesEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (typeof a === "object" && typeof b === "object") {
+    const recA = a as Record<string, unknown>;
+    const recB = b as Record<string, unknown>;
+    const keysA = Object.keys(recA).filter((k) => recA[k] !== undefined);
+    const keysB = Object.keys(recB).filter((k) => recB[k] !== undefined);
+    if (keysA.length !== keysB.length) return false;
+    for (const k of keysA) {
+      if (!Object.hasOwn(recB, k) || !jsonValuesEqual(recA[k], recB[k])) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function captureRawStorage(storage: Storage): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  for (const key of ARCHIVE_STORAGE_KEYS) {
+    try {
+      out[key] = storage.getItem(key);
+    } catch {
+      out[key] = null;
+    }
+  }
+  return out;
+}
+
+function restoreRawStorage(
+  storage: Storage,
+  prevRaw: Record<string, string | null>,
+): void {
+  for (const key of ARCHIVE_STORAGE_KEYS) {
+    try {
+      const val = prevRaw[key];
+      if (val === null) storage.removeItem(key);
+      else storage.setItem(key, val);
+    } catch {
+      // Best-effort restore for remaining keys
+    }
+  }
+}
+
+export function exportFullArchive(): void {
+  const archive = buildEfkitArchive(captureCurrentSnapshot());
   downloadJson("efkit-profile.json", archive);
   toast.success("已导出 efkit 完整本地档案");
 }
 
 export async function importArchiveFile(file: File): Promise<boolean> {
+  const prevSnapshot = captureCurrentSnapshot();
+  const storageAvailable = isRealLocalStorageAvailable();
+  const realStorage = storageAvailable ? globalThis.window.localStorage : null;
+  const prevRaw = realStorage ? captureRawStorage(realStorage) : null;
+
   try {
     const text = await file.text();
-    const { snapshot, summary } = parseImportedArchive(text, {
-      roster: snapshotClone(rosterStore.roster),
-      inventory: snapshotClone(inventoryStore.items),
-      dijiang: snapshotClone(dijiangStore.config),
-      planner: snapshotClone(plannerStore.state),
-      essence: snapshotClone(essenceStore.state),
-      combat: snapshotClone(combatStore.state),
-    });
-    rosterStore.replaceRoster(snapshot.roster);
-    inventoryStore.replaceAll(snapshot.inventory);
-    dijiangStore.updateConfig(snapshot.dijiang);
-    plannerStore.replaceState(snapshot.planner);
-    essenceStore.replaceState(snapshot.essence);
-    combatStore.replaceState(snapshot.combat);
-    toast.success(summary);
+    const { snapshot, summary } = parseImportedArchive(text, prevSnapshot);
+
+    rosterStore.clearLastPersistError();
+    inventoryStore.clearLastPersistError();
+    plannerStore.clearLastPersistError();
+    essenceStore.clearLastPersistError();
+
+    try {
+      applySnapshotToStores(snapshot);
+
+      if (realStorage) {
+        const storeWriteErr =
+          rosterStore.lastPersistError ??
+          inventoryStore.lastPersistError ??
+          plannerStore.lastPersistError ??
+          essenceStore.lastPersistError;
+        if (storeWriteErr) {
+          throw storeWriteErr;
+        }
+
+        const expectedEntries: Array<[string, unknown]> = [
+          ["efkit:roster", snapshot.roster],
+          ["efkit:inventory", snapshot.inventory],
+          ["efkit:dijiang", snapshot.dijiang],
+          ["efkit:planner", snapshot.planner],
+          ["efkit:essence", snapshot.essence],
+          ["efkit:combat", snapshot.combat],
+        ];
+
+        for (const [key, expected] of expectedEntries) {
+          const raw = realStorage.getItem(key);
+          let persisted = false;
+          if (raw !== null) {
+            try {
+              persisted = jsonValuesEqual(JSON.parse(raw), expected);
+            } catch {
+              persisted = false;
+            }
+          }
+          if (!persisted) {
+            realStorage.setItem(key, JSON.stringify(expected));
+            const recheck = realStorage.getItem(key);
+            if (recheck === null || !jsonValuesEqual(JSON.parse(recheck), expected)) {
+              throw new Error(`本地存储写入校验失败（${key}）`);
+            }
+          }
+        }
+      }
+    } catch (persistErr) {
+      if (realStorage && prevRaw) {
+        restoreRawStorage(realStorage, prevRaw);
+      }
+      applySnapshotToStores(prevSnapshot);
+      rosterStore.clearLastPersistError();
+      inventoryStore.clearLastPersistError();
+      plannerStore.clearLastPersistError();
+      essenceStore.clearLastPersistError();
+      const isQuota =
+        persistErr instanceof Error &&
+        (persistErr.name === "QuotaExceededError" || /quota/i.test(persistErr.message));
+      toast.error(
+        isQuota
+          ? "本地存储空间不足，档案导入已回滚，原有数据保持不变"
+          : "本地存储写入失败，档案导入已回滚，原有数据保持不变",
+      );
+      return false;
+    }
+
+    if (
+      typeof window !== "undefined" &&
+      (!storageAvailable ||
+        rosterStore.isMemoryFallback ||
+        inventoryStore.isMemoryFallback)
+    ) {
+      toast.warning(`${summary}（本地存储不可用，当前仅保存在内存中）`);
+    } else {
+      toast.success(summary);
+    }
     return true;
   } catch (err) {
     toast.error(err instanceof Error ? err.message : "JSON 档案导入失败");

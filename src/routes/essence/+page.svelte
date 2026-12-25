@@ -2,7 +2,7 @@
   import { afterNavigate, replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount } from "svelte";
-  import { getEssenceCatalog } from "#lib/domains/essence/catalog";
+  import { getEssenceCatalog, getEssenceWeapon, hasEssenceWeapon } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
@@ -52,23 +52,29 @@
   };
 
   onMount(() => {
+    const cat = getEssenceCatalog();
+    plannerStore.hydrateMissingWeaponIds();
+    essenceStore.reconcileWithCatalog();
     const initialFocus = page.url.searchParams.get("focus");
-    if (initialFocus && !focusWeaponId) {
+    if (hasEssenceWeapon(cat, initialFocus) && !focusWeaponId) {
       focusWeaponId = initialFocus;
+    } else if (focusWeaponId && !hasEssenceWeapon(cat, focusWeaponId)) {
+      focusWeaponId = null;
     }
     essenceStore.ensureInitialized([
       ...plannerStore.weaponIds,
       ...rosterStore.weaponIds.slice(0, 5),
     ]);
-    if (focusWeaponId) {
+    if (hasEssenceWeapon(cat, focusWeaponId)) {
       essenceStore.ensureSelected(focusWeaponId);
     }
   });
 
   afterNavigate(({ to, type }) => {
     if (type === "popstate") return;
+    const cat = getEssenceCatalog();
     const nextFocus = to?.url.searchParams.get("focus");
-    if (nextFocus) {
+    if (hasEssenceWeapon(cat, nextFocus)) {
       essenceStore.ensureSelected(nextFocus);
       focusWeaponId = nextFocus;
       viewTab = "engrave";
@@ -78,10 +84,16 @@
   const catalog = $derived(getEssenceCatalog());
   const gradSet = $derived(new Set(essenceStore.graduatedWeaponIds));
   const activeTargetIds = $derived(
-    essenceStore.selectedWeaponIds.filter((id) => !gradSet.has(id)),
+    essenceStore.selectedWeaponIds.filter(
+      (id) => hasEssenceWeapon(catalog, id) && !gradSet.has(id),
+    ),
   );
   const effectiveFocusId = $derived(
-    focusWeaponId && activeTargetIds.includes(focusWeaponId) ? focusWeaponId : null,
+    focusWeaponId &&
+      hasEssenceWeapon(catalog, focusWeaponId) &&
+      activeTargetIds.includes(focusWeaponId)
+      ? focusWeaponId
+      : null,
   );
 
   const equippedOwnerByWeapon = $derived.by(() => {
@@ -169,7 +181,7 @@
             全部联刷 ({activeTargetIds.length})
           </button>
           {#each activeTargetIds as wid (wid)}
-            {const w = $derived(catalog.weapons[wid])}
+            {const w = $derived(getEssenceWeapon(catalog, wid))}
             {#if w}
               <button
                 type="button"

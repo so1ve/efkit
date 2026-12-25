@@ -187,12 +187,19 @@ export function weaponsForOperator(idOrName: string): CatalogWeapon[] {
   });
 }
 
+export function hasPlannerWeapon(
+  catalog: PlannerCatalog,
+  weaponId: unknown,
+): weaponId is string {
+  return typeof weaponId === "string" && Object.hasOwn(catalog.weapons, weaponId);
+}
+
 export function defaultWeaponForOperator(idOrName: string): string {
   const catalog = getPlannerCatalog();
   const op = getPlannerOperator(idOrName);
   if (!op) return "";
   for (const wid of op.recommendedWeapons) {
-    if (catalog.weapons[wid]) return wid;
+    if (hasPlannerWeapon(catalog, wid)) return wid;
   }
   const all = weaponsForOperator(idOrName);
   return all[0]?.id ?? "";

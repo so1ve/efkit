@@ -1,0 +1,267 @@
+import { flushSync } from "svelte";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getShipCatalogOperator, maxSkillNodesFor } from "#lib/domains/dijiang/catalog";
+import type { DijiangSolveOutput } from "#lib/domains/dijiang/types";
+import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
+import { defaultPlannerState, sanitizeGoal } from "#lib/domains/planner/goal";
+import { createDefaultProfileRoster, sanitizeProfileEntry } from "#lib/domains/roster/profile";
+
+vi.mock("$app/env", () => ({ browser: true }));
+vi.mock("svelte-sonner", () => ({
+  toast: {
+    info: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+vi.mock("#lib/wasm-hmr", () => ({ registerWasmHotReload: vi.fn() }));
+vi.mock("#lib/domains/dijiang/dijiang.worker?worker", () => ({
+  default: class MockWorker {
+    addEventListener() {}
+    postMessage() {}
+    terminate() {}
+  },
+}));
+
+const storageMap = new Map<string, string>();
+const mockLocalStorage: Storage = {
+  get length() {
+    return storageMap.size;
+  },
+  clear: () => storageMap.clear(),
+  getItem: (key) => storageMap.get(key) ?? null,
+  key: (idx) => [...storageMap.keys()][idx] ?? null,
+  removeItem: (key) => {
+    storageMap.delete(key);
+  },
+  setItem: (key, val) => {
+    storageMap.set(key, val);
+  },
+};
+
+vi.stubGlobal("window", {
+  localStorage: mockLocalStorage,
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+});
+
+const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+const { essenceStore } = await import("#lib/stores/essence.svelte");
+const { inventoryStore } = await import("#lib/stores/inventory.svelte");
+const { plannerStore } = await import("#lib/stores/planner.svelte");
+const { rosterStore } = await import("#lib/stores/roster.svelte");
+
+function makeMockDijiangOutput(verified: boolean): DijiangSolveOutput {
+  return {
+    ok: true,
+    error: null,
+    nodes_visited: 10,
+    centers_evaluated: 1,
+    search_complete: true,
+    verified,
+    verification_notes: [],
+    center: null,
+    rooms: [],
+    clue_distribution: null,
+    production: {
+      op_exp_daily: 102_600,
+      op_exp_sanity: 48.28,
+      wp_exp_daily: 100_800,
+      wp_exp_sanity: 47.44,
+      total_exp_sanity: 95.72,
+      clue_daily: 3.888,
+      grow_items: [
+        { kind: "crystal", grade: "gold", slots: 9, eq_hours: 200, daily_units: 4.8 },
+      ],
+    },
+  };
+}
+
+describe("plannerStore & essenceStore cross-store behaviors", () => {
+  beforeEach(() => {
+    storageMap.clear();
+    rosterStore.replaceRoster(createDefaultProfileRoster("fresh"));
+    inventoryStore.replaceAll({});
+    plannerStore.replaceState(defaultPlannerState());
+    dijiangStore.result = null;
+    flushSync();
+  });
+
+  it("P-P0-3 & P-P1-2: graduateGoal switches weapon without inheriting old progress, writes back base skills, and undo/redo restores all 3 stores atomically", () => {
+    const shipPerlica = getShipCatalogOperator(OPERATOR_ID.perlica)!;
+    const expectedFullNodes = maxSkillNodesFor(shipPerlica, 4);
+
+    // 1) Set up Endministrator with old Lv.90 B4 weapon and switch to 白夜新星 Lv.20 B0
+    rosterStore.updateEntry(OPERATOR_ID.endministrator, {
+      owned: true,
+      elite: 4,
+      level: 80,
+      skills: [9, 9, 9, 9],
+      weaponId: "wpn_sword_0021",
+      weaponLevel: 90,
+      weaponBreak: 4,
+    });
+    inventoryStore.replaceAll({
+      item_weapon_expcard_high: 5,
+      item_gold: 10,
+    });
+    const switchGoal = sanitizeGoal({
+      operatorId: OPERATOR_ID.endministrator,
+      enabled: true,
+      targetLevel: 80,
+      targetElite: 4,
+      targetSkills: [9, 9, 9, 9],
+      includeTalents: false,
+      includeAttributes: false,
+      includeBaseSkills: false,
+      includeWeapon: true,
+      weaponId: "wpn_sword_0014",
+      targetWeaponLevel: 20,
+      targetWeaponBreak: 0,
+    });
+    plannerStore.replaceState({ ...defaultPlannerState(), goals: [switchGoal] });
+    flushSync();
+
+    plannerStore.graduateGoal(OPERATOR_ID.endministrator);
+    flushSync();
+
+    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponId).toBe("wpn_sword_0014");
+    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponLevel).toBe(20);
+    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponBreak).toBe(0);
+    expect(inventoryStore.getCount("item_weapon_expcard_high")).toBe(4);
+    expect(plannerStore.goals.length).toBe(0);
+
+    // Atomic undo restores planner goal, old Lv.90 B4 weapon, AND 5 weapon books
+    expect(plannerStore.canUndo).toBe(true);
+    plannerStore.undo();
+    flushSync();
+
+    expect(plannerStore.goals.length).toBe(1);
+    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponId).toBe("wpn_sword_0021");
+    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponLevel).toBe(90);
+    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponBreak).toBe(4);
+    expect(inventoryStore.getCount("item_weapon_expcard_high")).toBe(5);
+
+    // Atomic redo re-applies graduation cleanly
+    expect(plannerStore.canRedo).toBe(true);
+    plannerStore.redo();
+    flushSync();
+
+    expect(plannerStore.goals.length).toBe(0);
+    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponId).toBe("wpn_sword_0014");
+    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponLevel).toBe(20);
+    expect(inventoryStore.getCount("item_weapon_expcard_high")).toBe(4);
+
+    // 2) Perlica E0 with explicit empty base-skill nodes graduates base_e4 -> writes back 2/2 nodes
+    rosterStore.restoreEntry(
+      OPERATOR_ID.perlica,
+      sanitizeProfileEntry({
+        id: OPERATOR_ID.perlica,
+        owned: true,
+        elite: 0,
+        level: 1,
+        skills: [1, 1, 1, 1],
+        latestSpaceshipSkillNodes: [],
+      }),
+    );
+    inventoryStore.replaceAll({
+      item_expcard_stage1_high: 2,
+    });
+    const perlicaGoal = sanitizeGoal({
+      operatorId: OPERATOR_ID.perlica,
+      enabled: true,
+      targetLevel: 80,
+      targetElite: 4,
+      targetSkills: [1, 1, 1, 1],
+      includeTalents: false,
+      includeAttributes: false,
+      includeBaseSkills: true,
+      includeWeapon: false,
+      weaponId: "",
+      targetWeaponLevel: 1,
+      targetWeaponBreak: 0,
+    });
+    plannerStore.replaceState({ ...defaultPlannerState(), goals: [perlicaGoal] });
+    plannerStore.graduateGoal(OPERATOR_ID.perlica);
+    flushSync();
+
+    expect(new Set(rosterStore.roster[OPERATOR_ID.perlica].latestSpaceshipSkillNodes)).toEqual(
+      new Set(expectedFullNodes),
+    );
+
+    // Undo restores explicit empty [] base-skill nodes too
+    plannerStore.undo();
+    flushSync();
+    expect(rosterStore.roster[OPERATOR_ID.perlica].elite).toBe(0);
+    expect(rosterStore.roster[OPERATOR_ID.perlica].latestSpaceshipSkillNodes).toEqual([]);
+  });
+
+  it("P-P1-2: resolves missing weaponId on default goals in weaponIds, hydration, and graduateGoal", () => {
+    const rawEmptyWeaponGoal = {
+      operatorId: OPERATOR_ID.kay,
+      enabled: true,
+      targetLevel: 80,
+      targetElite: 4,
+      targetSkills: [9, 12, 9, 12] as [number, number, number, number],
+      includeTalents: true,
+      includeAttributes: true,
+      includeBaseSkills: true,
+      includeWeapon: true,
+      weaponId: "",
+      targetWeaponLevel: 80,
+      targetWeaponBreak: 4,
+    };
+
+    // Simulate pre-catalog persisted payload where weaponId was ""
+    storageMap.set(
+      "efkit:planner",
+      JSON.stringify({
+        version: 3,
+        goals: [rawEmptyWeaponGoal],
+        dailySanity: 200,
+        includeBaseOutput: true,
+      }),
+    );
+
+    expect(plannerStore.weaponIds.length).toBe(1);
+    const resolvedWeaponId = plannerStore.weaponIds[0]!;
+    expect(resolvedWeaponId.length).toBeGreaterThan(0);
+
+    plannerStore.hydrateMissingWeaponIds();
+    flushSync();
+    expect(plannerStore.goals[0]?.weaponId).toBe(resolvedWeaponId);
+
+    plannerStore.graduateGoal(OPERATOR_ID.kay);
+    flushSync();
+    expect(rosterStore.roster[OPERATOR_ID.kay].weaponId).toBe(resolvedWeaponId);
+  });
+
+  it("P-P1-1: plannerStore.computeSummary refuses unverified or stale Dijiang output", () => {
+    // Unverified result must not leak base output into planner summary
+    dijiangStore.result = makeMockDijiangOutput(false);
+    flushSync();
+    expect(dijiangStore.verifiedDailyOutput).toBeNull();
+
+    const summary = plannerStore.computeSummary()!;
+    expect(summary.baseSavedSanity).toBe(0);
+    expect(summary.daysSaved).toBe(0);
+    expect(summary.growHasUnsolved).toBe(true);
+  });
+
+  it("E-P0-1: essenceStore.reconcileWithCatalog purges invalid & prototype-key weapon IDs", () => {
+    storageMap.set(
+      "efkit:essence",
+      JSON.stringify({
+        selectedWeaponIds: ["constructor", "toString", "wpn_sword_0006"],
+        graduatedWeaponIds: ["constructor", "wpn_sword_0006"],
+        mode: "engrave",
+        initialized: true,
+      }),
+    );
+    essenceStore.reconcileWithCatalog();
+    flushSync();
+    expect(essenceStore.selectedWeaponIds).toEqual(["wpn_sword_0006"]);
+    expect(essenceStore.graduatedWeaponIds).toEqual(["wpn_sword_0006"]);
+  });
+});

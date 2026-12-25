@@ -1,15 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { getEssenceCatalog } from "#lib/domains/essence/catalog";
+  import { getEssenceCatalog, hasEssenceWeapon } from "#lib/domains/essence/catalog";
   import {
     buildEssenceFarmingRoute,
     getBestSpotForSingleWeapon,
   } from "#lib/domains/essence/route";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import type { GoalPresetId } from "#lib/domains/planner/constants";
+  import { resolveGoalWithRoster } from "#lib/domains/planner/goal";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import {
     reorderArrayByDrop,
     type PlannerGoalDragPayload,
@@ -25,7 +27,9 @@
   let expandedIds = $state<Partial<Record<OperatorId, boolean>>>({});
 
   onMount(() => {
-    if (plannerStore.state.includeBaseOutput && !dijiangStore.result) {
+    plannerStore.hydrateMissingWeaponIds();
+    essenceStore.reconcileWithCatalog();
+    if (plannerStore.state.includeBaseOutput && !dijiangStore.verifiedDailyOutput) {
       void dijiangStore.ensureInitialSolve();
     }
   });
@@ -40,13 +44,16 @@
     const list: { weaponId: string; operators: string[] }[] = [];
     const byId = new Map<string, { weaponId: string; operators: string[] }>();
     for (const g of ps.goals) {
-      if (!g.enabled || !g.includeWeapon || !g.weaponId || !essenceCatalog.weapons[g.weaponId]) continue;
+      if (!g.enabled || !g.includeWeapon) continue;
+      const resolved = resolveGoalWithRoster(g, rosterStore.roster[g.operatorId]);
+      const wid = resolved.weaponId;
+      if (!wid || !hasEssenceWeapon(essenceCatalog, wid)) continue;
       const opName = OPERATOR_META[g.operatorId].name;
-      let item = byId.get(g.weaponId);
+      let item = byId.get(wid);
       if (!item) {
-        item = { weaponId: g.weaponId, operators: [opName] };
+        item = { weaponId: wid, operators: [opName] };
         list.push(item);
-        byId.set(g.weaponId, item);
+        byId.set(wid, item);
       } else if (!item.operators.includes(opName)) {
         item.operators.push(opName);
       }

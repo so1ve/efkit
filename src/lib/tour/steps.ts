@@ -9,6 +9,17 @@ export interface TourStepContext {
   movePrev: () => void;
 }
 
+export function hasVisibleElement(selector: string): boolean {
+  const nodes = document.querySelectorAll(selector);
+  for (const el of nodes) {
+    const htmlEl = el as HTMLElement;
+    if (htmlEl.offsetParent !== null || htmlEl.getClientRects().length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function findVisibleElement(selector: string): Element {
   const nodes = document.querySelectorAll(selector);
   for (const el of nodes) {
@@ -105,39 +116,80 @@ export function buildTourSteps(
         },
       ];
 
-    case "operators":
+    case "operators": {
+      const isOperatorDetail =
+        typeof document !== "undefined" &&
+        document.querySelector('[data-tour="atlas-skills"], [data-tour="atlas-directory"]') !==
+          null;
+
+      if (isOperatorDetail) {
+        return [
+          {
+            element: () => findVisibleElement('[data-tour="atlas-directory"]'),
+            popover: {
+              title: "快速切换干员档案",
+              description:
+                "在顶部导航条可快速切换其他干员或返回名册列表，并切换查看「技能与图鉴」或「练度配置」。",
+              side: "bottom",
+              align: "start",
+            },
+          },
+          {
+            element: () => findVisibleElement('[data-tour="atlas-skills"]'),
+            popover: {
+              title: "触发条件与技能效果分栏展示",
+              description:
+                "连携技单独列出触发条件，可切换技能等级预览倍率；双形态干员（如诀）支持就地切换阵诀 智 / 阵诀 意。",
+              side: "top",
+              align: "start",
+            },
+          },
+          {
+            element: () => findVisibleElement('[data-tour="atlas-links"]'),
+            popover: {
+              title: "直达排轴、基质与养成",
+              description:
+                "从干员详情可一键载入推荐配队进排轴、跳转基质联刷、加入养成规划或维护该干员练度。",
+              side: "bottom",
+              align: "end",
+            },
+          },
+        ];
+      }
+
       return [
         {
-          element: () => findVisibleElement('[data-tour="atlas-directory"]'),
+          element: () => findVisibleElement('[data-tour="roster-toolbar"]'),
           popover: {
-            title: "检索与筛选全部干员",
+            title: "筛选干员与批量维护",
             description:
-              "可按属性、星级、持有状态或关键词筛选 36 名干员。点击任一干员即可查看完整技能、天赋、潜能、推荐武器与配队。",
-            side: isCompact ? "bottom" : "right",
+              "可按持有状态、星级、属性、基建舱室或关键词筛选全部干员；点「批量维护」可直接在卡片上快速调整精阶与等级。",
+            side: "bottom",
             align: "start",
           },
         },
         {
-          element: () => findVisibleElement('[data-tour="atlas-skills"]'),
+          element: () => findVisibleElement('[data-tour="roster-vision"]'),
           popover: {
-            title: "触发条件与技能效果分栏展示",
+            title: "截图识别导入名册",
             description:
-              "连携技单独列出触发条件，可切换技能等级预览倍率；双形态干员（如诀）支持就地切换阵诀 智 / 阵诀 意。",
-            side: "top",
-            align: "start",
-          },
-        },
-        {
-          element: () => findVisibleElement('[data-tour="atlas-links"]'),
-          popover: {
-            title: "直达排轴、基质与养成",
-            description:
-              "从干员详情可一键载入推荐配队进排轴、跳转基质联刷、加入养成规划或去名册编辑练度。",
+              "点「截图识别」可粘贴或上传游戏干员列表截图，本地识别头像与等级并批量更新名册。",
             side: "bottom",
             align: "end",
           },
         },
+        {
+          element: () => findVisibleElement('[data-tour="roster-card"]'),
+          popover: {
+            title: "查看干员图鉴与练度",
+            description:
+              "点击任一干员卡片进入详情页，可查看完整技能倍率、天赋潜能、推荐配队并维护武器与帝江号基建节点。",
+            side: isCompact ? "top" : "right",
+            align: "start",
+          },
+        },
       ];
+    }
 
     case "combat":
       return [
@@ -156,7 +208,7 @@ export function buildTourSteps(
           popover: {
             title: "第二步：站位、主控、定位与装备锁定",
             description:
-              "01-04 站位与主控独立设置，支持拖拽互换；手动修改过的武器或金装部位会自动锁定，点卡片书本图标可查看该干员完整技能。",
+              "01-04 站位与主控独立设置，可点卡片左右箭头或重选队友互换站位；手动修改过的武器或金装部位会自动锁定，点卡片书本图标可查看该干员完整技能。",
             side: "bottom",
             align: "start",
           },

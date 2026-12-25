@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { Camera, Check, ImagePlus, Loader2 } from "@lucide/svelte";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import {
@@ -35,6 +36,24 @@
   let rosterHits = $state<RecognizedRosterHit[]>([]);
   let mergeMode = $state<"merge" | "replace">("merge");
   let shotCount = $state(0);
+  let sessionId = 0;
+
+  function resetSession() {
+    sessionId += 1;
+    busy = false;
+    scanProgress = null;
+    error = null;
+    invHits = [];
+    rosterHits = [];
+    mergeMode = "merge";
+    shotCount = 0;
+  }
+
+  $effect(() => {
+    if (!open) {
+      untrack(() => resetSession());
+    }
+  });
 
   const busyLabel = $derived.by(() => {
     if (!scanProgress) return "正在后台线程比对图标与数字特征...";
@@ -54,18 +73,21 @@
   }
 
   async function processFiles(files: File[]) {
-    if (busy) return;
+    if (busy || !open) return;
     const images = files.filter((f) => f.type.startsWith("image/"));
     if (images.length === 0) return;
+    const activeSession = sessionId;
     busy = true;
     scanProgress = null;
     error = null;
     const handleProgress = (progress: VisionScanProgress) => {
+      if (activeSession !== sessionId || !open) return;
       scanProgress = progress;
     };
     try {
       if (kind === "inventory") {
         const fresh = await scanInventoryInWorker(images, handleProgress);
+        if (activeSession !== sessionId || !open) return;
         shotCount += images.length;
         if (fresh.length === 0) {
           error = "未在截图中匹配到养成材料图标。请截取游戏背包材料网格（或清晰局部截图）再试。";
@@ -76,6 +98,7 @@
         }
       } else {
         const fresh = await scanRosterInWorker(images, handleProgress);
+        if (activeSession !== sessionId || !open) return;
         shotCount += images.length;
         if (fresh.length === 0) {
           error = "未在截图中匹配到干员头像。请截取游戏干员列表网格（或包含干员头像的截图）再试。";
@@ -86,10 +109,13 @@
         }
       }
     } catch (err) {
+      if (activeSession !== sessionId || !open) return;
       error = err instanceof Error ? err.message : "截图识别失败";
     } finally {
-      busy = false;
-      scanProgress = null;
+      if (activeSession === sessionId) {
+        busy = false;
+        scanProgress = null;
+      }
     }
   }
 
@@ -115,13 +141,20 @@
       ? invHits.filter((h) => h.selected).length
       : rosterHits.filter((h) => h.selected).length,
   );
+  const unrecognizedUnselectedCount = $derived(
+    kind === "inventory"
+      ? invHits.filter((h) => !h.selected && !h.countRecognized).length
+      : rosterHits.filter((h) => !h.selected && !h.levelRecognized).length,
+  );
   const hasResults = $derived(kind === "inventory" ? invHits.length > 0 : rosterHits.length > 0);
 
   function handleConfirm() {
     if (kind === "inventory" && onApplyInventory) {
       const map: Record<string, number> = {};
       for (const h of invHits) {
-        if (h.selected && h.count >= 0) map[h.itemId] = h.count;
+        if (h.selected && Number.isFinite(h.count) && h.count >= 0) {
+          map[h.itemId] = h.count;
+        }
       }
       onApplyInventory(map, mergeMode);
     } else if (kind === "roster" && onApplyRoster) {
@@ -133,6 +166,7 @@
       );
     }
     open = false;
+    resetSession();
   }
 </script>
 
@@ -189,6 +223,14 @@
 
     {#if error}
       <div class="ef-banner ef-banner--warn vis-err">{error}</div>
+    {/if}
+
+    {#if unrecognizedUnselectedCount > 0}
+      <div class="ef-banner ef-banner--accent" role="status">
+        {kind === "inventory"
+          ? `有 ${unrecognizedUnselectedCount} 项未识别到数量或折金票单位，默认未勾选；核对填写后再勾选写入。`
+          : `有 ${unrecognizedUnselectedCount} 名干员未识别到等级，默认未勾选；核对精阶与等级后再勾选写入。`}
+      </div>
     {/if}
 
     {#if hasResults}

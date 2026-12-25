@@ -8,6 +8,7 @@ import { clamp, clampInt } from "#lib/utils/math";
 import {
   defaultWeaponForOperator,
   getPlannerCatalog,
+  hasPlannerWeapon,
   isPlannerCatalogLoaded,
 } from "./catalog";
 import {
@@ -52,15 +53,19 @@ export interface PlannerState {
 
 function resolveValidWeaponId(operatorId: OperatorId, rawWeaponId: unknown): string {
   const trimmed = typeof rawWeaponId === "string" ? rawWeaponId.trim() : "";
+  const safeTrimmed =
+    trimmed && trimmed !== "__proto__" && !Object.hasOwn(Object.prototype, trimmed)
+      ? trimmed
+      : "";
   if (isPlannerCatalogLoaded()) {
     const catalog = getPlannerCatalog();
-    if (trimmed && catalog.weapons[trimmed]) return trimmed;
+    if (safeTrimmed && hasPlannerWeapon(catalog, safeTrimmed)) return safeTrimmed;
     return defaultWeaponForOperator(operatorId);
   }
-  return trimmed;
+  return safeTrimmed;
 }
 
-function isSameWeaponAsRoster(
+export function isSameWeaponAsRoster(
   operatorId: OperatorId,
   goalWeaponId: string,
   rosterWeaponId: string,
@@ -146,6 +151,11 @@ export function resolveGoalWithRoster(
   const goal = sanitizeGoal(rawGoal);
   const ownedEntry = rosterEntry?.owned ? rosterEntry : undefined;
 
+  const weaponId = resolveValidWeaponId(
+    goal.operatorId,
+    goal.weaponId || ownedEntry?.weaponId || "",
+  );
+
   let curLevel = 1;
   let curElite = 0;
   let curSkills: [number, number, number, number] = [1, 1, 1, 1];
@@ -172,7 +182,7 @@ export function resolveGoalWithRoster(
       number,
     ];
 
-    if (isSameWeaponAsRoster(goal.operatorId, goal.weaponId, ownedEntry.weaponId)) {
+    if (isSameWeaponAsRoster(goal.operatorId, weaponId, ownedEntry.weaponId)) {
       const rawCurWpnLv = clampInt(ownedEntry.weaponLevel, 1, 90, 1);
       curWeaponBreak = Math.max(
         minBreakForLevel(rawCurWpnLv),
@@ -214,11 +224,6 @@ export function resolveGoalWithRoster(
     curWeaponLevel,
     ELITE_MIN_LEVEL[targetWeaponBreak],
     Math.min(ELITE_MAX_LEVEL[targetWeaponBreak], rawTgtWpnLevel),
-  );
-
-  const weaponId = resolveValidWeaponId(
-    goal.operatorId,
-    goal.weaponId || ownedEntry?.weaponId || "",
   );
 
   return {

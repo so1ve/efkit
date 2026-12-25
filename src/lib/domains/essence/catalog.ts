@@ -159,8 +159,23 @@ export function getAllEssenceWeapons(): EssenceWeapon[] {
   return cachedWeapons;
 }
 
+export function hasEssenceWeapon(
+  catalog: EssenceCatalog,
+  weaponId: unknown,
+): weaponId is string {
+  return typeof weaponId === "string" && Object.hasOwn(catalog.weapons, weaponId);
+}
+
+export function getEssenceWeapon(
+  catalog: EssenceCatalog,
+  weaponId: unknown,
+): EssenceWeapon | undefined {
+  return hasEssenceWeapon(catalog, weaponId) ? catalog.weapons[weaponId] : undefined;
+}
+
 export function termName(termId: string): string {
-  return getEssenceCatalog().terms[termId]?.name ?? termId;
+  const terms = getEssenceCatalog().terms;
+  return Object.hasOwn(terms, termId) ? terms[termId].name : termId;
 }
 
 export function shortPrimName(termId: string): string {
@@ -175,7 +190,8 @@ function filterValidWeaponIds(list: readonly unknown[]): string[] {
     if (typeof item !== "string") continue;
     const id = item.trim();
     if (!id || seen.has(id)) continue;
-    if (catalog && !catalog.weapons[id]) continue;
+    if (Object.hasOwn(Object.prototype, id) || id === "__proto__") continue;
+    if (catalog && !hasEssenceWeapon(catalog, id)) continue;
     seen.add(id);
     out.push(id);
   }

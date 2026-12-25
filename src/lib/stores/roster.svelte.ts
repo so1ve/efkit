@@ -1,5 +1,7 @@
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { PersistedState } from "runed";
+import { toast } from "svelte-sonner";
+import { createSafeLocalStorageWindow } from "#lib/domains/archive";
 import {
   ALL_OPERATOR_IDS,
   resolveOperatorId,
@@ -18,10 +20,21 @@ import {
 import { createMemoizedJsonSerializer } from "#lib/utils/storage";
 
 class RosterStore {
+  private readonly storage = createSafeLocalStorageWindow({
+    onStorageUnavailable: () => {
+      if (typeof window !== "undefined") {
+        toast.warning("本地存储不可用，干员名册已切换为仅内存模式（刷新后不保留）", {
+          id: "efkit-storage-unavailable",
+        });
+      }
+    },
+  });
+
   private readonly persisted = new PersistedState<ProfileRosterMap>(
     "efkit:roster",
     createDefaultProfileRoster("maxed"),
     {
+      window: this.storage.window,
       serializer: createMemoizedJsonSerializer<ProfileRosterMap>({
         label: "干员名册",
         fallback: () => createDefaultProfileRoster("maxed"),
@@ -29,6 +42,18 @@ class RosterStore {
       }),
     },
   );
+
+  get isMemoryFallback(): boolean {
+    return this.storage.state.memoryFallback;
+  }
+
+  get lastPersistError(): unknown {
+    return this.storage.state.lastWriteError;
+  }
+
+  clearLastPersistError(): void {
+    this.storage.state.clearLastWriteError();
+  }
 
   get roster(): ProfileRosterMap {
     return this.persisted.current;
@@ -70,6 +95,12 @@ class RosterStore {
     const cur = snapshotClone(this.persisted.current);
     const prev = cur[id];
     cur[id] = sanitizeProfileEntry({ ...prev, ...patch, id });
+    this.persisted.current = cur;
+  }
+
+  restoreEntry(id: OperatorId, exact: OperatorProfileEntry): void {
+    const cur = snapshotClone(this.persisted.current);
+    cur[id] = sanitizeProfileEntry({ ...exact, id });
     this.persisted.current = cur;
   }
 

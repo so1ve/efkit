@@ -75,19 +75,22 @@
       mergeMode === "replace"
         ? {}
         : { ...snapshotClone(inventoryStore.items) };
-    let written = 0;
+    let updated = 0;
     for (const [id, count] of Object.entries(updates)) {
       const v = Math.max(0, Math.round(count * 10) / 10);
       if (v > 0) {
         clean[id] = v;
-        written++;
+        updated++;
+      } else {
+        delete clean[id];
+        if (mergeMode === "merge") updated++;
       }
     }
     inventoryStore.replaceAll(clean);
     toast.success(
       mergeMode === "replace"
         ? `已通过截图识别写入 ${Object.keys(clean).length} 种材料`
-        : `已通过截图识别合并更新 ${written} 种材料`,
+        : `已通过截图识别合并更新 ${updated} 种材料`,
     );
   }
 </script>

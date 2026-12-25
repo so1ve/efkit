@@ -54,4 +54,52 @@ describe("essence engrave enumeration & anti-dismantle lookup", () => {
     expect(clean.selectedWeaponIds).toEqual([ids[0]!]);
     expect(clean.mode).toBe("raw");
   });
+
+  it("E-P0-1 & P2 #19: rejects prototype keys safely and deduplicates targetWeaponIds before scoring", () => {
+    const validIds = getAllEssenceWeapons().filter((w) => w.rarity === 6).slice(0, 2).map((w) => w.id);
+
+    const sanitized = sanitizeEssenceState({
+      selectedWeaponIds: ["constructor", "toString", "__proto__", validIds[0]!],
+      graduatedWeaponIds: ["constructor", "valueOf"],
+      mode: "engrave",
+    });
+    expect(sanitized.selectedWeaponIds).toEqual([validIds[0]!]);
+    expect(sanitized.graduatedWeaponIds).toEqual([]);
+
+    expect(getBestSpotForSingleWeapon("constructor")).toBeNull();
+    expect(() => recommendEssenceSpots(["constructor", validIds[0]!], "engrave", "constructor")).not.toThrow();
+    expect(buildEssenceFarmingRoute(["constructor", "toString"], []).stops).toEqual([]);
+
+    // Deduplication: repeating target weapons must not double matchedTargets or alter ranking
+    const dedupRecs = recommendEssenceSpots(validIds, "engrave");
+    const dupRecs = recommendEssenceSpots([validIds[0]!, validIds[0]!, validIds[0]!, validIds[1]!], "engrave");
+    expect(dupRecs.map((r) => r.spot.id)).toEqual(dedupRecs.map((r) => r.spot.id));
+    expect(dupRecs[0].bestEngrave.matchedTargets.map((w) => w.id)).toEqual(
+      dedupRecs[0].bestEngrave.matchedTargets.map((w) => w.id),
+    );
+  });
+
+  it("E-P1-1: exact minimum set cover finds 2-stop cover for the greedy 3-stop counterexample", () => {
+    // 昔日精品, 骑士精神, 曜夜的首演, 沧溟星梦
+    const counterexample = [
+      "wpn_claym_0006",
+      "wpn_funnel_0010",
+      "wpn_lance_0014",
+      "wpn_funnel_0013",
+    ];
+    const route = buildEssenceFarmingRoute(counterexample, []);
+    expect(route.stops.length).toBe(2);
+    for (const wid of counterexample) {
+      expect(route.byWeaponId[wid]).toBeTruthy();
+    }
+  });
+
+  it("P-P0-1: produces distinct composite spot + lock keys when two stops share the same spot", () => {
+    // J.E.T. (wpn_lance_0011) + 白夜新星 (wpn_sword_0014) share the same spot with different engrave locks
+    const route = buildEssenceFarmingRoute(["wpn_lance_0011", "wpn_sword_0014"], []);
+    const keys = route.stops.map(
+      (st) => `${st.spot.id}:${st.plan.lockKind}:${st.plan.lockTermId}:${st.plan.primThree.join(",")}`,
+    );
+    expect(new Set(keys).size).toBe(keys.length);
+  });
 });

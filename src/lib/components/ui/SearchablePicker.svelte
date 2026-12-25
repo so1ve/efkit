@@ -55,6 +55,34 @@
   } = $props();
 
   let comboboxValue = $state("");
+  let contentEl = $state<HTMLElement | null>(null);
+
+  function scrollHighlightedIntoView() {
+    queueMicrotask(() => {
+      const highlighted = contentEl?.querySelector<HTMLElement>("[data-highlighted]");
+      if (highlighted && typeof highlighted.scrollIntoView === "function") {
+        highlighted.scrollIntoView({ block: "nearest" });
+      }
+    });
+  }
+
+  function highlightEdgeCandidate(edge: "first" | "last") {
+    const candidates = contentEl?.querySelectorAll<HTMLElement>(
+      "[data-combobox-item]:not([data-disabled])",
+    );
+    if (!candidates || candidates.length === 0) return false;
+    const target = edge === "first" ? candidates[0] : candidates[candidates.length - 1];
+    if (!target) return false;
+    const ev =
+      typeof PointerEvent !== "undefined"
+        ? new PointerEvent("pointermove", { bubbles: false, pointerType: "mouse" })
+        : new Event("pointermove", { bubbles: false });
+    target.dispatchEvent(ev);
+    if (typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ block: "nearest" });
+    }
+    return true;
+  }
 
   function handleSelectValue(val: string) {
     if (!val) return;
@@ -79,7 +107,7 @@
 >
   <Combobox.Root
     type="single"
-    open={true}
+    bind:open={() => open, () => {}}
     bind:value={comboboxValue}
     inputValue={query}
     onValueChange={handleSelectValue}
@@ -104,7 +132,21 @@
                   onClose?.();
                   return;
                 }
+                if (!query && (e.key === "Home" || e.key === "End")) {
+                  if (highlightEdgeCandidate(e.key === "Home" ? "first" : "last")) {
+                    e.preventDefault();
+                    return;
+                  }
+                }
                 (props.onkeydown as ((ev: KeyboardEvent) => void) | undefined)?.(e);
+                if (
+                  e.key === "ArrowDown" ||
+                  e.key === "ArrowUp" ||
+                  e.key === "PageDown" ||
+                  e.key === "PageUp"
+                ) {
+                  scrollHighlightedIntoView();
+                }
               }}
               oninput={(e) => {
                 query = (e.currentTarget as HTMLInputElement).value;
@@ -129,26 +171,36 @@
       {/if}
     </div>
 
-    <ScrollArea
-      class="sp-scroll"
-      contentClass={gridColumns === 2 ? "sp-list sp-list--grid" : "sp-list"}
+    <Combobox.ContentStatic
+      bind:ref={contentEl}
+      aria-label={title}
+      class="sp-content"
+      interactOutsideBehavior="ignore"
+      escapeKeydownBehavior="ignore"
+      onInteractOutside={(e) => e.preventDefault()}
+      onEscapeKeydown={(e) => e.preventDefault()}
     >
-      {#if items.length === 0}
-        <div class="ef-empty sp-empty">{emptyText}</div>
-      {:else}
-        {#each items as entry (getKey(entry))}
-          {const key = $derived(getKey(entry))}
-          {const active = $derived(key === selectedKey)}
-          <Combobox.Item
-            value={key}
-            label={getLabel(entry)}
-            class="sp-item-reset"
-          >
-            {@render item({ item: entry, active })}
-          </Combobox.Item>
-        {/each}
-      {/if}
-    </ScrollArea>
+      <ScrollArea
+        class="sp-scroll"
+        contentClass={gridColumns === 2 ? "sp-list sp-list--grid" : "sp-list"}
+      >
+        {#if items.length === 0}
+          <div class="ef-empty sp-empty">{emptyText}</div>
+        {:else}
+          {#each items as entry (getKey(entry))}
+            {const key = $derived(getKey(entry))}
+            {const active = $derived(key === selectedKey)}
+            <Combobox.Item
+              value={key}
+              label={getLabel(entry)}
+              class="sp-item-reset"
+            >
+              {@render item({ item: entry, active })}
+            </Combobox.Item>
+          {/each}
+        {/if}
+      </ScrollArea>
+    </Combobox.ContentStatic>
   </Combobox.Root>
 </ResponsivePopover>
 
@@ -218,6 +270,13 @@
   }
   .sp-search-clear:hover {
     color: var(--ink);
+  }
+  :global(.sp-content) {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
   }
   :global(.sp-scroll) {
     flex: 1;

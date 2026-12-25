@@ -7,7 +7,7 @@ import {
 } from "#lib/domains/planner/catalog";
 import { minBreakForLevel } from "#lib/domains/planner/constants";
 import { scanImageWithTemplates } from "./detector";
-import { readBadgeNumber } from "./ocr-digits";
+import { readBadgeNumber, type BadgeNumberResult } from "./ocr-digits";
 import {
   areItemTemplatesCached,
   areOperatorTemplatesCached,
@@ -28,6 +28,7 @@ export interface RecognizedInventoryHit {
   rarity: number;
   unit: string;
   count: number;
+  countRecognized: boolean;
   countConfidence: "high" | "low";
   matchScore: number;
   cropDataUrl: string;
@@ -39,10 +40,122 @@ export interface RecognizedRosterHit {
   rarity: number;
   level: number;
   elite: number;
+  levelRecognized: boolean;
   levelConfidence: "high" | "low";
   matchScore: number;
   cropDataUrl: string;
   selected: boolean;
+}
+
+export interface ResolvedInventoryBadge {
+  count: number;
+  countRecognized: boolean;
+  countConfidence: "high" | "low";
+  selected: boolean;
+}
+
+export interface ResolvedRosterBadge {
+  level: number;
+  elite: number;
+  levelRecognized: boolean;
+  levelConfidence: "high" | "low";
+  selected: boolean;
+}
+
+/**
+ * Converts a scanned T-Creds (`item_gold`) badge into inventory `万` units:
+ * - Explicit `万` suffix: already in `万` units.
+ * - Raw integer >= 1,000 without suffix (e.g. `25000` -> `2.5` 万): converts raw T-Creds to `万`.
+ * - Ambiguous small value `< 1,000` without detected `万` suffix, or unrecognized value:
+ *   left unselected with low confidence so the user confirms before writing.
+ */
+export function resolveTcredsBadgeValue(
+  parsed: Pick<BadgeNumberResult, "value" | "confidence"> & { unitSuffix?: "wan" | null },
+): ResolvedInventoryBadge {
+  if (parsed.value === null || !Number.isFinite(parsed.value) || parsed.value < 0) {
+    return {
+      count: 0,
+      countRecognized: false,
+      countConfidence: "low",
+      selected: false,
+    };
+  }
+  if (parsed.unitSuffix === "wan") {
+    return {
+      count: Math.round(parsed.value * 10) / 10,
+      countRecognized: true,
+      countConfidence: parsed.confidence,
+      selected: true,
+    };
+  }
+  if (parsed.value >= 1_000) {
+    return {
+      count: Math.round((parsed.value / 10_000) * 10) / 10,
+      countRecognized: true,
+      countConfidence: parsed.confidence,
+      selected: true,
+    };
+  }
+  return {
+    count: Math.round((parsed.value / 10_000) * 10) / 10,
+    countRecognized: false,
+    countConfidence: "low",
+    selected: false,
+  };
+}
+
+/**
+ * Resolves a scanned inventory item badge into count, confidence, and default selection.
+ * Unrecognized counts stay unselected by default so existing inventory is never overwritten with `1`.
+ */
+export function resolveInventoryBadgeValue(
+  itemId: string,
+  parsed: Pick<BadgeNumberResult, "value" | "confidence"> & { unitSuffix?: "wan" | null },
+): ResolvedInventoryBadge {
+  if (itemId === "item_gold") {
+    return resolveTcredsBadgeValue(parsed);
+  }
+  if (parsed.value === null || !Number.isFinite(parsed.value) || parsed.value < 0) {
+    return {
+      count: 0,
+      countRecognized: false,
+      countConfidence: "low",
+      selected: false,
+    };
+  }
+  return {
+    count: Math.round(parsed.value),
+    countRecognized: true,
+    countConfidence: parsed.confidence,
+    selected: true,
+  };
+}
+
+/**
+ * Resolves a scanned operator card level badge.
+ * Unrecognized levels stay unselected with neutral Lv.1 E0 instead of silently defaulting to Lv.80 E4.
+ */
+export function resolveRosterLevelBadge(
+  parsed: Pick<BadgeNumberResult, "value" | "confidence">,
+): ResolvedRosterBadge {
+  if (parsed.value === null || !Number.isFinite(parsed.value) || parsed.value < 1) {
+    return {
+      level: 1,
+      elite: 0,
+      levelRecognized: false,
+      levelConfidence: "low",
+      selected: false,
+    };
+  }
+  const level = clampInt(parsed.value, 1, 90, 1);
+  const elite = level >= 80 ? 4 : minBreakForLevel(level);
+  return {
+    level,
+    elite,
+    levelRecognized: true,
+    levelConfidence: parsed.confidence,
+    selected: true,
+  };
 }
 
 async function blobToDataUrl(blob: Blob): Promise<string> {
@@ -102,14 +215,18 @@ export async function scanInventoryScreenshot(
       const item = catalog.items[det.templateId];
       if (!item) continue;
 
+      const isGold = item.id === "item_gold";
       const parsed = readBadgeNumber(
         workCanvas,
         det.x - det.size * 0.12,
         det.y + det.size * 0.68,
         det.size * 1.24,
         det.size * 0.8,
-        99_999,
+        isGold ? 99_999_999 : 99_999,
+        { detectUnit: isGold },
       );
+
+      const resolved = resolveInventoryBadgeValue(item.id, parsed);
 
       const cropDataUrl = await cropToDataUrl(
         workCanvas,
@@ -134,11 +251,12 @@ export async function scanInventoryScreenshot(
           icon: item.icon,
           rarity: item.rarity,
           unit,
-          count: parsed.value ?? 1,
-          countConfidence: parsed.confidence,
+          count: resolved.count,
+          countRecognized: resolved.countRecognized,
+          countConfidence: resolved.countConfidence,
           matchScore: det.score,
           cropDataUrl,
-          selected: true,
+          selected: resolved.selected,
         });
       }
     }
@@ -184,8 +302,7 @@ export async function scanRosterScreenshot(
         det.size * 1.05,
         90,
       );
-      const level = parsedLv.value ?? 80;
-      const elite = level >= 80 ? 4 : minBreakForLevel(level);
+      const resolvedLv = resolveRosterLevelBadge(parsedLv);
 
       const cropDataUrl = await cropToDataUrl(
         workCanvas,
@@ -200,12 +317,13 @@ export async function scanRosterScreenshot(
         byOp.set(op.id, {
           operatorId: op.id,
           rarity: op.rarity,
-          level,
-          elite,
-          levelConfidence: parsedLv.confidence,
+          level: resolvedLv.level,
+          elite: resolvedLv.elite,
+          levelRecognized: resolvedLv.levelRecognized,
+          levelConfidence: resolvedLv.levelConfidence,
           matchScore: det.score,
           cropDataUrl,
-          selected: true,
+          selected: resolvedLv.selected,
         });
       }
     }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Plus } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
-  import { getEssenceCatalog } from "#lib/domains/essence/catalog";
+  import { getEssenceCatalog, getEssenceWeapon, hasEssenceWeapon } from "#lib/domains/essence/catalog";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
@@ -37,7 +37,7 @@
   const selectedSet = $derived(new Set(selectedIds));
   const rosterWeaponSet = $derived(new Set(rosterStore.weaponIds));
   const plannerSyncIds = $derived(
-    [...new Set(plannerStore.weaponIds)].filter((id) => Boolean(catalog.weapons[id])),
+    [...new Set(plannerStore.weaponIds)].filter((id) => hasEssenceWeapon(catalog, id)),
   );
   const missingPlannerIds = $derived(
     plannerSyncIds.filter((id) => !selectedSet.has(id)),
@@ -114,7 +114,7 @@
   {:else}
     <div class="eq-list">
       {#each selectedIds as wid, idx (wid)}
-        {const w = $derived(catalog.weapons[wid])}
+        {const w = $derived(getEssenceWeapon(catalog, wid))}
         {#if w}
           {const graduated = $derived(gradSet.has(w.id))}
           <EssenceWeaponRow

@@ -1,6 +1,18 @@
+import {
+  getShipCatalogOperator,
+  isShipCatalogLoaded,
+  maxSkillNodesFor,
+  type CatalogSkill,
+} from "#lib/domains/dijiang/catalog";
 import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
 import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
-import { getPlannerCatalog, getPlannerOperator } from "./catalog";
+import {
+  getPlannerCatalog,
+  getPlannerOperator,
+  hasPlannerWeapon,
+  type CatalogItem,
+  type OperatorNodeCost,
+} from "./catalog";
 import { resolveGoalWithRoster, type UpgradeGoal } from "./goal";
 
 const COMBAT_EXP_PER_80 = 170_000;
@@ -9,6 +21,121 @@ const TCREDS_PER_80 = 34_000;
 const EXP_EQUIV_PER_SANITY = COMBAT_EXP_PER_80 / 80;
 const COGNITIVE_EQUIV_FACTOR = COMBAT_EXP_PER_80 / COGNITIVE_RAW_EXP_PER_80;
 const TCREDS_PER_SANITY = TCREDS_PER_80 / 80;
+
+export function expToBooks(exp: number): number {
+  return exp > 0 ? Math.ceil(exp / 10_000) : 0;
+}
+
+export function computeItemEquivalentSanity(
+  meta: CatalogItem | undefined,
+  count: number,
+): number {
+  if (!meta || count <= 0) return 0;
+  if (meta.dungeon && meta.dungeon.yield > 0) {
+    return (count / meta.dungeon.yield) * meta.dungeon.stamina;
+  }
+  if (meta.boss && meta.boss.yield > 0) {
+    return (count / meta.boss.yield) * meta.boss.stamina;
+  }
+  return 0;
+}
+
+/**
+ * Resolves the highest currently active level per base-skill slot for `rosterEntry`.
+ * When `latestSpaceshipSkillNodes` is explicitly present (including `[]`), diffs against
+ * the explicit active nodes; when omitted (`undefined`) on an owned operator, assumes all
+ * nodes unlocked at `rosterEntry.elite`.
+ */
+function resolveCurrentBaseSkillLevels(
+  operatorId: OperatorId,
+  baseSkills: readonly OperatorNodeCost[],
+  rosterEntry?: OperatorProfileEntry,
+): Map<number, number> {
+  const levels = new Map<number, number>();
+  if (!rosterEntry?.owned) return levels;
+
+  const activeNodes = rosterEntry.latestSpaceshipSkillNodes;
+  if (Array.isArray(activeNodes)) {
+    const activeSet = new Set(activeNodes);
+    const shipOp = isShipCatalogLoaded() ? getShipCatalogOperator(operatorId) : undefined;
+    if (shipOp) {
+      for (const s of shipOp.skills) {
+        if (s.unlock <= rosterEntry.elite && activeSet.has(s.skillId)) {
+          levels.set(s.slot, Math.max(levels.get(s.slot) ?? 0, s.level));
+        }
+      }
+    } else {
+      for (const sid of activeNodes) {
+        const match = /_(\d+)_(\d+)$/.exec(sid);
+        if (!match) continue;
+        const slot = Number(match[1]);
+        const lv = Number(match[2]);
+        const node = baseSkills.find((n) => n.slot === slot && n.level === lv);
+        if (node && node.breakStage <= rosterEntry.elite) {
+          levels.set(slot, Math.max(levels.get(slot) ?? 0, lv));
+        }
+      }
+    }
+    return levels;
+  }
+
+  for (const n of baseSkills) {
+    if (n.breakStage <= rosterEntry.elite && n.slot != null && n.level != null) {
+      levels.set(n.slot, Math.max(levels.get(n.slot) ?? 0, n.level));
+    }
+  }
+  return levels;
+}
+
+/**
+ * Computes the post-graduation `latestSpaceshipSkillNodes` for `rosterStore`.
+ * - When `includeBaseSkills` is `true`, advances every slot up to `targetElite` without downgrading.
+ * - When `includeBaseSkills` is `false`, preserves the operator's pre-graduation active nodes so
+ *   unpaid base-skill nodes are not silently granted.
+ */
+export function resolveGraduatedSpaceshipSkillNodes(
+  operatorId: OperatorId,
+  targetElite: number,
+  includeBaseSkills: boolean,
+  prevEntry?: OperatorProfileEntry,
+): string[] | undefined {
+  if (!isShipCatalogLoaded()) {
+    return prevEntry?.latestSpaceshipSkillNodes;
+  }
+  const shipOp = getShipCatalogOperator(operatorId);
+  if (!shipOp) {
+    return prevEntry?.latestSpaceshipSkillNodes;
+  }
+
+  const skillById = new Map<string, CatalogSkill>(
+    shipOp.skills.map((s) => [s.skillId, s]),
+  );
+
+  const currentNodes: string[] = !prevEntry?.owned
+    ? []
+    : Array.isArray(prevEntry.latestSpaceshipSkillNodes)
+      ? prevEntry.latestSpaceshipSkillNodes.filter((sid) => {
+          const sk = skillById.get(sid);
+          return sk !== undefined && sk.unlock <= prevEntry.elite;
+        })
+      : maxSkillNodesFor(shipOp, prevEntry.elite);
+
+  if (!includeBaseSkills) {
+    return currentNodes;
+  }
+
+  const targetNodes = maxSkillNodesFor(shipOp, targetElite);
+  const bestBySlot = new Map<number, CatalogSkill>();
+  for (const sid of [...currentNodes, ...targetNodes]) {
+    const sk = skillById.get(sid);
+    if (!sk || sk.unlock > targetElite) continue;
+    const prev = bestBySlot.get(sk.slot);
+    if (!prev || sk.level > prev.level) {
+      bestBySlot.set(sk.slot, sk);
+    }
+  }
+  return [...bestBySlot.values()].map((s) => s.skillId);
+}
 
 export interface GoalCostBreakdown {
   combatExp: number;
@@ -87,7 +214,7 @@ export function computeGoalCost(
       }
     }
 
-    // 4. Optional Talent / Attribute / BaseSkill nodes unlocked in (curElite, targetElite]
+    // 4. Optional Talent / Attribute nodes in (curElite, targetElite] & BaseSkill actual node diff
     if (goal.includeTalents) {
       for (const n of op.talents) {
         if (n.breakStage > goal.curElite && n.breakStage <= goal.targetElite) {
@@ -104,35 +231,42 @@ export function computeGoalCost(
         }
       }
     }
-    if (goal.includeBaseSkills) {
+    if (goal.includeBaseSkills && op.baseSkills.length > 0) {
+      const curLevels = resolveCurrentBaseSkillLevels(
+        goal.operatorId,
+        op.baseSkills,
+        rosterEntry,
+      );
       for (const n of op.baseSkills) {
-        if (n.breakStage > goal.curElite && n.breakStage <= goal.targetElite) {
-          tcredsByPart.nodes += n.gold;
-          addItems(n.items);
+        if (n.breakStage > goal.targetElite) continue;
+        if (n.slot != null && n.level != null) {
+          if (n.level <= (curLevels.get(n.slot) ?? 0)) continue;
+        } else if (n.breakStage <= goal.curElite) {
+          continue;
         }
+        tcredsByPart.nodes += n.gold;
+        addItems(n.items);
       }
     }
   }
 
   // 5. Companion weapon exact leveling & tuning breakthroughs
-  if (goal.includeWeapon && goal.weaponId) {
+  if (goal.includeWeapon && hasPlannerWeapon(catalog, goal.weaponId)) {
     const wpn = catalog.weapons[goal.weaponId];
-    if (wpn) {
-      const curve = catalog.weaponLevelCurves[wpn.levelTemplate] ?? [];
-      for (let lv = goal.curWeaponLevel; lv < goal.targetWeaponLevel; lv++) {
-        const row = curve[lv - 1];
-        if (row) {
-          weaponExp += row[0];
-          tcredsByPart.weapon += row[1];
-        }
+    const curve = catalog.weaponLevelCurves[wpn.levelTemplate] ?? [];
+    for (let lv = goal.curWeaponLevel; lv < goal.targetWeaponLevel; lv++) {
+      const row = curve[lv - 1];
+      if (row) {
+        weaponExp += row[0];
+        tcredsByPart.weapon += row[1];
       }
-      const brkTpl = catalog.weaponBreakTemplates[wpn.breakTemplate] ?? {};
-      for (let b = goal.curWeaponBreak + 1; b <= goal.targetWeaponBreak; b++) {
-        const step = brkTpl[String(b)];
-        if (step) {
-          tcredsByPart.weapon += step.gold;
-          addItems(step.items);
-        }
+    }
+    const brkTpl = catalog.weaponBreakTemplates[wpn.breakTemplate] ?? {};
+    for (let b = goal.curWeaponBreak + 1; b <= goal.targetWeaponBreak; b++) {
+      const step = brkTpl[String(b)];
+      if (step) {
+        tcredsByPart.weapon += step.gold;
+        addItems(step.items);
       }
     }
   }
@@ -147,12 +281,7 @@ export function computeGoalCost(
   // Equivalent sanity (EXP + T-Creds + farmable dungeon mats + boss hunter mats)
   let matSanity = 0;
   for (const [iid, cnt] of Object.entries(items)) {
-    const meta = catalog.items[iid];
-    if (meta?.dungeon) {
-      matSanity += (cnt / meta.dungeon.yield) * meta.dungeon.stamina;
-    } else if (iid.startsWith("item_char_skill_specialize_")) {
-      matSanity += (cnt / 3) * 120;
-    }
+    matSanity += computeItemEquivalentSanity(catalog.items[iid], cnt);
   }
 
   const sanityEquiv =
@@ -199,10 +328,10 @@ export function selectOperatorsByItem(
     if (!g.enabled) continue;
     const cost = computeGoalCost(g, roster?.[g.operatorId]);
     add("item_gold", g.operatorId, cost.tcreds / 10_000);
-    add("item_expcard_stage1_high", g.operatorId, Math.ceil(cost.combatExp / 10_000));
-    add("item_expcard_stage2_high", g.operatorId, Math.ceil(cost.cognitiveExp / 10_000));
+    add("item_expcard_stage1_high", g.operatorId, expToBooks(cost.combatExp));
+    add("item_expcard_stage2_high", g.operatorId, expToBooks(cost.cognitiveExp));
     if (g.includeWeapon) {
-      add("item_weapon_expcard_high", g.operatorId, Math.ceil(cost.weaponExp / 10_000));
+      add("item_weapon_expcard_high", g.operatorId, expToBooks(cost.weaponExp));
     }
     for (const [iid, cnt] of Object.entries(cost.items)) {
       add(iid, g.operatorId, cnt);

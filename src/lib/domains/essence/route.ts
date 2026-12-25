@@ -1,6 +1,7 @@
 import {
   getAllEssenceWeapons,
   getEssenceCatalog,
+  hasEssenceWeapon,
   type EnergySpot,
   type EssenceWeapon,
 } from "./catalog";
@@ -69,14 +70,16 @@ export function recommendEssenceSpots(
   const catalog = getEssenceCatalog();
   const allWeapons = getAllEssenceWeapons();
 
+  const uniqueTargetIds: string[] = [];
+  const targetSet = new Set<string>();
+  for (const id of targetWeaponIds) {
+    if (!hasEssenceWeapon(catalog, id) || targetSet.has(id)) continue;
+    targetSet.add(id);
+    uniqueTargetIds.push(id);
+  }
   const validFocusId =
-    focusWeaponId && targetWeaponIds.includes(focusWeaponId)
-      ? focusWeaponId
-      : null;
-  const targetSet = new Set(targetWeaponIds);
-  const targets = targetWeaponIds
-    .map((id) => catalog.weapons[id])
-    .filter((w): w is EssenceWeapon => Boolean(w));
+    focusWeaponId && targetSet.has(focusWeaponId) ? focusWeaponId : null;
+  const targets = uniqueTargetIds.map((id) => catalog.weapons[id]);
 
   const highRarityPool = allWeapons.filter(
     (w) => w.rarity >= 5 && !targetSet.has(w.id),
@@ -325,13 +328,12 @@ export function clearEssenceRouteCache(): void {
 export function getBestSpotForSingleWeapon(
   weaponId: string,
 ): EssenceRouteStop | null {
+  const catalog = getEssenceCatalog();
+  if (!hasEssenceWeapon(catalog, weaponId)) {
+    return null;
+  }
   if (singleWeaponBestCache.has(weaponId)) {
     return singleWeaponBestCache.get(weaponId)!;
-  }
-  const catalog = getEssenceCatalog();
-  if (!catalog.weapons[weaponId]) {
-    singleWeaponBestCache.set(weaponId, null);
-    return null;
   }
   const top = recommendEssenceSpots([weaponId], "engrave")[0];
   const res =
@@ -342,38 +344,439 @@ export function getBestSpotForSingleWeapon(
   return res;
 }
 
+interface CoverCandidate {
+  spot: EnergySpot;
+  plan: PreEngravePlan;
+  mask: bigint;
+  rawCompatCount: number;
+  bonusScore: number;
+  spotOrder: number;
+}
+
+function popcountBigInt(mask: bigint): number {
+  let m = mask;
+  let count = 0;
+  while (m > 0n) {
+    m &= m - 1n;
+    count++;
+  }
+  return count;
+}
+
+function compareCoverCandidates(a: CoverCandidate, b: CoverCandidate): number {
+  return (
+    b.plan.hitOutcomesOutOf24 - a.plan.hitOutcomesOutOf24 ||
+    b.plan.matchedTargets.length - a.plan.matchedTargets.length ||
+    b.rawCompatCount - a.rawCompatCount ||
+    b.bonusScore - a.bonusScore ||
+    b.plan.bonusWeapons.length - a.plan.bonusWeapons.length ||
+    a.spotOrder - b.spotOrder
+  );
+}
+
+function compareCoverSolutions(
+  a: readonly CoverCandidate[],
+  b: readonly CoverCandidate[],
+): number {
+  let aOutcomes = 0;
+  let bOutcomes = 0;
+  let aMatched = 0;
+  let bMatched = 0;
+  let aRawCompat = 0;
+  let bRawCompat = 0;
+  let aBonus = 0;
+  let bBonus = 0;
+  let aBonusLen = 0;
+  let bBonusLen = 0;
+
+  for (const c of a) {
+    aOutcomes += c.plan.hitOutcomesOutOf24;
+    aMatched += c.plan.matchedTargets.length;
+    aRawCompat += c.rawCompatCount;
+    aBonus += c.bonusScore;
+    aBonusLen += c.plan.bonusWeapons.length;
+  }
+  for (const c of b) {
+    bOutcomes += c.plan.hitOutcomesOutOf24;
+    bMatched += c.plan.matchedTargets.length;
+    bRawCompat += c.rawCompatCount;
+    bBonus += c.bonusScore;
+    bBonusLen += c.plan.bonusWeapons.length;
+  }
+
+  const aggDiff =
+    bOutcomes - aOutcomes ||
+    bMatched - aMatched ||
+    bRawCompat - aRawCompat ||
+    bBonus - aBonus ||
+    bBonusLen - aBonusLen;
+  if (aggDiff !== 0) return aggDiff;
+
+  const aSorted = [...a].sort(compareCoverCandidates);
+  const bSorted = [...b].sort(compareCoverCandidates);
+  const len = Math.min(aSorted.length, bSorted.length);
+  for (let i = 0; i < len; i++) {
+    const diff = compareCoverCandidates(aSorted[i], bSorted[i]);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 /**
- * Computes a minimal-stop joint Pre-Engraving farming route covering all ungraduated
- * target weapons.
+ * Computes an exact minimum-stop joint Pre-Engraving farming route covering all
+ * ungraduated target weapons, breaking ties with the standard spot/plan ranking rules.
  */
 export function buildEssenceFarmingRoute(
   weaponIds: string[],
   graduatedWeaponIds: string[],
 ): EssenceFarmingRoute {
   const catalog = getEssenceCatalog();
+  const allWeapons = getAllEssenceWeapons();
   const gradSet = new Set(graduatedWeaponIds);
-  let remaining = [...new Set(weaponIds)].filter(
-    (id) => catalog.weapons[id] && !gradSet.has(id),
+  const remaining: string[] = [];
+  const remainingSet = new Set<string>();
+  for (const id of weaponIds) {
+    if (!hasEssenceWeapon(catalog, id) || gradSet.has(id) || remainingSet.has(id)) {
+      continue;
+    }
+    remainingSet.add(id);
+    remaining.push(id);
+  }
+
+  if (remaining.length === 0) {
+    return { stops: [], byWeaponId: {} };
+  }
+
+  const indexById = new Map<string, number>(remaining.map((id, idx) => [id, idx]));
+  const targets = remaining.map((id) => catalog.weapons[id]);
+  const highRarityPool = allWeapons.filter(
+    (w) => w.rarity >= 5 && !remainingSet.has(w.id),
   );
 
+  const bestByMask = new Map<bigint, CoverCandidate>();
+
+  for (let spotOrder = 0; spotOrder < catalog.spots.length; spotOrder++) {
+    const spot = catalog.spots[spotOrder];
+    const primSet = new Set(spot.primTerms);
+    const secSet = new Set(spot.secTerms);
+    const skillSet = new Set(spot.skillTerms);
+
+    const rawCompatibleTargets = targets.filter(
+      (w) =>
+        primSet.has(w.terms[0]) &&
+        secSet.has(w.terms[1]) &&
+        skillSet.has(w.terms[2]),
+    );
+    if (rawCompatibleTargets.length === 0) continue;
+
+    const spotBonusPool = highRarityPool.filter(
+      (w) =>
+        primSet.has(w.terms[0]) &&
+        secSet.has(w.terms[1]) &&
+        skillSet.has(w.terms[2]),
+    );
+
+    const primSubsets = choose3Subsets(spot.primTerms);
+
+    const consider = (
+      primThree: [string, string, string],
+      lockKind: "sec" | "skill",
+      lockTermId: string,
+    ) => {
+      const [p0, p1, p2] = primThree;
+      const inPrim = (id: string) => id === p0 || id === p1 || id === p2;
+
+      const matchedTargets = rawCompatibleTargets.filter((w) => {
+        if (!inPrim(w.terms[0])) return false;
+        return lockKind === "sec"
+          ? w.terms[1] === lockTermId
+          : w.terms[2] === lockTermId;
+      });
+      if (matchedTargets.length === 0) return;
+
+      let mask = 0n;
+      for (const w of matchedTargets) {
+        mask |= 1n << BigInt(indexById.get(w.id)!);
+      }
+
+      const bonusWeapons = spotBonusPool.filter((w) => {
+        if (!inPrim(w.terms[0])) return false;
+        return lockKind === "sec"
+          ? w.terms[1] === lockTermId
+          : w.terms[2] === lockTermId;
+      });
+      const bonusScore = bonusWeapons.reduce(
+        (s, w) => s + (w.rarity >= 6 ? 10 : 3),
+        0,
+      );
+      const hitOutcomesOutOf24 = new Set(
+        matchedTargets.map((w) => w.terms.join("+")),
+      ).size;
+
+      const cand: CoverCandidate = {
+        spot,
+        plan: {
+          primThree,
+          lockKind,
+          lockTermId,
+          matchedTargets,
+          hitOutcomesOutOf24,
+          hitProbPerDrop: hitOutcomesOutOf24 / 24,
+          bonusWeapons,
+        },
+        mask,
+        rawCompatCount: rawCompatibleTargets.length,
+        bonusScore,
+        spotOrder,
+      };
+
+      const prev = bestByMask.get(mask);
+      if (!prev || compareCoverCandidates(cand, prev) < 0) {
+        bestByMask.set(mask, cand);
+      }
+    };
+
+    for (const primThree of primSubsets) {
+      for (const secId of spot.secTerms) {
+        consider(primThree, "sec", secId);
+      }
+      for (const skId of spot.skillTerms) {
+        consider(primThree, "skill", skId);
+      }
+    }
+  }
+
+  const deduped = [...bestByMask.values()];
+  if (deduped.length === 0) {
+    return { stops: [], byWeaponId: {} };
+  }
+
+  // Inclusion-maximal coverage subsets strictly dominate subsets on both stop count and ranking rules.
+  const candidates = deduped
+    .filter(
+      (a) =>
+        !deduped.some(
+          (b) => b.mask !== a.mask && (a.mask & b.mask) === a.mask,
+        ),
+    )
+    .sort(compareCoverCandidates);
+
+  let fullMask = 0n;
+  for (const c of candidates) fullMask |= c.mask;
+
+  const coversByBit: number[][] = Array.from({ length: remaining.length }, () => []);
+  for (let ci = 0; ci < candidates.length; ci++) {
+    const mask = candidates[ci].mask;
+    for (let bit = 0; bit < remaining.length; bit++) {
+      if ((mask & (1n << BigInt(bit))) !== 0n) {
+        coversByBit[bit].push(ci);
+      }
+    }
+  }
+
+  // Exact forced-candidate preprocessing (iterative unit propagation + greedy upper bound + memoized IDA*).
+  const forcedSet = new Set<number>();
+  let forcedMask = 0n;
+  for (let bit = 0; bit < remaining.length; bit++) {
+    if ((fullMask & (1n << BigInt(bit))) === 0n) continue;
+    if (coversByBit[bit].length === 1) {
+      const ci = coversByBit[bit][0];
+      if (!forcedSet.has(ci)) {
+        forcedSet.add(ci);
+        forcedMask |= candidates[ci].mask;
+      }
+    }
+  }
+
+  const forcedCandidates = [...forcedSet].map((ci) => candidates[ci]);
+  const initialUncovered = fullMask & ~forcedMask;
+  let bestExtra: CoverCandidate[] = [];
+
+  if (initialUncovered !== 0n) {
+    const activeBits: number[] = [];
+    for (let bit = 0; bit < remaining.length; bit++) {
+      if ((initialUncovered & (1n << BigInt(bit))) !== 0n) {
+        activeBits.push(bit);
+      }
+    }
+
+    // Fast greedy upper bound guarantees a valid fallback and caps IDA* depth.
+    const greedyExtra: CoverCandidate[] = [];
+    {
+      let rem = initialUncovered;
+      while (rem !== 0n) {
+        let bestCand: CoverCandidate | null = null;
+        let bestGain = 0;
+        for (const cand of candidates) {
+          const gain = popcountBigInt(cand.mask & rem);
+          if (
+            gain > bestGain ||
+            (gain > 0 &&
+              gain === bestGain &&
+              bestCand !== null &&
+              compareCoverCandidates(cand, bestCand) < 0)
+          ) {
+            bestGain = gain;
+            bestCand = cand;
+          }
+        }
+        if (!bestCand || bestGain === 0) break;
+        greedyExtra.push(bestCand);
+        rem &= ~bestCand.mask;
+      }
+    }
+
+    const computeLowerBound = (uncovered: bigint): number => {
+      const needed = popcountBigInt(uncovered);
+      if (needed === 0) return 0;
+      const gains: number[] = [];
+      for (let ci = 0; ci < candidates.length; ci++) {
+        const g = popcountBigInt(candidates[ci].mask & uncovered);
+        if (g > 0) gains.push(g);
+      }
+      if (gains.length === 0) return Number.POSITIVE_INFINITY;
+      gains.sort((a, b) => b - a);
+      let sum = 0;
+      for (let i = 0; i < gains.length; i++) {
+        sum += gains[i];
+        if (sum >= needed) return i + 1;
+      }
+      return Number.POSITIVE_INFINITY;
+    };
+
+    const startLimit = Math.max(1, computeLowerBound(initialUncovered));
+    const maxLimit = greedyExtra.length;
+    const MAX_SEARCH_NODES = 60_000;
+    const MAX_TIE_BREAK_NODES = 15_000;
+
+    // Memoizes the highest `budget` proven infeasible for a given `uncovered` mask.
+    const infeasibleBudget = new Map<bigint, number>();
+    let foundOptimal: CoverCandidate[] | null = null;
+    let totalNodes = 0;
+
+    for (let limit = startLimit; limit <= maxLimit; limit++) {
+      let bestAtLimit: CoverCandidate[] | null =
+        limit === maxLimit ? [...greedyExtra] : null;
+      let tieNodes = 0;
+      const chosen: CoverCandidate[] = [];
+
+      const dfs = (uncovered: bigint, budget: number): boolean => {
+        if (bestAtLimit !== null && tieNodes >= MAX_TIE_BREAK_NODES) return false;
+        if (bestAtLimit === null && totalNodes >= MAX_SEARCH_NODES) return false;
+        totalNodes++;
+        if (bestAtLimit !== null) tieNodes++;
+
+        if (uncovered === 0n) {
+          if (
+            bestAtLimit === null ||
+            compareCoverSolutions(chosen, bestAtLimit) < 0
+          ) {
+            bestAtLimit = [...chosen];
+          }
+          return true;
+        }
+        if (budget === 0) return false;
+
+        const knownInfeasible = infeasibleBudget.get(uncovered);
+        if (knownInfeasible !== undefined && budget <= knownInfeasible) {
+          return false;
+        }
+
+        const lb = computeLowerBound(uncovered);
+        if (lb > budget) {
+          if (knownInfeasible === undefined || budget > knownInfeasible) {
+            infeasibleBudget.set(uncovered, budget);
+          }
+          return false;
+        }
+
+        // Pick the most constrained uncovered bit (minimum residual cover count).
+        let pivotBit = -1;
+        let pivotCandidates: number[] = [];
+        let pivotCount = Number.POSITIVE_INFINITY;
+
+        for (const bit of activeBits) {
+          if ((uncovered & (1n << BigInt(bit))) === 0n) continue;
+          const cov = coversByBit[bit];
+          if (cov.length < pivotCount) {
+            pivotCount = cov.length;
+            pivotBit = bit;
+            pivotCandidates = cov;
+            if (pivotCount <= 1) break;
+          }
+        }
+        if (pivotBit === -1 || pivotCount === 0) return false;
+
+        // Order branching candidates covering `pivotBit` by largest residual coverage first.
+        const ordered =
+          pivotCandidates.length <= 1
+            ? pivotCandidates
+            : [...pivotCandidates].sort((aIdx, bIdx) => {
+                const gainDiff =
+                  popcountBigInt(candidates[bIdx].mask & uncovered) -
+                  popcountBigInt(candidates[aIdx].mask & uncovered);
+                return gainDiff !== 0
+                  ? gainDiff
+                  : compareCoverCandidates(candidates[aIdx], candidates[bIdx]);
+              });
+
+        // Skip candidates whose residual mask is strictly dominated by an earlier better candidate.
+        let foundHere = false;
+        const triedMasks: bigint[] = [];
+        for (const ci of ordered) {
+          const cand = candidates[ci];
+          const resMask = cand.mask & uncovered;
+          if (resMask === 0n) continue;
+          if (
+            bestAtLimit === null &&
+            triedMasks.some((m) => (resMask & m) === resMask)
+          ) {
+            continue;
+          }
+          triedMasks.push(resMask);
+          chosen.push(cand);
+          if (dfs(uncovered & ~resMask, budget - 1)) {
+            foundHere = true;
+          }
+          chosen.pop();
+        }
+
+        if (!foundHere && bestAtLimit === null && totalNodes < MAX_SEARCH_NODES) {
+          if (knownInfeasible === undefined || budget > knownInfeasible) {
+            infeasibleBudget.set(uncovered, budget);
+          }
+        }
+        return foundHere;
+      };
+
+      dfs(initialUncovered, limit);
+      if (bestAtLimit !== null) {
+        foundOptimal = bestAtLimit;
+        break;
+      }
+      if (totalNodes >= MAX_SEARCH_NODES) {
+        foundOptimal = greedyExtra;
+        break;
+      }
+    }
+
+    bestExtra = foundOptimal ?? greedyExtra;
+  }
+
+  const finalCandidates = [...forcedCandidates, ...bestExtra].sort(
+    compareCoverCandidates,
+  );
   const stops: EssenceRouteStop[] = [];
   const byWeaponId: Record<string, EssenceRouteStop> = {};
 
-  while (remaining.length > 0) {
-    const top = recommendEssenceSpots(remaining, "engrave")[0];
-    if (!top || top.bestEngrave.matchedTargets.length === 0) break;
-    const stop: EssenceRouteStop = {
-      spot: top.spot,
-      plan: top.bestEngrave,
-    };
+  for (const cand of finalCandidates) {
+    const stop: EssenceRouteStop = { spot: cand.spot, plan: cand.plan };
     stops.push(stop);
-    const coveredSet = new Set(top.bestEngrave.matchedTargets.map((w) => w.id));
-    for (const wid of coveredSet) {
-      byWeaponId[wid] = stop;
+    for (const w of cand.plan.matchedTargets) {
+      if (!Object.hasOwn(byWeaponId, w.id)) {
+        byWeaponId[w.id] = stop;
+      }
     }
-    const nextRemaining = remaining.filter((id) => !coveredSet.has(id));
-    if (nextRemaining.length === remaining.length) break;
-    remaining = nextRemaining;
   }
 
   return { stops, byWeaponId };

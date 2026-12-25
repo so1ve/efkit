@@ -66,9 +66,19 @@
             ? "培养舱 菌类"
             : "培养舱 矿物";
       if (done) return { text: kind, warn: false };
-      if (growDays != null && !Number.isFinite(growDays)) return { text: `${kind} / 未分配地块`, warn: true };
-      if (growDays != null) return { text: `${kind} / 约 ${growDays.toFixed(1)} 天`, warn: false };
-      return { text: kind, warn: false };
+      if (row.growStatus === "insufficient_level") {
+        return { text: `${kind} / 需 Lv.${row.requiredGrowLevel ?? item.grow.cabinLevel} 培养舱`, warn: true };
+      }
+      if (row.growStatus === "unassigned_plots") {
+        return { text: `${kind} / 未分配地块`, warn: true };
+      }
+      if (row.growStatus === "zero_output") {
+        return { text: `${kind} / 当前排班 0 产出`, warn: true };
+      }
+      if (row.growStatus === "unsolved" || growDays == null) {
+        return { text: `${kind} / 待计算排班`, warn: false };
+      }
+      return { text: `${kind} / 约 ${growDays.toFixed(1)} 天`, warn: false };
     }
     if (runs != null && runs > 0 && sanity != null) {
       const st = item.dungeon?.dungeon ?? (item.boss ? `${item.boss.bossStage}（深潜）` : "危境再现");

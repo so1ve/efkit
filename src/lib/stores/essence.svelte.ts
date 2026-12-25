@@ -1,9 +1,12 @@
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { PersistedState } from "runed";
 import { toast } from "svelte-sonner";
+import { createSafeLocalStorageWindow } from "#lib/domains/archive";
 import {
   defaultEssenceState,
   getEssenceCatalog,
+  getEssenceWeapon,
+  hasEssenceWeapon,
   isEssenceCatalogLoaded,
   sanitizeEssenceState,
   type EssencePlannerState,
@@ -17,10 +20,21 @@ const DEFAULT_FALLBACK_WEAPONS = [
 ];
 
 class EssenceStore {
+  private readonly storage = createSafeLocalStorageWindow({
+    onStorageUnavailable: () => {
+      if (typeof window !== "undefined") {
+        toast.warning("本地存储不可用，基质联刷已切换为仅内存模式（刷新后不保留）", {
+          id: "efkit-storage-unavailable",
+        });
+      }
+    },
+  });
+
   private readonly persisted = new PersistedState<EssencePlannerState>(
     "efkit:essence",
     defaultEssenceState(),
     {
+      window: this.storage.window,
       serializer: createMemoizedJsonSerializer<EssencePlannerState>({
         label: "基质联刷",
         fallback: () => defaultEssenceState(),
@@ -28,6 +42,18 @@ class EssenceStore {
       }),
     },
   );
+
+  get isMemoryFallback(): boolean {
+    return this.storage.state.memoryFallback;
+  }
+
+  get lastPersistError(): unknown {
+    return this.storage.state.lastWriteError;
+  }
+
+  clearLastPersistError(): void {
+    this.storage.state.clearLastWriteError();
+  }
 
   get state(): EssencePlannerState {
     return this.persisted.current;
@@ -57,15 +83,36 @@ class EssenceStore {
 
   private weaponLabel(weaponId: string): string {
     if (isEssenceCatalogLoaded()) {
-      return getEssenceCatalog().weapons[weaponId]?.name ?? weaponId;
+      return getEssenceWeapon(getEssenceCatalog(), weaponId)?.name ?? weaponId;
     }
     return weaponId;
   }
 
+  /**
+   * Re-sanitizes persisted selections once the essence catalog has loaded so invalid
+   * or prototype-key weapon IDs saved prior to catalog hydration are purged cleanly.
+   */
+  reconcileWithCatalog(): void {
+    if (!isEssenceCatalogLoaded()) return;
+    const prev = snapshotClone(this.persisted.current);
+    const clean = sanitizeEssenceState(prev);
+    const sameSelected =
+      clean.selectedWeaponIds.length === prev.selectedWeaponIds.length &&
+      clean.selectedWeaponIds.every((id, i) => id === prev.selectedWeaponIds[i]);
+    const sameGraduated =
+      clean.graduatedWeaponIds.length === prev.graduatedWeaponIds.length &&
+      clean.graduatedWeaponIds.every((id, i) => id === prev.graduatedWeaponIds[i]);
+    if (!sameSelected || !sameGraduated) {
+      this.persisted.current = clean;
+    }
+  }
+
   ensureInitialized(fallbackCandidates: readonly string[]): void {
+    this.reconcileWithCatalog();
     if (this.persisted.current.initialized) return;
-    const valid = isEssenceCatalogLoaded()
-      ? fallbackCandidates.filter((id) => Boolean(getEssenceCatalog().weapons[id]))
+    const catalog = isEssenceCatalogLoaded() ? getEssenceCatalog() : null;
+    const valid = catalog
+      ? fallbackCandidates.filter((id) => hasEssenceWeapon(catalog, id))
       : [...fallbackCandidates];
     const seed = valid.length > 0 ? [...new Set(valid)] : DEFAULT_FALLBACK_WEAPONS;
     this.mutate((prev) => ({
@@ -80,6 +127,9 @@ class EssenceStore {
   }
 
   toggleGraduated(weaponId: string): boolean {
+    if (isEssenceCatalogLoaded() && !hasEssenceWeapon(getEssenceCatalog(), weaponId)) {
+      return false;
+    }
     const wasGrad = this.persisted.current.graduatedWeaponIds.includes(weaponId);
     this.mutate((prev) => ({
       ...prev,
@@ -94,8 +144,8 @@ class EssenceStore {
   }
 
   ensureSelected(weaponId: string): void {
+    if (isEssenceCatalogLoaded() && !hasEssenceWeapon(getEssenceCatalog(), weaponId)) return;
     if (this.persisted.current.selectedWeaponIds.includes(weaponId)) return;
-    if (isEssenceCatalogLoaded() && !getEssenceCatalog().weapons[weaponId]) return;
     this.mutate((prev) => ({
       ...prev,
       selectedWeaponIds: [weaponId, ...prev.selectedWeaponIds],
@@ -104,6 +154,9 @@ class EssenceStore {
   }
 
   toggleSelected(weaponId: string): boolean {
+    if (isEssenceCatalogLoaded() && !hasEssenceWeapon(getEssenceCatalog(), weaponId)) {
+      return false;
+    }
     const wasInList = this.persisted.current.selectedWeaponIds.includes(weaponId);
     this.mutate((prev) => ({
       ...prev,
@@ -121,7 +174,7 @@ class EssenceStore {
     const cur = this.persisted.current.selectedWeaponIds;
     const catalog = isEssenceCatalogLoaded() ? getEssenceCatalog() : null;
     const missing = [...new Set(weaponIds)].filter(
-      (id) => (!catalog || Boolean(catalog.weapons[id])) && !cur.includes(id),
+      (id) => (!catalog || hasEssenceWeapon(catalog, id)) && !cur.includes(id),
     );
     if (missing.length === 0) return 0;
     this.mutate((prev) => ({

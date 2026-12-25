@@ -1,7 +1,7 @@
 <script lang="ts">
   import WeaponEssenceBar from "#lib/components/game/WeaponEssenceBar.svelte";
   import CollapsibleSection from "#lib/components/ui/CollapsibleSection.svelte";
-  import { getEssenceCatalog } from "#lib/domains/essence/catalog";
+  import { getEssenceCatalog, getEssenceWeapon } from "#lib/domains/essence/catalog";
   import { formatSkillLevel } from "#lib/domains/planner/constants";
   import { computeGoalCost } from "#lib/domains/planner/cost";
   import {
@@ -38,7 +38,7 @@
   const cost = $derived(computeGoalCost(goal, rosterEntry));
   const essenceWeapon = $derived(
     goal.includeWeapon && resolved.weaponId
-      ? getEssenceCatalog().weapons[resolved.weaponId]
+      ? getEssenceWeapon(getEssenceCatalog(), resolved.weaponId)
       : undefined,
   );
   const essenceStop = $derived(

@@ -141,4 +141,99 @@ describe("archive export/import & RIIC-Web import adapter", () => {
       }),
     ).toContain("制造舱 Ⅰ");
   });
+
+  it("A-P0-1: rejects unsupported archive versions, malformed non-empty sections, and all-invalid RIIC payloads", () => {
+    const roster = createDefaultProfileRoster("maxed");
+    const current = {
+      roster,
+      inventory: { item_gold: 42.5 },
+      dijiang: { ...defaultDijiangConfig(), assist: true },
+      planner: defaultPlannerState(),
+      essence: defaultEssenceState(["wpn_sword_0006"]),
+      combat: createDefaultCombatState(roster),
+    };
+
+    // Unsupported version 99
+    expect(() =>
+      parseImportedArchive(
+        JSON.stringify({
+          kind: "efkit-archive",
+          version: 99,
+          inventory: { item_gold: "bad" },
+          planner: { goals: [null] },
+        }),
+        current,
+      ),
+    ).toThrow(/版本/);
+
+    // Version 2 with all-malformed non-empty inventory
+    expect(() =>
+      parseImportedArchive(
+        JSON.stringify({
+          kind: "efkit-archive",
+          version: 2,
+          inventory: { item_gold: "bad" },
+        }),
+        current,
+      ),
+    ).toThrow(/材料仓库/);
+
+    // Version 2 with all-malformed non-empty planner goals
+    expect(() =>
+      parseImportedArchive(
+        JSON.stringify({
+          kind: "efkit-archive",
+          version: 2,
+          planner: { goals: [null] },
+        }),
+        current,
+      ),
+    ).toThrow(/养成规划/);
+
+    // Version 2 with malformed non-empty essence weapon IDs
+    expect(() =>
+      parseImportedArchive(
+        JSON.stringify({
+          kind: "efkit-archive",
+          version: 2,
+          essence: { selectedWeaponIds: ["constructor"] },
+        }),
+        current,
+      ),
+    ).toThrow(/基质联刷/);
+
+    // Version 2 with empty/malformed roster object
+    expect(() =>
+      parseImportedArchive(
+        JSON.stringify({
+          kind: "efkit-archive",
+          version: 2,
+          roster: {},
+        }),
+        current,
+      ),
+    ).toThrow(/干员名册/);
+
+    // Malformed RIIC payload with non-empty all-invalid operators
+    expect(() =>
+      parseImportedArchive(
+        JSON.stringify({ version: 2, operators: [{ id: "bad" }] }),
+        current,
+      ),
+    ).toThrow();
+
+    // Explicitly empty inventory `{}` and explicitly empty goals `[]` ARE allowed
+    const explicitEmpty = parseImportedArchive(
+      JSON.stringify({
+        kind: "efkit-archive",
+        version: 2,
+        inventory: {},
+        planner: { goals: [], dailySanity: 200, includeBaseOutput: true },
+      }),
+      current,
+    );
+    expect(explicitEmpty.snapshot.inventory).toEqual({});
+    expect(explicitEmpty.snapshot.planner.goals).toEqual([]);
+    expect(explicitEmpty.snapshot.dijiang.assist).toBe(true);
+  });
 });
