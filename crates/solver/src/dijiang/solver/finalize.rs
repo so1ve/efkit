@@ -625,7 +625,8 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
         });
     }
 
-    let ids_to_mask = |room: RoomKey, ids: &[String]| -> Result<u64, DijiangError> {
+    let mut global_mask = 0u64;
+    let mut ids_to_mask = |room: RoomKey, ids: &[String]| -> Result<u64, DijiangError> {
         let mut mask = 0u64;
         for raw_id in ids {
             let Some(idx) = lookup_op_idx(&id_to_idx, raw_id) else {
@@ -636,7 +637,7 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
                 });
             };
             let bit = 1u64 << idx;
-            if (mask & bit) != 0 {
+            if (mask & bit) != 0 || (global_mask & bit) != 0 {
                 return Err(DijiangError {
                     room: Some(room),
                     operator_id: Some(ops[idx].id.clone()),
@@ -644,6 +645,7 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
                 });
             }
             mask |= bit;
+            global_mask |= bit;
         }
         Ok(mask)
     };
@@ -665,6 +667,13 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
     for spec in &specs {
         let asgn = input.assignments.iter().find(|a| a.room_key == spec.key);
         let parsed = if let Some(a) = asgn {
+            if !(1..=23).contains(&a.hour) {
+                return SolveOutput::err(DijiangError {
+                    room: Some(spec.key),
+                    value: Some(u32::from(a.hour)),
+                    ..DijiangError::simple(DijiangErrorCode::InvalidLockHour)
+                });
+            }
             let max_slots = usize::from(spec.slots);
             if a.a.len() > max_slots || a.b.len() > max_slots || a.a.len() + a.b.len() > 6 {
                 return SolveOutput::err(DijiangError {
@@ -702,7 +711,7 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
             } else {
                 None
             };
-            (ma, mb, a.hour.clamp(1, 23), assist_internal)
+            (ma, mb, a.hour, assist_internal)
         } else {
             (0, 0, 12, None)
         };

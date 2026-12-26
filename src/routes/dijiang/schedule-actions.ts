@@ -6,18 +6,47 @@ import type {
 } from "#lib/domains/dijiang/types";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 
+export function pruneLocksForAssignments(
+  locks: readonly DijiangRoomLock[],
+  assignments: readonly DijiangManualAssignment[],
+): DijiangRoomLock[] {
+  if (assignments.length === 0) return [...locks];
+  const byRoom = new Map(assignments.map((a) => [a.room_key, a]));
+  const out: DijiangRoomLock[] = [];
+  for (const l of locks) {
+    const asgn = byRoom.get(l.room_key);
+    if (!asgn) continue;
+    const lockedA = l.locked_a.filter((id) => asgn.a.includes(id));
+    const lockedB = l.locked_b.filter((id) => asgn.b.includes(id));
+    if (l.hour != null || lockedA.length > 0 || lockedB.length > 0) {
+      out.push({
+        room_key: l.room_key,
+        hour: l.hour,
+        locked_a: lockedA,
+        locked_b: lockedB,
+      });
+    }
+  }
+  return out;
+}
+
 export function toggleOperatorLockInList(
   locks: readonly DijiangRoomLock[],
   roomKey: RoomKey,
   shift: "A" | "B",
   operatorId: OperatorId,
+  assignments?: readonly DijiangManualAssignment[],
 ): DijiangRoomLock[] {
-  const cleaned = locks.map((l) => ({
+  const baseLocks =
+    assignments && assignments.length > 0
+      ? pruneLocksForAssignments(locks, assignments)
+      : locks;
+  const cleaned = baseLocks.map((l) => ({
     ...l,
     locked_a: l.locked_a.filter((id) => id !== operatorId),
     locked_b: l.locked_b.filter((id) => id !== operatorId),
   }));
-  const wasHere = locks.some(
+  const wasHere = baseLocks.some(
     (l) =>
       l.room_key === roomKey &&
       (shift === "A"

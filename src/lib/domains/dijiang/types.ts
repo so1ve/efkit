@@ -292,7 +292,11 @@ export function sanitizeCluePolicy(raw: unknown, fallback: CluePolicy): CluePoli
   };
 }
 
-function roomSlotLimit(roomKey: RoomKey, levels: FacilityLevels): number {
+function roomSlotLimit(
+  roomKey: RoomKey,
+  levels: FacilityLevels,
+  grow?: GrowAllocation,
+): number {
   switch (roomKey) {
     case "control_center":
       return Math.min(levels.center, 3);
@@ -303,6 +307,9 @@ function roomSlotLimit(roomKey: RoomKey, levels: FacilityLevels): number {
     case "manufacture2":
       return levels.mfg2;
     case "growth_chamber":
+      if (grow && grow.crystal + grow.fungus + grow.mineral <= 0) {
+        return 0;
+      }
       return levels.grow;
   }
 }
@@ -336,6 +343,7 @@ export function clampGrowAllocation(
 export function sanitizeLocks(
   raw: unknown,
   levels: FacilityLevels = defaultDijiangConfig().levels,
+  grow?: GrowAllocation,
 ): DijiangRoomLock[] {
   if (!Array.isArray(raw)) return [];
   const out: DijiangRoomLock[] = [];
@@ -350,7 +358,7 @@ export function sanitizeLocks(
     }
     const roomKey = rec.room_key as RoomKey;
     if (seenRooms.has(roomKey)) continue;
-    const maxSlots = roomSlotLimit(roomKey, levels);
+    const maxSlots = roomSlotLimit(roomKey, levels, grow);
     if (maxSlots <= 0) continue;
 
     const hour =
@@ -432,14 +440,16 @@ export function sanitizeDijiangConfig(raw: unknown): DijiangConfig {
     Math.min(base.grow.mineral, maxGrowPlots - rawCrystal - rawFungus),
   );
 
+  const grow: GrowAllocation = {
+    crystal: rawCrystal,
+    fungus: rawFungus,
+    mineral: rawMineral,
+  };
+
   return {
     levels,
     mfg: sanitizeMfg(obj.mfg, base.mfg),
-    grow: {
-      crystal: rawCrystal,
-      fungus: rawFungus,
-      mineral: rawMineral,
-    },
+    grow,
     priority: sanitizePriority(obj.priority, base.priority),
     objective: obj.objective === "weighted" ? "weighted" : "lexicographic",
     weights: {
@@ -450,6 +460,52 @@ export function sanitizeDijiangConfig(raw: unknown): DijiangConfig {
     },
     assist: Boolean(obj.assist),
     cluePolicy: sanitizeCluePolicy(obj.cluePolicy, base.cluePolicy),
-    locks: sanitizeLocks(obj.locks, levels),
+    locks: sanitizeLocks(obj.locks, levels, grow),
   };
+}
+
+export function filterLocksByOwnedOperators(
+  locks: readonly DijiangRoomLock[],
+  ownedIds: ReadonlySet<OperatorId>,
+): DijiangRoomLock[] {
+  const out: DijiangRoomLock[] = [];
+  for (const l of locks) {
+    const lockedA = l.locked_a.filter((id) => ownedIds.has(id));
+    const lockedB = l.locked_b.filter((id) => ownedIds.has(id));
+    if (l.hour != null || lockedA.length > 0 || lockedB.length > 0) {
+      out.push({
+        room_key: l.room_key,
+        hour: l.hour,
+        locked_a: lockedA,
+        locked_b: lockedB,
+      });
+    }
+  }
+  return out;
+}
+
+export function areRoomLocksEqual(
+  a: readonly DijiangRoomLock[],
+  b: readonly DijiangRoomLock[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const la = a[i]!;
+    const lb = b[i]!;
+    if (
+      la.room_key !== lb.room_key ||
+      la.hour !== lb.hour ||
+      la.locked_a.length !== lb.locked_a.length ||
+      la.locked_b.length !== lb.locked_b.length
+    ) {
+      return false;
+    }
+    for (let j = 0; j < la.locked_a.length; j++) {
+      if (la.locked_a[j] !== lb.locked_a[j]) return false;
+    }
+    for (let j = 0; j < la.locked_b.length; j++) {
+      if (la.locked_b[j] !== lb.locked_b[j]) return false;
+    }
+  }
+  return true;
 }

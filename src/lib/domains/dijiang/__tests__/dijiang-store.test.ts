@@ -421,4 +421,120 @@ describe("DijiangStore regressions (D-P0-2, D-P0-3, D-P0-6, D-P1-3, P2 #17)", ()
     expect(rpcLog.length).toBe(1);
     expect(dijiangStore.verifiedDailyOutput).not.toBeNull();
   });
+
+  it("P1-12: computes daily baseline automatically on snipe reload and prunes unowned operator locks before solve", async () => {
+    vi.useFakeTimers();
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { rosterStore } = await import("#lib/stores/roster.svelte");
+    rosterStore.applyMaxedAll();
+
+    const dailyOut = makeSolveOutput({
+      center: {
+        hour: 12,
+        a: [OPERATOR_ID.perlica],
+        b: [],
+        recovery_a: 0,
+        recovery_b: 0,
+        timeline: [],
+        mood_curves: [],
+      },
+      rooms: [
+        {
+          ...makeSolveOutput().rooms[0]!,
+          room_key: "manufacture1",
+          category: "op_exp",
+          hour: 12,
+          a: [OPERATOR_ID.arclight],
+          b: [],
+        },
+      ],
+      production: { ...makeSolveOutput().production, clue_daily: 3.888 },
+    });
+    const snipeOut = makeSolveOutput({
+      center: {
+        hour: 12,
+        a: [OPERATOR_ID.arclight],
+        b: [],
+        recovery_a: 0,
+        recovery_b: 0,
+        timeline: [],
+        mood_curves: [],
+      },
+      rooms: [
+        {
+          ...makeSolveOutput().rooms[0]!,
+          room_key: "manufacture1",
+          category: "op_exp",
+          hour: 16,
+          a: [OPERATOR_ID.perlica],
+          b: [],
+        },
+      ],
+      production: { ...makeSolveOutput().production, clue_daily: 3.5 },
+    });
+
+    autoResolveOutput = (_m, payload) => {
+      const p = payload as { clue_policy?: { snipe_clues?: number[] } };
+      return (p.clue_policy?.snipe_clues?.length ?? 0) > 0 ? snipeOut : dailyOut;
+    };
+
+    // Simulate reload with persisted snipe_clues=[4], baseline=null, and a stale lock on an unowned operator
+    rosterStore.updateEntry(OPERATOR_ID.arclight, { owned: false });
+    dijiangStore.baseline = null;
+    dijiangStore.result = null;
+    dijiangStore.updateConfig((cur) => ({
+      ...cur,
+      cluePolicy: { ...cur.cluePolicy, snipe_clues: [4] },
+      locks: [
+        {
+          room_key: "reception",
+          hour: null,
+          locked_a: [OPERATOR_ID.arclight],
+          locked_b: [],
+        },
+      ],
+    }));
+
+    await dijiangStore.runSolve();
+    flushSync();
+
+    // Stale unowned lock on Arclight was pruned, daily baseline was computed & cached, and sniped result was solved!
+    expect(dijiangStore.config.locks).toEqual([]);
+    expect(rpcLog.length).toBe(2);
+    expect((rpcLog[0]!.payload as { locks: unknown[] }).locks).toEqual([]);
+    expect(
+      (rpcLog[0]!.payload as { clue_policy: { snipe_clues: number[] } }).clue_policy
+        .snipe_clues,
+    ).toEqual([]);
+    expect(
+      (rpcLog[1]!.payload as { clue_policy: { snipe_clues: number[] } }).clue_policy
+        .snipe_clues,
+    ).toEqual([4]);
+    expect(dijiangStore.baseline).toEqual(dailyOut);
+    expect(dijiangStore.result).toEqual(snipeOut);
+
+    // Re-own Arclight, reset baseline=null to simulate reload, and toggle keepOtherRooms=true directly
+    rosterStore.updateEntry(OPERATOR_ID.arclight, { owned: true });
+    dijiangStore.baseline = null;
+    rpcLog.length = 0;
+
+    dijiangStore.runQuickSnipe(dijiangStore.config, true);
+    await vi.advanceTimersByTimeAsync(150);
+    await flushMicrotasks();
+    flushSync();
+
+    // Must solve dailyOut first and lock manufacture1 to dailyOut (Arclight @ 12h), NOT snipeOut (Perlica @ 16h)!
+    expect(rpcLog.length).toBe(2);
+    const snipePayloadLocks = (
+      rpcLog[1]!.payload as {
+        locks: Array<{ room_key: string; hour: number; locked_a: string[] }>;
+      }
+    ).locks;
+    const mfgLock = snipePayloadLocks.find((l) => l.room_key === "manufacture1");
+    expect(mfgLock).toMatchObject({
+      room_key: "manufacture1",
+      hour: 12,
+      locked_a: [OPERATOR_ID.arclight],
+    });
+  });
 });

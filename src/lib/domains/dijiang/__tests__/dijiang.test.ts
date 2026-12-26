@@ -3,13 +3,20 @@ import { sampleMoodCurveAt } from "#lib/domains/dijiang/mood";
 import { parseRiicWebImport } from "#lib/domains/dijiang/riic-import";
 import {
   defaultDijiangConfig,
+  filterLocksByOwnedOperators,
   hasDuplicateRoomLocks,
   sanitizeDijiangConfig,
   type DijiangMoodCurve,
+  type DijiangRoomLock,
   type DijiangSolveOutput,
 } from "#lib/domains/dijiang/types";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
-import { buildManualAssignments } from "../../../../routes/dijiang/schedule-actions";
+import {
+  buildManualAssignments,
+  pruneLocksForAssignments,
+  swapOperatorInAssignments,
+  toggleOperatorLockInList,
+} from "../../../../routes/dijiang/schedule-actions";
 
 describe("dijiang config sanitization, RIIC import & mood sampling", () => {
   it("caps grow plot sum to levels.grow * 3 and deduplicates room/operator locks", () => {
@@ -248,5 +255,100 @@ describe("dijiang config sanitization, RIIC import & mood sampling", () => {
     expect(def.grow.crystal + def.grow.fungus + def.grow.mineral).toBeLessThanOrEqual(
       def.levels.grow * 3,
     );
+  });
+
+  it("P0-7 & P1-12: strips locks on 0-plot GrowthChamber and prunes stale locks on manual swap & roster un-own", () => {
+    // 0-plot GrowthChamber with levels.grow = 3 must ignore stale growth_chamber locks
+    const zeroPlotGrowCfg = sanitizeDijiangConfig({
+      levels: { center: 5, mfg1: 3, mfg2: 3, grow: 3, guest: 3 },
+      grow: { crystal: 0, fungus: 0, mineral: 0 },
+      locks: [
+        {
+          room_key: "growth_chamber",
+          hour: 12,
+          locked_a: [OPERATOR_ID.perlica],
+          locked_b: [],
+        },
+        {
+          room_key: "reception",
+          hour: null,
+          locked_a: [OPERATOR_ID.arclight],
+          locked_b: [],
+        },
+      ],
+    });
+    expect(zeroPlotGrowCfg.locks).toEqual([
+      {
+        room_key: "reception",
+        hour: null,
+        locked_a: [OPERATOR_ID.arclight],
+        locked_b: [],
+      },
+    ]);
+
+    // Manual swap on a fully-locked 3-slot room must prune the swapped-out operator so the swapped-in operator can be locked
+    const initialLocks: DijiangRoomLock[] = [
+      {
+        room_key: "manufacture1",
+        hour: null,
+        locked_a: [OPERATOR_ID.perlica, OPERATOR_ID.arclight, OPERATOR_ID.chen_qianyu],
+        locked_b: [],
+      },
+    ];
+    const assignments = [
+      {
+        room_key: "control_center" as const,
+        hour: 12,
+        a: [],
+        b: [],
+        assist: null,
+      },
+      {
+        room_key: "manufacture1" as const,
+        hour: 12,
+        a: [OPERATOR_ID.perlica, OPERATOR_ID.arclight, OPERATOR_ID.chen_qianyu],
+        b: [],
+        assist: null,
+      },
+    ];
+    const swapped = swapOperatorInAssignments(
+      assignments,
+      "manufacture1",
+      "A",
+      OPERATOR_ID.chen_qianyu,
+      OPERATOR_ID.wulfgard,
+    )!;
+    const prunedAfterSwap = pruneLocksForAssignments(initialLocks, swapped);
+    expect(prunedAfterSwap[0]?.locked_a).toEqual([OPERATOR_ID.perlica, OPERATOR_ID.arclight]);
+
+    const afterLockNew = sanitizeDijiangConfig({
+      locks: toggleOperatorLockInList(
+        prunedAfterSwap,
+        "manufacture1",
+        "A",
+        OPERATOR_ID.wulfgard,
+        swapped,
+      ),
+    }).locks;
+    expect(afterLockNew[0]?.locked_a).toEqual([
+      OPERATOR_ID.perlica,
+      OPERATOR_ID.arclight,
+      OPERATOR_ID.wulfgard,
+    ]);
+
+    // Un-owning an operator filters them out of locks and removes empty lock entries
+    const filteredOwned = filterLocksByOwnedOperators(
+      afterLockNew,
+      new Set([OPERATOR_ID.perlica]),
+    );
+    expect(filteredOwned).toEqual([
+      {
+        room_key: "manufacture1",
+        hour: null,
+        locked_a: [OPERATOR_ID.perlica],
+        locked_b: [],
+      },
+    ]);
+    expect(filterLocksByOwnedOperators(afterLockNew, new Set())).toEqual([]);
   });
 });

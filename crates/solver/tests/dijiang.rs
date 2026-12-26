@@ -1024,3 +1024,182 @@ fn test_mood_curves_half_open_shift_intervals_no_overlap_at_swap() {
     assert_eq!(state_at(a_curve, 12.0), MoodState::Resting);
     assert_eq!(state_at(b_curve, 12.0), MoodState::Working);
 }
+
+#[test]
+fn test_p0_6_evaluate_manual_rejects_cross_shift_and_cross_room_duplicates_and_invalid_hours() {
+    let ops = load_real_operators();
+    let base = default_full_input(ops);
+    let solved = solve(&base);
+    assert!(solved.ok && solved.verified);
+
+    let perlica = OperatorId::Perlica.as_char_id().to_string();
+
+    // 1. Same operator in Shift A and Shift B of the same facility room -> DuplicateLockedOperator
+    let mut same_room_ab = solve_output_to_manual(&base, &solved);
+    for a in &mut same_room_ab.assignments {
+        a.a.clear();
+        a.b.clear();
+    }
+    let mfg1 = same_room_ab
+        .assignments
+        .iter_mut()
+        .find(|a| a.room_key == RoomKey::Manufacture1)
+        .unwrap();
+    mfg1.a = vec![perlica.clone()];
+    mfg1.b = vec![perlica.clone()];
+    let out_same_room = evaluate_manual(&same_room_ab);
+    assert!(!out_same_room.ok);
+    let err_same_room = out_same_room.error.as_ref().unwrap();
+    assert_eq!(
+        err_same_room.code,
+        DijiangErrorCode::DuplicateLockedOperator
+    );
+    assert_eq!(err_same_room.room, Some(RoomKey::Manufacture1));
+    assert_eq!(err_same_room.operator_id.as_deref(), Some(perlica.as_str()));
+
+    // 2. Same operator in Control Center Shift A and Control Center Shift B -> DuplicateLockedOperator
+    let mut center_ab = same_room_ab.clone();
+    for a in &mut center_ab.assignments {
+        a.a.clear();
+        a.b.clear();
+    }
+    let cc = center_ab
+        .assignments
+        .iter_mut()
+        .find(|a| a.room_key == RoomKey::ControlCenter)
+        .unwrap();
+    cc.a = vec![perlica.clone()];
+    cc.b = vec![perlica.clone()];
+    let out_center_ab = evaluate_manual(&center_ab);
+    assert!(!out_center_ab.ok);
+    let err_center_ab = out_center_ab.error.as_ref().unwrap();
+    assert_eq!(
+        err_center_ab.code,
+        DijiangErrorCode::DuplicateLockedOperator
+    );
+    assert_eq!(err_center_ab.room, Some(RoomKey::ControlCenter));
+
+    // 3. Same operator across Control Center and Reception -> DuplicateLockedOperator
+    let mut cross_room = same_room_ab.clone();
+    for a in &mut cross_room.assignments {
+        a.a.clear();
+        a.b.clear();
+    }
+    cross_room
+        .assignments
+        .iter_mut()
+        .find(|a| a.room_key == RoomKey::ControlCenter)
+        .unwrap()
+        .a = vec![perlica.clone()];
+    cross_room
+        .assignments
+        .iter_mut()
+        .find(|a| a.room_key == RoomKey::Reception)
+        .unwrap()
+        .b = vec![perlica.clone()];
+    let out_cross_room = evaluate_manual(&cross_room);
+    assert!(!out_cross_room.ok);
+    let err_cross_room = out_cross_room.error.as_ref().unwrap();
+    assert_eq!(
+        err_cross_room.code,
+        DijiangErrorCode::DuplicateLockedOperator
+    );
+    assert_eq!(err_cross_room.room, Some(RoomKey::Reception));
+
+    // 4. Invalid room hours (0 and 24/25) -> InvalidLockHour instead of silent clamping
+    for bad_hour in [0u8, 24u8, 25u8] {
+        let mut bad_hr_in = solve_output_to_manual(&base, &solved);
+        bad_hr_in
+            .assignments
+            .iter_mut()
+            .find(|a| a.room_key == RoomKey::Manufacture1)
+            .unwrap()
+            .hour = bad_hour;
+        let out_bad_hr = evaluate_manual(&bad_hr_in);
+        assert!(
+            !out_bad_hr.ok,
+            "room hour={bad_hour} must be rejected instead of clamped"
+        );
+        let err_bad_hr = out_bad_hr.error.as_ref().unwrap();
+        assert_eq!(err_bad_hr.code, DijiangErrorCode::InvalidLockHour);
+        assert_eq!(err_bad_hr.room, Some(RoomKey::Manufacture1));
+        assert_eq!(err_bad_hr.value, Some(u32::from(bad_hour)));
+    }
+}
+
+#[test]
+fn test_p0_7_zero_plot_growth_chamber_ignores_stale_locks_without_blacklisting_operators() {
+    let perlica = OperatorId::Perlica.as_char_id().to_string();
+    let single_op = vec![OperatorRosterInput {
+        id: perlica.clone(),
+        owned: true,
+        elite: 4,
+        active_skill_ids: None,
+    }];
+
+    // levels.grow = 3, but grow.total() == 0 -> GrowthChamber is disabled
+    let base_zero_grow = SolveInput {
+        grow: GrowAllocation {
+            crystal: 0,
+            fungus: 0,
+            mineral: 0,
+        },
+        ..default_full_input(single_op)
+    };
+    let unlocked_out = solve(&base_zero_grow);
+    assert!(unlocked_out.ok && unlocked_out.verified);
+
+    let with_stale_grow_lock = SolveInput {
+        locks: vec![RoomLock {
+            room_key: RoomKey::GrowthChamber,
+            hour: Some(12),
+            locked_a: vec![perlica.clone()],
+            locked_b: vec![],
+        }],
+        ..base_zero_grow
+    };
+    let locked_out = solve(&with_stale_grow_lock);
+    assert!(
+        locked_out.ok && locked_out.verified,
+        "stale lock on 0-plot GrowthChamber must be ignored: {:?}",
+        locked_out.error
+    );
+    assert!(
+        (locked_out.production.clue_daily - unlocked_out.production.clue_daily).abs() < 1e-6,
+        "operator locked in 0-plot GrowthChamber must not be blacklisted from active rooms: got {}, expected {}",
+        locked_out.production.clue_daily,
+        unlocked_out.production.clue_daily
+    );
+
+    // Also verify on full 35-operator roster with Clue specialist locked in 0-plot GrowthChamber
+    let full_zero_grow = SolveInput {
+        grow: GrowAllocation::default(),
+        ..default_full_input(load_real_operators())
+    };
+    let full_base_out = solve(&full_zero_grow);
+    let full_stale_lock_out = solve(&SolveInput {
+        locks: vec![RoomLock {
+            room_key: RoomKey::GrowthChamber,
+            hour: None,
+            locked_a: vec![
+                OperatorId::Arclight.as_char_id().to_string(),
+                OperatorId::Perlica.as_char_id().to_string(),
+            ],
+            locked_b: vec![OperatorId::Laevatain.as_char_id().to_string()],
+        }],
+        ..full_zero_grow
+    });
+    assert!(full_stale_lock_out.ok && full_stale_lock_out.verified);
+    assert!(
+        (full_stale_lock_out.production.total_exp_sanity
+            - full_base_out.production.total_exp_sanity)
+            .abs()
+            < 1e-6
+            && (full_stale_lock_out.production.clue_daily - full_base_out.production.clue_daily)
+                .abs()
+                < 1e-6,
+        "stale GrowthChamber locks with grow.total() == 0 must not degrade active production: {:?} vs {:?}",
+        full_stale_lock_out.production,
+        full_base_out.production
+    );
+}

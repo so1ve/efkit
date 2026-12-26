@@ -7,7 +7,9 @@ import { toast } from "svelte-sonner";
 import { createSafeLocalStorageWindow } from "#lib/domains/archive";
 import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
 import {
+  areRoomLocksEqual,
   defaultDijiangConfig,
+  filterLocksByOwnedOperators,
   sanitizeDijiangConfig,
   type DijiangConfig,
   type DijiangManualAssignment,
@@ -245,6 +247,14 @@ class DijiangStore {
       : snapshotClone(this.persisted.current);
     const roster = snapshotClone(rosterStore.roster);
     const solverEntries = profileRosterToSolverEntries(roster, shipCatalog);
+    const ownedSet = new Set(solverEntries.map((entry) => entry.id));
+    cfg.locks = filterLocksByOwnedOperators(cfg.locks, ownedSet);
+    if (!explicitCfg && !areRoomLocksEqual(this.persisted.current.locks, cfg.locks)) {
+      this.persisted.current = sanitizeDijiangConfig({
+        ...snapshotClone(this.persisted.current),
+        locks: cfg.locks,
+      });
+    }
     const ops: OperatorRosterInput[] = solverEntries.map((entry) => ({
       id: entry.id,
       owned: true,
@@ -269,27 +279,67 @@ class DijiangStore {
 
     const seq = ++this.reqSeq;
     const fp = computeDijiangFingerprint(cfg, roster);
+    const dailyCfg: DijiangConfig = {
+      ...cfg,
+      cluePolicy: { ...cfg.cluePolicy, snipe_clues: [] },
+    };
+    const dailyFp = computeDijiangFingerprint(dailyCfg, roster);
     this.workerBusy = true;
     this.solving = true;
     this.inFlightFingerprint = fp;
     this.lastError = null;
 
-    const payload: SolveInput = snapshotClone({
-      operators: ops,
-      levels: cfg.levels,
-      mfg: cfg.mfg,
-      grow: cfg.grow,
-      priority: cfg.priority,
-      objective: cfg.objective,
-      weights: cfg.weights,
-      assist: cfg.assist,
-      clue_policy: cfg.cluePolicy,
-      locks: overrideLocks ?? cfg.locks,
-      max_nodes: 2_000_000,
-    });
-
     const isDailyBaseline = cfg.cluePolicy.snipe_clues.length === 0 && !overrideLocks;
     try {
+      if (
+        cfg.cluePolicy.snipe_clues.length > 0 &&
+        (!this.baseline ||
+          !this.baseline.ok ||
+          !this.baseline.verified ||
+          this.baselineFingerprint !== dailyFp)
+      ) {
+        const dailyPayload: SolveInput = snapshotClone({
+          operators: ops,
+          levels: dailyCfg.levels,
+          mfg: dailyCfg.mfg,
+          grow: dailyCfg.grow,
+          priority: dailyCfg.priority,
+          objective: dailyCfg.objective,
+          weights: dailyCfg.weights,
+          assist: dailyCfg.assist,
+          clue_policy: dailyCfg.cluePolicy,
+          locks: dailyCfg.locks,
+          max_nodes: 2_000_000,
+        });
+        const dailyOut = await rpc.solve(dailyPayload);
+        if (seq !== this.reqSeq) return;
+        if (dailyOut.ok && dailyOut.verified) {
+          this.baseline = dailyOut;
+          this.baselineFingerprint = dailyFp;
+        }
+      }
+
+      const rawLocks =
+        overrideLocks ??
+        (cfg.cluePolicy.snipe_clues.length > 0 && this.keepOtherRooms && this.baseline
+          ? buildKeepOtherLocks(this.baseline)
+          : cfg.locks);
+      const effectiveLocks = filterLocksByOwnedOperators(rawLocks, ownedSet);
+
+      const payload: SolveInput = snapshotClone({
+        operators: ops,
+        levels: cfg.levels,
+        mfg: cfg.mfg,
+        grow: cfg.grow,
+        priority: cfg.priority,
+        objective: cfg.objective,
+        weights: cfg.weights,
+        assist: cfg.assist,
+        clue_policy: cfg.cluePolicy,
+        locks: effectiveLocks,
+        max_nodes: 2_000_000,
+      });
+
       const output = await rpc.solve(payload);
       if (seq !== this.reqSeq) return;
       if (!output.ok) {
@@ -420,8 +470,19 @@ class DijiangStore {
       return;
     }
 
-    const baseForLock = this.baseline ?? this.result;
-    const locksToUse = nextKeep ? buildKeepOtherLocks(baseForLock) : undefined;
+    const dailyCfg: DijiangConfig = {
+      ...snapshotCfg,
+      cluePolicy: { ...snapshotCfg.cluePolicy, snipe_clues: [] },
+    };
+    const dailyFp = computeDijiangFingerprint(dailyCfg, rosterStore.roster);
+    const hasValidDailyBaseline = Boolean(
+      this.baseline &&
+        this.baseline.ok &&
+        this.baseline.verified &&
+        this.baselineFingerprint === dailyFp,
+    );
+    const locksToUse =
+      nextKeep && hasValidDailyBaseline ? buildKeepOtherLocks(this.baseline) : undefined;
     this.snipeTimer = setTimeout(() => {
       this.snipeTimer = null;
       void this.runSolve(snapshotCfg, locksToUse);

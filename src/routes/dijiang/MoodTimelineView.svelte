@@ -127,12 +127,12 @@
           <text x={xOf(hr)} y={height - 10} text-anchor="middle" font-size="10" fill="var(--ink-muted)">{hr}h</text>
         {/each}
         <line x1={xOf(active.hour)} y1={padT} x2={xOf(active.hour)} y2={height - padB} stroke="var(--accent)" stroke-dasharray="4 3" stroke-width="1.5" />
-        {#each active.curves as curve, idx (curve.operator_id)}
+        {#each active.curves as curve, idx (`${curve.operator_id}-${curve.shift}`)}
           <path d={buildPath(curve)} fill="none" stroke={LINE_COLORS[idx % LINE_COLORS.length]} stroke-width="2" />
         {/each}
         {#if hoverHour !== null}
           <line x1={xOf(hoverHour)} y1={padT} x2={xOf(hoverHour)} y2={height - padB} stroke="var(--ink-muted)" stroke-width="1" />
-          {#each active.curves as curve, idx (curve.operator_id)}
+          {#each active.curves as curve, idx (`${curve.operator_id}-${curve.shift}`)}
             {const pt = $derived(sampleMoodCurveAt(curve, hoverHour))}
             <circle cx={xOf(hoverHour)} cy={yOf(pt.mood)} r="3.5" fill={LINE_COLORS[idx % LINE_COLORS.length]}>
               <title>{OPERATOR_META[curve.operator_id].name} {hoverHour.toFixed(2)}h {Math.round(pt.mood * 100)}% {formatMoodState(pt.state)}</title>
@@ -142,7 +142,7 @@
       </svg>
 
       <div class="mt-curve-legend">
-        {#each active.curves as curve, idx (curve.operator_id)}
+        {#each active.curves as curve, idx (`${curve.operator_id}-${curve.shift}`)}
           {const pt = $derived(hoverHour !== null ? sampleMoodCurveAt(curve, hoverHour) : null)}
           <div
             class="mt-curve-chip tabular-nums"

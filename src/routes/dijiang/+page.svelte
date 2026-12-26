@@ -3,11 +3,13 @@
   import { toast } from "svelte-sonner";
   import BottomSheet from "#lib/components/ui/BottomSheet.svelte";
   import { getShipCatalog } from "#lib/domains/dijiang/catalog";
-  import type {
-    CluePolicy,
-    ClueSnipeMode,
-    DijiangConfig,
-    RoomKey,
+  import {
+    areRoomLocksEqual,
+    filterLocksByOwnedOperators,
+    type CluePolicy,
+    type ClueSnipeMode,
+    type DijiangConfig,
+    type RoomKey,
   } from "#lib/domains/dijiang/types";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
@@ -32,6 +34,7 @@
   import RosterDrawer from "./RosterDrawer.svelte";
   import {
     buildManualAssignments,
+    pruneLocksForAssignments,
     swapOperatorInAssignments,
     toggleHourLockInList,
     toggleOperatorLockInList,
@@ -96,10 +99,27 @@
   );
   const plannerSummary = $derived(plannerReady ? plannerStore.computeSummary() : null);
 
+  $effect(() => {
+    const pruned = filterLocksByOwnedOperators(config.locks, ownedSet);
+    if (!areRoomLocksEqual(config.locks, pruned)) {
+      dijiangStore.updateConfig((prev) => ({
+        ...prev,
+        locks: filterLocksByOwnedOperators(prev.locks, ownedSet),
+      }));
+    }
+  });
+
   function toggleOpLock(roomKey: RoomKey, shift: "A" | "B", operatorId: OperatorId) {
+    const currentAssignments = buildManualAssignments(result);
     dijiangStore.updateConfig((prev) => ({
       ...prev,
-      locks: toggleOperatorLockInList(prev.locks, roomKey, shift, operatorId),
+      locks: toggleOperatorLockInList(
+        prev.locks,
+        roomKey,
+        shift,
+        operatorId,
+        currentAssignments,
+      ),
     }));
   }
 
@@ -125,7 +145,16 @@
       oldOperatorId,
       newOperatorId,
     );
-    if (next) void dijiangStore.runManualEvaluate(next);
+    if (next) {
+      const prunedLocks = pruneLocksForAssignments(config.locks, next);
+      if (!areRoomLocksEqual(config.locks, prunedLocks)) {
+        dijiangStore.updateConfig((prev) => ({
+          ...prev,
+          locks: pruneLocksForAssignments(prev.locks, next),
+        }));
+      }
+      void dijiangStore.runManualEvaluate(next);
+    }
   }
 
   function applySnipePatch(patch: Partial<CluePolicy>, nextKeep = dijiangStore.keepOtherRooms) {

@@ -86,13 +86,26 @@
       {/if}
       <SegmentedControl
         fullWidth
-        value={config.cluePolicy.mode === "custom" ? "balanced16" : config.cluePolicy.mode}
+        value={config.cluePolicy.mode}
         ariaLabel="日常线索策略"
-        options={[{ value: "balanced16", label: "1-6 均衡" }, { value: "balanced17", label: "1-7 均衡" }]}
+        options={[
+          { value: "balanced16", label: "1-6 均衡" },
+          { value: "balanced17", label: "1-7 均衡" },
+          { value: "custom", label: "自定权重" },
+        ]}
         onchange={(mode) =>
           dijiangStore.updateConfig((p) => ({
             ...p,
-            cluePolicy: { ...p.cluePolicy, mode, weights: mode === "balanced16" ? [1, 1, 1, 1, 1, 1, 0] : [1, 1, 1, 1, 1, 1, 1] },
+            cluePolicy: {
+              ...p.cluePolicy,
+              mode,
+              weights:
+                mode === "balanced16"
+                  ? [1, 1, 1, 1, 1, 1, 0]
+                  : mode === "balanced17"
+                    ? [1, 1, 1, 1, 1, 1, 1]
+                    : p.cluePolicy.weights,
+            },
           }))}
       />
       <SegmentedControl

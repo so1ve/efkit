@@ -212,6 +212,7 @@ fn parse_locks(
     ops: &[ResolvedOperator],
     locks: &[RoomLock],
     levels: FacilityLevels,
+    grow: GrowAllocation,
 ) -> Result<(FxHashMap<RoomKey, ParsedLock>, u64), DijiangError> {
     let id_to_idx = build_op_index_map(ops);
     let mut map: FxHashMap<RoomKey, ParsedLock> = FxHashMap::default();
@@ -224,7 +225,13 @@ fn parse_locks(
             RoomKey::Reception => levels.guest,
             RoomKey::Manufacture1 => levels.mfg1,
             RoomKey::Manufacture2 => levels.mfg2,
-            RoomKey::GrowthChamber => levels.grow,
+            RoomKey::GrowthChamber => {
+                if levels.grow == 0 || grow.total() == 0 {
+                    0
+                } else {
+                    levels.grow
+                }
+            }
         }
     };
 
@@ -481,7 +488,7 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
         return SolveOutput::err(err);
     }
 
-    let (locks, global_locked) = match parse_locks(&ops, &input.locks, input.levels) {
+    let (locks, global_locked) = match parse_locks(&ops, &input.locks, input.levels, input.grow) {
         Ok(v) => v,
         Err(e) => return SolveOutput::err(e),
     };
