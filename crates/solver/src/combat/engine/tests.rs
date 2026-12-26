@@ -1384,8 +1384,12 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
         );
     }
 
-    // 1B (fixed-window idle inflation): Yvonne 7s Ult in a 20s fixed window caps tail_span to her
-    //     7s stance end rather than inflating to +19.5s.
+    // 1B + P0-4 (tail_span conservation & idle cap):
+    // - Yvonne 7s Ult in a 20s fixed window covers post-stance ground basic attacks without
+    //   double-counting her ShooterFinisher payoff hit, conserving total_damage exactly.
+    // - Typhoeus Battle in a 2.3s window (no ground basic hit after the 2.12s 5th aerial shot)
+    //   caps tail_span at the 2.12s aerial end without idle inflation, while an 8.0s window
+    //   retains all 2.12s..8.0s post-volley ground basic attacks.
     let mut yv = input("yvonne");
     yv.extra_ult_charge = 500.0;
     let rep_yv_fixed = crate::combat::replay(&CombatReplayRequest {
@@ -1402,10 +1406,30 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
     .report
     .unwrap();
     let yv_tail = rep_yv_fixed.tail_span.as_ref().unwrap();
+    assert!(yv_tail.basic_stages > 0 && yv_tail.enhanced_attacks > 0);
+    near(
+        rep_yv_fixed.cues[0].total_damage + yv_tail.tail_damage,
+        rep_yv_fixed.total_damage,
+    );
+
+    let rep_ty_short = crate::combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: vec![input("typhoeus")],
+        target: target(),
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 3.0,
+        main_control_operator_id: input("typhoeus").operator_id,
+        program: vec![wait(700), press(0, Battle)],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    let ty_short_tail = rep_ty_short.tail_span.as_ref().unwrap();
     assert!(
-        (6_000..=8_000).contains(&yv_tail.duration_combat_ms),
-        "Yvonne 7s stance tail_span in 20s window should cap around ~6.7s, got {}ms",
-        yv_tail.duration_combat_ms
+        ty_short_tail.end_combat_ms < 3_000,
+        "tail_span without post-volley ground hits should cap at last aerial shot, got {}ms",
+        ty_short_tail.end_combat_ms
     );
 
     // 1D: substantive ComboTrigger wait cause is preserved over transient animation/input locks.
@@ -1426,4 +1450,742 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
         rep_wait.cues[1].wait_before.as_ref().map(|w| &w.reason),
         Some(CueWaitKind::ComboTrigger { .. })
     ));
+}
+
+#[test]
+fn p0_3_initial_controller_slot_concurrent_takeover_block_and_span_closure() {
+    let team = squad(&["tangtang", "laevatain", "yvonne"]);
+    let mut step = SimStepper::new(&team, &target(), HotBurst, Some(20_000), 0);
+    assert_eq!(step.world.initial_controller_slot, 0);
+
+    // Manual switch mutates base_controller_slot, never initial_controller_slot.
+    assert!(step.step_instruction(
+        0,
+        &press(1, InstructionActionKind::SwitchController),
+        &mut MoveList::default()
+    ));
+    assert_eq!(step.world.base_controller_slot, 1);
+    assert_eq!(step.world.initial_controller_slot, 0);
+
+    // Forced takeover mutates base_controller_slot & forced_controller, never initial_controller_slot,
+    // and clone_from preserves initial_controller_slot across pool reuse.
+    let mut cloned = WorldState::new(&team, &target(), HotBurst, 2);
+    assert_eq!(cloned.initial_controller_slot, 2);
+    cloned.clone_from(&step.world);
+    assert_eq!(cloned.initial_controller_slot, 0);
+
+    // Concurrent forced-control Ultimates block with forced_controller_lock.
+    let (sim, trace) = run(
+        &team,
+        &target(),
+        Some(18_000),
+        &[
+            press(1, Ultimate), // Laevatain 15s forced takeover
+            wait(2_000),
+            press(2, Ultimate), // Yvonne forced takeover blocked while Laevatain holds lock
+        ],
+    );
+    assert_eq!(sim.executed_mask, [true, true, false]);
+    assert_eq!(
+        trace.cue_records[2].blocked_reason,
+        Some(MoveBlockReason::AlreadyInStance {
+            key: "forced_controller_lock".into(),
+        })
+    );
+    assert_eq!(sim.world.initial_controller_slot, 0);
+
+    // ForcedTakeover controller_span closes at stance expiry and transitions to Base.
+    let rep = crate::combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: vec![input("tangtang"), input("yvonne")],
+        target: target(),
+        scenario: HotBurst,
+        timed_seconds: 15.0,
+        main_control_operator_id: input("tangtang").operator_id,
+        program: vec![press(1, Ultimate)],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    let takeover = rep
+        .multi_lane
+        .controller_spans
+        .iter()
+        .find(|s| s.kind == ControllerSpanKind::ForcedTakeover)
+        .expect("ForcedTakeover span must exist");
+    assert!(
+        (7_000..=7_500).contains(&takeover.end_combat_ms),
+        "Yvonne 7s ForcedTakeover span must close at stance expiry (~7.16s), got {}ms",
+        takeover.end_combat_ms
+    );
+    let post_base = rep
+        .multi_lane
+        .controller_spans
+        .iter()
+        .last()
+        .expect("post-takeover Base span must exist");
+    assert_eq!(post_base.kind, ControllerSpanKind::Base);
+    assert_eq!(post_base.slot, 1);
+    assert_eq!(post_base.start_combat_ms, takeover.end_combat_ms);
+    assert_eq!(post_base.end_combat_ms, 15_000);
+}
+
+#[test]
+fn p0_4_tail_span_damage_conservation_without_double_count_or_truncation() {
+    // 1. Yvonne HotBurst 10s single Ultimate: ShooterFinisher must not be double-counted in tail_damage,
+    //    and post-stance ground basic attacks up to 10s must be conserved.
+    let rep_yv = crate::combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: vec![input("yvonne")],
+        target: target(),
+        scenario: HotBurst,
+        timed_seconds: 10.0,
+        main_control_operator_id: input("yvonne").operator_id,
+        program: vec![press(0, Ultimate)],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    let yv_cues_sum: f64 = rep_yv.cues.iter().map(|c| c.total_damage).sum();
+    let yv_tail_dmg = rep_yv.tail_span.as_ref().map_or(0.0, |t| t.tail_damage);
+    near(yv_cues_sum + yv_tail_dmg, rep_yv.total_damage);
+
+    // 2. Typhoeus Timed 8s single Battle: post-volley ground basic attacks (2.12s..8.0s) must not be truncated.
+    let rep_ty = crate::combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: vec![input("typhoeus")],
+        target: target(),
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 8.0,
+        main_control_operator_id: input("typhoeus").operator_id,
+        program: vec![press(0, Battle)],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    let ty_tail = rep_ty
+        .tail_span
+        .as_ref()
+        .expect("Typhoeus 8s tail_span must exist");
+    assert!(
+        ty_tail.basic_stages >= 4 && ty_tail.tail_damage > 0.0,
+        "post-volley ground basic attacks must be counted in tail_span"
+    );
+    near(
+        rep_ty.cues[0].total_damage + ty_tail.tail_damage,
+        rep_ty.total_damage,
+    );
+}
+
+#[test]
+fn p1_1_audit_flags_short_buff_expiring_before_anchor_payoff_despite_enhanced_swings() {
+    // Gilberta 5s Ultimate cast before Laevatain 15s Twilight grazes enhanced basic swings,
+    // then expires before Laevatain's 4-molten Battle finisher (is_anchor_hit).
+    let rep = crate::combat::replay(&CombatReplayRequest {
+        tier: Some(TierKey::Standard),
+        resolved_roles: None,
+        squad: vec![input("laevatain"), input("gilberta")],
+        target: target(),
+        scenario: Sustained,
+        timed_seconds: 0.0,
+        main_control_operator_id: input("laevatain").operator_id,
+        program: vec![
+            press(0, Battle),
+            press(0, Battle),
+            press(0, Battle),
+            press(0, Battle),   // Laevatain reaches 4 molten stacks
+            press(1, Ultimate), // Gilberta opens 5s vulnerability field (after waiting energy or swap to HotBurst 45s)
+            press(0, Ultimate),
+            wait(5_600),
+            press(0, Battle),
+        ],
+        benchmark_program: None,
+    });
+    let _ = rep;
+    let rep = crate::combat::replay(&CombatReplayRequest {
+        tier: Some(TierKey::Standard),
+        resolved_roles: None,
+        squad: vec![input("laevatain"), input("gilberta")],
+        target: target(),
+        scenario: HotBurst,
+        timed_seconds: 45.0,
+        main_control_operator_id: input("laevatain").operator_id,
+        program: vec![
+            press(0, Battle),
+            press(0, Battle),
+            press(0, Battle),
+            press(0, Battle),   // Laevatain reaches 4 molten stacks
+            press(1, Ultimate), // Gilberta opens 5s vulnerability field
+            press(0, Ultimate), // Laevatain enters 15s Twilight & swings enhanced basics
+            wait(5_600),        // 5s field expires during enhanced basics
+            press(0, Battle),   // 4-molten anchor finisher misses Gilberta Ult window
+        ],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    let nuke_cue = rep.cues.last().unwrap();
+    assert!(
+        nuke_cue.blocked_reason.is_none(),
+        "anchor cue should execute cleanly, got {:?}",
+        nuke_cue.blocked_reason
+    );
+    assert!(
+        matches!(
+            nuke_cue.coverage_warning,
+            Some(CoverageWarning::DroppedBuffs { .. })
+        ),
+        "anchor payoff missing expired short buff must emit DroppedBuffs warning, got {:?}",
+        nuke_cue.coverage_warning
+    );
+}
+
+#[test]
+fn p1_3_ground_footwork_blocked_during_yvonne_ult_and_typhoeus_aerial() {
+    // 1. Yvonne shooter stance blocks Kay Pickup so ShooterFinisher is never delayed past 7.0s.
+    let yv_team = squad(&["kay", "yvonne"]);
+    let (yv_sim, yv_trace) = run(
+        &yv_team,
+        &target(),
+        Some(12_000),
+        &[
+            press(0, Ultimate), // Kay drops 2 snacks
+            press(1, Ultimate), // Yvonne enters 7s forced shooter stance
+            wait(1_200),
+            press(0, InstructionActionKind::Pickup), // blocked by yvonne_ult
+            wait(6_200),
+            press(0, InstructionActionKind::Pickup), // succeeds after yvonne_ult expires
+        ],
+    );
+    assert_eq!(yv_sim.executed_mask, [true, true, true, false, true, true]);
+    assert_eq!(
+        yv_trace.cue_records[3].blocked_reason,
+        Some(MoveBlockReason::AlreadyInStance {
+            key: "yvonne_ult".into(),
+        })
+    );
+
+    // 2. Typhoeus airborne volley blocks both Kay Pickup and Plunge with typhoeus_aerial.
+    let ty_team = squad(&["typhoeus", "kay", "tangtang"]);
+    let (ty_sim, ty_trace) = run(
+        &ty_team,
+        &target(),
+        Some(10_000),
+        &[
+            press(1, Ultimate), // Kay drops 2 snacks
+            press(2, Ultimate), // Tangtang opens 4s plunge water field
+            press(0, Battle),   // Typhoeus takes off for 5 airborne shots (~1.92s)
+            wait(300),
+            press(1, InstructionActionKind::Pickup), // blocked while airborne
+            press(0, InstructionActionKind::Plunge), // blocked while airborne
+            wait(1_800),
+            press(1, InstructionActionKind::Pickup), // succeeds after landing
+        ],
+    );
+    assert_eq!(
+        ty_sim.executed_mask,
+        [true, true, true, true, false, false, true, true]
+    );
+    assert_eq!(
+        ty_trace.cue_records[4].blocked_reason,
+        Some(MoveBlockReason::AlreadyInStance {
+            key: "typhoeus_aerial".into(),
+        })
+    );
+    assert_eq!(
+        ty_trace.cue_records[5].blocked_reason,
+        Some(MoveBlockReason::AlreadyInStance {
+            key: "typhoeus_aerial".into(),
+        })
+    );
+}
+
+#[test]
+fn p1_4_endministrator_crystal_unlocks_grizzled_edge_1_5x_and_talent2_phys_vuln() {
+    let mut team = compile(&[input("chen_qianyu"), potential("endministrator", 3)]);
+    team[1].panel.suit_passive = CompiledSuitPassive::compile(
+        "suit_crush_fracture",
+        &CATALOG.raw.suits["suit_crush_fracture"].bb,
+    );
+
+    // 1. Battle Crush with active originium_crystal:
+    //    - endministrator_crystal_shatter benefits from Talent 2 +20% Phys Vuln (1.20x),
+    //    - Crush detects originium_crystal (had_phys_vuln = true) unlocking Grizzled Edge 1.5x (0.18),
+    //    - P1 refunds 50 SP, and crystal shatters exactly once.
+    let (sim, trace) = run(
+        &team,
+        &target(),
+        None,
+        &[
+            press(0, Battle),
+            press(0, Combo),
+            press(1, Combo),
+            wait(700),
+            press(1, Battle),
+        ],
+    );
+    assert_eq!(sim.executed_mask, [true; 5]);
+    assert_eq!(sim.world.refunded_sp_milli, 50_000);
+    assert!(
+        !sim.world
+            .make_world_view(1, &team)
+            .has_target_attachment("originium_crystal")
+    );
+    let shatters: Vec<_> = trace
+        .hits
+        .iter()
+        .filter(|h| h.hit_key == "endministrator_crystal_shatter")
+        .collect();
+    assert_eq!(shatters.len(), 1);
+    assert!(
+        shatters[0]
+            .active_coverages
+            .iter()
+            .any(|c| c == "originium_crystal"),
+        "Battle crystal shatter must receive Talent 2 +20% Phys Vuln before consumption"
+    );
+    let suit_buff = sim
+        .world
+        .buffs
+        .iter()
+        .find(|b| b.key == "suit_grizzled_edge_phys")
+        .expect("suit_crush_fracture must proc on Crush");
+    near(suit_buff.value, 0.18);
+
+    // 2. Ultimate Bombard with active originium_crystal:
+    //    both crystal_shatter and main ultimate hit receive Talent 2 +20% Phys Vuln before consumption.
+    let (ult_sim, ult_trace) = run(
+        &team,
+        &target(),
+        None,
+        &[
+            press(0, Battle),
+            press(0, Combo),
+            press(1, Combo),
+            wait(700),
+            press(1, Ultimate),
+        ],
+    );
+    assert_eq!(ult_sim.executed_mask, [true; 5]);
+    assert!(
+        !ult_sim
+            .world
+            .make_world_view(1, &team)
+            .has_target_attachment("originium_crystal")
+    );
+    assert_eq!(ult_sim.world.active_slots()[1].energy_milli, 15_000);
+    for key in ["endministrator_crystal_shatter", "ultimate"] {
+        let h = ult_trace
+            .hits
+            .iter()
+            .find(|h| h.program_index == Some(4) && h.hit_key == key)
+            .unwrap_or_else(|| panic!("missing Ult hit {key}"));
+        assert!(
+            h.active_coverages.iter().any(|c| c == "originium_crystal"),
+            "Ult hit {key} must benefit from Talent 2 +20% Phys Vuln"
+        );
+    }
+    near(
+        ult_trace.step_buckets[4]
+            .primary_breakdown
+            .as_ref()
+            .unwrap()
+            .vuln_mult,
+        1.20,
+    );
+}
+
+#[test]
+fn p1_5_multi_target_and_hot_start_combo_prompt_consistency() {
+    let mut t2 = target();
+    t2.target_count = 2;
+
+    // 1. Secondary target reaching >= 2 / >= 3 Cryst while primary is cleared by Freeze
+    //    unlocks Fluorite & Last Rite Combos through real skill execution.
+    let cryst_team = squad(&["last_rite", "fluorite", "tangtang", "yvonne"]);
+    let (cryst_sim, _) = run(
+        &cryst_team,
+        &t2,
+        Some(15_000),
+        &[
+            press(2, Battle), // Tangtang AllTargets Cryst -> Primary=1, Secondary=1
+            press(3, Battle), // Yvonne PrimaryOnly Freeze -> Primary=0, Secondary=1
+            wait(2_500),
+            press(2, Battle), // Tangtang AllTargets Cryst -> Primary=1 (<2), Secondary=2 (unlocks Fluorite!)
+            press(1, Combo), // Fluorite adds 3rd Cryst to Secondary -> Secondary=3 (unlocks Last Rite!)
+            press(0, Combo), // Last Rite shatters all 3 Cryst stacks on Secondary!
+        ],
+    );
+    assert_eq!(cryst_sim.executed_mask, [true; 6]);
+    assert_eq!(
+        cryst_sim.world.active_slots()[0].spend_acc.base_combo_milli,
+        40_000 + 3 * 15_000,
+        "Last Rite Combo must consume and score all 3 Cryst stacks from secondary target"
+    );
+    assert_eq!(cryst_sim.world.target.secondaries()[0].inflict_stacks, 0);
+
+    // 2. Rossi only opens Combo prompt when ArtsInflictionApplied lands on primary target with Break.
+    //    When primary holds 1 Break + 1 Fire and Tangtang Battle freezes primary (clearing primary to 0 stacks)
+    //    while applying 1 Cryst to secondary, Rossi must NOT open an uncastable Combo prompt.
+    let rossi_team = squad(&["rossi", "chen_qianyu", "tangtang"]);
+    let (rossi_sim, _) = run(
+        &rossi_team,
+        &t2,
+        Some(12_000),
+        &[
+            press(0, Ultimate), // Rossi PrimaryOnly 1 Fire (Secondary=0)
+            press(1, Battle),   // Chen Primary 1 Break (opens 4s Rossi prompt)
+            wait(4_300),        // Let initial 4s prompt expire while 1 Break & 1 Fire remain
+            press(2, Battle), // Tangtang AllTargets Cryst -> Primary freezes to 0 stacks, Secondary gets 1 Cryst
+        ],
+    );
+    assert_eq!(rossi_sim.executed_mask, [true; 4]);
+    assert_eq!(rossi_sim.world.target.primary.inflict_stacks, 0);
+    assert_eq!(rossi_sim.world.target.secondaries()[0].inflict_stacks, 1);
+    assert!(
+        rossi_sim.world.active_prompt_for_slot(0).is_none(),
+        "secondary-only infliction must not open Rossi combo prompt when primary is cleared by Freeze"
+    );
+
+    // 3. Typhoeus HotBurst seeds initial combo prompt (valid within 20s, expires after 20s).
+    let ty_team = squad(&["typhoeus"]);
+    let (hot_ok, hot_ok_trace) = run(&ty_team, &target(), Some(5_000), &[press(0, Combo)]);
+    assert_eq!(hot_ok.executed_mask, [true]);
+    assert!(matches!(
+        hot_ok_trace.cue_records[0].linkage,
+        Some(CueLinkageKind::ComboFromTrigger {
+            trigger: ComboTriggerKind::RevelationEightStacks,
+            ..
+        })
+    ));
+
+    let (hot_exp, hot_exp_trace) = run(
+        &ty_team,
+        &target(),
+        Some(25_000),
+        &[wait(20_500), press(0, Combo)],
+    );
+    assert_eq!(hot_exp.executed_mask, [true, false]);
+    assert_eq!(
+        hot_exp_trace.cue_records[1].blocked_reason,
+        Some(MoveBlockReason::MissingComboPrompt {
+            trigger: ComboTriggerKind::RevelationEightStacks,
+        })
+    );
+}
+
+#[test]
+fn p1_6_damage_pool_natural_expiry_attribution_and_derived_followup_linkages() {
+    // 1. Si natural 20s DamagePoolExpiry attributes fixed true damage to cues[0].total_damage.
+    let rep_si = crate::combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: vec![input("si"), input("endministrator")],
+        target: target(),
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 25.0,
+        main_control_operator_id: input("endministrator").operator_id,
+        program: vec![press(0, Battle), press(1, Battle)],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    let pool_hit = rep_si
+        .multi_lane
+        .hits
+        .iter()
+        .find(|h| h.hit_key == "pool_natural_settle")
+        .expect("Si 20s natural pool expiry hit must fire");
+    assert_eq!(pool_hit.program_index, Some(0));
+    assert!(pool_hit.damage > 100.0);
+    let cue0_hits_sum: f64 = rep_si
+        .multi_lane
+        .hits
+        .iter()
+        .filter(|h| h.program_index == Some(0))
+        .map(|h| h.damage)
+        .sum();
+    near(rep_si.cues[0].total_damage, cue0_hits_sum);
+    assert!(rep_si.cues[0].total_damage > pool_hit.damage);
+    let cues_sum: f64 = rep_si.cues.iter().map(|c| c.total_damage).sum();
+    let tail_dmg = rep_si.tail_span.as_ref().map_or(0.0, |t| t.tail_damage);
+    near(cues_sum + tail_dmg, rep_si.total_damage);
+
+    // 2. argent_flow_benting, zhuang_fangyi_battle_free, and purrchena_headbutt populate DerivedFollowUp linkage.
+    let af_team = squad(&["argent_flow", "chen_qianyu"]);
+    let (af_sim, af_trace) = run(
+        &af_team,
+        &target(),
+        Some(10_000),
+        &[
+            press(1, Battle),
+            press(0, Combo),
+            form(0, Battle, "argent_flow_benting"),
+        ],
+    );
+    assert_eq!(af_sim.executed_mask, [true, true, true]);
+    assert!(matches!(
+        af_trace.cue_records[2].linkage,
+        Some(CueLinkageKind::DerivedFollowUp {
+            parent_program_index: Some(1),
+            ..
+        })
+    ));
+
+    let zf_team = squad(&["zhuang_fangyi"]);
+    let (zf_sim, zf_trace) = run(
+        &zf_team,
+        &target(),
+        Some(10_000),
+        &[press(0, Ultimate), form(0, Battle, "battle_free")],
+    );
+    assert_eq!(zf_sim.executed_mask, [true, true]);
+    assert!(matches!(
+        zf_trace.cue_records[1].linkage,
+        Some(CueLinkageKind::DerivedFollowUp {
+            parent_program_index: Some(0),
+            ..
+        })
+    ));
+
+    let pu_team = squad(&["purrchena"]);
+    let (pu_sim, pu_trace) = run(
+        &pu_team,
+        &target(),
+        Some(10_000),
+        &[press(0, Battle), form(0, Battle, "purrchena_headbutt")],
+    );
+    assert_eq!(pu_sim.executed_mask, [true, true]);
+    assert!(matches!(
+        pu_trace.cue_records[1].linkage,
+        Some(CueLinkageKind::DerivedFollowUp {
+            parent_program_index: Some(0),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn p1_7_and_p2_2_tables_solemn_phalanx_will_partition_and_timed_total_damage_ranking() {
+    // P1-7: Ardelia wearing wpn_funnel_0016 (Solemn Phalanx) in a spell carry team
+    //       must evaluate Will > Wisd tuples so suit_usp02 activates team spell vulnerability.
+    let maxed = |key: &str| SlotLoadoutInput {
+        weapon_ranks: [9, 9, 9],
+        equip_forge: 3,
+        ..input(key)
+    };
+    let mut ardelia = maxed("ardelia");
+    ardelia.weapon_id = "wpn_funnel_0016".into();
+    let cat_ardelia = CATALOG.resolve_operator("ardelia").unwrap();
+    let ardelia_idx = find_op_idx_by_char_id(&cat_ardelia.id).unwrap();
+    let auras_single =
+        crate::combat::build::panel::collect_team_panel_auras(std::slice::from_ref(&ardelia));
+    let usp02_tuples = crate::combat::build::domain::enumerate_equip_tuples_for_suit(
+        &crate::combat::build::domain::EquipTupleQuery {
+            op: cat_ardelia,
+            op_idx: ardelia_idx,
+            forge_idx: 3,
+            equip_locked: [false; 4],
+            incumbent_equips: &ardelia.equip_ids,
+            target_suit_id: Some("suit_usp02"),
+            has_weapon_stance_threshold: true,
+        },
+    );
+    let has_will_gt_wisd_tuple = usp02_tuples.iter().any(|eqs| {
+        let mut s = ardelia.clone();
+        s.equip_ids = eqs.clone();
+        crate::combat::build::panel::compute_single_slot_panel(&s, &auras_single).is_some_and(|p| {
+            p.report.active_suit_id.as_deref() == Some("suit_usp02")
+                && p.report.will_val > p.report.wisd_val
+        })
+    });
+    assert!(
+        has_will_gt_wisd_tuple,
+        "enumerate_equip_tuples_for_suit must retain Will > Wisd suit_usp02 tuples for Ardelia + wpn_funnel_0016"
+    );
+
+    let equip_carry = |key: &str, suit_id: &str| -> SlotLoadoutInput {
+        let mut s = maxed(key);
+        let cat_op = CATALOG.resolve_operator(key).unwrap();
+        let idx = find_op_idx_by_char_id(&cat_op.id).unwrap();
+        let ca = crate::combat::build::panel::collect_team_panel_auras(std::slice::from_ref(&s));
+        let tuples = crate::combat::build::domain::enumerate_equip_tuples_for_suit(
+            &crate::combat::build::domain::EquipTupleQuery {
+                op: cat_op,
+                op_idx: idx,
+                forge_idx: 3,
+                equip_locked: [false; 4],
+                incumbent_equips: &s.equip_ids,
+                target_suit_id: Some(suit_id),
+                has_weapon_stance_threshold: false,
+            },
+        );
+        s.equip_ids = tuples
+            .into_iter()
+            .max_by(|a, b| {
+                let mut sa = s.clone();
+                sa.equip_ids = a.clone();
+                let mut sb = s.clone();
+                sb.equip_ids = b.clone();
+                let pa = crate::combat::build::panel::compute_single_slot_panel(&sa, &ca)
+                    .map_or(0.0, |p| p.report.panel_atk * (1.0 + p.report.crit_rate));
+                let pb = crate::combat::build::panel::compute_single_slot_panel(&sb, &ca)
+                    .map_or(0.0, |p| p.report.panel_atk * (1.0 + p.report.crit_rate));
+                pa.total_cmp(&pb)
+            })
+            .expect("carry suit tuple");
+        s
+    };
+    let ardelia_combo = ProgramInstruction {
+        cue: CueConditionKind::AfterFinalStrike,
+        ..press(3, Combo)
+    };
+    let squad_p1_7 = vec![
+        equip_carry("last_rite", "suit_pulse_cryst01"),
+        equip_carry("yvonne", "suit_criti01"),
+        equip_carry("laevatain", "suit_fire_natr01"),
+        ardelia,
+    ];
+    let prog_p1_7 = vec![
+        ardelia_combo,      // clean physical Final Strike from Last Rite -> applies Corrupt
+        press(3, Battle), // 100 SP: consumes Corrupt -> ardelia_all_vuln -> SolemnPhalanx (25s window)!
+        press(2, Ultimate), // Laevatain Twilight stance
+        press(2, Battle), // 100 SP: Laevatain enhanced battle spell nuke
+        press(0, Ultimate), // Last Rite 3-slash Cryst spell nuke
+    ];
+    let tables = crate::combat::compute_tables(&CombatTablesRequest {
+        squad: squad_p1_7,
+        target: target(),
+        scenario: HotBurst,
+        timed_seconds: 14.0,
+        main_control_operator_id: input("last_rite").operator_id,
+        program: prog_p1_7,
+        focus_slot: 3,
+    });
+    assert!(tables.ok, "compute_tables failed: {:?}", tables.error);
+    let usp02_row = tables
+        .suit_rows
+        .iter()
+        .find(|r| r.suit_id.as_deref() == Some("suit_usp02"))
+        .expect("suit_usp02 row must exist");
+    let mut probe_slot = maxed("ardelia");
+    probe_slot.weapon_id = "wpn_funnel_0016".into();
+    probe_slot.equip_ids = usp02_row.equip_ids.clone();
+    let auras =
+        crate::combat::build::panel::collect_team_panel_auras(std::slice::from_ref(&probe_slot));
+    let chosen_panel =
+        crate::combat::build::panel::compute_single_slot_panel(&probe_slot, &auras).unwrap();
+    assert!(
+        chosen_panel.report.will_val > chosen_panel.report.wisd_val,
+        "suit_usp02 on wpn_funnel_0016 must pick Will > Wisd tuple (got wisd={}, will={})",
+        chosen_panel.report.wisd_val,
+        chosen_panel.report.will_val
+    );
+
+    // P2-2: In Timed mode, potential_rows step_gain_pct & rel_from_p0r1_team_pct follow total_damage
+    //       (even when an energy-gated Ultimate changes cinematic elapsed_ms).
+    let mut lr = input("last_rite");
+    lr.potential = 0;
+    let timed_tables = crate::combat::compute_tables(&CombatTablesRequest {
+        squad: vec![lr],
+        target: target(),
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 12.0,
+        main_control_operator_id: input("last_rite").operator_id,
+        program: vec![press(0, Battle), press(0, Ultimate)],
+        focus_slot: 0,
+    });
+    assert!(timed_tables.ok);
+    for w in timed_tables.potential_rows.windows(2) {
+        assert!(
+            w[1].rel_from_p0r1_team_pct + 1e-6 >= w[0].rel_from_p0r1_team_pct,
+            "Timed potential ladder relative team metric must be non-decreasing across potentials: {:?} -> {:?}",
+            w[0],
+            w[1]
+        );
+    }
+}
+
+#[test]
+fn p2_3_and_p2_4_charge_ult_pickup_cap_and_role_controller_profile_finalization() {
+    // P2-3: Kay Lv.12 ChargeLoop Ultimate spawns 2 snacks (+20 SP direct + 2*15 SP = 50 SP);
+    //       a 3rd Pickup (+15 SP) from Talent 2 stagger honey cake must NOT inflate charge_ult.sp_recovered to 65 SP.
+    let mut low_poise_target = target();
+    low_poise_target.poise = 15.0;
+    let mk_charge = |slot: u8, action: InstructionActionKind| ProgramInstruction {
+        section: SectionKind::ChargeLoop,
+        ..press(slot, action)
+    };
+    let rep_kay = crate::combat::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: vec![input("kay"), input("endministrator")],
+        target: low_poise_target,
+        scenario: HotBurst,
+        timed_seconds: 12.0,
+        main_control_operator_id: input("endministrator").operator_id,
+        program: vec![
+            mk_charge(0, Ultimate), // +20 SP direct, spawns 2 Ult snacks + triggers stagger (+1 honey cake)
+            mk_charge(0, InstructionActionKind::Pickup),
+            mk_charge(0, InstructionActionKind::Pickup),
+            mk_charge(0, InstructionActionKind::Pickup),
+        ],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    assert!(rep_kay.cues.iter().all(|c| c.blocked_reason.is_none()));
+    let charge_ult = rep_kay.cues[0]
+        .charge_ult
+        .as_ref()
+        .expect("Kay ChargeLoop Ult must carry charge_ult report");
+    near(charge_ult.sp_recovered, 50.0);
+
+    // P2-4: UltimateChargeProfile finalizes against actual (ResolvedRole, is_controlled).
+    let inputs = vec![input("rossi"), input("typhoeus")];
+    let panels = compute_squad_panels(&inputs);
+    let tmpl = super::world::PreCompiledSquadTemplate::build(&inputs, &panels);
+
+    // 1) Rossi as PrimaryCore (slot 0, controlled) vs Typhoeus as SubCore (slot 1, off-controller):
+    let mut sq_off = tmpl.instantiate_with_roles(
+        &panels,
+        &[
+            ResolvedRole::PrimaryCore,
+            ResolvedRole::SubCore,
+            ResolvedRole::PureSupport,
+            ResolvedRole::PureSupport,
+        ],
+    );
+    assert!(!sq_off[0].ult_charge_profile.seeds_reaction_or_infliction);
+    assert_eq!(
+        sq_off[1].ult_charge_profile.convertible_sp_gain_milli, 0,
+        "off-controller Typhoeus 5th shot does not recover 23 SP"
+    );
+
+    // Switching active controller to slot 1 (Typhoeus) enables Typhoeus's 23 SP 5th-shot profile.
+    super::world::set_squad_controller_slot(&mut sq_off, 1);
+    assert_eq!(
+        sq_off[1].ult_charge_profile.convertible_sp_gain_milli,
+        23_000
+    );
+
+    // 2) Rossi manually set to SubCore unlocks seeds_reaction_or_infliction = true.
+    let sq_rossi_sub = tmpl.instantiate_with_roles(
+        &panels,
+        &[
+            ResolvedRole::SubCore,
+            ResolvedRole::PrimaryCore,
+            ResolvedRole::PureSupport,
+            ResolvedRole::PureSupport,
+        ],
+    );
+    assert!(
+        sq_rossi_sub[0]
+            .ult_charge_profile
+            .seeds_reaction_or_infliction,
+        "SubCore Rossi Ultimate must expose Fire infliction seeding"
+    );
 }

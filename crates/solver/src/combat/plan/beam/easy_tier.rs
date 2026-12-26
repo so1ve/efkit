@@ -12,9 +12,10 @@ use super::charge_loop::{evaluate_charge_node, evaluate_settled_charge_node};
 use super::state::{
     ChargeBeamNode, CompletedTrajectory, EasyTierCtx, RawActionStep, RolloutCtx,
     any_primary_core_ready, available_link_window, controller_final_strike_unlocks_combo,
-    make_inflight_probes, merge_probed_inflight_moves, missing_opening_setup_with_priority,
-    once_policy, prune_pareto_trajectories, squad_participation_counts, squad_zero_sp_cancel_forms,
-    step_wasted_link_penalty,
+    find_immediate_precise_followup, make_inflight_probes, merge_probed_inflight_moves,
+    missing_opening_setup_with_priority, once_policy, prune_pareto_trajectories,
+    slot_has_active_non_pool_chain_continuation, squad_participation_counts,
+    squad_zero_sp_cancel_forms, step_wasted_link_penalty,
 };
 
 struct EasyScratch<'a> {
@@ -127,7 +128,74 @@ fn search_one_round_templates<'a>(
             let probes = make_inflight_probes(&cur_st, &mut scratch.probes);
             let avail_link = available_link_window(&cur_st, probes);
 
+            if let Some(mut raw_step) = find_immediate_precise_followup(
+                &cur_st,
+                probes,
+                node.steps.last(),
+                SectionKind::ChargeLoop,
+                ctx.policy_map,
+                &mut scratch.move_scratch,
+                &mut scratch.probe_list,
+            ) {
+                let mut child_st = cur_st.clone();
+                let prog_idx = prelude_len + node.steps.len();
+                if child_st.step_request(
+                    prog_idx,
+                    &raw_step.request(ctx.squad),
+                    &mut scratch.exec_scratch,
+                ) && !child_st.any_blocked
+                {
+                    let after_cb = child_st.world.clock.combat_ms;
+                    raw_step.press_combat_ms = after_cb;
+                    let (sc, pb, lc, sig, settled_links, settled_dmg) =
+                        evaluate_settled_charge_node(
+                            &child_st,
+                            &mut scratch.preview,
+                            ctx.envelopes,
+                            ctx.calib,
+                        );
+                    let link_pen = node.link_waste_penalty
+                        + step_wasted_link_penalty(
+                            &cur_st,
+                            avail_link,
+                            settled_links,
+                            settled_dmg,
+                            after_cb,
+                            &raw_step,
+                            ctx.calib.ref_dps,
+                        );
+                    let mut child_steps = node.steps.clone();
+                    child_steps.push(raw_step);
+                    let (ps, cc) = squad_participation_counts(&child_st);
+                    let cnode = ChargeBeamNode {
+                        stepper: child_st,
+                        steps: child_steps,
+                        potential_score: sc - link_pen,
+                        link_waste_penalty: link_pen,
+                        progress_bucket: pb,
+                        low_charge_viable: lc,
+                        participation_score: ps,
+                        combo_active_count: cc,
+                        last_zero_sp_ms: [0; 4],
+                    };
+                    if let Some(&eidx) = seen.get(&sig) {
+                        if cnode.potential_score > next_layer[eidx].potential_score {
+                            next_layer[eidx] = cnode;
+                        }
+                    } else {
+                        seen.insert(sig, next_layer.len());
+                        next_layer.push(cnode);
+                    }
+                }
+            }
+
             for (slot_idx, slot_static) in ctx.squad.iter().enumerate().take(ctx.n_slots) {
+                let has_active_chain_cont = slot_has_active_non_pool_chain_continuation(
+                    &cur_st,
+                    slot_idx,
+                    &mut scratch.probe_list,
+                    ctx.policy_map,
+                );
                 cur_st.describe_slot_moves(slot_idx, ctx.include_plunge, &mut scratch.move_scratch);
                 merge_probed_inflight_moves(
                     slot_idx,
@@ -190,58 +258,70 @@ fn search_one_round_templates<'a>(
 
                     let mut cues_to_try: Vec<(CueConditionKind, u8)> = Vec::with_capacity(2);
                     match mv.action {
-                        InstructionActionKind::Combo => match mv.block {
-                            None | Some(MoveBlock::ActorBusy { .. }) => {
-                                cues_to_try.push((CueConditionKind::OnReady, 0));
+                        InstructionActionKind::Combo => {
+                            if has_active_chain_cont && !mv.is_precise_followup {
+                                continue;
                             }
-                            Some(
-                                MoveBlock::SkillCooldown {
-                                    remain_combat_ms, ..
+                            match mv.block {
+                                None | Some(MoveBlock::ActorBusy { .. }) => {
+                                    cues_to_try.push((CueConditionKind::OnReady, 0));
                                 }
-                                | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
-                            ) if remain_combat_ms <= 3_500
-                                && cur_st
-                                    .world
-                                    .active_prompt_for_slot(slot_idx as u8)
-                                    .is_some() =>
-                            {
-                                cues_to_try.push((CueConditionKind::OnReady, 0));
-                            }
-                            Some(MoveBlock::MissingComboPrompt {
-                                unlock_by_final_strikes,
-                                ..
-                            }) if unlock_by_final_strikes > 0
-                                && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
-                            {
-                                cues_to_try.push((
-                                    CueConditionKind::AfterFinalStrike,
-                                    unlock_by_final_strikes.min(2),
-                                ));
-                            }
-                            Some(MoveBlock::MissingComboPrompt { .. })
-                                if cur_st.has_pending_active_cues()
+                                Some(
+                                    MoveBlock::SkillCooldown {
+                                        remain_combat_ms, ..
+                                    }
+                                    | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
+                                ) if remain_combat_ms <= 3_500
+                                    && cur_st
+                                        .world
+                                        .active_prompt_for_slot(slot_idx as u8)
+                                        .is_some() =>
+                                {
+                                    cues_to_try.push((CueConditionKind::OnReady, 0));
+                                }
+                                Some(MoveBlock::MissingComboPrompt {
+                                    unlock_by_final_strikes,
+                                    ..
+                                }) if unlock_by_final_strikes > 0
                                     && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
-                            {
-                                cues_to_try.push((CueConditionKind::OnReady, 0));
+                                {
+                                    cues_to_try.push((
+                                        CueConditionKind::AfterFinalStrike,
+                                        unlock_by_final_strikes.min(2),
+                                    ));
+                                }
+                                Some(MoveBlock::MissingComboPrompt { .. })
+                                    if cur_st.has_pending_active_cues()
+                                        && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
+                                {
+                                    cues_to_try.push((CueConditionKind::OnReady, 0));
+                                }
+                                blk if controller_final_strike_unlocks_combo(
+                                    &cur_st, slot_idx, blk,
+                                ) =>
+                                {
+                                    cues_to_try.push((CueConditionKind::OnReady, 0));
+                                }
+                                _ => {}
                             }
-                            blk if controller_final_strike_unlocks_combo(
-                                &cur_st, slot_idx, blk,
-                            ) =>
-                            {
-                                cues_to_try.push((CueConditionKind::OnReady, 0));
-                            }
-                            _ => {}
-                        },
+                        }
                         InstructionActionKind::Battle
                             if mv.block.is_none()
                                 || matches!(
                                     mv.block,
                                     Some(
                                         MoveBlock::InsufficientSp { .. }
-                                            | MoveBlock::SkillCooldown { .. }
-                                            | MoveBlock::StanceSwitchCooldown { .. }
                                             | MoveBlock::ActorBusy { .. }
                                     )
+                                )
+                                || matches!(
+                                    mv.block,
+                                    Some(
+                                        MoveBlock::SkillCooldown {
+                                            remain_combat_ms,
+                                            ..
+                                        } | MoveBlock::StanceSwitchCooldown { remain_combat_ms }
+                                    ) if cur_st.world.sp_milli < 150_000 || remain_combat_ms <= 4_000
                                 ) =>
                         {
                             cues_to_try.push((CueConditionKind::OnReady, 0));
@@ -276,17 +356,19 @@ fn search_one_round_templates<'a>(
                         }
                         let after_cb = child_st.world.clock.combat_ms;
                         raw_step.press_combat_ms = after_cb;
-                        let (sc, pb, lc, sig, settled_links) = evaluate_settled_charge_node(
-                            &child_st,
-                            &mut scratch.preview,
-                            ctx.envelopes,
-                            ctx.calib,
-                        );
+                        let (sc, pb, lc, sig, settled_links, settled_dmg) =
+                            evaluate_settled_charge_node(
+                                &child_st,
+                                &mut scratch.preview,
+                                ctx.envelopes,
+                                ctx.calib,
+                            );
                         let link_pen = node.link_waste_penalty
                             + step_wasted_link_penalty(
                                 &cur_st,
                                 avail_link,
                                 settled_links,
+                                settled_dmg,
                                 after_cb,
                                 &raw_step,
                                 ctx.calib.ref_dps,
@@ -450,12 +532,45 @@ fn evaluate_repeating_templates(
             for raw in tmpl {
                 let mut step_copy = raw.clone();
                 step_copy.template_round = k;
+                let before_cb = st.world.clock.combat_ms;
+                let before_sp = st.world.sp_milli;
+                let before_consumed = st.world.sp_consumed_total_milli;
+                st.describe_slot_moves(usize::from(step_copy.slot_idx), false, &mut moves);
+                let is_non_sp_lockout = moves.items.iter().any(|m| {
+                    m.action == step_copy.action
+                        && (step_copy.form_id.is_none_or(|f| m.form_id == f)
+                            || (step_copy.form_id.is_none()
+                                && matches!(m.form_id, "" | "battle" | "combo")))
+                        && match m.block {
+                            Some(MoveBlock::AlreadyInStance { .. }) => true,
+                            Some(
+                                MoveBlock::SkillCooldown {
+                                    remain_combat_ms, ..
+                                }
+                                | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
+                            ) => remain_combat_ms > 4_000,
+                            _ => false,
+                        }
+                });
                 if !st.step_request(acc_steps.len(), &step_copy.request(ctx.squad), &mut moves)
                     || st.any_blocked
                 {
                     break 'rounds;
                 }
-                step_copy.press_combat_ms = st.world.clock.combat_ms;
+                let after_cb = st.world.clock.combat_ms;
+                let wait_ms = after_cb.saturating_sub(before_cb);
+                let spent_sp = st
+                    .world
+                    .sp_consumed_total_milli
+                    .saturating_sub(before_consumed);
+                let pre_press_sp = st.world.sp_milli.saturating_add(spent_sp);
+                if is_non_sp_lockout
+                    && wait_ms > 4_000
+                    && (before_sp >= 150_000 || pre_press_sp >= 150_000)
+                {
+                    break 'rounds;
+                }
+                step_copy.press_combat_ms = after_cb;
                 acc_steps.push(step_copy);
             }
             if st.world.clock.combat_ms > max_easy_ms {

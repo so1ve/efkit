@@ -20,6 +20,8 @@ use crate::combat::operators::{
 #[derive(Clone)]
 pub struct TacticalHypothesis {
     pub roles: [ResolvedRole; 4],
+    pub universe_roles: [ResolvedRole; 4],
+    pub promoted_from_subcore: [bool; 4],
     pub stances: [StanceId; 4],
     pub seed_inputs: Vec<SlotLoadoutInput>,
     pub universes: [Option<Arc<SlotEquipUniverse>>; 4],
@@ -38,6 +40,8 @@ pub fn enumerate_tactical_hypotheses(
     };
     let mut combos = vec![TacticalHypothesis {
         roles: [ResolvedRole::PureSupport; 4],
+        universe_roles: [ResolvedRole::PureSupport; 4],
+        promoted_from_subcore: [false; 4],
         stances: [StanceId::Default; 4],
         seed_inputs: raw_inputs.to_vec(),
         universes: [None, None, None, None],
@@ -91,6 +95,7 @@ pub fn enumerate_tactical_hypotheses(
                 for prev in &combos {
                     let mut hyp = prev.clone();
                     hyp.roles[idx] = role;
+                    hyp.universe_roles[idx] = role;
                     hyp.stances[idx] = sid;
                     hyp.seed_inputs[idx].clone_from(&universe.baseline_0charge_loadout);
                     hyp.universes[idx] = Some(Arc::clone(&universe));
@@ -104,6 +109,15 @@ pub fn enumerate_tactical_hypotheses(
         combos = next;
     }
 
+    let has_core_stance: [bool; 4] = std::array::from_fn(|idx| {
+        squad_template.slots[idx].as_ref().is_some_and(|tmpl| {
+            tmpl.kits_by_stance.len() > 1
+                && tmpl
+                    .kits_by_stance
+                    .iter()
+                    .any(|(_, kit)| kit.default_role_class(tv) != DefaultRoleClass::PureSupport)
+        })
+    });
     let auto: Vec<_> = raw_inputs
         .iter()
         .take(4)
@@ -117,6 +131,7 @@ pub fn enumerate_tactical_hypotheses(
         .any(|inp| !inp.is_empty_slot() && inp.role_intent == RoleIntent::PrimaryCore);
     let mut out = Vec::new();
     for mut hyp in combos {
+        let orig_roles = hyp.roles;
         let mut primaries = Vec::new();
         for &idx in &auto {
             if hyp.roles[idx] == ResolvedRole::PrimaryCore {
@@ -129,11 +144,37 @@ pub fn enumerate_tactical_hypotheses(
             continue;
         }
         if primaries.is_empty() {
+            primaries.extend(
+                auto.iter()
+                    .copied()
+                    .filter(|&idx| hyp.roles[idx] != ResolvedRole::PureSupport),
+            );
+        }
+        if primaries.is_empty() {
+            primaries.extend(auto.iter().copied().filter(|&idx| !has_core_stance[idx]));
+        }
+        if primaries.is_empty() {
             primaries = auto.clone();
         }
         for idx in primaries {
             let mut branch = hyp.clone();
             branch.roles[idx] = ResolvedRole::PrimaryCore;
+            branch.promoted_from_subcore[idx] = orig_roles[idx] == ResolvedRole::SubCore;
+            if orig_roles[idx] != ResolvedRole::PrimaryCore
+                && let Some(prev_u) = branch.universes[idx].as_deref()
+                && let Some(rebuilt) = SlotEquipUniverse::build(
+                    &raw_inputs[idx],
+                    ResolvedRole::PrimaryCore,
+                    gear_scope,
+                    &team_auras,
+                    branch.stances[idx],
+                    prev_u.weapon_ids.clone(),
+                )
+            {
+                branch.universe_roles[idx] = ResolvedRole::PrimaryCore;
+                branch.seed_inputs[idx].clone_from(&rebuilt.baseline_0charge_loadout);
+                branch.universes[idx] = Some(Arc::new(rebuilt));
+            }
             out.push(branch);
         }
     }

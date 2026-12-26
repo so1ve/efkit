@@ -157,6 +157,12 @@ impl OperatorKit for Kit {
         head.variant_key = Some("purrchena_headbutt");
         head.icon_kind = "battle_sub1";
         head.elem_hint = Some(Elem::Natural);
+        if active {
+            head.followup_window = Some((
+                "battle",
+                Some((state.guard_end - view.combat_ms).min(u32::MAX as u64) as u32),
+            ));
+        }
         out.push(head);
         let mut combo = MoveDescriptor::combo(
             "combo",

@@ -5,7 +5,7 @@ use crate::combat::api::{
     ScenarioMode, SectionKind, TierKey,
 };
 use crate::combat::engine::scheduler::SimStepper;
-use crate::combat::operators::{BuffStat, BuffTarget, MoveBlock, MoveList};
+use crate::combat::operators::{BuffStat, BuffTarget, MoveBlock, MoveList, MoveTacticalRole};
 use crate::combat::plan::{slot_can_accelerate_mid_charge, slot_dual_purpose_lead_in_ms};
 
 use super::burst::run_rollout_burst_beam;
@@ -16,10 +16,12 @@ use super::state::{
     any_primary_core_ready, available_link_window, charge_borrow_cost_damage,
     charge_policies_allow, compute_charge_profile_bucket, controller_final_strike_unlocks_combo,
     copy_stepper, count_active_opening_setups_without_pool, current_open_interval_req_eff,
-    current_virtual_req_effs, finalize_synthesized_programs, make_inflight_probes,
-    merge_probed_inflight_moves, once_policy, preferred_controller_switch_targets,
-    preferred_steps_bonus, primary_core_max_progress, prune_pareto_trajectories,
-    slot_charge_checkpoint_fulfilled, squad_participation_counts, step_wasted_link_penalty,
+    current_virtual_req_effs, finalize_synthesized_programs, find_immediate_precise_followup,
+    make_inflight_probes, merge_probed_inflight_moves, once_policy,
+    preferred_controller_switch_targets, preferred_steps_bonus, primary_core_max_progress,
+    prune_pareto_trajectories, slot_charge_checkpoint_fulfilled,
+    slot_has_active_non_pool_chain_continuation, squad_participation_counts,
+    step_wasted_link_penalty,
 };
 
 /// Evaluates `(score, prog_bucket, low_charge_viable, dedup_sig)` after letting any just-pressed
@@ -30,17 +32,31 @@ pub(super) fn evaluate_settled_charge_node<'a>(
     scratch: &mut Option<SimStepper<'a>>,
     envelopes: &[SlotChargeEnvelope; 4],
     calib: &SquadPotentialCalibration,
-) -> (f64, u8, bool, u64, u8) {
+) -> (f64, u8, bool, u64, u8, Option<f64>) {
     if stepper.has_pending_active_cues() {
         let preview = copy_stepper(scratch, stepper);
         preview.advance_by_combat_ms(950);
         let (sc, pb, lc) = evaluate_charge_node(preview, envelopes, calib);
         let sig = charge_state_dedup_key(preview);
-        (sc, pb, lc, sig, preview.world.link_stacks)
+        (
+            sc,
+            pb,
+            lc,
+            sig,
+            preview.world.link_stacks,
+            (!preview.has_pending_active_cues()).then_some(preview.world.total_damage),
+        )
     } else {
         let (sc, pb, lc) = evaluate_charge_node(stepper, envelopes, calib);
         let sig = charge_state_dedup_key(stepper);
-        (sc, pb, lc, sig, stepper.world.link_stacks)
+        (
+            sc,
+            pb,
+            lc,
+            sig,
+            stepper.world.link_stacks,
+            Some(stepper.world.total_damage),
+        )
     }
 }
 
@@ -230,22 +246,25 @@ pub(super) fn evaluate_charge_node(
         + open_prompts * (calib.ref_dps * 0.35)
         + link_bank_val;
 
-    // Bonus for having an open DamageRecordingPool (and extra bonus once its finisher stage is armed)
+    // Bonus for having an open DamageRecordingPool (without rewarding unclosed pool-prep stages)
     let mut active_pool_bonus = 0.0;
     for p in &stepper.world.target.damage_pools {
         if p.expires_combat_ms > now + 2_000 {
             active_pool_bonus += calib.ref_dps * 2.2;
-            // Check if owner slot already armed a 0-SP finisher move (`waits_for_inflight_damage`)
-            if let Some(owner_idx) = squad.iter().position(|s| s.slot == p.owner_slot) {
-                stepper.describe_slot_moves(owner_idx, false, &mut mlist);
-                if mlist
-                    .items
-                    .iter()
-                    .any(|m| m.waits_for_inflight_damage && m.block.is_none())
-                {
-                    active_pool_bonus += calib.ref_dps * 1.1;
-                }
-            }
+        }
+    }
+    for (i, slot) in squad.iter().enumerate().take(n) {
+        if slot.role == ResolvedRole::PureSupport {
+            continue;
+        }
+        stepper.describe_slot_moves(i, false, &mut mlist);
+        if mlist.items.iter().any(|m| {
+            !m.waits_for_inflight_damage
+                && m.tactical_role == MoveTacticalRole::ChainContinuation
+                && m.followup_window.is_some()
+                && !m.block.is_some_and(MoveBlock::is_prerequisite)
+        }) {
+            active_pool_bonus += calib.ref_dps * 0.85;
         }
     }
 
@@ -570,7 +589,44 @@ fn collect_charge_candidates<'a>(
 
     let cand_steps = &mut scratch.candidates;
     cand_steps.clear();
+    if let Some(precise_step) = find_immediate_precise_followup(
+        cur_st,
+        probes,
+        node.steps.last(),
+        SectionKind::ChargeLoop,
+        &ctx.policy_map,
+        &mut scratch.move_scratch,
+        &mut scratch.probe_list,
+    ) {
+        cand_steps.push((precise_step, false));
+        return;
+    }
+
+    let ready_plunge_on_ctrl = ctx.include_plunge && {
+        let ctrl = usize::from(cur_st.world.current_controller_slot());
+        cur_st.describe_slot_moves(ctrl, true, &mut scratch.move_scratch);
+        merge_probed_inflight_moves(
+            ctrl,
+            true,
+            false,
+            None,
+            &mut scratch.move_scratch,
+            probes,
+            &mut scratch.probe_list,
+        );
+        scratch.move_scratch.items.iter().any(|m| {
+            m.action == InstructionActionKind::Plunge
+                && matches!(m.block, None | Some(MoveBlock::ActorBusy { .. }))
+        })
+    };
+
     for (slot_idx, slot_static) in ctx.squad.iter().enumerate().take(ctx.n_slots) {
+        let has_active_chain_cont = slot_has_active_non_pool_chain_continuation(
+            cur_st,
+            slot_idx,
+            &mut scratch.probe_list,
+            &ctx.policy_map,
+        );
         cur_st.describe_slot_moves(slot_idx, ctx.include_plunge, &mut scratch.move_scratch);
         let unlock_inflight_stance =
             cur_st.has_pending_active_cues() && node.last_zero_sp_ms[slot_idx] == now_cb;
@@ -635,8 +691,20 @@ fn collect_charge_candidates<'a>(
                 && form_opt.is_some()
                 && mv.sp_cost_milli > 0
                 && mv.sp_cost_milli <= 25_000;
-            if is_low_cost_pool_prep && ctx.tier == TierKey::Easy {
-                continue;
+            if is_low_cost_pool_prep && !is_pref {
+                if ctx.tier == TierKey::Easy {
+                    continue;
+                }
+                if !cur_st.world.target.damage_pools.is_empty()
+                    && !cur_st
+                        .world
+                        .target
+                        .damage_pools
+                        .iter()
+                        .any(|p| p.expires_combat_ms > now_cb.saturating_add(3_000))
+                {
+                    continue;
+                }
             }
 
             let push_c =
@@ -671,67 +739,88 @@ fn collect_charge_candidates<'a>(
             };
 
             match mv.action {
-                InstructionActionKind::Combo => match mv.block {
-                    None | Some(MoveBlock::ActorBusy { .. }) => {
-                        push_c(
-                            mk_cstep(InstructionActionKind::Combo, CueConditionKind::OnReady, 0),
-                            false,
-                            cand_steps,
-                        );
+                InstructionActionKind::Combo => {
+                    if has_active_chain_cont && !mv.is_precise_followup {
+                        continue;
                     }
-                    Some(
-                        MoveBlock::SkillCooldown {
-                            remain_combat_ms, ..
+                    match mv.block {
+                        None | Some(MoveBlock::ActorBusy { .. }) => {
+                            push_c(
+                                mk_cstep(
+                                    InstructionActionKind::Combo,
+                                    CueConditionKind::OnReady,
+                                    0,
+                                ),
+                                false,
+                                cand_steps,
+                            );
                         }
-                        | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
-                    ) if remain_combat_ms <= 3_500
-                        && cur_st
-                            .world
-                            .active_prompt_for_slot(slot_idx as u8)
-                            .is_some() =>
-                    {
-                        push_c(
-                            mk_cstep(InstructionActionKind::Combo, CueConditionKind::OnReady, 0),
-                            false,
-                            cand_steps,
-                        );
-                    }
-                    Some(MoveBlock::MissingComboPrompt {
-                        unlock_by_final_strikes,
-                        ..
-                    }) if unlock_by_final_strikes > 0
-                        && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
-                    {
-                        let fs = unlock_by_final_strikes.min(2);
-                        push_c(
-                            mk_cstep(
-                                InstructionActionKind::Combo,
-                                CueConditionKind::AfterFinalStrike,
-                                fs,
-                            ),
-                            false,
-                            cand_steps,
-                        );
-                    }
-                    Some(MoveBlock::MissingComboPrompt { .. })
-                        if cur_st.has_pending_active_cues()
+                        Some(
+                            MoveBlock::SkillCooldown {
+                                remain_combat_ms, ..
+                            }
+                            | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
+                        ) if remain_combat_ms <= 3_500
+                            && cur_st
+                                .world
+                                .active_prompt_for_slot(slot_idx as u8)
+                                .is_some() =>
+                        {
+                            push_c(
+                                mk_cstep(
+                                    InstructionActionKind::Combo,
+                                    CueConditionKind::OnReady,
+                                    0,
+                                ),
+                                false,
+                                cand_steps,
+                            );
+                        }
+                        Some(MoveBlock::MissingComboPrompt {
+                            unlock_by_final_strikes,
+                            ..
+                        }) if unlock_by_final_strikes > 0
                             && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
-                    {
-                        push_c(
-                            mk_cstep(InstructionActionKind::Combo, CueConditionKind::OnReady, 0),
-                            false,
-                            cand_steps,
-                        );
+                        {
+                            let fs = unlock_by_final_strikes.min(2);
+                            push_c(
+                                mk_cstep(
+                                    InstructionActionKind::Combo,
+                                    CueConditionKind::AfterFinalStrike,
+                                    fs,
+                                ),
+                                false,
+                                cand_steps,
+                            );
+                        }
+                        Some(MoveBlock::MissingComboPrompt { .. })
+                            if cur_st.has_pending_active_cues()
+                                && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
+                        {
+                            push_c(
+                                mk_cstep(
+                                    InstructionActionKind::Combo,
+                                    CueConditionKind::OnReady,
+                                    0,
+                                ),
+                                false,
+                                cand_steps,
+                            );
+                        }
+                        blk if controller_final_strike_unlocks_combo(cur_st, slot_idx, blk) => {
+                            push_c(
+                                mk_cstep(
+                                    InstructionActionKind::Combo,
+                                    CueConditionKind::OnReady,
+                                    0,
+                                ),
+                                false,
+                                cand_steps,
+                            );
+                        }
+                        _ => {}
                     }
-                    blk if controller_final_strike_unlocks_combo(cur_st, slot_idx, blk) => {
-                        push_c(
-                            mk_cstep(InstructionActionKind::Combo, CueConditionKind::OnReady, 0),
-                            false,
-                            cand_steps,
-                        );
-                    }
-                    _ => {}
-                },
+                }
                 InstructionActionKind::Plunge | InstructionActionKind::Pickup => {
                     if mv.block.is_none() || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })) {
                         push_c(
@@ -769,6 +858,9 @@ fn collect_charge_candidates<'a>(
                     _ => {}
                 },
                 InstructionActionKind::Ultimate => {
+                    if has_active_chain_cont {
+                        continue;
+                    }
                     let slot_req = current_open_interval_req_eff(cur_st, slot_idx);
                     let lock_free = cur_st.world.forced_controller_lock_remain_ms() == 0;
                     let is_takeover_primary = slot_static.role == ResolvedRole::PrimaryCore
@@ -821,13 +913,17 @@ fn collect_charge_candidates<'a>(
                 }
                 InstructionActionKind::Battle => {
                     let ok_wait = match mv.block {
-                        None
-                        | Some(
-                            MoveBlock::InsufficientSp { .. }
-                            | MoveBlock::SkillCooldown { .. }
-                            | MoveBlock::StanceSwitchCooldown { .. }
-                            | MoveBlock::ActorBusy { .. },
-                        ) => true,
+                        None | Some(MoveBlock::ActorBusy { .. }) => true,
+                        Some(MoveBlock::InsufficientSp { required_milli }) => {
+                            !ready_plunge_on_ctrl || required_milli - cur_st.world.sp_milli < 25_000
+                        }
+                        Some(
+                            MoveBlock::SkillCooldown {
+                                remain_combat_ms, ..
+                            }
+                            | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
+                        ) => cur_st.world.sp_milli < 150_000 || remain_combat_ms <= 4_000,
+                        Some(MoveBlock::AlreadyInStance { .. }) => false,
                         _ => cur_st.has_pending_active_cues() && form_opt.is_some(),
                     };
                     if ok_wait {
@@ -975,7 +1071,7 @@ fn expand_charge_layer<'a>(
                 continue;
             }
 
-            let (mut sc, pb, lc, sig, settled_links) = evaluate_settled_charge_node(
+            let (mut sc, pb, lc, sig, settled_links, settled_dmg) = evaluate_settled_charge_node(
                 child_st,
                 &mut scratch.preview,
                 ctx.envelopes,
@@ -986,6 +1082,7 @@ fn expand_charge_layer<'a>(
                     cur_st,
                     scratch.avail_link,
                     settled_links,
+                    settled_dmg,
                     after_cb,
                     child_steps.last().unwrap(),
                     ctx.calib.ref_dps,

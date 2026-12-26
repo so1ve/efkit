@@ -1,20 +1,23 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::combat::api::{
-    ChargeStatusCode, CueConditionKind, DerivedMovePolicyMode, Elem, GearScope,
-    InstructionActionKind, ProgramInstruction, ResolvedRole, ScenarioMode, SectionKind,
-    SlotLoadoutInput, SlotRoleReport, TargetInput, TierKey, TierSolutionReport,
+    ChargeStatusCode, CueConditionKind, CueWaitKind, DerivedMovePolicyMode, DerivedPolicyEntry,
+    Elem, GearScope, HoldKind, InstructionActionKind, ProgramInstruction, ResolvedRole,
+    ScenarioMode, SectionKind, SlotLoadoutInput, SlotRoleReport, TargetInput, TierKey,
+    TierSolutionReport,
 };
 use crate::combat::build::domain::SlotChargeEnvelope;
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::engine::observers::SimObservers;
 use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::operators::{BuffTarget, MoveList, StartView, resolve_instruction_slot};
+use crate::combat::operators::{
+    BuffTarget, MoveBlock, MoveList, MoveTacticalRole, StartView, resolve_instruction_slot,
+};
 use crate::combat::plan::beam::{
     BURST_LEAD_IN_MIN_PRIMARY_PROGRESS, BeamSearchInput, BurstPolishInput, MAX_INFLIGHT_PROBE_MS,
     SynthesizedProgram, has_unclosed_energy_locked_p2, polish_program_burst_on_squad,
-    primary_core_max_progress, synthesize_beam_programs,
+    primary_core_max_progress, sustained_controller_closed, synthesize_beam_programs,
 };
 use crate::combat::plan::{
     report_primary_metric, slot_can_accelerate_mid_charge, slot_dual_purpose_lead_in_ms,
@@ -23,8 +26,8 @@ use crate::combat::report::trace::{TierReportInput, build_tier_solution_report};
 
 use super::context::SolveContext;
 use super::finalize::{
-    ProgSigKey, WinningNative, is_clean_report, preference_score, role_reports_for_squad,
-    tier_objective_score,
+    ProgSigKey, WinningNative, is_clean_report, preference_score, report_controller_closed,
+    role_reports_for_squad, tier_objective_score,
 };
 use super::loadout_opt::{LoadoutOptRequest, LoadoutPass, optimize_loadout_for_program};
 
@@ -121,11 +124,12 @@ pub(super) fn eval_beam_spec(
         envelopes: &prep.envelopes,
         derived_policies: &ctx.req.derived_policies,
     };
-    let consumable_seeds = if run_consumable_seeds {
-        prep.consumable_seeds.as_slice()
-    } else {
-        &[]
-    };
+    let consumable_seeds: &[Vec<SquadSlotStatic>] =
+        if !run_consumable_seeds || prep.consumable_seeds.is_empty() {
+            &[]
+        } else {
+            &prep.consumable_seeds[prep.consumable_seeds.len() - 1..]
+        };
     let seeds: Vec<_> = seed_envelopes
         .iter()
         .map(|envelopes| (prep.seed_squad.as_slice(), envelopes))
@@ -208,6 +212,22 @@ fn support_has_ultimate_follow_up(squad: &[SquadSlotStatic]) -> bool {
         .any(|(idx, slot)| slot_has_ultimate_follow_up(squad, idx, slot))
 }
 
+fn splits_immediate_precise_followup(report: &TierSolutionReport, insert_pos: usize) -> bool {
+    insert_pos > 0
+        && matches!(
+            report
+                .cues
+                .iter()
+                .find(|c| c.program_index == insert_pos)
+                .and_then(|c| c.linkage.as_ref()),
+            Some(crate::combat::api::CueLinkageKind::DerivedFollowUp {
+                parent_program_index: Some(parent),
+                is_precise_timing: true,
+                ..
+            }) if *parent + 1 == insert_pos
+        )
+}
+
 fn has_ally_ult_after_primary_ult(
     squad: &[SquadSlotStatic],
     program: &[ProgramInstruction],
@@ -281,10 +301,36 @@ fn normalize_burst(
             .iter()
             .rposition(|p| p.action == InstructionActionKind::Battle)
             .map_or(0, |i| i + 1);
-        if let Some(first) = program[..end].iter().enumerate().find_map(|(i, p)| {
+        let mut first = program[..end].iter().enumerate().find_map(|(i, p)| {
             (i >= tail && p.action == InstructionActionKind::Ultimate).then_some(i)
-        }) {
-            promote_suffix_to_burst(program, end, first);
+        });
+        if let Some(h_ms) = horizon_ms.filter(|&h| h >= 20_000) {
+            let endgame_cutoff = h_ms.saturating_sub(7_000);
+            let scan_from = program.len().saturating_sub(12).min(end);
+            if program[scan_from..end]
+                .iter()
+                .any(|p| p.action == InstructionActionKind::Ultimate)
+            {
+                let mut sim = SimStepper::new(squad, target, scenario, horizon_ms, ctrl_slot);
+                let mut scratch = MoveList {
+                    items: Vec::with_capacity(8),
+                };
+                for (i, inst) in program[..end].iter().enumerate() {
+                    if !sim.step_instruction(i, inst, &mut scratch) {
+                        break;
+                    }
+                    if i >= scan_from
+                        && inst.action == InstructionActionKind::Ultimate
+                        && sim.world.clock.combat_ms >= endgame_cutoff
+                    {
+                        first = Some(first.map_or(i, |prev| prev.min(i)));
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(first_idx) = first {
+            promote_suffix_to_burst(program, end, first_idx);
         }
         return;
     }
@@ -443,10 +489,24 @@ fn preserves_casts_and_charge(
         })
 }
 
-fn has_wasted_burst_support_link(squad: &[SquadSlotStatic], report: &TierSolutionReport) -> bool {
+pub(super) fn has_high_sp_non_sp_dead_stall(report: &TierSolutionReport) -> bool {
+    report.cues.iter().any(|cue| {
+        cue.sp_before >= 150.0
+            && cue.wait_before.as_ref().is_some_and(|w| {
+                w.wait_combat_ms > 4_000
+                    && matches!(
+                        w.reason,
+                        CueWaitKind::StanceLockout { .. } | CueWaitKind::SkillCooldown { .. }
+                    )
+            })
+    })
+}
+
+fn wasted_burst_link_count(squad: &[SquadSlotStatic], report: &TierSolutionReport) -> usize {
     if !squad.iter().any(|s| s.role != ResolvedRole::PureSupport) {
-        return false;
+        return 0;
     }
+    let mut count = 0usize;
     for (idx, cue) in report.cues.iter().enumerate() {
         if !cue.grants_link {
             continue;
@@ -460,20 +520,138 @@ fn has_wasted_burst_support_link(squad: &[SquadSlotStatic], report: &TierSolutio
             let is_pure_support = squad
                 .iter()
                 .any(|s| s.slot == consumer.slot && s.role == ResolvedRole::PureSupport);
-            if in_burst && is_pure_support && consumer.action == InstructionActionKind::Ultimate {
-                return true;
+            if in_burst
+                && (consumer.total_damage <= 1e-6
+                    || (is_pure_support
+                        && matches!(
+                            consumer.action,
+                            InstructionActionKind::Ultimate | InstructionActionKind::Battle
+                        )))
+            {
+                count += 1;
             }
         }
     }
-    false
+    count
 }
 
-fn insert_ready_move(
+fn has_wasted_burst_support_link(squad: &[SquadSlotStatic], report: &TierSolutionReport) -> bool {
+    wasted_burst_link_count(squad, report) > 0
+}
+
+fn slot_stance_ult_duration_ms(
+    squad: &[SquadSlotStatic],
+    idx: usize,
+    slot: &SquadSlotStatic,
+) -> Option<u32> {
+    let slot0_elem = squad
+        .iter()
+        .find(|s| s.slot == 0)
+        .map_or(Elem::Physical, |s| s.panel.report.element);
+    let mut moves = MoveList::default();
+    slot.kit.describe_moves(
+        &slot.kit.initial_state(StartView { hot_start: false }),
+        slot.probe_world_view(idx as u8, slot0_elem),
+        &mut moves,
+    );
+    moves.items.iter().find_map(|mv| {
+        (mv.action == InstructionActionKind::Ultimate)
+            .then(|| mv.opens_enhanced_basic_stance_ms())
+            .flatten()
+    })
+}
+
+fn slot_ult_can_off_field_without_stance(
+    squad: &[SquadSlotStatic],
+    idx: usize,
+    slot: &SquadSlotStatic,
+) -> bool {
+    let slot0_elem = squad
+        .iter()
+        .find(|s| s.slot == 0)
+        .map_or(Elem::Physical, |s| s.panel.report.element);
+    let mut moves = MoveList::default();
+    slot.kit.describe_moves(
+        &slot.kit.initial_state(StartView { hot_start: false }),
+        slot.probe_world_view(idx as u8, slot0_elem),
+        &mut moves,
+    );
+    moves.items.iter().any(|mv| {
+        mv.action == InstructionActionKind::Ultimate
+            && mv.can_off_field
+            && mv.opens_enhanced_stance.is_none()
+    })
+}
+
+fn pool_settlement_policy_keys(
+    squad: &[SquadSlotStatic],
+    derived_policies: &[DerivedPolicyEntry],
+) -> FxHashSet<&'static str> {
+    let slot0_elem = squad
+        .iter()
+        .find(|s| s.slot == 0)
+        .map_or(Elem::Physical, |s| s.panel.report.element);
+    let mut moves = MoveList::default();
+    let mut keys = FxHashSet::default();
+    for (idx, slot) in squad.iter().enumerate().take(4) {
+        slot.kit.describe_moves(
+            &slot.kit.initial_state(StartView { hot_start: false }),
+            slot.probe_world_view(idx as u8, slot0_elem),
+            &mut moves,
+        );
+        for mv in &moves.items {
+            if mv.waits_for_inflight_damage
+                && mv.tactical_role == MoveTacticalRole::ChainContinuation
+                && let Some(key) = mv.derived_policy_key
+                && !derived_policies
+                    .iter()
+                    .rev()
+                    .find(|p| p.key == key)
+                    .is_some_and(|p| p.mode == DerivedMovePolicyMode::Prefer)
+            {
+                keys.insert(key);
+            }
+        }
+    }
+    keys
+}
+
+fn squad_supports_plunge_with_policies(
+    squad: &[SquadSlotStatic],
+    derived_policies: &[DerivedPolicyEntry],
+) -> bool {
+    if derived_policies
+        .iter()
+        .any(|p| p.mode == DerivedMovePolicyMode::Forbid && p.key.ends_with("plunge"))
+    {
+        return false;
+    }
+    let slot0_elem = squad
+        .iter()
+        .find(|s| s.slot == 0)
+        .map_or(Elem::Physical, |s| s.panel.report.element);
+    let mut moves = MoveList::default();
+    squad.iter().enumerate().take(4).any(|(idx, slot)| {
+        slot.kit.describe_moves(
+            &slot.kit.initial_state(StartView { hot_start: false }),
+            slot.probe_world_view(idx as u8, slot0_elem),
+            &mut moves,
+        );
+        moves
+            .items
+            .iter()
+            .any(|m| m.tactical_role == MoveTacticalRole::PlungeEnabler)
+    })
+}
+
+fn insert_move_with_cue(
     program: &[ProgramInstruction],
     i: usize,
     slot: &SquadSlotStatic,
     action: InstructionActionKind,
     form_id: Option<String>,
+    cue: CueConditionKind,
+    cue_value: u8,
 ) -> Vec<ProgramInstruction> {
     let mut trial = program.to_vec();
     let next = program.get(i);
@@ -484,8 +662,8 @@ fn insert_ready_move(
             operator_id: slot.operator_id.to_string(),
             action,
             form_id,
-            cue: CueConditionKind::OnReady,
-            cue_value: 0,
+            cue,
+            cue_value,
             hold_kind: None,
             hold_ms: None,
             section: next.map_or(SectionKind::BurstPayoff, |p| p.section),
@@ -493,6 +671,24 @@ fn insert_ready_move(
         },
     );
     trial
+}
+
+fn insert_ready_move(
+    program: &[ProgramInstruction],
+    i: usize,
+    slot: &SquadSlotStatic,
+    action: InstructionActionKind,
+    form_id: Option<String>,
+) -> Vec<ProgramInstruction> {
+    insert_move_with_cue(
+        program,
+        i,
+        slot,
+        action,
+        form_id,
+        CueConditionKind::OnReady,
+        0,
+    )
 }
 
 struct EquippedFinalist<'a> {
@@ -668,6 +864,9 @@ impl<'a> EquippedFinalist<'a> {
         let scenario = self.ctx.req.scenario;
         let preferred = self.preferred_executions(&base.program)?;
         let base_clean = is_clean_report(base);
+        let base_ctrl_closed = report_controller_closed(base);
+        let base_dead_stall = has_high_sp_non_sp_dead_stall(base);
+        let base_cov_warn = base.cues.iter().any(|c| c.coverage_warning.is_some());
         let guard_support_link = matches!(mode, EditMode::InsertUlt { .. })
             && !has_wasted_burst_support_link(&self.squad, base);
         let objective = |report: &TierSolutionReport, count| {
@@ -686,6 +885,9 @@ impl<'a> EquippedFinalist<'a> {
             *sims += 1;
             if !cand.feasible
                 || (base_clean && !is_clean_report(&cand))
+                || (base_ctrl_closed && !report_controller_closed(&cand))
+                || (!base_dead_stall && has_high_sp_non_sp_dead_stall(&cand))
+                || (!base_cov_warn && cand.cues.iter().any(|c| c.coverage_warning.is_some()))
                 || (guard_support_link && has_wasted_burst_support_link(&self.squad, &cand))
                 // Keep exact solo templates repeatable on replay.
                 || (self.squad.len() == 1
@@ -744,15 +946,17 @@ impl<'a> EquippedFinalist<'a> {
                 controller_slot: self.ctrl,
                 raw_program: program,
                 charge_cushion: self.tier.charge_cushion(),
-                pass: LoadoutPass::Finalist,
+                pass: LoadoutPass::Reoptimize,
             },
             sims,
         );
         let equipped = Self::new(self.ctx, self.tier, self.hyp_idx, self.ctrl, inputs);
         let candidate = equipped.replay(program);
         *sims += 1;
+        let base_cov_warn = base.cues.iter().any(|c| c.coverage_warning.is_some());
         if candidate.feasible
             && (!is_clean_report(base) || is_clean_report(&candidate))
+            && (base_cov_warn || candidate.cues.iter().all(|c| c.coverage_warning.is_none()))
             && tier_objective_score(self.tier, req.scenario, &candidate)
                 > tier_objective_score(self.tier, req.scenario, base) + 1e-3
             && let Some(counts) = equipped.preferred_executions(&candidate.program)
@@ -803,6 +1007,7 @@ impl<'a> EquippedFinalist<'a> {
         }
         let original = report.program.clone();
         report = self.advance_ultimates(report, EditMode::Equipped, sims);
+        report = self.align_short_window_ultimates(report, EditMode::Equipped, sims);
         report = self.defer_wasted_link_granters(report, EditMode::Equipped, sims);
         // A different loadout may fund an earlier cast. Use the envelope only
         // to find the order, then fit real gear once for the entire program.
@@ -810,6 +1015,8 @@ impl<'a> EquippedFinalist<'a> {
             let base = probe.replay(report.program.clone());
             *sims += 1;
             let advanced = probe.advance_ultimates(base, EditMode::ChargeProbe, sims);
+            let advanced =
+                probe.align_short_window_ultimates(advanced, EditMode::ChargeProbe, sims);
             let advanced = probe.defer_wasted_link_granters(advanced, EditMode::ChargeProbe, sims);
             // If the probe cannot win on real gear, an advance that was
             // already affordable can still change which pieces are best.
@@ -848,8 +1055,7 @@ impl<'a> EquippedFinalist<'a> {
             ScenarioMode::Sustained => report
                 .program
                 .partition_point(|p| p.section == SectionKind::ChargeLoop),
-            ScenarioMode::Timed => report.program.len().saturating_sub(ENDGAME_STEPS),
-            ScenarioMode::HotBurst => 0,
+            ScenarioMode::Timed | ScenarioMode::HotBurst => 0,
         };
         for i in endgame..report.program.len() {
             let step = &report.program[i];
@@ -890,10 +1096,29 @@ impl<'a> EquippedFinalist<'a> {
                     && j >= endgame.saturating_sub(6)
                     && primary_core_max_progress(&prefix, &self.squad, &prep.envelopes)
                         >= BURST_LEAD_IN_MIN_PRIMARY_PROGRESS;
-                if (j >= endgame || can_accelerate || in_lead_in)
-                    && prefix.clone().step_instruction(j, step, &mut scratch)
+                let in_window = if scenario == ScenarioMode::Timed {
+                    j >= i.saturating_sub(14)
+                } else {
+                    j >= endgame
+                };
+                if (in_window || can_accelerate || in_lead_in)
+                    && !splits_immediate_precise_followup(&report, j)
                 {
-                    positions.push(j);
+                    let mut probe_step = prefix.clone();
+                    if probe_step.step_instruction(j, step, &mut scratch)
+                        && (scenario != ScenarioMode::Timed
+                            || step.section != SectionKind::BurstPayoff
+                            || report.program[j].section == SectionKind::BurstPayoff
+                            || self
+                                .ctx
+                                .horizon_ms
+                                .filter(|&h| h >= 20_000)
+                                .is_none_or(|h| {
+                                    probe_step.world.clock.combat_ms >= h.saturating_sub(7_000)
+                                }))
+                    {
+                        positions.push(j);
+                    }
                 }
                 if !prefix.step_instruction(j, inst, &mut scratch) {
                     break;
@@ -913,12 +1138,130 @@ impl<'a> EquippedFinalist<'a> {
         report
     }
 
+    /// Moves premature short-window off-field buffer Ultimates (`<= 12s`) later into a long carry
+    /// stance (`stance_dur_ms >= short_win_ms + 3s`, without crossing their own `UltimateP2`) so
+    /// their buff window covers the enhanced Battle payoff.
+    fn align_short_window_ultimates(
+        &self,
+        mut report: TierSolutionReport,
+        mode: EditMode,
+        sims: &mut u32,
+    ) -> TierSolutionReport {
+        let len = report.program.len();
+        if len < 2 {
+            return report;
+        }
+        let stance_ult_durs: [Option<u32>; 4] = std::array::from_fn(|idx| {
+            self.squad
+                .get(idx)
+                .and_then(|s| slot_stance_ult_duration_ms(&self.squad, idx, s))
+        });
+        if stance_ult_durs.iter().all(Option::is_none) {
+            return report;
+        }
+        for i in 0..len {
+            if i >= report.program.len() {
+                break;
+            }
+            let step = &report.program[i];
+            if step.action != InstructionActionKind::Ultimate {
+                continue;
+            }
+            let Some((dense_idx, slot_entry)) = self
+                .squad
+                .iter()
+                .enumerate()
+                .find(|(_, s)| s.slot == step.slot)
+            else {
+                continue;
+            };
+            if slot_entry.role == ResolvedRole::PrimaryCore
+                || !slot_ult_can_off_field_without_stance(&self.squad, dense_idx, slot_entry)
+            {
+                continue;
+            }
+            let Some(short_win_ms) = slot_entry
+                .ult_charge_profile
+                .short_burst_window_ms
+                .filter(|&w| w <= 12_000)
+            else {
+                continue;
+            };
+            let cur_len = report.program.len();
+            let raw_max_k = (i + 8).min(cur_len.saturating_sub(1));
+            if i >= raw_max_k {
+                continue;
+            }
+            let mut max_k = i;
+            for (k, p) in report
+                .program
+                .iter()
+                .enumerate()
+                .take(raw_max_k + 1)
+                .skip(i + 1)
+            {
+                if p.slot == step.slot && p.action == InstructionActionKind::UltimateP2 {
+                    break;
+                }
+                if p.action == InstructionActionKind::Ultimate
+                    && let Some((d, s)) = self
+                        .squad
+                        .iter()
+                        .enumerate()
+                        .find(|(_, s)| s.slot == p.slot)
+                    && s.role == ResolvedRole::PrimaryCore
+                    && !stance_ult_durs
+                        .get(d)
+                        .copied()
+                        .flatten()
+                        .is_some_and(|dur| dur >= short_win_ms.saturating_add(3_000))
+                {
+                    break;
+                }
+                max_k = k;
+            }
+            if i >= max_k {
+                continue;
+            }
+            let Some(rel_st) = report.program[i + 1..=max_k].iter().position(|p| {
+                p.action == InstructionActionKind::Ultimate
+                    && self
+                        .squad
+                        .iter()
+                        .enumerate()
+                        .find(|(_, s)| s.slot == p.slot)
+                        .and_then(|(d, _)| stance_ult_durs.get(d).copied().flatten())
+                        .is_some_and(|dur| dur >= short_win_ms.saturating_add(3_000))
+            }) else {
+                continue;
+            };
+            let start_k = i + 1 + rel_st;
+            let trials = (start_k..=max_k)
+                .filter(|&k| !splits_immediate_precise_followup(&report, k + 1))
+                .map(|k| {
+                    let mut trial = report.program.clone();
+                    trial[i].section = trial[k].section;
+                    trial[i].loop_round = trial[k].loop_round;
+                    trial[i..=k].rotate_left(1);
+                    trial
+                });
+            if let Some(next) = self.best_edit(&report, trials, mode, sims) {
+                report = next;
+            }
+        }
+        report
+    }
+
     fn defer_wasted_link_granters(
         &self,
         mut report: TierSolutionReport,
         mode: EditMode,
         sims: &mut u32,
     ) -> TierSolutionReport {
+        let has_core = self
+            .squad
+            .iter()
+            .any(|s| s.role != ResolvedRole::PureSupport);
         for _ in 0..2 {
             let len = report.program.len();
             if report.cues.len() != len {
@@ -926,7 +1269,7 @@ impl<'a> EquippedFinalist<'a> {
             }
             let mut trials = Vec::new();
             for (g, cue) in report.cues.iter().enumerate() {
-                if !cue.grants_link || cue.sp_cost > 1e-6 {
+                if !cue.grants_link {
                     continue;
                 }
                 let Some((rel_u, consumer)) = report.cues[g + 1..]
@@ -937,21 +1280,48 @@ impl<'a> EquippedFinalist<'a> {
                     continue;
                 };
                 let u = g + 1 + rel_u;
-                let is_pure_support = self
-                    .squad
-                    .iter()
-                    .any(|s| s.slot == consumer.slot && s.role == ResolvedRole::PureSupport);
-                let wasted_ult = consumer.action == InstructionActionKind::Ultimate
-                    && (is_pure_support || consumer.total_damage <= 1e-6);
-                if !wasted_ult {
+                let is_pure_support = has_core
+                    && self
+                        .squad
+                        .iter()
+                        .any(|s| s.slot == consumer.slot && s.role == ResolvedRole::PureSupport);
+                let wasted = consumer.total_damage <= 1e-6
+                    || (is_pure_support
+                        && matches!(
+                            consumer.action,
+                            InstructionActionKind::Ultimate | InstructionActionKind::Battle
+                        ))
+                    || (cue.sp_cost <= 1e-6
+                        && consumer.action == InstructionActionKind::Battle
+                        && report.cues[u + 1..(u + 6).min(len)].iter().any(|later| {
+                            later.action == InstructionActionKind::Ultimate
+                                && self.squad.iter().any(|s| {
+                                    s.slot == later.slot && s.role == ResolvedRole::PrimaryCore
+                                })
+                        }));
+                if !wasted {
                     continue;
                 }
-                for k in u..=(u + 5).min(len - 1) {
+                let defer_cap = if cue.sp_cost <= 1e-6 {
+                    (u + 5).min(len - 1)
+                } else {
+                    u
+                };
+                for k in u..=defer_cap {
                     let mut trial = report.program.clone();
                     trial[g].section = trial[k].section;
                     trial[g].loop_round = trial[k].loop_round;
                     trial[g..=k].rotate_left(1);
                     trials.push(trial);
+                }
+                if consumer.sp_cost <= 1e-6 {
+                    for j in g.saturating_sub(4)..=g {
+                        let mut trial = report.program.clone();
+                        trial[u].section = trial[j].section;
+                        trial[u].loop_round = trial[j].loop_round;
+                        trial[j..=u].rotate_right(1);
+                        trials.push(trial);
+                    }
                 }
             }
             if trials.is_empty() {
@@ -966,6 +1336,90 @@ impl<'a> EquippedFinalist<'a> {
         report
     }
 
+    fn collect_policy_meta(
+        &self,
+        program: &[ProgramInstruction],
+    ) -> Vec<Option<(&'static str, bool)>> {
+        let req = self.ctx.req;
+        let mut sim = SimStepper::new(
+            &self.squad,
+            &req.target,
+            req.scenario,
+            self.ctx.horizon_ms,
+            self.ctrl,
+        );
+        let mut scratch = MoveList {
+            items: Vec::with_capacity(8),
+        };
+        let mut policy_meta = Vec::with_capacity(program.len());
+        for (i, inst) in program.iter().enumerate() {
+            sim.step_instruction(i, inst, &mut scratch);
+            policy_meta.push(sim.last_derived_policy);
+        }
+        policy_meta
+    }
+
+    fn dead_pool_prep_indices(
+        &self,
+        report: &TierSolutionReport,
+        pool_keys: &FxHashSet<&'static str>,
+        policy_meta: &[Option<(&'static str, bool)>],
+        include_nonzero_orphans: bool,
+    ) -> FxHashSet<usize> {
+        let mut dead_indices = FxHashSet::default();
+        if pool_keys.is_empty() || report.cues.len() != report.program.len() {
+            return dead_indices;
+        }
+        for (i, meta) in policy_meta.iter().copied().enumerate() {
+            let Some((key, is_opener)) = meta else {
+                continue;
+            };
+            if !pool_keys.contains(key) {
+                continue;
+            }
+            if is_opener && (include_nonzero_orphans || report.cues[i].total_damage <= 1e-6) {
+                let slot = report.program[i].slot;
+                let next_match = ((i + 1)..report.program.len()).find(|&j| {
+                    report.program[j].slot == slot && policy_meta[j].is_some_and(|(k, _)| k == key)
+                });
+                match next_match {
+                    None => {
+                        dead_indices.insert(i);
+                    }
+                    Some(j) if policy_meta[j] == Some((key, true)) => {
+                        dead_indices.insert(i);
+                    }
+                    Some(j)
+                        if policy_meta[j] == Some((key, false))
+                            && report.cues[j].total_damage <= 1e-6 =>
+                    {
+                        dead_indices.insert(i);
+                        dead_indices.insert(j);
+                    }
+                    _ => {}
+                }
+            } else if !is_opener && report.cues[i].total_damage <= 1e-6 {
+                dead_indices.insert(i);
+            }
+        }
+        dead_indices
+    }
+
+    fn has_dead_pool_prep(
+        &self,
+        report: &TierSolutionReport,
+        include_nonzero_orphans: bool,
+    ) -> bool {
+        let pool_keys = pool_settlement_policy_keys(&self.squad, &self.ctx.req.derived_policies);
+        if pool_keys.is_empty() || report.cues.len() != report.program.len() {
+            return false;
+        }
+        let policy_meta = self.collect_policy_meta(&report.program);
+        !self
+            .dead_pool_prep_indices(report, &pool_keys, &policy_meta, include_nonzero_orphans)
+            .is_empty()
+    }
+
     fn prune(
         &self,
         mut report: TierSolutionReport,
@@ -973,23 +1427,44 @@ impl<'a> EquippedFinalist<'a> {
         sims: &mut u32,
     ) -> TierSolutionReport {
         let req = self.ctx.req;
+        let pool_keys = pool_settlement_policy_keys(&self.squad, &req.derived_policies);
         // Revisit earlier decisions after a removal, with a fixed bound for long loops.
         for _ in 0..4 {
-            let mut sim = SimStepper::new(
-                &self.squad,
-                &req.target,
-                req.scenario,
-                self.ctx.horizon_ms,
-                self.ctrl,
-            );
-            let mut scratch = MoveList {
-                items: Vec::with_capacity(8),
-            };
-            let mut policy_meta: Vec<Option<(&'static str, bool)>> =
-                Vec::with_capacity(report.program.len());
-            for (i, inst) in report.program.iter().enumerate() {
-                sim.step_instruction(i, inst, &mut scratch);
-                policy_meta.push(sim.last_derived_policy);
+            let policy_meta = self.collect_policy_meta(&report.program);
+
+            // Clean up orphaned pool-settlement openers and 0-damage
+            // pool-settlement closers / pairs when not explicitly preferred by policy.
+            let dead_indices = self.dead_pool_prep_indices(&report, &pool_keys, &policy_meta, true);
+            if !dead_indices.is_empty() && dead_indices.len() < report.program.len() {
+                let cleaned: Vec<_> = report
+                    .program
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, _)| !dead_indices.contains(idx))
+                    .map(|(_, p)| p.clone())
+                    .collect();
+                let cand = self.replay(cleaned);
+                *sims += 1;
+                let base_clean = is_clean_report(&report);
+                let base_ctrl = report_controller_closed(&report);
+                let base_stall = has_high_sp_non_sp_dead_stall(&report);
+                let base_cov_warn = report.cues.iter().any(|c| c.coverage_warning.is_some());
+                if cand.feasible
+                    && (!base_clean || is_clean_report(&cand))
+                    && (!base_ctrl || report_controller_closed(&cand))
+                    && (base_stall || !has_high_sp_non_sp_dead_stall(&cand))
+                    && (base_cov_warn || !cand.cues.iter().any(|c| c.coverage_warning.is_some()))
+                    && preserves_casts_and_charge(&report, &cand, EditMode::Equipped)
+                    && report_primary_metric(req.scenario, &cand)
+                        >= report_primary_metric(req.scenario, &report) * 0.995
+                    && let Some(counts) = self.preferred_executions(&cand.program)
+                    && self
+                        .preferred_executions(&report.program)
+                        .is_none_or(|pref| pref.iter().all(|(k, cnt)| counts.get(k) >= Some(cnt)))
+                {
+                    report = cand;
+                    continue;
+                }
             }
 
             let mut trials = Vec::new();
@@ -1000,13 +1475,12 @@ impl<'a> EquippedFinalist<'a> {
                     continue;
                 }
                 // Removing a 0-SP stance-closing ChainContinuation alone would leave its opener
-                // orphaned in BurstPayoff; try removing the paired (opener, closer) together.
+                // orphaned; try removing the paired (opener, closer) together across sections.
                 let zero_sp = report.cues.get(i).is_some_and(|c| c.sp_cost <= 1e-6);
                 if zero_sp
                     && let Some((key, false)) = policy_meta.get(i).copied().flatten()
                     && let Some(opener) = (0..i).rev().find(|&j| {
                         report.program[j].slot == p.slot
-                            && report.program[j].section == p.section
                             && policy_meta.get(j).copied().flatten() == Some((key, true))
                     })
                 {
@@ -1028,6 +1502,388 @@ impl<'a> EquippedFinalist<'a> {
         }
         report
     }
+}
+
+fn report_has_controller_transition(rep: &TierSolutionReport) -> bool {
+    rep.program
+        .iter()
+        .any(|p| p.action == InstructionActionKind::SwitchController)
+        || rep
+            .cues
+            .iter()
+            .any(|c| c.blocked_reason.is_none() && c.controller_slot_after != rep.main_control_slot)
+        || rep
+            .multi_lane
+            .controller_spans
+            .iter()
+            .any(|s| s.slot != rep.main_control_slot)
+}
+
+/// Checks whether a controller-changing `Sustained` rotation survives a 2nd consecutive cycle
+/// `[round1 (+ tail drain), round2]` without stalling on prompt/cooldown/prerequisite drift.
+/// Returns `Some(k)` for the first 0-based instruction index `k` in Round 2 that blocks.
+fn first_round2_controller_cycle_block(
+    equipped: &EquippedFinalist<'_>,
+    rep: &TierSolutionReport,
+    sims: &mut u32,
+) -> Option<usize> {
+    if equipped.ctx.req.scenario != ScenarioMode::Sustained
+        || rep.program.is_empty()
+        || !report_has_controller_transition(rep)
+    {
+        return None;
+    }
+    let req = equipped.ctx.req;
+    let mut stepper = SimStepper::new(
+        &equipped.squad,
+        &req.target,
+        ScenarioMode::Sustained,
+        None,
+        equipped.ctrl,
+    );
+    let mut scratch = MoveList {
+        items: Vec::with_capacity(8),
+    };
+    *sims += 1;
+    let len = rep.program.len();
+    for (idx, inst) in rep.program.iter().enumerate() {
+        if !stepper.step_instruction(idx, inst, &mut scratch) || stepper.any_blocked {
+            return Some(0);
+        }
+    }
+    let mut fin_probe = stepper.clone();
+    fin_probe.finish_in_place(&mut SimObservers::none());
+    let target_end_cb = fin_probe.world.clock.combat_ms;
+    let hold_start_cb = stepper.world.clock.combat_ms.saturating_add(170);
+    let mut prog_cursor = len;
+    if target_end_cb >= hold_start_cb.saturating_add(100) {
+        let mut rem = target_end_cb - hold_start_cb;
+        while rem >= 100 {
+            let chunk = rem.min(20_000) as u32;
+            let hold_inst = ProgramInstruction {
+                slot: rep.main_control_slot,
+                operator_id: rep.main_control_operator_id.clone(),
+                action: InstructionActionKind::Hold,
+                form_id: None,
+                cue: CueConditionKind::Immediate,
+                cue_value: 0,
+                hold_kind: Some(HoldKind::CustomDuration),
+                hold_ms: Some(chunk),
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            };
+            if !stepper.step_instruction(prog_cursor, &hold_inst, &mut scratch)
+                || stepper.any_blocked
+            {
+                return Some(0);
+            }
+            prog_cursor += 1;
+            rem = rem.saturating_sub(u64::from(chunk));
+        }
+    }
+    stepper.flush_now();
+    // Skip 2-round check only if a 0-SP persistent `priority == 1` toggle prelude remains active.
+    for idx in 0..equipped.squad.len().min(4) {
+        stepper.describe_slot_moves(idx, false, &mut scratch);
+        if scratch.items.iter().any(|m| {
+            m.sp_cost_milli == 0
+                && matches!(
+                    m.tactical_role,
+                    MoveTacticalRole::OpeningSetup {
+                        priority: 1,
+                        active: true,
+                    }
+                )
+        }) {
+            return None;
+        }
+    }
+    for (k, inst) in rep.program.iter().enumerate() {
+        let mut probe_energy_stop = false;
+        if req.auto_consumables
+            && inst.action == InstructionActionKind::Ultimate
+            && let Some(dense) = resolve_instruction_slot(
+                &equipped.squad,
+                inst.slot,
+                &inst.operator_id,
+                |s| s.slot,
+                |s| s.operator_id,
+            )
+        {
+            probe_energy_stop = stepper.world.effective_energy_milli(dense)
+                < stepper.world.active_slots()[dense].ult_cost_milli;
+        }
+        if !stepper.step_instruction(prog_cursor + k, inst, &mut scratch) || stepper.any_blocked {
+            if req.auto_consumables
+                && inst.action == InstructionActionKind::Ultimate
+                && probe_energy_stop
+            {
+                return None;
+            }
+            return Some(k);
+        }
+    }
+    if !sustained_controller_closed(&stepper.world) {
+        return Some(len.saturating_sub(1));
+    }
+    None
+}
+
+fn ensure_sustained_two_round_repeatability<'a>(
+    equipped: &mut EquippedFinalist<'a>,
+    winner_inputs: &mut Vec<SlotLoadoutInput>,
+    base: &TierSolutionReport,
+    sims: &mut u32,
+) -> Option<TierSolutionReport> {
+    let mut cur = base.clone();
+    let mut changed = false;
+    let base_pref = equipped.preferred_executions(&base.program);
+    let base_clean = is_clean_report(base);
+    let base_stall = has_high_sp_non_sp_dead_stall(base);
+    let base_wasted_link = has_wasted_burst_support_link(&equipped.squad, base);
+
+    for _ in 0..6 {
+        let Some(k) = first_round2_controller_cycle_block(equipped, &cur, sims) else {
+            break;
+        };
+        let prog = &cur.program;
+        let len = prog.len();
+        if k >= len {
+            break;
+        }
+        let rem_before = len - k;
+        let mut trials: Vec<(bool, Vec<ProgramInstruction>)> = Vec::new();
+        if prog[k].action == InstructionActionKind::Combo {
+            for pos in k.saturating_sub(6)..k {
+                let mut t = prog.clone();
+                t[k].section = t[pos].section;
+                t[k].loop_round = t[pos].loop_round;
+                t[pos..=k].rotate_right(1);
+                trials.push((false, t));
+            }
+            if k > 0
+                && prog[k - 1].action == InstructionActionKind::Battle
+                && prog[k - 1].cue == CueConditionKind::OnReady
+            {
+                for (ck, cv) in [
+                    (CueConditionKind::AtInflictStacks, 1),
+                    (CueConditionKind::AfterFinalStrike, 1),
+                ] {
+                    let mut t = prog.clone();
+                    t[k - 1].cue = ck;
+                    t[k - 1].cue_value = cv;
+                    trials.push((false, t));
+                }
+            }
+            if prog[k].cue == CueConditionKind::OnReady {
+                for cv in [1u8, 2] {
+                    let mut t = prog.clone();
+                    t[k].cue = CueConditionKind::AfterFinalStrike;
+                    t[k].cue_value = cv;
+                    trials.push((false, t));
+                }
+            }
+            let part_pt = prog.partition_point(|p| p.section == SectionKind::ChargeLoop);
+            for j in (part_pt.max(k + 1)..len).rev() {
+                if prog[j].action == InstructionActionKind::Combo {
+                    let mut t = prog.clone();
+                    t.remove(j);
+                    trials.push((true, t));
+                }
+            }
+        }
+        if prog[k].action != InstructionActionKind::Ultimate
+            && prog[k].action != InstructionActionKind::SwitchController
+        {
+            let mut t = prog.clone();
+            t.remove(k);
+            trials.push((false, t));
+            if prog[k].action == InstructionActionKind::Combo {
+                for s_entry in &equipped.squad {
+                    let mut rep_t = prog.clone();
+                    rep_t[k] = ProgramInstruction {
+                        slot: s_entry.slot,
+                        operator_id: s_entry.operator_id.to_string(),
+                        action: InstructionActionKind::Battle,
+                        form_id: None,
+                        cue: CueConditionKind::OnReady,
+                        cue_value: 0,
+                        hold_kind: None,
+                        hold_ms: None,
+                        section: prog[k].section,
+                        loop_round: prog[k].loop_round,
+                    };
+                    trials.push((true, rep_t));
+                }
+            }
+        }
+
+        let mut best_full: Option<(f64, TierSolutionReport)> = None;
+        let mut best_partial: Option<(usize, f64, TierSolutionReport)> = None;
+        for (after_k, trial) in &trials {
+            let cand = equipped.replay(trial.clone());
+            *sims += 1;
+            if !cand.feasible
+                || (base_clean && !is_clean_report(&cand))
+                || !report_controller_closed(&cand)
+                || (!base_stall && has_high_sp_non_sp_dead_stall(&cand))
+                || (!base_wasted_link && has_wasted_burst_support_link(&equipped.squad, &cand))
+                || !preserves_casts_and_charge(base, &cand, EditMode::ChargeProbe)
+            {
+                continue;
+            }
+            if let Some(ref pref) = base_pref
+                && equipped
+                    .preferred_executions(&cand.program)
+                    .is_none_or(|counts| {
+                        !pref
+                            .iter()
+                            .all(|(key, count)| counts.get(key) >= Some(count))
+                    })
+            {
+                continue;
+            }
+            let sc = tier_objective_score(cand.tier, ScenarioMode::Sustained, &cand);
+            match first_round2_controller_cycle_block(equipped, &cand, sims) {
+                None => {
+                    if best_full.as_ref().is_none_or(|(bsc, _)| sc > *bsc) {
+                        best_full = Some((sc, cand));
+                    }
+                }
+                Some(nk)
+                    if if *after_k {
+                        nk > k
+                    } else {
+                        cand.program.len().saturating_sub(nk) < rem_before
+                    } =>
+                {
+                    let rem_after = cand.program.len().saturating_sub(nk);
+                    if best_partial.as_ref().is_none_or(|(brem, bsc, _)| {
+                        (rem_after < *brem) || (rem_after == *brem && sc > *bsc)
+                    }) {
+                        best_partial = Some((rem_after, sc, cand));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if best_full.is_none()
+            && best_partial.is_none()
+            && let Some(probe) = equipped.charge_probe()
+        {
+            let mut best_probed_full: Option<(f64, Vec<ProgramInstruction>)> = None;
+            let mut best_probed_part: Option<(usize, f64, bool, Vec<ProgramInstruction>)> = None;
+            for (after_k, trial) in trials {
+                let cand = probe.replay(trial);
+                *sims += 1;
+                if !cand.feasible
+                    || (base_clean && !is_clean_report(&cand))
+                    || !report_controller_closed(&cand)
+                    || (!base_stall && has_high_sp_non_sp_dead_stall(&cand))
+                    || (!base_wasted_link && has_wasted_burst_support_link(&probe.squad, &cand))
+                    || !preserves_casts_and_charge(base, &cand, EditMode::ChargeProbe)
+                {
+                    continue;
+                }
+                let sc = tier_objective_score(cand.tier, ScenarioMode::Sustained, &cand);
+                match first_round2_controller_cycle_block(&probe, &cand, sims) {
+                    None => {
+                        if best_probed_full.as_ref().is_none_or(|(bsc, _)| sc > *bsc) {
+                            best_probed_full = Some((sc, cand.program));
+                        }
+                    }
+                    Some(nk)
+                        if if after_k {
+                            nk > k
+                        } else {
+                            cand.program.len().saturating_sub(nk) < rem_before
+                        } =>
+                    {
+                        let rem_after = cand.program.len().saturating_sub(nk);
+                        if best_probed_part.as_ref().is_none_or(|(brem, bsc, _, _)| {
+                            (rem_after < *brem) || (rem_after == *brem && sc > *bsc)
+                        }) {
+                            best_probed_part = Some((rem_after, sc, after_k, cand.program));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let chosen_probe = best_probed_full
+                .map(|(_, p)| (true, false, p))
+                .or_else(|| best_probed_part.map(|(_, _, ak, p)| (false, ak, p)));
+            if let Some((expect_done, after_k, probed_prog)) = chosen_probe {
+                let req = equipped.ctx.req;
+                let mut warm_hyp = equipped.ctx.hypotheses[equipped.hyp_idx].clone();
+                warm_hyp.seed_inputs.clone_from(&equipped.inputs);
+                let (re_inputs, re_prog, _) = optimize_loadout_for_program(
+                    &LoadoutOptRequest {
+                        squad_template: &equipped.ctx.squad_template,
+                        hyp: &warm_hyp,
+                        gear_scope: req.gear_scope,
+                        auto_consumables: req.auto_consumables,
+                        target: &req.target,
+                        scenario: req.scenario,
+                        horizon_ms: equipped.ctx.horizon_ms,
+                        controller_slot: equipped.ctrl,
+                        raw_program: &probed_prog,
+                        charge_cushion: equipped.tier.charge_cushion(),
+                        pass: LoadoutPass::Reoptimize,
+                    },
+                    sims,
+                );
+                let re_eq = EquippedFinalist::new(
+                    equipped.ctx,
+                    equipped.tier,
+                    equipped.hyp_idx,
+                    equipped.ctrl,
+                    re_inputs,
+                );
+                let re_rep = re_eq.replay(re_prog);
+                *sims += 1;
+                if re_rep.feasible
+                    && (!base_clean || is_clean_report(&re_rep))
+                    && report_controller_closed(&re_rep)
+                    && (!base_stall || !has_high_sp_non_sp_dead_stall(&re_rep))
+                    && (!base_wasted_link || !has_wasted_burst_support_link(&re_eq.squad, &re_rep))
+                    && preserves_casts_and_charge(base, &re_rep, EditMode::ChargeProbe)
+                {
+                    let next_blk = first_round2_controller_cycle_block(&re_eq, &re_rep, sims);
+                    let progressed = next_blk.is_none()
+                        || next_blk.is_some_and(|nk| {
+                            if after_k {
+                                nk > k
+                            } else {
+                                re_rep.program.len().saturating_sub(nk) < rem_before
+                            }
+                        });
+                    if progressed {
+                        winner_inputs.clone_from(&re_eq.inputs);
+                        *equipped = re_eq;
+                        cur = re_rep;
+                        changed = true;
+                        if expect_done && next_blk.is_none() {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+
+        if let Some((_, fixed)) = best_full {
+            cur = fixed;
+            changed = true;
+            break;
+        } else if let Some((_, _, partial)) = best_partial {
+            cur = partial;
+            changed = true;
+        } else {
+            break;
+        }
+    }
+    changed.then_some(cur)
 }
 
 const ENDGAME_STEPS: usize = 8;
@@ -1061,72 +1917,115 @@ pub(super) fn polish_final_winner(
             winner.report = next;
         };
 
-    // 1. Endgame Ultimate insertion for non-PrimaryCore allies that haven't cast.
+    // 1. Endgame Ultimate insertion for any slot (including PrimaryCore) with ult_casts == 0.
     if !winner.report.charge_by_slot.iter().all(|c| c.ult_casts > 0) {
-        for slot_idx in 0..equipped.squad.len() {
+        let mut slot_order: Vec<usize> = (0..equipped.squad.len()).collect();
+        slot_order.sort_by_key(|&idx| {
+            let role_rank = match equipped.squad[idx].role {
+                ResolvedRole::PureSupport => 0u8,
+                ResolvedRole::SubCore => 1,
+                ResolvedRole::PrimaryCore => 2,
+            };
+            (role_rank, idx)
+        });
+        for slot_idx in slot_order {
             let slot = equipped.squad[slot_idx].clone();
             let report = &winner.report;
-            let eligible = slot.role != ResolvedRole::PrimaryCore;
-            if !eligible
-                || report
-                    .program
-                    .iter()
-                    .any(|p| p.slot == slot.slot && p.action == InstructionActionKind::Ultimate)
+            if report
+                .program
+                .iter()
+                .any(|p| p.slot == slot.slot && p.action == InstructionActionKind::Ultimate)
             {
                 continue;
             }
-            let min_pos = if scenario == ScenarioMode::Sustained {
-                report
-                    .program
-                    .partition_point(|p| p.section == SectionKind::ChargeLoop)
-                    .max(report.program.len().saturating_sub(14))
-            } else {
-                report.program.len().saturating_sub(ENDGAME_STEPS)
+            let len = report.program.len();
+            let min_pos = match scenario {
+                ScenarioMode::Sustained => {
+                    let part_pt = report
+                        .program
+                        .partition_point(|p| p.section == SectionKind::ChargeLoop);
+                    part_pt.saturating_sub(6).min(len.saturating_sub(14))
+                }
+                ScenarioMode::Timed => len.saturating_sub(12),
+                ScenarioMode::HotBurst => len.saturating_sub(ENDGAME_STEPS),
             };
-            let mk_trials = |prog: &[ProgramInstruction]| {
+            let mk_trials = |rep: &TierSolutionReport, start_pos: usize, end_pos: usize| {
+                let prog = &rep.program;
                 let len = prog.len();
-                (min_pos.min(len)..=len)
+                (start_pos.min(len)..=end_pos.min(len))
                     .rev()
+                    .filter(|&i| !splits_immediate_precise_followup(rep, i))
                     .map(|i| {
                         insert_ready_move(prog, i, &slot, InstructionActionKind::Ultimate, None)
                     })
                     .collect::<Vec<_>>()
             };
-            let trials = mk_trials(&report.program);
-            if let Some(next) = equipped.best_edit(
-                report,
-                trials.clone().into_iter(),
-                EditMode::InsertUlt {
-                    charge_probe: false,
-                },
-                sims,
-            ) && report_primary_metric(scenario, &next)
-                >= report_primary_metric(scenario, report)
+            let endgame_min_pos = if scenario == ScenarioMode::Timed
+                && slot.role != ResolvedRole::PrimaryCore
+                && let Some(h_ms) = ctx.horizon_ms.filter(|&h| h >= 20_000)
             {
-                accept(winner, &equipped, next);
-            } else if scenario == ScenarioMode::Sustained
-                && let Some(probe) = equipped.charge_probe()
-                && let Some(probed) = probe.best_edit(
+                let cutoff = h_ms.saturating_sub(7_000);
+                let base_min = len.saturating_sub(12);
+                (base_min..=len)
+                    .find(|&i| {
+                        if i == 0 {
+                            false
+                        } else {
+                            report
+                                .cues
+                                .get(i - 1)
+                                .is_some_and(|prev| prev.release_combat_ms >= cutoff)
+                        }
+                    })
+                    .unwrap_or(len)
+            } else {
+                min_pos
+            };
+            let mut try_insert_range = |start_pos: usize, end_pos: usize| -> bool {
+                if start_pos > end_pos {
+                    return false;
+                }
+                let report = &winner.report;
+                if let Some(next) = equipped.best_edit(
                     report,
-                    trials.into_iter(),
-                    EditMode::InsertUlt { charge_probe: true },
+                    mk_trials(report, start_pos, end_pos).into_iter(),
+                    EditMode::InsertUlt {
+                        charge_probe: false,
+                    },
                     sims,
-                )
-                && let Some((next_eq, next_rep)) =
-                    equipped.reoptimize(report, &probed.program, sims)
-                && (has_wasted_burst_support_link(&equipped.squad, report)
-                    || !has_wasted_burst_support_link(&next_eq.squad, &next_rep))
-                && report_primary_metric(scenario, &next_rep)
+                ) && report_primary_metric(scenario, &next)
                     >= report_primary_metric(scenario, report)
-            {
-                winner.inputs.clone_from(&next_eq.inputs);
-                equipped = next_eq;
-                accept(winner, &equipped, next_rep);
-            }
+                {
+                    accept(winner, &equipped, next);
+                    true
+                } else if scenario != ScenarioMode::HotBurst
+                    && let Some(probe) = equipped.charge_probe()
+                    && let Some(probed) = probe.best_edit(
+                        report,
+                        mk_trials(report, start_pos, end_pos).into_iter(),
+                        EditMode::InsertUlt { charge_probe: true },
+                        sims,
+                    )
+                    && let Some((next_eq, next_rep)) =
+                        equipped.reoptimize(report, &probed.program, sims)
+                    && (has_wasted_burst_support_link(&equipped.squad, report)
+                        || !has_wasted_burst_support_link(&next_eq.squad, &next_rep))
+                    && report_primary_metric(scenario, &next_rep)
+                        >= report_primary_metric(scenario, report)
+                {
+                    winner.inputs.clone_from(&next_eq.inputs);
+                    equipped = next_eq;
+                    accept(winner, &equipped, next_rep);
+                    true
+                } else {
+                    false
+                }
+            };
+            try_insert_range(endgame_min_pos, len);
         }
     }
 
-    // 2. Ready UltimateP2 follow-up insertion across all scenarios (including Sustained).
+    // 2. Ready (or NeedsFinalStrikes <= 2) UltimateP2 follow-up insertion across all scenarios.
     for _ in 0..2 {
         let report = &winner.report;
         let len = report.program.len();
@@ -1146,23 +2045,36 @@ pub(super) fn polish_final_winner(
             winner.ctrl_slot,
         );
         let mut moves = MoveList::default();
-        let mut positions_by_slot: [Vec<usize>; 4] = std::array::from_fn(|_| Vec::new());
-        let mut record_ready_p2 =
-            |st: &SimStepper<'_>, pos: usize, moves: &mut MoveList| {
-                for (slot_idx, positions) in positions_by_slot
-                    .iter_mut()
-                    .enumerate()
-                    .take(equipped.squad.len().min(4))
-                {
-                    st.describe_slot_moves(slot_idx, false, moves);
-                    if moves.items.iter().any(|mv| {
-                        mv.action == InstructionActionKind::UltimateP2 && mv.block.is_none()
-                    }) && !positions.contains(&pos)
+        let mut positions_by_slot: [Vec<(usize, CueConditionKind, u8)>; 4] =
+            std::array::from_fn(|_| Vec::new());
+        let mut record_ready_p2 = |st: &SimStepper<'_>, pos: usize, moves: &mut MoveList| {
+            for (slot_idx, positions) in positions_by_slot
+                .iter_mut()
+                .enumerate()
+                .take(equipped.squad.len().min(4))
+            {
+                st.describe_slot_moves(slot_idx, false, moves);
+                for mv in &moves.items {
+                    if mv.action != InstructionActionKind::UltimateP2 {
+                        continue;
+                    }
+                    let cue_spec = match mv.block {
+                        None | Some(MoveBlock::ActorBusy { .. }) => {
+                            Some((pos, CueConditionKind::OnReady, 0))
+                        }
+                        Some(MoveBlock::NeedsFinalStrikes { remaining, .. }) if remaining <= 2 => {
+                            Some((pos, CueConditionKind::AfterFinalStrike, remaining.max(1)))
+                        }
+                        _ => None,
+                    };
+                    if let Some(spec) = cue_spec
+                        && !positions.contains(&spec)
                     {
-                        positions.push(pos);
+                        positions.push(spec);
                     }
                 }
-            };
+            }
+        };
         for (i, inst) in report.program.iter().enumerate() {
             if i >= min_pos {
                 record_ready_p2(&stepper, i, &mut moves);
@@ -1173,6 +2085,8 @@ pub(super) fn polish_final_winner(
         }
         stepper.flush_now();
         record_ready_p2(&stepper, len, &mut moves);
+        let locked_before_drain = scenario == ScenarioMode::Sustained
+            && has_unclosed_energy_locked_p2(&stepper, &mut moves);
         if stepper.has_pending_active_cues() {
             let mut probe = stepper.clone();
             let mut advanced_ms = 0u64;
@@ -1193,18 +2107,21 @@ pub(super) fn polish_final_winner(
         let mut finished_probe = stepper;
         finished_probe.finish_in_place(&mut SimObservers::none());
         record_ready_p2(&finished_probe, len, &mut moves);
-        let must_close_locked_p2 = scenario == ScenarioMode::Sustained
-            && has_unclosed_energy_locked_p2(&finished_probe, &mut moves);
+        let must_close_locked_p2 = locked_before_drain
+            || (scenario == ScenarioMode::Sustained
+                && has_unclosed_energy_locked_p2(&finished_probe, &mut moves));
 
         let mut trials = Vec::new();
         for (slot_idx, slot) in equipped.squad.iter().enumerate().take(4) {
-            for &pos in positions_by_slot[slot_idx].iter().rev() {
-                trials.push(insert_ready_move(
+            for &(pos, cue_kind, cue_val) in positions_by_slot[slot_idx].iter().rev() {
+                trials.push(insert_move_with_cue(
                     &report.program,
                     pos,
                     slot,
                     InstructionActionKind::UltimateP2,
                     None,
+                    cue_kind,
+                    cue_val,
                 ));
             }
         }
@@ -1270,24 +2187,432 @@ pub(super) fn polish_final_winner(
         }
     }
 
-    // 3. Defer any 0-SP Link-granting follow-up whose Link was eaten by a PureSupport
-    //    or 0-damage stance-opening Ultimate, then run a bounded single-step prune pass.
+    // 2b. Generic 0-SP ready `followup_window` & `Plunge` window completion across the rotation.
+    let include_plunge =
+        squad_supports_plunge_with_policies(&equipped.squad, &ctx.req.derived_policies);
+    for _ in 0..2 {
+        let report = &winner.report;
+        let mut stepper = SimStepper::new(
+            &equipped.squad,
+            &ctx.req.target,
+            scenario,
+            ctx.horizon_ms,
+            winner.ctrl_slot,
+        );
+        let mut moves = MoveList::default();
+        let mut free_specs: Vec<(bool, usize, usize, InstructionActionKind, Option<String>)> =
+            Vec::new();
+        let mut record_free_followups = |st: &SimStepper<'_>, pos: usize, moves: &mut MoveList| {
+            for (slot_idx, slot) in equipped.squad.iter().enumerate().take(4) {
+                let fslot = slot.slot;
+                st.describe_slot_moves(slot_idx, include_plunge, moves);
+                for mv in &moves.items {
+                    if mv.action == InstructionActionKind::UltimateP2
+                        || mv.sp_cost_milli != 0
+                        || mv.ergonomics_cost >= 18
+                        || !matches!(mv.block, None | Some(MoveBlock::ActorBusy { .. }))
+                    {
+                        continue;
+                    }
+                    let is_free_followup = mv.followup_window.is_some();
+                    let is_ready_plunge = mv.action == InstructionActionKind::Plunge;
+                    let now_cb = st.world.clock.combat_ms;
+                    let is_free_pool_closer = mv.waits_for_inflight_damage
+                        && st.world.target.damage_pools.iter().any(|p| {
+                            p.accumulated > 1e-6
+                                && (pos == report.program.len()
+                                    || p.expires_combat_ms <= now_cb.saturating_add(3_500))
+                        });
+                    if !is_free_followup && !is_ready_plunge && !is_free_pool_closer {
+                        continue;
+                    }
+                    if is_free_followup
+                        && slot.role == ResolvedRole::PrimaryCore
+                        && st.world.active_slots()[slot_idx].stats.ult_casts == 0
+                        && report.program[pos..]
+                            .iter()
+                            .any(|p| p.slot == fslot && p.action == InstructionActionKind::Ultimate)
+                        && report.program[..pos].iter().any(|p| {
+                            p.action == InstructionActionKind::Ultimate
+                                && equipped
+                                    .squad
+                                    .iter()
+                                    .find(|s| s.slot == p.slot)
+                                    .is_some_and(|s| {
+                                        s.ult_charge_profile
+                                            .short_burst_window_ms
+                                            .is_some_and(|w| w <= 12_000)
+                                    })
+                        })
+                    {
+                        continue;
+                    }
+                    if let Some(pk) = mv.derived_policy_key
+                        && ctx
+                            .req
+                            .derived_policies
+                            .iter()
+                            .rev()
+                            .find(|p| p.key == pk)
+                            .is_some_and(|p| p.mode == DerivedMovePolicyMode::Forbid)
+                    {
+                        continue;
+                    }
+                    let form_opt = if matches!(mv.form_id, "" | "battle" | "combo" | "ult") {
+                        None
+                    } else {
+                        Some(mv.form_id.to_string())
+                    };
+                    let already_next = report.program.get(pos).is_some_and(|nxt| {
+                        nxt.action == mv.action
+                            && (is_ready_plunge || (nxt.slot == fslot && nxt.form_id == form_opt))
+                    });
+                    if already_next {
+                        continue;
+                    }
+                    let immediate_precise =
+                        mv.is_precise_followup && pos > 0 && report.program[pos - 1].slot == fslot;
+                    if !free_specs.iter().any(|(_, p, s, a, f)| {
+                        *p == pos && *s == slot_idx && *a == mv.action && *f == form_opt
+                    }) {
+                        free_specs.push((immediate_precise, pos, slot_idx, mv.action, form_opt));
+                    }
+                }
+            }
+        };
+        record_free_followups(&stepper, 0, &mut moves);
+        for (i, inst) in report.program.iter().enumerate() {
+            if !stepper.step_instruction(i, inst, &mut moves) {
+                break;
+            }
+            let next_pos = i + 1;
+            stepper.flush_now();
+            record_free_followups(&stepper, next_pos, &mut moves);
+            if stepper.has_pending_active_cues() {
+                let mut probe = stepper.clone();
+                let mut advanced_ms = 0u64;
+                for _ in 0..8 {
+                    let rem = MAX_INFLIGHT_PROBE_MS.saturating_sub(advanced_ms);
+                    if rem == 0 {
+                        break;
+                    }
+                    let offs = probe.pending_active_cue_offsets_ms(rem);
+                    let Some(&d) = offs.first() else {
+                        break;
+                    };
+                    probe.advance_by_combat_ms(d);
+                    advanced_ms += d;
+                    record_free_followups(&probe, next_pos, &mut moves);
+                }
+            }
+        }
+        if free_specs.is_empty() {
+            break;
+        }
+        free_specs.reverse();
+        free_specs.sort_by_key(|(immediate_precise, ..)| !*immediate_precise);
+        let trials = free_specs
+            .into_iter()
+            .take(16)
+            .map(|(_, pos, slot_idx, action, form_id)| {
+                insert_ready_move(
+                    &report.program,
+                    pos,
+                    &equipped.squad[slot_idx],
+                    action,
+                    form_id,
+                )
+            });
+        if let Some(next) = equipped.best_edit(report, trials, EditMode::Equipped, sims)
+            && report_primary_metric(scenario, &next) >= report_primary_metric(scenario, report)
+        {
+            accept(winner, &equipped, next);
+        } else {
+            break;
+        }
+    }
+
+    // 3. Advance / align Ultimates & Link granters on the final loadout, then run a bounded prune pass.
+    if scenario != ScenarioMode::Timed {
+        let had_cov_warn = winner
+            .report
+            .cues
+            .iter()
+            .any(|c| c.coverage_warning.is_some());
+        let ult_adv = equipped.advance_ultimates(winner.report.clone(), EditMode::Equipped, sims);
+        if ult_adv.program != winner.report.program
+            && (had_cov_warn || ult_adv.cues.iter().all(|c| c.coverage_warning.is_none()))
+            && report_primary_metric(scenario, &ult_adv)
+                >= report_primary_metric(scenario, &winner.report) - 1e-6
+        {
+            accept(winner, &equipped, ult_adv);
+        }
+    }
+    let ult_aligned =
+        equipped.align_short_window_ultimates(winner.report.clone(), EditMode::Equipped, sims);
+    if ult_aligned.program != winner.report.program
+        && report_primary_metric(scenario, &ult_aligned)
+            >= report_primary_metric(scenario, &winner.report) - 1e-6
+    {
+        accept(winner, &equipped, ult_aligned);
+    }
     let link_aligned =
         equipped.defer_wasted_link_granters(winner.report.clone(), EditMode::Equipped, sims);
     if link_aligned.program != winner.report.program
-        && report_primary_metric(scenario, &link_aligned)
-            >= report_primary_metric(scenario, &winner.report) - 1e-6
+        && (wasted_burst_link_count(&equipped.squad, &link_aligned)
+            < wasted_burst_link_count(&equipped.squad, &winner.report)
+            || report_primary_metric(scenario, &link_aligned)
+                >= report_primary_metric(scenario, &winner.report) - 1e-6)
     {
         accept(winner, &equipped, link_aligned);
     }
 
+    let had_cov_warn = winner
+        .report
+        .cues
+        .iter()
+        .any(|c| c.coverage_warning.is_some());
     let pruned = equipped.prune(winner.report.clone(), false, sims);
     if pruned.program != winner.report.program
-        && report_primary_metric(scenario, &pruned)
+        && (report_primary_metric(scenario, &pruned)
             >= report_primary_metric(scenario, &winner.report) - 1e-6
+            || (had_cov_warn && pruned.cues.iter().all(|c| c.coverage_warning.is_none()))
+            || (equipped.has_dead_pool_prep(&winner.report, true)
+                && !equipped.has_dead_pool_prep(&pruned, true)))
     {
         accept(winner, &equipped, pruned);
     }
+    if ctx.req.gear_scope != GearScope::LockedOnly
+        && equipped.has_dead_pool_prep(&winner.report, true)
+    {
+        let pool_keys = pool_settlement_policy_keys(&equipped.squad, &ctx.req.derived_policies);
+        let policy_meta = equipped.collect_policy_meta(&winner.report.program);
+        let dead_indices =
+            equipped.dead_pool_prep_indices(&winner.report, &pool_keys, &policy_meta, true);
+        if !dead_indices.is_empty() && dead_indices.len() < winner.report.program.len() {
+            let cleaned: Vec<_> = winner
+                .report
+                .program
+                .iter()
+                .enumerate()
+                .filter(|(idx, _)| !dead_indices.contains(idx))
+                .map(|(_, p)| p.clone())
+                .collect();
+            for pass in [LoadoutPass::Reoptimize, LoadoutPass::Finalist] {
+                let mut warm_hyp = ctx.hypotheses[winner.hyp_idx].clone();
+                warm_hyp.seed_inputs.clone_from(&winner.inputs);
+                let (re_inputs, re_prog, _) = optimize_loadout_for_program(
+                    &LoadoutOptRequest {
+                        squad_template: &ctx.squad_template,
+                        hyp: &warm_hyp,
+                        gear_scope: ctx.req.gear_scope,
+                        auto_consumables: ctx.req.auto_consumables,
+                        target: &ctx.req.target,
+                        scenario,
+                        horizon_ms: ctx.horizon_ms,
+                        controller_slot: winner.ctrl_slot,
+                        raw_program: &cleaned,
+                        charge_cushion: winner.report.tier.charge_cushion(),
+                        pass,
+                    },
+                    sims,
+                );
+                let re_eq = EquippedFinalist::new(
+                    ctx,
+                    winner.report.tier,
+                    winner.hyp_idx,
+                    winner.ctrl_slot,
+                    re_inputs,
+                );
+                let re_rep = re_eq.replay(re_prog);
+                *sims += 1;
+                let base_clean = is_clean_report(&winner.report);
+                let base_stall = has_high_sp_non_sp_dead_stall(&winner.report);
+                let base_wasted = wasted_burst_link_count(&equipped.squad, &winner.report);
+                let base_cov_warn = winner
+                    .report
+                    .cues
+                    .iter()
+                    .any(|c| c.coverage_warning.is_some());
+                if re_rep.feasible
+                    && (!base_clean || is_clean_report(&re_rep))
+                    && report_controller_closed(&re_rep)
+                    && (base_stall || !has_high_sp_non_sp_dead_stall(&re_rep))
+                    && (base_cov_warn || !re_rep.cues.iter().any(|c| c.coverage_warning.is_some()))
+                    && wasted_burst_link_count(&re_eq.squad, &re_rep) <= base_wasted
+                    && !re_eq.has_dead_pool_prep(&re_rep, true)
+                    && preserves_casts_and_charge(&winner.report, &re_rep, EditMode::ChargeProbe)
+                {
+                    winner.inputs.clone_from(&re_eq.inputs);
+                    equipped = re_eq;
+                    accept(winner, &equipped, re_rep);
+                    break;
+                }
+                if ctx.req.auto_consumables {
+                    break;
+                }
+            }
+        }
+    }
+    if equipped.has_dead_pool_prep(&winner.report, true) {
+        let pool_keys = pool_settlement_policy_keys(&equipped.squad, &ctx.req.derived_policies);
+        let mut st = SimStepper::new(
+            &equipped.squad,
+            &ctx.req.target,
+            scenario,
+            ctx.horizon_ms,
+            winner.ctrl_slot,
+        );
+        let mut moves = MoveList::default();
+        let mut close_cands: Vec<(usize, usize, InstructionActionKind, String)> = Vec::new();
+        for (i, inst) in winner.report.program.iter().enumerate() {
+            if !st.step_instruction(i, inst, &mut moves) {
+                break;
+            }
+            st.flush_now();
+            let pos = i + 1;
+            let mut record_closers = |sim_st: &SimStepper<'_>, mlist: &mut MoveList| {
+                if !sim_st
+                    .world
+                    .target
+                    .damage_pools
+                    .iter()
+                    .any(|p| p.accumulated > 1e-6)
+                {
+                    return;
+                }
+                for (slot_idx, _) in equipped.squad.iter().enumerate().take(4) {
+                    sim_st.describe_slot_moves(slot_idx, false, mlist);
+                    for mv in &mlist.items {
+                        if mv.waits_for_inflight_damage
+                            && mv.sp_cost_milli == 0
+                            && mv.derived_policy_key.is_some_and(|k| pool_keys.contains(k))
+                            && matches!(mv.block, None | Some(MoveBlock::ActorBusy { .. }))
+                        {
+                            let fid = mv.form_id.to_string();
+                            if !close_cands.iter().any(|(p, s, a, f)| {
+                                *p == pos && *s == slot_idx && *a == mv.action && *f == fid
+                            }) {
+                                close_cands.push((pos, slot_idx, mv.action, fid));
+                            }
+                        }
+                    }
+                }
+            };
+            record_closers(&st, &mut moves);
+            if st.has_pending_active_cues() {
+                let mut probe = st.clone();
+                let mut advanced_ms = 0u64;
+                for _ in 0..6 {
+                    let rem = MAX_INFLIGHT_PROBE_MS.saturating_sub(advanced_ms);
+                    if rem == 0 {
+                        break;
+                    }
+                    let offs = probe.pending_active_cue_offsets_ms(rem);
+                    let Some(&d) = offs.first() else {
+                        break;
+                    };
+                    probe.advance_by_combat_ms(d);
+                    advanced_ms += d;
+                    record_closers(&probe, &mut moves);
+                }
+            }
+        }
+        let base_clean = is_clean_report(&winner.report);
+        let base_stall = has_high_sp_non_sp_dead_stall(&winner.report);
+        let base_wasted = wasted_burst_link_count(&equipped.squad, &winner.report);
+        let base_cov_warn = winner
+            .report
+            .cues
+            .iter()
+            .any(|c| c.coverage_warning.is_some());
+        let base_metric = report_primary_metric(scenario, &winner.report);
+        for (pos, slot_idx, action, fid) in close_cands.into_iter().rev().take(8) {
+            let trial = insert_ready_move(
+                &winner.report.program,
+                pos,
+                &equipped.squad[slot_idx],
+                action,
+                Some(fid),
+            );
+            let cand = equipped.replay(trial);
+            *sims += 1;
+            if cand.feasible
+                && (!base_clean || is_clean_report(&cand))
+                && report_controller_closed(&cand)
+                && (base_stall || !has_high_sp_non_sp_dead_stall(&cand))
+                && (base_cov_warn || !cand.cues.iter().any(|c| c.coverage_warning.is_some()))
+                && wasted_burst_link_count(&equipped.squad, &cand) <= base_wasted
+                && !equipped.has_dead_pool_prep(&cand, true)
+                && preserves_casts_and_charge(&winner.report, &cand, EditMode::Equipped)
+                && report_primary_metric(scenario, &cand) >= base_metric * 0.98
+            {
+                accept(winner, &equipped, cand);
+                break;
+            }
+        }
+        if equipped.has_dead_pool_prep(&winner.report, true)
+            && let Some(ctrl_member) = equipped.squad.get(usize::from(winner.ctrl_slot))
+        {
+            let policy_meta = equipped.collect_policy_meta(&winner.report.program);
+            let dead_indices =
+                equipped.dead_pool_prep_indices(&winner.report, &pool_keys, &policy_meta, true);
+            if !dead_indices.is_empty() {
+                for hold_ms in [900u32, 1_300] {
+                    let replaced: Vec<_> = winner
+                        .report
+                        .program
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, p)| {
+                            if dead_indices.contains(&idx) {
+                                ProgramInstruction {
+                                    slot: ctrl_member.slot,
+                                    operator_id: ctrl_member.operator_id.to_string(),
+                                    action: InstructionActionKind::Hold,
+                                    form_id: None,
+                                    cue: CueConditionKind::Immediate,
+                                    cue_value: 0,
+                                    hold_kind: Some(HoldKind::CustomDuration),
+                                    hold_ms: Some(hold_ms),
+                                    section: p.section,
+                                    loop_round: p.loop_round,
+                                }
+                            } else {
+                                p.clone()
+                            }
+                        })
+                        .collect();
+                    let cand = equipped.replay(replaced);
+                    *sims += 1;
+                    if cand.feasible
+                        && (!base_clean || is_clean_report(&cand))
+                        && report_controller_closed(&cand)
+                        && (base_stall || !has_high_sp_non_sp_dead_stall(&cand))
+                        && (base_cov_warn
+                            || !cand.cues.iter().any(|c| c.coverage_warning.is_some()))
+                        && wasted_burst_link_count(&equipped.squad, &cand) <= base_wasted
+                        && !equipped.has_dead_pool_prep(&cand, true)
+                        && preserves_casts_and_charge(&winner.report, &cand, EditMode::Equipped)
+                    {
+                        accept(winner, &equipped, cand);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(repeatable) = ensure_sustained_two_round_repeatability(
+        &mut equipped,
+        &mut winner.inputs,
+        &winner.report,
+        sims,
+    ) {
+        accept(winner, &equipped, repeatable);
+    }
+    let was_two_round_clean =
+        first_round2_controller_cycle_block(&equipped, &winner.report, sims).is_none();
 
     // 4. Re-fit gear on unlocked loadouts: full reoptimize if the program changed,
     // plus one fast warm-start hill climb so no single-piece upgrade is left behind.
@@ -1295,8 +2620,11 @@ pub(super) fn polish_final_winner(
         if winner.report.program != orig_program
             && let Some((reopt_equipped, reopt_rep)) =
                 equipped.reoptimize(&winner.report, &winner.report.program, sims)
+            && preserves_casts_and_charge(&winner.report, &reopt_rep, EditMode::Equipped)
             && report_primary_metric(scenario, &reopt_rep)
                 >= report_primary_metric(scenario, &winner.report) - 1e-6
+            && (!was_two_round_clean
+                || first_round2_controller_cycle_block(&reopt_equipped, &reopt_rep, sims).is_none())
         {
             winner.obj = tier_objective_score(reopt_rep.tier, scenario, &reopt_rep);
             winner.preferred_count = reopt_equipped
@@ -1338,11 +2666,19 @@ pub(super) fn polish_final_winner(
             let pol_rep = pol_equipped.replay(polished_prog);
             *sims += 1;
             let pol_obj = tier_objective_score(pol_rep.tier, scenario, &pol_rep);
+            let win_cov_warn = winner
+                .report
+                .cues
+                .iter()
+                .any(|c| c.coverage_warning.is_some());
             if pol_rep.feasible
                 && (!is_clean_report(&winner.report) || is_clean_report(&pol_rep))
+                && (win_cov_warn || pol_rep.cues.iter().all(|c| c.coverage_warning.is_none()))
                 && pol_obj > winner.obj + 1e-3
                 && report_primary_metric(scenario, &pol_rep)
                     >= report_primary_metric(scenario, &winner.report) - 1e-6
+                && (!was_two_round_clean
+                    || first_round2_controller_cycle_block(&pol_equipped, &pol_rep, sims).is_none())
             {
                 winner.obj = pol_obj;
                 winner.preferred_count = pol_equipped

@@ -93,14 +93,6 @@ pub fn apply_phys_anomaly(
             a.status_taken
                 .is_some_and(|(filter, _)| filter.matches(Elem::Physical))
         });
-    while let Some(att) = world
-        .target
-        .attachments
-        .iter()
-        .find(|att| att.consume_on == AttachmentConsumeOn::PhysAnomaly)
-    {
-        pending_facts.push(world.consume_target_attachment(att.key, slot_u8).unwrap());
-    }
 
     // 3. Official rule: 0-Break enemy hit by ANY physical anomaly enters 1 stack Break
     if args.kind == PhysAnomalyKind::Break || world.target.break_stacks == 0 {
@@ -123,6 +115,7 @@ pub fn apply_phys_anomaly(
                 observers,
             );
         }
+        consume_phys_anomaly_attachments(world, slot_u8, pending_facts);
         apply_break_stacks(
             world,
             slot_idx,
@@ -186,6 +179,7 @@ pub fn apply_phys_anomaly(
             pending_facts,
             observers,
         );
+        consume_phys_anomaly_attachments(world, slot_u8, pending_facts);
         total_dmg +=
             trigger_extra_phys_anomaly_hits(world, slot_idx, squad, pending_facts, observers);
         return total_dmg;
@@ -225,8 +219,28 @@ pub fn apply_phys_anomaly(
         pending_facts,
         observers,
     );
+    consume_phys_anomaly_attachments(world, slot_u8, pending_facts);
     total_dmg += trigger_extra_phys_anomaly_hits(world, slot_idx, squad, pending_facts, observers);
     total_dmg
+}
+
+fn consume_phys_anomaly_attachments(
+    world: &mut WorldState,
+    consumer_slot: u8,
+    pending_facts: &mut crate::combat::operators::FactList,
+) {
+    while let Some(att) = world
+        .target
+        .attachments
+        .iter()
+        .find(|att| att.consume_on == AttachmentConsumeOn::PhysAnomaly)
+    {
+        pending_facts.push(
+            world
+                .consume_target_attachment(att.key, consumer_slot)
+                .unwrap(),
+        );
+    }
 }
 
 pub fn deal_physical_reaction(

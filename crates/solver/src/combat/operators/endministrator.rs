@@ -140,9 +140,6 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleCrush => {
                 if view.has_target_attachment("originium_crystal") {
-                    fx.emit(WorldEffect::ConsumeTargetAttachment {
-                        key: "originium_crystal",
-                    });
                     self.emit_crystal_break_atk(fx);
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Physical,
@@ -194,10 +191,8 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltBombard => {
-                if view.has_target_attachment("originium_crystal") {
-                    fx.emit(WorldEffect::ConsumeTargetAttachment {
-                        key: "originium_crystal",
-                    });
+                let had_crystal = view.has_target_attachment("originium_crystal");
+                if had_crystal {
                     self.emit_crystal_break_atk(fx);
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Physical,
@@ -223,6 +218,11 @@ impl OperatorKit for Kit {
                 hit.is_anchor_payoff = true;
                 hit.finishes_ultimate = true;
                 fx.emit(WorldEffect::DealHit(hit));
+                if had_crystal {
+                    fx.emit(WorldEffect::ConsumeTargetAttachment {
+                        key: "originium_crystal",
+                    });
+                }
             }
         }
     }

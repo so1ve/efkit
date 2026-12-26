@@ -2236,3 +2236,893 @@ fn natural_typhoeus_super_four_target_orders_liino_ult_before_typhoeus_and_close
         }
     }
 }
+
+fn apply_solved_loadout(
+    base_squad: &[SlotLoadoutInput],
+    tier: &TierSolutionReport,
+) -> Vec<SlotLoadoutInput> {
+    let mut out = base_squad.to_vec();
+    for g in &tier.squad_loadout {
+        let idx = g.slot as usize;
+        if idx < out.len() {
+            out[idx].weapon_id.clone_from(&g.weapon_id);
+            out[idx].equip_ids.clone_from(&g.equip_ids);
+            out[idx].tactical_item_id.clone_from(&g.tactical_item_id);
+            out[idx]
+                .prebattle_potion_id
+                .clone_from(&g.prebattle_potion_id);
+        }
+    }
+    out
+}
+
+fn mk_preset_op(key: &str) -> SlotLoadoutInput {
+    let mut slot = mk_op(key);
+    let op = CATALOG.resolve_operator(key).unwrap();
+    if op.recommended_weapons.is_empty()
+        && let Some(w) = CATALOG
+            .raw
+            .weapons
+            .values()
+            .filter(|w| w.weapon_type == op.weapon_type)
+            .max_by_key(|w| w.rarity)
+    {
+        slot.weapon_id.clone_from(&w.id);
+    }
+    slot
+}
+
+#[test]
+fn p0_1_non_primary_squads_never_promote_pure_support_or_will_locked_arcane() {
+    let mut will_wpn_arcane = mk_op("arcane");
+    will_wpn_arcane.weapon_id = "wpn_funnel_0010".to_string();
+    will_wpn_arcane.weapon_locked = true;
+
+    let pick_will_equip = |part: usize, skip: Option<&str>| {
+        CATALOG.equips_by_part[part]
+            .iter()
+            .map(|&idx| &CATALOG.raw.t4_equips[idx])
+            .find(|eq| {
+                skip.is_none_or(|s| eq.id != s)
+                    && eq.mods.iter().any(|m| m.attr == "Will")
+                    && !eq.mods.iter().any(|m| m.attr == "Wisd")
+            })
+            .unwrap()
+            .id
+            .clone()
+    };
+    let mut will_forced_arcane = will_wpn_arcane.clone();
+    let acc1 = pick_will_equip(2, None);
+    let acc2 = pick_will_equip(2, Some(&acc1));
+    will_forced_arcane.equip_ids = [
+        pick_will_equip(0, None),
+        pick_will_equip(1, None),
+        acc1,
+        acc2,
+    ];
+    will_forced_arcane.equip_locked = [true; 4];
+
+    let cases: Vec<(&str, Vec<SlotLoadoutInput>, &[u8])> = vec![
+        (
+            "cryst_si_tangtang_carry_will_wpn_locked",
+            vec![
+                mk_op("si"),
+                mk_op("tangtang"),
+                will_wpn_arcane,
+                mk_op("liino"),
+            ],
+            &[0, 3],
+        ),
+        (
+            "cryst_si_tangtang_carry_will_fully_locked",
+            vec![
+                mk_op("si"),
+                mk_op("tangtang"),
+                will_forced_arcane,
+                mk_op("liino"),
+            ],
+            &[0, 2, 3],
+        ),
+        (
+            "pulse_argent_flow_hyper_thunder",
+            vec![
+                mk_op("argent_flow"),
+                mk_op("perlica"),
+                mk_op("arcane"),
+                mk_op("liino"),
+            ],
+            &[3],
+        ),
+        (
+            "pulse_avywenna_spear",
+            vec![
+                mk_op("avywenna"),
+                mk_op("arclight"),
+                mk_op("perlica"),
+                mk_op("antal"),
+            ],
+            &[3],
+        ),
+        (
+            "phys_da_pan_mimino_slam",
+            vec![
+                mk_op("da_pan"),
+                mk_op("chen_qianyu"),
+                mk_op("mimino"),
+                mk_op("pogranichnik"),
+            ],
+            &[2],
+        ),
+        (
+            "cryst_budget_estella_snowshine",
+            vec![
+                mk_op("estella"),
+                mk_op("alesh"),
+                mk_op("snowshine"),
+                mk_op("xaihi"),
+            ],
+            &[2, 3],
+        ),
+    ];
+
+    for (label, squad, pure_support_slots) in cases {
+        let resp = combat::solve(&CombatSolveRequest {
+            squad,
+            target: default_target(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::WeaponsAndEquips,
+            pinned_main_control: None,
+            auto_consumables: false,
+            pinned_program: None,
+            derived_policies: Vec::new(),
+        });
+        assert!(resp.ok, "{label} failed: {:?}", resp.error);
+        for tier in &resp.tiers {
+            assert!(tier.feasible, "{label} {:?} infeasible", tier.tier);
+            for r in &tier.resolved_roles {
+                if pure_support_slots.contains(&r.slot) || r.badge == Some(RoleBadgeKey::ArcaneWill)
+                {
+                    assert_ne!(
+                        r.resolved,
+                        ResolvedRole::PrimaryCore,
+                        "{label} {:?} promoted PureSupport slot {} ({}, badge={:?}) to PrimaryCore: {:?}",
+                        tier.tier,
+                        r.slot,
+                        r.operator_id,
+                        r.badge,
+                        tier.resolved_roles
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn p0_2_endgame_ultimate_recovery_includes_primary_core_yvonne_and_burst_lead_in_pogranichnik() {
+    let mut target2 = default_target();
+    target2.target_count = 2;
+    let yvonne_squad = vec![
+        mk_op("yvonne"),
+        mk_op("tangtang"),
+        mk_op("xaihi"),
+        mk_op("arcane"),
+    ];
+    let ac0 = combat::solve(&CombatSolveRequest {
+        squad: yvonne_squad.clone(),
+        target: target2.clone(),
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 45.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    let ac1 = combat::solve(&CombatSolveRequest {
+        squad: yvonne_squad,
+        target: target2,
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 45.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: None,
+        auto_consumables: true,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(ac0.ok && ac1.ok, "{:?} {:?}", ac0.error, ac1.error);
+    for (t0, t1) in ac0.tiers.iter().zip(&ac1.tiers) {
+        assert!(t1.feasible && t1.total_damage + 1e-4 >= t0.total_damage);
+        let yv_casts = t1
+            .charge_by_slot
+            .iter()
+            .find(|c| c.slot == 0)
+            .map_or(0, |c| c.ult_casts);
+        assert!(
+            yv_casts >= 1,
+            "cryst_yvonne_freeze tc2 Timed ac1 {:?} left PrimaryCore Yvonne with ult_casts == 0",
+            t1.tier
+        );
+    }
+
+    let rossi_wheelchair = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_preset_op("rossi"),
+            mk_preset_op("ember"),
+            mk_preset_op("wulfgard"),
+            mk_preset_op("pogranichnik"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(rossi_wheelchair.ok, "{:?}", rossi_wheelchair.error);
+    for tier in &rossi_wheelchair.tiers {
+        assert!(tier.feasible);
+        let pog_casts = tier
+            .charge_by_slot
+            .iter()
+            .find(|c| c.slot == 3)
+            .map_or(0, |c| c.ult_casts);
+        assert!(
+            pog_casts >= 1,
+            "hybrid_rossi_ember_wheelchair {:?} missed Pogranichnik Ultimate in lead-in window (all_dps={:?}, len={}, dps={:.1}, tail_var={}, slack={:?}, charges={:?}, steps={:?})",
+            tier.tier,
+            rossi_wheelchair
+                .tiers
+                .iter()
+                .map(|t| (
+                    t.tier,
+                    t.elapsed_dps,
+                    t.program.len(),
+                    t.charge_by_slot
+                        .iter()
+                        .find(|c| c.slot == 3)
+                        .map_or(0, |c| c.ult_casts)
+                ))
+                .collect::<Vec<_>>(),
+            tier.program.len(),
+            tier.elapsed_dps,
+            tier.has_tail_variation,
+            tier.tightest_slack_ms,
+            tier.charge_by_slot
+                .iter()
+                .map(|c| (c.slot, c.status, c.actual_eff, c.required_eff, c.ult_casts))
+                .collect::<Vec<_>>(),
+            tier.cues
+                .iter()
+                .map(|c| (
+                    c.program_index,
+                    c.section,
+                    c.loop_round,
+                    &c.operator_id,
+                    &c.action_key
+                ))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn p0_3_sustained_controller_closure_and_two_round_repeatability() {
+    let cases: Vec<(&str, [&str; 4], Option<&str>, bool)> = vec![
+        (
+            "pulse_zhuang_fangyi_arclight_ac0",
+            ["zhuang_fangyi", "perlica", "arclight", "arcane"],
+            None,
+            false,
+        ),
+        (
+            "pulse_zhuang_fangyi_arclight_ac1",
+            ["zhuang_fangyi", "perlica", "arclight", "arcane"],
+            None,
+            true,
+        ),
+        (
+            "zhuang_fangyi_pinned_perlica",
+            ["zhuang_fangyi", "perlica", "arclight", "arcane"],
+            Some("perlica"),
+            false,
+        ),
+        (
+            "zhuang_fangyi_pinned_arclight",
+            ["zhuang_fangyi", "perlica", "arclight", "arcane"],
+            Some("arclight"),
+            false,
+        ),
+        (
+            "fire_laevatain_antal_akekuri",
+            ["laevatain", "wulfgard", "antal", "akekuri"],
+            None,
+            false,
+        ),
+        (
+            "laevatain_pinned_wulfgard",
+            ["laevatain", "wulfgard", "gilberta", "akekuri"],
+            Some("wulfgard"),
+            false,
+        ),
+    ];
+
+    let mut checked_transition_tiers = 0usize;
+    for (label, ops, pin, auto_consumables) in cases {
+        let base_squad: Vec<_> = ops.into_iter().map(mk_preset_op).collect();
+        let resp = combat::solve(&CombatSolveRequest {
+            squad: base_squad.clone(),
+            target: default_target(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: pin.map(str::to_string),
+            auto_consumables,
+            pinned_program: None,
+            derived_policies: Vec::new(),
+        });
+        assert!(resp.ok, "{label} solve failed: {:?}", resp.error);
+
+        for tier in &resp.tiers {
+            assert!(tier.feasible, "{label} {:?} infeasible", tier.tier);
+            let last_ctrl = tier
+                .cues
+                .iter()
+                .rev()
+                .find(|c| c.blocked_reason.is_none())
+                .map_or(tier.main_control_slot, |c| c.controller_slot_after);
+            assert_eq!(
+                last_ctrl, tier.main_control_slot,
+                "{label} {:?} controller drifted: start={} end={}",
+                tier.tier, tier.main_control_slot, last_ctrl
+            );
+            if let Some(ref ts) = tier.tail_span {
+                assert_eq!(
+                    ts.controller_slot, tier.main_control_slot,
+                    "{label} {:?} tail_span controller {} != main_control_slot {}",
+                    tier.tier, ts.controller_slot, tier.main_control_slot
+                );
+            }
+
+            let has_ctrl_transition = tier
+                .program
+                .iter()
+                .any(|p| p.action == InstructionActionKind::SwitchController)
+                || tier.cues.iter().any(|c| {
+                    c.blocked_reason.is_none() && c.controller_slot_after != tier.main_control_slot
+                })
+                || tier
+                    .multi_lane
+                    .controller_spans
+                    .iter()
+                    .any(|s| s.slot != tier.main_control_slot);
+            if !has_ctrl_transition {
+                continue;
+            }
+            checked_transition_tiers += 1;
+
+            // Build 2-cycle program `[round1 (+ tail drain if present), round2]` and verify 0 stalls!
+            // Note: finite-charge tactical items under `auto_consumables` spend their single charge
+            // in Round 1, so full energy repeatability across infinite cycles applies to `ac0`,
+            // while `ac1` must still never block on controller-drift prompt/cooldown errors.
+            let mut two_rounds = tier.program.clone();
+            if tier.tail_span.is_some() {
+                let last_press_cb = tier
+                    .cues
+                    .iter()
+                    .rev()
+                    .find(|c| c.blocked_reason.is_none())
+                    .map_or(0, |c| c.press_combat_ms);
+                let mut rem = tier
+                    .combat_ms
+                    .saturating_sub(last_press_cb.saturating_add(170));
+                while rem >= 100 {
+                    let chunk = rem.min(20_000) as u32;
+                    two_rounds.push(ProgramInstruction {
+                        slot: tier.main_control_slot,
+                        operator_id: tier.main_control_operator_id.clone(),
+                        action: InstructionActionKind::Hold,
+                        form_id: None,
+                        cue: CueConditionKind::Immediate,
+                        cue_value: 0,
+                        hold_kind: Some(HoldKind::CustomDuration),
+                        hold_ms: Some(chunk),
+                        section: SectionKind::BurstPayoff,
+                        loop_round: 0,
+                    });
+                    rem = rem.saturating_sub(u64::from(chunk));
+                }
+            }
+            two_rounds.extend(tier.program.iter().cloned());
+
+            let rep2 = combat::replay(&CombatReplayRequest {
+                tier: Some(tier.tier),
+                resolved_roles: Some(tier.resolved_roles.iter().map(|r| r.resolved).collect()),
+                squad: apply_solved_loadout(&base_squad, tier),
+                target: default_target(),
+                scenario: ScenarioMode::Sustained,
+                timed_seconds: 0.0,
+                main_control_operator_id: tier.main_control_operator_id.clone(),
+                program: two_rounds,
+                benchmark_program: None,
+            })
+            .report
+            .expect("2-round replay report");
+            let cues_to_check: &[CueInstructionReport] = if auto_consumables {
+                let first_energy_stop = rep2
+                    .cues
+                    .iter()
+                    .position(|c| {
+                        matches!(
+                            c.blocked_reason,
+                            Some(MoveBlockReason::InsufficientEnergy { .. })
+                        )
+                    })
+                    .unwrap_or(rep2.cues.len());
+                &rep2.cues[..first_energy_stop]
+            } else {
+                &rep2.cues
+            };
+            let blocked: Vec<_> = cues_to_check
+                .iter()
+                .filter(|c| c.blocked_reason.is_some())
+                .map(|c| {
+                    (
+                        c.program_index,
+                        &c.operator_id,
+                        &c.action_key,
+                        &c.blocked_reason,
+                    )
+                })
+                .collect();
+            assert!(
+                blocked.is_empty(),
+                "{label} {:?} (1-round len={}) stalled in 2-round steady-state replay: {blocked:?}",
+                tier.tier,
+                tier.program.len(),
+            );
+        }
+    }
+    assert!(
+        checked_transition_tiers >= 9,
+        "expected >= 9 controller-changing Sustained tier solutions, got {checked_transition_tiers}"
+    );
+}
+
+#[test]
+fn p0_5_multi_stage_and_free_followups_complete_without_orphans() {
+    // 1. Rossi free 0-SP `rossi_combo_p2` during takeover & `<= 250ms` precise timing
+    for (scenario, timed_seconds) in [(ScenarioMode::HotBurst, 20.0), (ScenarioMode::Timed, 45.0)] {
+        let resp = combat::solve(&CombatSolveRequest {
+            squad: vec![
+                mk_op("laevatain"),
+                mk_op("rossi"),
+                mk_op("wulfgard"),
+                mk_op("gilberta"),
+            ],
+            target: default_target(),
+            scenario,
+            timed_seconds,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: None,
+            auto_consumables: true,
+            pinned_program: None,
+            derived_policies: Vec::new(),
+        });
+        assert!(resp.ok, "{scenario:?} failed: {:?}", resp.error);
+        for tier in &resp.tiers {
+            for (idx, cue) in tier.cues.iter().enumerate() {
+                if cue.slot == 1
+                    && cue.action == InstructionActionKind::Combo
+                    && cue.form_id == "combo"
+                {
+                    let next_p2 = tier.cues[idx + 1..]
+                        .iter()
+                        .find(|c| c.slot == 1 && c.form_id == "rossi_combo_p2");
+                    let Some(p2) = next_p2 else {
+                        panic!(
+                            "{scenario:?} {:?} orphaned rossi:combo at #{} without free rossi_combo_p2",
+                            tier.tier, idx
+                        );
+                    };
+                    assert!(
+                        matches!(
+                            &p2.linkage,
+                            Some(CueLinkageKind::DerivedFollowUp {
+                                is_precise_timing: true,
+                                ..
+                            })
+                        ),
+                        "{scenario:?} {:?} rossi_combo_p2 missed <=250ms precise linkage: {:?}",
+                        tier.tier,
+                        p2.linkage
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. Si zero orphaned `si_ink_open`, zero 0-damage `si_ink_close`, Easy clean of `si_ink_open`,
+    //    and PureSupport Arcane closes `UltimateP2`.
+    let si_resp = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("si"),
+            mk_op("last_rite"),
+            mk_op("tangtang"),
+            mk_op("arcane"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: true,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(si_resp.ok, "{:?}", si_resp.error);
+    for tier in &si_resp.tiers {
+        if tier.tier == TierKey::Easy {
+            assert!(
+                !tier.cues.iter().any(|c| c.form_id == "si_ink_open"),
+                "Easy tier leaked si_ink_open: {:?}",
+                tier.program
+            );
+        }
+        for (idx, cue) in tier.cues.iter().enumerate() {
+            if cue.form_id == "si_ink_open" {
+                let closer = tier.cues[idx + 1..].iter().find(|c| {
+                    c.slot == cue.slot
+                        && (c.form_id == "si_ink_open" || c.form_id == "si_ink_close")
+                });
+                assert!(
+                    closer.is_some_and(|c| c.form_id == "si_ink_close" && c.total_damage > 1e-6),
+                    "tier {:?} left orphaned si_ink_open or 0-damage si_ink_close at #{idx}",
+                    tier.tier
+                );
+            }
+            if cue.form_id == "si_ink_close" {
+                assert!(
+                    cue.total_damage > 1e-6,
+                    "tier {:?} settled 0-damage si_ink_close at #{idx}",
+                    tier.tier
+                );
+            }
+        }
+        if let Some(arc_ult) = tier
+            .cues
+            .iter()
+            .find(|c| c.slot == 3 && c.action == InstructionActionKind::Ultimate)
+        {
+            let array_open = arc_ult.press_combat_ms + 240;
+            let fs_cnt = tier
+                .multi_lane
+                .controller_chains
+                .iter()
+                .filter(|ch| {
+                    ch.is_final_strike
+                        && ch.hit_combat_ms > array_open
+                        && ch.hit_combat_ms <= array_open + 20_000
+                })
+                .count();
+            if fs_cnt >= 2 {
+                assert!(
+                    tier.cues.iter().any(|c| {
+                        c.slot == 3
+                            && c.action == InstructionActionKind::UltimateP2
+                            && c.program_index > arc_ult.program_index
+                    }),
+                    "tier {:?} left PureSupport Arcane Ultimate unclosed despite {fs_cnt} Final Strikes",
+                    tier.tier
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn p1_1_timed_advances_buffer_ult_and_short_window_ult_covers_stance_battle() {
+    let mut target4 = default_target();
+    target4.target_count = 4;
+    let lr_gilb = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("last_rite"),
+            mk_op("tangtang"),
+            mk_op("xaihi"),
+            mk_op("gilberta"),
+        ],
+        target: target4,
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 45.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(lr_gilb.ok, "{:?}", lr_gilb.error);
+    let std_timed = &lr_gilb.tiers[1];
+    if let (Some(gilb_u), Some(lr_u)) = (
+        std_timed
+            .cues
+            .iter()
+            .rfind(|c| c.slot == 3 && c.action == InstructionActionKind::Ultimate),
+        std_timed
+            .cues
+            .iter()
+            .rfind(|c| c.slot == 0 && c.action == InstructionActionKind::Ultimate),
+    ) {
+        assert!(
+            gilb_u.program_index < lr_u.program_index,
+            "expected Gilberta Ult (#{}) before Last Rite Ult (#{}) in Timed",
+            gilb_u.program_index,
+            lr_u.program_index
+        );
+    }
+
+    let laev_gilb = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("laevatain"),
+            mk_op("wulfgard"),
+            mk_op("gilberta"),
+            mk_op("akekuri"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(laev_gilb.ok, "{:?}", laev_gilb.error);
+    let std_sust = &laev_gilb.tiers[1];
+    if std_sust
+        .cues
+        .iter()
+        .any(|c| c.slot == 2 && c.action == InstructionActionKind::Ultimate)
+    {
+        let covered_carry_payoff = std_sust.multi_lane.hits.iter().any(|h| {
+            h.slot == 0
+                && h.program_index.is_some()
+                && h.active_coverages
+                    .iter()
+                    .any(|k| k.contains("gilberta_gravity_vuln"))
+        });
+        assert!(
+            covered_carry_payoff,
+            "Gilberta 5s Ult expired without covering any Laevatain skill hit in Twilight"
+        );
+    }
+}
+
+#[test]
+fn p1_2_protects_burst_links_from_zero_damage_casts_and_caps_high_sp_non_sp_stalls() {
+    let laev_budget = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("laevatain"),
+            mk_op("wulfgard"),
+            mk_op("antal"),
+            mk_op("akekuri"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: None,
+        auto_consumables: true,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(laev_budget.ok, "{:?}", laev_budget.error);
+    for tier in &laev_budget.tiers {
+        for (idx, cue) in tier.cues.iter().enumerate() {
+            if !cue.grants_link {
+                continue;
+            }
+            if let Some(consumer) = tier.cues[idx + 1..]
+                .iter()
+                .find(|c| c.consumed_link_stacks > 0)
+            {
+                let in_burst = cue.section == SectionKind::BurstPayoff
+                    || consumer.section == SectionKind::BurstPayoff;
+                if in_burst {
+                    assert!(
+                        consumer.total_damage > 1e-6,
+                        "tier {:?} wasted BurstPayoff Link from #{} on 0-damage cast #{} ({}:{})",
+                        tier.tier,
+                        idx,
+                        consumer.program_index,
+                        consumer.operator_id,
+                        consumer.action_key
+                    );
+                }
+            }
+        }
+    }
+
+    let mut target4 = default_target();
+    target4.target_count = 4;
+    let laev_si = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("laevatain"),
+            mk_op("si"),
+            mk_op("camille"),
+            mk_op("arcane"),
+        ],
+        target: target4,
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(laev_si.ok, "{:?}", laev_si.error);
+    for tier in &laev_si.tiers {
+        for cue in &tier.cues {
+            if let Some(ref wait) = cue.wait_before
+                && matches!(
+                    wait.reason,
+                    CueWaitKind::StanceLockout { .. } | CueWaitKind::SkillCooldown { .. }
+                )
+                && cue.sp_before >= 150.0
+            {
+                assert!(
+                    wait.wait_combat_ms <= 5_000,
+                    "tier {:?} cue #{} ({}:{}) dead-stalled {}ms at {:.1} SP on {:?}",
+                    tier.tier,
+                    cue.program_index,
+                    cue.operator_id,
+                    cue.action_key,
+                    wait.wait_combat_ms,
+                    cue.sp_before,
+                    wait.reason
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn p2_1_auto_consumables_preserves_monotonicity_with_pruned_screen_budget() {
+    let squad = vec![
+        mk_op("argent_flow"),
+        mk_op("perlica"),
+        mk_op("arcane"),
+        mk_op("liino"),
+    ];
+    let base = combat::solve(&CombatSolveRequest {
+        squad: squad.clone(),
+        target: default_target(),
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 45.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    let assisted = combat::solve(&CombatSolveRequest {
+        squad,
+        target: default_target(),
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 45.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: None,
+        auto_consumables: true,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(
+        base.ok && assisted.ok,
+        "{:?} {:?}",
+        base.error,
+        assisted.error
+    );
+    for (b, a) in base.tiers.iter().zip(&assisted.tiers) {
+        assert!(a.feasible);
+        assert!(
+            a.total_damage + 1e-4 >= b.total_damage,
+            "tier {:?} autoConsumables total_damage {} < noConsumables {}",
+            a.tier,
+            a.total_damage,
+            b.total_damage
+        );
+    }
+    assert!(
+        assisted
+            .tiers
+            .windows(2)
+            .all(|w| w[1].total_damage + 1e-4 >= w[0].total_damage),
+        "non-monotonic assisted tiers: {:?}",
+        assisted
+            .tiers
+            .iter()
+            .map(|t| (t.tier, t.total_damage))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        assisted.sims_evaluated < 110_000 && assisted.sims_evaluated <= base.sims_evaluated * 3,
+        "expected pruned autoConsumables simulation budget <= 3x base ({}) and < 110,000, got {}",
+        base.sims_evaluated,
+        assisted.sims_evaluated
+    );
+}
+
+#[test]
+fn p0_2_yvonne_xaihi_p5_timed_45s_auto_consumables_monotonic_across_tiers() {
+    let mut xaihi = mk_op("xaihi");
+    xaihi.potential = 5;
+    let squad = vec![mk_op("yvonne"), mk_op("tangtang"), xaihi, mk_op("arcane")];
+    let mut target = default_target();
+    target.target_count = 2;
+
+    let base = combat::solve(&CombatSolveRequest {
+        squad: squad.clone(),
+        target: target.clone(),
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 45.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    let assisted = combat::solve(&CombatSolveRequest {
+        squad,
+        target,
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 45.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: None,
+        auto_consumables: true,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(
+        base.ok && assisted.ok,
+        "{:?} {:?}",
+        base.error,
+        assisted.error
+    );
+    let yvonne_id = &assisted.tiers[0].squad_loadout[0].operator_id;
+    for (b, a) in base.tiers.iter().zip(&assisted.tiers) {
+        assert!(a.feasible, "tier {:?} infeasible", a.tier);
+        let yvonne_ults = a
+            .by_operator
+            .iter()
+            .find(|o| &o.operator_id == yvonne_id)
+            .map_or(0, |o| o.ult_casts);
+        assert!(
+            yvonne_ults >= 1,
+            "tier {:?} expected Yvonne ult_casts >= 1 under Timed 45s autoConsumables, got 0 (total_damage={})",
+            a.tier,
+            a.total_damage
+        );
+        assert!(
+            a.total_damage + 1e-4 >= b.total_damage,
+            "tier {:?} autoConsumables total_damage {} < noConsumables {}",
+            a.tier,
+            a.total_damage,
+            b.total_damage
+        );
+    }
+    assert!(
+        assisted
+            .tiers
+            .windows(2)
+            .all(|w| w[1].total_damage + 1e-4 >= w[0].total_damage),
+        "expected Easy <= Standard <= Limit total_damage on cryst_yvonne_freeze (xaihi P5, tc2, Timed 45s, ac1), got {:?}",
+        assisted
+            .tiers
+            .iter()
+            .map(|t| (t.tier, t.total_damage))
+            .collect::<Vec<_>>()
+    );
+}

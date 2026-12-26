@@ -129,8 +129,9 @@ impl OperatorKit for Kit {
         battle.cue_hint_key = "attach_slow_bomb";
         out.push(battle);
 
-        let can_combo = matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
-            && view.target_inflict_stacks >= 2;
+        let has_cryst = view.any_target_inflict_at_least(Elem::Cryst, 2);
+        let has_nat = view.any_target_inflict_at_least(Elem::Natural, 2);
+        let can_combo = has_cryst || has_nat;
         let combo_block = if let Some(cd) = view.combo_cd_block() {
             Some(cd)
         } else if !can_combo {
@@ -158,7 +159,17 @@ impl OperatorKit for Kit {
         combo.consumes_combo_prompt = true;
         combo.cue_hint_key = "add_inflict_stack";
         combo.visual_tag = "inflict";
-        combo.elem_hint = view.target_inflict_elem;
+        combo.elem_hint = if matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
+            && view.target_inflict_stacks >= 2
+        {
+            view.target_inflict_elem
+        } else if has_cryst {
+            Some(Elem::Cryst)
+        } else if has_nat {
+            Some(Elem::Natural)
+        } else {
+            view.target_inflict_elem
+        };
         out.push(combo);
 
         let bomb_live = state.bomb_expires_ms > view.combat_ms;
@@ -214,16 +225,25 @@ impl OperatorKit for Kit {
                 self.explode(1.0, self.slow_dmg_bonus, fx);
             }
             Cue::ComboSnipe => {
-                let elem = if view.target_inflict_elem == Some(Elem::Cryst) {
-                    Elem::Cryst
-                } else {
-                    Elem::Natural
-                };
+                let (elem, scope) =
+                    if matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
+                        && view.target_inflict_stacks >= 2
+                    {
+                        (view.target_inflict_elem.unwrap(), TargetScope::PrimaryOnly)
+                    } else if view.any_target_inflict_at_least(Elem::Cryst, 2) {
+                        (Elem::Cryst, TargetScope::SecondaryOnly)
+                    } else if view.any_target_inflict_at_least(Elem::Natural, 2) {
+                        (Elem::Natural, TargetScope::SecondaryOnly)
+                    } else if view.target_inflict_elem == Some(Elem::Cryst) {
+                        (Elem::Cryst, TargetScope::PrimaryOnly)
+                    } else {
+                        (Elem::Natural, TargetScope::PrimaryOnly)
+                    };
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     reaction_override: None,
                     elem,
                     from_battle: false,
-                    scope: TargetScope::PrimaryOnly,
+                    scope,
                 });
                 let mut hit = HitOrder::new(
                     Elem::Natural,
@@ -284,11 +304,11 @@ impl OperatorKit for Kit {
     ) {
         match *fact {
             super::CombatFact::ArtsInflictionApplied {
-                primary,
+                primary: _,
                 elem: elem @ (Elem::Natural | Elem::Cryst),
                 new_stacks,
             } => {
-                if primary && new_stacks >= 2 {
+                if new_stacks >= 2 {
                     fx.emit(WorldEffect::OpenComboOpportunity {
                         trigger: ComboTriggerKind::TargetCrystOrNaturalTwoStacks,
                         dur_combat_ms: 4000,

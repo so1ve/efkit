@@ -153,9 +153,16 @@ impl TraceSink {
     }
 
     pub fn finalize_controller_spans(&mut self, clock: super::clock::DualClock) {
+        let has_prior = self.controller_spans.len() > 1;
         if let Some(last) = self.controller_spans.last_mut() {
             last.end_elapsed_ms = clock.elapsed_ms;
             last.end_combat_ms = clock.combat_ms;
+            if has_prior
+                && last.start_combat_ms == last.end_combat_ms
+                && last.start_elapsed_ms == last.end_elapsed_ms
+            {
+                self.controller_spans.pop();
+            }
         }
     }
     pub fn record_corrosion(

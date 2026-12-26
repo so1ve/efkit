@@ -17,7 +17,10 @@ use crate::combat::operators::{
 
 use super::SimulationResult;
 use super::effects::CueEffectBatch;
-use super::instruction::{make_plunge_move_descriptor, make_switch_controller_move_descriptor};
+use super::instruction::{
+    apply_world_move_blocks, make_plunge_move_descriptor, make_switch_controller_move_descriptor,
+    resolve_plunge_stance_block_key,
+};
 
 const ENEMY_ATTACK_PERIOD_MS: u64 = 3_000;
 const FINISHER_DURATION_MS: u64 = 950;
@@ -78,6 +81,8 @@ pub(super) enum EventPayload {
         opened_combat_ms: u64,
     },
     DamagePoolExpiry {
+        program_index: Option<usize>,
+        press_slot: Option<u8>,
         owner_slot: u8,
         opened_combat_ms: u64,
     },
@@ -550,6 +555,17 @@ impl<'a> SchedulerCtx<'a> {
         {
             world.forced_controller = None;
             self.cancel_controller_swing(true, observers.trace_mut());
+            if let Some(trace) = observers.trace_mut()
+                && let Some(ctrl_s) = self.squad.get(usize::from(world.base_controller_slot))
+            {
+                trace.record_controller_transition(
+                    ctrl_s.slot,
+                    ctrl_s.operator_id,
+                    ControllerSpanKind::Base,
+                    None,
+                    world.clock,
+                );
+            }
         }
         if let Some(tick) = world.target.burning.as_deref_mut()
             && tick.next_tick_ms.get() == now
@@ -993,6 +1009,8 @@ impl<'a> SchedulerCtx<'a> {
                     }
                 }
                 EventPayload::DamagePoolExpiry {
+                    program_index,
+                    press_slot,
                     owner_slot,
                     opened_combat_ms,
                 } => {
@@ -1001,6 +1019,12 @@ impl<'a> SchedulerCtx<'a> {
                     }) {
                         let pool = world.target.damage_pools.remove(pos);
                         self.pools_settled_completed += 1;
+                        let prev = observers.trace_mut().map(|trace| {
+                            let prev = (trace.active_program_index, trace.active_press_slot);
+                            trace.active_program_index = program_index;
+                            trace.active_press_slot = press_slot;
+                            prev
+                        });
                         let mut facts = crate::combat::operators::FactList::new();
                         settle_fixed_true_damage(
                             world,
@@ -1016,6 +1040,9 @@ impl<'a> SchedulerCtx<'a> {
                         );
                         if !facts.is_empty() {
                             self.broadcast_facts(world, Some(owner_slot), facts, observers);
+                        }
+                        if let (Some(prev), Some(trace)) = (prev, observers.trace_mut()) {
+                            (trace.active_program_index, trace.active_press_slot) = prev;
                         }
                         if let Some(trace) = observers.trace_mut() {
                             world.record_hud_keyframe(self.squad, trace);
@@ -1459,6 +1486,7 @@ impl<'a> SimStepper<'a> {
             view,
             list,
         );
+        apply_world_move_blocks(&self.world, self.ctx.squad, slot_idx, list);
         if include_plunge {
             let mut desc = make_plunge_move_descriptor(&self.world, slot_idx);
             if !matches!(
@@ -1471,10 +1499,7 @@ impl<'a> SimStepper<'a> {
                 &self.world.active_slots()[slot_idx].local_state,
                 self.world.clock.combat_ms,
             ) {
-                let key = self
-                    .world
-                    .slot_active_enhanced_stance(slot_idx, self.ctx.squad)
-                    .map_or("active_stance", |(k, _, _)| k);
+                let key = resolve_plunge_stance_block_key(&self.world, self.ctx.squad, slot_idx);
                 desc.block = Some(crate::combat::operators::MoveBlock::AlreadyInStance { key });
             }
             list.items.push(desc);

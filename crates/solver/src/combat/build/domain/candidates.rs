@@ -368,6 +368,7 @@ fn pareto_pieces_for_part(
     forge_idx: usize,
     locked_id: Option<&str>,
     suit_filter: Option<&str>,
+    has_weapon_stance_threshold: bool,
 ) -> Vec<usize> {
     let catalog = &*CATALOG;
     if let Some(lid) = locked_id
@@ -407,7 +408,8 @@ fn pareto_pieces_for_part(
         })
         .collect();
 
-    let relative_stance = op_idx.is_some_and(|idx| query_operator_stances(idx).len() > 1);
+    let relative_stance = op_idx.is_some_and(|idx| query_operator_stances(idx).len() > 1)
+        || has_weapon_stance_threshold;
     pareto_frontier(items, relative_stance)
         .into_iter()
         .map(|(idx, _)| idx)
@@ -421,6 +423,7 @@ pub struct EquipTupleQuery<'a> {
     pub equip_locked: [bool; 4],
     pub incumbent_equips: &'a [String; 4],
     pub target_suit_id: Option<&'a str>,
+    pub has_weapon_stance_threshold: bool,
 }
 
 pub fn enumerate_compact_equip_tuples_for_suit(
@@ -435,23 +438,80 @@ pub fn enumerate_compact_equip_tuples_for_suit(
         }
     };
 
+    let wpn_thresh = query.has_weapon_stance_threshold;
     let off_parts = [
-        pareto_pieces_for_part(query.op, 0, query.forge_idx, locked_opt(0), None),
-        pareto_pieces_for_part(query.op, 1, query.forge_idx, locked_opt(1), None),
-        pareto_pieces_for_part(query.op, 2, query.forge_idx, locked_opt(2), None),
-        pareto_pieces_for_part(query.op, 2, query.forge_idx, locked_opt(3), None),
+        pareto_pieces_for_part(
+            query.op,
+            0,
+            query.forge_idx,
+            locked_opt(0),
+            None,
+            wpn_thresh,
+        ),
+        pareto_pieces_for_part(
+            query.op,
+            1,
+            query.forge_idx,
+            locked_opt(1),
+            None,
+            wpn_thresh,
+        ),
+        pareto_pieces_for_part(
+            query.op,
+            2,
+            query.forge_idx,
+            locked_opt(2),
+            None,
+            wpn_thresh,
+        ),
+        pareto_pieces_for_part(
+            query.op,
+            2,
+            query.forge_idx,
+            locked_opt(3),
+            None,
+            wpn_thresh,
+        ),
     ];
     let suit_parts = query.target_suit_id.map(|sid| {
         [
-            pareto_pieces_for_part(query.op, 0, query.forge_idx, locked_opt(0), Some(sid)),
-            pareto_pieces_for_part(query.op, 1, query.forge_idx, locked_opt(1), Some(sid)),
-            pareto_pieces_for_part(query.op, 2, query.forge_idx, locked_opt(2), Some(sid)),
-            pareto_pieces_for_part(query.op, 2, query.forge_idx, locked_opt(3), Some(sid)),
+            pareto_pieces_for_part(
+                query.op,
+                0,
+                query.forge_idx,
+                locked_opt(0),
+                Some(sid),
+                wpn_thresh,
+            ),
+            pareto_pieces_for_part(
+                query.op,
+                1,
+                query.forge_idx,
+                locked_opt(1),
+                Some(sid),
+                wpn_thresh,
+            ),
+            pareto_pieces_for_part(
+                query.op,
+                2,
+                query.forge_idx,
+                locked_opt(2),
+                Some(sid),
+                wpn_thresh,
+            ),
+            pareto_pieces_for_part(
+                query.op,
+                2,
+                query.forge_idx,
+                locked_opt(3),
+                Some(sid),
+                wpn_thresh,
+            ),
         ]
     });
     enumerate_compact_equip_tuples_with_precomputed_parts(
         query.equip_locked,
-        query_operator_stances(query.op_idx).len() > 1,
+        query_operator_stances(query.op_idx).len() > 1 || wpn_thresh,
         &off_parts,
         suit_parts.as_ref(),
         all_piece_vecs,
@@ -897,6 +957,10 @@ impl SlotEquipUniverse {
         let all_equips_locked = slot.equip_locked.iter().all(|&b| b);
         let is_fully_locked = gear_scope == GearScope::LockedOnly || all_equips_locked;
         let has_multi_stance = query_operator_stances(op_idx).len() > 1;
+        let any_weapon_threshold = weapon_ids
+            .iter()
+            .any(|wid| weapon_has_wisd_will_threshold(wid));
+        let relative_stance = has_multi_stance || any_weapon_threshold;
 
         let active_attrs = operator_active_attr_mask(op, Some(op_idx));
         let all_piece_vecs: Vec<[f64; EQUIP_VEC_DIMS]> = catalog
@@ -919,10 +983,10 @@ impl SlotEquipUniverse {
             |indices: &[usize]| -> Vec<u16> { indices.iter().map(|&i| i as u16).collect() };
 
         let raw_parts = [
-            pareto_pieces_for_part(op, 0, forge_idx, locked_opt(0), None),
-            pareto_pieces_for_part(op, 1, forge_idx, locked_opt(1), None),
-            pareto_pieces_for_part(op, 2, forge_idx, locked_opt(2), None),
-            pareto_pieces_for_part(op, 2, forge_idx, locked_opt(3), None),
+            pareto_pieces_for_part(op, 0, forge_idx, locked_opt(0), None, any_weapon_threshold),
+            pareto_pieces_for_part(op, 1, forge_idx, locked_opt(1), None, any_weapon_threshold),
+            pareto_pieces_for_part(op, 2, forge_idx, locked_opt(2), None, any_weapon_threshold),
+            pareto_pieces_for_part(op, 2, forge_idx, locked_opt(3), None, any_weapon_threshold),
         ];
         let pareto_idx_by_part = [
             to_u16(&raw_parts[0]),
@@ -952,10 +1016,38 @@ impl SlotEquipUniverse {
             for target_suit in suits {
                 let suit_parts_opt = target_suit.map(|sid| {
                     let sp = [
-                        pareto_pieces_for_part(op, 0, forge_idx, locked_opt(0), Some(sid)),
-                        pareto_pieces_for_part(op, 1, forge_idx, locked_opt(1), Some(sid)),
-                        pareto_pieces_for_part(op, 2, forge_idx, locked_opt(2), Some(sid)),
-                        pareto_pieces_for_part(op, 2, forge_idx, locked_opt(3), Some(sid)),
+                        pareto_pieces_for_part(
+                            op,
+                            0,
+                            forge_idx,
+                            locked_opt(0),
+                            Some(sid),
+                            any_weapon_threshold,
+                        ),
+                        pareto_pieces_for_part(
+                            op,
+                            1,
+                            forge_idx,
+                            locked_opt(1),
+                            Some(sid),
+                            any_weapon_threshold,
+                        ),
+                        pareto_pieces_for_part(
+                            op,
+                            2,
+                            forge_idx,
+                            locked_opt(2),
+                            Some(sid),
+                            any_weapon_threshold,
+                        ),
+                        pareto_pieces_for_part(
+                            op,
+                            2,
+                            forge_idx,
+                            locked_opt(3),
+                            Some(sid),
+                            any_weapon_threshold,
+                        ),
                     ];
                     let arr_idx = [
                         to_u16(&sp[0]),
@@ -968,7 +1060,7 @@ impl SlotEquipUniverse {
                 });
                 let tuples = enumerate_compact_equip_tuples_with_precomputed_parts(
                     slot.equip_locked,
-                    has_multi_stance,
+                    relative_stance,
                     &raw_parts,
                     suit_parts_opt.as_ref(),
                     &all_piece_vecs,

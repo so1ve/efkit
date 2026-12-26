@@ -7,7 +7,7 @@ mod state;
 pub use self::burst::{BurstPolishInput, polish_program_burst_on_squad};
 pub(super) use self::state::{
     BURST_LEAD_IN_MIN_PRIMARY_PROGRESS, MAX_INFLIGHT_PROBE_MS, has_unclosed_energy_locked_p2,
-    primary_core_max_progress,
+    primary_core_max_progress, sustained_controller_closed,
 };
 pub use self::state::{SlotChargeEnvelope, SynthesizedProgram, squad_has_zero_sp_cancel_toggle};
 
@@ -24,8 +24,9 @@ use self::charge_loop::run_stratified_charge_beam;
 use self::easy_tier::search_easy_repeating_trajectories;
 use self::rollout::calibrate_squad_potential;
 use self::state::{
-    BeamCtx, EasyTierCtx, RolloutCtx, build_policy_map, finalize_synthesized_programs,
-    prune_pareto_trajectories, squad_supports_plunge, squad_zero_sp_cancel_forms,
+    BeamCtx, EasyTierCtx, RolloutCtx, append_sustained_controller_closure, build_policy_map,
+    finalize_synthesized_programs, make_program_instruction, prune_pareto_trajectories,
+    squad_supports_plunge, squad_zero_sp_cancel_forms,
 };
 
 pub struct BeamSearchInput<'a> {
@@ -224,6 +225,50 @@ fn sanitize_candidate_inner(
             &mut observers,
         );
         if !sim.any_blocked || program.len() <= 1 {
+            if scenario == ScenarioMode::Sustained && !sustained_controller_closed(&sim.world) {
+                let mut repair_st = SimStepper::new(squad, target, scenario, horizon_ms, ctrl_slot);
+                let mut mscratch = crate::combat::operators::MoveList {
+                    items: Vec::with_capacity(8),
+                };
+                let mut all_ok = true;
+                for (idx, inst) in program.iter().enumerate() {
+                    if !repair_st.step_instruction(idx, inst, &mut mscratch)
+                        || repair_st.any_blocked
+                    {
+                        all_ok = false;
+                        break;
+                    }
+                }
+                if all_ok {
+                    let mut extra = Vec::new();
+                    if append_sustained_controller_closure(
+                        &mut repair_st,
+                        program.len(),
+                        |raw| extra.push(make_program_instruction(squad, &raw, 0)),
+                        &mut mscratch,
+                    ) && !extra.is_empty()
+                    {
+                        program.extend(extra);
+                        if let Some(sens) = sens_out.as_deref_mut() {
+                            *sens = [SlotDamageSensitivity::default(); 4];
+                        }
+                        let mut rep_obs = SimObservers {
+                            trace: None,
+                            sensitivity: sens_out,
+                        };
+                        let rep_sim = execute_program_observed(
+                            squad,
+                            target,
+                            scenario,
+                            horizon_ms,
+                            ctrl_slot,
+                            &program,
+                            &mut rep_obs,
+                        );
+                        return (program, rep_sim);
+                    }
+                }
+            }
             return (program, sim);
         }
         let mut filtered = Vec::with_capacity(program.len());

@@ -1,8 +1,8 @@
 use crate::combat::api::{
     AuditIssueCode, AuditIssueReport, AuditSeverity, BuffCategory, BuffCoverageSpan,
-    ChainStageSpan, ChargeStatusCode, ComparisonNote, CoverageWarning, CueInstructionReport,
-    DamageWindowEnd, DroppedBuffEntry, HitTickReport, InstructionActionKind, LimitingCastKind,
-    OperatorDiffRow, ProgramComparisonReport, ScenarioMode, SectionKind, SlotChargeReport, TierKey,
+    ChargeStatusCode, ComparisonNote, CoverageWarning, CueInstructionReport, DamageWindowEnd,
+    DroppedBuffEntry, HitTickReport, InstructionActionKind, LimitingCastKind, OperatorDiffRow,
+    ProgramComparisonReport, ScenarioMode, SectionKind, SlotChargeReport, TierKey,
     TierSolutionReport,
 };
 use crate::combat::engine::world::WorldState;
@@ -54,7 +54,6 @@ pub fn audit_coverage_and_slack(
     tier: TierKey,
     cues: &mut [CueInstructionReport],
     hits: &mut [HitTickReport],
-    controller_chains: &[ChainStageSpan],
     buff_spans: &[BuffCoverageSpan],
     charge_reports: &[SlotChargeReport],
     sp_overflow_total: f64,
@@ -185,17 +184,10 @@ pub fn audit_coverage_and_slack(
                     }
                     // Only an already-expired window can belong to a previous payoff.
                     let already_covered_earlier_anchor = earlier.iter().any(|h| {
-                        h.combat_ms >= sp.start_combat_ms
+                        h.is_anchor_hit
+                            && h.combat_ms >= sp.start_combat_ms
                             && h.combat_ms <= sp.end_combat_ms
                             && h.active_coverages.contains(&sp.buff_key)
-                            && (h.is_anchor_hit
-                                || controller_chains.iter().any(|cc| {
-                                    cc.is_enhanced_form
-                                        && cc.damage > 0.0
-                                        && cc.slot == h.slot
-                                        && cc.hit_combat_ms == h.combat_ms
-                                        && h.program_index.is_none()
-                                }))
                     });
                     if already_covered_earlier_anchor {
                         continue;

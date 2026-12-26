@@ -493,6 +493,7 @@ pub struct WorldState {
     pub expected_extra_sp_milli: i64,
     pub sp_recovered_total_milli: i64,
     pub sp_overflow_total_milli: i64,
+    pub initial_controller_slot: u8,
     pub base_controller_slot: u8,
     pub controller_switch_ready_ms: u32,
     pub forced_controller: Option<(u8, u64)>,
@@ -525,6 +526,7 @@ impl Clone for WorldState {
             expected_extra_sp_milli: self.expected_extra_sp_milli,
             sp_recovered_total_milli: self.sp_recovered_total_milli,
             sp_overflow_total_milli: self.sp_overflow_total_milli,
+            initial_controller_slot: self.initial_controller_slot,
             base_controller_slot: self.base_controller_slot,
             controller_switch_ready_ms: self.controller_switch_ready_ms,
             forced_controller: self.forced_controller,
@@ -556,6 +558,7 @@ impl Clone for WorldState {
         self.expected_extra_sp_milli = source.expected_extra_sp_milli;
         self.sp_recovered_total_milli = source.sp_recovered_total_milli;
         self.sp_overflow_total_milli = source.sp_overflow_total_milli;
+        self.initial_controller_slot = source.initial_controller_slot;
         self.base_controller_slot = source.base_controller_slot;
         self.controller_switch_ready_ms = source.controller_switch_ready_ms;
         self.forced_controller = source.forced_controller;
@@ -735,7 +738,7 @@ impl WorldState {
         };
         let target_count = target_in.target_count.clamp(1, 4);
 
-        Self {
+        let mut world = Self {
             clock: DualClock::default(),
             refunded_sp_milli: 0,
             link_stacks: 0,
@@ -746,6 +749,7 @@ impl WorldState {
             expected_extra_sp_milli: 0,
             sp_recovered_total_milli: 0,
             sp_overflow_total_milli: 0,
+            initial_controller_slot: base_controller_slot,
             base_controller_slot,
             controller_switch_ready_ms: 0,
             forced_controller: None,
@@ -803,7 +807,24 @@ impl WorldState {
             },
             total_damage: 0.0,
             virtual_max_charge_eff: None,
+        };
+        for (i, s) in squad.iter().take(4).enumerate() {
+            if let Some((trigger, dur_combat_ms, consumed_stacks, elem)) = s
+                .kit
+                .initial_combo_opportunity(&world.slots[i].local_state, StartView { hot_start })
+            {
+                world.open_prompt_for_slot_with_prog(
+                    i as u8,
+                    Some(i as u8),
+                    None,
+                    trigger,
+                    dur_combat_ms,
+                    consumed_stacks,
+                    elem,
+                );
+            }
         }
+        world
     }
 
     #[inline]

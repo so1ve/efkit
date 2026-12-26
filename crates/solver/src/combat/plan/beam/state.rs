@@ -349,15 +349,265 @@ pub(in crate::combat::plan) fn has_unclosed_energy_locked_p2(
             continue;
         }
         stepper.describe_slot_moves(i, false, move_scratch);
-        if move_scratch
-            .items
-            .iter()
-            .any(|m| m.action == InstructionActionKind::UltimateP2 && m.block.is_none())
-        {
+        if move_scratch.items.iter().any(|m| {
+            m.action == InstructionActionKind::UltimateP2
+                && (m.block.is_none()
+                    || matches!(m.block, Some(MoveBlock::NeedsFinalStrikes { .. })))
+        }) {
             return true;
         }
     }
     false
+}
+
+#[inline]
+pub(in crate::combat::plan) fn sustained_controller_closed(
+    world: &crate::combat::engine::world::WorldState,
+) -> bool {
+    world.current_controller_slot() == world.initial_controller_slot
+        && world.forced_controller.is_none_or(|(fc, until)| {
+            fc == world.initial_controller_slot || until <= world.clock.combat_ms
+        })
+}
+
+pub(super) fn append_sustained_controller_closure<'a>(
+    stepper: &mut SimStepper<'a>,
+    mut next_prog_idx: usize,
+    mut on_step: impl FnMut(RawActionStep),
+    move_scratch: &mut MoveList,
+) -> bool {
+    if stepper.scenario() != ScenarioMode::Sustained {
+        return true;
+    }
+    stepper.flush_now();
+    let init_ctrl = stepper.world.initial_controller_slot;
+    let squad = stepper.squad();
+    if usize::from(init_ctrl) >= squad.len() {
+        return true;
+    }
+    if stepper.world.current_controller_slot() == init_ctrl
+        && stepper.world.forced_controller.is_none()
+        && !stepper.has_pending_active_cues()
+    {
+        return true;
+    }
+
+    let mut probe = stepper.clone();
+    if probe.has_pending_active_cues() {
+        probe.advance_by_combat_ms(500);
+    }
+    let probe_ctrl = probe.world.current_controller_slot();
+    let probe_forced = probe.world.forced_controller;
+    if probe_ctrl == init_ctrl && probe_forced.is_none_or(|(fc, _)| fc == init_ctrl) {
+        return true;
+    }
+
+    let forced_end = probe_forced
+        .filter(|&(fc, _)| fc != init_ctrl)
+        .map_or(0, |(_, u)| u);
+    let stance_end = if probe_ctrl != init_ctrl {
+        probe
+            .world
+            .enhanced_form_until_ms(usize::from(probe_ctrl), squad)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let hold_target_cb = if forced_end > stepper.world.clock.combat_ms {
+        forced_end.max(stance_end).saturating_sub(400)
+    } else {
+        stance_end
+    };
+
+    while hold_target_cb > stepper.world.clock.combat_ms.saturating_add(150) {
+        let rem = hold_target_cb - stepper.world.clock.combat_ms;
+        let chunk = rem.min(20_000) as u32;
+        let hold_slot = stepper.world.current_controller_slot();
+        let mut hold_step = RawActionStep {
+            slot_idx: hold_slot,
+            action: InstructionActionKind::Hold,
+            form_id: None,
+            cue: CueConditionKind::Immediate,
+            cue_value: 0,
+            hold_kind: Some(HoldKind::CustomDuration),
+            hold_ms: Some(chunk),
+            press_combat_ms: stepper.world.clock.combat_ms,
+            section: SectionKind::BurstPayoff,
+            template_round: 0,
+            once_policy: None,
+            preferred_policy: None,
+        };
+        if !stepper.step_request(next_prog_idx, &hold_step.request(squad), move_scratch)
+            || stepper.any_blocked
+        {
+            return false;
+        }
+        hold_step.press_combat_ms = stepper.world.clock.combat_ms;
+        on_step(hold_step);
+        next_prog_idx += 1;
+    }
+
+    stepper.flush_now();
+    if stepper.world.current_controller_slot() != init_ctrl
+        || stepper
+            .world
+            .forced_controller
+            .is_some_and(|(fc, _)| fc != init_ctrl)
+    {
+        let mut sw_step = RawActionStep {
+            slot_idx: init_ctrl,
+            action: InstructionActionKind::SwitchController,
+            form_id: None,
+            cue: CueConditionKind::OnReady,
+            cue_value: 0,
+            hold_kind: None,
+            hold_ms: None,
+            press_combat_ms: stepper.world.clock.combat_ms,
+            section: SectionKind::BurstPayoff,
+            template_round: 0,
+            once_policy: None,
+            preferred_policy: None,
+        };
+        if !stepper.step_request(next_prog_idx, &sw_step.request(squad), move_scratch)
+            || stepper.any_blocked
+        {
+            return false;
+        }
+        sw_step.press_combat_ms = stepper.world.clock.combat_ms;
+        on_step(sw_step);
+    }
+
+    !stepper.any_blocked && stepper.world.current_controller_slot() == init_ctrl
+}
+
+pub(super) fn slot_has_active_non_pool_chain_continuation(
+    stepper: &SimStepper<'_>,
+    slot_idx: usize,
+    move_scratch: &mut MoveList,
+    policy_map: &FxHashMap<&str, DerivedMovePolicyMode>,
+) -> bool {
+    stepper.describe_slot_moves(slot_idx, false, move_scratch);
+    move_scratch.items.iter().any(|m| {
+        !m.waits_for_inflight_damage
+            && m.tactical_role == MoveTacticalRole::ChainContinuation
+            && m.followup_window.is_some()
+            && !m.block.is_some_and(MoveBlock::is_prerequisite)
+            && m.derived_policy_key
+                .is_none_or(|k| policy_map.get(k) != Some(&DerivedMovePolicyMode::Forbid))
+    })
+}
+
+pub(super) fn find_immediate_precise_followup(
+    cur_st: &SimStepper<'_>,
+    probes: [Option<&SimStepper<'_>>; 3],
+    last_step: Option<&RawActionStep>,
+    section: SectionKind,
+    policy_map: &FxHashMap<&str, DerivedMovePolicyMode>,
+    move_scratch: &mut MoveList,
+    probe_list: &mut MoveList,
+) -> Option<RawActionStep> {
+    let n = cur_st.squad().len().min(4);
+    let now_cb = cur_st.world.clock.combat_ms;
+    let preferred_slot = last_step.map(|s| usize::from(s.slot_idx));
+    let check_slot = |slot_idx: usize,
+                      move_scratch: &mut MoveList,
+                      probe_list: &mut MoveList|
+     -> Option<RawActionStep> {
+        cur_st.describe_slot_moves(slot_idx, false, move_scratch);
+        merge_probed_inflight_moves(
+            slot_idx,
+            false,
+            false,
+            None,
+            move_scratch,
+            probes,
+            probe_list,
+        );
+        for mv in &move_scratch.items {
+            if !mv.is_precise_followup
+                || mv.sp_cost_milli != 0
+                || !matches!(mv.block, None | Some(MoveBlock::ActorBusy { .. }))
+            {
+                continue;
+            }
+            let form_opt = if matches!(mv.form_id, "" | "battle" | "combo" | "ult") {
+                None
+            } else {
+                Some(mv.form_id)
+            };
+            // Never double-queue a derived follow-up whose own consuming cue is still in flight.
+            if last_step.is_some_and(|prev| {
+                usize::from(prev.slot_idx) == slot_idx
+                    && prev.action == mv.action
+                    && prev.form_id == form_opt
+            }) {
+                continue;
+            }
+            if probes.iter().flatten().next().is_some()
+                && probes.iter().flatten().all(|pr| {
+                    pr.describe_slot_moves(slot_idx, false, probe_list);
+                    probe_list
+                        .items
+                        .iter()
+                        .find(|pm| pm.action == mv.action && pm.form_id == mv.form_id)
+                        .is_none_or(|pm| pm.block.is_some_and(MoveBlock::is_prerequisite))
+                })
+            {
+                continue;
+            }
+            let mode = mv
+                .derived_policy_key
+                .and_then(|k| policy_map.get(k))
+                .copied()
+                .unwrap_or_default();
+            if mode == DerivedMovePolicyMode::Forbid {
+                continue;
+            }
+            return Some(RawActionStep {
+                slot_idx: slot_idx as u8,
+                action: mv.action,
+                form_id: form_opt,
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                hold_kind: None,
+                hold_ms: None,
+                press_combat_ms: now_cb,
+                section,
+                template_round: 0,
+                once_policy: once_policy(mv, policy_map),
+                preferred_policy: mv
+                    .derived_policy_key
+                    .filter(|_| mode == DerivedMovePolicyMode::Prefer),
+            });
+        }
+        None
+    };
+
+    if let Some(pref) = preferred_slot.filter(|&i| i < n) {
+        if section == SectionKind::BurstPayoff
+            && cur_st.squad()[pref].role == ResolvedRole::PrimaryCore
+            && cur_st.world.active_slots()[pref].stats.ult_casts == 0
+            && cur_st.world.effective_energy_milli(pref)
+                >= cur_st.world.active_slots()[pref].ult_cost_milli
+        {
+            return None;
+        }
+        if let Some(step) = check_slot(pref, move_scratch, probe_list) {
+            return Some(step);
+        }
+    }
+    if section == SectionKind::BurstPayoff {
+        return None;
+    }
+    for i in 0..n {
+        if Some(i) == preferred_slot {
+            continue;
+        }
+        if let Some(step) = check_slot(i, move_scratch, probe_list) {
+            return Some(step);
+        }
+    }
+    None
 }
 
 pub(super) fn slot_charge_checkpoint_fulfilled(
@@ -466,9 +716,9 @@ pub(super) fn preferred_controller_switch_targets(
     }
 
     // 2. After a forced takeover or temporary switch expires, allow switching back to the
-    //    base/primary basic-attack controller or an ally with active Final Strike synergy.
-    let base_ctrl = stepper.world.base_controller_slot;
-    if cur_ctrl == usize::from(base_ctrl) {
+    //    initial basic-attack controller or an ally with active Final Strike synergy.
+    let init_ctrl = stepper.world.initial_controller_slot;
+    if cur_ctrl == usize::from(init_ctrl) {
         return out;
     }
     let recent_switch = steps.iter().rev().take(6).any(|s| {
@@ -478,8 +728,8 @@ pub(super) fn preferred_controller_switch_targets(
     if recent_switch {
         return out;
     }
-    if usize::from(base_ctrl) < n && stepper.can_switch_controller_to(base_ctrl as usize) {
-        out.push(base_ctrl);
+    if usize::from(init_ctrl) < n && stepper.can_switch_controller_to(init_ctrl as usize) {
+        out.push(init_ctrl);
     }
     let cur_fs_caps = stepper.world.controller_final_strike_effects(squad);
     let cur_kit_fs = squad.get(cur_ctrl).map_or(0, |s| {
@@ -506,7 +756,7 @@ pub(super) fn preferred_controller_switch_targets(
                     && !cur_fs_caps
                         .can_satisfy_combo_trigger(squad[ally].kit.combo_trigger(), &view)
             });
-        let restores_primary = cur_ctrl != usize::from(base_ctrl)
+        let restores_primary = cur_ctrl != usize::from(init_ctrl)
             && s.role == ResolvedRole::PrimaryCore
             && squad[cur_ctrl].role != ResolvedRole::PrimaryCore;
         if unlocks_ally_combo || restores_primary {
@@ -550,10 +800,23 @@ pub(super) fn available_link_window(
     (best_links, best_exp)
 }
 
+fn slot_ult_has_auto_finisher(stepper: &SimStepper<'_>, slot_idx: usize) -> bool {
+    let mut scratch = MoveList {
+        items: Vec::with_capacity(6),
+    };
+    stepper.describe_slot_moves(slot_idx, false, &mut scratch);
+    scratch.items.iter().any(|m| {
+        m.action == InstructionActionKind::Ultimate
+            && m.opens_enhanced_stance
+                .is_some_and(|meta| meta.has_auto_finisher)
+    })
+}
+
 pub(super) fn step_wasted_link_penalty(
     before: &SimStepper<'_>,
     avail_link: (u8, u64),
     settled_after_links: u8,
+    settled_completed_dmg: Option<f64>,
     after_press_cb: u64,
     step: &RawActionStep,
     ref_dps: f64,
@@ -571,10 +834,14 @@ pub(super) fn step_wasted_link_penalty(
     }
     let squad = before.squad();
     let slot_idx = usize::from(step.slot_idx);
-    if squad
+    let is_pure_support = squad
         .get(slot_idx)
-        .is_none_or(|s| s.role != ResolvedRole::PureSupport)
-    {
+        .is_some_and(|s| s.role == ResolvedRole::PureSupport);
+    let is_zero_dmg_cast = settled_completed_dmg
+        .is_some_and(|dmg| dmg <= before.world.total_damage + 1e-6)
+        && !(step.action == InstructionActionKind::Ultimate
+            && slot_ult_has_auto_finisher(before, slot_idx));
+    if !is_pure_support && !is_zero_dmg_cast {
         return 0.0;
     }
     let now = before.world.clock.combat_ms;
@@ -583,12 +850,14 @@ pub(super) fn step_wasted_link_penalty(
         return 0.0;
     }
     let core_can_cash_in = squad.iter().enumerate().any(|(i, s)| {
-        i != slot_idx
-            && s.role != ResolvedRole::PureSupport
+        s.role != ResolvedRole::PureSupport
+            && (i != slot_idx
+                || (is_zero_dmg_cast && step.action == InstructionActionKind::Ultimate))
             && (before.world.sp_milli >= 75_000
                 || link_rem_ms >= 3_500
-                || before.world.effective_energy_milli(i)
-                    >= before.world.active_slots()[i].ult_cost_milli)
+                || (i != slot_idx
+                    && before.world.effective_energy_milli(i)
+                        >= before.world.active_slots()[i].ult_cost_milli))
     });
     if core_can_cash_in {
         f64::from(1 + prev_links) * (ref_dps * 0.80)

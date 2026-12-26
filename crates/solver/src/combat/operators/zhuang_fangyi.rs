@@ -185,7 +185,11 @@ impl OperatorKit for Kit {
         state: &Self::State,
         now_ms: u64,
     ) -> Option<(&'static str, u64, bool)> {
-        (state.ult_expires_ms > now_ms).then_some(("zhuang_fangyi_ult", state.ult_expires_ms, false))
+        (state.ult_expires_ms > now_ms).then_some((
+            "zhuang_fangyi_ult",
+            state.ult_expires_ms,
+            false,
+        ))
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
@@ -239,6 +243,10 @@ impl OperatorKit for Kit {
         }
         if is_free {
             battle.cue_hint_key = "free_forge_3_swords";
+            battle.followup_window = Some((
+                "zhuang_fangyi_ult",
+                Some((state.ult_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
+            ));
         } else if view.target_conduct_level > 0 {
             battle.cue_hint_key = "consume_conduct_forge";
             battle.visual_tag = "conduct";

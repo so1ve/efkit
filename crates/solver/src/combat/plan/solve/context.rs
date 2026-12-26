@@ -24,6 +24,7 @@ pub(super) struct PreparedHypothesis {
     pub seed_envelopes: [SlotChargeEnvelope; 4],
     pub ctrl_candidates: Vec<u8>,
     pub has_zsp_cancel: bool,
+    pub has_promoted_subcore: bool,
 }
 
 pub(super) struct SolveContext<'a> {
@@ -47,18 +48,50 @@ impl<'a> SolveContext<'a> {
     /// tuple tables and hypothesis indices, but only its reachable stances
     /// and charge ceilings may compete for the fixed-weapon shortlist.
     pub(super) fn keep_weapons(&self, req: &'a CombatSolveRequest) -> Self {
+        let team_auras = crate::combat::build::panel::collect_team_panel_auras(&req.squad);
+        let mut hypotheses = self.hypotheses.clone();
         let mut prepared_hyps = self.prepared_hyps.clone();
-        for (prep, hyp) in prepared_hyps.iter_mut().zip(&self.hypotheses) {
+        for (prep, hyp) in prepared_hyps.iter_mut().zip(&mut hypotheses) {
+            let mut valid = true;
+            let mut rebuilt_any = false;
             for (dense, member) in prep.seed_squad.iter().enumerate() {
                 let slot = member.slot as usize;
                 if hyp.seed_inputs[slot].weapon_id != req.squad[slot].weapon_id {
                     prep.ctrl_candidates.clear();
+                    valid = false;
                     break;
                 }
-                prep.envelopes[dense] = hyp.universes[slot].as_ref().unwrap().incumbent_envelope;
+                if hyp.universes[slot]
+                    .as_ref()
+                    .is_some_and(|u| u.weapon_ids.len() > 1)
+                    && let Some(single_u) = crate::combat::build::domain::SlotEquipUniverse::build(
+                        &req.squad[slot],
+                        hyp.universe_roles[slot],
+                        GearScope::KeepWeapons,
+                        &team_auras,
+                        hyp.stances[slot],
+                        vec![req.squad[slot].weapon_id.clone()],
+                    )
+                {
+                    hyp.seed_inputs[slot].clone_from(&single_u.baseline_0charge_loadout);
+                    hyp.universes[slot] = Some(std::sync::Arc::new(single_u));
+                    rebuilt_any = true;
+                }
+                let u = hyp.universes[slot].as_ref().unwrap();
+                prep.envelopes[dense] = u.incumbent_envelope;
+                prep.seed_envelopes[dense] = u.seed_envelope;
+                if hyp.promoted_from_subcore[slot] && req.gear_scope != GearScope::LockedOnly {
+                    apply_subcore_charge_slopes(&mut prep.seed_envelopes[dense]);
+                }
                 if req.auto_consumables && !req.squad[slot].prebattle_potion_locked {
                     expand_potion_envelope(&mut prep.envelopes[dense], max_potion_charge_bonus());
                 }
+            }
+            if valid && rebuilt_any {
+                let seed_panels = compute_squad_panels(&hyp.seed_inputs);
+                prep.seed_squad = self
+                    .squad_template
+                    .instantiate_with_roles(&seed_panels, &hyp.roles);
             }
         }
         Self {
@@ -66,7 +99,7 @@ impl<'a> SolveContext<'a> {
             horizon_ms: self.horizon_ms,
             derived_policies: self.derived_policies.clone(),
             squad_template: self.squad_template.clone(),
-            hypotheses: self.hypotheses.clone(),
+            hypotheses,
             prepared_hyps,
         }
     }
@@ -185,11 +218,13 @@ impl<'a> SolveContext<'a> {
                 let ctrl_candidates =
                     select_controller_candidates(&seed_squad, req.pinned_main_control.as_deref());
                 let has_zsp_cancel = squad_has_zero_sp_cancel_toggle(&seed_squad);
+                let has_promoted_subcore = hyp.promoted_from_subcore.iter().any(|&b| b);
                 // Beam and world state are dense. Only the loadout API uses original slots.
                 let mut envelopes = [SlotChargeEnvelope::default(); 4];
                 let mut seed_envelopes = envelopes;
                 for (dense, member) in seed_squad.iter().enumerate() {
-                    let universe = hyp.universes[member.slot as usize].as_ref().unwrap();
+                    let slot = member.slot as usize;
+                    let universe = hyp.universes[slot].as_ref().unwrap();
                     envelopes[dense] = universe.charge_envelope;
                     seed_envelopes[dense] = if req.gear_scope == GearScope::LockedOnly {
                         SlotChargeEnvelope {
@@ -198,7 +233,11 @@ impl<'a> SolveContext<'a> {
                             ..universe.seed_envelope
                         }
                     } else {
-                        universe.seed_envelope
+                        let mut env = universe.seed_envelope;
+                        if hyp.promoted_from_subcore[slot] {
+                            apply_subcore_charge_slopes(&mut env);
+                        }
+                        env
                     };
                 }
                 PreparedHypothesis {
@@ -208,6 +247,7 @@ impl<'a> SolveContext<'a> {
                     seed_envelopes,
                     ctrl_candidates,
                     has_zsp_cancel,
+                    has_promoted_subcore,
                 }
             })
             .collect();
@@ -235,4 +275,12 @@ pub(super) fn clear_unlocked_consumables(slot: &mut SlotLoadoutInput) {
 fn expand_potion_envelope(envelope: &mut SlotChargeEnvelope, bonus: f64) {
     envelope.max_eff += bonus;
     envelope.max_3pc_eff += bonus;
+}
+
+fn apply_subcore_charge_slopes(envelope: &mut SlotChargeEnvelope) {
+    envelope.mild_slope = 0.12;
+    envelope.steep_slope = 0.38;
+    envelope.max_3pc_eff = envelope
+        .max_3pc_eff
+        .max((envelope.free_0chg_eff + 0.36).min(envelope.max_eff));
 }

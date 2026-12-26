@@ -446,7 +446,9 @@ impl OperatorKit for Kit {
     ) {
         match *fact {
             CombatFact::ArtsInflictionApplied {
-                elem, new_stacks, ..
+                primary: true,
+                elem,
+                new_stacks,
             } if new_stacks > 0 && view.target_break_stacks > 0 => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
                     trigger: ComboTriggerKind::TargetBreakAndArtsInflict,

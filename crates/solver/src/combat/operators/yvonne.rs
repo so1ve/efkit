@@ -165,12 +165,20 @@ impl OperatorKit for Kit {
         state.shooter_expires_ms > now_ms
     }
 
+    fn blocks_ground_footwork(&self, state: &Self::State, now_ms: u64) -> Option<&'static str> {
+        (state.shooter_expires_ms > now_ms).then_some("yvonne_ult")
+    }
+
     fn active_enhanced_stance(
         &self,
         state: &Self::State,
         now_ms: u64,
     ) -> Option<(&'static str, u64, bool)> {
-        (state.shooter_expires_ms > now_ms).then_some(("yvonne_ult", state.shooter_expires_ms, true))
+        (state.shooter_expires_ms > now_ms).then_some((
+            "yvonne_ult",
+            state.shooter_expires_ms,
+            true,
+        ))
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {

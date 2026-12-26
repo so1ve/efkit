@@ -578,6 +578,13 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             continue;
         }
         let ult_slot = cues[idx].slot;
+        let was_controlled = cues[idx].controller_slot_after == ult_slot;
+        let prof = squad
+            .iter()
+            .find(|s| s.slot == ult_slot)
+            .map(|s| s.ult_charge_profile_for(was_controlled));
+        let max_ult_pickups = prof.map_or(0, |p| p.spawned_pickups);
+        let mut ult_pickups_counted = 0u8;
         let bucket = trace.step_buckets.get(idx).cloned().unwrap_or_default();
         let mut total_sp_milli = bucket.sp_recovered_milli;
         for (j, follow) in cues.iter().enumerate().skip(idx + 1) {
@@ -587,25 +594,28 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             if follow.action == InstructionActionKind::Ultimate {
                 break;
             }
-            let is_ult_followup = follow.action == InstructionActionKind::Pickup
-                || matches!(
-                    follow.linkage,
-                    Some(CueLinkageKind::DerivedFollowUp {
-                        parent_program_index: Some(p),
-                        ..
-                    }) if p == idx
-                );
-            if is_ult_followup
-                && follow.sp_cost == 0.0
-                && let Some(fb) = trace.step_buckets.get(j)
-            {
+            if follow.sp_cost != 0.0 {
+                continue;
+            }
+            let Some(fb) = trace.step_buckets.get(j) else {
+                continue;
+            };
+            if follow.action == InstructionActionKind::Pickup {
+                if fb.sp_recovered_milli <= 0 || ult_pickups_counted >= max_ult_pickups {
+                    continue;
+                }
+                ult_pickups_counted = ult_pickups_counted.saturating_add(1);
+                total_sp_milli += fb.sp_recovered_milli;
+            } else if matches!(
+                follow.linkage,
+                Some(CueLinkageKind::DerivedFollowUp {
+                    parent_program_index: Some(p),
+                    ..
+                }) if p == idx
+            ) {
                 total_sp_milli += fb.sp_recovered_milli;
             }
         }
-        let prof = squad
-            .iter()
-            .find(|s| s.slot == ult_slot)
-            .map(|s| s.ult_charge_profile);
         let role = if total_sp_milli > 0 {
             Some(ChargeUltRole::SpBattery)
         } else if bucket.combo_cd_reduced_ms > 0 {
@@ -642,7 +652,6 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         tier,
         &mut cues,
         &mut hits,
-        &trace.controller_chains,
         &buff_spans,
         &charge_by_slot,
         sp_overflow,
@@ -848,6 +857,21 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
                     .filter(|c| c.is_aerial && c.hit_combat_ms > tail_start_cb)
                     .map(|c| c.hit_combat_ms)
                     .max();
+                let ground_chain_end = trace
+                    .controller_chains
+                    .iter()
+                    .filter(|c| !c.is_aerial && c.damage > 0.0 && c.hit_combat_ms > tail_start_cb)
+                    .map(|c| c.hit_combat_ms)
+                    .max();
+                let unattributed_hit_end = hits
+                    .iter()
+                    .filter(|h| {
+                        h.program_index.is_none()
+                            && h.combat_ms > tail_start_cb
+                            && h.combat_ms <= combat_ms
+                    })
+                    .map(|h| h.combat_ms)
+                    .max();
                 let payoff_hit_end = hits
                     .iter()
                     .filter(|h| {
@@ -858,7 +882,12 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
                     })
                     .map(|h| h.combat_ms)
                     .max();
-                match stance_end.max(aerial_end).max(payoff_hit_end) {
+                match stance_end
+                    .max(aerial_end)
+                    .max(ground_chain_end)
+                    .max(unattributed_hit_end)
+                    .max(payoff_hit_end)
+                {
                     Some(cap_cb) => {
                         let end_cb = cap_cb.min(combat_ms);
                         let end_el =
@@ -935,7 +964,11 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             }
             let tail_damage: f64 = hits
                 .iter()
-                .filter(|h| h.combat_ms > tail_start_cb && h.combat_ms <= tail_end_cb)
+                .filter(|h| {
+                    h.program_index.is_none()
+                        && h.combat_ms > tail_start_cb
+                        && h.combat_ms <= tail_end_cb
+                })
                 .map(|h| h.damage)
                 .sum();
             if basic_stages > 0

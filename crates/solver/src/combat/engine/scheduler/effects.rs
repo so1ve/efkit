@@ -923,6 +923,8 @@ impl<'a> SchedulerCtx<'a> {
                         exp,
                         5,
                         EventPayload::DamagePoolExpiry {
+                            program_index: observers.active_program_index(),
+                            press_slot: observers.active_press_slot(),
                             owner_slot: slot_idx as u8,
                             opened_combat_ms: now,
                         },

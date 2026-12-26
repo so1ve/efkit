@@ -151,14 +151,9 @@ impl OperatorKit for Kit {
         battle.elem_hint = Some(Elem::Cryst);
         out.push(battle);
 
-        let cryst_stacks = if view.target_inflict_elem == Some(Elem::Cryst) {
-            view.target_inflict_stacks
-        } else {
-            0
-        };
         let combo_block = if let Some(cd) = view.combo_cd_block() {
             Some(cd)
-        } else if cryst_stacks < 3 {
+        } else if !view.any_target_inflict_at_least(Elem::Cryst, 3) {
             Some(MoveBlock::NeedsTargetState {
                 state: TargetStateReq::CrystInflict,
                 min_stacks: Some(3),
@@ -170,7 +165,7 @@ impl OperatorKit for Kit {
             })
         } else {
             None
-       };
+        };
         let mut combo = MoveDescriptor::combo(
             "combo",
             "combo",
@@ -253,16 +248,22 @@ impl OperatorKit for Kit {
                 fx.schedule_cue(320, Cue::ComboShatter);
             }
             Cue::ComboShatter => {
-                let layers = if view.target_inflict_elem == Some(Elem::Cryst) {
+                let primary_layers = if view.target_inflict_elem == Some(Elem::Cryst) {
                     view.target_inflict_stacks
                 } else {
                     0
+                };
+                let layers = view.max_target_inflict_stacks(Elem::Cryst);
+                let consume_scope = if primary_layers >= layers {
+                    TargetScope::PrimaryOnly
+                } else {
+                    TargetScope::SecondaryOnly
                 };
                 fx.emit(WorldEffect::ConsumeArtsInfliction {
                     max_stacks: 0,
                     filter: Some(Elem::Cryst),
                     emit_consume_fact: true,
-                    scope: TargetScope::PrimaryOnly,
+                    scope: consume_scope,
                 });
                 if layers > 0 && self.vuln_per_layer > 0.0 {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
@@ -325,7 +326,7 @@ impl OperatorKit for Kit {
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
         if let CombatFact::ArtsInflictionApplied {
-            primary: true,
+            primary: _,
             elem: Elem::Cryst,
             new_stacks,
         } = *fact

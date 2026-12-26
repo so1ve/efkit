@@ -1,7 +1,7 @@
 use crate::combat::api::{
     AuditSeverity, CombatError, CombatErrorCode, CombatReplayRequest, CombatReplayResponse,
-    GearScope, ProgramInstruction, ResolvedRole, RoleIntent, ScenarioMode, SlotLoadoutInput,
-    SlotRoleReport, TierKey, TierSolutionReport,
+    CycleSummaryKind, GearScope, ProgramInstruction, ResolvedRole, RoleIntent, ScenarioMode,
+    SlotLoadoutInput, SlotRoleReport, TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::build::roles::{resolve_slot_role_badge, resolve_squad_roles};
@@ -39,12 +39,43 @@ pub(super) fn preference_score(value: f64, preferred_count: usize) -> f64 {
     value * (1.0 + 0.12 * preferred_count as f64)
 }
 
+pub(super) fn report_controller_closed(rep: &TierSolutionReport) -> bool {
+    if !matches!(
+        rep.cycle_kind,
+        CycleSummaryKind::SustainedLoop | CycleSummaryKind::MultiChargeBurst
+    ) {
+        return true;
+    }
+    let end_ctrl = rep
+        .cues
+        .iter()
+        .rev()
+        .find(|c| c.blocked_reason.is_none())
+        .map_or(rep.main_control_slot, |c| c.controller_slot_after);
+    end_ctrl == rep.main_control_slot
+        && rep
+            .tail_span
+            .as_ref()
+            .is_none_or(|ts| ts.controller_slot == rep.main_control_slot)
+}
+
+pub(super) fn is_structurally_valid(scenario: ScenarioMode, rep: &TierSolutionReport) -> bool {
+    rep.feasible && (scenario != ScenarioMode::Sustained || report_controller_closed(rep))
+}
+
 pub(super) fn is_clean_report(rep: &TierSolutionReport) -> bool {
     rep.feasible
+        && report_controller_closed(rep)
         && !rep
             .issues
             .iter()
             .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error))
+}
+
+pub(super) fn has_coverage_or_slack_penalty(tier: TierKey, rep: &TierSolutionReport) -> bool {
+    let req_margin = tier.safety_margin_ms() as u32;
+    rep.tightest_slack_ms.is_some_and(|ms| ms < req_margin)
+        || rep.cues.iter().any(|c| c.coverage_warning.is_some())
 }
 
 pub(super) fn explicit_subcore_ult_count(report: &TierSolutionReport) -> usize {
@@ -116,7 +147,9 @@ pub(super) fn tier_objective_score(
     if audit_warns > 0 {
         score *= 0.45_f64.powi(audit_warns as i32);
     }
-    if !report.feasible {
+    if !report.feasible
+        || (scenario == ScenarioMode::Sustained && !report_controller_closed(report))
+    {
         score *= 0.12;
     }
     score *= reserve_factor(&report.charge_by_slot, tier.charge_cushion());
@@ -165,7 +198,10 @@ pub(super) fn select_tier_solution(
         let prev_metric = report_primary_metric(req.scenario, &prev.report);
         let prev_sel = tier_selection_metric(tier, req.scenario, &prev.report);
         let needs_fallback = best_report.as_ref().is_none_or(|cur| {
-            !cur.report.feasible
+            !is_structurally_valid(req.scenario, &cur.report)
+                || (tier != TierKey::Easy
+                    && is_structurally_valid(req.scenario, &prev.report)
+                    && report_primary_metric(req.scenario, &cur.report) < prev_metric)
                 || preference_score(
                     tier_selection_metric(tier, req.scenario, &cur.report),
                     cur.preferred_count,
@@ -236,7 +272,13 @@ pub(super) fn select_tier_solution(
             } else {
                 let cand_exact = eval_cand(prev.inputs.clone(), prev.report.program.clone());
                 let exact_metric = report_primary_metric(req.scenario, &cand_exact.2);
-                if cand_exact.1 && (!cand_reopt.1 || exact_metric > reopt_metric) {
+                let exact_valid = is_structurally_valid(req.scenario, &cand_exact.2);
+                let reopt_valid = is_structurally_valid(req.scenario, &cand_reopt.2);
+                if (cand_exact.1 && (!cand_reopt.1 || exact_metric > reopt_metric))
+                    || (cand_exact.1 == cand_reopt.1
+                        && exact_valid
+                        && (!reopt_valid || exact_metric > reopt_metric))
+                {
                     cand_exact
                 } else {
                     cand_reopt
@@ -244,16 +286,26 @@ pub(super) fn select_tier_solution(
             };
 
         let cand_sel = tier_selection_metric(tier, req.scenario, &report);
+        let cand_valid = is_structurally_valid(req.scenario, &report);
+        let cand_metric = report_primary_metric(req.scenario, &report);
         if best_report.as_ref().is_none_or(|cur| {
             let cur_rep = &cur.report;
             let cur_clean = is_clean_report(cur_rep);
+            let cur_valid = is_structurally_valid(req.scenario, cur_rep);
             let cur_sel = tier_selection_metric(tier, req.scenario, cur_rep);
-            (cand_clean && !cur_clean)
+            let cur_metric = report_primary_metric(req.scenario, cur_rep);
+            let upward_monotonic_carry = tier != TierKey::Easy
+                && cand_valid
+                && (!cur_valid || cand_metric > cur_metric + 1e-6);
+            upward_monotonic_carry
+                || (cand_clean && !cur_clean)
                 || (cand_clean == cur_clean
-                    && ((report.feasible && !cur_rep.feasible)
-                        || (report.feasible == cur_rep.feasible
-                            && preference_score(cand_sel, prev.preferred_count)
-                                > preference_score(cur_sel, cur.preferred_count))))
+                    && ((cand_valid && !cur_valid)
+                        || (cand_valid == cur_valid
+                            && ((report.feasible && !cur_rep.feasible)
+                                || (report.feasible == cur_rep.feasible
+                                    && preference_score(cand_sel, prev.preferred_count)
+                                        > preference_score(cur_sel, cur.preferred_count))))))
         }) {
             best_report = Some(WinningNative {
                 preferred_count: prev.preferred_count,

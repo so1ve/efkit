@@ -17,6 +17,7 @@ pub struct UltimateChargeProfile {
     pub seeds_reaction_or_infliction: bool,
     pub self_energy_lock_ms: u32,
     pub short_burst_window_ms: Option<u32>,
+    pub spawned_pickups: u8,
 }
 
 impl UltimateChargeProfile {
@@ -43,11 +44,14 @@ impl UltimateChargeProfile {
         kit: &CompiledKitEnum,
         panel: &CompiledSlotPanel,
         slot0_elem: Elem,
+        is_primary_carry: bool,
+        is_controlled: bool,
     ) -> Self {
         let mut profile = Self::default();
+        let ctrl_slot = if is_controlled { 0 } else { 1 };
         let make_view = |inflict: Option<(Elem, u8)>| WorldView {
             my_slot: 0,
-            controller_slot: 0,
+            controller_slot: ctrl_slot,
             slot0_elem,
             combat_ms: 0,
             sp_milli: 200_000,
@@ -117,9 +121,6 @@ impl UltimateChargeProfile {
             })
             .map(|m| (m.form_id, m.action))
             .collect();
-
-        let is_primary_carry =
-            kit.default_role_class(TeamStaticView { slot0_elem }) == DefaultRoleClass::PrimaryCore;
 
         fn drain_cues_and_effects(
             kit: &CompiledKitEnum,
@@ -256,6 +257,9 @@ impl UltimateChargeProfile {
             let Some(derived) = unlocked else {
                 break;
             };
+            if derived.action == InstructionActionKind::Pickup {
+                profile.spawned_pickups = profile.spawned_pickups.saturating_add(1);
+            }
             let mut dcues: smallvec::SmallVec<[LocalCueEnum; 8]> =
                 derived.cues.iter().map(|(_, c)| c).collect();
             dcues.reverse();
@@ -350,9 +354,16 @@ pub struct SquadSlotStatic {
     pub plunge_elem: Elem,
     pub accepts_sp_convert: bool,
     pub ult_charge_profile: UltimateChargeProfile,
+    ult_charge_profiles_by_ctrl: [UltimateChargeProfile; 2],
+    is_controlled: bool,
 }
 
 impl SquadSlotStatic {
+    #[inline]
+    pub const fn ult_charge_profile_for(&self, is_controlled: bool) -> UltimateChargeProfile {
+        self.ult_charge_profiles_by_ctrl[is_controlled as usize]
+    }
+
     pub fn probe_world_view(&self, my_slot: u8, slot0_elem: Elem) -> WorldView<'static> {
         WorldView {
             my_slot,
@@ -440,11 +451,19 @@ pub fn compile_squad_static(
             cat_op.element
         };
         let accepts_sp_convert = kit.accepts_team_sp_convert();
-        let ult_charge_profile = UltimateChargeProfile::probe(&kit, panel, slot0_elem);
-        let (role, role_badge) = roles
-            .get(idx)
-            .cloned()
-            .unwrap_or((ResolvedRole::SubCore, None));
+        let default_role = match kit.default_role_class(TeamStaticView { slot0_elem }) {
+            DefaultRoleClass::PrimaryCore => ResolvedRole::PrimaryCore,
+            DefaultRoleClass::SubCore => ResolvedRole::SubCore,
+            DefaultRoleClass::PureSupport => ResolvedRole::PureSupport,
+        };
+        let (role, role_badge) = roles.get(idx).cloned().unwrap_or((default_role, None));
+        let is_primary = role == ResolvedRole::PrimaryCore;
+        let is_controlled = out.is_empty();
+        let ult_charge_profiles_by_ctrl = [
+            UltimateChargeProfile::probe(&kit, panel, slot0_elem, is_primary, false),
+            UltimateChargeProfile::probe(&kit, panel, slot0_elem, is_primary, true),
+        ];
+        let ult_charge_profile = ult_charge_profiles_by_ctrl[usize::from(is_controlled)];
 
         out.push(SquadSlotStatic {
             slot: idx as u8,
@@ -459,9 +478,36 @@ pub fn compile_squad_static(
             plunge_elem,
             accepts_sp_convert,
             ult_charge_profile,
+            ult_charge_profiles_by_ctrl,
+            is_controlled,
         });
     }
     out
+}
+
+pub fn set_squad_controller_slot(squad: &mut [SquadSlotStatic], ctrl_dense_slot: u8) {
+    for (dense_idx, slot) in squad.iter_mut().enumerate() {
+        let is_ctrl = dense_idx == usize::from(ctrl_dense_slot);
+        slot.is_controlled = is_ctrl;
+        slot.ult_charge_profile = slot.ult_charge_profiles_by_ctrl[usize::from(is_ctrl)];
+    }
+}
+
+fn probe_profile_matrix(
+    kit: &CompiledKitEnum,
+    panel: &CompiledSlotPanel,
+    slot0_elem: Elem,
+) -> [[UltimateChargeProfile; 2]; 2] {
+    [
+        [
+            UltimateChargeProfile::probe(kit, panel, slot0_elem, false, false),
+            UltimateChargeProfile::probe(kit, panel, slot0_elem, false, true),
+        ],
+        [
+            UltimateChargeProfile::probe(kit, panel, slot0_elem, true, false),
+            UltimateChargeProfile::probe(kit, panel, slot0_elem, true, true),
+        ],
+    ]
 }
 
 #[derive(Clone)]
@@ -470,7 +516,7 @@ pub struct PreCompiledSlotTemplate {
     pub level: u8,
     pub operator_id: &'static str,
     pub kits_by_stance: Vec<(StanceId, CompiledKitEnum)>,
-    pub profiles_by_stance: Vec<(StanceId, UltimateChargeProfile)>,
+    pub profiles_by_stance: Vec<(StanceId, [[UltimateChargeProfile; 2]; 2])>,
     pub plunge_mult: f64,
     pub finisher_mult: Option<f64>,
     pub plunge_elem: Elem,
@@ -488,12 +534,18 @@ impl PreCompiledSlotTemplate {
     }
 
     #[inline]
-    pub fn profile_for_stance(&self, stance_id: StanceId) -> UltimateChargeProfile {
-        self.profiles_by_stance
+    pub fn profiles_for_stance_and_role(
+        &self,
+        stance_id: StanceId,
+        is_primary_carry: bool,
+    ) -> [UltimateChargeProfile; 2] {
+        let mat = self
+            .profiles_by_stance
             .iter()
             .find(|(sid, _)| *sid == stance_id)
-            .map(|(_, p)| *p)
-            .unwrap_or(self.profiles_by_stance[0].1)
+            .map(|(_, p)| p)
+            .unwrap_or(&self.profiles_by_stance[0].1);
+        mat[usize::from(is_primary_carry)]
     }
 }
 
@@ -543,7 +595,7 @@ impl PreCompiledSquadTemplate {
                         will: 0,
                     },
                 );
-                let prof = UltimateChargeProfile::probe(&kit, panel, slot0_elem);
+                let prof = probe_profile_matrix(&kit, panel, slot0_elem);
                 kits_by_stance.push((StanceId::Default, kit));
                 profiles_by_stance.push((StanceId::Default, prof));
             } else {
@@ -560,7 +612,7 @@ impl PreCompiledSquadTemplate {
                             will: probe_will,
                         },
                     );
-                    let prof = UltimateChargeProfile::probe(&kit, panel, slot0_elem);
+                    let prof = probe_profile_matrix(&kit, panel, slot0_elem);
                     kits_by_stance.push((st.id, kit));
                     profiles_by_stance.push((st.id, prof));
                 }
@@ -606,7 +658,11 @@ impl PreCompiledSquadTemplate {
             let role = explicit_roles[idx];
             let badge = resolve_slot_role_badge(panel, role);
             let kit = tmpl.kit_for_stance(panel.report.stance_id).clone();
-            let ult_charge_profile = tmpl.profile_for_stance(panel.report.stance_id);
+            let is_primary = role == ResolvedRole::PrimaryCore;
+            let is_controlled = out.is_empty();
+            let ult_charge_profiles_by_ctrl =
+                tmpl.profiles_for_stance_and_role(panel.report.stance_id, is_primary);
+            let ult_charge_profile = ult_charge_profiles_by_ctrl[usize::from(is_controlled)];
             out.push(SquadSlotStatic {
                 slot: tmpl.slot,
                 level: tmpl.level,
@@ -620,6 +676,8 @@ impl PreCompiledSquadTemplate {
                 plunge_elem: tmpl.plunge_elem,
                 accepts_sp_convert: tmpl.accepts_sp_convert,
                 ult_charge_profile,
+                ult_charge_profiles_by_ctrl,
+                is_controlled,
             });
         }
         out
@@ -636,7 +694,12 @@ impl PreCompiledSquadTemplate {
             && let Some(tmpl) = self.slots.get(slot_idx).and_then(|s| s.as_ref())
         {
             entry.kit = tmpl.kit_for_stance(panel.report.stance_id).clone();
-            entry.ult_charge_profile = tmpl.profile_for_stance(panel.report.stance_id);
+            entry.ult_charge_profiles_by_ctrl = tmpl.profiles_for_stance_and_role(
+                panel.report.stance_id,
+                entry.role == ResolvedRole::PrimaryCore,
+            );
+            entry.ult_charge_profile =
+                entry.ult_charge_profiles_by_ctrl[usize::from(entry.is_controlled)];
         }
         entry.panel = panel;
     }

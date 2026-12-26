@@ -663,6 +663,26 @@ impl<'a> WorldView<'a> {
         total
     }
 
+    /// Maximum arts infliction stacks matching `elem` on any single primary or secondary target.
+    #[inline]
+    pub fn max_target_inflict_stacks(&self, elem: Elem) -> u8 {
+        let mut best = match self.target_inflict_elem {
+            Some(e) if e as u8 == elem as u8 => self.target_inflict_stacks,
+            _ => 0,
+        };
+        for sec in self.secondaries() {
+            if sec.inflict_elem.is_some_and(|e| e as u8 == elem as u8) {
+                best = best.max(sec.inflict_stacks);
+            }
+        }
+        best
+    }
+
+    #[inline]
+    pub fn any_target_inflict_at_least(&self, elem: Elem, min_stacks: u8) -> bool {
+        self.max_target_inflict_stacks(elem) >= min_stacks
+    }
+
     #[inline]
     pub fn has_target_attachment(&self, key: &str) -> bool {
         self.target_attachments.iter().any(|a| a.key == key)

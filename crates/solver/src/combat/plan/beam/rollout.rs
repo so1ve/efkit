@@ -7,13 +7,14 @@ use crate::combat::api::{
 use crate::combat::engine::observers::SimObservers;
 use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::engine::world::{MAX_SP_MILLI, SquadSlotStatic};
-use crate::combat::operators::{MoveBlock, MoveList};
+use crate::combat::operators::{BuffStat, BuffTarget, MoveBlock, MoveList, MoveTacticalRole};
 
 use super::state::{
     RawActionStep, SquadPotentialCalibration, allows_burst_ultimate,
+    append_sustained_controller_closure, available_link_window,
     controller_final_strike_unlocks_combo, copy_stepper, estimate_controller_sp_per_sec,
     make_inflight_probes, merge_probed_inflight_moves, missing_opening_setup_with_priority,
-    once_policy, squad_supports_plunge, used_in_burst,
+    once_policy, slot_has_active_non_pool_chain_continuation, squad_supports_plunge, used_in_burst,
 };
 
 /// Detects slots whose Ultimate enters an on-field carry stance, returning `Some(is_forced)`
@@ -95,9 +96,11 @@ struct RolloutPickCfg<'a> {
     allowed_ult_mask: u8,
     include_plunge: bool,
     tier_allows_pool_weave: bool,
+    is_calibration: bool,
     policy_map: &'a FxHashMap<&'a str, DerivedMovePolicyMode>,
     active_takeover: Option<(u8, u64, bool)>,
     has_pending_takeover_ult: bool,
+    pending_stance_dur_ms: Option<u32>,
     step_iter: usize,
     prefix: &'a [RawActionStep],
     tail: &'a [RawActionStep],
@@ -177,14 +180,45 @@ fn pick_rollout_step<'a>(
     }
 
     let has_horizon = stepper.horizon_combat_ms().is_some();
-    let link_active_for_core =
-        stepper.world.link_stacks > 0 && squad.iter().any(|s| s.role != ResolvedRole::PureSupport);
+    let has_core_ally = squad.iter().any(|s| s.role != ResolvedRole::PureSupport);
+    let post_core_tail_link = available_link_window(stepper, probes).0 > 0 && has_core_ally;
+    let link_active_for_core = post_core_tail_link;
+    let in_short_team_buff = stepper.world.has_any_active_field()
+        || stepper.world.buffs.iter().any(|b| {
+            b.expires_combat_ms > now
+                && b.duration_combat_ms > 0
+                && b.duration_combat_ms <= 8_000
+                && matches!(
+                    b.target,
+                    BuffTarget::AllAllies | BuffTarget::OtherAllies | BuffTarget::Enemy
+                )
+                && matches!(
+                    b.stat,
+                    BuffStat::Amp | BuffStat::Vuln | BuffStat::IgnoreRes | BuffStat::BurstTaken
+                )
+        });
+    let any_pending_core_ult = squad.iter().enumerate().take(n_slots).any(|(i, s)| {
+        s.role != ResolvedRole::PureSupport
+            && (cfg.allowed_ult_mask & (1u8 << i)) != 0
+            && stepper.world.active_slots()[i].stats.ult_casts == 0
+            && std::iter::once(stepper)
+                .chain(probes.into_iter().flatten())
+                .any(|st| {
+                    st.world.effective_energy_milli(i) >= st.world.active_slots()[i].ult_cost_milli
+                })
+    });
     let in_special_window = cfg.active_takeover.is_some()
         || !stepper.world.target.damage_pools.is_empty()
         || stepper.world.has_any_active_field();
 
     for (slot_idx, slot_static) in squad.iter().enumerate().take(n_slots) {
         let active_enhanced_form = enhanced_form_until(stepper, cfg.active_takeover, slot_idx);
+        let has_active_chain_cont = slot_has_active_non_pool_chain_continuation(
+            stepper,
+            slot_idx,
+            probe_list,
+            cfg.policy_map,
+        );
         stepper.describe_slot_moves(slot_idx, cfg.include_plunge, move_scratch);
         merge_probed_inflight_moves(
             slot_idx,
@@ -266,7 +300,7 @@ fn pick_rollout_step<'a>(
                     None | Some(MoveBlock::ActorBusy { .. }) => {
                         consider(
                             if slot_static.role == ResolvedRole::PureSupport {
-                                5
+                                if any_pending_core_ult { 13 } else { 6 }
                             } else {
                                 0
                             },
@@ -279,12 +313,17 @@ fn pick_rollout_step<'a>(
                         );
                     }
                     Some(MoveBlock::NeedsFinalStrikes { remaining, .. })
-                        if remaining <= 2 && slot_static.role != ResolvedRole::PureSupport =>
+                        if remaining <= 2
+                            && !(cfg.is_calibration
+                                && slot_static.role == ResolvedRole::PureSupport)
+                            && (slot_static.role != ResolvedRole::PureSupport
+                                || !any_pending_core_ult) =>
                     {
-                        // Wait for Final Strikes ONLY after firing any already-ready Ultimates & Combos
-                        // (`prio = 6` > `prio = 4` Combo), so active Combo windows open before P2 lands!
+                        // Wait for Final Strikes ONLY after firing any already-ready Ultimates,
+                        // Combos, and ready Battles (`prio = 10 < 11/12` waiting Battle); PureSupport
+                        // array closers wait until ready/probed core Ultimates and ready skills cash in.
                         consider(
-                            6,
+                            10,
                             mk_step(
                                 InstructionActionKind::UltimateP2,
                                 CueConditionKind::AfterFinalStrike,
@@ -296,6 +335,16 @@ fn pick_rollout_step<'a>(
                     _ => {}
                 },
                 InstructionActionKind::Ultimate => {
+                    if has_active_chain_cont
+                        || (post_core_tail_link
+                            && slot_static.role == ResolvedRole::PureSupport
+                            && !any_pending_core_ult
+                            && active_enhanced_form.is_none()
+                            && !in_special_window
+                            && !has_horizon)
+                    {
+                        continue;
+                    }
                     if !mv.can_off_field
                         && cfg
                             .active_takeover
@@ -309,17 +358,57 @@ fn pick_rollout_step<'a>(
                             || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })))
                     {
                         // Prefer setting up off-field buffs first, EXCEPT when `Link` is active
-                        // on world, where PureSupport Ultimates defer behind Core skills so they
-                        // don't steal `world.link_stacks`.
+                        // on world (PureSupport Ultimates defer behind Core skills so they don't
+                        // steal `world.link_stacks`), or when a short-window off-field buff Ult
+                        // (`short_burst_window_ms + 3s <= pending_stance_dur_ms`) should weave
+                        // inside an imminent long carry stance right before its enhanced Battle.
                         let opens_carry_stance =
                             !mv.can_off_field || mv.opens_enhanced_stance.is_some();
+                        let short_win_ms = slot_static.ult_charge_profile.short_burst_window_ms;
+                        let defer_into_imminent_stance = mv.can_off_field
+                            && !opens_carry_stance
+                            && cfg.active_takeover.is_none()
+                            && short_win_ms
+                                .zip(cfg.pending_stance_dur_ms)
+                                .is_some_and(|(w, st_ms)| w.saturating_add(3_000) <= st_ms);
                         let role_prio = if opens_carry_stance {
-                            6
+                            7
+                        } else if defer_into_imminent_stance {
+                            8
+                        } else if let Some((fc, until, _)) = cfg.active_takeover
+                            && mv.can_off_field
+                            && slot_idx as u8 != fc
+                            && let Some(w) = short_win_ms.filter(|&w| w <= 8_000)
+                        {
+                            if link_active_for_core && slot_static.role == ResolvedRole::PureSupport
+                            {
+                                13
+                            } else if stepper.world.sp_milli >= 80_000
+                                || until <= now.saturating_add(u64::from(w) + 2_000)
+                            {
+                                2
+                            } else {
+                                6
+                            }
                         } else {
                             match slot_static.role {
-                                ResolvedRole::PureSupport if link_active_for_core => 7,
+                                ResolvedRole::PureSupport if link_active_for_core => 13,
                                 ResolvedRole::PureSupport => 2,
-                                ResolvedRole::PrimaryCore | ResolvedRole::SubCore => 3,
+                                ResolvedRole::SubCore
+                                    if short_win_ms.is_some()
+                                        && mv.tactical_role != MoveTacticalRole::PlungeEnabler =>
+                                {
+                                    3
+                                }
+                                ResolvedRole::SubCore
+                                    if in_short_team_buff
+                                        && mv.tactical_role == MoveTacticalRole::PlungeEnabler =>
+                                {
+                                    5
+                                }
+                                ResolvedRole::SubCore => 4,
+                                ResolvedRole::PrimaryCore if in_short_team_buff => 4,
+                                ResolvedRole::PrimaryCore => 5,
                             }
                         };
                         consider(
@@ -334,13 +423,19 @@ fn pick_rollout_step<'a>(
                     }
                 }
                 InstructionActionKind::Combo => {
+                    if has_active_chain_cont && !mv.is_precise_followup {
+                        continue;
+                    }
+                    let is_free_followup_combo =
+                        mv.followup_window.is_some() && !mv.consumes_combo_prompt;
                     if let Some((fc, _, is_forced)) = cfg.active_takeover
                         && slot_idx as u8 != fc
                         && !is_pref
                     {
-                        // Inside a forced takeover rollout, stay in the carry's clean self-loop;
+                        // Inside a forced takeover rollout, stay in the carry's clean self-loop
+                        // except for free 0-SP non-prompt follow-ups (e.g. rossi_combo_p2);
                         // inside a non-forced enhanced stance, allow 0-SP off-field ally Combos.
-                        if is_forced
+                        if (is_forced && !is_free_followup_combo)
                             || !mv.can_off_field
                             || !mv.preserves_controller_chain
                             || mv.consumes_team_reaction_for_self
@@ -358,20 +453,42 @@ fn pick_rollout_step<'a>(
                             .world
                             .active_prompt_for_slot(slot_idx as u8)
                             .is_some_and(|p| p.remain_combat_ms <= 1_800);
-                        let prio = if indirect {
-                            5
+                        let self_primary_ult_ready = slot_static.role == ResolvedRole::PrimaryCore
+                            && (cfg.allowed_ult_mask & (1u8 << slot_idx)) != 0
+                            && stepper.world.active_slots()[slot_idx].stats.ult_casts == 0
+                            && allows_burst_ultimate(stepper, slot_idx)
+                            && stepper.world.effective_energy_milli(slot_idx)
+                                >= stepper.world.active_slots()[slot_idx].ult_cost_milli;
+                        let self_ult_opens_stance = self_primary_ult_ready
+                            && move_scratch.items.iter().any(|m| {
+                                m.action == InstructionActionKind::Ultimate
+                                    && (!m.can_off_field || m.opens_enhanced_stance.is_some())
+                            });
+                        let prio = if !indirect && is_free_followup_combo && self_primary_ult_ready
+                        {
+                            99
+                        } else if !indirect && mv.is_precise_followup {
+                            0
+                        } else if indirect {
+                            6
                         } else if active_enhanced_form.is_some() {
                             2
                         } else if urgent_prompt || form_opt.is_some() {
                             1
+                        } else if self_primary_ult_ready && !self_ult_opens_stance {
+                            6
+                        } else if in_short_team_buff && any_pending_core_ult {
+                            5
                         } else {
                             4
                         };
-                        consider(
-                            prio,
-                            mk_step(InstructionActionKind::Combo, CueConditionKind::OnReady, 0),
-                            &mut best_cand,
-                        );
+                        if prio < 90 {
+                            consider(
+                                prio,
+                                mk_step(InstructionActionKind::Combo, CueConditionKind::OnReady, 0),
+                                &mut best_cand,
+                            );
+                        }
                     }
                 }
                 InstructionActionKind::Battle => {
@@ -390,6 +507,11 @@ fn pick_rollout_step<'a>(
                         continue;
                     }
                     let is_derived_payoff = form_opt.is_some();
+                    let is_chain_followup = is_derived_payoff
+                        && !mv.waits_for_inflight_damage
+                        && mv.followup_window.is_some();
+                    let is_chain_cont_finisher = is_chain_followup
+                        && mv.tactical_role == MoveTacticalRole::ChainContinuation;
                     let low_cost_pool_prep = is_derived_payoff
                         && mv.sp_cost_milli > 0
                         && mv.sp_cost_milli <= 25_000
@@ -398,22 +520,39 @@ fn pick_rollout_step<'a>(
                         && (mv.block.is_none()
                             || matches!(mv.block, Some(MoveBlock::ActorBusy { .. }))
                             || (low_cost_pool_prep
-                                && matches!(mv.block, Some(MoveBlock::InsufficientSp { .. }))))
+                                && matches!(mv.block, Some(MoveBlock::InsufficientSp { .. })))
+                            || (is_chain_followup
+                                && slot_static.role == ResolvedRole::PrimaryCore
+                                && (is_chain_cont_finisher || mv.consumes_team_reaction_for_self)
+                                && matches!(
+                                    mv.block,
+                                    Some(MoveBlock::InsufficientSp { required_milli })
+                                        if required_milli - stepper.world.sp_milli <= 35_000
+                                )))
                     {
-                        // Pool/window finishers (`waits_for_inflight_damage`) fire last (`prio = 9`);
-                        // 0-SP combo-counted follow-ups defer behind ready stance-opening Ultimates (`prio = 7`)
-                        // and then fire at `prio = 2` inside the active takeover right before carry Battles.
+                        // Pool/window finishers (`waits_for_inflight_damage`) fire last (`prio = 10`);
+                        // unlocked stage-3 ChainContinuation finishers (`prio = 2`) fire before any
+                        // self Ultimate/Combo can overwrite them; 0-SP combo-counted follow-ups defer
+                        // behind ready stance-opening Ultimates (`prio = 8`) and then fire at `prio = 2`
+                        // inside the active takeover right before carry Battles.
                         let prio = if mv.waits_for_inflight_damage {
-                            9
+                            10
                         } else if is_pref {
                             1
+                        } else if is_chain_cont_finisher
+                            || (is_chain_followup
+                                && slot_static.role == ResolvedRole::PrimaryCore
+                                && mv.consumes_team_reaction_for_self
+                                && stepper.world.target.break_stacks >= 3)
+                        {
+                            2
                         } else if is_off_field_free_followup {
                             if cfg.active_takeover.is_some() {
                                 2
                             } else if cfg.has_pending_takeover_ult {
-                                7
+                                8
                             } else {
-                                4
+                                5
                             }
                         } else if active_enhanced_form.is_some() {
                             3
@@ -423,12 +562,12 @@ fn pick_rollout_step<'a>(
                                     > stepper.world.clock.combat_ms.saturating_add(3_000)
                             });
                             if cfg.tier_allows_pool_weave && pool_has_room {
-                                5
+                                6
                             } else {
                                 99
                             }
                         } else {
-                            4
+                            5
                         };
                         if prio < 90 {
                             consider(
@@ -479,14 +618,14 @@ fn pick_rollout_step<'a>(
                                 || matches!(mv.block, Some(MoveBlock::ActorBusy { .. }))
                             {
                                 if slot_static.role == ResolvedRole::PureSupport {
-                                    8
+                                    9
                                 } else {
-                                    7
+                                    8
                                 }
                             } else if slot_static.role == ResolvedRole::PureSupport {
-                                11
+                                12
                             } else {
-                                10
+                                11
                             };
                             consider(
                                 prio,
@@ -530,6 +669,29 @@ pub(super) fn rollout_burst_completion<'s, 'a>(
     policy_map: &FxHashMap<&str, DerivedMovePolicyMode>,
     prefix: &[RawActionStep],
 ) -> (&'s SimStepper<'a>, &'s [RawActionStep]) {
+    rollout_burst_completion_inner(
+        source,
+        scratch,
+        allowed_ult_mask,
+        include_plunge,
+        tier_allows_pool_weave,
+        false,
+        policy_map,
+        prefix,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rollout_burst_completion_inner<'s, 'a>(
+    source: &SimStepper<'a>,
+    scratch: &'s mut RolloutScratch<'a>,
+    allowed_ult_mask: u8,
+    include_plunge: bool,
+    tier_allows_pool_weave: bool,
+    is_calibration: bool,
+    policy_map: &FxHashMap<&str, DerivedMovePolicyMode>,
+    prefix: &[RawActionStep],
+) -> (&'s SimStepper<'a>, &'s [RawActionStep]) {
     let stepper = copy_stepper(&mut scratch.stepper, source);
     let roll_steps = &mut scratch.steps;
     roll_steps.clear();
@@ -552,25 +714,51 @@ pub(super) fn rollout_burst_completion<'s, 'a>(
             roll_steps.last().or_else(|| prefix.last()),
             &takeover_ult_slots,
         );
-        let has_pending_takeover_ult = active_takeover.is_none()
-            && takeover_ult_slots
-                .iter()
-                .enumerate()
-                .take(n_slots)
-                .any(|(i, b)| {
-                    b.is_some()
+        let pending_stance_dur_ms = (active_takeover.is_none())
+            .then(|| {
+                let mut max_dur = 0u32;
+                for (i, b) in takeover_ult_slots.iter().enumerate().take(n_slots) {
+                    if b.is_some()
                         && (allowed_ult_mask & (1u8 << i)) != 0
                         && stepper.world.active_slots()[i].stats.ult_casts == 0
                         && stepper.world.effective_energy_milli(i)
                             >= stepper.world.active_slots()[i].ult_cost_milli
-                });
+                    {
+                        stepper.describe_slot_moves(i, false, &mut scratch.move_scratch);
+                        for m in &scratch.move_scratch.items {
+                            if m.action == InstructionActionKind::Ultimate
+                                && let Some(dur) = m.opens_enhanced_basic_stance_ms()
+                            {
+                                max_dur = max_dur.max(dur);
+                            }
+                        }
+                    }
+                }
+                max_dur
+            })
+            .filter(|&d| d > 0);
+        let has_pending_takeover_ult = pending_stance_dur_ms.is_some()
+            || (active_takeover.is_none()
+                && takeover_ult_slots
+                    .iter()
+                    .enumerate()
+                    .take(n_slots)
+                    .any(|(i, b)| {
+                        b.is_some()
+                            && (allowed_ult_mask & (1u8 << i)) != 0
+                            && stepper.world.active_slots()[i].stats.ult_casts == 0
+                            && stepper.world.effective_energy_milli(i)
+                                >= stepper.world.active_slots()[i].ult_cost_milli
+                    }));
         let cfg = RolloutPickCfg {
             allowed_ult_mask,
             include_plunge,
             tier_allows_pool_weave,
+            is_calibration,
             policy_map,
             active_takeover,
             has_pending_takeover_ult,
+            pending_stance_dur_ms,
             step_iter,
             prefix,
             tail: roll_steps,
@@ -594,6 +782,15 @@ pub(super) fn rollout_burst_completion<'s, 'a>(
         roll_steps.push(chosen);
     }
 
+    if !stepper.any_blocked {
+        let next_idx = prefix.len() + roll_steps.len();
+        append_sustained_controller_closure(
+            stepper,
+            next_idx,
+            |s| roll_steps.push(s),
+            &mut scratch.move_scratch,
+        );
+    }
     stepper.finish_in_place(&mut SimObservers::none());
     (stepper, roll_steps)
 }
@@ -740,11 +937,12 @@ pub(super) fn calibrate_squad_potential(
     let mut base_hot = SimStepper::new(squad, target, ScenarioMode::HotBurst, None, ctrl_slot);
     base_hot.world.sp_milli = MAX_SP_MILLI;
     let mut scratch = RolloutScratch::default();
-    let (full_res, _) = rollout_burst_completion(
+    let (full_res, _) = rollout_burst_completion_inner(
         &base_hot,
         &mut scratch,
         full_mask,
         include_plunge,
+        true,
         true,
         policy_map,
         &[],
@@ -775,11 +973,12 @@ pub(super) fn calibrate_squad_potential(
         let mask_without = full_mask & !(1u8 << i);
         let mut sub_hot = SimStepper::new(squad, target, ScenarioMode::HotBurst, None, ctrl_slot);
         sub_hot.world.sp_milli = MAX_SP_MILLI;
-        let (sub_res, _) = rollout_burst_completion(
+        let (sub_res, _) = rollout_burst_completion_inner(
             &sub_hot,
             &mut scratch,
             mask_without,
             include_plunge,
+            true,
             true,
             policy_map,
             &[],

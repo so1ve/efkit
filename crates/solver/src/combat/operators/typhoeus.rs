@@ -139,6 +139,14 @@ impl OperatorKit for Kit {
         chain
     }
 
+    fn blocks_plunge(&self, state: &Self::State, _now_ms: u64) -> bool {
+        state.airborne_shots_left > 0
+    }
+
+    fn blocks_ground_footwork(&self, state: &Self::State, _now_ms: u64) -> Option<&'static str> {
+        (state.airborne_shots_left > 0).then_some("typhoeus_aerial")
+    }
+
     fn initial_state(&self, start: StartView) -> Self::State {
         State {
             revelation: if start.hot_start {
@@ -152,6 +160,19 @@ impl OperatorKit for Kit {
             shield_ready_ms: 0,
             last_burst_rev_ms: u64::MAX,
         }
+    }
+
+    fn initial_combo_opportunity(
+        &self,
+        state: &Self::State,
+        _start: StartView,
+    ) -> Option<(ComboTriggerKind, u64, u8, Option<Elem>)> {
+        (state.revelation >= 8).then_some((
+            ComboTriggerKind::RevelationEightStacks,
+            20_000,
+            8,
+            Some(Elem::Natural),
+        ))
     }
 
     fn state_dedup_hash(
@@ -198,6 +219,11 @@ impl OperatorKit for Kit {
             Some(MoveBlock::NeedsPriorState {
                 key: "typhoeus_revelation_8",
             })
+        } else if view.active_combo_prompt.is_none() {
+            Some(MoveBlock::MissingComboPrompt {
+                unlock_by_final_strikes: 0,
+                trigger: ComboTriggerKind::RevelationEightStacks,
+            })
         } else {
             None
         };
@@ -210,7 +236,7 @@ impl OperatorKit for Kit {
             Cue::ComboConvertArrows,
             combo_block,
         );
-        combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
+        combo.consumes_combo_prompt = true;
         combo.cue_hint_key = "convert_to_arrows";
         if state.airborne_shots_left > 0 {
             combo.opens_aerial_volley = Some(("typhoeus_aerial", 5, 1920));

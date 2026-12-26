@@ -173,6 +173,54 @@ pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveD
     }
 }
 
+pub(super) fn resolve_plunge_stance_block_key(
+    world: &WorldState,
+    squad: &[SquadSlotStatic],
+    slot_idx: usize,
+) -> &'static str {
+    world
+        .slot_active_enhanced_stance(slot_idx, squad)
+        .map(|(k, _, _)| k)
+        .or_else(|| {
+            squad[slot_idx].kit.blocks_ground_footwork(
+                &world.active_slots()[slot_idx].local_state,
+                world.clock.combat_ms,
+            )
+        })
+        .unwrap_or("active_stance")
+}
+
+pub(super) fn apply_world_move_blocks(
+    world: &WorldState,
+    squad: &[SquadSlotStatic],
+    slot_idx: usize,
+    list: &mut MoveList,
+) {
+    let now = world.clock.combat_ms;
+    let other_forced_lock = world
+        .forced_controller
+        .is_some_and(|(fc, until)| until > now && usize::from(fc) != slot_idx);
+    let ctrl_idx = usize::from(world.current_controller_slot());
+    let footwork_block_key = squad.get(ctrl_idx).and_then(|s| {
+        s.kit
+            .blocks_ground_footwork(&world.active_slots()[ctrl_idx].local_state, now)
+    });
+    if !other_forced_lock && footwork_block_key.is_none() {
+        return;
+    }
+    for mv in &mut list.items {
+        if other_forced_lock && mv.takes_forced_control() {
+            mv.block = Some(MoveBlock::AlreadyInStance {
+                key: "forced_controller_lock",
+            });
+        } else if mv.execution_locus == MoveExecutionLocus::ActiveControllerFootwork
+            && let Some(key) = footwork_block_key
+        {
+            mv.block = Some(MoveBlock::AlreadyInStance { key });
+        }
+    }
+}
+
 fn find_matching_move(
     world: &WorldState,
     squad: &[SquadSlotStatic],
@@ -189,9 +237,7 @@ fn find_matching_move(
             &world.active_slots()[slot_idx].local_state,
             world.clock.combat_ms,
         ) {
-            let key = world
-                .slot_active_enhanced_stance(slot_idx, squad)
-                .map_or("active_stance", |(k, _, _)| k);
+            let key = resolve_plunge_stance_block_key(world, squad, slot_idx);
             desc.block = Some(MoveBlock::AlreadyInStance { key });
         }
         return Some(desc);
@@ -205,6 +251,7 @@ fn find_matching_move(
     squad[slot_idx]
         .kit
         .describe_moves(&world.active_slots()[slot_idx].local_state, view, list);
+    apply_world_move_blocks(world, squad, slot_idx, list);
 
     let raw_form = inst.form_id.unwrap_or("").trim();
     let is_explicit_derived =
@@ -827,13 +874,21 @@ impl<'a> SimStepper<'a> {
                 }
 
                 let pending_active = self.ctx.has_pending_active_cues();
+                let cur_block = mv_opt.as_ref().and_then(|m| m.block);
 
                 if ((inst.action == InstructionActionKind::SwitchController && !pending_active)
-                    || inst.action == InstructionActionKind::Plunge)
-                    && matches!(
-                        mv_opt.as_ref().and_then(|m| m.block),
-                        Some(MoveBlock::AlreadyInStance { .. })
+                    || matches!(
+                        inst.action,
+                        InstructionActionKind::Plunge | InstructionActionKind::Pickup
                     )
+                    || (mv_opt.is_some_and(|m| m.takes_forced_control())
+                        && matches!(
+                            cur_block,
+                            Some(MoveBlock::AlreadyInStance {
+                                key: "forced_controller_lock"
+                            })
+                        )))
+                    && matches!(cur_block, Some(MoveBlock::AlreadyInStance { .. }))
                 {
                     chosen_move = Err(mk_err(MoveBlockReason::PrerequisiteNotMet));
                     break;
@@ -1166,6 +1221,11 @@ impl<'a> SimStepper<'a> {
         let ctrl_before_fslot = self.world.formation_slot(ctrl_before_dense);
         let is_ctrl = ctrl_before_dense as usize == slot_idx;
         let is_footwork = mv.execution_locus == MoveExecutionLocus::ActiveControllerFootwork;
+        let occupy_slot_idx = if is_footwork {
+            ctrl_before_dense as usize
+        } else {
+            slot_idx
+        };
         let is_off_field = mv.action != InstructionActionKind::SwitchController
             && !is_footwork
             && !is_ctrl
@@ -1173,7 +1233,7 @@ impl<'a> SimStepper<'a> {
 
         if let Some(trace) = observers.trace_mut() {
             for sp in &mut trace.stance_spans {
-                if sp.slot == squad[slot_idx].slot
+                if sp.slot == squad[occupy_slot_idx].slot
                     && sp.kind == StanceWindowKind::AerialVolley
                     && sp.end_combat_ms > press_cb
                 {
@@ -1356,11 +1416,6 @@ impl<'a> SimStepper<'a> {
         } else {
             u64::from(mv.actor_occupy_combat_ms)
         };
-        let occupy_slot_idx = if is_footwork {
-            ctrl_before_dense as usize
-        } else {
-            slot_idx
-        };
 
         if mv.guards_controller {
             self.ctx.guard_until_ms[slot_idx] = press_cb + occupy_cb;
@@ -1519,6 +1574,13 @@ impl<'a> SimStepper<'a> {
                     window_key: win_key.to_string(),
                     is_precise_timing: mv.is_precise_followup,
                     window_remain_ms: win_rem,
+                })
+            } else if mv.action == InstructionActionKind::Combo {
+                Some(CueLinkageKind::ComboFromTrigger {
+                    trigger: squad[slot_idx].kit.combo_trigger(),
+                    source_slot: None,
+                    source_program_index: None,
+                    trigger_event_seq: u32::from(self.world.next_combo_trigger_seq.max(1)),
                 })
             } else {
                 None

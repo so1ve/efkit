@@ -16,12 +16,13 @@ use super::rollout::{
 };
 use super::state::{
     BurstBeamNode, CompletedTrajectory, RawActionStep, RolloutCtx, SlotChargeEnvelope,
-    allows_burst_ultimate_with_probes, available_link_window, build_policy_map,
-    charge_borrow_cost_damage, compute_charge_profile_bucket,
-    controller_final_strike_unlocks_combo, copy_stepper, make_inflight_probes,
-    make_program_instruction, merge_probed_inflight_moves, once_policy,
+    allows_burst_ultimate_with_probes, append_sustained_controller_closure, available_link_window,
+    build_policy_map, charge_borrow_cost_damage, compute_charge_profile_bucket,
+    controller_final_strike_unlocks_combo, copy_stepper, find_immediate_precise_followup,
+    make_inflight_probes, make_program_instruction, merge_probed_inflight_moves, once_policy,
     preferred_controller_switch_targets, preferred_steps_bonus, prune_pareto_trajectories,
-    squad_supports_plunge, squad_zero_sp_cancel_forms, step_wasted_link_penalty, used_in_burst,
+    slot_has_active_non_pool_chain_continuation, squad_supports_plunge, squad_zero_sp_cancel_forms,
+    step_wasted_link_penalty, sustained_controller_closed, used_in_burst,
 };
 
 fn burst_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
@@ -171,10 +172,26 @@ fn record_burst_terminal<'a>(
         return;
     }
     let term = copy_stepper(scratch, st);
+    let mut closed_steps = steps.to_vec();
+    if ctx.scenario == ScenarioMode::Sustained {
+        let mut mscratch = MoveList {
+            items: Vec::with_capacity(8),
+        };
+        if !append_sustained_controller_closure(
+            term,
+            closed_steps.len(),
+            |s| closed_steps.push(s),
+            &mut mscratch,
+        ) {
+            return;
+        }
+    }
     term.finish_in_place(&mut SimObservers::none());
-    if !term.any_blocked {
-        let score = score_burst_sim(ctx, st, steps, term);
-        push_finished_trajectory(ctx, steps.to_vec(), term, score, out);
+    if !term.any_blocked
+        && (ctx.scenario != ScenarioMode::Sustained || sustained_controller_closed(&term.world))
+    {
+        let score = score_burst_sim(ctx, st, &closed_steps, term);
+        push_finished_trajectory(ctx, closed_steps, term, score, out);
     }
 }
 
@@ -185,7 +202,10 @@ fn record_burst_rollout(
     score: (f64, [f64; 4]),
     out: &mut Vec<CompletedTrajectory>,
 ) {
-    if sim.any_blocked || !primary_ult_requirement_met(ctx, sim.squad(), &sim.world) {
+    if sim.any_blocked
+        || !primary_ult_requirement_met(ctx, sim.squad(), &sim.world)
+        || (ctx.scenario == ScenarioMode::Sustained && !sustained_controller_closed(&sim.world))
+    {
         return;
     }
     push_finished_trajectory(ctx, full_steps, sim, score, out);
@@ -262,9 +282,27 @@ fn collect_burst_candidates<'a>(
         });
     let cand_steps = &mut scratch.candidates;
     cand_steps.clear();
+    if let Some(precise_step) = find_immediate_precise_followup(
+        cur_st,
+        probes,
+        node.steps.last(),
+        SectionKind::BurstPayoff,
+        ctx.policy_map,
+        &mut scratch.move_scratch,
+        &mut scratch.probe_list,
+    ) {
+        cand_steps.push((precise_step, false, 14));
+        return;
+    }
 
     for (slot_idx, slot_static) in squad.iter().enumerate().take(n_slots) {
         let active_enhanced_form = enhanced_form_until(cur_st, active_takeover, slot_idx).is_some();
+        let has_active_chain_cont = slot_has_active_non_pool_chain_continuation(
+            cur_st,
+            slot_idx,
+            &mut scratch.probe_list,
+            ctx.policy_map,
+        );
         let self_just_comboed = uncast_primary_ult_imminent
             && slot_static.role != ResolvedRole::PrimaryCore
             && node
@@ -323,8 +361,17 @@ fn collect_burst_candidates<'a>(
                 && form_opt.is_some()
                 && mv.sp_cost_milli > 0
                 && mv.sp_cost_milli <= 25_000;
-            if is_low_cost_pool_prep && ctx.tier == TierKey::Easy && !is_pref {
-                continue;
+            if is_low_cost_pool_prep && !is_pref {
+                if ctx.tier == TierKey::Easy {
+                    continue;
+                }
+                if !cur_st.world.target.damage_pools.is_empty()
+                    && !cur_st.world.target.damage_pools.iter().any(|p| {
+                        p.expires_combat_ms > cur_st.world.clock.combat_ms.saturating_add(3_000)
+                    })
+                {
+                    continue;
+                }
             }
 
             let push_unique =
@@ -363,6 +410,9 @@ fn collect_burst_candidates<'a>(
 
             match mv.action {
                 InstructionActionKind::Ultimate => {
+                    if has_active_chain_cont {
+                        continue;
+                    }
                     // A takeover reserves the controller, but leaves off-field casts available.
                     if !mv.can_off_field
                         && active_takeover.is_some_and(|(fc, _, _)| slot_idx as u8 != fc)
@@ -405,9 +455,9 @@ fn collect_burst_candidates<'a>(
                         );
                     }
                     Some(MoveBlock::NeedsFinalStrikes { remaining, .. })
-                        if remaining == 1
-                            || (remaining <= 2
-                                && slot_static.role != ResolvedRole::PureSupport) =>
+                        if remaining <= 2
+                            && (slot_static.role != ResolvedRole::PureSupport
+                                || !uncast_primary_ult_imminent) =>
                     {
                         push_unique(
                             mk_bstep(
@@ -442,19 +492,27 @@ fn collect_burst_candidates<'a>(
                     }
                 }
                 InstructionActionKind::Combo => {
+                    if has_active_chain_cont && !mv.is_precise_followup {
+                        continue;
+                    }
+                    let is_free_followup_combo =
+                        mv.followup_window.is_some() && !mv.consumes_combo_prompt;
                     if let Some((fc, _, is_forced)) = active_takeover
                         && slot_idx as u8 != fc
                     {
                         // Inside a forced takeover window, only allow at most one immediate,
-                        // non-disruptive off-field reaction-sustaining Combo per non-support ally.
+                        // non-disruptive off-field reaction-sustaining Combo per non-support ally,
+                        // while always allowing free 0-SP non-prompt follow-ups (e.g. rossi_combo_p2).
                         // Non-forced enhanced stances allow 0-SP off-field ally Combos freely.
-                        let already_used = (node.ally_takeover_combo_mask & (1u8 << slot_idx)) != 0;
+                        let already_used = !is_free_followup_combo
+                            && (node.ally_takeover_combo_mask & (1u8 << slot_idx)) != 0;
                         let blocked_by_takeover = if is_forced {
                             already_used
                                 || !mv.can_off_field
                                 || !mv.preserves_controller_chain
                                 || mv.consumes_team_reaction_for_self
-                                || slot_static.role == ResolvedRole::PureSupport
+                                || (slot_static.role == ResolvedRole::PureSupport
+                                    && !is_free_followup_combo)
                                 || mv.block.is_some()
                         } else {
                             !mv.can_off_field
@@ -467,6 +525,20 @@ fn collect_burst_candidates<'a>(
                     }
                     match mv.block {
                         None | Some(MoveBlock::ActorBusy { .. }) => {
+                            if is_free_followup_combo
+                                && slot_static.role == ResolvedRole::PrimaryCore
+                                && cur_st.world.active_slots()[slot_idx].stats.ult_casts == 0
+                                && (ctx.allowed_ult_mask & (1u8 << slot_idx)) != 0
+                                && cur_st.world.effective_energy_milli(slot_idx)
+                                    >= cur_st.world.active_slots()[slot_idx].ult_cost_milli
+                                && (short_window_team_buff_area(cur_st) > 0.0
+                                    || probes
+                                        .into_iter()
+                                        .flatten()
+                                        .any(|pr| short_window_team_buff_area(pr) > 0.0))
+                            {
+                                continue;
+                            }
                             push_unique(
                                 mk_bstep(
                                     InstructionActionKind::Combo,
@@ -706,7 +778,8 @@ fn expand_burst_layer<'a>(
             raw_step.press_combat_ms = child_st.world.clock.combat_ms;
 
             // Let pending hits resolve for 950 ms before comparing burst prefixes.
-            let (sig, partial_val, buff_area, settled_links) = if child_st.has_pending_active_cues()
+            let (sig, partial_val, buff_area, settled_links, settled_dmg) = if child_st
+                .has_pending_active_cues()
             {
                 let bprev = copy_stepper(&mut scratch.preview, child_st);
                 bprev.advance_by_combat_ms(950);
@@ -716,6 +789,7 @@ fn expand_burst_layer<'a>(
                         - ctx.calib.ref_dps * ((bprev.world.clock.elapsed_ms as f64) / 1000.0),
                     short_window_team_buff_area(bprev),
                     bprev.world.link_stacks,
+                    (!bprev.has_pending_active_cues()).then_some(bprev.world.total_damage),
                 )
             } else {
                 (
@@ -724,6 +798,7 @@ fn expand_burst_layer<'a>(
                         - ctx.calib.ref_dps * ((child_st.world.clock.elapsed_ms as f64) / 1000.0),
                     short_window_team_buff_area(child_st),
                     child_st.world.link_stacks,
+                    Some(child_st.world.total_damage),
                 )
             };
             if let Some(&(_existing_idx, prev_partial, prev_buff_area)) =
@@ -738,6 +813,7 @@ fn expand_burst_layer<'a>(
                 cur_st,
                 scratch.avail_link,
                 settled_links,
+                settled_dmg,
                 raw_step.press_combat_ms,
                 &raw_step,
                 ctx.calib.ref_dps,
@@ -774,6 +850,7 @@ fn expand_burst_layer<'a>(
             if let Some((fc, _, true)) = active_takeover
                 && let Some(last) = child_steps.last()
                 && last.action == InstructionActionKind::Combo
+                && last.form_id.is_none()
                 && last.slot_idx != fc
             {
                 next_ally_tc_mask |= 1u8 << last.slot_idx;
