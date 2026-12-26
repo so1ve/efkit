@@ -133,10 +133,10 @@
 </div>
 
 <style>
-  .csbh-wrap { position: relative; display: flex; width: 100%; justify-content: flex-start; }
+  .csbh-wrap { position: relative; display: flex; width: 100%; align-items: flex-start; justify-content: space-between; gap: 0.375rem; }
   @media (min-width: 640px) { .csbh-wrap { justify-content: center; } }
-  .csbh-bar { display: flex; width: 208px; flex-direction: column; }
-  @media (min-width: 640px) { .csbh-bar { width: 332px; } }
+  .csbh-bar { display: flex; min-width: 0; flex: 1; max-width: 208px; flex-direction: column; }
+  @media (min-width: 640px) { .csbh-bar { flex: 0 0 auto; width: 332px; max-width: none; } }
   .csbh-row { display: flex; align-items: center; gap: 0.375rem; }
   .csbh-mid { min-width: 0; flex: 1; }
   .csbh-meta { display: flex; align-items: center; justify-content: space-between; gap: 0.25rem; margin-bottom: 2px; font-size: 0.656rem; line-height: 1; }
@@ -161,7 +161,8 @@
   .csbh-tile { position: relative; display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 3px; border: 1px solid rgba(255,255,255,0.35); background: rgba(23,27,34,0.9); }
   .csbh-tile :global(.csbh-tile-ic) { width: 14px; height: 14px; object-fit: contain; pointer-events: none; }
   .csbh-tile-n { position: absolute; right: -2px; bottom: -2px; border-radius: 2px; background: #0e1015; padding: 0 2px; font-size: 8px; line-height: 1.1; font-weight: 800; color: #fff; box-shadow: 0 0 0 1px rgba(255,255,255,0.3); }
-  .csbh-dmg { position: absolute; top: 0; right: 0; display: inline-flex; align-items: center; gap: 4px; border-radius: 2px; background: rgba(0,0,0,0.6); padding: 2px 6px; font-size: 0.656rem; color: rgba(255,255,255,0.85); backdrop-filter: blur(4px); }
+  .csbh-dmg { position: static; flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; border-radius: 2px; background: rgba(0,0,0,0.6); padding: 2px 6px; font-size: 0.656rem; color: rgba(255,255,255,0.85); white-space: nowrap; backdrop-filter: blur(4px); }
+  @media (min-width: 640px) { .csbh-dmg { position: absolute; top: 0; right: 0; } }
   .csbh-dmg strong { font-size: 0.75rem; font-weight: 700; color: #fff; }
   .csbh-dps { font-size: 0.6875rem; font-weight: 600; color: #ebe028; }
 </style>

@@ -12,6 +12,7 @@
  *   6. Asserts zero middle-dot characters (U+00B7) across src/, crates/, and scripts/.
  *   7. Asserts zero Chinese (CJK U+4E00..U+9FFF) string literals in crates/solver/src/ production code.
  *   8. Keeps operator and gear implementations out of the engine and shared combat layers.
+ *   9. Asserts every Rust combat buff key, hit key, and stance-block key exists in src/lib/i18n/combat-keys.ts.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -260,8 +261,208 @@ function scanRustProduction(source) {
     start = token.lastIndex;
   }
   chunks.push(source.slice(start));
-  const code = chunks.join("").split(/#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/, 1)[0];
-  return { code, literals: literals.filter(({ index }) => index < code.length) };
+  const rawWithoutTests = source.split(/#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/, 1)[0];
+  const code = chunks.join("").slice(0, rawWithoutTests.length);
+  return { code, rawProd: rawWithoutTests, literals: literals.filter(({ index }) => index < code.length) };
+}
+
+function parseTsObjectKeys(tsSource, constName) {
+  const re = new RegExp(`(?:export\\s+)?const\\s+${constName}\\s*:[^=]+=\\s*\\{([\\s\\S]*?)\\n\\};`);
+  const match = re.exec(tsSource);
+  if (!match) {
+    fail(`Could not locate ${constName} in src/lib/i18n/combat-keys.ts`);
+    return new Set();
+  }
+  const keys = new Set();
+  for (const m of match[1].matchAll(/^\s*(?:"([^"]+)"|([a-zA-Z0-9_]+))\s*:/gm)) {
+    keys.add(m[1] || m[2]);
+  }
+  return keys;
+}
+
+const combatKeysSource = fs.readFileSync(path.join(ROOT, "src/lib/i18n/combat-keys.ts"), "utf8");
+const i18nBuffKeys = parseTsObjectKeys(combatKeysSource, "BUFF_KEY_LABELS");
+const i18nHitKeys = parseTsObjectKeys(combatKeysSource, "HIT_KEY_SPECS");
+const i18nAlreadyInStanceKeys = parseTsObjectKeys(combatKeysSource, "ALREADY_IN_STANCE_LABELS");
+const i18nNeedsPriorStateKeys = parseTsObjectKeys(combatKeysSource, "NEEDS_PRIOR_STATE_LABELS");
+const i18nBadgeKeys = parseTsObjectKeys(combatKeysSource, "BADGE_KEY_LABELS");
+const i18nFollowUpWindowKeys = parseTsObjectKeys(combatKeysSource, "FOLLOWUP_WINDOW_LABELS");
+const i18nFieldKeys = parseTsObjectKeys(combatKeysSource, "FIELD_KEY_LABELS");
+
+// Every ALREADY_IN_STANCE_LABELS & NEEDS_PRIOR_STATE_LABELS key can flow into formatBadgeLabel via StanceLockout fallbacks.
+for (const k of i18nAlreadyInStanceKeys) {
+  if (!i18nBadgeKeys.has(k)) {
+    fail(`src/lib/i18n/combat-keys.ts: ALREADY_IN_STANCE_LABELS key "${k}" must also exist in BADGE_KEY_LABELS`);
+  }
+}
+for (const k of i18nNeedsPriorStateKeys) {
+  if (!i18nBadgeKeys.has(k)) {
+    fail(`src/lib/i18n/combat-keys.ts: NEEDS_PRIOR_STATE_LABELS key "${k}" must also exist in BADGE_KEY_LABELS`);
+  }
+}
+if (!i18nBadgeKeys.has("stance")) {
+  fail('src/lib/i18n/combat-keys.ts: StanceSwitchCooldown fallback key "stance" must exist in BADGE_KEY_LABELS');
+}
+
+function splitBalancedCallArgs(src, openParenIdx) {
+  const args = [];
+  let depth = 0;
+  let curStart = openParenIdx + 1;
+  let inStr = false;
+  for (let i = openParenIdx + 1; i < src.length; i += 1) {
+    const ch = src[i];
+    if (inStr) {
+      if (ch === "\\") {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+    } else if (ch === "(" || ch === "[" || ch === "{") {
+      depth += 1;
+    } else if (ch === ")" || ch === "]" || ch === "}") {
+      if (depth === 0 && ch === ")") {
+        args.push(src.slice(curStart, i).trim());
+        return args;
+      }
+      depth -= 1;
+    } else if (ch === "," && depth === 0) {
+      args.push(src.slice(curStart, i).trim());
+      curStart = i + 1;
+    }
+  }
+  return args;
+}
+
+function resolveArgStringLiterals(argExpr, rawNoComments, callIndex) {
+  const direct = [...argExpr.matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]);
+  if (direct.length > 0 || !/^[a-z_][a-z0-9_]*$/.test(argExpr)) {
+    return direct;
+  }
+  const varName = argExpr;
+  const prefix = rawNoComments.slice(Math.max(0, callIndex - 1400), callIndex);
+  const resolved = [];
+  const bindRe = new RegExp(
+    `(?:let\\s+(?:mut\\s+)?(?:\\([^)]*\\b${varName}\\b[^)]*\\)|${varName})\\s*=\\s*([\\s\\S]*?);|for\\s+(?:\\([^)]*\\b${varName}\\b[^)]*\\)|${varName})\\s+in\\s+(\\[[\\s\\S]*?\\])\\s*\\{)`,
+    "g",
+  );
+  for (const m of prefix.matchAll(bindRe)) {
+    const rhs = m[1] || m[2] || "";
+    for (const lit of rhs.matchAll(/"([a-z][a-z0-9_]+)"/g)) {
+      resolved.push(lit[1]);
+    }
+  }
+  return resolved;
+}
+
+function checkCombatI18nKeys(rel, rawProd, report) {
+  if (!rel.includes("/combat/") || rel.endsWith("registry_gen.rs")) return;
+  const cleaned = rawProd.replace(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
+
+  // 1. Buff keys: BuffRequest::*(key, ...) + weapon_kits local helpers + buff_key fields
+  for (const m of cleaned.matchAll(/\bBuffRequest::(?!with_)\w+\s*\(/g)) {
+    const args = splitBalancedCallArgs(cleaned, m.index + m[0].length - 1);
+    if (args.length >= 1) {
+      for (const k of resolveArgStringLiterals(args[0], cleaned, m.index)) {
+        if (!i18nBuffKeys.has(k)) {
+          report(m.index, `missing BUFF_KEY_LABELS translation in combat-keys.ts for "${k}"`);
+        }
+      }
+    }
+  }
+  if (rel.endsWith("/weapon_kits.rs")) {
+    for (const m of cleaned.matchAll(/\b(?:shared|buff|damage|attack)\s*\(/g)) {
+      const args = splitBalancedCallArgs(cleaned, m.index + m[0].length - 1);
+      if (args.length >= 1) {
+        for (const k of resolveArgStringLiterals(args[0], cleaned, m.index)) {
+          if (!i18nBuffKeys.has(k)) {
+            report(m.index, `missing BUFF_KEY_LABELS translation in combat-keys.ts for "${k}"`);
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Hit keys: HitOrder::new(elem, mult, kind, hit_key, poise) + hit_key / expiry_hit_key fields
+  for (const m of cleaned.matchAll(/\bHitOrder::new\s*\(/g)) {
+    const args = splitBalancedCallArgs(cleaned, m.index + m[0].length - 1);
+    if (args.length >= 4) {
+      for (const k of resolveArgStringLiterals(args[3], cleaned, m.index)) {
+        if (!i18nHitKeys.has(k)) {
+          report(m.index, `missing HIT_KEY_SPECS translation in combat-keys.ts for "${k}"`);
+        }
+      }
+    }
+  }
+  for (const m of cleaned.matchAll(/\b(?:expiry_hit_key|hit_key)\s*:\s*([^,\n}]+)/g)) {
+    for (const lit of m[1].matchAll(/"([a-z0-9_]+)"/g)) {
+      if (!i18nHitKeys.has(lit[1])) {
+        report(m.index, `missing HIT_KEY_SPECS translation in combat-keys.ts for "${lit[1]}"`);
+      }
+    }
+  }
+
+  // 3. Stance-block keys: AlreadyInStance { key }, blocks_ground_footwork, NeedsPriorState { key }
+  for (const m of cleaned.matchAll(/\bAlreadyInStance\s*\{\s*key\s*:\s*([^}]+)\}/g)) {
+    for (const lit of m[1].matchAll(/"([a-z0-9_]+)"/g)) {
+      if (!i18nAlreadyInStanceKeys.has(lit[1])) {
+        report(m.index, `missing ALREADY_IN_STANCE_LABELS translation in combat-keys.ts for "${lit[1]}"`);
+      }
+    }
+  }
+  for (const m of cleaned.matchAll(/\bfn\s+blocks_ground_footwork[\s\S]*?\{([\s\S]*?)\n\s*\}/g)) {
+    for (const lit of m[1].matchAll(/"([a-z0-9_]+)"/g)) {
+      if (!i18nAlreadyInStanceKeys.has(lit[1])) {
+        report(m.index, `missing ALREADY_IN_STANCE_LABELS translation in combat-keys.ts for "${lit[1]}"`);
+      }
+    }
+  }
+  for (const m of cleaned.matchAll(/\bNeedsPriorState\s*\{\s*key\s*:\s*([^}]+)\}/g)) {
+    for (const lit of m[1].matchAll(/"([a-z0-9_]+)"/g)) {
+      if (!i18nNeedsPriorStateKeys.has(lit[1])) {
+        report(m.index, `missing NEEDS_PRIOR_STATE_LABELS translation in combat-keys.ts for "${lit[1]}"`);
+      }
+      if (!i18nBadgeKeys.has(lit[1])) {
+        report(m.index, `missing BADGE_KEY_LABELS translation in combat-keys.ts for "${lit[1]}"`);
+      }
+    }
+  }
+
+  // 4. Badge, stance-window, field, followup_window, and DerivedFollowUp form_id keys
+  for (const m of cleaned.matchAll(/\b(?:badge_key|stance_key)\s*:\s*"([a-z0-9_]+)"/g)) {
+    if (!i18nBadgeKeys.has(m[1])) {
+      report(m.index, `missing BADGE_KEY_LABELS translation in combat-keys.ts for "${m[1]}"`);
+    }
+  }
+  for (const m of cleaned.matchAll(/\b(?:opens_aerial_volley|opens_final_strike_window)\s*=\s*Some\(\s*\(\s*"([a-z0-9_]+)"/g)) {
+    if (!i18nBadgeKeys.has(m[1])) {
+      report(m.index, `missing BADGE_KEY_LABELS translation in combat-keys.ts for "${m[1]}"`);
+    }
+  }
+  const slotWindowKeys = new Set(["battle", "combo", "ult", "ultimate"]);
+  for (const m of cleaned.matchAll(/\bfollowup_window\s*[=:]\s*[\s\S]{0,60}?"([a-z0-9_]+)"/g)) {
+    if (!slotWindowKeys.has(m[1]) && !i18nFollowUpWindowKeys.has(m[1]) && !i18nBadgeKeys.has(m[1])) {
+      report(m.index, `missing FOLLOWUP_WINDOW_LABELS / BADGE_KEY_LABELS translation in combat-keys.ts for "${m[1]}"`);
+    }
+  }
+  for (const m of cleaned.matchAll(/\bMoveDescriptor::(?:battle|combo|ultimate)\s*\(\s*"([a-z0-9_]+)"/g)) {
+    if (!i18nBadgeKeys.has(m[1]) && !i18nFollowUpWindowKeys.has(m[1])) {
+      report(m.index, `missing BADGE_KEY_LABELS / FOLLOWUP_WINDOW_LABELS translation in combat-keys.ts for form_id "${m[1]}"`);
+    }
+  }
+  for (const m of cleaned.matchAll(/\bform_id\s*[=:]\s*"([a-z0-9_]+)"/g)) {
+    if (!i18nBadgeKeys.has(m[1]) && !i18nFollowUpWindowKeys.has(m[1])) {
+      report(m.index, `missing BADGE_KEY_LABELS / FOLLOWUP_WINDOW_LABELS translation in combat-keys.ts for form_id "${m[1]}"`);
+    }
+  }
+  for (const m of cleaned.matchAll(/\b(?:field_key\s*:\s*|NeedsField\s*\{\s*key\s*:\s*)"([a-z0-9_]+)"/g)) {
+    if (!i18nFieldKeys.has(m[1])) {
+      report(m.index, `missing FIELD_KEY_LABELS translation in combat-keys.ts for "${m[1]}"`);
+    }
+  }
 }
 
 // 8. Core architecture isolation. Operator identities come from the same
@@ -317,7 +518,7 @@ const solverSrc = path.join(ROOT, "crates/solver/src");
 for (const file of walkFiles(solverSrc, [".rs"])) {
   const rel = path.relative(ROOT, file).replace(/\\/g, "/");
   if (/(?:^|\/)(?:tests(?:\.rs)?|gear_tests[^/]*)(?:\/|$)/.test(rel)) continue;
-  const { code, literals } = scanRustProduction(fs.readFileSync(file, "utf8"));
+  const { code, rawProd, literals } = scanRustProduction(fs.readFileSync(file, "utf8"));
   function report(index, issue) {
     const line = code.slice(0, index).split("\n").length;
     fail(rel + ":" + line + ": " + issue);
@@ -331,6 +532,7 @@ for (const file of walkFiles(solverSrc, [".rs"])) {
     }
   }
   checkCombatLayers(path.relative(path.dirname(opsDir), file).replace(/\\/g, "/"), code, literals, report);
+  checkCombatI18nKeys(rel, rawProd, report);
 }
 
 if (errors.length > 0) {
@@ -342,5 +544,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `Operator consistency check PASSED: 36 operators, 35 dijiang ops, 87 weapons (${essenceWpnIds.size} essence), 36 canonical <slug>.rs kits, 0 U+00B7, 0 Rust prod CJK strings. Check #8 core architecture isolation PASSED (engine, shared kits, plan, build).`
+  `Operator consistency check PASSED: 36 operators, 35 dijiang ops, 87 weapons (${essenceWpnIds.size} essence), 36 canonical <slug>.rs kits, 0 U+00B7, 0 Rust prod CJK strings. Check #8 core architecture isolation & Check #9 combat-keys i18n coverage PASSED.`
 );

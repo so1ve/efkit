@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { resolveSquadLoadout } from "#lib/domains/combat/loadout";
 import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
-import { formatCueHint } from "#lib/i18n/combat-keys";
+import {
+  ALREADY_IN_STANCE_LABELS,
+  formatBadgeLabel,
+  formatBuffKey,
+  formatCueHint,
+  formatFieldKey,
+  formatFollowUpWindowLabel,
+  formatHitKey,
+  NEEDS_PRIOR_STATE_LABELS,
+} from "#lib/i18n/combat-keys";
 import {
   formatAuditIssue,
   formatChargeStatus,
@@ -11,6 +20,8 @@ import {
   formatCueWaitPill,
   formatDamageDelta,
   formatInspectorHandsOnGuide,
+  formatInspectorPreLinkage,
+  formatMoveBlockReason,
   formatOrbEffectiveNote,
   formatOrbTopTag,
   formatSpDeltaNote,
@@ -19,6 +30,8 @@ import {
   isStanceCapsuleOp,
   shouldShowCueWaitPill,
 } from "#lib/i18n/combat-reports";
+import { EMPTY_CELL } from "#lib/utils/format";
+import { buildTheorycraftMarkdown } from "../../../../routes/combat/sheets/markdown-export";
 import { makeCueReport, makeSyntheticSolution, stateForPreset } from "./test-helpers";
 
 describe("combat report labels", () => {
@@ -487,6 +500,20 @@ describe("combat report labels", () => {
         expectedReason: `等待 ${OPERATOR_META[OPERATOR_ID.yvonne].name} 冷冻射手连射状态结束`,
       },
       {
+        stanceKey: "typhoeus_aerial",
+        waitMs: 1200,
+        targetOperatorId: OPERATOR_ID.typhoeus,
+        expectedBottom: "+1.2s浮空期",
+        expectedReason: `等待 ${OPERATOR_META[OPERATOR_ID.typhoeus].name} 浮空连射状态结束`,
+      },
+      {
+        stanceKey: "forced_controller_lock",
+        waitMs: 1500,
+        targetOperatorId: OPERATOR_ID.zhuang_fangyi,
+        expectedBottom: "+1.5s等驻场锁",
+        expectedReason: "等待当前干员强制驻场姿态结束后接管主控",
+      },
+      {
         stanceKey: "other_future_key",
         waitMs: 1500,
         targetOperatorId: OPERATOR_ID.laevatain,
@@ -513,5 +540,221 @@ describe("combat report labels", () => {
       expect(detail.reasonLine).toBe(c.expectedReason);
       expect(detail.reasonLine).not.toContain("姿态锁");
     }
+  });
+
+  it("translates all solver buff, hit, and stance-block keys without leaking raw English keys", () => {
+    expect(
+      formatMoveBlockReason({ kind: "already_in_stance", key: "forced_controller_lock" }),
+    ).toBe("强制驻场锁定，暂无法接管主控");
+    expect(
+      formatMoveBlockReason({ kind: "already_in_stance", key: "typhoeus_aerial" }),
+    ).toBe("浮空连射状态持续中");
+    expect(formatFieldKey("plunge_field")).toBe("古老图形水阵");
+
+    const buffKeys = [
+      "akekuri_recovery_atk",
+      "alesh_rare_fish",
+      "catcher_shelter",
+      "da_pan_kill",
+      "ember_hit_atk",
+      "ember_shelter",
+      "fluorite_evade",
+      "kay_team_natural_dmg",
+      "laevatain_shelter",
+      "laevatain_ignore",
+      "last_rite_guard",
+      "last_rite_infusion",
+      "liino_shelter",
+      "mimino_shelter",
+      "pogranichnik_ally_atk",
+      "pogranichnik_ally_arts",
+      "typhoeus_guard",
+      "typhoeus_field",
+      "yvonne_shooter_atk",
+      "yvonne_shooter_crit",
+      "yvonne_shooter_rate",
+      "yvonne_max_crit",
+      "zhuang_fangyi_ignore",
+      "wpn_battle_hit_atk",
+      "wpn_combo_cast_atk",
+      "wpn_final_strike_atk",
+    ];
+    for (const k of buffKeys) {
+      const label = formatBuffKey(k);
+      expect(label, `buff key ${k}`).not.toMatch(/[a-zA-Z_]/);
+    }
+
+    const hitKeys = [
+      "arcane_prison_laser",
+      "avywenna_lance",
+      "avywenna_strong_lance",
+      "camille_bat_burst",
+      "catcher_wave",
+      "catcher_defense",
+      "interrupt",
+      "laevatain_pulse",
+      "last_rite_spike",
+      "lifeng_swing",
+      "lifeng_thrust",
+      "lifeng_link",
+      "lifeng_knockdown",
+      "lifeng_knockdown_bonus",
+      "liino_song_attack",
+      "liino_high_note",
+      "liino_fireworks",
+      "mimino_armed",
+      "pogranichnik_slash",
+      "pogranichnik_oath_final",
+      "pogranichnik_oath_hit",
+      "rossi_boil",
+      "snowshine_blizzard",
+      "tangtang_tornado",
+      "typhoeus_field",
+      "yvonne_ult_frozen",
+    ];
+    for (const k of hitKeys) {
+      const label = formatHitKey(k);
+      expect(label, `hit key ${k}`).not.toMatch(/[a-zA-Z_]/);
+    }
+
+    // Every AlreadyInStance, NeedsPriorState, StanceSwitchCooldown, and DerivedFollowUp window key
+    // resolves cleanly without leaking raw English into formatBadgeLabel / formatCueWaitDetail / formatInspectorPreLinkage.
+    const stanceAndCooldownKeys = [
+      ...Object.keys(ALREADY_IN_STANCE_LABELS),
+      ...Object.keys(NEEDS_PRIOR_STATE_LABELS),
+      "stance",
+      "switch_controller",
+      "liino_cancel",
+      "ult_p2",
+    ];
+    for (const k of stanceAndCooldownKeys) {
+      expect(formatBadgeLabel(k), `badge label ${k}`).not.toMatch(/[a-zA-Z_]/);
+      const wait = {
+        waitCombatMs: 1000,
+        waitElapsedMs: 1000,
+        controllerSlot: 0,
+        basicStages: 0,
+        finalStrikes: 0,
+        enhancedAttacks: 0,
+        aerialAttacks: 0,
+        hadFinisher: false,
+        reason: { kind: "stance_lockout" as const, stanceKey: k },
+      };
+      const detail = formatCueWaitDetail(wait, {
+        targetOperatorId: OPERATOR_ID.zhuang_fangyi,
+        squadOperatorIds: [OPERATOR_ID.zhuang_fangyi],
+      });
+      expect(detail.reasonLine, `stance lockout detail ${k}`).not.toMatch(/[a-zA-Z_]/);
+    }
+
+    const followUpWindowKeys = [
+      "arcane_detonate",
+      "arcane_ult_p2",
+      "ardelia_pickup",
+      "argent_flow_benting",
+      "argent_flow_yinlei",
+      "battle",
+      "camille_hunt",
+      "kay_pickup",
+      "liino_cancel",
+      "mifu_s2",
+      "mifu_s3",
+      "mimino_cancel",
+      "pickup",
+      "purrchena_headbutt",
+      "rossi_combo_p2",
+      "si_ink_close",
+      "si_ink_open",
+      "ult_p2",
+      "zhuang_fangyi_ult",
+    ];
+    for (const wk of followUpWindowKeys) {
+      const lbl = formatFollowUpWindowLabel(wk, OPERATOR_ID.purrchena);
+      expect(lbl, `follow-up window ${wk}`).not.toMatch(/[a-zA-Z_]/);
+      if (wk === "battle") {
+        expect(lbl).not.toBe("持续引导");
+      }
+      const cue = makeCueReport({
+        programIndex: 1,
+        slot: 0,
+        operatorId: OPERATOR_ID.purrchena,
+        action: "battle",
+        formId: "purrchena_headbutt",
+        linkage: {
+          kind: "derived_follow_up",
+          parentProgramIndex: 0,
+          windowKey: wk,
+          isPreciseTiming: false,
+        },
+      });
+      const preText = formatInspectorPreLinkage(cue, {
+        targetOperatorId: OPERATOR_ID.purrchena,
+        squadOperatorIds: [OPERATOR_ID.purrchena],
+      });
+      expect(preText, `inspector pre-linkage ${wk}`).not.toMatch(/[a-zA-Z_]/);
+    }
+  });
+
+  it("distinguishes off-field non-takeover stance openings (待切主控) from active on-field stances (驻场)", () => {
+    const zhuangStanceOp = {
+      kind: "enhanced_basic_stance" as const,
+      stanceKey: "zhuang_fangyi_ult",
+      durationCombatMs: 25_000,
+      actualDurationCombatMs: 25_000,
+      takesForcedControl: false,
+      chainsCompleted: 2,
+      enhancedStages: 6,
+      hasAutoFinisher: false,
+    };
+    const offFieldWing = formatStanceCapsuleWing(zhuangStanceOp, false);
+    expect(offFieldWing.badge).toBe("待切主控 25.0s");
+    expect(offFieldWing.detailLines[1]).toContain("后台开启姿态");
+
+    const onFieldWing = formatStanceCapsuleWing(zhuangStanceOp, true);
+    expect(onFieldWing.badge).toBe("驻场 25.0s");
+
+    const squadIds = [
+      OPERATOR_ID.perlica,
+      OPERATOR_ID.zhuang_fangyi,
+      OPERATOR_ID.arclight,
+      OPERATOR_ID.liino,
+    ];
+    const offFieldUltCue = makeCueReport({
+      programIndex: 2,
+      slot: 1,
+      operatorId: OPERATOR_ID.zhuang_fangyi,
+      action: "ultimate",
+      isOffField: true,
+      controllerSlotAtPress: 0,
+      controllerSlotAfter: 0,
+      playerOp: zhuangStanceOp,
+    });
+    expect(formatInspectorHandsOnGuide(offFieldUltCue, squadIds)).toContain("[待切主控 25.0s]");
+  });
+
+  it("includes 固定返能 and 战术道具回能 columns in buildTheorycraftMarkdown", () => {
+    const squad = resolveSquadLoadout(stateForPreset("cryst_si_last_rite").squad);
+    const solution = makeSyntheticSolution(squad);
+    solution.chargeBySlot[0] = {
+      ...solution.chargeBySlot[0],
+      flatEnergy: 48,
+      tacticalItemEnergy: 30,
+      tacticalItemUses: 1,
+    };
+    solution.chargeBySlot[1] = {
+      ...solution.chargeBySlot[1],
+      flatEnergy: 0,
+      tacticalItemEnergy: 0,
+      tacticalItemUses: 0,
+    };
+    const md = buildTheorycraftMarkdown({
+      focusSlot: squad[0],
+      squad,
+      solution,
+      tables: null,
+    });
+    expect(md).toContain("| 干员 | 定位 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 固定返能 | 战术道具回能 | 所需充能 | 当前充能 | 状态 |");
+    expect(md).toContain("| +18.0 | +30.0 |");
+    expect(md).toContain(`| 0.0 | ${EMPTY_CELL} |`);
   });
 });

@@ -113,6 +113,12 @@
     },
   );
 
+  $effect(() => {
+    if (combatStore.isEmptyDraft && !showPalette) {
+      showPalette = true;
+    }
+  });
+
   const hasValidSelectedStep = $derived(
     selectedStepIndex !== null &&
       Boolean(combatStore.activeSolution?.cues.some((c) => c.programIndex === selectedStepIndex)),

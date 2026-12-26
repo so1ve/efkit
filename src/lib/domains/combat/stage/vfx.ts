@@ -187,6 +187,18 @@ export function renderStageVfx(stage: StageRenderContext): void {
       });
     }
     drawImpactSparks(ctx, hitX, groundY - 12, beatP, 16, 60, sparkPal, 42);
+  } else if (activeBeat.motion === "controller_swap") {
+    const fade = Math.max(0, 1 - beatP * 0.72);
+    drawGlowRing(ctx, activeCasterPos.x, groundY + 2, 18 + beatP * 22, 5.5 + beatP * 5.5, "#ebe028", 2.4, {
+      glowColor: "rgba(235, 224, 40, 0.55)",
+      glowBlur: 14,
+      alpha: fade * 0.95,
+    });
+    drawGlowRing(ctx, activeCasterPos.x, activeCasterPos.y, 24 + beatP * 10, 24 + beatP * 10, "#ebe028", 1.8, {
+      dash: [6, 4],
+      rotation: frame.timeSec * 3.5,
+      alpha: fade * 0.85,
+    });
   } else if (activeBeat.motion === "skill_cast" || activeBeat.motion === "micro_cancel") {
     const fade = Math.max(0, 1 - beatP * 0.72);
     drawGlowRing(ctx, activeCasterPos.x, groundY + 2, 20 + beatP * 24, 6 + beatP * 6, "#60a5fa", 2.4, { glowColor: palette.glow, glowBlur: 14, alpha: fade * 0.92 });

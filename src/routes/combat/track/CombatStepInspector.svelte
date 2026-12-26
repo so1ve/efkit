@@ -1,8 +1,8 @@
 <script lang="ts">
   import { clampInt } from "#lib/utils/math";
   import {
-    AlertCircle, AlertTriangle, ArrowLeft, ArrowRight, ChevronLeft,
-    ChevronRight, CopyPlus, Play, Trash2, X,
+    AlertCircle, AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowRight, ChevronLeft,
+    ChevronRight, CopyPlus, Package, Play, Trash2, X,
   } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
@@ -176,7 +176,13 @@
         {#if cue.action !== "hold"}
           <button type="button" class="csi-op-btn" onclick={() => ui.openInspector(cue.slot)}>
             <OperatorAvatar name={cue.operatorId} size="xs" />
-            <EnhancedImg picture={skillPicture} alt="" class="csi-sk-ic" />
+            {#if cue.action === "switch_controller"}
+              <span class="csi-act-ic is-switch" aria-hidden="true"><ArrowLeftRight size={12} /></span>
+            {:else if cue.action === "pickup"}
+              <span class="csi-act-ic is-spec" aria-hidden="true"><Package size={12} /></span>
+            {:else}
+              <EnhancedImg picture={skillPicture} alt="" class="csi-sk-ic" />
+            {/if}
             <span class="csi-title">{cueOperatorLabel} {cueActionLabels?.actionLabel ?? ""}</span>
           </button>
         {:else}
@@ -256,7 +262,7 @@
     <div class="csi-tags-row">
       <div class="csi-badges">
         {#if triggerRuleText}<span class="csi-tag is-ok"><em>触发条件</em>{triggerRuleText}</span>{/if}
-        {#if cueHintText}<span class="csi-tag"><em>本步作用</em>{cueHintText}</span>{/if}
+        {#if !cue.blockedReason && cueHintText}<span class="csi-tag"><em>本步作用</em>{cueHintText}</span>{/if}
         {#each cue.enemyBadges as b, bIdx (`eb-${bIdx}`)}<span class="ef-badge">{formatEnemyBadge(b)}</span>{/each}
         {#if cue.coveredBuffs.length}<span class="csi-buff-label">施放时生效增益</span>{/if}
         {#each cue.coveredBuffs as bf, bfIdx (`cb-${bfIdx}`)}<span class="csi-tag is-accent">{formatBuffKey(bf)}</span>{/each}
@@ -348,6 +354,8 @@
   .csi-op-btn { display: inline-flex; align-items: center; gap: 0.35rem; border: 0; border-radius: 4px; background: transparent; padding: 0 3px; color: var(--ink); }
   .csi-op-btn:not(.is-static):hover { background: var(--surface-subtle); }
   .csi-op-btn :global(.csi-sk-ic) { width: 1.25rem; height: 1.25rem; border-radius: 999px; background: #252830; padding: 2px; object-fit: contain; }
+  .csi-act-ic { display: inline-flex; width: 1.25rem; height: 1.25rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; background: #242119; color: var(--accent-bright); }
+  .csi-act-ic.is-spec { background: #281e19; color: #fdba74; }
   .csi-title { font-size: 0.875rem; font-weight: 700; }
   .csi-del { color: var(--danger); }
   .csi-alert { display: flex; align-items: center; gap: 0.4rem; border-radius: 4px; padding: 0.375rem 0.625rem; font-size: 0.75rem; font-weight: 600; }

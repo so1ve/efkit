@@ -79,7 +79,7 @@ export function unwrapDragData(
   return val as EfkitDragPayload;
 }
 
-function resolveOrbGhostColors(
+export function resolveOrbGhostColors(
   action: InstructionActionKind,
   formId?: string,
 ): { bg: string; border: string; dashed?: boolean } {
@@ -88,6 +88,9 @@ function resolveOrbGhostColors(
   }
   if (action === "combo") {
     return { bg: "#192328", border: "#34d399" };
+  }
+  if (action === "switch_controller") {
+    return { bg: "#242119", border: "#e5b800" };
   }
   if (action === "plunge" || action === "pickup") {
     return { bg: "#271f1b", border: "#c7672c" };
@@ -99,7 +102,9 @@ function resolveOrbGhostColors(
     formId === "liino_cancel" ||
     formId === "arcane_detonate" ||
     formId === "mimino_cancel" ||
-    formId === "si_ink_close"
+    formId === "si_ink_close" ||
+    formId === "purrchena_headbutt" ||
+    formId === "argent_flow_benting"
   ) {
     return { bg: "#271f1b", border: "#c7672c" };
   }

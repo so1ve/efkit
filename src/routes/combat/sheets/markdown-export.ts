@@ -17,8 +17,8 @@ export function buildTheorycraftMarkdown(opts: {
     `## ${focusName} 拉表数据 (${TIER_LABELS[solution.tier]} / 实机秒伤 ${formatWan(solution.elapsedDps)}/s)`,
     "",
     "### 全队充能阈值",
-    "| 干员 | 定位 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 所需充能 | 当前充能 | 状态 |",
-    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+    "| 干员 | 定位 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 固定返能 | 战术道具回能 | 所需充能 | 当前充能 | 状态 |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
   ];
 
   for (let i = 0; i < squad.length; i++) {
@@ -26,10 +26,18 @@ export function buildTheorycraftMarkdown(opts: {
     const rl = solution.resolvedRoles.find((r) => r.slot === i);
     if (!ch) continue;
     const spText = ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL;
+    const fixedEnergy = Math.max(0, ch.flatEnergy - ch.tacticalItemEnergy);
+    const fixedText = fixedEnergy > 0.05 ? `+${fixedEnergy.toFixed(1)}` : "0.0";
+    const itemText =
+      ch.tacticalItemEnergy > 0
+        ? `+${ch.tacticalItemEnergy.toFixed(1)}`
+        : ch.tacticalItemUses > 0
+          ? `×${ch.tacticalItemUses}`
+          : EMPTY_CELL;
     const reqText = ch.status === "no_target" || ch.status === "unreachable" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`;
     const costText = ch.ultCasts > 1 ? `${Math.round(ch.ultCost)} (×${ch.ultCasts}大)` : `${Math.round(ch.ultCost)}`;
     lines.push(
-      `| ${OPERATOR_META[squad[i].operatorId].name} | ${rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]} | ${costText} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${formatChargeStatus(ch)} |`,
+      `| ${OPERATOR_META[squad[i].operatorId].name} | ${rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]} | ${costText} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${fixedText} | ${itemText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${formatChargeStatus(ch)} |`,
     );
   }
 

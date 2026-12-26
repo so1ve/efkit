@@ -18,6 +18,7 @@ import {
   getCatalogSkillRules,
   matchOperatorPrefix,
   matchSwitchControllerPrefix,
+  PICKUP_OPERATOR_IDS,
   resolveActionSuffix,
   resolveHoldKeyword,
   resolveOperatorIdToken,
@@ -248,6 +249,16 @@ function parseSingleToken(
         operatorId: rule.operatorId,
         action: rule.action,
         formId: rule.formId,
+      }));
+    }
+  }
+
+  if (bare?.action === "pickup") {
+    const pickupOwners = squadIds.filter((id) => PICKUP_OPERATOR_IDS.has(id));
+    if (pickupOwners.length === 1) {
+      return Array.from({ length: repeat }, () => ({
+        operatorId: pickupOwners[0],
+        action: "pickup" as const,
       }));
     }
   }

@@ -48,6 +48,7 @@ interface OperatorVariantSpec {
 const OPERATOR_VARIANT_SPECS: readonly OperatorVariantSpec[] = [
   { operatorId: OPERATOR_ID.arcane, action: "battle", skillSlot: "battle", variantKey: "arcane_detonate", formId: "arcane_detonate" },
   { operatorId: OPERATOR_ID.arcane, action: "ultimate_p2", skillSlot: "ultimate", variantKey: "arcane_ult_p2" },
+  { operatorId: OPERATOR_ID.ardelia, action: "pickup", skillSlot: "battle", variantKey: "ardelia_pickup" },
   { operatorId: OPERATOR_ID.argent_flow, action: "battle", skillSlot: "battle", variantKey: "argent_flow_benting", formId: "argent_flow_benting" },
   { operatorId: OPERATOR_ID.camille, action: "battle", skillSlot: "battle", variantKey: "camille_hunt", formId: "camille_hunt" },
   { operatorId: OPERATOR_ID.kay, action: "pickup", skillSlot: "battle", variantKey: "kay_pickup" },
@@ -60,6 +61,10 @@ const OPERATOR_VARIANT_SPECS: readonly OperatorVariantSpec[] = [
   { operatorId: OPERATOR_ID.si, action: "battle", skillSlot: "battle", variantKey: "si_ink_open", formId: "si_ink_open" },
   { operatorId: OPERATOR_ID.si, action: "battle", skillSlot: "battle", variantKey: "si_ink_close", formId: "si_ink_close" },
 ];
+
+export const PICKUP_OPERATOR_IDS: ReadonlySet<OperatorId> = new Set(
+  OPERATOR_VARIANT_SPECS.filter((s) => s.action === "pickup").map((s) => s.operatorId),
+);
 
 /**
  * Compact community shorthand aliases that are not verbatim official skill names in `combat-ui.json`.
@@ -79,6 +84,17 @@ const COMMUNITY_SKILL_ALIASES: Readonly<
   [OPERATOR_ID.arcane]: [
     { keyword: "诀明", action: "ultimate_p2" },
     { keyword: "拉球", action: "combo" },
+  ],
+  [OPERATOR_ID.ardelia]: [
+    { keyword: "触碰多利影子", action: "pickup" },
+    { keyword: "多利影子", action: "pickup" },
+    { keyword: "捡影子", action: "pickup" },
+    { keyword: "碰影子", action: "pickup" },
+  ],
+  [OPERATOR_ID.kay]: [
+    { keyword: "捡武器", action: "pickup" },
+    { keyword: "捡蜜饼", action: "pickup" },
+    { keyword: "捡点心", action: "pickup" },
   ],
   [OPERATOR_ID.si]: [
     { keyword: "收笔结算", action: "battle", formId: "si_ink_close" },
@@ -334,7 +350,7 @@ export const ACTION_SUFFIX_PATTERNS: ReadonlyArray<{
   { pattern: /^(清波三艺\s*开天|清波\s*开天|开天)$/, match: { action: "battle", formId: "mifu_s3" } },
   { pattern: /^(奔霆)$/, match: { action: "battle", formId: "argent_flow_benting" } },
   { pattern: /^(离我的朋友远点[！!]?|头槌撞击|头槌)$/, match: { action: "battle", formId: "purrchena_headbutt" } },
-  { pattern: /^(顺路拾武捡点心|触碰多利影子|拾取掉落|拾取|捡武器|捡蜜饼|捡影子|捡包|捡)$/, match: { action: "pickup" } },
+  { pattern: /^(顺路拾武捡点心|触碰多利影子|多利影子|拾取掉落|场地拾取|拾取|捡武器|捡蜜饼|捡点心|捡影子|碰影子|捡包|捡)$/, match: { action: "pickup" } },
   { pattern: /^(切换主控|切主控|切驻场|驻场主控|换主控|接管主控|switch_controller|switch)$/i, match: { action: "switch_controller" } },
   { pattern: /^(下落攻击|下落|跳劈|爆浪)$/, match: { action: "plunge" } },
   { pattern: /^(战技|技能|战|skill|E)$/i, match: { action: "battle" } },

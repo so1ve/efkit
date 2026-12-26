@@ -48,12 +48,19 @@ export function renderStageActors(stage: StageRenderContext): void {
 
   stage.activeCasterPos = { x: mainHomeX, y: groundY - groundOff };
 
+  const stageActorId =
+    activeStep == null || activeStep.action === "hold"
+      ? null
+      : activeStep.action === "pickup"
+        ? (activeStep.controllerOperatorId ?? frame.liveMainControlOperatorId)
+        : activeStep.operatorId;
+
   // 1. Off-field squad members (faded standby formation + active cast / QTE warp / assist)
   offSlots.forEach(({ slot }, benchPos) => {
     const opId = slot.operatorId;
     const opMeta = getCombatOperator(opId);
     const portraitImg = loadStageImage(imageCache, opMeta?.portrait ?? OPERATOR_META[opId].portrait, onImageLoad);
-    const isDirectCaster = activeStep != null && activeStep.action !== "hold" && activeStep.operatorId === opId;
+    const isDirectCaster = stageActorId === opId;
     const isAssist = frame.followUpOperatorId === opId;
     const melee = isMeleeWeapon(opMeta?.weaponType ?? 1);
 
@@ -91,6 +98,10 @@ export function renderStageActors(stage: StageRenderContext): void {
           ctx.strokeRect(-7, -7, 14, 14);
           ctx.restore();
         }
+      } else if (activeStep.action === "switch_controller") {
+        const handoff = Math.min(1, frame.stepProgress * 1.35);
+        drawX = standbyX + (mainHomeX - standbyX) * handoff;
+        drawY = groundY - groundOff;
       } else {
         const stepIn = Math.sin(Math.min(1, frame.stepProgress * 1.1) * Math.PI);
         const targetX = melee ? bossX - (isCompact ? 54 : 70) : mainHomeX + (isCompact ? 24 : 36);
@@ -112,9 +123,11 @@ export function renderStageActors(stage: StageRenderContext): void {
     const elemPal = ELEM_PALETTES[opMeta?.element ?? "Physical"];
     const borderCol = isDirectCaster && activeStep?.action === "combo"
       ? "#4ade80"
-      : isDirectCaster && activeStep?.action === "battle"
-        ? "#60a5fa"
-        : active ? "#ffffff" : withAlpha(elemPal.mid, 0.7);
+      : isDirectCaster && activeStep?.action === "switch_controller"
+        ? "#ebe028"
+        : isDirectCaster && activeStep?.action === "battle"
+          ? "#60a5fa"
+          : active ? "#ffffff" : withAlpha(elemPal.mid, 0.7);
     drawClippedAvatar(ctx, portraitImg, drawX, drawY, radius, borderCol, active ? 2.4 : 1.5, OPERATOR_META[opId].name.slice(0, 1), alpha);
   });
 
@@ -183,9 +196,15 @@ export function renderStageActors(stage: StageRenderContext): void {
         mx = mainHomeX + (meleeMain ? (bossX - 68 - mainHomeX) * surge * 0.72 : 20 * surge);
         break;
       }
+      case "controller_swap": {
+        const settle = Math.sin(Math.min(1, beatP * 1.1) * Math.PI);
+        mx = mainHomeX + 8 * settle;
+        break;
+      }
       case "footwork_wait": {
         if (!reducedMotion) {
-          mx = mainHomeX + Math.sin(frame.timeSec * 3.1) * 10;
+          const stepOut = activeStep?.action === "pickup" ? Math.sin(Math.min(1, beatP) * Math.PI) * 18 : 0;
+          mx = mainHomeX + stepOut + Math.sin(frame.timeSec * 3.1) * 10;
           my = groundY - groundOff + Math.cos(frame.timeSec * 6.2) * 2;
         }
         break;

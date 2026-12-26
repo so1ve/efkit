@@ -53,6 +53,7 @@ import {
   formatCueHint,
   formatDamagePoolKey,
   formatFieldKey,
+  formatFollowUpWindowLabel,
   formatHitKey,
   MODIFIER_SOURCE_LABELS,
   NEEDS_PRIOR_STATE_LABELS,
@@ -587,6 +588,25 @@ function formatStanceLockoutShort(stanceKey: string): string {
       return "等二段";
     case "yvonne_ult":
       return "连射期";
+    case "typhoeus_aerial":
+      return "浮空期";
+    case "forced_controller_lock":
+      return "等驻场锁";
+    case "active_controller":
+      return "已主控";
+    case "switch_controller":
+      return "切人CD";
+    case "stance":
+    case "liino_cancel":
+      return "姿态CD";
+    case "mifu_chain_window":
+    case "mifu_s2_window":
+    case "mifu_s3_window":
+      return "派生窗";
+    case "mimino_unit_active":
+      return "等守备";
+    case "purrchena_guard":
+      return "等立盾";
     default:
       return "等状态";
   }
@@ -614,6 +634,27 @@ function formatStanceLockoutDetail(
       return targetName
         ? `等待 ${targetName} 冷冻射手连射状态结束`
         : "等待冷冻射手连射状态结束";
+    case "typhoeus_aerial":
+      return targetName
+        ? `等待 ${targetName} 浮空连射状态结束`
+        : "等待浮空连射状态结束";
+    case "forced_controller_lock":
+      return "等待当前干员强制驻场姿态结束后接管主控";
+    case "active_controller":
+      return targetName
+        ? `${targetName} 已是当前驻场主控，无需重复切换`
+        : "该干员已是当前驻场主控，无需重复切换";
+    case "switch_controller":
+      return "等待切换主控冷却结束后接管驻场";
+    case "stance":
+    case "liino_cancel":
+      return "等待姿态切换冷却结束后施放";
+    case "mifu_chain_window":
+      return "等待当前多段战技派生窗口结束后重新起手";
+    case "mimino_unit_active":
+      return "等待场上便携式守备单元状态满足条件";
+    case "purrchena_guard":
+      return "等待立盾庇护姿态满足触发条件";
     default:
       if (
         stanceKey in ALREADY_IN_STANCE_LABELS &&
@@ -899,7 +940,10 @@ export function isStanceCapsuleOp(
   return false;
 }
 
-export function formatStanceCapsuleWing(op: StanceCapsuleOperation): {
+export function formatStanceCapsuleWing(
+  op: StanceCapsuleOperation,
+  isControlledAtEnd = true,
+): {
   badge: string;
   directive: string;
   detailLines: string[];
@@ -910,7 +954,12 @@ export function formatStanceCapsuleWing(op: StanceCapsuleOperation): {
         op.actualDurationCombatMs > 0
           ? op.actualDurationCombatMs
           : op.durationCombatMs;
-      const badge = `${op.takesForcedControl ? "切主控" : "驻场"} ${(effMs / 1000).toFixed(1)}s`;
+      const modeLabel = op.takesForcedControl
+        ? "切主控"
+        : isControlledAtEnd
+          ? "驻场"
+          : "待切主控";
+      const badge = `${modeLabel} ${(effMs / 1000).toFixed(1)}s`;
       const directive =
         STANCE_DIRECTIVE_LABELS[op.stanceKey] ??
         (op.hasAutoFinisher ? "强普→自动尾刀" : "驻场强化普攻");
@@ -922,7 +971,9 @@ export function formatStanceCapsuleWing(op: StanceCapsuleOperation): {
           `${stanceName}：设定 ${(op.durationCombatMs / 1000).toFixed(1)}s / 实测 ${(effMs / 1000).toFixed(2)}s`,
           op.takesForcedControl
             ? "自动强制切至主控，结束后保持驻场直至手动切人"
-            : "需该干员处于驻场主控方可打出强化普攻循环",
+            : isControlledAtEnd
+              ? "需该干员处于驻场主控方可打出强化普攻循环"
+              : "当前为后台开启姿态，需后续切换该干员为主控方可打出强化普攻循环",
           `落地统计：完成普攻 ${op.chainsCompleted} 套 / 强化段 ${op.enhancedStages} 次${op.hasAutoFinisher ? " / 含自动终结重击" : ""}`,
         ],
       };
@@ -1185,11 +1236,16 @@ export function formatInspectorPreLinkage(
           cue.slot,
           ctx,
         );
+        const winLabel = formatFollowUpWindowLabel(
+          cue.linkage.windowKey,
+          cue.operatorId,
+          cue.variantKey,
+        );
         const prec = cue.linkage.isPreciseTiming ? "，精准衔接窗口" : "";
         parts.push(
           parentRef
-            ? `承接 ${parentRef} 派生窗口（${formatBadgeLabel(cue.linkage.windowKey)}${prec}）`
-            : `处于 ${formatBadgeLabel(cue.linkage.windowKey)} 派生窗口${prec}`,
+            ? `承接 ${parentRef} 派生窗口（${winLabel}${prec}）`
+            : `处于 ${winLabel} 派生窗口${prec}`,
         );
         break;
       }
@@ -1240,7 +1296,7 @@ export function formatInspectorHandsOnGuide(
   if (cue.playerOp) {
     const op = cue.playerOp;
     if (isStanceCapsuleOp(op)) {
-      const wing = formatStanceCapsuleWing(op);
+      const wing = formatStanceCapsuleWing(op, cue.controllerSlotAfter === cue.slot);
       notes.push(`[${wing.badge}] ${wing.directive}（${wing.detailLines[2] ?? wing.detailLines[1] ?? ""}）`);
     } else {
       switch (op.kind) {

@@ -7,6 +7,7 @@ import { formatPaletteMoveLabel } from "#lib/i18n/combat-keys";
 import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
 import type {
   CueConditionKind,
+  CueInstructionReport,
   HoldKind,
   InstructionActionKind,
   OperatorPaletteReport,
@@ -23,6 +24,52 @@ export interface PaletteMoveOption {
 
 interface SquadSlotRef {
   readonly operatorId: OperatorId;
+}
+
+export function resolveActiveControllerAtCursor(opts: {
+  squad: readonly SquadSlotRef[];
+  fallbackMainControlId: OperatorId;
+  selectedStepIndex: number | null;
+  cues?: readonly Pick<CueInstructionReport, "programIndex" | "controllerSlotAfter">[] | null;
+  mainControlSlot?: number | null;
+  draftProgram?: readonly Pick<ProgramInstruction, "action" | "operatorId">[] | null;
+}): OperatorId {
+  const {
+    squad,
+    fallbackMainControlId,
+    selectedStepIndex,
+    cues,
+    mainControlSlot,
+    draftProgram,
+  } = opts;
+  if (cues && cues.length > 0) {
+    const cursorCue =
+      selectedStepIndex != null
+        ? cues.find((c) => c.programIndex === selectedStepIndex)
+        : cues[cues.length - 1];
+    if (cursorCue) {
+      const opId = squad[cursorCue.controllerSlotAfter]?.operatorId;
+      if (opId) return opId;
+    }
+  }
+  if (draftProgram && draftProgram.length > 0) {
+    const endIdx =
+      selectedStepIndex != null && selectedStepIndex >= 0 && selectedStepIndex < draftProgram.length
+        ? selectedStepIndex
+        : draftProgram.length - 1;
+    for (let i = endIdx; i >= 0; i -= 1) {
+      if (draftProgram[i].action === "switch_controller") {
+        const switched = resolveOperatorId(draftProgram[i].operatorId);
+        if (switched && squad.some((s) => s.operatorId === switched)) {
+          return switched;
+        }
+      }
+    }
+  }
+  if (mainControlSlot != null && squad[mainControlSlot]) {
+    return squad[mainControlSlot].operatorId;
+  }
+  return fallbackMainControlId;
 }
 
 export function buildOperatorPaletteMoves(

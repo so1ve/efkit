@@ -20,9 +20,11 @@ import {
   insertProgramInstruction,
   moveProgramInstruction,
   patchProgramInstruction,
+  resolveActiveControllerAtCursor,
 } from "#lib/domains/combat/timeline-editor";
 import type { CombatPlannerState } from "#lib/domains/combat/types";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
+import { resolveOrbGhostColors } from "#lib/utils/dnd.svelte";
 import {
   makeCueReport,
   makeEmptyEnemySnap,
@@ -88,6 +90,60 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     const flawed = buildMisalignedSampleBlueprint(derivedResolved, OPERATOR_ID.si);
     const parsedFlawed = parseRotationText(flawed.text, derivedResolved, OPERATOR_ID.si);
     expect(parsedFlawed.program.length).toBeGreaterThanOrEqual(4);
+
+    // Dynamic active controller at cursor after SwitchController / forced takeover
+    const cursorSquad = [
+      { operatorId: OPERATOR_ID.last_rite },
+      { operatorId: OPERATOR_ID.si },
+      { operatorId: OPERATOR_ID.tangtang },
+      { operatorId: OPERATOR_ID.arcane },
+    ];
+    const cues = [
+      { programIndex: 0, controllerSlotAfter: 0 },
+      { programIndex: 1, controllerSlotAfter: 2 },
+      { programIndex: 2, controllerSlotAfter: 1 },
+    ];
+    expect(
+      resolveActiveControllerAtCursor({
+        squad: cursorSquad,
+        fallbackMainControlId: OPERATOR_ID.last_rite,
+        selectedStepIndex: 0,
+        cues,
+        mainControlSlot: 0,
+      }),
+    ).toBe(OPERATOR_ID.last_rite);
+    expect(
+      resolveActiveControllerAtCursor({
+        squad: cursorSquad,
+        fallbackMainControlId: OPERATOR_ID.last_rite,
+        selectedStepIndex: 1,
+        cues,
+        mainControlSlot: 0,
+      }),
+    ).toBe(OPERATOR_ID.tangtang);
+    expect(
+      resolveActiveControllerAtCursor({
+        squad: cursorSquad,
+        fallbackMainControlId: OPERATOR_ID.last_rite,
+        selectedStepIndex: null,
+        cues,
+        mainControlSlot: 0,
+      }),
+    ).toBe(OPERATOR_ID.si);
+
+    // Drag ghost orb colors distinguish switch_controller (gold) and special derived forms (orange)
+    expect(resolveOrbGhostColors("switch_controller")).toEqual({
+      bg: "#242119",
+      border: "#e5b800",
+    });
+    expect(resolveOrbGhostColors("battle", "purrchena_headbutt")).toEqual({
+      bg: "#271f1b",
+      border: "#c7672c",
+    });
+    expect(resolveOrbGhostColors("battle", "argent_flow_benting")).toEqual({
+      bg: "#271f1b",
+      border: "#c7672c",
+    });
   });
 
   it("applies timeline-editor drag/drop, insert, move, duplicate, patch, and delete cleanly", () => {

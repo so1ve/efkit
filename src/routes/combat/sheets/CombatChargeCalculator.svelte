@@ -232,5 +232,5 @@
   .cc-cur { color: var(--ink-secondary); }
   .cc-ok { font-weight: 600; color: var(--ok); }
   .cc-warn { font-weight: 700; color: var(--warn); }
-  :global(.cc-ico-accent) { color: var(--accent); flex-shrink: 0; }
+  :global(.cc-ico-accent) { color: var(--accent-text); flex-shrink: 0; }
 </style>

@@ -13,7 +13,7 @@ import type {
 export type BeatMotionKind =
   | "light_slash" | "heavy_windup" | "heavy_strike" | "jump_rise"
   | "plunge_slam" | "skill_cast" | "qte_dash" | "ult_hold"
-  | "ult_burst" | "micro_cancel" | "footwork_wait";
+  | "ult_burst" | "micro_cancel" | "controller_swap" | "footwork_wait";
 
 export interface PlaybackSubBeat {
   index: number;
@@ -137,15 +137,40 @@ export function buildStepOperationGuide(
       return {
         ...base,
         isOnFieldMain: true,
-        beats: [makeBeat({ label: "切主控", keyToken: `切${slotNumber}`, impactFrac: 0.4, motion: "micro_cancel", damageWeight: 0 })],
+        beats: [
+          makeBeat({
+            subHitCount: 0,
+            label: "切主控",
+            keyToken: `切${slotNumber}`,
+            impactFrac: 0.4,
+            motion: "controller_swap",
+            damageWeight: 0,
+          }),
+        ],
       };
     case "hold":
-    case "pickup":
+    case "pickup": {
+      const actorId = step.controllerOperatorId ?? mainControlOperatorId;
+      const actorSlotIdx = squad.findIndex((s) => s.operatorId === actorId);
+      const actorOp = getCombatOperator(actorId);
       return {
         ...base,
+        slotNumber: actorSlotIdx >= 0 ? actorSlotIdx + 1 : base.slotNumber,
+        operatorId: actorId,
         isOnFieldMain: true,
-        beats: [makeBeat({ label: step.action === "pickup" ? "拾取" : "停手等待", keyToken: step.action === "pickup" ? "拾取" : "等待", impactFrac: 0.5, motion: "footwork_wait", damageWeight: 0 })],
+        weaponType: actorOp?.weaponType ?? base.weaponType,
+        beats: [
+          makeBeat({
+            subHitCount: 0,
+            label: step.action === "pickup" ? "拾取" : "停手等待",
+            keyToken: step.action === "pickup" ? "拾取" : "等待",
+            impactFrac: 0.5,
+            motion: "footwork_wait",
+            damageWeight: 0,
+          }),
+        ],
       };
+    }
     case "battle": {
       const isCancel = Boolean(step.formId && DERIVED_CANCEL_FORMS.has(step.formId));
       return { ...base, beats: [makeBeat({ label: isCancel ? "派生" : "战技", keyToken: String(slotNumber), motion: isCancel ? "micro_cancel" : "skill_cast" })] };

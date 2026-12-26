@@ -166,9 +166,40 @@ describe("combat playback", () => {
     const switchFrame = frameAt(0.5);
     expect(switchFrame.operation?.isOnFieldMain).toBe(true);
     expect(switchFrame.activeBeat?.label).toBe("切主控");
+    expect(switchFrame.activeBeat?.motion).toBe("controller_swap");
+    expect(switchFrame.activeBeat?.subHitCount).toBe(0);
+    expect(switchFrame.activeBeat?.damageWeight).toBe(0);
 
     const finisherFrame = frameAt(1.6);
     expect(finisherFrame.activeBeat?.label).toBe("失衡处决");
     expect(finisherFrame.recentKeys.map((k) => k.key)).toEqual(["切2", "空", "处"]);
+  });
+
+  it("routes off-field-owned pickup stage operation to the current active controller", () => {
+    const squad = resolveSquadLoadout(stateForPreset("natural_kay_jet_offmeta").squad);
+    const solution = makeSyntheticSolution(squad);
+    // Slot 0 is active on-field controller while slot 1/2 owns the ground pickup item
+    const pickupOwnerIdx = Math.min(2, squad.length - 1);
+    solution.cues = [
+      makeCueReport({
+        programIndex: 0,
+        slot: pickupOwnerIdx,
+        operatorId: squad[pickupOwnerIdx].operatorId,
+        action: "pickup",
+        isOffField: false,
+        controllerSlotAtPress: 0,
+        controllerSlotAfter: 0,
+        pressElapsedMs: 300,
+        releaseElapsedMs: 1400,
+      }),
+    ];
+    const win = buildPlaybackWindow(solution, squad);
+    const frame = interpolatePlaybackFrame(solution, win, squad, squad[0].operatorId, 0.8);
+    expect(frame.activeStep?.operatorId).toBe(squad[pickupOwnerIdx].operatorId);
+    expect(frame.activeStep?.controllerOperatorId).toBe(squad[0].operatorId);
+    expect(frame.operation?.operatorId).toBe(squad[0].operatorId);
+    expect(frame.operation?.slotNumber).toBe(1);
+    expect(frame.activeBeat?.motion).toBe("footwork_wait");
+    expect(frame.activeBeat?.subHitCount).toBe(0);
   });
 });

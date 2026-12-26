@@ -88,7 +88,9 @@
   const stanceOp = $derived(
     !cue.blockedReason && isStanceCapsuleOp(cue.playerOp) ? cue.playerOp : null,
   );
-  const stanceWing = $derived(stanceOp ? formatStanceCapsuleWing(stanceOp) : null);
+  const stanceWing = $derived(
+    stanceOp ? formatStanceCapsuleWing(stanceOp, cue.controllerSlotAfter === cue.slot) : null,
+  );
   const chargeUltInfo = $derived(
     !cue.blockedReason && cue.action === "ultimate" && isChargeRow && cue.chargeUlt
       ? formatChargeUltSummary(cue.chargeUlt)
@@ -284,9 +286,13 @@
     </span>
 
     {#if blockedText}
-      <span class="ef-trunc coi-note is-danger">{blockedText}</span>
+      <span class="coi-note is-danger" title={blockedText}>
+        <span class="ef-trunc">{blockedText}</span>
+      </span>
     {:else if coverageWarnText}
-      <span class="ef-trunc coi-note is-warn">{coverageWarnText}</span>
+      <span class="coi-note is-warn" title={coverageWarnText}>
+        <span class="ef-trunc">{coverageWarnText}</span>
+      </span>
     {:else if chargeUltInfo}
       <Tooltip.Provider>
         <Tooltip.Root bind:open={chargeTipOpen} delayDuration={140} disableCloseOnTriggerClick>
@@ -465,8 +471,8 @@
   .coi-orb.is-switch { border-color: var(--accent); background: #242119; color: var(--accent-bright); }
   .coi-orb.is-spec { border-color: #d97736; background: #281e19; color: #fdba74; }
   .coi-orb.is-hold { border-style: dashed; border-color: var(--border-strong); background: var(--surface-subtle); }
-  .coi-orb.is-blocked { border-color: var(--danger); background: #261417; }
-  .coi-orb.is-warn { border-color: var(--warn); background: #261d12; }
+  .coi-orb.is-blocked { border-color: var(--danger); background: #261417; color: #fca5a5; }
+  .coi-orb.is-warn { border-color: var(--warn); background: #261d12; color: #fde68a; }
   .coi-orb.is-sel { box-shadow: 0 0 0 2.5px var(--accent-bright); transform: scale(1.06); }
   .coi-orb :global(.coi-sk-img) { width: 1.5rem; height: 1.5rem; object-fit: contain; pointer-events: none; }
   .coi-av { position: absolute; top: -5px; left: -5px; display: inline-flex; border-radius: 999px; box-shadow: 0 0 0 1px #14171d; }
@@ -630,6 +636,6 @@
   .coi-tip-charge {
     margin-top: 2px;
     font-weight: 600;
-    color: var(--auto);
+    color: var(--accent-text);
   }
 </style>

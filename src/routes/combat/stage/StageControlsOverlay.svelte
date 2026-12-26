@@ -25,6 +25,13 @@
 
   const activeStep = $derived(frame.activeStep?.blockedReason ? null : frame.activeStep);
   const effectiveMainId = $derived(frame.liveMainControlOperatorId);
+  const actingOperatorId = $derived(
+    activeStep == null || activeStep.action === "hold"
+      ? null
+      : activeStep.action === "pickup"
+        ? (activeStep.controllerOperatorId ?? effectiveMainId)
+        : activeStep.operatorId,
+  );
 
   const spFlankMechanisms = $derived.by(() => {
     const list = [...frame.liveHud.mechanisms];
@@ -88,7 +95,13 @@
         {/if}
       </svg>
       <EnhancedImg picture={iconPic} alt="" class="sco-med-ic" />
-      <span class="font-display-num">{badge.valueText}</span>
+      <span
+        class={[
+          "font-display-num",
+          badge.valueText.length >= 4 && "is-compact",
+          badge.valueText.length >= 6 && "is-xcompact",
+        ]}
+      >{badge.valueText}</span>
     </div>
     <small style:color={accent}>{badge.label.slice(0, 4)}</small>
   </div>
@@ -123,7 +136,7 @@
         {const opId = $derived(slot.operatorId)}
         {const elemCol = $derived(ELEM_PALETTES[getCombatOperator(opId)?.element ?? "Physical"].mid)}
         {const isMain = $derived(opId === effectiveMainId)}
-        {const isActing = $derived(activeStep != null && activeStep.action !== "hold" && activeStep.operatorId === opId)}
+        {const isActing = $derived(actingOperatorId === opId)}
         {const personalMech = $derived(mechByOp.get(opId))}
         <div class="sco-sq-item">
           <div class={["sco-sq-av", isActing && "is-acting", !isActing && isMain && "is-main"]}>
@@ -200,7 +213,9 @@
   .sco-med-ring { position: relative; display: inline-flex; width: 31px; height: 31px; align-items: center; justify-content: center; }
   .sco-med-ring svg { pointer-events: none; position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .sco-med-ring :global(.sco-med-ic) { position: absolute; width: 16px; height: 16px; object-fit: contain; opacity: 0.32; pointer-events: none; }
-  .sco-med-ring span { position: relative; z-index: 1; font-size: 9.5px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px #000; }
+  .sco-med-ring span { position: relative; z-index: 1; white-space: nowrap; line-height: 1; letter-spacing: -0.02em; font-size: 9.5px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px #000; }
+  .sco-med-ring span.is-compact { font-size: 8px; letter-spacing: -0.04em; }
+  .sco-med-ring span.is-xcompact { font-size: 7.5px; letter-spacing: -0.05em; }
   .sco-med small { margin-top: 2px; max-width: 38px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 8.5px; font-weight: 700; }
   .sco-sp-center { display: flex; width: 168px; flex-direction: column; }
   .sco-sp-lbl { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; font-size: 9px; line-height: 1; color: rgba(255,255,255,0.6); font-weight: 700; }

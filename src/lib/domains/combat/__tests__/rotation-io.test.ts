@@ -291,4 +291,62 @@ describe("rotation exchange", () => {
       }),
     ).toBe(otherMain);
   });
+
+  it("parses ardelia_pickup official label & aliases alongside kay_pickup and bare 拾取 when unambiguous", () => {
+    const dualPickupSquad = [
+      OPERATOR_ID.typhoeus,
+      OPERATOR_ID.kay,
+      OPERATOR_ID.gilberta,
+      OPERATOR_ID.ardelia,
+    ].map((operatorId) => ({ operatorId }));
+    const ardName = OPERATOR_META[OPERATOR_ID.ardelia].name;
+
+    const dualParsed = parseRotationText(
+      `充能第 1 轮: 顺路拾武捡点心 > 触碰多利影子 > ${ardName}触碰多利影子 > 多利影子 > 捡影子 > 碰影子 > 捡蜜饼`,
+      dualPickupSquad,
+      OPERATOR_ID.typhoeus,
+    );
+    expect(dualParsed.unparsedTokens).toEqual([]);
+    expect(dualParsed.program.map((p) => [p.operatorId, p.action])).toEqual([
+      [OPERATOR_ID.kay, "pickup"],
+      [OPERATOR_ID.ardelia, "pickup"],
+      [OPERATOR_ID.ardelia, "pickup"],
+      [OPERATOR_ID.ardelia, "pickup"],
+      [OPERATOR_ID.ardelia, "pickup"],
+      [OPERATOR_ID.ardelia, "pickup"],
+      [OPERATOR_ID.kay, "pickup"],
+    ]);
+
+    // Bare "拾取" is rejected when both Kay and Ardelia are in the squad (ambiguous)
+    const ambigBare = parseRotationText("拾取", dualPickupSquad, OPERATOR_ID.typhoeus);
+    expect(ambigBare.program).toEqual([]);
+    expect(ambigBare.unparsedTokens).toEqual(["拾取"]);
+
+    // Bare "拾取" resolves cleanly when Ardelia is the sole pickup operator in squad
+    const ardeliaOnlySquad = [
+      OPERATOR_ID.laevatain,
+      OPERATOR_ID.wulfgard,
+      OPERATOR_ID.antal,
+      OPERATOR_ID.ardelia,
+    ].map((operatorId) => ({ operatorId }));
+    const ardBare = parseRotationText("触碰多利影子 > 拾取", ardeliaOnlySquad, OPERATOR_ID.laevatain);
+    expect(ardBare.unparsedTokens).toEqual([]);
+    expect(ardBare.program.map((p) => [p.operatorId, p.action])).toEqual([
+      [OPERATOR_ID.ardelia, "pickup"],
+      [OPERATOR_ID.ardelia, "pickup"],
+    ]);
+
+    // Bare "拾取" resolves cleanly when Kay is the sole pickup operator in squad
+    const kayOnlySquad = [
+      OPERATOR_ID.typhoeus,
+      OPERATOR_ID.kay,
+      OPERATOR_ID.arcane,
+      OPERATOR_ID.liino,
+    ].map((operatorId) => ({ operatorId }));
+    const kayBare = parseRotationText("拾取", kayOnlySquad, OPERATOR_ID.typhoeus);
+    expect(kayBare.unparsedTokens).toEqual([]);
+    expect(kayBare.program.map((p) => [p.operatorId, p.action])).toEqual([
+      [OPERATOR_ID.kay, "pickup"],
+    ]);
+  });
 });

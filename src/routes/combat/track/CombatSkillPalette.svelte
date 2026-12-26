@@ -4,7 +4,10 @@
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { HoldKind, InstructionActionKind } from "#lib/domains/combat/api.gen";
   import { resolveCueSkillIcon } from "#lib/domains/combat/catalog";
-  import { buildOperatorPaletteMoves } from "#lib/domains/combat/timeline-editor";
+  import {
+    buildOperatorPaletteMoves,
+    resolveActiveControllerAtCursor,
+  } from "#lib/domains/combat/timeline-editor";
   import {
     OPERATOR_META,
     type OperatorId,
@@ -18,7 +21,16 @@
 
   const squad = $derived(store.resolvedSquad);
   const paletteBySlot = $derived(store.paletteBySlot);
-  const mainControlOperatorId = $derived(store.mainControlOperatorId);
+  const activeControllerOperatorId = $derived(
+    resolveActiveControllerAtCursor({
+      squad,
+      fallbackMainControlId: store.mainControlOperatorId,
+      selectedStepIndex: ui.selectedStepIndex,
+      cues: store.activeSolution?.cues,
+      mainControlSlot: store.activeSolution?.mainControlSlot,
+      draftProgram: store.state.customProgram,
+    }),
+  );
   const hasDamagePool = $derived(paletteBySlot.some((p) => p.hasDamagePool));
 
   const SPEC_FORM_IDS = new Set([
@@ -26,6 +38,7 @@
     "arcane_detonate",
     "mimino_cancel",
     "purrchena_headbutt",
+    "argent_flow_benting",
     "si_ink_close",
   ]);
   const isEditLocked = $derived(store.isCustomReplayStale);
@@ -42,23 +55,27 @@
   }
 
   function insertMove(operatorId: OperatorId, action: InstructionActionKind, formId?: string) {
+    const wasEmptyDraft = store.isEmptyDraft;
     const next = store.insertInstruction({
       operatorId,
       action,
       formId,
       afterProgramIndex: ui.selectedStepIndex,
     });
+    if (wasEmptyDraft) ui.showPalette = true;
     if (next != null) ui.selectedStepIndex = next;
   }
 
   function insertHold(holdKind: HoldKind, holdMs?: number) {
+    const wasEmptyDraft = store.isEmptyDraft;
     const next = store.insertInstruction({
-      operatorId: mainControlOperatorId,
+      operatorId: activeControllerOperatorId,
       action: "hold",
       holdKind,
       holdMs,
       afterProgramIndex: ui.selectedStepIndex,
     });
+    if (wasEmptyDraft) ui.showPalette = true;
     if (next != null) ui.selectedStepIndex = next;
   }
 </script>
@@ -67,7 +84,7 @@
   {#each squad as slot, slotIdx (`palette-${slotIdx}-${slot.operatorId}`)}
     {const opLabel = $derived(OPERATOR_META[slot.operatorId].name)}
     {const palReport = $derived(paletteBySlot.find((p) => p.slot === slotIdx || p.operatorId === slot.operatorId))}
-    {const moves = $derived(buildOperatorPaletteMoves(slot.operatorId === mainControlOperatorId, palReport))}
+    {const moves = $derived(buildOperatorPaletteMoves(slot.operatorId === activeControllerOperatorId, palReport))}
     <div class="csp-op-row">
       <span class="csp-op-lbl">
         <OperatorAvatar name={slot.operatorId} size="xs" />
@@ -90,6 +107,9 @@
                 formId: m.formId,
               },
               ghost: { kind: "orb", action: m.action, formId: m.formId },
+              onDragStart: () => {
+                if (store.isEmptyDraft) ui.showPalette = true;
+              },
             })}
             onclick={() => insertMove(slot.operatorId, m.action, m.formId)}
           >

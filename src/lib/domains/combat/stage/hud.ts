@@ -171,6 +171,18 @@ export function renderStageActionCallout(stage: StageRenderContext): void {
         icon: skIcon,
         alpha: clamp(1 - (beatP - 0.5) / 0.24, 0, 1),
       });
+    } else if (activeBeat.motion === "controller_swap" && beatP < 0.78) {
+      drawPill(ctx, {
+        cx: activeCasterPos.x,
+        cy: Math.max(36, activeCasterPos.y - 36),
+        width: 62,
+        height: 18,
+        text: `切${opGuide.slotNumber} 主控`,
+        fill: "rgba(36, 33, 25, 0.94)",
+        stroke: "#ebe028",
+        textColor: "#ebe028",
+        alpha: clamp(1 - (beatP - 0.54) / 0.24, 0, 1),
+      });
     } else if (activeBeat.motion === "qte_dash" && beatP < 0.78) {
       const skIcon = loadStageImage(
         imageCache,

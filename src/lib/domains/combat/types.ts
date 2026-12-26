@@ -81,6 +81,7 @@ export interface SimulatedTimelineStep {
   programIndex: number;
   slot: number;
   operatorId: OperatorId;
+  controllerOperatorId?: OperatorId;
   action: InstructionActionKind;
   formId?: string;
   visualTag: string;

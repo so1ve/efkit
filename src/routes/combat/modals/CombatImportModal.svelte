@@ -250,5 +250,5 @@
   .imp-sync { align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.375rem 0.625rem; color: var(--ink); }
   .imp-foot { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; }
 
-  :global(.imp-ico-accent) { color: var(--accent); flex-shrink: 0; }
+  :global(.imp-ico-accent) { color: var(--accent-text); flex-shrink: 0; }
 </style>

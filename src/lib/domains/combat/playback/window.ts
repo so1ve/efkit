@@ -117,6 +117,11 @@ export function cueToSimulatedStep(
       : 0.45;
   const endSec = Math.max(startSec + minDur, cue.releaseElapsedMs / 1000);
   const operatorId = resolveReportOperatorId(squad, cue.slot, cue.operatorId);
+  const controllerOperatorId = resolveReportOperatorId(
+    squad,
+    cue.controllerSlotAtPress,
+    squad[cue.controllerSlotAtPress]?.operatorId,
+  );
   const followUpOperatorId = cue.followUpOperatorId
     ? (resolveOperatorId(cue.followUpOperatorId) ?? undefined)
     : undefined;
@@ -133,6 +138,7 @@ export function cueToSimulatedStep(
     programIndex: cue.programIndex,
     slot: cue.slot,
     operatorId,
+    controllerOperatorId,
     action: cue.action,
     formId: cue.formId || undefined,
     visualTag: cue.visualTag,

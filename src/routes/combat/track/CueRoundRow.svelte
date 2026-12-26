@@ -93,7 +93,87 @@
     }
     return false;
   }
+  interface DisplayStepEntry {
+    pIdx: number;
+    cue: CueInstructionReport;
+    showGap: boolean;
+    simulRole: "start" | "mid" | "end" | null;
+    simulNext: boolean;
+    directPrev: boolean;
+  }
+
+  const displayGroups = $derived.by(
+    (): Array<{ key: string; isSimul: boolean; items: DisplayStepEntry[] }> => {
+      const entries: DisplayStepEntry[] = [];
+      for (let idxInRow = 0; idxInRow < row.indices.length; idxInRow += 1) {
+        const pIdx = row.indices[idxInRow];
+        const cue = cueByProgramIdx.get(pIdx);
+        if (!cue) continue;
+        const prevPIdx = idxInRow > 0 ? row.indices[idxInRow - 1] : undefined;
+        const nextPIdx = idxInRow + 1 < row.indices.length ? row.indices[idxInRow + 1] : undefined;
+        const prevCue = prevPIdx != null ? cueByProgramIdx.get(prevPIdx) : undefined;
+        const nextCue = nextPIdx != null ? cueByProgramIdx.get(nextPIdx) : undefined;
+        const showGap = shouldShowCueWaitPill(cue);
+        const simulPrev = areSimultaneousCombos(prevCue, cue);
+        const simulNext = areSimultaneousCombos(cue, nextCue);
+        const simulRole: "start" | "mid" | "end" | null =
+          !simulPrev && simulNext
+            ? "start"
+            : simulPrev && simulNext
+              ? "mid"
+              : simulPrev && !simulNext
+                ? "end"
+                : null;
+        const directPrev = isDirectLinkFromPrev(prevPIdx, prevCue, cue);
+        entries.push({ pIdx, cue, showGap, simulRole, simulNext, directPrev });
+      }
+
+      const groups: Array<{ key: string; isSimul: boolean; items: DisplayStepEntry[] }> = [];
+      for (const entry of entries) {
+        if (entry.simulRole === "start") {
+          groups.push({ key: `simul-${entry.pIdx}`, isSimul: true, items: [entry] });
+        } else if ((entry.simulRole === "mid" || entry.simulRole === "end") && groups.at(-1)?.isSimul) {
+          groups[groups.length - 1].items.push(entry);
+        } else {
+          groups.push({ key: `step-${entry.pIdx}`, isSimul: false, items: [entry] });
+        }
+      }
+      return groups;
+    },
+  );
 </script>
+
+{#snippet stepNode(item: DisplayStepEntry)}
+  <div class="crr-step-wrap">
+    {#if item.showGap && item.cue.waitBefore}
+      <CueGapPill
+        wait={item.cue.waitBefore}
+        targetOperatorId={item.cue.operatorId}
+        {squadOperatorIds}
+        {cueByProgramIdx}
+        hasStanceRail={item.cue.activeStanceOwnerSlot != null}
+      />
+    {:else if item.directPrev}
+      <span
+        class={["crr-conn", item.cue.linkage?.kind === "combo_from_trigger" ? "is-combo" : "is-derived"]}
+        aria-hidden="true"
+      >─▸</span>
+    {/if}
+    <CueOrbItem
+      cue={item.cue}
+      selected={selectedStepIndex === item.pIdx}
+      rowKind={row.rowKind}
+      activeStance={stanceByOp.get(item.cue.operatorId) ?? null}
+      fallbackComboTrigger={comboTriggerBySlot.get(item.cue.slot)}
+      simulGroupRole={item.simulRole}
+      onSelect={onSelectStep}
+      onDrop={onDropCue}
+    />
+    {#if item.simulNext}
+      <span class="crr-conn is-simul" title="同次触发并发连携" aria-hidden="true">═</span>
+    {/if}
+  </div>
+{/snippet}
 
 <div class={["crr-round", `is-${row.rowKind}`]}>
   <div class="crr-head">
@@ -117,54 +197,17 @@
   </div>
 
   <div class="crr-flow">
-    {#each row.indices as pIdx, idxInRow (`cue-item-${pIdx}`)}
-      {const cue = $derived(cueByProgramIdx.get(pIdx))}
-      {#if cue}
-        {const prevPIdx = $derived(idxInRow > 0 ? row.indices[idxInRow - 1] : undefined)}
-        {const nextPIdx = $derived(idxInRow + 1 < row.indices.length ? row.indices[idxInRow + 1] : undefined)}
-        {const prevCue = $derived(prevPIdx != null ? cueByProgramIdx.get(prevPIdx) : undefined)}
-        {const nextCue = $derived(nextPIdx != null ? cueByProgramIdx.get(nextPIdx) : undefined)}
-        {const showGap = $derived(shouldShowCueWaitPill(cue))}
-        {const simulPrev = $derived(areSimultaneousCombos(prevCue, cue))}
-        {const simulNext = $derived(areSimultaneousCombos(cue, nextCue))}
-        {const simulRole = $derived<"start" | "mid" | "end" | null>(
-          !simulPrev && simulNext
-            ? "start"
-            : simulPrev && simulNext
-              ? "mid"
-              : simulPrev && !simulNext
-                ? "end"
-                : null,
-        )}
-        {const directPrev = $derived(isDirectLinkFromPrev(prevPIdx, prevCue, cue))}
-        <div class="crr-step-wrap">
-          {#if showGap && cue.waitBefore}
-            <CueGapPill
-              wait={cue.waitBefore}
-              targetOperatorId={cue.operatorId}
-              {squadOperatorIds}
-              {cueByProgramIdx}
-              hasStanceRail={cue.activeStanceOwnerSlot != null}
-            />
-          {:else if simulPrev}
-            <span class="crr-conn is-simul" title="同次触发并发连携" aria-hidden="true">═</span>
-          {:else if directPrev}
-            <span
-              class={["crr-conn", cue.linkage?.kind === "combo_from_trigger" ? "is-combo" : "is-derived"]}
-              aria-hidden="true"
-            >─▸</span>
-          {/if}
-          <CueOrbItem
-            {cue}
-            selected={selectedStepIndex === pIdx}
-            rowKind={row.rowKind}
-            activeStance={stanceByOp.get(cue.operatorId) ?? null}
-            fallbackComboTrigger={comboTriggerBySlot.get(cue.slot)}
-            simulGroupRole={simulRole}
-            onSelect={onSelectStep}
-            onDrop={onDropCue}
-          />
+    {#each displayGroups as grp (grp.key)}
+      {#if grp.isSimul}
+        <div class="crr-simul-group">
+          {#each grp.items as item (`cue-item-${item.pIdx}`)}
+            {@render stepNode(item)}
+          {/each}
         </div>
+      {:else}
+        {#each grp.items as item (`cue-item-${item.pIdx}`)}
+          {@render stepNode(item)}
+        {/each}
       {/if}
     {/each}
 
@@ -290,6 +333,14 @@
     min-width: 0;
     flex: 1;
   }
+  .crr-simul-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    max-width: 100%;
+    align-items: flex-start;
+    column-gap: 0.15rem;
+    row-gap: 0.5rem;
+  }
   .crr-step-wrap {
     display: flex;
     flex-shrink: 0;
@@ -316,7 +367,7 @@
     letter-spacing: 0;
   }
   .crr-conn.is-derived {
-    color: var(--accent);
+    color: var(--accent-text);
   }
   :global(.crr-tail-card) {
     display: flex;
@@ -365,7 +416,7 @@
   .crr-tail-dmg {
     font-size: 10px;
     font-weight: 700;
-    color: var(--ink-secondary);
+    color: var(--accent-text);
     white-space: nowrap;
   }
   .crr-tail-sum {

@@ -230,5 +230,5 @@
   .aud-loc-btn { flex-shrink: 0; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 0.25rem 0.5rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink); }
   .aud-loc-btn:hover { border-color: var(--accent); }
   :global(.aud-ico) { flex-shrink: 0; margin-top: 0.125rem; color: var(--ink); }
-  :global(.aud-ico-accent) { color: var(--accent); }
+  :global(.aud-ico-accent) { color: var(--accent-text); }
 </style>

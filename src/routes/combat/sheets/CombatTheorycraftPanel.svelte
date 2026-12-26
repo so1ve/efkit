@@ -87,7 +87,7 @@
 </script>
 
 {#if solution && focusSlot}
-  <div class="tcp-root">
+  <div data-tour="combat-sheets" class="tcp-root">
     <ChargeThresholdTable
       {squad}
       {solution}

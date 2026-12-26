@@ -146,7 +146,7 @@
   .cgp-tip-clock {
     font-size: 0.6875rem;
     font-weight: 700;
-    color: var(--accent);
+    color: var(--accent-text);
   }
   .cgp-tip-reason {
     margin: 0;
