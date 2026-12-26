@@ -242,6 +242,8 @@ export interface ParsedArchiveResult {
   snapshot: EfkitArchiveSnapshot;
   label: string;
   summary: string;
+  importedSections?: string[];
+  warnings?: string[];
 }
 
 const SUPPORTED_ARCHIVE_VERSIONS = new Set<number>([1, 2]);
@@ -333,8 +335,11 @@ export function parseImportedArchive(
     }
 
     let appliedSections = 0;
+    const importedSections: string[] = [];
+    const warnings: string[] = [];
 
     let nextDijiang = current.dijiang;
+    let hasDijiangSection = false;
     if (rec.dijiang !== undefined) {
       if (!isPlainObject(rec.dijiang)) {
         throw new Error("档案中的「帝江号排班」格式无效，已取消导入");
@@ -350,6 +355,7 @@ export function parseImportedArchive(
         throw new Error("档案中的「帝江号排班」数据损坏，已取消导入");
       }
       nextDijiang = sanitizeDijiangConfig(rec.dijiang);
+      hasDijiangSection = true;
       appliedSections++;
     }
 
@@ -375,6 +381,7 @@ export function parseImportedArchive(
         throw new Error("档案中的「干员名册」数据损坏，已取消导入以保护现有名册");
       }
       nextRoster = sanitizeProfileRoster(rec.roster);
+      importedSections.push("名册");
       appliedSections++;
     } else if (isPlainObject(rec.dijiang) && Array.isArray(rec.dijiang.operators)) {
       if (rec.dijiang.operators.length > 0) {
@@ -383,6 +390,7 @@ export function parseImportedArchive(
           throw new Error("档案中的「帝江号排班」干员数据损坏，已取消导入");
         }
         nextRoster = mergeSolverEntriesIntoProfile(current.roster, fromDijiang.operators);
+        importedSections.push("名册");
       }
     }
 
@@ -401,6 +409,7 @@ export function parseImportedArchive(
         }
       }
       nextInventory = sanitizeInventoryMap(rec.inventory);
+      importedSections.push("材料仓库");
       appliedSections++;
     }
 
@@ -434,6 +443,7 @@ export function parseImportedArchive(
           ? { ...current.planner, ...rec.planner }
           : rec.planner,
       );
+      importedSections.push("养成规划");
       appliedSections++;
     }
 
@@ -462,6 +472,7 @@ export function parseImportedArchive(
         throw new Error("档案中的「基质联刷」武器列表已损坏，已取消导入以保护现有队列");
       }
       nextEssence = sanitizedEssence;
+      importedSections.push("基质");
       appliedSections++;
     }
 
@@ -470,12 +481,13 @@ export function parseImportedArchive(
       if (!isPlainObject(rec.combat)) {
         throw new Error("档案中的「连携排轴」格式无效，已取消导入");
       }
+      let validSlotCount = 0;
       if (rec.combat.squad !== undefined) {
         if (!Array.isArray(rec.combat.squad)) {
           throw new Error("档案中的「连携排轴」编队格式无效，已取消导入");
         }
         if (rec.combat.squad.length > 0) {
-          const validSlotCount = rec.combat.squad.filter(
+          validSlotCount = rec.combat.squad.filter(
             (slot) =>
               isPlainObject(slot) &&
               resolveOperatorId(
@@ -487,13 +499,53 @@ export function parseImportedArchive(
           }
         }
       }
-      nextCombat = sanitizeCombatState(rec.combat, nextRoster);
+      const combatVer = rec.combat.version;
+      const isCurrentCombatVer = combatVer === undefined || combatVer === 10;
+      const isLegacyCombatVer = typeof combatVer === "number" && combatVer < 10;
+      const hasPresetField =
+        typeof rec.combat.presetId === "string" && rec.combat.presetId.trim().length > 0;
+
+      if (isCurrentCombatVer) {
+        nextCombat = sanitizeCombatState(rec.combat, nextRoster);
+        importedSections.push("连携排轴");
+      } else if (isLegacyCombatVer && (validSlotCount === 4 || hasPresetField)) {
+        nextCombat = sanitizeCombatState(
+          {
+            ...rec.combat,
+            version: 10,
+            customProgram: null,
+          },
+          nextRoster,
+        );
+        importedSections.push("连携排轴");
+        warnings.push("旧版连携编队已迁移，旧版自定义排轴已重置");
+      } else {
+        nextCombat = sanitizeCombatState(rec.combat, nextRoster);
+        warnings.push("旧版连携排轴版本不兼容，已重置为默认编队");
+      }
       appliedSections++;
+    }
+
+    if (hasDijiangSection) {
+      importedSections.push("基建配置");
     }
 
     if (appliedSections === 0) {
       throw new Error("efkit 档案不包含任何有效的数据分区");
     }
+
+    const isFullSix =
+      importedSections.length === 6 && warnings.length === 0;
+    const sectionSummary =
+      importedSections.length > 0
+        ? isFullSix
+          ? "已导入 efkit 完整档案（名册、材料仓库、养成规划、基质、连携排轴与基建配置）"
+          : `已导入 efkit 档案（${importedSections.join("、")}）`
+        : "已导入 efkit 档案";
+    const summary =
+      warnings.length > 0
+        ? `${sectionSummary}；${warnings.join("；")}`
+        : sectionSummary;
 
     return {
       snapshot: {
@@ -505,8 +557,9 @@ export function parseImportedArchive(
         combat: nextCombat,
       },
       label: "导入 efkit 档案",
-      summary:
-        "已导入 efkit 完整档案（名册、材料仓库、养成规划、基质、连携排轴与基建配置）",
+      summary,
+      importedSections,
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
 

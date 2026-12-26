@@ -105,7 +105,7 @@
           <input
             type="number"
             min={0}
-            step={1}
+            step={item.id === "item_gold" ? 0.1 : 1}
             aria-label="库存 {item.name} ({unit})"
             value={owned > 0 ? owned : ""}
             placeholder="0"

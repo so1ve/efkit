@@ -33,6 +33,7 @@ export interface RecognizedInventoryHit {
   matchScore: number;
   cropDataUrl: string;
   selected: boolean;
+  userEdited?: boolean;
 }
 
 export interface RecognizedRosterHit {
@@ -45,6 +46,118 @@ export interface RecognizedRosterHit {
   matchScore: number;
   cropDataUrl: string;
   selected: boolean;
+  userEdited?: boolean;
+}
+
+export function inventoryHitQuality(
+  hit: Pick<RecognizedInventoryHit, "countRecognized" | "countConfidence">,
+): number {
+  return (hit.countRecognized ? 2 : 0) + (hit.countConfidence === "high" ? 1 : 0);
+}
+
+export function isBetterInventoryHit(
+  candidate: Pick<
+    RecognizedInventoryHit,
+    "countRecognized" | "countConfidence" | "matchScore"
+  >,
+  existing: Pick<
+    RecognizedInventoryHit,
+    "countRecognized" | "countConfidence" | "matchScore"
+  >,
+): boolean {
+  const candQ = inventoryHitQuality(candidate);
+  const prevQ = inventoryHitQuality(existing);
+  return candQ !== prevQ ? candQ > prevQ : candidate.matchScore > existing.matchScore;
+}
+
+export function rosterHitQuality(
+  hit: Pick<RecognizedRosterHit, "levelRecognized" | "levelConfidence">,
+): number {
+  return (hit.levelRecognized ? 2 : 0) + (hit.levelConfidence === "high" ? 1 : 0);
+}
+
+export function isBetterRosterHit(
+  candidate: Pick<
+    RecognizedRosterHit,
+    "levelRecognized" | "levelConfidence" | "matchScore"
+  >,
+  existing: Pick<
+    RecognizedRosterHit,
+    "levelRecognized" | "levelConfidence" | "matchScore"
+  >,
+): boolean {
+  const candQ = rosterHitQuality(candidate);
+  const prevQ = rosterHitQuality(existing);
+  return candQ !== prevQ ? candQ > prevQ : candidate.matchScore > existing.matchScore;
+}
+
+export function mergeInventoryHits(
+  existing: readonly RecognizedInventoryHit[],
+  incoming: readonly RecognizedInventoryHit[],
+): RecognizedInventoryHit[] {
+  const map = new Map(existing.map((h) => [h.itemId, h]));
+  for (const h of incoming) {
+    const prev = map.get(h.itemId);
+    if (!prev) {
+      map.set(h.itemId, h);
+      continue;
+    }
+    if (prev.userEdited) {
+      continue;
+    }
+    if (!h.countRecognized) {
+      if (prev.countRecognized || prev.selected || h.matchScore <= prev.matchScore) {
+        continue;
+      }
+      map.set(h.itemId, {
+        ...h,
+        count: prev.count,
+        selected: prev.selected,
+      });
+      continue;
+    }
+    if (isBetterInventoryHit(h, prev)) {
+      map.set(h.itemId, h);
+    }
+  }
+  return [...map.values()].sort(
+    (a, b) => b.rarity - a.rarity || b.matchScore - a.matchScore,
+  );
+}
+
+export function mergeRosterHits(
+  existing: readonly RecognizedRosterHit[],
+  incoming: readonly RecognizedRosterHit[],
+): RecognizedRosterHit[] {
+  const map = new Map(existing.map((h) => [h.operatorId, h]));
+  for (const h of incoming) {
+    const prev = map.get(h.operatorId);
+    if (!prev) {
+      map.set(h.operatorId, h);
+      continue;
+    }
+    if (prev.userEdited) {
+      continue;
+    }
+    if (!h.levelRecognized) {
+      if (prev.levelRecognized || prev.selected || h.matchScore <= prev.matchScore) {
+        continue;
+      }
+      map.set(h.operatorId, {
+        ...h,
+        level: prev.level,
+        elite: prev.elite,
+        selected: prev.selected,
+      });
+      continue;
+    }
+    if (isBetterRosterHit(h, prev)) {
+      map.set(h.operatorId, h);
+    }
+  }
+  return [...map.values()].sort(
+    (a, b) => b.rarity - a.rarity || b.matchScore - a.matchScore,
+  );
 }
 
 export interface ResolvedInventoryBadge {
@@ -243,21 +356,22 @@ export async function scanInventoryScreenshot(
             ? "本"
             : "个";
 
+      const candidate: RecognizedInventoryHit = {
+        itemId: item.id,
+        name: item.name,
+        icon: item.icon,
+        rarity: item.rarity,
+        unit,
+        count: resolved.count,
+        countRecognized: resolved.countRecognized,
+        countConfidence: resolved.countConfidence,
+        matchScore: det.score,
+        cropDataUrl,
+        selected: resolved.selected,
+      };
       const prev = byItem.get(item.id);
-      if (!prev || det.score > prev.matchScore) {
-        byItem.set(item.id, {
-          itemId: item.id,
-          name: item.name,
-          icon: item.icon,
-          rarity: item.rarity,
-          unit,
-          count: resolved.count,
-          countRecognized: resolved.countRecognized,
-          countConfidence: resolved.countConfidence,
-          matchScore: det.score,
-          cropDataUrl,
-          selected: resolved.selected,
-        });
+      if (!prev || isBetterInventoryHit(candidate, prev)) {
+        byItem.set(item.id, candidate);
       }
     }
     onProgress?.({ phase: "scanning", completed: i + 1, total: list.length });
@@ -312,19 +426,20 @@ export async function scanRosterScreenshot(
         det.size * 1.85,
       );
 
+      const candidate: RecognizedRosterHit = {
+        operatorId: op.id,
+        rarity: op.rarity,
+        level: resolvedLv.level,
+        elite: resolvedLv.elite,
+        levelRecognized: resolvedLv.levelRecognized,
+        levelConfidence: resolvedLv.levelConfidence,
+        matchScore: det.score,
+        cropDataUrl,
+        selected: resolvedLv.selected,
+      };
       const prev = byOp.get(op.id);
-      if (!prev || det.score > prev.matchScore) {
-        byOp.set(op.id, {
-          operatorId: op.id,
-          rarity: op.rarity,
-          level: resolvedLv.level,
-          elite: resolvedLv.elite,
-          levelRecognized: resolvedLv.levelRecognized,
-          levelConfidence: resolvedLv.levelConfidence,
-          matchScore: det.score,
-          cropDataUrl,
-          selected: resolvedLv.selected,
-        });
+      if (!prev || isBetterRosterHit(candidate, prev)) {
+        byOp.set(op.id, candidate);
       }
     }
     onProgress?.({ phase: "scanning", completed: i + 1, total: list.length });

@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { getEssenceCatalog, getEssenceWeapon, hasEssenceWeapon } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { defaultWeaponForOperator } from "#lib/domains/planner/catalog";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
@@ -98,9 +99,21 @@
 
   const equippedOwnerByWeapon = $derived.by(() => {
     const map = new Map<string, EquippedWeaponOwner>();
-    for (const entry of Object.values(rosterStore.roster)) {
-      if (entry.owned && entry.weaponId && !map.has(entry.weaponId)) {
+    const entries = Object.values(rosterStore.roster).filter((entry) => entry.owned);
+    for (const entry of entries) {
+      if (entry.weaponId && !map.has(entry.weaponId)) {
         map.set(entry.weaponId, {
+          operatorId: entry.id,
+          name: OPERATOR_META[entry.id].name,
+          weaponLevel: entry.weaponLevel,
+        });
+      }
+    }
+    for (const entry of entries) {
+      if (entry.weaponId) continue;
+      const wid = defaultWeaponForOperator(entry.id);
+      if (wid && !map.has(wid)) {
+        map.set(wid, {
           operatorId: entry.id,
           name: OPERATOR_META[entry.id].name,
           weaponLevel: entry.weaponLevel,

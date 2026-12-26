@@ -4,7 +4,10 @@ import {
   type OperatorSlug,
 } from "#lib/domains/operators/operators.gen";
 import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
-import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
+import {
+  ensureWeaponsMeta,
+  getOperatorWeaponPrefs,
+} from "#lib/domains/weapons/catalog";
 import { loadJsonModule } from "#lib/utils/json";
 
 export interface CatalogItem {
@@ -195,7 +198,12 @@ export function hasPlannerWeapon(
 }
 
 export function defaultWeaponForOperator(idOrName: string): string {
-  const catalog = getPlannerCatalog();
+  if (!cachedCatalog) {
+    const id = resolveOperatorId(idOrName);
+    const prefs = id ? getOperatorWeaponPrefs(id) : undefined;
+    return prefs?.recommended[0] ?? prefs?.default ?? "";
+  }
+  const catalog = cachedCatalog;
   const op = getPlannerOperator(idOrName);
   if (!op) return "";
   for (const wid of op.recommendedWeapons) {

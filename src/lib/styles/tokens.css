@@ -13,6 +13,7 @@
   --accent-bright: #f7d200;
   --accent-bg: rgba(247, 210, 0, 0.14);
   --accent-ink: #181714;
+  --accent-text: #8a6d00;
   --auto: #2b6cb0;
   --auto-bg: rgba(43, 108, 176, 0.075);
   --auto-border: rgba(43, 108, 176, 0.44);
@@ -67,6 +68,7 @@
   --accent-bright: #ffe135;
   --accent-bg: rgba(247, 210, 0, 0.14);
   --accent-ink: #141413;
+  --accent-text: #f7d200;
   --auto: #60a5fa;
   --auto-bg: rgba(96, 165, 250, 0.11);
   --auto-border: rgba(96, 165, 250, 0.46);

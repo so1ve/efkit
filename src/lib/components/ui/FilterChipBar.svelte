@@ -51,8 +51,9 @@
     display: flex;
     align-items: center;
     gap: 0.35rem;
+    min-width: 0;
+    max-width: 100%;
     overflow-x: auto;
-    flex-shrink: 0;
     padding-bottom: 2px;
   }
   .fcb-row.is-wrap {

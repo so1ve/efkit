@@ -5,10 +5,17 @@ import {
   extractConnectedBlobs,
   scoreGlyphPatch,
 } from "#lib/domains/vision/ocr-digits";
+import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import {
+  isBetterInventoryHit,
+  isBetterRosterHit,
+  mergeInventoryHits,
+  mergeRosterHits,
   resolveInventoryBadgeValue,
   resolveRosterLevelBadge,
   resolveTcredsBadgeValue,
+  type RecognizedInventoryHit,
+  type RecognizedRosterHit,
 } from "#lib/domains/vision/scanner";
 
 describe("vision pure geometry & digit OCR helpers", () => {
@@ -133,6 +140,85 @@ describe("vision pure geometry & digit OCR helpers", () => {
       levelRecognized: false,
       levelConfidence: "low",
       selected: false,
+    });
+  });
+
+  it("P1-14: prioritizes recognized & high-confidence badges over edge-cropped matchScore and preserves recognized/edited hits across pastes", () => {
+    const croppedInv: RecognizedInventoryHit = {
+      itemId: "item_char_skill_level_7_12",
+      name: "高阶棱柱",
+      icon: "icon",
+      rarity: 5,
+      unit: "个",
+      count: 0,
+      countRecognized: false,
+      countConfidence: "low",
+      matchScore: 0.93,
+      cropDataUrl: "data:image/png;base64,cropped",
+      selected: false,
+    };
+    const recognizedInv: RecognizedInventoryHit = {
+      ...croppedInv,
+      count: 145,
+      countRecognized: true,
+      countConfidence: "high",
+      matchScore: 0.88,
+      cropDataUrl: "data:image/png;base64,full",
+      selected: true,
+    };
+
+    expect(isBetterInventoryHit(recognizedInv, croppedInv)).toBe(true);
+    expect(isBetterInventoryHit(croppedInv, recognizedInv)).toBe(false);
+
+    // Consecutive paste: recognized hit first, then edge-cropped hit -> keeps recognized count=145 & selected=true
+    const afterCroppedPaste = mergeInventoryHits([recognizedInv], [croppedInv]);
+    expect(afterCroppedPaste[0]?.count).toBe(145);
+    expect(afterCroppedPaste[0]?.countRecognized).toBe(true);
+    expect(afterCroppedPaste[0]?.selected).toBe(true);
+
+    // Consecutive paste: user manually edited an unrecognized hit -> subsequent paste never overwrites user edit
+    const userEditedInv: RecognizedInventoryHit = {
+      ...croppedInv,
+      count: 77,
+      countRecognized: true,
+      countConfidence: "high",
+      selected: true,
+      userEdited: true,
+    };
+    const afterNewScanOnEdited = mergeInventoryHits(
+      [userEditedInv],
+      [{ ...recognizedInv, count: 145, matchScore: 0.99 }],
+    );
+    expect(afterNewScanOnEdited[0]?.count).toBe(77);
+    expect(afterNewScanOnEdited[0]?.selected).toBe(true);
+
+    // Same guarantees for roster multi-screenshot & paste deduplication
+    const croppedOp: RecognizedRosterHit = {
+      operatorId: OPERATOR_ID.laevatain,
+      rarity: 6,
+      level: 1,
+      elite: 0,
+      levelRecognized: false,
+      levelConfidence: "low",
+      matchScore: 0.94,
+      cropDataUrl: "data:image/png;base64,cropped",
+      selected: false,
+    };
+    const recognizedOp: RecognizedRosterHit = {
+      ...croppedOp,
+      level: 90,
+      elite: 4,
+      levelRecognized: true,
+      levelConfidence: "high",
+      matchScore: 0.89,
+      selected: true,
+    };
+    expect(isBetterRosterHit(recognizedOp, croppedOp)).toBe(true);
+    expect(isBetterRosterHit(croppedOp, recognizedOp)).toBe(false);
+    expect(mergeRosterHits([recognizedOp], [croppedOp])[0]).toMatchObject({
+      level: 90,
+      elite: 4,
+      selected: true,
     });
   });
 });

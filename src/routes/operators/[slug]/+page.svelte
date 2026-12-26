@@ -2,6 +2,7 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { BookOpen, SlidersHorizontal } from "@lucide/svelte";
+  import { flushSync } from "svelte";
   import { getOperatorAtlasEntry } from "#lib/domains/operators/atlas";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
@@ -22,15 +23,32 @@
   let { data }: { data: PageData } = $props();
 
   const currentUrl = $derived(page.shallow?.url ?? page.url);
-  const activeTab = $derived<DetailTab>(currentUrl.searchParams.get("tab") === "build" ? "build" : "dossier");
+  const urlTab = $derived<DetailTab>(currentUrl.searchParams.get("tab") === "build" ? "build" : "dossier");
+  let tabOverride = $state<DetailTab | null>(null);
+  const activeTab = $derived<DetailTab>(tabOverride ?? urlTab);
 
   function setTab(next: DetailTab) {
     if (next === activeTab) return;
+    tabOverride = next;
     const url = new URL(currentUrl.href);
     if (next === "build") url.searchParams.set("tab", "build");
     else url.searchParams.delete("tab");
-    void goto(url, { state: page.state, shallow: true, replace: true });
+    void goto(url, { state: page.state, shallow: true, replace: true }).finally(() => {
+      tabOverride = null;
+    });
   }
+
+  $effect(() => {
+    const ensureDossierForTour = () => {
+      if (activeTab !== "dossier") {
+        flushSync(() => setTab("dossier"));
+      }
+    };
+    window.addEventListener("efkit:tour-operators-dossier", ensureDossierForTour);
+    return () => {
+      window.removeEventListener("efkit:tour-operators-dossier", ensureDossierForTour);
+    };
+  });
 
   const entry = $derived(getOperatorAtlasEntry(data.operatorId));
   const rosterEntry = $derived(rosterStore.roster[data.operatorId]);

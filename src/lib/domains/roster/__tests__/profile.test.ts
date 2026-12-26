@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getShipCatalog } from "#lib/domains/dijiang/catalog";
 import { ALL_OPERATOR_IDS, OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
+import { defaultWeaponForOperator } from "#lib/domains/planner/catalog";
 import {
   createDefaultProfileRoster,
   mergeSolverEntriesIntoProfile,
@@ -8,6 +9,7 @@ import {
   sanitizeProfileEntry,
   sanitizeProfileRoster,
 } from "#lib/domains/roster/profile";
+import { rosterStore } from "#lib/stores/roster.svelte";
 
 describe("canonical OperatorId profile roster", () => {
   it("clamps elite, level, skills, and weapon break consistently", () => {
@@ -55,5 +57,29 @@ describe("canonical OperatorId profile roster", () => {
     ], ship);
     expect(merged[OPERATOR_ID.laevatain].owned).toBe(true);
     expect(merged[OPERATOR_ID.laevatain].elite).toBe(4);
+  });
+
+  it("P0-8: populates defaultWeaponForOperator on maxed roster and resolves fallback weaponIds on legacy empty weaponId entries", () => {
+    const maxed = createDefaultProfileRoster("maxed");
+    for (const id of ALL_OPERATOR_IDS) {
+      const expectedWpn = defaultWeaponForOperator(id);
+      expect(expectedWpn).not.toBe("");
+      expect(maxed[id].weaponId).toBe(expectedWpn);
+    }
+
+    // Legacy saved roster where owned operators had weaponId: "" still resolves effective weaponIds in rosterStore
+    const legacy = createDefaultProfileRoster("maxed");
+    for (const id of ALL_OPERATOR_IDS) {
+      legacy[id] = { ...legacy[id], weaponId: "" };
+    }
+    rosterStore.replaceRoster(legacy);
+    expect(rosterStore.weaponIds.length).toBeGreaterThan(20);
+    expect(rosterStore.weaponIds).toContain(defaultWeaponForOperator(OPERATOR_ID.laevatain));
+
+    // applyMaxedAll populates canonical default weaponId on all entries
+    rosterStore.applyMaxedAll();
+    expect(rosterStore.roster[OPERATOR_ID.laevatain].weaponId).toBe(
+      defaultWeaponForOperator(OPERATOR_ID.laevatain),
+    );
   });
 });

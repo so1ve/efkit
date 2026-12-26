@@ -49,6 +49,7 @@
     display: inline-flex;
     align-items: center;
     height: 1.75rem;
+    min-width: 0;
     max-width: 100%;
     overflow-x: auto;
     padding: 2px;
@@ -80,8 +81,7 @@
     transition: background-color 0.12s ease, color 0.12s ease;
   }
   :global(.seg-item.is-full) {
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
   }
   :global(.seg-item:hover:not(:disabled)) {
     color: var(--ink);

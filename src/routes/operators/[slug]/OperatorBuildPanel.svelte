@@ -86,7 +86,11 @@
       lv > ELITE_MAX_LEVEL[rosterEntry.weaponBreak] || lv < ELITE_MIN_LEVEL[rosterEntry.weaponBreak]
         ? minBreakForLevel(lv)
         : rosterEntry.weaponBreak;
-    rosterStore.updateEntry(op.id, { weaponLevel: lv, weaponBreak: nextBreak });
+    rosterStore.updateEntry(op.id, {
+      ...(!rosterEntry.weaponId && effectiveWeaponId ? { weaponId: effectiveWeaponId } : {}),
+      weaponLevel: lv,
+      weaponBreak: nextBreak,
+    });
   }
 
   function toggleShipNode(skillId: string, slot: number, unlock: number) {
@@ -289,9 +293,9 @@
     padding: 1.25rem; font-size: 0.8125rem; color: var(--ink-secondary);
   }
   .obp-empty p { margin: 0; line-height: 1.6; }
-  .obp-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; }
+  .obp-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   @media (min-width: 1024px) { .obp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .obp-sec { display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem; }
+  .obp-sec { display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem; min-width: 0; }
   .obp-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .obp-head h2 { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
   .obp-subhead {
@@ -304,7 +308,11 @@
   @media (min-width: 640px) { .obp-skills { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   .obp-skill-cell { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
   .obp-skill-label { font-size: 0.6875rem; font-weight: 500; color: var(--ink-muted); }
-  .obp-wpn-row { display: flex; align-items: center; gap: 0.5rem; }
+  .obp-wpn-row { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+  @media (max-width: 359px) {
+    .obp-sec { padding: 0.75rem; }
+    .obp-head, .obp-subhead, .obp-wpn-row { flex-wrap: wrap; }
+  }
   .obp-base-grid { display: grid; grid-template-columns: 1fr; gap: 0.45rem; }
   .obp-base-btn {
     display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.45rem 0.6rem;

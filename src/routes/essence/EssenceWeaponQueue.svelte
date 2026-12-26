@@ -35,7 +35,9 @@
   const selectedIds = $derived(essenceStore.selectedWeaponIds);
   const gradSet = $derived(new Set(essenceStore.graduatedWeaponIds));
   const selectedSet = $derived(new Set(selectedIds));
-  const rosterWeaponSet = $derived(new Set(rosterStore.weaponIds));
+  const rosterWeaponSet = $derived(
+    new Set(rosterStore.weaponIds.filter((id) => hasEssenceWeapon(catalog, id))),
+  );
   const plannerSyncIds = $derived(
     [...new Set(plannerStore.weaponIds)].filter((id) => hasEssenceWeapon(catalog, id)),
   );

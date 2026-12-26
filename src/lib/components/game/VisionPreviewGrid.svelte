@@ -41,6 +41,7 @@
               checked={hit.selected}
               onchange={(e) => {
                 invHits[idx].selected = (e.currentTarget as HTMLInputElement).checked;
+                invHits[idx].userEdited = true;
               }}
             />
             <img src={hit.cropDataUrl} alt="截图切片" class="vis-crop" />
@@ -55,12 +56,15 @@
             <input
               type="number"
               min={0}
+              step={hit.itemId === "item_gold" ? 0.1 : 1}
               value={hit.count}
               class={["ef-input vis-count tabular-nums", hit.countConfidence === "low" && "is-low"]}
               oninput={(e) => {
                 const v = Math.max(0, Number((e.currentTarget as HTMLInputElement).value) || 0);
                 invHits[idx].count = v;
+                invHits[idx].countRecognized = true;
                 invHits[idx].countConfidence = "high";
+                invHits[idx].userEdited = true;
               }}
             />
             <span class="vis-unit">{hit.unit}</span>
@@ -79,6 +83,7 @@
               checked={hit.selected}
               onchange={(e) => {
                 rosterHits[idx].selected = (e.currentTarget as HTMLInputElement).checked;
+                rosterHits[idx].userEdited = true;
               }}
             />
             <img src={hit.cropDataUrl} alt="截图切片" class="vis-crop" />
@@ -100,7 +105,12 @@
                 <button
                   type="button"
                   class={["vis-elite-btn", hit.elite === e && "is-active"]}
-                  onclick={() => (rosterHits[idx].elite = e)}
+                  onclick={() => {
+                    rosterHits[idx].elite = e;
+                    rosterHits[idx].levelRecognized = true;
+                    rosterHits[idx].levelConfidence = "high";
+                    rosterHits[idx].userEdited = true;
+                  }}
                 >
                   {lb}
                 </button>
@@ -121,6 +131,9 @@
                         : lv > 20
                           ? Math.max(hit.elite, 1)
                           : hit.elite;
+                rosterHits[idx].levelRecognized = true;
+                rosterHits[idx].levelConfidence = "high";
+                rosterHits[idx].userEdited = true;
               }}
             />
           </div>

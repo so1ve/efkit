@@ -3,6 +3,10 @@
   import { Camera, Check, ImagePlus, Loader2 } from "@lucide/svelte";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import {
+    mergeInventoryHits,
+    mergeRosterHits,
+  } from "#lib/domains/vision/scanner";
+  import {
     scanInventoryInWorker,
     scanRosterInWorker,
     type RecognizedInventoryHit,
@@ -92,9 +96,7 @@
         if (fresh.length === 0) {
           error = "未在截图中匹配到养成材料图标。请截取游戏背包材料网格（或清晰局部截图）再试。";
         } else {
-          const map = new Map(invHits.map((h) => [h.itemId, h]));
-          for (const h of fresh) map.set(h.itemId, h);
-          invHits = [...map.values()].sort((a, b) => b.rarity - a.rarity);
+          invHits = mergeInventoryHits(invHits, fresh);
         }
       } else {
         const fresh = await scanRosterInWorker(images, handleProgress);
@@ -103,9 +105,7 @@
         if (fresh.length === 0) {
           error = "未在截图中匹配到干员头像。请截取游戏干员列表网格（或包含干员头像的截图）再试。";
         } else {
-          const map = new Map(rosterHits.map((h) => [h.operatorId, h]));
-          for (const h of fresh) map.set(h.operatorId, h);
-          rosterHits = [...map.values()].sort((a, b) => b.rarity - a.rarity);
+          rosterHits = mergeRosterHits(rosterHits, fresh);
         }
       }
     } catch (err) {

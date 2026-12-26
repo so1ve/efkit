@@ -24,6 +24,21 @@ const ARCHIVE_STORAGE_KEYS = [
   "efkit:combat",
 ] as const;
 
+const PERSISTED_STORES = [
+  rosterStore,
+  inventoryStore,
+  dijiangStore,
+  plannerStore,
+  essenceStore,
+  combatStore,
+] as const;
+
+function clearAllLastPersistErrors(): void {
+  for (const store of PERSISTED_STORES) {
+    store.clearLastPersistError();
+  }
+}
+
 function captureCurrentSnapshot(): EfkitArchiveSnapshot {
   return {
     roster: snapshotClone(rosterStore.roster),
@@ -111,34 +126,36 @@ export async function importArchiveFile(file: File): Promise<boolean> {
     const text = await file.text();
     const { snapshot, summary } = parseImportedArchive(text, prevSnapshot);
 
-    rosterStore.clearLastPersistError();
-    inventoryStore.clearLastPersistError();
-    plannerStore.clearLastPersistError();
-    essenceStore.clearLastPersistError();
+    clearAllLastPersistErrors();
 
     try {
       applySnapshotToStores(snapshot);
 
       if (realStorage) {
-        const storeWriteErr =
-          rosterStore.lastPersistError ??
-          inventoryStore.lastPersistError ??
-          plannerStore.lastPersistError ??
-          essenceStore.lastPersistError;
+        let storeWriteErr: unknown = null;
+        for (const store of PERSISTED_STORES) {
+          if (store.lastPersistError) {
+            storeWriteErr = store.lastPersistError;
+            break;
+          }
+        }
         if (storeWriteErr) {
           throw storeWriteErr;
         }
 
-        const expectedEntries: Array<[string, unknown]> = [
-          ["efkit:roster", snapshot.roster],
-          ["efkit:inventory", snapshot.inventory],
-          ["efkit:dijiang", snapshot.dijiang],
-          ["efkit:planner", snapshot.planner],
-          ["efkit:essence", snapshot.essence],
-          ["efkit:combat", snapshot.combat],
+        const expectedEntries: Array<
+          [string, unknown, { readonly isMemoryFallback: boolean }]
+        > = [
+          ["efkit:roster", snapshot.roster, rosterStore],
+          ["efkit:inventory", snapshot.inventory, inventoryStore],
+          ["efkit:dijiang", snapshot.dijiang, dijiangStore],
+          ["efkit:planner", snapshot.planner, plannerStore],
+          ["efkit:essence", snapshot.essence, essenceStore],
+          ["efkit:combat", snapshot.combat, combatStore],
         ];
 
-        for (const [key, expected] of expectedEntries) {
+        for (const [key, expected, store] of expectedEntries) {
+          if (store.isMemoryFallback) continue;
           const raw = realStorage.getItem(key);
           let persisted = false;
           if (raw !== null) {
@@ -162,10 +179,7 @@ export async function importArchiveFile(file: File): Promise<boolean> {
         restoreRawStorage(realStorage, prevRaw);
       }
       applySnapshotToStores(prevSnapshot);
-      rosterStore.clearLastPersistError();
-      inventoryStore.clearLastPersistError();
-      plannerStore.clearLastPersistError();
-      essenceStore.clearLastPersistError();
+      clearAllLastPersistErrors();
       const isQuota =
         persistErr instanceof Error &&
         (persistErr.name === "QuotaExceededError" || /quota/i.test(persistErr.message));
@@ -179,9 +193,7 @@ export async function importArchiveFile(file: File): Promise<boolean> {
 
     if (
       typeof window !== "undefined" &&
-      (!storageAvailable ||
-        rosterStore.isMemoryFallback ||
-        inventoryStore.isMemoryFallback)
+      (!storageAvailable || PERSISTED_STORES.some((store) => store.isMemoryFallback))
     ) {
       toast.warning(`${summary}（本地存储不可用，当前仅保存在内存中）`);
     } else {

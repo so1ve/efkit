@@ -236,4 +236,68 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     expect(explicitEmpty.snapshot.planner.goals).toEqual([]);
     expect(explicitEmpty.snapshot.dijiang.assist).toBe(true);
   });
+
+  it("P2-8: migrates basic < v10 combat squad/preset fields with clear warning and omits 连携排轴 when unmigratable", () => {
+    const roster = createDefaultProfileRoster("maxed");
+    const baseCombat = createDefaultCombatState(roster);
+    const current = {
+      roster,
+      inventory: {},
+      dijiang: defaultDijiangConfig(),
+      planner: defaultPlannerState(),
+      essence: defaultEssenceState(["wpn_sword_0006"]),
+      combat: baseCombat,
+    };
+
+    const customSquad = [
+      { ...baseCombat.squad[0], operatorId: OPERATOR_ID.yvonne },
+      { ...baseCombat.squad[1], operatorId: OPERATOR_ID.tangtang },
+      { ...baseCombat.squad[2], operatorId: OPERATOR_ID.xaihi },
+      { ...baseCombat.squad[3], operatorId: OPERATOR_ID.arcane },
+    ];
+    const migrated = parseImportedArchive(
+      JSON.stringify({
+        kind: "efkit-archive",
+        version: 2,
+        combat: {
+          version: 9,
+          presetId: "cryst_yvonne_freeze",
+          scenario: "timed",
+          timedSeconds: 60,
+          squad: customSquad,
+          customProgram: [{ slot: 0, operatorId: OPERATOR_ID.yvonne, action: "battle" }],
+        },
+      }),
+      current,
+    );
+    expect(migrated.snapshot.combat.version).toBe(10);
+    expect(migrated.snapshot.combat.presetId).toBe("cryst_yvonne_freeze");
+    expect(migrated.snapshot.combat.scenario).toBe("timed");
+    expect(migrated.snapshot.combat.timedSeconds).toBe(60);
+    expect(migrated.snapshot.combat.squad.map((s) => s.operatorId)).toEqual([
+      OPERATOR_ID.yvonne,
+      OPERATOR_ID.tangtang,
+      OPERATOR_ID.xaihi,
+      OPERATOR_ID.arcane,
+    ]);
+    expect(migrated.snapshot.combat.customProgram).toBeNull();
+    expect(migrated.importedSections).toContain("连携排轴");
+    expect(migrated.warnings?.length).toBeGreaterThan(0);
+    expect(migrated.summary).toContain("旧版");
+
+    // Empty/unsupported legacy combat payload omits 连携排轴 from importedSections and warns about reset
+    const unmigratable = parseImportedArchive(
+      JSON.stringify({
+        kind: "efkit-archive",
+        version: 2,
+        inventory: { item_gold: 12.5 },
+        combat: { version: 8 },
+      }),
+      current,
+    );
+    expect(unmigratable.importedSections).toEqual(["材料仓库"]);
+    expect(unmigratable.importedSections).not.toContain("连携排轴");
+    expect(unmigratable.warnings?.length).toBeGreaterThan(0);
+    expect(unmigratable.summary).toContain("重置");
+  });
 });

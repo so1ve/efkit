@@ -7,6 +7,7 @@ import {
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
+import { defaultWeaponForOperator } from "#lib/domains/planner/catalog";
 import type { CatalogOperator } from "#lib/domains/dijiang/catalog";
 import type { RosterSolverEntry } from "#lib/domains/dijiang/types";
 import {
@@ -73,11 +74,17 @@ class RosterStore {
   }
 
   get weaponIds(): string[] {
+    const seen = new Set<string>();
     const out: string[] = [];
     const map = this.persisted.current;
     for (const id of ALL_OPERATOR_IDS) {
       const e = map[id];
-      if (e?.owned && e.weaponId) out.push(e.weaponId);
+      if (!e?.owned) continue;
+      const wid = e.weaponId || defaultWeaponForOperator(id);
+      if (wid && !seen.has(wid)) {
+        seen.add(wid);
+        out.push(wid);
+      }
     }
     return out;
   }

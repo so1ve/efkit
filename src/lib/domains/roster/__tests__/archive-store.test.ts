@@ -172,11 +172,172 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
     const detailSteps = buildTourSteps("operators", ctx);
     expect(detailSteps.map((s) => s.popover?.title)).toContain("触发条件与技能效果分栏展示");
 
-    // Combat tour must not mention stale drag-swap copy
+    // Combat tour must not mention stale drag-swap copy, and Step 4 must target combat-sheets
+    const combatTarget3 = { id: "axis" };
+    const combatTarget4 = { id: "sheets" };
+    vi.stubGlobal("document", {
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => {
+        if (sel.includes("combat-horizontal-axis")) {
+          return [{ offsetParent: {}, getClientRects: () => [{}] } as unknown as Element & typeof combatTarget3];
+        }
+        if (sel.includes("combat-sheets")) {
+          return [{ offsetParent: {}, getClientRects: () => [{}] } as unknown as Element & typeof combatTarget4];
+        }
+        return [];
+      },
+      body: { id: "body" },
+    });
     const combatSteps = buildTourSteps("combat", ctx);
     const allCombatCopy = combatSteps
       .map((s) => `${s.popover?.title ?? ""} ${s.popover?.description ?? ""}`)
       .join(" ");
     expect(allCombatCopy).not.toContain("拖拽互换");
+    const step3El = typeof combatSteps[2]?.element === "function" ? combatSteps[2].element() : null;
+    const step4El = typeof combatSteps[3]?.element === "function" ? combatSteps[3].element() : null;
+    expect(step3El).not.toBe(step4El);
+
+    // P1-13: launching tour on /operators/[slug]?tab=build dispatches dossier tab switch event
+    const dispatchEvent = vi.fn();
+    vi.stubGlobal("window", { dispatchEvent });
+    vi.stubGlobal("document", {
+      querySelector: (sel: string) => (sel.includes("atlas-directory") ? {} : null),
+      querySelectorAll: () => [],
+      body: {},
+    });
+    buildTourSteps("operators", ctx);
+    expect(dispatchEvent).toHaveBeenCalledTimes(1);
+    expect((dispatchEvent.mock.calls[0]?.[0] as CustomEvent).type).toBe(
+      "efkit:tour-operators-dossier",
+    );
+  });
+
+  it("P1-15: checks and clears lastPersistError and warns on isMemoryFallback across all 6 stores (including dijiangStore and combatStore)", async () => {
+    for (const failingKey of ["efkit:dijiang", "efkit:combat"] as const) {
+      vi.resetModules();
+      const backing = new Map<string, string>();
+      let failTargetWrite = false;
+
+      const localStorage: Storage = {
+        get length() {
+          return backing.size;
+        },
+        clear: () => backing.clear(),
+        getItem: (key) => backing.get(key) ?? null,
+        key: (idx) => [...backing.keys()][idx] ?? null,
+        removeItem: (key) => {
+          backing.delete(key);
+        },
+        setItem: (key, val) => {
+          if (failTargetWrite && key === failingKey) {
+            const err = new Error("QuotaExceededError");
+            err.name = "QuotaExceededError";
+            throw err;
+          }
+          backing.set(key, val);
+        },
+      };
+
+      vi.stubGlobal("window", {
+        localStorage,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      });
+
+      const { importArchiveFile } = await import("#lib/stores/archive-actions");
+      const { inventoryStore } = await import("#lib/stores/inventory.svelte");
+      const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+      const { combatStore } = await import("#lib/stores/combat.svelte");
+      const { rosterStore } = await import("#lib/stores/roster.svelte");
+      const { plannerStore } = await import("#lib/stores/planner.svelte");
+      const { essenceStore } = await import("#lib/stores/essence.svelte");
+
+      const baseRoster = createDefaultProfileRoster("maxed");
+      rosterStore.replaceRoster(baseRoster);
+      inventoryStore.replaceAll({ item_gold: 15 });
+      dijiangStore.updateConfig({ ...defaultDijiangConfig(), assist: false });
+      plannerStore.replaceState({ ...defaultPlannerState(), dailySanity: 180 });
+      essenceStore.replaceState(defaultEssenceState(["wpn_sword_0006"]));
+      combatStore.replaceState(createDefaultCombatState(baseRoster));
+      flushSync();
+
+      const incoming = buildEfkitArchive({
+        roster: createDefaultProfileRoster("fresh"),
+        inventory: { item_gold: 99 },
+        dijiang: { ...defaultDijiangConfig(), assist: true },
+        planner: { ...defaultPlannerState(), dailySanity: 300 },
+        essence: defaultEssenceState(["wpn_lance_0017"]),
+        combat: { ...createDefaultCombatState(baseRoster), timedSeconds: 90 },
+      });
+
+      failTargetWrite = true;
+      const ok = await importArchiveFile(
+        new File([JSON.stringify(incoming)], "archive.json", { type: "application/json" }),
+      );
+      flushSync();
+
+      expect(ok).toBe(false);
+      expect(inventoryStore.getCount("item_gold")).toBe(15);
+      expect(dijiangStore.config.assist).toBe(false);
+      expect(dijiangStore.lastPersistError).toBeNull();
+      expect(combatStore.lastPersistError).toBeNull();
+    }
+
+    // Memory fallback solely on dijiangStore must trigger toast.warning instead of toast.success
+    vi.resetModules();
+    const backing = new Map<string, string>();
+    const partialSecurityStorage: Storage = {
+      get length() {
+        return backing.size;
+      },
+      clear: () => backing.clear(),
+      getItem: (key) => {
+        if (key === "efkit:dijiang") {
+          const err = new Error("SecurityError");
+          err.name = "SecurityError";
+          throw err;
+        }
+        return backing.get(key) ?? null;
+      },
+      key: (idx) => [...backing.keys()][idx] ?? null,
+      removeItem: (key) => {
+        backing.delete(key);
+      },
+      setItem: (key, val) => {
+        if (key === "efkit:dijiang") {
+          const err = new Error("SecurityError");
+          err.name = "SecurityError";
+          throw err;
+        }
+        backing.set(key, val);
+      },
+    };
+    vi.stubGlobal("window", {
+      localStorage: partialSecurityStorage,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+
+    const { toast } = await import("svelte-sonner");
+    vi.mocked(toast.warning).mockClear();
+    vi.mocked(toast.success).mockClear();
+    const { importArchiveFile } = await import("#lib/stores/archive-actions");
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    expect(dijiangStore.isMemoryFallback).toBe(true);
+
+    const baseRoster = createDefaultProfileRoster("maxed");
+    const incoming = buildEfkitArchive({
+      roster: baseRoster,
+      inventory: { item_gold: 20 },
+      dijiang: { ...defaultDijiangConfig(), assist: true },
+      planner: defaultPlannerState(),
+      essence: defaultEssenceState(["wpn_sword_0006"]),
+      combat: createDefaultCombatState(baseRoster),
+    });
+    const ok = await importArchiveFile(
+      new File([JSON.stringify(incoming)], "archive.json", { type: "application/json" }),
+    );
+    expect(ok).toBe(true);
+    expect(toast.warning).toHaveBeenCalled();
   });
 });

@@ -123,6 +123,9 @@ export function buildTourSteps(
           null;
 
       if (isOperatorDetail) {
+        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+          window.dispatchEvent(new CustomEvent("efkit:tour-operators-dossier"));
+        }
         return [
           {
             element: () => findVisibleElement('[data-tour="atlas-directory"]'),
@@ -226,7 +229,7 @@ export function buildTourSteps(
         },
         {
           element: () =>
-            findVisibleElement('[data-tour="combat-horizontal-axis"]'),
+            findVisibleElement('[data-tour="combat-sheets"]'),
           popover: {
             title: "第四步：手动编轴、导入导出与充能拉表",
             description:

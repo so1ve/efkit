@@ -7,6 +7,7 @@ import {
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
+import { defaultWeaponForOperator } from "#lib/domains/planner/catalog";
 import {
   ELITE_MAX_LEVEL,
   ELITE_MIN_LEVEL,
@@ -134,7 +135,7 @@ export function createDefaultProfileRoster(
         elite: 4,
         level: 90,
         skills: [12, 12, 12, 12],
-        weaponId: "",
+        weaponId: defaultWeaponForOperator(id),
         weaponBreak: 4,
         weaponLevel: 90,
       });
