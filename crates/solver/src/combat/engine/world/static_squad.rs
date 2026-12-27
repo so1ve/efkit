@@ -16,11 +16,16 @@ pub struct UltimateChargeProfile {
     pub ally_combo_cd_reset_ms: u32,
     pub seeds_reaction_or_infliction: bool,
     pub self_energy_lock_ms: u32,
+    pub has_ultimate_p2: bool,
     pub short_burst_window_ms: Option<u32>,
     pub spawned_pickups: u8,
 }
 
 impl UltimateChargeProfile {
+    #[inline]
+    pub const fn requires_sustained_p2_closure(&self) -> bool {
+        self.has_ultimate_p2 && self.self_energy_lock_ms > 0
+    }
     #[inline]
     pub const fn can_accelerate_mid_charge(&self) -> bool {
         self.self_energy_lock_ms == 0
@@ -99,6 +104,10 @@ impl UltimateChargeProfile {
         let mut init_state = kit.initial_state(StartView { hot_start: false });
         let mut pre_moves = MoveList::default();
         kit.describe_moves(&init_state, view, &mut pre_moves);
+        profile.has_ultimate_p2 = pre_moves
+            .items
+            .iter()
+            .any(|m| m.action == InstructionActionKind::UltimateP2);
         let Some(ult_mv) = pre_moves
             .items
             .iter()

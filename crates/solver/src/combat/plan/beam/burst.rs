@@ -7,7 +7,7 @@ use crate::combat::api::{
 use crate::combat::engine::observers::SimObservers;
 use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::operators::{BuffStat, BuffTarget, MoveBlock, MoveList};
+use crate::combat::operators::{BuffStat, BuffTarget, MoveBlock, MoveList, MoveTacticalRole};
 use crate::combat::plan::scenario_primary_metric;
 
 use super::rollout::{
@@ -19,10 +19,11 @@ use super::state::{
     allows_burst_ultimate_with_probes, append_sustained_controller_closure, available_link_window,
     build_policy_map, charge_borrow_cost_damage, compute_charge_profile_bucket,
     controller_final_strike_unlocks_combo, copy_stepper, find_immediate_precise_followup,
-    make_inflight_probes, make_program_instruction, merge_probed_inflight_moves, once_policy,
-    preferred_controller_switch_targets, preferred_steps_bonus, prune_pareto_trajectories,
-    slot_has_active_non_pool_chain_continuation, squad_supports_plunge, squad_zero_sp_cancel_forms,
-    step_wasted_link_penalty, sustained_controller_closed, used_in_burst,
+    has_unclosed_energy_locked_p2, make_inflight_probes, make_program_instruction,
+    merge_probed_inflight_moves, once_policy, preferred_controller_switch_targets,
+    preferred_steps_bonus, prune_pareto_trajectories, slot_has_active_non_pool_chain_continuation,
+    squad_supports_plunge, squad_zero_sp_cancel_forms, step_wasted_link_penalty,
+    sustained_controller_closed, used_in_burst,
 };
 
 fn burst_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
@@ -108,11 +109,26 @@ fn score_burst_sim(
             .slot_peak_required_eff(i)
             .max(sim_stepper_after.world.slot_peak_required_eff(i));
     }
+    let cushion = ctx.tier.charge_cushion();
+    let mut tight_cnt = 0u8;
+    if ctx.scenario == ScenarioMode::Sustained && ctx.tier == TierKey::Easy {
+        for (i, &req) in req_effs.iter().enumerate().take(n_slots) {
+            if sim.world.active_slots()[i].stats.ult_casts > 0
+                && crate::combat::report::energy::charge_target(req, cushion)
+                    > ctx.envelopes[i].max_eff + 1e-4
+            {
+                tight_cnt += 1;
+            }
+        }
+    }
     let borrow_pen =
         charge_borrow_cost_damage(squad, ctx.envelopes, &req_effs, sim.world.total_damage);
     let pref_bonus = preferred_steps_bonus(steps, ctx.calib.ref_dps) * 10.0;
     let eff_dmg = (sim.world.total_damage + pref_bonus - borrow_pen).max(0.0);
-    let obj = scenario_primary_metric(ctx.scenario, eff_dmg, sim.world.clock.elapsed_ms);
+    let mut obj = scenario_primary_metric(ctx.scenario, eff_dmg, sim.world.clock.elapsed_ms);
+    if tight_cnt > 0 {
+        obj *= crate::combat::report::energy::tight_charge_factor(tight_cnt, cushion);
+    }
     (obj, req_effs)
 }
 
@@ -177,6 +193,9 @@ fn record_burst_terminal<'a>(
         let mut mscratch = MoveList {
             items: Vec::with_capacity(8),
         };
+        if has_unclosed_energy_locked_p2(st, &mut mscratch) {
+            return;
+        }
         if !append_sustained_controller_closure(
             term,
             closed_steps.len(),
@@ -199,7 +218,7 @@ fn record_burst_rollout(
     ctx: &RolloutCtx<'_>,
     full_steps: Vec<RawActionStep>,
     sim: &SimStepper<'_>,
-    score: (f64, [f64; 4]),
+    mut score: (f64, [f64; 4]),
     out: &mut Vec<CompletedTrajectory>,
 ) {
     if sim.any_blocked
@@ -207,6 +226,14 @@ fn record_burst_rollout(
         || (ctx.scenario == ScenarioMode::Sustained && !sustained_controller_closed(&sim.world))
     {
         return;
+    }
+    if ctx.scenario == ScenarioMode::Sustained {
+        let mut mscratch = MoveList {
+            items: Vec::with_capacity(8),
+        };
+        if has_unclosed_energy_locked_p2(sim, &mut mscratch) {
+            score.0 *= 0.65;
+        }
     }
     push_finished_trajectory(ctx, full_steps, sim, score, out);
 }
@@ -295,6 +322,120 @@ fn collect_burst_candidates<'a>(
         return;
     }
 
+    let now_ms = cur_st.world.clock.combat_ms;
+    let human_sustained_closure =
+        ctx.scenario == ScenarioMode::Sustained && ctx.tier != TierKey::Limit;
+    let post_primary_stance_idle = ctx.scenario == ScenarioMode::Sustained
+        && primary_ult_requirement_met(ctx, squad, &cur_st.world)
+        && active_takeover.is_none();
+    let any_ready_ult = (0..n_slots).any(|i| {
+        (ctx.allowed_ult_mask & (1u8 << i)) != 0
+            && cur_st.world.active_slots()[i].stats.ult_casts == 0
+            && allows_burst_ultimate_with_probes(cur_st, probes, i, None)
+            && std::iter::once(cur_st)
+                .chain(probes.into_iter().flatten())
+                .any(|st| {
+                    st.world.effective_energy_milli(i) >= st.world.active_slots()[i].ult_cost_milli
+                        && now_ms >= st.world.active_slots()[i].ult_cd_until_ms
+                })
+    });
+    let any_ready_core_ult = (0..n_slots).any(|i| {
+        squad[i].role != ResolvedRole::PureSupport
+            && (ctx.allowed_ult_mask & (1u8 << i)) != 0
+            && cur_st.world.active_slots()[i].stats.ult_casts == 0
+            && allows_burst_ultimate_with_probes(cur_st, probes, i, None)
+            && std::iter::once(cur_st)
+                .chain(probes.into_iter().flatten())
+                .any(|st| {
+                    st.world.effective_energy_milli(i) >= st.world.active_slots()[i].ult_cost_milli
+                        && now_ms >= st.world.active_slots()[i].ult_cd_until_ms
+                })
+    });
+    let any_imminent_uncast_ult = !(post_primary_stance_idle && ctx.tier == TierKey::Easy)
+        && (0..n_slots).any(|i| {
+            (ctx.allowed_ult_mask & (1u8 << i)) != 0
+                && cur_st.world.active_slots()[i].stats.ult_casts == 0
+                && (!post_primary_stance_idle || squad[i].role != ResolvedRole::PureSupport)
+                && (squad[i].role != ResolvedRole::PureSupport || ctx.calib.slot_ult_value[i] > 1.0)
+                && {
+                    let sw = &cur_st.world.active_slots()[i];
+                    let e_max = (i64::from(sw.spend_acc.start_milli)
+                        + i64::from(sw.spend_acc.flat_milli))
+                        as f64
+                        + (sw.spend_acc.total_base_milli() as f64) * ctx.envelopes[i].max_eff;
+                    sw.ult_cost_milli > 0 && e_max >= (sw.ult_cost_milli as f64) * 0.78
+                }
+        });
+    let has_active_plunge_field = post_primary_stance_idle
+        && (cur_st
+            .world
+            .active_fields
+            .iter()
+            .any(|f| f.consume_on_plunge && f.expires_combat_ms > now_ms)
+            || probes.into_iter().flatten().any(|pr| {
+                pr.world
+                    .active_fields
+                    .iter()
+                    .any(|f| f.consume_on_plunge && f.expires_combat_ms > pr.world.clock.combat_ms)
+            }));
+    let mut any_unblocked_p2 = false;
+    let mut any_waiting_fs_p2 = false;
+    if post_primary_stance_idle {
+        any_waiting_fs_p2 = has_unclosed_energy_locked_p2(cur_st, &mut scratch.probe_list);
+        for i in 0..n_slots {
+            if cur_st.world.active_slots()[i].stats.ult_casts == 0 {
+                continue;
+            }
+            cur_st.describe_slot_moves(i, false, &mut scratch.move_scratch);
+            for m in &scratch.move_scratch.items {
+                if m.action == InstructionActionKind::UltimateP2 {
+                    if m.block.is_none() || matches!(m.block, Some(MoveBlock::ActorBusy { .. })) {
+                        any_unblocked_p2 = true;
+                    } else if matches!(m.block, Some(MoveBlock::NeedsFinalStrikes { .. })) {
+                        any_waiting_fs_p2 = true;
+                    }
+                }
+            }
+            if !any_unblocked_p2 {
+                for pr in probes.into_iter().flatten() {
+                    pr.describe_slot_moves(i, false, &mut scratch.probe_list);
+                    if scratch.probe_list.items.iter().any(|m| {
+                        m.action == InstructionActionKind::UltimateP2
+                            && (m.block.is_none()
+                                || matches!(m.block, Some(MoveBlock::ActorBusy { .. })))
+                    }) {
+                        any_unblocked_p2 = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let all_burst_ults_done =
+        post_primary_stance_idle && !any_ready_ult && !any_imminent_uncast_ult;
+    let all_ults_and_p2_done =
+        all_burst_ults_done && !any_unblocked_p2 && !any_waiting_fs_p2 && !has_active_plunge_field;
+    let any_armed_payoff_pending = human_sustained_closure
+        && all_ults_and_p2_done
+        && (0..n_slots).any(|i| {
+            cur_st.describe_slot_moves(i, false, &mut scratch.move_scratch);
+            scratch
+                .move_scratch
+                .items
+                .iter()
+                .any(|m| m.action == InstructionActionKind::Battle && m.is_armed_payoff)
+                || probes.into_iter().flatten().any(|pr| {
+                    pr.describe_slot_moves(i, false, &mut scratch.probe_list);
+                    scratch
+                        .probe_list
+                        .items
+                        .iter()
+                        .any(|m| m.action == InstructionActionKind::Battle && m.is_armed_payoff)
+                })
+        });
+    let burst_payoff_concluded =
+        human_sustained_closure && all_ults_and_p2_done && !any_armed_payoff_pending;
+
     for (slot_idx, slot_static) in squad.iter().enumerate().take(n_slots) {
         let active_enhanced_form = enhanced_form_until(cur_st, active_takeover, slot_idx).is_some();
         let has_active_chain_cont = slot_has_active_non_pool_chain_continuation(
@@ -303,12 +444,13 @@ fn collect_burst_candidates<'a>(
             &mut scratch.probe_list,
             ctx.policy_map,
         );
-        let self_just_comboed = uncast_primary_ult_imminent
-            && slot_static.role != ResolvedRole::PrimaryCore
-            && node
-                .steps
-                .last()
-                .is_some_and(|last| usize::from(last.slot_idx) == slot_idx);
+        let self_just_comboed = (uncast_primary_ult_imminent
+            || slot_static.role == ResolvedRole::PrimaryCore)
+            && node.steps.last().is_some_and(|last| {
+                usize::from(last.slot_idx) == slot_idx
+                    && (slot_static.role != ResolvedRole::PrimaryCore
+                        || last.action == InstructionActionKind::Combo)
+            });
         let max_3pc_eff = ctx.envelopes[slot_idx].max_3pc_eff;
         cur_st.describe_slot_moves(slot_idx, include_plunge, &mut scratch.move_scratch);
         merge_probed_inflight_moves(
@@ -362,7 +504,10 @@ fn collect_burst_candidates<'a>(
                 && mv.sp_cost_milli > 0
                 && mv.sp_cost_milli <= 25_000;
             if is_low_cost_pool_prep && !is_pref {
-                if ctx.tier == TierKey::Easy {
+                if ctx.tier == TierKey::Easy
+                    || all_ults_and_p2_done
+                    || (human_sustained_closure && all_burst_ults_done)
+                {
                     continue;
                 }
                 if !cur_st.world.target.damage_pools.is_empty()
@@ -410,7 +555,21 @@ fn collect_burst_candidates<'a>(
 
             match mv.action {
                 InstructionActionKind::Ultimate => {
-                    if has_active_chain_cont {
+                    let post_core_empty_support_buff = human_sustained_closure
+                        && post_primary_stance_idle
+                        && slot_static.role == ResolvedRole::PureSupport
+                        && !any_ready_core_ult
+                        && !any_imminent_uncast_ult
+                        && !any_unblocked_p2
+                        && !any_waiting_fs_p2
+                        && !has_active_plunge_field
+                        && slot_static
+                            .ult_charge_profile
+                            .short_burst_window_ms
+                            .is_some()
+                        && slot_static.ult_charge_profile.convertible_sp_gain_milli == 0
+                        && mv.tactical_role != MoveTacticalRole::PlungeEnabler;
+                    if has_active_chain_cont || post_core_empty_support_buff {
                         continue;
                     }
                     // A takeover reserves the controller, but leaves off-field casts available.
@@ -441,37 +600,53 @@ fn collect_burst_candidates<'a>(
                         );
                     }
                 }
-                InstructionActionKind::UltimateP2 => match mv.block {
-                    None | Some(MoveBlock::ActorBusy { .. }) => {
-                        push_unique(
-                            mk_bstep(
-                                InstructionActionKind::UltimateP2,
-                                CueConditionKind::OnReady,
-                                0,
-                            ),
-                            false,
-                            mv.ergonomics_cost,
-                            cand_steps,
-                        );
-                    }
-                    Some(MoveBlock::NeedsFinalStrikes { remaining, .. })
-                        if remaining <= 2
-                            && (slot_static.role != ResolvedRole::PureSupport
-                                || !uncast_primary_ult_imminent) =>
+                InstructionActionKind::UltimateP2 => {
+                    let p2_expiring_soon = mv
+                        .followup_window
+                        .and_then(|(_, rem)| rem)
+                        .is_some_and(|rem| rem <= 3_800);
+                    let carry_stance_active =
+                        active_takeover.is_some_and(|(fc, _, _)| usize::from(fc) != slot_idx);
+                    if ctx.scenario == ScenarioMode::Sustained
+                        && slot_static.role == ResolvedRole::PureSupport
+                        && (!primary_ult_requirement_met(ctx, squad, &cur_st.world)
+                            || carry_stance_active)
+                        && !p2_expiring_soon
                     {
-                        push_unique(
-                            mk_bstep(
-                                InstructionActionKind::UltimateP2,
-                                CueConditionKind::AfterFinalStrike,
-                                remaining.max(1),
-                            ),
-                            false,
-                            mv.ergonomics_cost,
-                            cand_steps,
-                        );
+                        continue;
                     }
-                    _ => {}
-                },
+                    match mv.block {
+                        None | Some(MoveBlock::ActorBusy { .. }) => {
+                            push_unique(
+                                mk_bstep(
+                                    InstructionActionKind::UltimateP2,
+                                    CueConditionKind::OnReady,
+                                    0,
+                                ),
+                                false,
+                                mv.ergonomics_cost,
+                                cand_steps,
+                            );
+                        }
+                        Some(MoveBlock::NeedsFinalStrikes { remaining, .. })
+                            if remaining <= 2
+                                && (slot_static.role != ResolvedRole::PureSupport
+                                    || !uncast_primary_ult_imminent) =>
+                        {
+                            push_unique(
+                                mk_bstep(
+                                    InstructionActionKind::UltimateP2,
+                                    CueConditionKind::AfterFinalStrike,
+                                    remaining.max(1),
+                                ),
+                                false,
+                                mv.ergonomics_cost,
+                                cand_steps,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
                 InstructionActionKind::Plunge | InstructionActionKind::Pickup => {
                     if active_takeover
                         .is_some_and(|(fc, _, is_forced)| is_forced && slot_idx as u8 != fc)
@@ -506,6 +681,19 @@ fn collect_burst_candidates<'a>(
                         // Non-forced enhanced stances allow 0-SP off-field ally Combos freely.
                         let already_used = !is_free_followup_combo
                             && (node.ally_takeover_combo_mask & (1u8 << slot_idx)) != 0;
+                        let takeover_block_ok = mv.block.is_none()
+                            || matches!(mv.block, Some(MoveBlock::ActorBusy { .. }))
+                            || matches!(
+                                mv.block,
+                                Some(MoveBlock::SkillCooldown {
+                                    remain_combat_ms,
+                                    ..
+                                }) if remain_combat_ms <= 1_800
+                                    && cur_st
+                                        .world
+                                        .active_prompt_for_slot(slot_idx as u8)
+                                        .is_some_and(|p| p.remain_combat_ms > remain_combat_ms)
+                            );
                         let blocked_by_takeover = if is_forced {
                             already_used
                                 || !mv.can_off_field
@@ -513,7 +701,7 @@ fn collect_burst_candidates<'a>(
                                 || mv.consumes_team_reaction_for_self
                                 || (slot_static.role == ResolvedRole::PureSupport
                                     && !is_free_followup_combo)
-                                || mv.block.is_some()
+                                || (!is_free_followup_combo && !takeover_block_ok)
                         } else {
                             !mv.can_off_field
                                 || !mv.preserves_controller_chain
@@ -555,7 +743,8 @@ fn collect_burst_candidates<'a>(
                                 remain_combat_ms, ..
                             }
                             | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
-                        ) if remain_combat_ms <= 2_500
+                        ) if !burst_payoff_concluded
+                            && remain_combat_ms <= 2_500
                             && cur_st
                                 .world
                                 .active_prompt_for_slot(slot_idx as u8)
@@ -575,7 +764,8 @@ fn collect_burst_candidates<'a>(
                         Some(MoveBlock::MissingComboPrompt {
                             unlock_by_final_strikes,
                             ..
-                        }) if unlock_by_final_strikes > 0
+                        }) if !burst_payoff_concluded
+                            && unlock_by_final_strikes > 0
                             && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_000 =>
                         {
                             push_unique(
@@ -590,7 +780,8 @@ fn collect_burst_candidates<'a>(
                             );
                         }
                         Some(MoveBlock::MissingComboPrompt { .. })
-                            if cur_st.has_pending_active_cues()
+                            if !burst_payoff_concluded
+                                && cur_st.has_pending_active_cues()
                                 && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
                         {
                             push_unique(
@@ -604,7 +795,9 @@ fn collect_burst_candidates<'a>(
                                 cand_steps,
                             );
                         }
-                        blk if controller_final_strike_unlocks_combo(cur_st, slot_idx, blk) => {
+                        blk if !burst_payoff_concluded
+                            && controller_final_strike_unlocks_combo(cur_st, slot_idx, blk) =>
+                        {
                             push_unique(
                                 mk_bstep(
                                     InstructionActionKind::Combo,
@@ -620,6 +813,48 @@ fn collect_burst_candidates<'a>(
                     }
                 }
                 InstructionActionKind::Battle => {
+                    // Once all burst Ultimates and enhanced stances have concluded in Sustained
+                    // Easy/Standard, do not start next-cycle paid base Battles just to dump
+                    // leftover banked SP (allowing only armed payoffs, active Link cash-ins,
+                    // PrimaryCore Crush cash-ins, or PrimaryCore controller freeze/heavy arming
+                    // while an UltimateP2 still needs Final Strikes).
+                    let post_core_ult_next_cycle_setup = human_sustained_closure
+                        && all_burst_ults_done
+                        && (matches!(mv.tactical_role, MoveTacticalRole::OpeningSetup { .. })
+                            || (slot_static.role == ResolvedRole::PureSupport
+                                && mv.opens_final_strike_window.is_some()));
+                    let cashes_burst_link =
+                        scratch.avail_link.0 > 0 && slot_static.role != ResolvedRole::PureSupport;
+                    let cashes_primary_break = slot_static.role == ResolvedRole::PrimaryCore
+                        && mv.consumes_team_reaction_for_self
+                        && (cur_st.world.target.break_stacks > 0
+                            || probes
+                                .into_iter()
+                                .flatten()
+                                .any(|pr| pr.world.target.break_stacks > 0));
+                    let owns_waiting_p2 = scratch.move_scratch.items.iter().any(|m| {
+                        m.action == InstructionActionKind::UltimateP2
+                            && matches!(m.block, Some(MoveBlock::NeedsFinalStrikes { .. }))
+                    });
+                    let arms_controller_fs_for_p2 = any_waiting_fs_p2
+                        && !any_unblocked_p2
+                        && slot_static.role == ResolvedRole::PrimaryCore
+                        && (usize::from(cur_st.world.current_controller_slot()) == slot_idx
+                            || owns_waiting_p2)
+                        && matches!(mv.block, None | Some(MoveBlock::ActorBusy { .. }));
+                    if !active_enhanced_form
+                        && form_opt.is_none()
+                        && mv.sp_cost_milli > 0
+                        && !mv.is_armed_payoff
+                        && !cashes_burst_link
+                        && !cashes_primary_break
+                        && !arms_controller_fs_for_p2
+                        && !is_pref
+                        && ((human_sustained_closure && all_burst_ults_done)
+                            || post_core_ult_next_cycle_setup)
+                    {
+                        continue;
+                    }
                     // Inside (or immediately after pressing) a takeover / enhanced stance Ultimate,
                     // isolate Battle actions to the carry (except pool-closing finishers,
                     // 0-SP combo-counted follow-ups, or explicit user-preferred derived moves).
@@ -654,6 +889,29 @@ fn collect_burst_candidates<'a>(
                             };
                             required_milli - cur_st.world.sp_milli <= max_sp_wait
                         }
+                        Some(MoveBlock::AlreadyInStance { .. })
+                            if ctx.scenario == ScenarioMode::Sustained
+                                && active_takeover.is_none()
+                                && !primary_ult_requirement_met(ctx, squad, &cur_st.world)
+                                && matches!(
+                                    mv.tactical_role,
+                                    MoveTacticalRole::OpeningSetup {
+                                        priority,
+                                        active: true
+                                    } if priority >= 2
+                                )
+                                && !cur_st.world.target.damage_pools.is_empty() =>
+                        {
+                            let max_pool_wait = if cur_st.world.sp_milli >= 115_000 {
+                                3_950
+                            } else {
+                                4_800
+                            };
+                            let now_cb = cur_st.world.clock.combat_ms;
+                            cur_st.world.target.damage_pools.iter().all(|p| {
+                                p.expires_combat_ms <= now_cb.saturating_add(max_pool_wait)
+                            })
+                        }
                         _ => cur_st.has_pending_active_cues() && form_opt.is_some(),
                     };
                     if sp_wait_ok {
@@ -663,6 +921,46 @@ fn collect_burst_candidates<'a>(
                             mv.ergonomics_cost,
                             cand_steps,
                         );
+                        let already_cast_stance_battle = active_enhanced_form
+                            && node
+                                .steps
+                                .iter()
+                                .rev()
+                                .take_while(|s| {
+                                    s.section == SectionKind::BurstPayoff
+                                        && !(usize::from(s.slot_idx) == slot_idx
+                                            && s.action == InstructionActionKind::Ultimate)
+                                })
+                                .any(|s| {
+                                    usize::from(s.slot_idx) == slot_idx
+                                        && s.action == InstructionActionKind::Battle
+                                });
+                        if already_cast_stance_battle
+                            && form_opt.is_none()
+                            && mv.sp_cost_milli > 0
+                            && !mv.is_armed_payoff
+                            && usize::from(cur_st.world.current_controller_slot()) == slot_idx
+                            && enhanced_form_until(cur_st, active_takeover, slot_idx).is_some_and(
+                                |until| until > cur_st.world.clock.combat_ms.saturating_add(4_500),
+                            )
+                        {
+                            let sp_deficit = mv
+                                .sp_cost_milli
+                                .saturating_sub(cur_st.world.sp_milli)
+                                .max(0);
+                            let base_fs = ((sp_deficit / 35_000) as u8).clamp(0, 2);
+                            let target_fs = (base_fs + 2).min(3);
+                            push_unique(
+                                mk_bstep(
+                                    InstructionActionKind::Battle,
+                                    CueConditionKind::AfterFinalStrike,
+                                    target_fs,
+                                ),
+                                false,
+                                mv.ergonomics_cost,
+                                cand_steps,
+                            );
+                        }
                     }
                 }
                 InstructionActionKind::Hold | InstructionActionKind::SwitchController => {}
@@ -732,7 +1030,6 @@ fn collect_burst_candidates<'a>(
 struct BurstExpandCfg {
     depth: usize,
     include_plunge: bool,
-    allow_pool_weave: bool,
     takeover_ult_slots: [Option<bool>; 4],
 }
 
@@ -765,6 +1062,13 @@ fn expand_burst_layer<'a>(
         );
 
         for (mut raw_step, is_zsp, _ergo) in scratch.candidates.drain(..) {
+            let parent_stance_until = (ctx.scenario == ScenarioMode::Sustained
+                && ctx.tier != TierKey::Limit
+                && raw_step.action == InstructionActionKind::Battle)
+                .then(|| {
+                    enhanced_form_until(cur_st, active_takeover, usize::from(raw_step.slot_idx))
+                })
+                .flatten();
             let child_st = copy_stepper(&mut scratch.child, cur_st);
             let prog_idx = node.steps.len();
             if !child_st.step_request(
@@ -772,6 +1076,15 @@ fn expand_burst_layer<'a>(
                 &raw_step.request(squad),
                 &mut scratch.exec_scratch,
             ) || child_st.any_blocked
+            {
+                continue;
+            }
+            if let Some(until_ms) = parent_stance_until
+                && child_st.world.clock.combat_ms > until_ms.saturating_add(950)
+                && child_st
+                    .world
+                    .slot_active_enhanced_stance(usize::from(raw_step.slot_idx), squad)
+                    .is_none()
             {
                 continue;
             }
@@ -828,7 +1141,7 @@ fn expand_burst_layer<'a>(
                 &mut scratch.rollout,
                 ctx.allowed_ult_mask,
                 cfg.include_plunge,
-                cfg.allow_pool_weave,
+                ctx.tier,
                 ctx.policy_map,
                 child_steps,
             );
@@ -916,7 +1229,6 @@ pub(super) fn run_rollout_burst_beam<'a>(
     let squad = entry_stepper.squad();
     let n_slots = squad.len().min(4);
     let include_plunge = squad_supports_plunge(squad, ctx.policy_map);
-    let allow_pool_weave = ctx.tier != TierKey::Easy;
 
     let mut completed: Vec<CompletedTrajectory> = Vec::new();
     let mut scratch = BurstScratch::new();
@@ -925,7 +1237,7 @@ pub(super) fn run_rollout_burst_beam<'a>(
         &mut scratch.rollout,
         ctx.allowed_ult_mask,
         include_plunge,
-        allow_pool_weave,
+        ctx.tier,
         ctx.policy_map,
         &prefix_steps,
     );
@@ -968,7 +1280,6 @@ pub(super) fn run_rollout_burst_beam<'a>(
         let cfg = BurstExpandCfg {
             depth,
             include_plunge,
-            allow_pool_weave,
             takeover_ult_slots,
         };
         beam = expand_burst_layer(ctx, &beam, &cfg, &mut scratch, &mut completed);
@@ -1019,7 +1330,7 @@ pub fn polish_program_burst_on_squad(
         };
     }
 
-    let first_burst = existing_program.partition_point(|p| p.section == SectionKind::ChargeLoop);
+    let first_burst = existing_program.partition_point(|p| p.section != SectionKind::BurstPayoff);
     let first_burst =
         if input.scenario == ScenarioMode::Timed && first_burst == existing_program.len() {
             // A timed terminal can reach the horizon without entering the burst beam.
@@ -1084,6 +1395,8 @@ pub fn polish_program_burst_on_squad(
                 .horizon_ms
                 .map(|h| ((h / 1_300) as usize).clamp(10, 24))
                 .unwrap_or(14)
+        } else if input.scenario == ScenarioMode::Sustained {
+            (existing_program.len().saturating_sub(first_burst) + 2).clamp(12, 17)
         } else {
             12
         },

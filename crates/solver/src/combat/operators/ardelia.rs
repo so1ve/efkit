@@ -179,6 +179,7 @@ impl OperatorKit for Kit {
             block,
         );
         pickup.action = InstructionActionKind::Pickup;
+        pickup.followup_parent_action = Some(InstructionActionKind::Combo);
         pickup.variant_key = Some("ardelia_pickup");
         pickup.icon_kind = "attack";
         pickup.can_off_field = false;

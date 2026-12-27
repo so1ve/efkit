@@ -830,33 +830,45 @@ fn collect_charge_candidates<'a>(
                         );
                     }
                 }
-                InstructionActionKind::UltimateP2 => match mv.block {
-                    None | Some(MoveBlock::ActorBusy { .. }) => {
-                        push_c(
-                            mk_cstep(
-                                InstructionActionKind::UltimateP2,
-                                CueConditionKind::OnReady,
-                                0,
-                            ),
-                            false,
-                            cand_steps,
-                        );
-                    }
-                    Some(MoveBlock::NeedsFinalStrikes { remaining, .. })
-                        if remaining <= 2 && slot_static.role != ResolvedRole::PureSupport =>
+                InstructionActionKind::UltimateP2 => {
+                    let p2_expiring_soon = mv
+                        .followup_window
+                        .and_then(|(_, rem)| rem)
+                        .is_some_and(|rem| rem <= 2_500);
+                    if charging_primary
+                        && slot_static.role == ResolvedRole::PureSupport
+                        && !p2_expiring_soon
                     {
-                        push_c(
-                            mk_cstep(
-                                InstructionActionKind::UltimateP2,
-                                CueConditionKind::AfterFinalStrike,
-                                remaining.max(1),
-                            ),
-                            false,
-                            cand_steps,
-                        );
+                        continue;
                     }
-                    _ => {}
-                },
+                    match mv.block {
+                        None | Some(MoveBlock::ActorBusy { .. }) => {
+                            push_c(
+                                mk_cstep(
+                                    InstructionActionKind::UltimateP2,
+                                    CueConditionKind::OnReady,
+                                    0,
+                                ),
+                                false,
+                                cand_steps,
+                            );
+                        }
+                        Some(MoveBlock::NeedsFinalStrikes { remaining, .. })
+                            if remaining <= 2 && slot_static.role != ResolvedRole::PureSupport =>
+                        {
+                            push_c(
+                                mk_cstep(
+                                    InstructionActionKind::UltimateP2,
+                                    CueConditionKind::AfterFinalStrike,
+                                    remaining.max(1),
+                                ),
+                                false,
+                                cand_steps,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
                 InstructionActionKind::Ultimate => {
                     if has_active_chain_cont {
                         continue;
@@ -1150,7 +1162,7 @@ fn rank_and_select_checkpoints<'a>(
                 &mut scratch,
                 ctx.full_mask,
                 ctx.include_plunge,
-                ctx.tier != TierKey::Easy,
+                ctx.tier,
                 &ctx.policy_map,
                 &[],
             );
@@ -1386,7 +1398,7 @@ pub(super) fn run_stratified_charge_beam<'a>(ctx: &BeamCtx<'a>) -> Vec<Synthesiz
         TierKey::Limit => 14,
     };
     let max_charge_depth: usize = match ctx.tier {
-        TierKey::Easy => 22,
+        TierKey::Easy => 25,
         TierKey::Standard => 30,
         TierKey::Limit => 31,
     };

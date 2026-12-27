@@ -220,6 +220,7 @@ impl<'a> SimStepper<'a> {
                 press_number: None,
                 resolved_slot: squad[slot_idx].slot,
                 operator_id: squad[slot_idx].operator_id.to_string(),
+                action: crate::combat::api::InstructionActionKind::Hold,
                 action_key: action_key.to_string(),
                 variant_key: Some(action_key.to_string()),
                 form_id: "hold".to_string(),

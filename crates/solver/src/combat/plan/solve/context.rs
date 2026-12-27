@@ -1,11 +1,13 @@
+use rustc_hash::FxHashMap;
+
 use crate::combat::api::{
-    CombatError, CombatErrorCode, CombatSolveRequest, DerivedPolicyMeta, GearScope, SkillSlotKey,
-    SlotLoadoutInput,
+    CombatError, CombatErrorCode, CombatSolveRequest, DerivedPolicyMeta, GearScope, ResolvedRole,
+    SkillSlotKey, SlotLoadoutInput, StanceId,
 };
-use crate::combat::build::domain::SlotChargeEnvelope;
 use crate::combat::build::domain::consumables::{
     best_cdr_potion, best_single_tactical_item, max_potion_charge_bonus,
 };
+use crate::combat::build::domain::{SlotChargeEnvelope, SlotEquipUniverse};
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::build::roles::resolve_squad_roles;
 use crate::combat::catalog::CATALOG;
@@ -15,6 +17,7 @@ use crate::combat::plan::contract::{
     TacticalHypothesis, enumerate_tactical_hypotheses, select_controller_candidates,
 };
 use crate::combat::plan::scenario_horizon_ms;
+use crate::par_map;
 
 #[derive(Clone)]
 pub(super) struct PreparedHypothesis {
@@ -51,6 +54,47 @@ impl<'a> SolveContext<'a> {
         let team_auras = crate::combat::build::panel::collect_team_panel_auras(&req.squad);
         let mut hypotheses = self.hypotheses.clone();
         let mut prepared_hyps = self.prepared_hyps.clone();
+
+        let mut rebuild_keys: Vec<(usize, ResolvedRole, StanceId)> = Vec::new();
+        for (prep, hyp) in prepared_hyps.iter().zip(&hypotheses) {
+            let valid = prep.seed_squad.iter().all(|member| {
+                let slot = member.slot as usize;
+                hyp.seed_inputs[slot].weapon_id == req.squad[slot].weapon_id
+            });
+            if !valid {
+                continue;
+            }
+            for member in &prep.seed_squad {
+                let slot = member.slot as usize;
+                if hyp.universes[slot]
+                    .as_ref()
+                    .is_some_and(|u| u.weapon_ids.len() > 1)
+                {
+                    let key = (slot, hyp.universe_roles[slot], hyp.stances[slot]);
+                    if !rebuild_keys.contains(&key) {
+                        rebuild_keys.push(key);
+                    }
+                }
+            }
+        }
+        let rebuilt_map: FxHashMap<
+            (usize, ResolvedRole, StanceId),
+            std::sync::Arc<SlotEquipUniverse>,
+        > = par_map(&rebuild_keys, |&(slot, role, stance)| {
+            SlotEquipUniverse::build(
+                &req.squad[slot],
+                role,
+                GearScope::KeepWeapons,
+                &team_auras,
+                stance,
+                vec![req.squad[slot].weapon_id.clone()],
+            )
+            .map(|u| ((slot, role, stance), std::sync::Arc::new(u)))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+
         for (prep, hyp) in prepared_hyps.iter_mut().zip(&mut hypotheses) {
             let mut valid = true;
             let mut rebuilt_any = false;
@@ -64,17 +108,12 @@ impl<'a> SolveContext<'a> {
                 if hyp.universes[slot]
                     .as_ref()
                     .is_some_and(|u| u.weapon_ids.len() > 1)
-                    && let Some(single_u) = crate::combat::build::domain::SlotEquipUniverse::build(
-                        &req.squad[slot],
-                        hyp.universe_roles[slot],
-                        GearScope::KeepWeapons,
-                        &team_auras,
-                        hyp.stances[slot],
-                        vec![req.squad[slot].weapon_id.clone()],
-                    )
+                    && let Some(single_u) = rebuilt_map
+                        .get(&(slot, hyp.universe_roles[slot], hyp.stances[slot]))
+                        .cloned()
                 {
                     hyp.seed_inputs[slot].clone_from(&single_u.baseline_0charge_loadout);
-                    hyp.universes[slot] = Some(std::sync::Arc::new(single_u));
+                    hyp.universes[slot] = Some(single_u);
                     rebuilt_any = true;
                 }
                 let u = hyp.universes[slot].as_ref().unwrap();

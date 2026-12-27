@@ -3126,3 +3126,630 @@ fn p0_2_yvonne_xaihi_p5_timed_45s_auto_consumables_monotonic_across_tiers() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn easy_tier_synthesizes_periodic_human_loop_and_retains_essential_mechanics() {
+    // 1. Stateful self-stacking carry + persistent stance opener (Laevatain + Si + Liino + Arcane):
+    // Easy must prime into a periodic `!has_tail_variation` loop (with Opener separated),
+    // trigger full-stack molten Combustion + Combos every round, omit 25-SP ink micro-pools,
+    // and stay >= 85% of Standard DPS.
+    let fire_resp = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("laevatain"),
+            mk_op("si"),
+            mk_op("liino"),
+            mk_op("arcane"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 30.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(fire_resp.ok, "{:?}", fire_resp.error);
+    let fire_easy = &fire_resp.tiers[0];
+    let fire_std = &fire_resp.tiers[1];
+    assert!(
+        fire_easy.charge_repeat_count >= 2 && !fire_easy.has_tail_variation,
+        "expected isomorphic multi-round Easy loop on fire_laevatain_liino_hyper, got repeats={} var={}",
+        fire_easy.charge_repeat_count,
+        fire_easy.has_tail_variation
+    );
+    assert!(
+        fire_easy
+            .sections
+            .iter()
+            .any(|s| s.kind == SectionKind::Opener && !s.template_program_indices.is_empty()),
+        "expected non-empty one-time Opener section before isomorphic ChargeLoop"
+    );
+    assert!(
+        fire_easy
+            .cues
+            .iter()
+            .any(|c| c.section == SectionKind::ChargeLoop
+                && c.action_key == "laevatain_battle_molten"),
+        "Easy loop must retain full-stack molten Combustion trigger"
+    );
+    assert!(
+        fire_easy
+            .cues
+            .iter()
+            .any(|c| c.section == SectionKind::ChargeLoop
+                && c.action == InstructionActionKind::Combo),
+        "Easy loop must retain reactive Combo cash-ins"
+    );
+    assert!(
+        !fire_easy
+            .program
+            .iter()
+            .any(|p| p.form_id.as_deref() == Some("si_ink_open")),
+        "Easy loop must omit optional 25-SP micro-pool weaving"
+    );
+    assert!(
+        fire_easy.elapsed_dps >= fire_std.elapsed_dps * 0.85,
+        "Easy DPS {} fell below 85% of Standard {}",
+        fire_easy.elapsed_dps,
+        fire_std.elapsed_dps
+    );
+    assert!(
+        !fire_std.cues.last().is_some_and(|last| {
+            last.section == SectionKind::BurstPayoff
+                && last.action == InstructionActionKind::Battle
+                && last.action_key == "battle"
+                && last.active_stance_owner_slot.is_none()
+        }),
+        "Standard BurstPayoff on fire_laevatain_liino_hyper must not append post-stance un-armed base Battle filler, got last={:?}",
+        fire_std.cues.last()
+    );
+
+    // 2. Plunge & freeze reaction team (Yvonne + Tangtang + Xaihi + Arcane):
+    // Easy must synthesize an isomorphic repeating charge loop and retain Plunge + Combos.
+    let yv_resp = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("yvonne"),
+            mk_op("tangtang"),
+            mk_op("xaihi"),
+            mk_op("arcane"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 30.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(yv_resp.ok, "{:?}", yv_resp.error);
+    let yv_easy = &yv_resp.tiers[0];
+    let yv_std = &yv_resp.tiers[1];
+    assert!(
+        yv_easy.charge_repeat_count >= 2 && !yv_easy.has_tail_variation,
+        "expected isomorphic multi-round Easy loop on cryst_yvonne_freeze, got repeats={} var={}",
+        yv_easy.charge_repeat_count,
+        yv_easy.has_tail_variation
+    );
+    assert!(
+        yv_easy
+            .cues
+            .iter()
+            .any(|c| c.action == InstructionActionKind::Plunge),
+        "Easy burst must retain field Plunge payoff"
+    );
+    assert!(
+        yv_easy.elapsed_dps >= yv_std.elapsed_dps * 0.85,
+        "Easy DPS {} fell below 85% of Standard {}",
+        yv_easy.elapsed_dps,
+        yv_std.elapsed_dps
+    );
+
+    // 3. 20s pool-gated Cryo plunge team (Si + Last Rite + Tangtang + Arcane):
+    // Easy must retain Plunge + Combos, omit optional 15-SP si_ink_open micro-pool weaving,
+    // and satisfy Easy's >= 1000ms coverage slack margin without warnings.
+    let ice_resp = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("si"),
+            mk_op("last_rite"),
+            mk_op("tangtang"),
+            mk_op("arcane"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 30.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(ice_resp.ok, "{:?}", ice_resp.error);
+    let ice_easy = &ice_resp.tiers[0];
+    let ice_std = &ice_resp.tiers[1];
+    assert!(
+        ice_easy.charge_repeat_count >= 2 && !ice_easy.has_tail_variation,
+        "expected isomorphic multi-round Easy loop on cryst_si_last_rite, got repeats={} var={}",
+        ice_easy.charge_repeat_count,
+        ice_easy.has_tail_variation
+    );
+    assert!(
+        ice_easy
+            .cues
+            .iter()
+            .any(|c| c.action == InstructionActionKind::Plunge),
+        "Easy burst must retain field Plunge payoff"
+    );
+    assert!(
+        !ice_easy
+            .program
+            .iter()
+            .any(|p| p.form_id.as_deref() == Some("si_ink_open")),
+        "Easy tier must omit optional 15-SP si_ink_open"
+    );
+    assert!(
+        ice_easy.cues.iter().all(|c| c.coverage_warning.is_none()),
+        "Easy tier on cryst_si_last_rite must keep clean >= 1000ms slack coverage"
+    );
+    assert!(
+        ice_easy.elapsed_dps >= ice_std.elapsed_dps * 0.85,
+        "Easy DPS {} fell below 85% of Standard {}",
+        ice_easy.elapsed_dps,
+        ice_std.elapsed_dps
+    );
+}
+
+#[test]
+fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
+    // 1. Flagship `natural_typhoeus_super` (KeepWeapons & WeaponsAndEquips):
+    //    - Easy synthesizes a strictly isomorphic periodic loop (`charge_repeat_count >= 2 && !has_tail_variation`).
+    //    - PureSupport Arcane never prematurely closes `arcane_ult_p2` before `typhoeus:ultimate`.
+    //    - BurstPayoff closes cleanly without trailing next-cycle charge filler.
+    for scope in [GearScope::KeepWeapons, GearScope::WeaponsAndEquips] {
+        let resp = combat::solve(&CombatSolveRequest {
+            squad: vec![
+                mk_op("typhoeus"),
+                mk_op("kay"),
+                mk_op("arcane"),
+                mk_op("liino"),
+            ],
+            target: default_target(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: scope,
+            pinned_main_control: None,
+            auto_consumables: false,
+            pinned_program: None,
+            derived_policies: Vec::new(),
+        });
+        assert!(resp.ok, "{scope:?}: {:?}", resp.error);
+        let easy = &resp.tiers[0];
+        assert!(
+            easy.charge_repeat_count >= 2 && !easy.has_tail_variation,
+            "natural_typhoeus_super ({scope:?}) Easy must synthesize an isomorphic periodic loop, got repeats={} var={} easy_dps={:.1} std_dps={:.1} roles={:?} cues={:?}",
+            easy.charge_repeat_count,
+            easy.has_tail_variation,
+            easy.elapsed_dps,
+            resp.tiers[1].elapsed_dps,
+            easy.resolved_roles
+                .iter()
+                .map(|r| (r.slot, r.resolved, r.badge))
+                .collect::<Vec<_>>(),
+            easy.cues
+                .iter()
+                .map(|c| (
+                    c.program_index,
+                    c.slot,
+                    c.action,
+                    &c.form_id,
+                    c.section,
+                    c.loop_round
+                ))
+                .collect::<Vec<_>>()
+        );
+        for tier in &resp.tiers[..2] {
+            let typh_ult = tier.cues.iter().find(|c| {
+                c.slot == 0
+                    && c.section == SectionKind::BurstPayoff
+                    && c.action == InstructionActionKind::Ultimate
+            });
+            let arc_p2 = tier.cues.iter().find(|c| {
+                c.slot == 2
+                    && c.section == SectionKind::BurstPayoff
+                    && c.action == InstructionActionKind::UltimateP2
+            });
+            if let (Some(tu), Some(p2)) = (typh_ult, arc_p2) {
+                assert!(
+                    p2.program_index > tu.program_index,
+                    "natural_typhoeus_super ({scope:?}) {:?} closed arcane_ult_p2 (#{}) before typhoeus:ultimate (#{}), roles={:?}, cues={:?}",
+                    tier.tier,
+                    p2.program_index,
+                    tu.program_index,
+                    tier.resolved_roles
+                        .iter()
+                        .map(|r| (r.slot, r.resolved, r.badge))
+                        .collect::<Vec<_>>(),
+                    tier.cues
+                        .iter()
+                        .map(|c| (
+                            c.program_index,
+                            c.slot,
+                            c.action,
+                            &c.form_id,
+                            c.section,
+                            c.press_combat_ms,
+                            c.release_combat_ms
+                        ))
+                        .collect::<Vec<_>>()
+                );
+            }
+            let last_non_switch = tier
+                .cues
+                .iter()
+                .rev()
+                .find(|c| c.action != InstructionActionKind::SwitchController)
+                .unwrap();
+            assert!(
+                matches!(
+                    last_non_switch.action,
+                    InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
+                ),
+                "natural_typhoeus_super ({scope:?}) {:?} left trailing next-cycle filler at end of BurstPayoff: {:?}",
+                tier.tier,
+                last_non_switch
+            );
+        }
+    }
+
+    // 2. `cryst_si_tangtang_carry`: never tack a back-to-back `[si_ink_open, si_ink_close]` pair
+    //    onto the end of BurstPayoff after all Ultimates and UltimateP2s have finished.
+    let si_tt = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("si"),
+            mk_op("tangtang"),
+            mk_op("arcane"),
+            mk_op("liino"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(si_tt.ok, "{:?}", si_tt.error);
+    for tier in &si_tt.tiers {
+        let len = tier.cues.len();
+        if len >= 2 {
+            assert!(
+                !(tier.cues[len - 2].form_id == "si_ink_open"
+                    && tier.cues[len - 1].form_id == "si_ink_close"),
+                "cryst_si_tangtang_carry {:?} left trailing [si_ink_open, si_ink_close] at end of BurstPayoff",
+                tier.tier
+            );
+        }
+    }
+
+    // 3. Multi-stage `Standard` charge segmentation (`phys_mifu_argent_flow_crush` & `natural_arcane_main`)
+    //    and isomorphic `Easy` synthesis (`natural_arcane_main` & `pulse_zhuang_fangyi_arclight`).
+    let mifu_af = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("mifu"),
+            mk_op("argent_flow"),
+            mk_op("chen_qianyu"),
+            mk_op("pogranichnik"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(mifu_af.ok, "{:?}", mifu_af.error);
+    assert!(
+        mifu_af.tiers[1].charge_repeat_count >= 2,
+        "phys_mifu_argent_flow_crush Standard must segment charge rounds >= 2, got {}",
+        mifu_af.tiers[1].charge_repeat_count
+    );
+
+    let arc_main = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("arcane"),
+            mk_op("perlica"),
+            mk_op("gilberta"),
+            mk_op("liino"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(arc_main.ok, "{:?}", arc_main.error);
+    assert!(
+        arc_main.tiers[0].charge_repeat_count >= 2 && !arc_main.tiers[0].has_tail_variation,
+        "natural_arcane_main Easy must synthesize an isomorphic periodic loop, got ctrl={} repeats={} var={} easy_dps={:.1} std_dps={:.1} cues={:?}",
+        arc_main.tiers[0].main_control_operator_id,
+        arc_main.tiers[0].charge_repeat_count,
+        arc_main.tiers[0].has_tail_variation,
+        arc_main.tiers[0].elapsed_dps,
+        arc_main.tiers[1].elapsed_dps,
+        arc_main.tiers[0]
+            .cues
+            .iter()
+            .map(|c| (
+                c.program_index,
+                c.slot,
+                c.action,
+                &c.form_id,
+                c.section,
+                c.loop_round
+            ))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        arc_main.tiers[1].charge_repeat_count >= 2,
+        "natural_arcane_main Standard must segment charge rounds >= 2"
+    );
+
+    let zfy_arc = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("zhuang_fangyi"),
+            mk_op("perlica"),
+            mk_op("arclight"),
+            mk_op("arcane"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(zfy_arc.ok, "{:?}", zfy_arc.error);
+    assert!(
+        zfy_arc.tiers[0].charge_repeat_count >= 2
+            && !zfy_arc.tiers[0].has_tail_variation
+            && zfy_arc.tiers[0].button_press_count <= zfy_arc.tiers[1].button_press_count,
+        "pulse_zhuang_fangyi_arclight Easy must synthesize a compact isomorphic periodic loop: easy(rep={}, var={}, btn={}, dps={:.1}) vs std(rep={}, var={}, btn={}, dps={:.1}) cues={:?}",
+        zfy_arc.tiers[0].charge_repeat_count,
+        zfy_arc.tiers[0].has_tail_variation,
+        zfy_arc.tiers[0].button_press_count,
+        zfy_arc.tiers[0].elapsed_dps,
+        zfy_arc.tiers[1].charge_repeat_count,
+        zfy_arc.tiers[1].has_tail_variation,
+        zfy_arc.tiers[1].button_press_count,
+        zfy_arc.tiers[1].elapsed_dps,
+        zfy_arc.tiers[0]
+            .cues
+            .iter()
+            .map(|c| (
+                c.program_index,
+                c.slot,
+                c.action,
+                &c.form_id,
+                c.section,
+                c.loop_round
+            ))
+            .collect::<Vec<_>>(),
+    );
+
+    // 4. Periodic Easy loops on dual-core / long-buff electric & hybrid teams and clean Standard
+    //    burst endings on freeze / honey teams.
+    for (label, ops, scope) in [
+        (
+            "pulse_argent_flow_hyper_thunder",
+            ["argent_flow", "perlica", "liino", "arcane"],
+            GearScope::KeepWeapons,
+        ),
+        (
+            "pulse_argent_flow_avywenna_dual",
+            ["argent_flow", "avywenna", "arclight", "liino"],
+            GearScope::KeepWeapons,
+        ),
+        (
+            "pulse_avywenna_spear",
+            ["avywenna", "arclight", "perlica", "antal"],
+            GearScope::KeepWeapons,
+        ),
+        (
+            "hybrid_rossi_dual_combo",
+            ["rossi", "camille", "antal", "perlica"],
+            GearScope::WeaponsAndEquips,
+        ),
+    ] {
+        let solved = combat::solve(&CombatSolveRequest {
+            squad: ops.into_iter().map(mk_op).collect(),
+            target: default_target(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: scope,
+            pinned_main_control: None,
+            auto_consumables: false,
+            pinned_program: None,
+            derived_policies: Vec::new(),
+        });
+        assert!(solved.ok, "{label}: {:?}", solved.error);
+        let easy = &solved.tiers[0];
+        assert!(
+            easy.charge_repeat_count >= 2 && !easy.has_tail_variation,
+            "{label} ({scope:?}) Easy must synthesize an isomorphic periodic loop, got repeats={} var={} btn={}",
+            easy.charge_repeat_count,
+            easy.has_tail_variation,
+            easy.button_press_count,
+        );
+    }
+
+    let yvonne_freeze = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("yvonne"),
+            mk_op("tangtang"),
+            mk_op("xaihi"),
+            mk_op("arcane"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(yvonne_freeze.ok, "{:?}", yvonne_freeze.error);
+    assert_eq!(
+        yvonne_freeze.tiers[1].cues.last().map(|c| c.action),
+        Some(InstructionActionKind::UltimateP2),
+        "cryst_yvonne_freeze Standard must close cleanly on arcane_ult_p2 without trailing yvonne:battle",
+    );
+
+    let kay_honey = combat::solve(&CombatSolveRequest {
+        squad: vec![
+            mk_op("kay"),
+            mk_op("gilberta"),
+            mk_op("fluorite"),
+            mk_op("liino"),
+        ],
+        target: default_target(),
+        scenario: ScenarioMode::Sustained,
+        timed_seconds: 0.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        auto_consumables: false,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(kay_honey.ok, "{:?}", kay_honey.error);
+    assert_ne!(
+        kay_honey.tiers[1].cues.last().map(|c| c.action),
+        Some(InstructionActionKind::Battle),
+        "natural_kay_carry_honey Standard must not end on trailing gilberta:battle filler",
+    );
+}
+
+#[test]
+fn pinned_tangtang_multi_target_si_tangtang_arcane_liino_closes_arcane_ult_p2_and_links_parents() {
+    let mut two_targets = default_target();
+    two_targets.target_count = 2;
+
+    for scope in [GearScope::KeepWeapons, GearScope::WeaponsAndEquips] {
+        let solved = combat::solve(&CombatSolveRequest {
+            squad: vec![
+                mk_op("si"),
+                mk_op("tangtang"),
+                mk_op("arcane"),
+                mk_op("liino"),
+            ],
+            target: two_targets.clone(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: scope,
+            pinned_main_control: Some("chr_0027_tangtang".to_string()),
+            auto_consumables: false,
+            pinned_program: None,
+            derived_policies: Vec::new(),
+        });
+        assert!(solved.ok, "{scope:?}: {:?}", solved.error);
+
+        for tier in &solved.tiers {
+            assert!(tier.feasible, "{scope:?} {:?} must be feasible", tier.tier);
+            let arcane_ults: Vec<usize> = tier
+                .cues
+                .iter()
+                .filter(|c| {
+                    c.operator_id == "chr_0032_lizhiyan"
+                        && c.blocked_reason.is_none()
+                        && c.action == InstructionActionKind::Ultimate
+                })
+                .map(|c| c.program_index)
+                .collect();
+            let arcane_p2s: Vec<&CueInstructionReport> = tier
+                .cues
+                .iter()
+                .filter(|c| {
+                    c.operator_id == "chr_0032_lizhiyan"
+                        && c.blocked_reason.is_none()
+                        && c.action == InstructionActionKind::UltimateP2
+                })
+                .collect();
+            assert_eq!(
+                arcane_p2s.len(),
+                arcane_ults.len(),
+                "{scope:?} {:?} must close every Arcane Ultimate with UltimateP2 (ults={arcane_ults:?}, cues={:?})",
+                tier.tier,
+                tier.cues
+                    .iter()
+                    .map(|c| format!(
+                        "#{} s{}:{:?}({})",
+                        c.program_index + 1,
+                        c.slot,
+                        c.action,
+                        c.form_id
+                    ))
+                    .collect::<Vec<_>>(),
+            );
+            for p2 in &arcane_p2s {
+                assert!(
+                    p2.coverage_warning.is_none(),
+                    "{scope:?} {:?} arcane_ult_p2 must have clean buff coverage, got {:?}",
+                    tier.tier,
+                    p2.coverage_warning,
+                );
+                let Some(CueLinkageKind::DerivedFollowUp {
+                    parent_program_index: Some(parent_idx),
+                    ..
+                }) = p2.linkage.as_ref()
+                else {
+                    panic!(
+                        "{scope:?} {:?} arcane_ult_p2 missing DerivedFollowUp parent",
+                        tier.tier
+                    );
+                };
+                assert_eq!(
+                    tier.cues[*parent_idx].action,
+                    InstructionActionKind::Ultimate,
+                    "{scope:?} {:?} arcane_ult_p2 parent must be Arcane Ultimate, got {:?}",
+                    tier.tier,
+                    tier.cues[*parent_idx],
+                );
+            }
+            for close_cue in tier.cues.iter().filter(|c| c.form_id == "si_ink_close") {
+                let Some(CueLinkageKind::DerivedFollowUp {
+                    parent_program_index: Some(parent_idx),
+                    ..
+                }) = close_cue.linkage.as_ref()
+                else {
+                    panic!("si_ink_close missing DerivedFollowUp parent");
+                };
+                assert_eq!(
+                    tier.cues[*parent_idx].form_id, "si_ink_open",
+                    "si_ink_close parent must be si_ink_open even when si:combo intervenes",
+                );
+            }
+        }
+        assert!(
+            solved.tiers[1].elapsed_dps > 86_000.0,
+            "{scope:?} Standard DPS should reflect closed arcane_ult_p2, got {}",
+            solved.tiers[1].elapsed_dps,
+        );
+        assert!(
+            solved.tiers[0].elapsed_dps <= solved.tiers[1].elapsed_dps + 1e-6
+                && solved.tiers[1].elapsed_dps <= solved.tiers[2].elapsed_dps + 1e-6,
+            "{scope:?} tiers must be monotonically ordered: Easy={:.0} Standard={:.0} Limit={:.0}",
+            solved.tiers[0].elapsed_dps,
+            solved.tiers[1].elapsed_dps,
+            solved.tiers[2].elapsed_dps,
+        );
+    }
+}

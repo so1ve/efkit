@@ -180,6 +180,7 @@ impl OperatorKit for Kit {
         hunt.form_aliases = &["hunt"];
         hunt.variant_key = Some("camille_hunt");
         hunt.derived_policy_key = Some("camille_hunt");
+        hunt.followup_parent_action = Some(InstructionActionKind::Ultimate);
         hunt.ergonomics_cost = 12;
         if hunt_live {
             hunt.followup_window = Some((

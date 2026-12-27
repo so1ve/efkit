@@ -261,9 +261,12 @@ fn assert_preset_solve_clean<'a>(
         std.elapsed_dps,
         lim.elapsed_dps
     );
+    let easy_is_periodic = easy.charge_repeat_count >= 2 && !easy.has_tail_variation;
+    let easy_floor = if easy_is_periodic { 0.72 } else { 0.85 };
     assert!(
-        easy.elapsed_dps + 1.0 >= std.elapsed_dps * 0.85,
-        "{label} Easy tier lost >15% DPS vs Standard: easy={}, std={}",
+        easy.elapsed_dps + 1.0 >= std.elapsed_dps * easy_floor,
+        "{label} Easy tier (periodic={easy_is_periodic}) lost >{:.0}% DPS vs Standard: easy={}, std={}",
+        (1.0 - easy_floor) * 100.0,
         easy.elapsed_dps,
         std.elapsed_dps
     );

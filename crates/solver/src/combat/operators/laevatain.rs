@@ -255,6 +255,7 @@ impl OperatorKit for Kit {
         if in_ult || state.molten >= 4 {
             battle.icon_kind = "battle_sub1";
         }
+        battle.is_armed_payoff = state.molten >= 4;
         battle.cue_hint_key = if state.molten >= 4 {
             "max_molten_slash"
         } else {

@@ -222,6 +222,7 @@ impl OperatorKit for Kit {
         c2.starts_combo_cd_ms = None;
         c2.variant_key = Some("rossi_combo_p2");
         c2.derived_policy_key = Some("rossi_combo_p2");
+        c2.followup_parent_action = Some(InstructionActionKind::Combo);
         c2.ergonomics_cost = 14;
         c2.cue_hint_key = "combo_p2_2_break";
         c2.visual_tag = "break";

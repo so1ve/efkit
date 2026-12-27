@@ -155,6 +155,7 @@ impl OperatorKit for Kit {
             }),
         );
         head.variant_key = Some("purrchena_headbutt");
+        head.followup_parent_action = Some(crate::combat::api::InstructionActionKind::Battle);
         head.icon_kind = "battle_sub1";
         head.elem_hint = Some(Elem::Natural);
         if active {

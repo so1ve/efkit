@@ -160,6 +160,7 @@ impl OperatorKit for Kit {
             enh.cue_hint_key = "consume_pulse_omni_conduct";
             enh.visual_tag = "conduct";
             enh.elem_hint = Some(Elem::Pulse);
+            enh.followup_parent_action = Some(crate::combat::api::InstructionActionKind::Combo);
             enh.followup_window = Some((
                 "argent_flow_yinlei",
                 Some((state.enhanced_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),

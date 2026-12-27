@@ -205,7 +205,9 @@ impl OperatorKit for Kit {
             Cue::BattleTakeoff,
             view.sp_block(100_000),
         );
-        battle.cue_hint_key = if state.arrows >= 2 || state.ult_rain_charges > 0 {
+        let armed_hint = state.arrows >= 2 || state.ult_rain_charges > 0;
+        battle.is_armed_payoff = state.ult_rain_charges > 0 && state.airborne_shots_left == 0;
+        battle.cue_hint_key = if armed_hint {
             "armed_five_shot"
         } else {
             "five_shot_consume_natural"

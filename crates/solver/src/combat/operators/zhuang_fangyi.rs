@@ -243,6 +243,7 @@ impl OperatorKit for Kit {
         }
         if is_free {
             battle.cue_hint_key = "free_forge_3_swords";
+            battle.followup_parent_action = Some(crate::combat::api::InstructionActionKind::Ultimate);
             battle.followup_window = Some((
                 "zhuang_fangyi_ult",
                 Some((state.ult_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),

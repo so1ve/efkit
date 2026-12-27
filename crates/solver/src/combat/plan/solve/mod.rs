@@ -24,13 +24,13 @@ use crate::par_map;
 
 use self::context::{SolveContext, clear_unlocked_consumables};
 use self::eval::{
-    DeepFinalistJob, FastScreenJob, eval_beam_spec, eval_deep_finalist, eval_fast_screen,
-    eval_pinned_hypothesis, has_high_sp_non_sp_dead_stall, polish_final_winner,
-    try_weapon_upgrade_for_winner,
+    DeepFinalistJob, FastScreenJob, ally_ults_after_primary_count, eval_beam_spec,
+    eval_deep_finalist, eval_fast_screen, eval_pinned_hypothesis, has_high_sp_non_sp_dead_stall,
+    polish_final_winner, try_weapon_upgrade_for_winner,
 };
 use self::finalize::{
-    ALL_TIERS, ProgSigKey, WinningNative, build_final_tier_report, has_coverage_or_slack_penalty,
-    is_clean_report, select_tier_solution,
+    ALL_TIERS, ProgSigKey, WinningNative, build_final_tier_report, is_clean_report,
+    select_tier_solution,
 };
 use self::loadout_opt::{LoadoutPass, LoadoutScore};
 
@@ -300,8 +300,12 @@ fn primary_stance_candidates<'a>(
     }
     screened.iter().filter(move |entry| {
         let hyp = &ctx.hypotheses[entry.hyp_idx];
-        ctx.prepared_hyps[entry.hyp_idx].seed_squad[entry.ctrl_slot as usize].role
-            == ResolvedRole::PrimaryCore
+        let min_ok = screened
+            .first()
+            .is_none_or(|top| !top.clean || entry.rank_val >= top.rank_val * 0.72);
+        min_ok
+            && ctx.prepared_hyps[entry.hyp_idx].seed_squad[entry.ctrl_slot as usize].role
+                == ResolvedRole::PrimaryCore
             && seen.insert((hyp.stances, hyp.roles))
     })
 }
@@ -315,14 +319,26 @@ struct BeamCandidates {
 struct BeamBranch {
     programs: Vec<SynthesizedProgram>,
     easy_stripped_programs: Vec<SynthesizedProgram>,
+    stripped_std_cursor: usize,
     seed_envelopes_run: Vec<[SlotChargeEnvelope; 4]>,
     consumable_envelopes_run: Vec<[SlotChargeEnvelope; 4]>,
+}
+
+type FastScreenCache = FxHashMap<ProgSigKey, (Vec<ProgramInstruction>, f64, bool, bool)>;
+
+#[derive(PartialEq, Eq)]
+struct SlotGearSig {
+    weapon_id: String,
+    equip_ids: [String; 4],
+    tactical_item_id: Option<String>,
+    prebattle_potion_id: Option<String>,
 }
 
 struct TierSearch<'a> {
     beams: &'a BeamCandidates,
     sims_evaluated: u32,
-    fast_screen_cache: FxHashMap<ProgSigKey, (Vec<ProgramInstruction>, f64, bool)>,
+    reusable_screen_cache: Option<&'a FastScreenCache>,
+    fast_screen_cache: FastScreenCache,
     deep_finalist_cache: FxHashMap<ProgSigKey, WinningNative>,
 }
 
@@ -354,15 +370,49 @@ impl BeamCandidates {
             if let Some(easy_branch) = self.branches.get(&bkey) {
                 candidates.extend(&easy_branch.easy_stripped_programs);
             }
-            // Also include clean non-cancel candidates from Standard's beam so Easy preserves >= 90-95%
-            // real DPS under its +9% charge cushion and >= 1.0s slack margin whenever pure 1-round
-            // templates are suboptimal for a squad.
+            let any_isomorphic_easy = ctx.req.scenario == ScenarioMode::Sustained
+                && self.branches.iter().any(|(&(_, _, st), b)| {
+                    st == TierKey::Easy
+                        && b.programs.iter().chain(&b.easy_stripped_programs).any(|c| {
+                            finalize::is_isomorphic_easy_loop(
+                                &c.program,
+                                c.charge_repeat_count,
+                                c.has_tail_variation,
+                            )
+                        })
+                });
+            let any_periodic_easy = any_isomorphic_easy
+                || (ctx.req.scenario == ScenarioMode::Sustained
+                    && self.branches.iter().any(|(&(_, _, st), b)| {
+                        st == TierKey::Easy
+                            && b.programs.iter().chain(&b.easy_stripped_programs).any(|c| {
+                                finalize::is_memorizable_easy_charge(
+                                    &c.program,
+                                    c.charge_repeat_count,
+                                    c.has_tail_variation,
+                                )
+                            })
+                    }));
             let disallowed =
                 disallowed_easy_pool_prep_forms(&prep.seed_squad, &ctx.req.derived_policies);
             let std_st = Self::synth_tier_for(ctx, TierKey::Standard, hyp_idx);
             if let Some(std_cands) = self.branches.get(&(hyp_idx, ctrl_slot, std_st)) {
                 for c in &std_cands.programs {
-                    if (!c.has_zero_sp_cancel || c.preferred_count > 0)
+                    let qualifies = if any_isomorphic_easy {
+                        finalize::is_isomorphic_easy_loop(
+                            &c.program,
+                            c.charge_repeat_count,
+                            c.has_tail_variation,
+                        )
+                    } else {
+                        finalize::is_memorizable_easy_charge(
+                            &c.program,
+                            c.charge_repeat_count,
+                            c.has_tail_variation,
+                        )
+                    };
+                    if (!any_periodic_easy || qualifies || c.preferred_count > 0)
+                        && (!c.has_zero_sp_cancel || c.preferred_count > 0)
                         && !program_has_disallowed_easy_pool_prep(
                             &prep.seed_squad,
                             &c.program,
@@ -373,15 +423,37 @@ impl BeamCandidates {
                     }
                 }
             }
+            if any_isomorphic_easy {
+                candidates.retain(|c| {
+                    c.preferred_count > 0
+                        || finalize::is_isomorphic_easy_loop(
+                            &c.program,
+                            c.charge_repeat_count,
+                            c.has_tail_variation,
+                        )
+                });
+            } else if any_periodic_easy {
+                candidates.retain(|c| {
+                    c.preferred_count > 0
+                        || finalize::is_memorizable_easy_charge(
+                            &c.program,
+                            c.charge_repeat_count,
+                            c.has_tail_variation,
+                        )
+                });
+            }
         }
         if tier == TierKey::Limit
-            && prep.has_zsp_cancel
+            && (prep.has_zsp_cancel || ctx.req.scenario == ScenarioMode::Sustained)
             && let Some(std_cands) = self.branches.get(&(hyp_idx, ctrl_slot, TierKey::Standard))
         {
             candidates.extend(&std_cands.programs);
         }
         if matches!(tier, TierKey::Standard | TierKey::Limit)
             && ctx.req.scenario == ScenarioMode::Sustained
+            && (prep.seed_squad.len() == 1
+                || (ctx.req.gear_scope != GearScope::LockedOnly
+                    && prep.seed_squad[ctrl_slot as usize].role != ResolvedRole::PureSupport))
             && let Some(easy_cands) = self.branches.get(&(hyp_idx, ctrl_slot, TierKey::Easy))
         {
             candidates.extend(&easy_cands.programs);
@@ -394,9 +466,17 @@ impl BeamCandidates {
         candidates
     }
 
-    fn ensure_beams_for_tiers(&mut self, ctx: &SolveContext<'_>, fixed: Option<&SolveContext<'_>>) {
+    fn ensure_beams_for_tiers(
+        &mut self,
+        ctx: &SolveContext<'_>,
+        fixed: Option<(&SolveContext<'_>, &[WinningNative])>,
+    ) {
         let mut specs = Vec::new();
         let mut seen = FxHashSet::default();
+        let has_natural_hyp = ctx
+            .prepared_hyps
+            .iter()
+            .any(|p| !p.has_promoted_subcore && !p.ctrl_candidates.is_empty());
         for tier in ALL_TIERS {
             for (hyp_idx, prep) in ctx.prepared_hyps.iter().enumerate() {
                 for &ctrl_slot in &prep.ctrl_candidates {
@@ -406,8 +486,60 @@ impl BeamCandidates {
                         continue;
                     }
                     let extending = fixed.is_some() && self.branches.contains_key(&bkey);
+                    let is_auto_pure_support_ctrl = ctx.req.gear_scope != GearScope::LockedOnly
+                        && ctx.req.pinned_main_control.is_none()
+                        && prep.seed_squad.len() > 1
+                        && prep.seed_squad[ctrl_slot as usize].role == ResolvedRole::PureSupport;
+                    if is_auto_pure_support_ctrl
+                        && (fixed.is_some() || (prep.has_promoted_subcore && has_natural_hyp))
+                    {
+                        continue;
+                    }
+                    if ctx.req.pinned_main_control.is_none()
+                        && prep.seed_squad.len() > 1
+                        && let Some((_, base_winners)) = fixed
+                    {
+                        if prep.has_promoted_subcore
+                            && has_natural_hyp
+                            && (synth_tier == TierKey::Easy
+                                || prep.seed_squad[ctrl_slot as usize].role
+                                    != ResolvedRole::PrimaryCore)
+                        {
+                            continue;
+                        }
+                        if synth_tier == TierKey::Easy {
+                            let is_base_easy_ctrl = base_winners
+                                .first()
+                                .is_some_and(|w| w.ctrl_slot == ctrl_slot);
+                            if prep.seed_squad[ctrl_slot as usize].role != ResolvedRole::PrimaryCore
+                                && !is_base_easy_ctrl
+                            {
+                                continue;
+                            }
+                        }
+                        let has_rejected_auto_subcore_stance = !base_winners.is_empty()
+                            && prep
+                                .seed_squad
+                                .iter()
+                                .any(|s| s.role == ResolvedRole::PrimaryCore)
+                            && prep.seed_squad.iter().any(|s| {
+                                let fslot = s.slot as usize;
+                                s.role == ResolvedRole::SubCore
+                                    && ctx.req.squad[fslot].role_intent == RoleIntent::Auto
+                                    && ctx.squad_template.slots[fslot]
+                                        .as_ref()
+                                        .is_some_and(|t| t.kits_by_stance.len() > 1)
+                                    && !base_winners.iter().any(|w| {
+                                        ctx.hypotheses[w.hyp_idx].stances[fslot]
+                                            == ctx.hypotheses[hyp_idx].stances[fslot]
+                                    })
+                            });
+                        if has_rejected_auto_subcore_stance {
+                            continue;
+                        }
+                    }
                     if extending
-                        && fixed.is_some_and(|base| {
+                        && fixed.is_some_and(|(base, _)| {
                             let prev = &base.prepared_hyps[hyp_idx];
                             prep.envelopes == prev.envelopes
                                 || ctx.req.scenario == ScenarioMode::HotBurst
@@ -418,8 +550,11 @@ impl BeamCandidates {
                     let branch = self.branches.entry(bkey).or_default();
                     let mut envelopes = Vec::new();
                     // Also explore loops that close without borrowing charge
-                    // from a weapon swap or a consumable.
-                    let run_seed_envelope = !extending
+                    // from a weapon swap or a consumable. Easy already partitions
+                    // zero-charge self-funded templates in one pass and does not
+                    // consume envelope slope overrides during template search.
+                    let run_seed_envelope = fixed.is_none()
+                        && synth_tier != TierKey::Easy
                         && ctx.req.scenario == ScenarioMode::Sustained
                         && ((prep.has_promoted_subcore && !ctx.req.auto_consumables)
                             || ((ctx.req.gear_scope == GearScope::LockedOnly
@@ -432,6 +567,8 @@ impl BeamCandidates {
                                     .zip(prep.seed_envelopes)
                                     .any(|(a, b)| a.max_eff > b.max_eff + 1e-4)));
                     let promoted_subcore_env = (prep.has_promoted_subcore
+                        && (fixed.is_none() || !has_natural_hyp)
+                        && synth_tier != TierKey::Easy
                         && ctx.req.scenario == ScenarioMode::Sustained
                         && !ctx.req.auto_consumables
                         && ctx.req.gear_scope != GearScope::LockedOnly)
@@ -507,10 +644,17 @@ impl BeamCandidates {
             }
             let std_st = Self::synth_tier_for(ctx, TierKey::Standard, hyp_idx);
             for &ctrl_slot in &prep.ctrl_candidates {
-                let Some(std_progs) = self
+                let start_cursor = self
                     .branches
-                    .get(&(hyp_idx, ctrl_slot, std_st))
-                    .map(|b| b.programs.clone())
+                    .get(&(hyp_idx, ctrl_slot, TierKey::Easy))
+                    .map_or(0, |b| b.stripped_std_cursor);
+                let Some((total_std_len, std_progs)) =
+                    self.branches.get(&(hyp_idx, ctrl_slot, std_st)).map(|b| {
+                        (
+                            b.programs.len(),
+                            b.programs.get(start_cursor..).unwrap_or_default().to_vec(),
+                        )
+                    })
                 else {
                     continue;
                 };
@@ -518,6 +662,7 @@ impl BeamCandidates {
                     .branches
                     .entry((hyp_idx, ctrl_slot, TierKey::Easy))
                     .or_default();
+                easy_branch.stripped_std_cursor = total_std_len;
                 for c in std_progs {
                     if (!c.has_zero_sp_cancel || c.preferred_count > 0)
                         && program_has_disallowed_easy_pool_prep(
@@ -606,6 +751,8 @@ impl TierSearch<'_> {
             let mut rank = 0;
             let (top_global, lead_cap, prim_cap) = if ctx.req.auto_consumables {
                 (3, 4, 2)
+            } else if tier == TierKey::Easy {
+                (8, 24, 14)
             } else {
                 (8, 24, 10)
             };
@@ -625,6 +772,10 @@ impl TierSearch<'_> {
                             || (ctrl.role == ResolvedRole::PrimaryCore
                                 && job.beam_score >= top_beam_score * 0.88)
                             || job.beam_score >= top_beam_score * 0.93)
+                } else if tier == TierKey::Easy && ctrl.role != ResolvedRole::PureSupport {
+                    *count <= 2
+                } else if tier == TierKey::Limit && ctx.req.gear_scope == GearScope::LockedOnly {
+                    *count <= 3
                 } else {
                     *count == 1
                 };
@@ -644,12 +795,32 @@ impl TierSearch<'_> {
                 jobs.truncate(6);
             }
         }
+        if let Some(reusable) = self.reusable_screen_cache {
+            jobs.retain(|job| {
+                if let Some(cached) = reusable.get(&job.skey)
+                    && cached.3
+                {
+                    self.fast_screen_cache
+                        .entry(job.skey.clone())
+                        .or_insert_with(|| cached.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            if jobs.is_empty() {
+                return;
+            }
+        }
         let outcomes = par_map(&jobs, |job| eval_fast_screen(ctx, job));
         for out in outcomes {
             self.sims_evaluated += out.sims;
-            self.fast_screen_cache
-                .entry(out.skey)
-                .or_insert((out.program, out.score, out.clean));
+            self.fast_screen_cache.entry(out.skey).or_insert((
+                out.program,
+                out.score,
+                out.clean,
+                out.reusable_across_weapons,
+            ));
         }
     }
 
@@ -675,7 +846,8 @@ impl TierSearch<'_> {
                         ctrl_slot,
                         program: cand.program.clone(),
                     };
-                    let Some((ad_prog, ad_dps, clean)) = self.fast_screen_cache.get(&skey) else {
+                    let Some((ad_prog, ad_dps, clean, _)) = self.fast_screen_cache.get(&skey)
+                    else {
                         continue;
                     };
                     let ad_dps = *ad_dps;
@@ -699,12 +871,57 @@ impl TierSearch<'_> {
                         ad_dps * (1.0 + 0.14 * explicit_sub_ults as f64),
                         cand.preferred_count,
                     );
+                    let memorizable = finalize::is_memorizable_easy_charge(
+                        ad_prog,
+                        cand.charge_repeat_count,
+                        cand.has_tail_variation,
+                    );
+                    let isomorphic = finalize::is_isomorphic_easy_loop(
+                        ad_prog,
+                        cand.charge_repeat_count,
+                        cand.has_tail_variation,
+                    );
                     let rank_val = match tier {
                         TierKey::Easy => {
-                            ranked_dps * if cand.has_tail_variation { 0.975 } else { 1.0 }
-                                - (ad_prog.len() as f64) * 35.0
+                            let mut mult =
+                                if req.scenario == ScenarioMode::Sustained && !memorizable {
+                                    0.82
+                                } else if req.scenario == ScenarioMode::Sustained && !isomorphic {
+                                    0.94
+                                } else {
+                                    1.0
+                                };
+                            if req.scenario == ScenarioMode::Sustained {
+                                let has_core = prep
+                                    .seed_squad
+                                    .iter()
+                                    .any(|s| s.role != ResolvedRole::PureSupport);
+                                if has_core
+                                    && req.pinned_main_control.is_none()
+                                    && prep.seed_squad[ctrl_slot as usize].role
+                                        == ResolvedRole::PureSupport
+                                {
+                                    mult *= 0.82;
+                                }
+                                let uncast_sub = prep
+                                    .seed_squad
+                                    .iter()
+                                    .filter(|s| {
+                                        (s.role == ResolvedRole::SubCore
+                                            || s.kit.build_profile().can_flex_to_core)
+                                            && !ad_prog.iter().any(|p| {
+                                                p.slot == s.slot
+                                                    && p.action == InstructionActionKind::Ultimate
+                                            })
+                                    })
+                                    .count();
+                                if uncast_sub > 0 {
+                                    mult *= 0.90_f64.powi(uncast_sub as i32);
+                                }
+                            }
+                            ranked_dps * mult - (ad_prog.len() as f64) * 45.0
                         }
-                        TierKey::Standard => ranked_dps - (ad_prog.len() as f64) * 12.0,
+                        TierKey::Standard => ranked_dps - (ad_prog.len() as f64) * 18.0,
                         TierKey::Limit => ranked_dps,
                     };
                     global_screened.push(ScreenedCandidate {
@@ -751,6 +968,8 @@ impl TierSearch<'_> {
             };
         let fin_cap = if ctx.req.auto_consumables {
             1
+        } else if tier == TierKey::Easy && ctx.req.scenario == ScenarioMode::Sustained {
+            4
         } else if close_race {
             3
         } else {
@@ -772,11 +991,12 @@ impl TierSearch<'_> {
 
         loop {
             let mut candidates = Vec::new();
-            // If the first finalists cannot provide a clean solution, compare
-            // additional routes in pairs until a clean winner emerges.
-            let recovering = best_native
-                .as_ref()
-                .is_some_and(|w| !is_clean_report(&w.report));
+            // If the first finalists cannot provide a clean, warning-free solution,
+            // compare up to one additional pair of routes so a clean winner can emerge.
+            let recovering = best_native.as_ref().is_some_and(|w| {
+                !is_clean_report(&w.report)
+                    || w.report.cues.iter().any(|c| c.coverage_warning.is_some())
+            });
             while cursor < order.len() {
                 let entry = order[cursor];
                 if !recovering
@@ -785,8 +1005,8 @@ impl TierSearch<'_> {
                 {
                     break;
                 }
-                if recovering && ctx.req.auto_consumables {
-                    let max_recovery_fin = if entry.clean {
+                if recovering {
+                    let max_recovery_fin = if ctx.req.auto_consumables && entry.clean {
                         fin_cap + 4
                     } else {
                         fin_cap + 2
@@ -859,9 +1079,10 @@ impl TierSearch<'_> {
             // Keep that route in the recovery batch alongside a clean screen.
             if !recovering
                 && cursor + 1 < order.len()
-                && best_native
-                    .as_ref()
-                    .is_some_and(|w| !is_clean_report(&w.report))
+                && best_native.as_ref().is_some_and(|w| {
+                    !is_clean_report(&w.report)
+                        || w.report.cues.iter().any(|c| c.coverage_warning.is_some())
+                })
             {
                 order[cursor + 1..].sort_by_key(|entry| !entry.clean);
             }
@@ -1023,22 +1244,22 @@ pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
             fixed_request.gear_scope = GearScope::KeepWeapons;
             let fixed = ctx.keep_weapons(&fixed_request);
             beams.ensure_beams_for_tiers(&fixed, None);
-            let mut incumbent = solve_tiers(&fixed, &beams, &[], &mut sims_evaluated);
+            let mut incumbent = solve_tiers(&fixed, &beams, &[], None, &mut sims_evaluated).0;
             for (candidate, expanded) in incumbent.iter_mut().zip(&winners) {
                 if better_winner(req.scenario, expanded, candidate) {
                     candidate.clone_from(expanded);
                 }
             }
             expanded_beams.clone_from(&beams);
-            expanded_beams.ensure_beams_for_tiers(&ctx, Some(&fixed));
-            solve_tiers(&ctx, &expanded_beams, &incumbent, &mut sims_evaluated)
+            expanded_beams.ensure_beams_for_tiers(&ctx, Some((&fixed, &incumbent)));
+            solve_tiers(&ctx, &expanded_beams, &incumbent, None, &mut sims_evaluated).0
         } else {
             beams.ensure_beams_for_tiers(&ctx, None);
-            solve_tiers(&ctx, &beams, &winners, &mut sims_evaluated)
+            solve_tiers(&ctx, &beams, &winners, None, &mut sims_evaluated).0
         };
         for (idx, candidate) in assisted.into_iter().enumerate() {
             if let Some(base) = winners.get_mut(idx) {
-                if better_winner(req.scenario, &candidate, base) {
+                if better_winner_checked(&ctx, &candidate, base, &mut sims_evaluated) {
                     *base = candidate;
                 }
             } else {
@@ -1154,6 +1375,26 @@ fn better_winner(
     better_report(scenario, &candidate.report, &incumbent.report)
 }
 
+fn better_winner_checked(
+    ctx: &SolveContext<'_>,
+    candidate: &WinningNative,
+    incumbent: &WinningNative,
+    sims_evaluated: &mut u32,
+) -> bool {
+    let cand_unclosed = eval::winner_has_unclosed_energy_locked_p2(ctx, candidate);
+    let inc_unclosed = eval::winner_has_unclosed_energy_locked_p2(ctx, incumbent);
+    if cand_unclosed && !inc_unclosed {
+        return false;
+    }
+    let closes_p2 = !cand_unclosed
+        && inc_unclosed
+        && finalize::is_structurally_valid(ctx.req.scenario, &candidate.report)
+        && candidate.report.feasible;
+    (closes_p2 || better_winner(ctx.req.scenario, candidate, incumbent))
+        && (!eval::winner_has_round2_controller_block(ctx, candidate, sims_evaluated)
+            || eval::winner_has_round2_controller_block(ctx, incumbent, sims_evaluated))
+}
+
 fn enforce_upward_tier_monotonicity(
     ctx: &SolveContext<'_>,
     winners: &mut [WinningNative],
@@ -1163,8 +1404,8 @@ fn enforce_upward_tier_monotonicity(
         return;
     }
     for hi in 1..ALL_TIERS.len() {
-        if better_winner(ctx.req.scenario, &winners[hi - 1], &winners[hi])
-            && let Some(mut carried) = select_tier_solution(
+        if better_winner_checked(ctx, &winners[hi - 1], &winners[hi], sims_evaluated)
+            && let Some(carried) = select_tier_solution(
                 ctx,
                 ALL_TIERS[hi],
                 ALL_TIERS[hi].charge_cushion(),
@@ -1173,9 +1414,22 @@ fn enforce_upward_tier_monotonicity(
                 sims_evaluated,
             )
         {
-            polish_final_winner(ctx, &mut carried, sims_evaluated);
-            if better_winner(ctx.req.scenario, &carried, &winners[hi]) {
-                winners[hi] = carried;
+            let mut polished = carried.clone();
+            polish_final_winner(ctx, &mut polished, sims_evaluated);
+            let carried_r2_bad =
+                eval::winner_has_round2_controller_block(ctx, &carried, sims_evaluated);
+            let polished_r2_bad = carried_r2_bad
+                && eval::winner_has_round2_controller_block(ctx, &polished, sims_evaluated);
+            let best_carry = if (carried_r2_bad && !polished_r2_bad)
+                || ((!carried_r2_bad || polished_r2_bad)
+                    && better_winner(ctx.req.scenario, &polished, &carried))
+            {
+                polished
+            } else {
+                carried
+            };
+            if better_winner_checked(ctx, &best_carry, &winners[hi], sims_evaluated) {
+                winners[hi] = best_carry;
             }
         }
     }
@@ -1239,71 +1493,78 @@ fn adapt_winner_to_simpler_tier(
         },
     );
     *sims_evaluated += 1;
-    if (!is_clean_report(&report)
+    let source_after = ally_ults_after_primary_count(&opt_squad, &source.report.program);
+    if !is_clean_report(&report)
         || report.cues.iter().any(|c| c.coverage_warning.is_some())
-        || program != source.report.program)
-        && let Some(polished_prog) = polish_program_burst_on_squad(&BurstPolishInput {
-            squad: &opt_squad,
-            target: &req.target,
-            scenario: req.scenario,
-            horizon_ms: ctx.horizon_ms,
-            ctrl_slot: source.ctrl_slot,
-            tier: target_tier,
-            derived_policies: &req.derived_policies,
-            existing_program: &report.program,
-            allow_inflight_combo_ult: false,
-        })
-        && polished_prog != report.program
+        || program != source.report.program
     {
-        let mut pol_hyp = hyp.clone();
-        pol_hyp.seed_inputs.clone_from(&opt_inputs);
-        let (pol_inputs, pol_clean_prog, _) = self::loadout_opt::optimize_loadout_for_program(
-            &self::loadout_opt::LoadoutOptRequest {
-                squad_template: &ctx.squad_template,
-                hyp: &pol_hyp,
-                gear_scope: adapt_scope,
-                auto_consumables: req.auto_consumables,
+        let polished_opt = [false, true].into_iter().find_map(|allow_inflight| {
+            polish_program_burst_on_squad(&BurstPolishInput {
+                squad: &opt_squad,
                 target: &req.target,
                 scenario: req.scenario,
                 horizon_ms: ctx.horizon_ms,
-                controller_slot: source.ctrl_slot,
-                raw_program: &polished_prog,
-                charge_cushion: target_tier.charge_cushion(),
-                pass: LoadoutPass::Reoptimize,
-            },
-            sims_evaluated,
-        );
-        let pol_panels = crate::combat::build::panel::compute_squad_panels(&pol_inputs);
-        let pol_squad = ctx
-            .squad_template
-            .instantiate_with_roles(&pol_panels, &hyp.roles);
-        let pol_role_reports = finalize::role_reports_for_squad(&pol_squad, &pol_inputs);
-        let pol_report = crate::combat::report::trace::build_tier_solution_report(
-            crate::combat::report::trace::TierReportInput {
+                ctrl_slot: source.ctrl_slot,
                 tier: target_tier,
-                squad: &pol_squad,
-                incumbent_inputs: &req.squad,
-                chosen_inputs: &pol_inputs,
-                role_reports: &pol_role_reports,
-                target: &req.target,
-                scenario: req.scenario,
-                horizon_combat_ms: ctx.horizon_ms,
-                controller_slot: source.ctrl_slot,
-                program: pol_clean_prog,
-                include_details: false,
-                require_primary_ult_closure: true,
-            },
-        );
-        *sims_evaluated += 1;
-        let base_ok =
-            is_clean_report(&report) && report.cues.iter().all(|c| c.coverage_warning.is_none());
-        let pol_ok = is_clean_report(&pol_report)
-            && pol_report.cues.iter().all(|c| c.coverage_warning.is_none());
-        let base_obj = finalize::tier_objective_score(target_tier, req.scenario, &report);
-        let pol_obj = finalize::tier_objective_score(target_tier, req.scenario, &pol_report);
-        if (pol_ok && !base_ok) || (pol_ok == base_ok && pol_obj > base_obj + 1e-3) {
-            opt_inputs = pol_inputs;
-            report = pol_report;
+                derived_policies: &req.derived_policies,
+                existing_program: &report.program,
+                allow_inflight_combo_ult: allow_inflight,
+            })
+            .filter(|p| {
+                *p != report.program && ally_ults_after_primary_count(&opt_squad, p) <= source_after
+            })
+        });
+        if let Some(polished_prog) = polished_opt {
+            let mut pol_hyp = hyp.clone();
+            pol_hyp.seed_inputs.clone_from(&opt_inputs);
+            let (pol_inputs, pol_clean_prog, _) = self::loadout_opt::optimize_loadout_for_program(
+                &self::loadout_opt::LoadoutOptRequest {
+                    squad_template: &ctx.squad_template,
+                    hyp: &pol_hyp,
+                    gear_scope: adapt_scope,
+                    auto_consumables: req.auto_consumables,
+                    target: &req.target,
+                    scenario: req.scenario,
+                    horizon_ms: ctx.horizon_ms,
+                    controller_slot: source.ctrl_slot,
+                    raw_program: &polished_prog,
+                    charge_cushion: target_tier.charge_cushion(),
+                    pass: LoadoutPass::Reoptimize,
+                },
+                sims_evaluated,
+            );
+            let pol_panels = crate::combat::build::panel::compute_squad_panels(&pol_inputs);
+            let pol_squad = ctx
+                .squad_template
+                .instantiate_with_roles(&pol_panels, &hyp.roles);
+            let pol_role_reports = finalize::role_reports_for_squad(&pol_squad, &pol_inputs);
+            let pol_report = crate::combat::report::trace::build_tier_solution_report(
+                crate::combat::report::trace::TierReportInput {
+                    tier: target_tier,
+                    squad: &pol_squad,
+                    incumbent_inputs: &req.squad,
+                    chosen_inputs: &pol_inputs,
+                    role_reports: &pol_role_reports,
+                    target: &req.target,
+                    scenario: req.scenario,
+                    horizon_combat_ms: ctx.horizon_ms,
+                    controller_slot: source.ctrl_slot,
+                    program: pol_clean_prog,
+                    include_details: false,
+                    require_primary_ult_closure: true,
+                },
+            );
+            *sims_evaluated += 1;
+            let base_ok = is_clean_report(&report)
+                && report.cues.iter().all(|c| c.coverage_warning.is_none());
+            let pol_ok = is_clean_report(&pol_report)
+                && pol_report.cues.iter().all(|c| c.coverage_warning.is_none());
+            let base_obj = finalize::tier_objective_score(target_tier, req.scenario, &report);
+            let pol_obj = finalize::tier_objective_score(target_tier, req.scenario, &pol_report);
+            if (pol_ok && !base_ok) || (pol_ok == base_ok && pol_obj > base_obj + 1e-3) {
+                opt_inputs = pol_inputs;
+                report = pol_report;
+            }
         }
     }
     let obj = finalize::tier_objective_score(target_tier, req.scenario, &report);
@@ -1315,7 +1576,19 @@ fn adapt_winner_to_simpler_tier(
         ctrl_slot: source.ctrl_slot,
         inputs: opt_inputs,
     };
-    polish_final_winner(ctx, &mut adapted, sims_evaluated);
+    if program != source.report.program
+        || !is_clean_report(&adapted.report)
+        || adapted
+            .report
+            .cues
+            .iter()
+            .any(|c| c.coverage_warning.is_some())
+        || eval::winner_has_round2_controller_block(ctx, &adapted, sims_evaluated)
+        || (source.report.tier != target_tier
+            && !eval::report_burst_tail_unconditionally_anchored(&adapted.report))
+    {
+        polish_final_winner(ctx, &mut adapted, sims_evaluated);
+    }
     adapted
 }
 
@@ -1330,13 +1603,14 @@ fn search_rotations(
         fixed_request.gear_scope = GearScope::KeepWeapons;
         let fixed = ctx.keep_weapons(&fixed_request);
         beams.ensure_beams_for_tiers(&fixed, None);
-        let baseline = solve_tiers(&fixed, beams, &[], sims_evaluated);
+        let (baseline, seed_screens) = solve_tiers(&fixed, beams, &[], None, sims_evaluated);
         expanded_beams.clone_from(beams);
-        expanded_beams.ensure_beams_for_tiers(ctx, Some(&fixed));
-        solve_tiers(ctx, expanded_beams, &baseline, sims_evaluated)
+        expanded_beams.ensure_beams_for_tiers(ctx, Some((&fixed, &baseline)));
+        let seed_ref = (!ctx.req.auto_consumables).then_some(seed_screens.as_slice());
+        solve_tiers(ctx, expanded_beams, &baseline, seed_ref, sims_evaluated).0
     } else {
         beams.ensure_beams_for_tiers(ctx, None);
-        solve_tiers(ctx, beams, &[], sims_evaluated)
+        solve_tiers(ctx, beams, &[], None, sims_evaluated).0
     }
 }
 
@@ -1344,15 +1618,19 @@ fn solve_tiers(
     ctx: &SolveContext<'_>,
     beams: &BeamCandidates,
     baseline: &[WinningNative],
+    seed_screens: Option<&[FastScreenCache]>,
     sims_evaluated: &mut u32,
-) -> Vec<WinningNative> {
+) -> (Vec<WinningNative>, Vec<FastScreenCache>) {
     let req = ctx.req;
     // Each tier ranks and adapts its own trajectories. Only the final
     // comparison with simpler tiers needs to run in order.
-    let mut native = par_map(&ALL_TIERS, |&tier| {
+    let tier_indices: [usize; 3] = [0, 1, 2];
+    let native = par_map(&tier_indices, |&t_idx| {
+        let tier = ALL_TIERS[t_idx];
         let mut state = TierSearch {
             beams,
             sims_evaluated: 0,
+            reusable_screen_cache: seed_screens.and_then(|s| s.get(t_idx)),
             fast_screen_cache: FxHashMap::default(),
             deep_finalist_cache: FxHashMap::default(),
         };
@@ -1400,8 +1678,15 @@ fn solve_tiers(
             // Screening uses seed panels and unclosed P2 trajectories. Compare
             // primary-controlled paths in other reachable stances after full
             // finalist adaptation and weapon upgrade (plus UltimateP2 / gear
-            // polish on the winning stance when a non-primary controller led
-            // unpolished screening).
+            // polish when an energy-locked PrimaryCore P2 or unclean candidate
+            // requires post-finalist closure).
+            let primary_has_energy_locked_p2 = ctx.prepared_hyps[winner.hyp_idx]
+                .seed_squad
+                .iter()
+                .any(|s| {
+                    s.role == ResolvedRole::PrimaryCore
+                        && s.ult_charge_profile.self_energy_lock_ms > 0
+                });
             let winner_is_primary = ctx.prepared_hyps[winner.hyp_idx]
                 .seed_squad
                 .get(usize::from(winner.ctrl_slot))
@@ -1428,15 +1713,23 @@ fn solve_tiers(
                             &mut state.sims_evaluated,
                         );
                     }
-                    let mut polished_winner = winner.clone();
-                    polish_final_winner(ctx, &mut polished_winner, &mut state.sims_evaluated);
-                    polish_final_winner(ctx, &mut other, &mut state.sims_evaluated);
+                    let needs_polish_cmp = primary_has_energy_locked_p2
+                        || !is_clean_report(&winner.report)
+                        || !is_clean_report(&other.report);
+                    let cmp_winner = if needs_polish_cmp {
+                        let mut pw = winner.clone();
+                        polish_final_winner(ctx, &mut pw, &mut state.sims_evaluated);
+                        polish_final_winner(ctx, &mut other, &mut state.sims_evaluated);
+                        pw
+                    } else {
+                        winner.clone()
+                    };
                     if is_clean_report(&other.report)
-                        && (!is_clean_report(&polished_winner.report)
+                        && (!is_clean_report(&cmp_winner.report)
                             || finalize::preference_score(other.obj, other.preferred_count)
                                 > finalize::preference_score(
-                                    polished_winner.obj,
-                                    polished_winner.preferred_count,
+                                    cmp_winner.obj,
+                                    cmp_winner.preferred_count,
                                 ))
                     {
                         *winner = other;
@@ -1450,6 +1743,7 @@ fn solve_tiers(
                         .filter(|c| c.hyp_idx != cur_hyp_idx)
                         .cloned()
                         .collect();
+                let mut polished_inc: Option<WinningNative> = None;
                 for candidate in &alt_cands {
                     let Some(mut other) =
                         state.run_deep_finalists(ctx, tier, std::slice::from_ref(candidate))
@@ -1462,100 +1756,92 @@ fn solve_tiers(
                         &mut other,
                         &mut state.sims_evaluated,
                     );
+                    let needs_polish_alt = primary_has_energy_locked_p2
+                        || !is_clean_report(&winner.report)
+                        || !is_clean_report(&other.report);
+                    if needs_polish_alt {
+                        if polished_inc.is_none() {
+                            let mut pw = winner.clone();
+                            polish_final_winner(ctx, &mut pw, &mut state.sims_evaluated);
+                            polished_inc = Some(pw);
+                        }
+                        polish_final_winner(ctx, &mut other, &mut state.sims_evaluated);
+                    }
+                    let cmp_ref = if needs_polish_alt {
+                        polished_inc.as_ref().unwrap_or(&*winner)
+                    } else {
+                        &*winner
+                    };
                     if is_clean_report(&other.report)
-                        && (!is_clean_report(&winner.report)
+                        && (!is_clean_report(&cmp_ref.report)
                             || finalize::preference_score(other.obj, other.preferred_count)
-                                > finalize::preference_score(winner.obj, winner.preferred_count))
+                                > finalize::preference_score(cmp_ref.obj, cmp_ref.preferred_count))
                     {
+                        if needs_polish_alt {
+                            polished_inc = Some(other.clone());
+                        }
                         *winner = other;
                     }
                 }
             }
         }
 
-        (best_native, state.sims_evaluated)
-    });
-    // A polished Standard burst can outperform every shared raw template.
-    // Apply the Easy DPS floor after polishing, using Easy's own reserve.
-    if let (Some(easy), Some(standard)) = (&native[0].0, &native[1].0)
-        && is_clean_report(&standard.report)
-        && (report_primary_metric(req.scenario, &easy.report)
-            < finalize::EASY_DPS_FLOOR * report_primary_metric(req.scenario, &standard.report)
-            || finalize::explicit_subcore_ult_count(&standard.report)
-                > finalize::explicit_subcore_ult_count(&easy.report)
-            || (easy
-                .report
-                .cues
-                .iter()
-                .any(|c| c.coverage_warning.is_some())
-                && standard
-                    .report
-                    .cues
-                    .iter()
-                    .all(|c| c.coverage_warning.is_none())))
-    {
-        let std_panels = crate::combat::build::panel::compute_squad_panels(&standard.inputs);
-        let std_squad = ctx
-            .squad_template
-            .instantiate_with_roles(&std_panels, &ctx.hypotheses[standard.hyp_idx].roles);
-        let disallowed = disallowed_easy_pool_prep_forms(&std_squad, &req.derived_policies);
-        let mut std_for_easy = standard.clone();
-        if program_has_disallowed_easy_pool_prep(
-            &std_squad,
-            &std_for_easy.report.program,
-            &disallowed,
-        ) {
-            std_for_easy.report.program = strip_disallowed_easy_pool_prep(
-                &std_squad,
-                &req.target,
-                req.scenario,
-                ctx.horizon_ms,
-                standard.ctrl_slot,
-                &std_for_easy.report.program,
-                &disallowed,
-            );
-        }
-        if !std_for_easy.report.program.is_empty()
-            && let Some(adapted) = select_tier_solution(
-                ctx,
-                TierKey::Easy,
-                TierKey::Easy.charge_cushion(),
-                None,
-                std::slice::from_ref(&std_for_easy),
-                sims_evaluated,
-            )
-            && is_clean_report(&adapted.report)
-            && adapted
-                .report
-                .cues
-                .iter()
-                .all(|c| c.coverage_warning.is_none())
-            && !has_high_sp_non_sp_dead_stall(&adapted.report)
-            && !program_has_disallowed_easy_pool_prep(
-                &std_squad,
-                &adapted.report.program,
-                &disallowed,
-            )
-            && finalize::preference_score(
-                finalize::tier_selection_metric(TierKey::Easy, req.scenario, &adapted.report),
-                adapted.preferred_count,
-            ) > finalize::preference_score(
-                finalize::tier_selection_metric(TierKey::Easy, req.scenario, &easy.report),
-                easy.preferred_count,
-            )
+        if req.gear_scope != GearScope::LockedOnly
+            && let Some(ref mut winner) = best_native
         {
-            native[0].0 = Some(adapted);
+            if req.gear_scope == GearScope::WeaponsAndEquips
+                && winner
+                    .inputs
+                    .iter()
+                    .zip(&req.squad)
+                    .any(|(a, s)| a.weapon_id != s.weapon_id)
+            {
+                try_weapon_upgrade_for_winner(
+                    ctx,
+                    LoadoutPass::RecheckWeapons,
+                    winner,
+                    &mut state.sims_evaluated,
+                );
+            }
+            polish_final_winner(ctx, winner, &mut state.sims_evaluated);
         }
-    }
+
+        (best_native, state.sims_evaluated, state.fast_screen_cache)
+    });
+    // Reconcile Easy after all tiers have finished gear upgrades and final burst/Ult polish,
+    // so if Easy falls below EASY_DPS_FLOOR, misses an explicit SubCore Ult, or has unrecoverable
+    // warnings, it adapts from the fully polished Standard/Limit winner rather than an unpolished draft.
     let mut winners = Vec::with_capacity(ALL_TIERS.len());
-    for (tier, (mut best, sims)) in ALL_TIERS.into_iter().zip(native) {
+    let mut screen_caches = Vec::with_capacity(ALL_TIERS.len());
+    for (tier, (mut best, sims, screen_cache)) in ALL_TIERS.into_iter().zip(native) {
         *sims_evaluated += sims;
-        if !winners.is_empty()
+        screen_caches.push(screen_cache);
+        if req.gear_scope == GearScope::LockedOnly
+            && !winners.is_empty()
             && let Some(ref mut b) = best
             && !is_clean_report(&b.report)
         {
             polish_final_winner(ctx, b, sims_evaluated);
         }
+        let best_was_prepolished =
+            req.gear_scope != GearScope::LockedOnly || tier == TierKey::Limit;
+        let orig_best_sig = best_was_prepolished
+            .then(|| {
+                best.as_ref().map(|b| {
+                    let gear: Vec<SlotGearSig> = b
+                        .inputs
+                        .iter()
+                        .map(|i| SlotGearSig {
+                            weapon_id: i.weapon_id.clone(),
+                            equip_ids: i.equip_ids.clone(),
+                            tactical_item_id: i.tactical_item_id.clone(),
+                            prebattle_potion_id: i.prebattle_potion_id.clone(),
+                        })
+                        .collect();
+                    (b.hyp_idx, b.ctrl_slot, gear, b.report.program.clone())
+                })
+            })
+            .flatten();
         let Some(mut winner) = select_tier_solution(
             ctx,
             tier,
@@ -1569,46 +1855,71 @@ fn solve_tiers(
         // Keep the full incumbent through shortlist pruning, gear adaptation
         // and cross-tier carry. A wider search must never lower achievable DPS.
         if let Some(fixed) = baseline.get(winners.len())
-            && better_winner(req.scenario, fixed, &winner)
+            && better_winner_checked(ctx, fixed, &winner, sims_evaluated)
         {
             winner = fixed.clone();
         }
-        if req.gear_scope == GearScope::WeaponsAndEquips {
-            try_weapon_upgrade_for_winner(
-                ctx,
-                LoadoutPass::RecheckWeapons,
-                &mut winner,
-                sims_evaluated,
-            );
-        }
-        polish_final_winner(ctx, &mut winner, sims_evaluated);
-        if !winners.is_empty()
-            && let Some(mut carried) = select_tier_solution(
-                ctx,
-                tier,
-                tier.charge_cushion(),
-                Some(winner.clone()),
-                &winners,
-                sims_evaluated,
-            )
-        {
-            let inputs_differ = carried.inputs.iter().zip(&winner.inputs).any(|(a, b)| {
-                a.weapon_id != b.weapon_id
-                    || a.equip_ids != b.equip_ids
-                    || a.tactical_item_id != b.tactical_item_id
-                    || a.prebattle_potion_id != b.prebattle_potion_id
+        let unchanged_from_polished_best =
+            orig_best_sig.as_ref().is_some_and(|(hi, cs, gear, prg)| {
+                *hi == winner.hyp_idx
+                    && *cs == winner.ctrl_slot
+                    && *prg == winner.report.program
+                    && gear.len() == winner.inputs.len()
+                    && gear.iter().zip(&winner.inputs).all(|(g, inp)| {
+                        g.weapon_id == inp.weapon_id
+                            && g.equip_ids == inp.equip_ids
+                            && g.tactical_item_id == inp.tactical_item_id
+                            && g.prebattle_potion_id == inp.prebattle_potion_id
+                    })
             });
-            if carried.report.program != winner.report.program || inputs_differ {
-                polish_final_winner(ctx, &mut carried, sims_evaluated);
+        if !unchanged_from_polished_best {
+            if req.gear_scope == GearScope::WeaponsAndEquips {
+                try_weapon_upgrade_for_winner(
+                    ctx,
+                    LoadoutPass::RecheckWeapons,
+                    &mut winner,
+                    sims_evaluated,
+                );
             }
-            if better_winner(req.scenario, &carried, &winner) {
-                winner = carried;
+            polish_final_winner(ctx, &mut winner, sims_evaluated);
+            if !winners.is_empty()
+                && let Some(mut carried) = select_tier_solution(
+                    ctx,
+                    tier,
+                    tier.charge_cushion(),
+                    Some(winner.clone()),
+                    &winners,
+                    sims_evaluated,
+                )
+            {
+                let unpolished = carried.clone();
+                let inputs_differ = carried.inputs.iter().zip(&winner.inputs).any(|(a, b)| {
+                    a.weapon_id != b.weapon_id
+                        || a.equip_ids != b.equip_ids
+                        || a.tactical_item_id != b.tactical_item_id
+                        || a.prebattle_potion_id != b.prebattle_potion_id
+                });
+                if carried.report.program != winner.report.program || inputs_differ {
+                    polish_final_winner(ctx, &mut carried, sims_evaluated);
+                    let unpolished_anchored =
+                        eval::report_burst_tail_unconditionally_anchored(&unpolished.report);
+                    let carried_anchored =
+                        eval::report_burst_tail_unconditionally_anchored(&carried.report);
+                    if (unpolished_anchored || !carried_anchored)
+                        && better_winner_checked(ctx, &unpolished, &carried, sims_evaluated)
+                    {
+                        carried = unpolished;
+                    }
+                }
+                if better_winner_checked(ctx, &carried, &winner, sims_evaluated) {
+                    winner = carried;
+                }
             }
-        }
-        if let Some(fixed) = baseline.get(winners.len())
-            && better_winner(req.scenario, fixed, &winner)
-        {
-            winner = fixed.clone();
+            if let Some(fixed) = baseline.get(winners.len())
+                && better_winner_checked(ctx, fixed, &winner, sims_evaluated)
+            {
+                winner = fixed.clone();
+            }
         }
         winners.push(winner);
     }
@@ -1622,14 +1933,31 @@ fn solve_tiers(
         let lim_squad = &ctx.prepared_hyps[winners[2].hyp_idx].seed_squad;
         let std_metric = report_primary_metric(req.scenario, &winners[1].report);
         let lim_metric = report_primary_metric(req.scenario, &winners[2].report);
+        let std_has_cov_warn = winners[1]
+            .report
+            .cues
+            .iter()
+            .any(|c| c.coverage_warning.is_some())
+            || eval::winner_has_unclosed_energy_locked_p2(ctx, &winners[1]);
+        let std_cleanly_trimmed_vs_lim =
+            eval::report_burst_tail_unconditionally_anchored(&winners[1].report)
+                && !eval::report_burst_tail_unconditionally_anchored(&winners[2].report);
+        let std_vs_lim_floor = if std_cleanly_trimmed_vs_lim {
+            0.93
+        } else {
+            0.98
+        };
         if is_clean_report(&winners[2].report)
+            && !eval::winner_has_unclosed_energy_locked_p2(ctx, &winners[2])
             && winners[2]
                 .report
                 .cues
                 .iter()
                 .all(|c| c.coverage_warning.is_none())
             && !has_high_sp_non_sp_dead_stall(&winners[2].report)
-            && (!is_clean_report(&winners[1].report) || std_metric < 0.98 * lim_metric)
+            && (!is_clean_report(&winners[1].report)
+                || std_has_cov_warn
+                || std_metric < std_vs_lim_floor * lim_metric)
             && (!ctx.prepared_hyps[winners[2].hyp_idx].has_zsp_cancel
                 || !program_has_disallowed_zsp_cancel(
                     lim_squad,
@@ -1652,6 +1980,7 @@ fn solve_tiers(
             let cur_std_obj =
                 finalize::tier_objective_score(TierKey::Standard, req.scenario, &winners[1].report);
             if is_clean_report(&adapted_std.report)
+                && !eval::winner_has_unclosed_energy_locked_p2(ctx, &adapted_std)
                 && adapted_std
                     .report
                     .cues
@@ -1664,14 +1993,20 @@ fn solve_tiers(
                         &adapted_std.report.program,
                         &req.derived_policies,
                     ))
+                && (!eval::winner_has_round2_controller_block(ctx, &adapted_std, sims_evaluated)
+                    || eval::winner_has_round2_controller_block(ctx, &winners[1], sims_evaluated))
                 && (!is_clean_report(&winners[1].report)
+                    || std_has_cov_warn
                     || (report_primary_metric(req.scenario, &adapted_std.report) > std_metric
-                        && finalize::preference_score(adapted_obj, adapted_std.preferred_count)
-                            > finalize::preference_score(cur_std_obj, winners[1].preferred_count)))
+                        && (finalize::preference_score(adapted_obj, adapted_std.preferred_count)
+                            > finalize::preference_score(cur_std_obj, winners[1].preferred_count)
+                            || (adapted_std.preferred_count >= winners[1].preferred_count
+                                && report_primary_metric(req.scenario, &adapted_std.report)
+                                    >= std_metric * 1.05))))
             {
                 winners[1] = adapted_std;
                 if let Some(fixed) = baseline.get(1)
-                    && better_winner(req.scenario, fixed, &winners[1])
+                    && better_winner_checked(ctx, fixed, &winners[1], sims_evaluated)
                 {
                     winners[1] = fixed.clone();
                 }
@@ -1680,18 +2015,38 @@ fn solve_tiers(
 
         for src_idx in [1usize, 2] {
             if !is_clean_report(&winners[src_idx].report)
+                || eval::winner_has_unclosed_energy_locked_p2(ctx, &winners[src_idx])
                 || (src_idx == 2 && winners[2].report.program == winners[1].report.program)
             {
                 continue;
             }
             let easy_metric = report_primary_metric(req.scenario, &winners[0].report);
             let src_metric = report_primary_metric(req.scenario, &winners[src_idx].report);
-            let easy_below_floor =
-                src_idx == 1 && easy_metric < finalize::EASY_DPS_FLOOR * src_metric;
-            let easy_has_cov_warn =
-                has_coverage_or_slack_penalty(TierKey::Easy, &winners[0].report);
+            let easy_is_iso = finalize::is_isomorphic_easy_loop(
+                &winners[0].report.program,
+                winners[0].report.charge_repeat_count,
+                winners[0].report.has_tail_variation,
+            );
+            let easy_floor = if easy_is_iso {
+                finalize::EASY_PERIODIC_DPS_FLOOR
+            } else {
+                finalize::EASY_DPS_FLOOR
+            };
+            let easy_below_floor = src_idx == 1 && easy_metric < easy_floor * src_metric;
+            let easy_missing_sub_ult = src_idx == 1
+                && finalize::explicit_subcore_ult_count(&winners[1].report)
+                    > finalize::explicit_subcore_ult_count(&winners[0].report);
+            let easy_has_cov_warn = winners[0]
+                .report
+                .cues
+                .iter()
+                .any(|c| c.coverage_warning.is_some())
+                || eval::winner_has_unclosed_energy_locked_p2(ctx, &winners[0]);
             let src_squad = &ctx.prepared_hyps[winners[src_idx].hyp_idx].seed_squad;
-            if (easy_below_floor || easy_has_cov_warn || easy_metric < 0.96 * src_metric)
+            if (easy_below_floor
+                || easy_missing_sub_ult
+                || easy_has_cov_warn
+                || !is_clean_report(&winners[0].report))
                 && (!ctx.prepared_hyps[winners[src_idx].hyp_idx].has_zsp_cancel
                     || !program_has_disallowed_zsp_cancel(
                         src_squad,
@@ -1761,20 +2116,39 @@ fn solve_tiers(
                                 &adapted_easy.report.program,
                                 &req.derived_policies,
                             ))
+                        && (!eval::winner_has_round2_controller_block(
+                            ctx,
+                            &adapted_easy,
+                            sims_evaluated,
+                        ) || eval::winner_has_round2_controller_block(
+                            ctx,
+                            &winners[0],
+                            sims_evaluated,
+                        ))
                         && (!is_clean_report(&winners[0].report)
+                            || easy_has_cov_warn
                             || (adapted_metric > easy_metric
                                 && (easy_below_floor
-                                    || finalize::preference_score(
+                                    || easy_missing_sub_ult
+                                    || ((!finalize::is_isomorphic_easy_loop(
+                                        &winners[0].report.program,
+                                        winners[0].report.charge_repeat_count,
+                                        winners[0].report.has_tail_variation,
+                                    ) || finalize::is_isomorphic_easy_loop(
+                                        &adapted_easy.report.program,
+                                        adapted_easy.report.charge_repeat_count,
+                                        adapted_easy.report.has_tail_variation,
+                                    )) && finalize::preference_score(
                                         adapted_obj,
                                         adapted_easy.preferred_count,
                                     ) > finalize::preference_score(
                                         cur_easy_obj,
                                         winners[0].preferred_count,
-                                    ))))
+                                    )))))
                     {
                         winners[0] = adapted_easy;
                         if let Some(fixed) = baseline.first()
-                            && better_winner(req.scenario, fixed, &winners[0])
+                            && better_winner_checked(ctx, fixed, &winners[0], sims_evaluated)
                         {
                             winners[0] = fixed.clone();
                         }
@@ -1785,5 +2159,5 @@ fn solve_tiers(
         }
     }
     enforce_upward_tier_monotonicity(ctx, &mut winners, sims_evaluated);
-    winners
+    (winners, screen_caches)
 }

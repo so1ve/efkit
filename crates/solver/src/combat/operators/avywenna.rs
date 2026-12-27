@@ -116,7 +116,9 @@ impl OperatorKit for Kit {
             Cue::BattleRecall,
             view.sp_block(100_000),
         );
-        battle.cue_hint_key = if state.active(view.combat_ms) != (0, false) {
+        let active_lances = state.active(view.combat_ms);
+        battle.is_armed_payoff = active_lances.1;
+        battle.cue_hint_key = if active_lances != (0, false) {
             "recall_spears"
         } else {
             "throw_spear"

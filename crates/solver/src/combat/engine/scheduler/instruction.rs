@@ -92,6 +92,7 @@ pub fn make_switch_controller_move_descriptor(
         derived_policy_key: None,
         ergonomics_cost: 6,
         consumes_team_reaction_for_self: false,
+        is_armed_payoff: false,
         waits_for_inflight_damage: false,
         opens_damage_pool: false,
         guards_controller: false,
@@ -104,6 +105,8 @@ pub fn make_switch_controller_move_descriptor(
         opens_final_strike_window: None,
         is_precise_followup: false,
         followup_window: None,
+        followup_parent_action: None,
+        followup_parent_form: None,
         tactical_role: MoveTacticalRole::Normal,
         block,
         cues: InlineCues::empty(),
@@ -155,6 +158,7 @@ pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveD
         derived_policy_key: world.plunge_policy_key(),
         ergonomics_cost: 6,
         consumes_team_reaction_for_self: false,
+        is_armed_payoff: false,
         waits_for_inflight_damage: false,
         opens_damage_pool: false,
         guards_controller: false,
@@ -167,6 +171,8 @@ pub fn make_plunge_move_descriptor(world: &WorldState, slot_idx: usize) -> MoveD
         opens_final_strike_window: None,
         is_precise_followup: false,
         followup_window: None,
+        followup_parent_action: None,
+        followup_parent_form: None,
         tactical_role: MoveTacticalRole::Normal,
         block,
         cues: InlineCues::empty(),
@@ -606,6 +612,7 @@ impl<'a> SimStepper<'a> {
                     operator_id: fb_op
                         .map(|s| s.operator_id.to_string())
                         .unwrap_or_else(|| inst.operator_id.to_owned()),
+                    action: inst.action,
                     action_key: "blocked_horizon".to_string(),
                     variant_key: Some("blocked_horizon".to_string()),
                     form_id: inst.form_id.unwrap_or_default().to_owned(),
@@ -662,6 +669,7 @@ impl<'a> SimStepper<'a> {
                     press_number: None,
                     resolved_slot: inst.slot,
                     operator_id: inst.operator_id.to_owned(),
+                    action: inst.action,
                     action_key: "blocked_missing_operator".to_string(),
                     variant_key: Some("blocked_missing_operator".to_string()),
                     form_id: String::new(),
@@ -1157,6 +1165,7 @@ impl<'a> SimStepper<'a> {
                 press_number: Some(self.button_press_count),
                 resolved_slot: squad[slot_idx].slot,
                 operator_id: squad[slot_idx].operator_id.to_string(),
+                action: inst.action,
                 action_key: fallback_key.to_string(),
                 variant_key: None,
                 form_id: inst.form_id.unwrap_or_default().to_owned(),
@@ -1561,12 +1570,26 @@ impl<'a> SimStepper<'a> {
                     && mv.tactical_role == MoveTacticalRole::ChainContinuation)
             {
                 let my_fslot = squad[slot_idx].slot;
+                let expected_parent_action = mv.followup_parent_action.or_else(|| {
+                    (mv.action == InstructionActionKind::UltimateP2)
+                        .then_some(InstructionActionKind::Ultimate)
+                });
                 let parent_program_index = trace
                     .cue_records
                     .iter()
                     .enumerate()
                     .rev()
-                    .find(|(_, r)| r.resolved_slot == my_fslot && r.blocked_reason.is_none())
+                    .find(|(_, r)| {
+                        r.resolved_slot == my_fslot
+                            && r.blocked_reason.is_none()
+                            && expected_parent_action.is_none_or(|pa| r.action == pa)
+                            && mv.followup_parent_form.is_none_or(|pf| r.form_id == pf)
+                    })
+                    .or_else(|| {
+                        trace.cue_records.iter().enumerate().rev().find(|(_, r)| {
+                            r.resolved_slot == my_fslot && r.blocked_reason.is_none()
+                        })
+                    })
                     .map(|(i, _)| i);
                 let (win_key, win_rem) = mv.followup_window.unwrap_or((mv.form_id, None));
                 Some(CueLinkageKind::DerivedFollowUp {
@@ -1675,6 +1698,7 @@ impl<'a> SimStepper<'a> {
                 press_number: Some(self.button_press_count),
                 resolved_slot: squad[slot_idx].slot,
                 operator_id: squad[slot_idx].operator_id.to_string(),
+                action: mv.action,
                 action_key: mv.action_key.to_string(),
                 variant_key: mv.variant_key.map(str::to_string),
                 form_id: mv.form_id.to_string(),

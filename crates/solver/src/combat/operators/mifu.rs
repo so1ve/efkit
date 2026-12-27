@@ -210,6 +210,7 @@ impl OperatorKit for Kit {
             },
         );
         s2.variant_key = Some("mifu_s2");
+        s2.followup_parent_action = Some(InstructionActionKind::Battle);
         s2.icon_kind = "battle_sub1";
         s2.derived_policy_key = Some(chain_policy);
         s2.ergonomics_cost = 6;
@@ -245,6 +246,8 @@ impl OperatorKit for Kit {
             },
         );
         s3.variant_key = Some("mifu_s3");
+        s3.followup_parent_action = Some(InstructionActionKind::Battle);
+        s3.followup_parent_form = Some("mifu_s2");
         s3.icon_kind = "battle_sub2";
         s3.tactical_role = MoveTacticalRole::ChainContinuation;
         s3.derived_policy_key = Some(chain_policy);

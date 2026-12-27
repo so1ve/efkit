@@ -1,8 +1,8 @@
 use crate::combat::api::{
     ActorActionSpan, BuffCoverageSpan, ChainStageSpan, CinematicSpan, ControllerSpanKind,
     ControllerSpanReport, CueLinkageKind, CueWaitKind, DamageBreakdownReport, DamageWindowEnd,
-    Elem, EnemyBadgeEntry, HitTickReport, HudKeyframe, MoveBlockReason, StanceWindowSpan,
-    TacticalItemTriggerReport,
+    Elem, EnemyBadgeEntry, HitTickReport, HudKeyframe, InstructionActionKind, MoveBlockReason,
+    StanceWindowSpan, TacticalItemTriggerReport,
 };
 use crate::combat::equipment::SlotDamageSensitivity;
 use crate::combat::operators::StanceMetadata;
@@ -45,6 +45,7 @@ pub struct ExecutedCueRecord {
     pub press_number: Option<u32>,
     pub resolved_slot: u8,
     pub operator_id: String,
+    pub action: InstructionActionKind,
     pub action_key: String,
     pub variant_key: Option<String>,
     pub form_id: String,

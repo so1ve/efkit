@@ -233,6 +233,7 @@ impl OperatorKit for Kit {
             det.icon_kind = "battle_sub1";
             det.cue_hint_key = "detonate_prison_sp";
             det.derived_policy_key = Some("arcane_prison_detonate");
+            det.followup_parent_action = Some(InstructionActionKind::Combo);
             det.ergonomics_cost = 12;
             det.consumes_team_reaction_for_self =
                 !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
@@ -281,6 +282,7 @@ impl OperatorKit for Kit {
             det.icon_kind = "battle_sub1";
             det.cue_hint_key = "detonate_prison_sp";
             det.derived_policy_key = Some("arcane_prison_detonate");
+            det.followup_parent_action = Some(InstructionActionKind::Combo);
             det.ergonomics_cost = 12;
             det.consumes_team_reaction_for_self =
                 !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
@@ -357,6 +359,7 @@ impl OperatorKit for Kit {
             p2_block,
         );
         p2.action = InstructionActionKind::UltimateP2;
+        p2.followup_parent_action = Some(InstructionActionKind::Ultimate);
         p2.icon_kind = "ult_sub";
         p2.spends_ult_energy = false;
         p2.starts_ult_cd_ms = None;

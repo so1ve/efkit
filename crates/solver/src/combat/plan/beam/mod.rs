@@ -7,7 +7,7 @@ mod state;
 pub use self::burst::{BurstPolishInput, polish_program_burst_on_squad};
 pub(super) use self::state::{
     BURST_LEAD_IN_MIN_PRIMARY_PROGRESS, MAX_INFLIGHT_PROBE_MS, has_unclosed_energy_locked_p2,
-    primary_core_max_progress, sustained_controller_closed,
+    primary_core_max_progress, resegment_unsplit_sustained_charge, sustained_controller_closed,
 };
 pub use self::state::{SlotChargeEnvelope, SynthesizedProgram, squad_has_zero_sp_cancel_toggle};
 
@@ -271,10 +271,60 @@ fn sanitize_candidate_inner(
             }
             return (program, sim);
         }
+        let has_blocked_ready_p2 =
+            program
+                .iter()
+                .zip(sim.executed_mask.iter())
+                .any(|(inst, &ok)| {
+                    !ok && inst.action == crate::combat::api::InstructionActionKind::UltimateP2
+                        && inst.cue == crate::combat::api::CueConditionKind::OnReady
+                });
         let mut filtered = Vec::with_capacity(program.len());
-        for (inst, &ok) in program.into_iter().zip(sim.executed_mask.iter()) {
-            if ok {
-                filtered.push(inst);
+        if has_blocked_ready_p2 {
+            let mut probe_st = SimStepper::new(squad, target, scenario, horizon_ms, ctrl_slot);
+            let mut mscratch = crate::combat::operators::MoveList {
+                items: Vec::with_capacity(8),
+            };
+            for (mut inst, &ok) in program.into_iter().zip(sim.executed_mask.iter()) {
+                if ok {
+                    let _ = probe_st.step_instruction(filtered.len(), &inst, &mut mscratch);
+                    filtered.push(inst);
+                } else if inst.action == crate::combat::api::InstructionActionKind::UltimateP2
+                    && inst.cue == crate::combat::api::CueConditionKind::OnReady
+                    && let Some(si) = crate::combat::operators::resolve_instruction_slot(
+                        squad,
+                        inst.slot,
+                        &inst.operator_id,
+                        |s| s.slot,
+                        |s| s.operator_id,
+                    )
+                {
+                    probe_st.describe_slot_moves(si, false, &mut mscratch);
+                    if let Some(rem) = mscratch.items.iter().find_map(|m| {
+                        (m.action == crate::combat::api::InstructionActionKind::UltimateP2)
+                            .then_some(m.block)
+                            .flatten()
+                            .and_then(|b| match b {
+                                crate::combat::operators::MoveBlock::NeedsFinalStrikes {
+                                    remaining,
+                                    ..
+                                } if remaining <= 2 => Some(remaining.max(1)),
+                                _ => None,
+                            })
+                    }) {
+                        inst.cue = crate::combat::api::CueConditionKind::AfterFinalStrike;
+                        inst.cue_value = rem;
+                        if probe_st.step_instruction(filtered.len(), &inst, &mut mscratch) {
+                            filtered.push(inst);
+                        }
+                    }
+                }
+            }
+        } else {
+            for (inst, &ok) in program.into_iter().zip(sim.executed_mask.iter()) {
+                if ok {
+                    filtered.push(inst);
+                }
             }
         }
         if filtered.is_empty() {

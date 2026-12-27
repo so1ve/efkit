@@ -16,6 +16,7 @@ use super::context::SolveContext;
 use super::loadout_opt::{LoadoutOptRequest, LoadoutPass, optimize_loadout_for_program};
 
 pub(super) const EASY_DPS_FLOOR: f64 = 0.85;
+pub(super) const EASY_PERIODIC_DPS_FLOOR: f64 = 0.72;
 pub(super) const ALL_TIERS: [TierKey; 3] = [TierKey::Easy, TierKey::Standard, TierKey::Limit];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -72,12 +73,6 @@ pub(super) fn is_clean_report(rep: &TierSolutionReport) -> bool {
             .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error))
 }
 
-pub(super) fn has_coverage_or_slack_penalty(tier: TierKey, rep: &TierSolutionReport) -> bool {
-    let req_margin = tier.safety_margin_ms() as u32;
-    rep.tightest_slack_ms.is_some_and(|ms| ms < req_margin)
-        || rep.cues.iter().any(|c| c.coverage_warning.is_some())
-}
-
 pub(super) fn explicit_subcore_ult_count(report: &TierSolutionReport) -> usize {
     report
         .resolved_roles
@@ -103,6 +98,139 @@ pub(super) fn tier_selection_metric(
     } else {
         base * (1.0 + 0.14 * explicit_subcore_ult_count(report) as f64)
     }
+}
+
+pub(super) fn is_prefix_isomorphic_charge_loop(program: &[ProgramInstruction]) -> bool {
+    if program
+        .iter()
+        .any(|p| p.section == crate::combat::api::SectionKind::ChargeTail)
+    {
+        return false;
+    }
+    let charge: Vec<&ProgramInstruction> = program
+        .iter()
+        .filter(|p| p.section == crate::combat::api::SectionKind::ChargeLoop && p.loop_round >= 1)
+        .collect();
+    let Some(max_round) = charge.last().map(|p| p.loop_round).filter(|&r| r >= 2) else {
+        return false;
+    };
+    let same_step = |a: &ProgramInstruction, b: &ProgramInstruction| {
+        a.slot == b.slot
+            && a.operator_id == b.operator_id
+            && a.action == b.action
+            && a.form_id == b.form_id
+    };
+    let r1: Vec<&ProgramInstruction> = charge
+        .iter()
+        .copied()
+        .filter(|p| p.loop_round == 1)
+        .collect();
+    if r1.is_empty() {
+        return false;
+    }
+    for r in 2..max_round {
+        let rk: Vec<&ProgramInstruction> = charge
+            .iter()
+            .copied()
+            .filter(|p| p.loop_round == r)
+            .collect();
+        if rk.len() != r1.len() || !rk.iter().zip(&r1).all(|(a, b)| same_step(a, b)) {
+            return false;
+        }
+    }
+    let rlast_all: Vec<&ProgramInstruction> = charge
+        .iter()
+        .copied()
+        .filter(|p| p.loop_round == max_round)
+        .collect();
+    if !rlast_all
+        .iter()
+        .any(|p| p.action == crate::combat::api::InstructionActionKind::Ultimate)
+    {
+        return false;
+    }
+    let rlast: Vec<&ProgramInstruction> = rlast_all
+        .into_iter()
+        .filter(|p| p.action != crate::combat::api::InstructionActionKind::Ultimate)
+        .collect();
+    !rlast.is_empty()
+        && rlast.len() <= r1.len()
+        && rlast.len() * 2 >= r1.len()
+        && rlast.iter().zip(&r1).all(|(a, b)| same_step(a, b))
+}
+
+fn has_strictly_isomorphic_charge_rounds(program: &[ProgramInstruction]) -> bool {
+    if program
+        .iter()
+        .any(|p| p.section == crate::combat::api::SectionKind::ChargeTail)
+    {
+        return false;
+    }
+    let charge: Vec<&ProgramInstruction> = program
+        .iter()
+        .filter(|p| p.section == crate::combat::api::SectionKind::ChargeLoop && p.loop_round >= 1)
+        .collect();
+    let Some(max_round) = charge.last().map(|p| p.loop_round).filter(|&r| r >= 2) else {
+        return false;
+    };
+    let same_step = |a: &ProgramInstruction, b: &ProgramInstruction| {
+        a.slot == b.slot
+            && a.operator_id == b.operator_id
+            && a.action == b.action
+            && a.form_id == b.form_id
+    };
+    let r1: Vec<&ProgramInstruction> = charge
+        .iter()
+        .copied()
+        .filter(|p| p.loop_round == 1)
+        .collect();
+    if r1.is_empty() {
+        return false;
+    }
+    (2..=max_round).all(|r| {
+        let rk: Vec<&ProgramInstruction> = charge
+            .iter()
+            .copied()
+            .filter(|p| p.loop_round == r)
+            .collect();
+        rk.len() == r1.len() && rk.iter().zip(&r1).all(|(a, b)| same_step(a, b))
+    })
+}
+
+pub(super) fn is_isomorphic_easy_loop(
+    program: &[ProgramInstruction],
+    charge_repeat_count: u8,
+    has_tail_variation: bool,
+) -> bool {
+    (charge_repeat_count >= 2 && !has_tail_variation)
+        || has_strictly_isomorphic_charge_rounds(program)
+}
+
+pub(super) fn is_memorizable_easy_charge(
+    program: &[ProgramInstruction],
+    charge_repeat_count: u8,
+    has_tail_variation: bool,
+) -> bool {
+    if is_isomorphic_easy_loop(program, charge_repeat_count, has_tail_variation) {
+        return true;
+    }
+    if charge_repeat_count >= 2 && is_prefix_isomorphic_charge_loop(program) {
+        return true;
+    }
+    if !has_tail_variation && charge_repeat_count <= 1 {
+        let charge_steps = program
+            .iter()
+            .filter(|p| {
+                matches!(
+                    p.section,
+                    crate::combat::api::SectionKind::ChargeLoop
+                        | crate::combat::api::SectionKind::ChargeTail
+                )
+            })
+            .count();
+        return charge_steps <= 8;
+    }
+    false
 }
 
 pub(super) fn tier_objective_score(
@@ -152,16 +280,111 @@ pub(super) fn tier_objective_score(
     {
         score *= 0.12;
     }
+    if scenario == ScenarioMode::Sustained {
+        let mut seen_primary_ult = false;
+        let mut unconsumed_post_primary_link_ults = 0i32;
+        for (idx, cue) in report.cues.iter().enumerate() {
+            if cue.section != crate::combat::api::SectionKind::BurstPayoff
+                || cue.action != crate::combat::api::InstructionActionKind::Ultimate
+                || cue.blocked_reason.is_some()
+            {
+                continue;
+            }
+            let role = report
+                .resolved_roles
+                .iter()
+                .find(|r| r.slot == cue.slot)
+                .map(|r| r.resolved);
+            if role == Some(ResolvedRole::PrimaryCore) {
+                seen_primary_ult = true;
+            } else if seen_primary_ult
+                && role == Some(ResolvedRole::PureSupport)
+                && cue.sp_delta <= 0.0
+                && cue.active_stance_owner_slot.is_none()
+                && (cue.grants_link
+                    || report.multi_lane.buff_spans.iter().any(|b| {
+                        b.owner_slot == Some(cue.slot)
+                            && b.damage_window_end.is_some()
+                            && b.start_combat_ms >= cue.press_combat_ms
+                            && b.start_combat_ms <= cue.release_combat_ms.saturating_add(500)
+                    }))
+                && !report.cues[idx + 1..].iter().any(|later| {
+                    later.blocked_reason.is_none()
+                        && ((later.slot == cue.slot
+                            && later.action
+                                == crate::combat::api::InstructionActionKind::UltimateP2)
+                            || ((matches!(
+                                later.action,
+                                crate::combat::api::InstructionActionKind::Ultimate
+                                    | crate::combat::api::InstructionActionKind::UltimateP2
+                                    | crate::combat::api::InstructionActionKind::Plunge
+                            ) || (later.action
+                                == crate::combat::api::InstructionActionKind::Battle
+                                && later.active_stance_owner_slot.is_some()))
+                                && report.resolved_roles.iter().any(|r| {
+                                    r.slot == later.slot && r.resolved != ResolvedRole::PureSupport
+                                })))
+                })
+            {
+                unconsumed_post_primary_link_ults += 1;
+            }
+        }
+        if unconsumed_post_primary_link_ults > 0 {
+            score *= 0.90_f64.powi(unconsumed_post_primary_link_ults);
+        }
+    }
     score *= reserve_factor(&report.charge_by_slot, tier.charge_cushion());
     match tier {
         TierKey::Easy => {
-            if report.has_tail_variation {
-                score *= 0.975;
+            if scenario == ScenarioMode::Sustained {
+                let has_core_slot = report
+                    .resolved_roles
+                    .iter()
+                    .any(|r| r.resolved != ResolvedRole::PureSupport);
+                let ctrl_is_pure_support = has_core_slot
+                    && report
+                        .resolved_roles
+                        .iter()
+                        .find(|r| r.slot == report.main_control_slot)
+                        .is_some_and(|r| {
+                            r.resolved == ResolvedRole::PureSupport
+                                && r.intent != RoleIntent::PrimaryCore
+                        });
+                if ctrl_is_pure_support {
+                    score *= 0.82;
+                }
+                let uncast_subcores = report
+                    .resolved_roles
+                    .iter()
+                    .filter(|r| {
+                        r.resolved == ResolvedRole::SubCore
+                            && !report
+                                .by_operator
+                                .iter()
+                                .any(|o| o.slot == r.slot && o.ult_casts > 0)
+                    })
+                    .count();
+                if uncast_subcores > 0 {
+                    score *= 0.90_f64.powi(uncast_subcores as i32);
+                }
+                if !is_memorizable_easy_charge(
+                    &report.program,
+                    report.charge_repeat_count,
+                    report.has_tail_variation,
+                ) {
+                    score *= 0.82;
+                } else if !is_isomorphic_easy_loop(
+                    &report.program,
+                    report.charge_repeat_count,
+                    report.has_tail_variation,
+                ) {
+                    score *= 0.94;
+                }
             }
-            score -= (report.button_press_count as f64) * 35.0;
+            score -= (report.button_press_count as f64) * 45.0;
         }
         TierKey::Standard => {
-            score -= (report.button_press_count as f64) * 12.0;
+            score -= (report.button_press_count as f64) * 18.0;
         }
         TierKey::Limit => {}
     }
@@ -261,7 +484,15 @@ pub(super) fn select_tier_solution(
 
         let cand_reopt = eval_cand(reopt_inputs, reopt_prog);
         let floor = if tier == TierKey::Easy {
-            EASY_DPS_FLOOR
+            if is_isomorphic_easy_loop(
+                &cand_reopt.2.program,
+                cand_reopt.2.charge_repeat_count,
+                cand_reopt.2.has_tail_variation,
+            ) {
+                EASY_PERIODIC_DPS_FLOOR
+            } else {
+                EASY_DPS_FLOOR
+            }
         } else {
             1.0
         };
@@ -295,6 +526,7 @@ pub(super) fn select_tier_solution(
             let cur_sel = tier_selection_metric(tier, req.scenario, cur_rep);
             let cur_metric = report_primary_metric(req.scenario, cur_rep);
             let upward_monotonic_carry = tier != TierKey::Easy
+                && (!cur_clean || cand_clean)
                 && cand_valid
                 && (!cur_valid || cand_metric > cur_metric + 1e-6);
             upward_monotonic_carry
@@ -332,6 +564,15 @@ pub(super) fn build_final_tier_report(
         .squad_template
         .instantiate_with_roles(&opt_panels, &hyp.roles);
     let opt_role_reports = role_reports_for_squad(&opt_squad, &win.inputs);
+    let mut final_prog = win.report.program.clone();
+    if req.scenario == ScenarioMode::Sustained {
+        let charge_end = final_prog
+            .partition_point(|p| p.section != crate::combat::api::SectionKind::BurstPayoff);
+        crate::combat::plan::beam::resegment_unsplit_sustained_charge(
+            &mut final_prog[..charge_end],
+            &opt_squad,
+        );
+    }
     build_tier_solution_report(TierReportInput {
         tier: win.report.tier,
         squad: &opt_squad,
@@ -342,7 +583,7 @@ pub(super) fn build_final_tier_report(
         scenario: req.scenario,
         horizon_combat_ms: ctx.horizon_ms,
         controller_slot: win.ctrl_slot,
-        program: win.report.program.clone(),
+        program: final_prog,
         include_details: true,
         require_primary_ult_closure: true,
     })

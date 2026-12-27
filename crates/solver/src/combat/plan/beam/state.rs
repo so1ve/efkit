@@ -866,7 +866,9 @@ pub(super) fn step_wasted_link_penalty(
     }
 }
 
-pub(super) fn squad_opening_setup_priorities(squad: &[SquadSlotStatic]) -> [Option<u8>; 4] {
+pub(in crate::combat::plan) fn squad_opening_setup_priorities(
+    squad: &[SquadSlotStatic],
+) -> [Option<u8>; 4] {
     let slot0_elem = squad
         .iter()
         .find(|s| s.slot == 0)
@@ -915,7 +917,11 @@ pub(super) fn missing_opening_setup_with_priority(
                         .slot(idx)
                         .is_none_or(|sw| sw.actor_busy_until_ms <= now)
             } else {
-                mv.block.is_none() || matches!(mv.block, Some(MoveBlock::InsufficientSp { .. }))
+                mv.block.is_none()
+                    || matches!(
+                        mv.block,
+                        Some(MoveBlock::InsufficientSp { .. } | MoveBlock::ActorBusy { .. })
+                    )
             };
             if ready && best.is_none_or(|(bp, _, _, _)| priority < bp) {
                 best = Some((priority, idx, mv.action, mv.form_id));
@@ -1248,13 +1254,25 @@ pub(super) fn prune_pareto_trajectories(
     let mut out: Vec<CompletedTrajectory> = Vec::with_capacity(cap.min(list.len()));
     let mut clean_top: Vec<CompletedTrajectory> = Vec::with_capacity(2);
 
+    let push_if_new = |cand: CompletedTrajectory, out: &mut Vec<CompletedTrajectory>| {
+        let dup = out.iter().any(|x| {
+            x.steps.len() == cand.steps.len()
+                && (x.eval_score - cand.eval_score).abs() < 1e-4
+                && x.charge_profile_bucket == cand.charge_profile_bucket
+                && x.ult_cast_count == cand.ult_cast_count
+        });
+        if !dup {
+            out.push(cand);
+        }
+    };
+
     for item in list {
         if out.len() < 3 {
-            out.push(item.clone());
+            push_if_new(item.clone(), &mut out);
         }
         if is_clean_no_cancel(&item) {
             if clean_top.len() < 2 {
-                clean_top.push(item.clone());
+                push_if_new(item.clone(), &mut clean_top);
             }
             best_clean_by_ult_cnt
                 .entry(item.ult_cast_count)
@@ -1267,18 +1285,6 @@ pub(super) fn prune_pareto_trajectories(
             .entry((item.ult_cast_count, item.charge_profile_bucket))
             .or_insert(item);
     }
-
-    let push_if_new = |cand: CompletedTrajectory, out: &mut Vec<CompletedTrajectory>| {
-        let dup = out.iter().any(|x| {
-            x.steps.len() == cand.steps.len()
-                && (x.eval_score - cand.eval_score).abs() < 1e-4
-                && x.charge_profile_bucket == cand.charge_profile_bucket
-                && x.ult_cast_count == cand.ult_cast_count
-        });
-        if !dup {
-            out.push(cand);
-        }
-    };
 
     for ct in clean_top {
         if out.len() >= cap {
@@ -1413,17 +1419,52 @@ pub(super) fn finalize_synthesized_programs(
 }
 
 /// Keep template rounds and split free-form charge only at recurring moves.
-fn charge_rounds(steps: &[RawActionStep], priorities: &[Option<u8>; 4]) -> Vec<u8> {
-    if steps.is_empty() || steps.last().is_some_and(|s| s.template_round != 0) {
-        return steps.iter().map(|s| s.template_round).collect();
+fn charge_rounds(steps: &[RawActionStep], priorities: &[Option<u8>; 4]) -> (usize, Vec<u8>) {
+    if steps.is_empty() {
+        return (0, Vec::new());
     }
     let base = |s: &RawActionStep| s.action == InstructionActionKind::Battle && s.form_id.is_none();
-    let prelude = steps
+    let explicit_opener = steps
+        .iter()
+        .take_while(|s| s.section == SectionKind::Opener)
+        .count();
+    if explicit_opener > 0 || steps.last().is_some_and(|s| s.template_round != 0) {
+        let rounds = steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                if i < explicit_opener {
+                    0
+                } else {
+                    s.template_round.max(1)
+                }
+            })
+            .collect();
+        return (explicit_opener, rounds);
+    }
+    let raw_prelude = steps
         .iter()
         .take_while(|s| base(s) && priorities[s.slot_idx as usize] == Some(1))
         .count();
+    // Treat persistent priority-1 stance openers as a one-time pre-loop Opener
+    // whenever those slots do not recast their base Battle later in the charge body.
+    let opener_len = (0..raw_prelude)
+        .rev()
+        .map(|idx| idx + 1)
+        .find(|&len| {
+            steps[..len].iter().all(|op| {
+                !steps[len..]
+                    .iter()
+                    .any(|later| base(later) && later.slot_idx == op.slot_idx)
+            })
+        })
+        .unwrap_or(0);
+    let prelude = raw_prelude;
     let body = &steps[prelude..];
     let mut rounds = vec![1; steps.len()];
+    for r in &mut rounds[..opener_len] {
+        *r = 0;
+    }
     for len in 1..=body.len() / 2 {
         if body.len().is_multiple_of(len)
             && body[len..].iter().zip(body).all(|(a, b)| a.same_move(b))
@@ -1431,7 +1472,7 @@ fn charge_rounds(steps: &[RawActionStep], priorities: &[Option<u8>; 4]) -> Vec<u
             for (i, round) in rounds[prelude..].iter_mut().enumerate() {
                 *round = (i / len + 1) as u8;
             }
-            return rounds;
+            return (opener_len, rounds);
         }
     }
     let mut base_casts = [0; 4];
@@ -1456,12 +1497,106 @@ fn charge_rounds(steps: &[RawActionStep], priorities: &[Option<u8>; 4]) -> Vec<u
             }
             rounds[i] = round;
         }
+    } else if body.len() >= 10
+        && let Some(first_high) = body
+            .iter()
+            .find(|s| base(s) && base_casts[s.slot_idx as usize] >= 5)
+    {
+        let anchor_slot = first_high.slot_idx;
+        let stride = (base_casts[anchor_slot as usize] as usize)
+            .div_ceil(3)
+            .max(2);
+        let mut anchor_seen = 0usize;
+        let mut start = prelude;
+        let mut round = 1u8;
+        for (i, s) in steps.iter().enumerate().skip(prelude) {
+            if base(s) && s.slot_idx == anchor_slot {
+                if anchor_seen > 0
+                    && anchor_seen.is_multiple_of(stride)
+                    && i - start >= 4
+                    && steps.len() - i >= 3
+                {
+                    round = round.saturating_add(1);
+                    start = i;
+                }
+                anchor_seen += 1;
+            }
+            rounds[i] = round;
+        }
     }
-    rounds
+    (opener_len, rounds)
+}
+
+pub(in crate::combat::plan) fn resegment_unsplit_sustained_charge(
+    charge_slice: &mut [ProgramInstruction],
+    squad: &[SquadSlotStatic],
+) {
+    if charge_slice.len() < 10
+        || squad.is_empty()
+        || charge_slice
+            .iter()
+            .any(|p| p.section == SectionKind::ChargeTail || p.loop_round >= 2)
+    {
+        return;
+    }
+    let existing_opener = charge_slice
+        .iter()
+        .take_while(|p| p.section == SectionKind::Opener)
+        .count();
+    let priorities = squad_opening_setup_priorities(squad);
+    let raw_steps: Vec<RawActionStep> = charge_slice
+        .iter()
+        .map(|inst| {
+            let slot_idx = crate::combat::operators::resolve_instruction_slot(
+                squad,
+                inst.slot,
+                &inst.operator_id,
+                |s| s.slot,
+                |s| s.operator_id,
+            )
+            .unwrap_or(0) as u8;
+            let form_opt = inst.form_id.as_deref().and_then(|f| {
+                if matches!(f, "" | "battle" | "combo" | "ult") {
+                    None
+                } else {
+                    Some("derived")
+                }
+            });
+            RawActionStep {
+                slot_idx,
+                action: inst.action,
+                form_id: form_opt,
+                cue: inst.cue,
+                cue_value: inst.cue_value,
+                hold_kind: inst.hold_kind,
+                hold_ms: inst.hold_ms,
+                press_combat_ms: 0,
+                section: SectionKind::ChargeLoop,
+                once_policy: None,
+                template_round: 0,
+                preferred_policy: None,
+            }
+        })
+        .collect();
+    let (inferred_opener, rounds) = charge_rounds(&raw_steps, &priorities);
+    let opener_len = existing_opener.max(inferred_opener);
+    let max_round = rounds.iter().copied().max().unwrap_or(1);
+    if max_round <= 1 && opener_len == existing_opener {
+        return;
+    }
+    for (idx, (inst, r)) in charge_slice.iter_mut().zip(rounds).enumerate() {
+        if idx < opener_len {
+            inst.section = SectionKind::Opener;
+            inst.loop_round = 0;
+        } else {
+            inst.section = SectionKind::ChargeLoop;
+            inst.loop_round = r.max(1);
+        }
+    }
 }
 
 impl RawActionStep {
-    fn same_move(&self, other: &Self) -> bool {
+    pub(super) fn same_move(&self, other: &Self) -> bool {
         self.slot_idx == other.slot_idx
             && self.action == other.action
             && self.form_id == other.form_id
@@ -1487,10 +1622,10 @@ pub(super) fn charge_policies_allow(
     }
     // An additional press can establish a repeated block. Check the same
     // partition that this prefix would receive if selected as a checkpoint.
-    let rounds = if scenario == ScenarioMode::Sustained {
+    let (_, rounds) = if scenario == ScenarioMode::Sustained {
         charge_rounds(steps, priorities)
     } else {
-        vec![1; steps.len()]
+        (0, vec![1; steps.len()])
     };
     for (i, step) in steps.iter().enumerate() {
         if let Some(key) = step.once_policy
@@ -1513,28 +1648,35 @@ fn format_raw_steps_into_program(
     let end = if scenario == ScenarioMode::HotBurst {
         0
     } else {
-        steps.partition_point(|s| s.section == SectionKind::ChargeLoop)
+        steps.partition_point(|s| s.section != SectionKind::BurstPayoff)
     };
     let charge = &steps[..end];
-    let rounds = if scenario == ScenarioMode::Sustained {
+    let (opener_len, rounds) = if scenario == ScenarioMode::Sustained {
         charge_rounds(charge, &squad_opening_setup_priorities(squad))
     } else {
-        vec![1; charge.len()]
+        (0, vec![1; charge.len()])
     };
-    let count = rounds.last().copied().unwrap_or(0);
-    let first_len = rounds.partition_point(|&r| r == 1);
+    let loop_charge = &charge[opener_len..];
+    let loop_rounds = &rounds[opener_len..];
+    let count = loop_rounds.last().copied().unwrap_or(0);
+    let first_len = loop_rounds.partition_point(|&r| r == 1);
     let varied = count > 1
-        && (first_len * count as usize != end
-            || charge.iter().enumerate().any(|(i, a)| {
-                usize::from(rounds[i]) != i / first_len + 1 || !a.same_move(&charge[i % first_len])
+        && (first_len * count as usize != loop_charge.len()
+            || loop_charge.iter().enumerate().any(|(i, a)| {
+                usize::from(loop_rounds[i]) != i / first_len + 1
+                    || !a.same_move(&loop_charge[i % first_len])
             }));
     let program = steps
         .iter()
+        .enumerate()
         .zip(rounds.into_iter().chain(std::iter::repeat(0)))
-        .map(|(s, r)| {
+        .map(|((idx, s), r)| {
             let mut inst = make_program_instruction(squad, s, r);
             if scenario == ScenarioMode::HotBurst {
                 inst.section = SectionKind::BurstPayoff;
+            } else if idx < opener_len {
+                inst.section = SectionKind::Opener;
+                inst.loop_round = 0;
             }
             inst
         })
@@ -1579,11 +1721,11 @@ mod tests {
         for (i, step) in steps.iter_mut().enumerate() {
             step.press_combat_ms = i as u64 * 1_400;
         }
-        assert_eq!(charge_rounds(&steps, &[None; 4]), [1; 8]);
+        assert_eq!(charge_rounds(&steps, &[None; 4]).1, [1; 8]);
 
         // A recast alone at the end does not establish a second round.
         steps[7] = charge_step(Battle, 0);
-        assert_eq!(charge_rounds(&steps, &[None; 4]), [1; 8]);
+        assert_eq!(charge_rounds(&steps, &[None; 4]).1, [1; 8]);
     }
 
     #[test]
@@ -1597,6 +1739,6 @@ mod tests {
             charge_step(Plunge, 0),
             charge_step(Battle, 1),
         ];
-        assert_eq!(charge_rounds(&steps, &[None; 4]), [1, 1, 1, 1, 2, 2, 2]);
+        assert_eq!(charge_rounds(&steps, &[None; 4]).1, [1, 1, 1, 1, 2, 2, 2]);
     }
 }

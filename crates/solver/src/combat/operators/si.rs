@@ -206,6 +206,8 @@ impl OperatorKit for Kit {
         close_soul.icon_kind = "battle_sub1";
         close_soul.cue_hint_key = "early_settle_pool";
         close_soul.tactical_role = MoveTacticalRole::ChainContinuation;
+        close_soul.followup_parent_action = Some(InstructionActionKind::Battle);
+        close_soul.followup_parent_form = Some("si_ink_open");
         close_soul.derived_policy_key = Some("si_ink_soul");
         close_soul.ergonomics_cost = 4;
         close_soul.waits_for_inflight_damage = true;
