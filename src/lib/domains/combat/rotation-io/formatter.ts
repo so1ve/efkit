@@ -6,6 +6,7 @@ import {
 } from "#lib/domains/operators/operators.gen";
 import { resolveOperatorName, TIER_LABELS } from "#lib/i18n/combat-core";
 import { CUE_SUFFIXES } from "./keywords";
+import { deriveCombatPlaybook } from "../playbook";
 import { formatCycleBadge } from "#lib/i18n/combat-reports";
 import type {
   ProgramInstruction,
@@ -88,6 +89,19 @@ export function formatProgramJson(
   }, null, 2);
 }
 
+function sameLoopInstruction(a: ProgramInstruction, b: ProgramInstruction): boolean {
+  return (
+    a.slot === b.slot &&
+    a.operatorId === b.operatorId &&
+    a.action === b.action &&
+    (a.formId ?? undefined) === (b.formId ?? undefined) &&
+    a.cue === b.cue &&
+    a.cueValue === b.cueValue &&
+    (a.holdKind ?? undefined) === (b.holdKind ?? undefined) &&
+    (a.holdMs ?? undefined) === (b.holdMs ?? undefined)
+  );
+}
+
 export function formatProgramBlueprint(
   program: readonly ProgramInstruction[],
   squad: readonly SquadMemberLike[],
@@ -104,23 +118,69 @@ export function formatProgramBlueprint(
         : "常态循环";
   const header = `# efkit 排轴 | 编队: ${squadNames.join(" / ")} | 主控: ${mainControlName} | ${scenarioLabel}`;
 
-  const groups: Array<{ label: string; tokens: string[] }> = [];
+  const rawGroups: Array<{
+    section: ProgramInstruction["section"];
+    loopRound: number;
+    label: string;
+    items: ProgramInstruction[];
+    tokens: string[];
+  }> = [];
   for (const inst of program) {
+    const loopRound =
+      inst.section === "charge_loop" || inst.section === "charge_tail"
+        ? Math.max(1, inst.loopRound)
+        : 0;
     const label =
       inst.section === "burst_payoff"
         ? "爆发轴"
         : inst.section === "opener"
           ? "起手铺垫"
-          : `充能第 ${Math.max(1, inst.loopRound)} 轮${inst.section === "charge_tail" ? "微调" : ""}`;
+          : `充能第 ${loopRound} 轮${inst.section === "charge_tail" ? "微调" : ""}`;
     const token = formatInstructionToken(inst);
-    const last = groups[groups.length - 1];
-    if (last && last.label === label) {
+    const last = rawGroups[rawGroups.length - 1];
+    if (last && last.section === inst.section && last.label === label) {
+      last.items.push(inst);
       last.tokens.push(token);
     } else {
-      groups.push({ label, tokens: [token] });
+      rawGroups.push({
+        section: inst.section,
+        loopRound,
+        label,
+        items: [inst],
+        tokens: [token],
+      });
     }
   }
-  const lines = groups.map((g) => `${g.label}: ${g.tokens.join(" > ")}`);
+
+  const lines: string[] = [];
+  let idx = 0;
+  while (idx < rawGroups.length) {
+    const first = rawGroups[idx]!;
+    if (first.section === "charge_loop" && first.loopRound === 1 && first.items.length > 0) {
+      let end = idx + 1;
+      while (
+        end < rawGroups.length &&
+        rawGroups[end]!.section === "charge_loop" &&
+        rawGroups[end]!.loopRound === end - idx + 1 &&
+        rawGroups[end]!.items.length === first.items.length &&
+        rawGroups[end]!.items.every((inst, k) => sameLoopInstruction(inst, first.items[k]!))
+      ) {
+        end += 1;
+      }
+      const repeatCount = end - idx;
+      const hasMoreChargeRounds =
+        end < rawGroups.length &&
+        (rawGroups[end]!.section === "charge_loop" ||
+          rawGroups[end]!.section === "charge_tail");
+      if (repeatCount >= 2 && !hasMoreChargeRounds) {
+        lines.push(`充能小循环 ×${repeatCount}: ${first.tokens.join(" > ")}`);
+        idx = end;
+        continue;
+      }
+    }
+    lines.push(`${first.label}: ${first.tokens.join(" > ")}`);
+    idx += 1;
+  }
   return [header, ...lines].join("\n");
 }
 
@@ -142,7 +202,10 @@ export function formatSolutionBlueprint(
   );
   const cycleBadge = formatCycleBadge(solution.cycleKind, solution.elapsedMs, solution.combatMs);
   const metaLine = `# 挡位: ${TIER_LABELS[solution.tier]} | ${cycleBadge} | 综合DPS: ${Math.round(solution.elapsedDps)}`;
-  return `${blueprint}\n${metaLine}`;
+  const playbookLines = deriveCombatPlaybook(solution, scenario).map(
+    (rule) => `# ${rule.label}: ${rule.summary}`,
+  );
+  return [blueprint, metaLine, ...playbookLines].join("\n");
 }
 
 export function buildMisalignedSampleBlueprint(

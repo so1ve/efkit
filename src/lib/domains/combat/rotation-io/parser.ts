@@ -364,6 +364,22 @@ export function parseRotationText(
   let detectedScenario: ScenarioMode | undefined;
   let currentSection: SectionKind | undefined;
   let currentRound = 1;
+  let activeLoopRepeat = 1;
+  let activeLoopTemplate: ProgramInstruction[] = [];
+
+  const flushActiveLoop = () => {
+    if (activeLoopTemplate.length === 0) {
+      activeLoopRepeat = 1;
+      return;
+    }
+    for (let r = 1; r <= activeLoopRepeat; r += 1) {
+      for (const inst of activeLoopTemplate) {
+        program.push({ ...inst, section: "charge_loop", loopRound: r });
+      }
+    }
+    activeLoopTemplate = [];
+    activeLoopRepeat = 1;
+  };
 
   const rules = getCatalogSkillRules();
   for (const rawLine of trimmed.split(/\r?\n/)) {
@@ -402,6 +418,8 @@ export function parseRotationText(
     }
 
     let body = line;
+    const miniLoopHeader =
+      /^(?:充能小循环|充能循环|充能轴|充能|小循环)\s*(?:[*xX×])\s*(\d+)\s*[:：|-]\s*(.*)$/i.exec(line);
     const tailHeader = /^充能第\s*(\d+)\s*轮微调\s*[:：|-]\s*(.*)$/.exec(line);
     const chargeHeader =
       /^(?:充能轴?\s*第?\s*(\d+)\s*轮?|第\s*(\d+)\s*轮|轮次\s*(\d+)|R(\d+))\s*[:：|-]\s*(.*)$/i.exec(line);
@@ -411,29 +429,41 @@ export function parseRotationText(
     const genericChargeHeader = /^(?:充能(?:轴|阶段|循环)?|蓄能轴)\s*[:：|-]\s*(.*)$/.exec(line);
     const burstHeader = /^(?:爆发轴|爆发收尾|爆发阶段|爆发期|爆发|Burst)\s*[:：|-]\s*(.*)$/i.exec(line);
 
-    if (tailHeader) {
+    if (miniLoopHeader) {
+      flushActiveLoop();
+      currentSection = "charge_loop";
+      currentRound = 1;
+      activeLoopRepeat = clampInt(miniLoopHeader[1], 1, 255, 1);
+      body = miniLoopHeader[2] ?? "";
+    } else if (tailHeader) {
+      flushActiveLoop();
       currentSection = "charge_tail";
       currentRound = clampInt(tailHeader[1], 1, 255, 1);
       body = tailHeader[2];
     } else if (chargeHeader) {
+      flushActiveLoop();
       const rRaw = chargeHeader[1] || chargeHeader[2] || chargeHeader[3] || chargeHeader[4] || "1";
       currentSection = "charge_loop";
       currentRound = clampInt(rRaw, 1, 255, 1);
       body = chargeHeader[5] ?? "";
     } else if (cnRoundHeader) {
+      flushActiveLoop();
       const mapCn: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4 };
       currentSection = "charge_loop";
       currentRound = mapCn[cnRoundHeader[1] || cnRoundHeader[2] || "一"] ?? 1;
       body = cnRoundHeader[3] ?? "";
     } else if (openerHeader) {
+      flushActiveLoop();
       currentSection = "opener";
       currentRound = 0;
       body = openerHeader[1] ?? "";
     } else if (genericChargeHeader) {
+      flushActiveLoop();
       currentSection = "charge_loop";
       currentRound = 1;
       body = genericChargeHeader[1] ?? "";
     } else if (burstHeader) {
+      flushActiveLoop();
       currentSection = "burst_payoff";
       currentRound = 0;
       body = burstHeader[1] ?? "";
@@ -513,7 +543,7 @@ export function parseRotationText(
         const slotIdx = matchedSlot >= 0 ? matchedSlot : 0;
         const section = currentSection ??
           ((atom.action === "ultimate" || atom.action === "ultimate_p2") ? "burst_payoff" : "charge_loop");
-        program.push({
+        const nextInst: ProgramInstruction = {
           slot: slotIdx,
           operatorId: atom.operatorId,
           action: atom.action,
@@ -524,10 +554,17 @@ export function parseRotationText(
           holdMs: atom.holdMs,
           section,
           loopRound: section === "charge_loop" || section === "charge_tail" ? clampInt(currentRound, 1, 255, 1) : 0,
-        });
+        };
+        if (activeLoopRepeat > 1 && section === "charge_loop") {
+          activeLoopTemplate.push(nextInst);
+        } else {
+          if (activeLoopTemplate.length > 0) flushActiveLoop();
+          program.push(nextInst);
+        }
       }
     }
   }
+  flushActiveLoop();
 
   const mentionedOperators = [...mentioned];
   return {

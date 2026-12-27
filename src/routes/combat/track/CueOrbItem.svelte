@@ -14,6 +14,7 @@
   } from "#lib/domains/combat/catalog";
   import { resolveCueStatusIcon } from "#lib/domains/combat/status-icons";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
+  import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
   import { formatCueActionLabel } from "#lib/i18n/combat-keys";
   import {
     formatChargeUltSummary,
@@ -42,6 +43,8 @@
     activeStance = null,
     fallbackComboTrigger,
     simulGroupRole = null,
+    isReactiveFollowup = false,
+    collapsedRoundProgramIndices,
     onSelect,
     onDrop,
   }: {
@@ -51,6 +54,8 @@
     activeStance?: string | null;
     fallbackComboTrigger?: ComboTriggerKind;
     simulGroupRole?: "start" | "mid" | "end" | null;
+    isReactiveFollowup?: boolean;
+    collapsedRoundProgramIndices?: readonly (readonly number[])[];
     onSelect: (programIndex: number) => void;
     onDrop: (payload: CombatStepDragPayload, target: CueDropTarget) => void;
   } = $props();
@@ -191,6 +196,7 @@
   class={[
     "coi-cell",
     stanceWing && "coi-cell--stance",
+    isReactiveFollowup && !stanceWing && "coi-cell--reactive",
     hasStanceRail && "has-stance-rail",
     simulGroupRole && `is-simul-${simulGroupRole}`,
   ]}
@@ -206,6 +212,7 @@
         position,
         section: cue.section,
         loopRound: cue.loopRound,
+        collapsedRoundProgramIndices,
       }),
   })}
 >
@@ -348,7 +355,7 @@
   {/if}
 
   {#if simulGroupRole === "start"}
-    <span class="coi-simul-lbl" aria-hidden="true">同次触发</span>
+    <span class="coi-simul-lbl" aria-hidden="true">{COMBAT_TRACK_LABELS.simultaneousComboLabel}</span>
   {/if}
 </div>
 
@@ -365,9 +372,33 @@
     user-select: none;
   }
   @media (min-width: 640px) {
-    .coi-cell:not(.coi-cell--stance) {
+    .coi-cell:not(.coi-cell--stance):not(.coi-cell--reactive) {
       width: 5rem;
     }
+  }
+  .coi-cell--reactive {
+    width: 4rem;
+  }
+  @media (min-width: 640px) {
+    .coi-cell--reactive {
+      width: 4.35rem;
+    }
+  }
+  .coi-cell--reactive .coi-orb {
+    width: 2.4rem;
+    height: 2.4rem;
+  }
+  .coi-cell--reactive .coi-orb :global(.coi-sk-img) {
+    width: 1.32rem;
+    height: 1.32rem;
+  }
+  .coi-cell--reactive .coi-top {
+    font-size: 0.58rem;
+    color: var(--ink-muted);
+  }
+  .coi-cell--reactive .coi-lbl {
+    font-size: 0.65rem;
+    font-weight: 600;
   }
   .coi-cell--stance {
     width: 9.875rem;

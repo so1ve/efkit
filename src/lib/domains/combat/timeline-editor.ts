@@ -99,6 +99,7 @@ export interface CueDropTarget {
   position: "before" | "after";
   section: SectionKind;
   loopRound: number;
+  collapsedRoundProgramIndices?: readonly (readonly number[])[];
 }
 
 function resolveSlotByOperatorId(
@@ -203,10 +204,61 @@ export function applyCueTrackDrop(
   nextSelectedIndex: number;
 } | null {
   const list = program.map((x) => ({ ...x }));
+  const collapsedRounds = target.collapsedRoundProgramIndices;
+  const hasValidCollapsedRounds =
+    Boolean(collapsedRounds) &&
+    collapsedRounds!.length >= 2 &&
+    collapsedRounds![0]!.length > 0 &&
+    collapsedRounds!.every(
+      (r) =>
+        r.length === collapsedRounds![0]!.length &&
+        r.every((idx) => idx >= 0 && idx < list.length),
+    );
 
   if (payload.mode === "new") {
     const opId = payload.action === "hold" ? mainControlOperatorId : payload.operatorId;
     const targetOp = resolveSlotByOperatorId(squad, opId);
+    const makeInstFor = (section: SectionKind, loopRound: number) =>
+      makeProgramInstruction(targetOp.slot, targetOp.operatorId, {
+        action: payload.action,
+        ...(payload.formId ? { formId: payload.formId } : {}),
+        cue: payload.action === "hold" ? "immediate" : "on_ready",
+        cueValue: 0,
+        ...(payload.action === "hold"
+          ? {
+              holdKind:
+                payload.waitSeconds === 0
+                  ? ("pool_settle" as const)
+                  : ("custom_duration" as const),
+              holdMs: Math.round((payload.waitSeconds || 1.5) * 1000),
+            }
+          : {}),
+        section,
+        loopRound,
+      });
+
+    if (hasValidCollapsedRounds) {
+      const r0 = collapsedRounds![0]!;
+      const anchorOffset = r0.indexOf(target.anchorProgramIndex);
+      if (anchorOffset >= 0) {
+        for (let rIdx = collapsedRounds!.length - 1; rIdx >= 0; rIdx--) {
+          const round = collapsedRounds![rIdx]!;
+          const roundAnchorIdx = round[anchorOffset]!;
+          const refInst = list[roundAnchorIdx]!;
+          const spliceAt =
+            target.position === "before" ? roundAnchorIdx : roundAnchorIdx + 1;
+          list.splice(spliceAt, 0, makeInstFor(refInst.section, refInst.loopRound));
+        }
+        const nextIdx =
+          target.position === "before" ? r0[anchorOffset]! : r0[anchorOffset]! + 1;
+        return {
+          program: list,
+          label: `拖入「${OPERATOR_META[targetOp.operatorId].name}」动作`,
+          nextSelectedIndex: nextIdx,
+        };
+      }
+    }
+
     let insertAt = list.length;
     if (target.anchorProgramIndex >= 0 && target.anchorProgramIndex < list.length) {
       insertAt =
@@ -214,23 +266,7 @@ export function applyCueTrackDrop(
           ? target.anchorProgramIndex
           : target.anchorProgramIndex + 1;
     }
-    const inst = makeProgramInstruction(targetOp.slot, targetOp.operatorId, {
-      action: payload.action,
-      ...(payload.formId ? { formId: payload.formId } : {}),
-      cue: payload.action === "hold" ? "immediate" : "on_ready",
-      cueValue: 0,
-      ...(payload.action === "hold"
-        ? {
-            holdKind:
-              payload.waitSeconds === 0
-                ? ("pool_settle" as const)
-                : ("custom_duration" as const),
-            holdMs: Math.round((payload.waitSeconds || 1.5) * 1000),
-          }
-        : {}),
-      section: target.section,
-      loopRound: target.loopRound,
-    });
+    const inst = makeInstFor(target.section, target.loopRound);
     list.splice(insertAt, 0, inst);
     return {
       program: list,
@@ -242,6 +278,38 @@ export function applyCueTrackDrop(
   const fromIdx = payload.fromIndex;
   if (fromIdx < 0 || fromIdx >= list.length) return null;
   if (fromIdx === target.anchorProgramIndex) return null;
+
+  if (hasValidCollapsedRounds) {
+    const r0 = collapsedRounds![0]!;
+    const fromOffset = r0.indexOf(fromIdx);
+    const anchorOffset = r0.indexOf(target.anchorProgramIndex);
+    if (fromOffset >= 0 && anchorOffset >= 0) {
+      let adj = anchorOffset;
+      if (fromOffset < anchorOffset) adj -= 1;
+      const insertOffset =
+        target.position === "before"
+          ? Math.max(0, adj)
+          : Math.min(r0.length - 1, adj + 1);
+      if (insertOffset === fromOffset) return null;
+      const movedRef = list[fromIdx]!;
+      for (const round of collapsedRounds!) {
+        const roundSlice = round.map((idx) => ({ ...list[idx]! }));
+        const [movedItem] = roundSlice.splice(fromOffset, 1);
+        roundSlice.splice(insertOffset, 0, movedItem!);
+        for (let j = 0; j < round.length; j++) {
+          list[round[j]!] = roundSlice[j]!;
+        }
+      }
+      const movedOpId =
+        resolveOperatorId(movedRef.operatorId) ?? squad[movedRef.slot]?.operatorId;
+      const movedLabel = movedOpId ? OPERATOR_META[movedOpId].name : movedRef.operatorId;
+      return {
+        program: list,
+        label: `调整「${movedLabel}」按键顺序`,
+        nextSelectedIndex: r0[insertOffset]!,
+      };
+    }
+  }
 
   const [moved] = list.splice(fromIdx, 1);
   let insertAt = list.length;

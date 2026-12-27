@@ -9,9 +9,10 @@
   import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
   import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
   import { useCombatUi } from "../context";
+  import CombatPlaybookStrip from "./CombatPlaybookStrip.svelte";
   import CueRoundRow from "./CueRoundRow.svelte";
   import CueTrackHeader from "./CueTrackHeader.svelte";
-  import { buildTrackRows } from "./track-rows";
+  import { buildCueDisplayRows } from "./track-rows";
 
   const POLICY_OPTIONS: readonly { value: DerivedMovePolicyMode; label: string }[] = [
     { value: "auto", label: DERIVED_POLICY_MODE_LABELS.auto },
@@ -24,6 +25,7 @@
   const store = ui.store;
 
   let showPolicyPopover = $state(false);
+  let expandedSectionKeys = $state<string[]>([]);
 
   const solution = $derived(store.activeSolution);
   const showSolvingBar = $derived(
@@ -36,8 +38,15 @@
     return map;
   });
 
-  const trackRows = $derived(
-    solution ? buildTrackRows(solution.sections, solution.cycleKind) : [],
+  const expandedSet = $derived(new Set(expandedSectionKeys));
+  const displayRows = $derived(
+    solution
+      ? buildCueDisplayRows(solution.sections, solution.cycleKind, {
+          expandedSectionKeys: expandedSet,
+          forceExpandAll: ui.showPalette || store.isCustom,
+          selectedStepIndex: ui.selectedStepIndex,
+        })
+      : [],
   );
   const squadOperatorIds = $derived(store.resolvedSquad.map((s) => s.operatorId));
 
@@ -49,6 +58,14 @@
     const nextIdx = store.dropInstruction(payload, target);
     if (nextIdx != null) ui.selectedStepIndex = nextIdx;
   }
+
+  function handleToggleLoop(sectionKey: string) {
+    if (expandedSectionKeys.includes(sectionKey)) {
+      expandedSectionKeys = expandedSectionKeys.filter((k) => k !== sectionKey);
+    } else {
+      expandedSectionKeys = [...expandedSectionKeys, sectionKey];
+    }
+  }
 </script>
 
 <div class="cct-root">
@@ -59,6 +76,10 @@
   </div>
 
   <CueTrackHeader bind:showPolicyPopover />
+
+  {#if solution && !store.isEmptyDraft}
+    <CombatPlaybookStrip {solution} scenario={store.state.scenario} />
+  {/if}
 
   <div class="cct-body">
     {#if showPolicyPopover && store.derivedPolicyMetas.length > 0}
@@ -91,22 +112,23 @@
 
     {#if store.isEmptyDraft}
       <div class="ef-empty">从下方选择技能，添加第一步</div>
-    {:else if solution && trackRows.length > 0}
+    {:else if solution && displayRows.length > 0}
       <div
         class={["cct-rounds", ((store.isSolving && !store.isCustom) || store.isCustomReplayStale) && "is-stale"]}
         aria-busy={(store.isSolving && !store.isCustom) || store.isCustomReplayStale}
       >
-        {#each trackRows as row, rowIdx (row.key)}
+        {#each displayRows as row, rowIdx (row.key)}
           <CueRoundRow
             {row}
             {cueByProgramIdx}
             {squadOperatorIds}
             resolvedRoles={solution.resolvedRoles}
             panels={solution.panels}
-            tailSpan={rowIdx === trackRows.length - 1 ? solution.tailSpan : undefined}
+            tailSpan={rowIdx === displayRows.length - 1 ? solution.tailSpan : undefined}
             selectedStepIndex={ui.selectedStepIndex}
             onSelectStep={handleSelectStep}
             onDropCue={handleDropCue}
+            onToggleLoop={handleToggleLoop}
           />
         {/each}
       </div>

@@ -1,4 +1,5 @@
 import type { CombatTablesResponse, TierSolutionReport } from "#lib/domains/combat/api.gen";
+import { deriveCombatPlaybook } from "#lib/domains/combat/playbook";
 import { RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS, SKILL_SLOT_LABELS, TIER_LABELS } from "#lib/i18n/combat-core";
 import { formatChargeStatus, formatMasteryExpression, formatSkillMasteryNote, formatWeaponDisplayName } from "#lib/i18n/combat-reports";
 import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
@@ -13,13 +14,29 @@ export function buildTheorycraftMarkdown(opts: {
 }): string {
   const { focusSlot, squad, solution, tables } = opts;
   const focusName = OPERATOR_META[focusSlot.operatorId].name;
+  const scenarioForPlaybook =
+    solution.cycleKind === "hot_burst"
+      ? "hot_burst"
+      : solution.cycleKind === "timed"
+        ? "timed"
+        : "sustained";
+  const playbook = deriveCombatPlaybook(solution, scenarioForPlaybook);
   const lines: string[] = [
     `## ${focusName} 拉表数据 (${TIER_LABELS[solution.tier]} / 实机秒伤 ${formatWan(solution.elapsedDps)}/s)`,
     "",
+  ];
+  if (playbook.length > 0) {
+    lines.push("### 实战打法要点");
+    for (const item of playbook) {
+      lines.push(`- **${item.label}**：${item.summary}`);
+    }
+    lines.push("");
+  }
+  lines.push(
     "### 全队充能阈值",
     "| 干员 | 定位 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 固定返能 | 战术道具回能 | 所需充能 | 当前充能 | 状态 |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
-  ];
+  );
 
   for (let i = 0; i < squad.length; i++) {
     const ch = solution.chargeBySlot.find((c) => c.slot === i);

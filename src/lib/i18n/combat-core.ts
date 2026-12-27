@@ -119,6 +119,25 @@ export const PROGRAM_SECTION_LABELS: Record<SectionKind, string> = {
 export const COMBAT_TRACK_LABELS = {
   timedOutput: "限时输出",
   phases: "阶段",
+  miniChargeLoop: "充能小循环",
+  chargeRound: (roundNo: number) => `充能第 ${roundNo} 轮`,
+  expandRounds: (count: number) => `展开 ${count} 轮`,
+  collapseTemplate: (count: number) => `折叠模板 ×${count}`,
+  perRoundTiming: (roundSec: string, totalSec: string) =>
+    `单轮 ~${roundSec}s（共 ${totalSec}s）`,
+  perRoundSteps: (steps: number, totalSteps?: number) =>
+    totalSteps != null && totalSteps > steps
+      ? `每轮${steps}步 / 共${totalSteps}步`
+      : `每轮${steps}步`,
+  collapsedPressRange: (firstPress: number, lastPress: number) =>
+    `#${firstPress}-#${lastPress}`,
+  causalComboLead: "顺手E",
+  causalDerivedLead: "接派生",
+  causalPlungeLead: "接下落",
+  causalTitle: "主动动作触发的连携或派生动作",
+  simultaneousComboLabel: "同次触发",
+  simultaneousComboTitle: "同次触发并发连携",
+  playbookAriaLabel: "实战打法要点",
 };
 
 export const SCENARIO_LABELS: Record<ScenarioMode, string> = {
