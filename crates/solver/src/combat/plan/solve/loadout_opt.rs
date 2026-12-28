@@ -5,8 +5,9 @@ use crate::combat::api::{
     ScenarioMode, SlotLoadoutInput, StanceId, TargetInput,
 };
 use crate::combat::build::domain::consumables::{
-    best_cdr_potion, best_single_tactical_item, enumerate_prebattle_potion_candidates,
-    enumerate_tactical_item_candidates, is_stat_potion, max_charge_potion,
+    best_cdr_potion, best_single_tactical_item, best_team_tactical_item,
+    enumerate_prebattle_potion_candidates, enumerate_tactical_item_candidates, is_stat_potion,
+    max_charge_potion,
 };
 use crate::combat::build::domain::{
     HillClimbCtx, ShortlistQuery, SlotEquipUniverse, count_charge_pieces, hill_climb_equips_exact,
@@ -16,7 +17,7 @@ use crate::combat::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel, compute_squad_panels,
 };
 use crate::combat::catalog::CATALOG;
-use crate::combat::engine::observers::SimObservers;
+use crate::combat::engine::observers::SensitivitySink;
 use crate::combat::engine::scheduler::{
     SimStepper, SimulationResult, execute_program, execute_program_observed,
 };
@@ -46,6 +47,7 @@ pub(super) enum LoadoutPass {
 }
 
 pub(super) struct LoadoutOptRequest<'a> {
+    pub incumbent_loadout: &'a [SlotLoadoutInput],
     pub squad_template: &'a PreCompiledSquadTemplate,
     pub hyp: &'a TacticalHypothesis,
     pub gear_scope: GearScope,
@@ -83,21 +85,6 @@ fn squad_has_threshold_tactical_item(inputs: &[SlotLoadoutInput]) -> bool {
 fn is_charge_potion(id: Option<&str>) -> bool {
     id.and_then(|id| CATALOG.prebattle_potion_by_id(id))
         .is_some_and(|p| p.ult_charge_eff > 0.0)
-}
-
-fn best_team_tactical_item() -> Option<&'static str> {
-    enumerate_tactical_item_candidates(true)
-        .into_iter()
-        .flatten()
-        .filter_map(|id| CATALOG.tactical_item_by_id(id))
-        .filter(|item| item.is_team)
-        .max_by(|a, b| {
-            (a.energy_ratio * f64::from(a.charges))
-                .total_cmp(&(b.energy_ratio * f64::from(b.charges)))
-                .then_with(|| a.energy_ratio.total_cmp(&b.energy_ratio))
-                .then_with(|| b.id.cmp(&a.id))
-        })
-        .map(|item| item.id.as_str())
 }
 
 fn slot_triggered_team_aura_suit(
@@ -188,7 +175,7 @@ fn probe_program_with_virtual_charge(
     max_effs: [f64; 4],
 ) -> (SimulationResult, [SlotDamageSensitivity; 4]) {
     let mut sens = [SlotDamageSensitivity::default(); 4];
-    let mut observers = SimObservers::with_sensitivity(&mut sens);
+    let mut observers = SensitivitySink(&mut sens);
     let mut stepper = SimStepper::new_observed(
         squad,
         target,
@@ -199,9 +186,7 @@ fn probe_program_with_virtual_charge(
     );
     stepper.world.virtual_max_charge_eff = Some(max_effs);
     let mut exec_mask = Vec::with_capacity(program.len());
-    let mut scratch = MoveList {
-        items: Vec::with_capacity(8),
-    };
+    let mut scratch = MoveList::default();
     for (idx, inst) in program.iter().enumerate() {
         let ok = stepper.step_instruction_observed(idx, inst, &mut scratch, &mut observers);
         exec_mask.push(ok);
@@ -213,7 +198,7 @@ fn probe_program_with_virtual_charge(
 fn scheduled_ults_for(sq: &[SquadSlotStatic], prog: &[ProgramInstruction]) -> [u32; 4] {
     let mut counts = [0u32; 4];
     for inst in prog {
-        if inst.action == InstructionActionKind::Ultimate
+        if inst.is_base_ult()
             && let Some(d_idx) = resolve_instruction_slot(
                 sq,
                 inst.slot,
@@ -328,17 +313,15 @@ fn score_real_sim(
     };
     if complete {
         return Some(LoadoutScore::Complete {
-            damage_rate: if req.auto_consumables {
+            damage_rate: if req.auto_consumables
+                || req.scenario == ScenarioMode::Sustained && req.pass == LoadoutPass::PolishGear
+            {
                 base_metric
             } else {
                 gear_score
             },
             consumable_tie,
-            gear_tie: if req.auto_consumables {
-                gear_score
-            } else {
-                0.0
-            },
+            gear_tie: gear_score,
         });
     }
     Some(LoadoutScore::Incomplete {
@@ -356,6 +339,7 @@ fn score_real_sim(
 struct LoadoutOptCtx<'a> {
     req: &'a LoadoutOptRequest<'a>,
     best_inputs: Vec<SlotLoadoutInput>,
+    incumbent_score: Option<LoadoutScore>,
     active_prog: Vec<ProgramInstruction>,
     req_charge_effs: [f64; 4],
     slot_sens: [SlotDamageSensitivity; 4],
@@ -460,7 +444,7 @@ impl<'a> LoadoutOptCtx<'a> {
             self.req.horizon_ms,
             self.req.controller_slot,
             &self.active_prog,
-            &mut SimObservers::with_sensitivity(&mut sensitivity),
+            &mut SensitivitySink(&mut sensitivity),
         );
         self.refresh_from_sim(&trial.squad, &sim, &sensitivity);
         self.best_inputs = trial.inputs;
@@ -694,10 +678,11 @@ impl<'a> LoadoutOptCtx<'a> {
             if self.best_inputs[slot].tactical_item_locked || !template.accepts_sp_convert {
                 continue;
             }
-            let slot_casts_ult =
-                self.active_prog.iter().any(|p| {
-                    p.slot as usize == slot && p.action == InstructionActionKind::Ultimate
-                }) || (self.req.require_primary_ult_closure()
+            let slot_casts_ult = self
+                .active_prog
+                .iter()
+                .any(|p| p.slot as usize == slot && p.is_base_ult())
+                || (self.req.require_primary_ult_closure()
                     && self.req.hyp.roles[slot] == ResolvedRole::PrimaryCore);
             let ids = if is_screen {
                 let slot_needs_self_energy = slot_casts_ult
@@ -1081,7 +1066,7 @@ impl<'a> LoadoutOptCtx<'a> {
                         self.req.horizon_ms,
                         self.req.controller_slot,
                         &self.active_prog,
-                        &mut SimObservers::with_sensitivity(&mut trial_sens),
+                        &mut SensitivitySink(&mut trial_sens),
                     );
                     if let Some(sc) = score_real_sim(
                         self.req,
@@ -1148,7 +1133,7 @@ impl<'a> LoadoutOptCtx<'a> {
             self.req.horizon_ms,
             self.req.controller_slot,
             &self.active_prog,
-            &mut SimObservers::with_sensitivity(&mut sens),
+            &mut SensitivitySink(&mut sens),
         );
         self.refresh_from_sim(&squad, &sim, &sens);
     }
@@ -1354,6 +1339,28 @@ impl<'a> LoadoutOptCtx<'a> {
             self.req.controller_slot,
             &self.active_prog,
         );
+        let sched_ults = scheduled_ults_for(&fin_sq, &self.active_prog);
+        let score = score_real_sim(
+            self.req,
+            &self.best_inputs,
+            &fin_sq,
+            &self.active_prog,
+            &fin_sim,
+            &sched_ults,
+        );
+        if let Some(incumbent) = self.incumbent_score
+            && Some(incumbent) > score
+        {
+            let metric = match incumbent {
+                LoadoutScore::Complete { damage_rate, .. } => damage_rate,
+                LoadoutScore::Incomplete { damage_rate, .. } => damage_rate * 0.25,
+            };
+            return (
+                self.req.incumbent_loadout.to_vec(),
+                self.req.raw_program.to_vec(),
+                metric,
+            );
+        }
         if self.req.pass != LoadoutPass::ExactProgram && fin_sim.any_blocked {
             let (clean_p, clean_s) = sanitize_candidate_via_dry_run(
                 &fin_sq,
@@ -1370,15 +1377,6 @@ impl<'a> LoadoutOptCtx<'a> {
             );
             return (self.best_inputs, clean_p, metric * 0.25);
         }
-        let sched_ults = scheduled_ults_for(&fin_sq, &self.active_prog);
-        let score = score_real_sim(
-            self.req,
-            &self.best_inputs,
-            &fin_sq,
-            &self.active_prog,
-            &fin_sim,
-            &sched_ults,
-        );
         (
             self.best_inputs,
             self.active_prog,
@@ -1446,6 +1444,46 @@ pub(super) fn optimize_loadout_for_program(
         );
         return (best_inputs, prog, screen_score(req.scenario, score, &sim));
     }
+
+    // Candidate zero is independent of charge seeding and gear shortlists. The
+    // original request already satisfies its individual item and weapon locks.
+    let incumbent_panels = compute_squad_panels(req.incumbent_loadout);
+    let incumbent = incumbent_panels
+        .iter()
+        .enumerate()
+        .take(4)
+        .all(|(i, p)| {
+            p.as_ref().is_none_or(|p| {
+                p.report.stance_id == req.hyp.stances[i]
+                    && crate::combat::build::domain::panel_satisfies_suit_lock(
+                        &req.incumbent_loadout[i],
+                        p,
+                    )
+            })
+        })
+        .then(|| {
+            let squad = req
+                .squad_template
+                .instantiate_with_roles(&incumbent_panels, &req.hyp.roles);
+            *sims_counter += 1;
+            let sim = execute_program(
+                &squad,
+                req.target,
+                req.scenario,
+                req.horizon_ms,
+                req.controller_slot,
+                req.raw_program,
+            );
+            score_real_sim(
+                req,
+                req.incumbent_loadout,
+                &squad,
+                req.raw_program,
+                &sim,
+                &scheduled_ults_for(&squad, req.raw_program),
+            )
+        })
+        .flatten();
 
     // 1. Virtual-charge probe on realistic 0-charge 3pc baseline to extract exact per-slot
     //    `required_eff` and full-trajectory hit sensitivity Jacobian (`SlotDamageSensitivity`)!
@@ -1586,7 +1624,7 @@ pub(super) fn optimize_loadout_for_program(
                     req.horizon_ms,
                     req.controller_slot,
                     req.raw_program,
-                    &mut SimObservers::with_sensitivity(&mut init_sens),
+                    &mut SensitivitySink(&mut init_sens),
                 ),
             )
         } else {
@@ -1637,7 +1675,7 @@ pub(super) fn optimize_loadout_for_program(
             req.horizon_ms,
             req.controller_slot,
             &active_prog,
-            &mut SimObservers::with_sensitivity(&mut pre_sens),
+            &mut SensitivitySink(&mut pre_sens),
         );
         if let Some(pre_score) = score_real_sim(
             req,
@@ -1670,6 +1708,7 @@ pub(super) fn optimize_loadout_for_program(
     let mut ctx = LoadoutOptCtx {
         req,
         best_inputs,
+        incumbent_score: incumbent,
         active_prog,
         req_charge_effs,
         slot_sens,
@@ -1756,10 +1795,7 @@ pub(super) fn optimize_loadout_for_program(
     ctx.run_coordinate_ascent_passes(ascent_passes);
 
     // 3. Exact 1-Piece Swap & Suit-Preserving Off-Piece-Shift Hill Climbing (`KeepWeapons` baseline)
-    if !matches!(req.pass, LoadoutPass::Screen | LoadoutPass::Reoptimize)
-        && !warm_wpn_only
-        && !defer_hill_climb_until_after_consumables
-    {
+    if req.pass == LoadoutPass::ExactProgram && !defer_hill_climb_until_after_consumables {
         ctx.run_hill_climb();
     }
 
@@ -1793,7 +1829,7 @@ pub(super) fn optimize_loadout_for_program(
             }
         }
     }
-    if warm_wpn_only && !weapons_upgraded {
+    if warm_wpn_only && !weapons_upgraded && ctx.incumbent_score <= Some(ctx.best_score) {
         return (
             ctx.best_inputs,
             ctx.active_prog,

@@ -929,8 +929,6 @@ pub struct SlotEquipUniverse {
     pub is_fully_locked: bool,
     pub weapon_ids: Vec<String>,
     pub max_charge_loadout: SlotLoadoutInput,
-    pub seed_envelope: SlotChargeEnvelope,
-    pub incumbent_envelope: SlotChargeEnvelope,
     pub(super) pareto_idx_by_part: [Vec<u16>; 4],
     pub(super) in_suit_pareto_idx_by_part: FxHashMap<&'static str, [Vec<u16>; 4]>,
     pub(super) all_piece_vecs: Vec<[f64; EQUIP_VEC_DIMS]>,
@@ -939,6 +937,7 @@ pub struct SlotEquipUniverse {
     pub(super) compact_by_suit: Vec<SuitTupleBucket>,
     pub baseline_0charge_loadout: SlotLoadoutInput,
     pub charge_envelope: SlotChargeEnvelope,
+    pub seed_weapon_max_eff: f64,
 }
 
 impl SlotEquipUniverse {
@@ -1085,25 +1084,12 @@ impl SlotEquipUniverse {
 
         let mut free_0chg_eff = 1.0_f64;
         let mut max_eff = 1.0_f64;
+        let mut seed_weapon_max_eff = 1.0_f64;
         let mut max_3pc_eff = 1.0_f64;
         let mut baseline = None;
         let mut max_charge_loadout = slot.clone();
         let mut trial = slot.clone();
         let mut best_base_eff = f64::NEG_INFINITY;
-        // Keep a second charge target for trajectories that can retain
-        // stat-efficient gear. Threshold crossings remain in the full search.
-        let mut efficient_pieces = FxHashSet::default();
-        if has_multi_stance && !is_fully_locked {
-            for part in &raw_parts {
-                let pieces = part
-                    .iter()
-                    .map(|&i| (i as u16, all_piece_vecs[i]))
-                    .collect();
-                efficient_pieces.extend(pareto_prune_vectors(pieces).into_iter().map(|(i, _)| i));
-            }
-        }
-        let mut efficient_max = 1.0_f64;
-        let mut seed_maxima = None;
         for wid in &weapon_ids {
             trial.weapon_id.clone_from(wid);
             if is_fully_locked || slot.equip_locked.contains(&true) {
@@ -1123,13 +1109,11 @@ impl SlotEquipUniverse {
                         max_3pc_eff = max_3pc_eff.max(panel.report.ult_charge_eff);
                     }
                     if baseline.is_none() {
+                        seed_weapon_max_eff = panel.report.ult_charge_eff;
                         baseline = Some(trial.clone());
                     }
                 }
                 if is_fully_locked {
-                    if baseline.is_some() {
-                        seed_maxima.get_or_insert((max_eff, max_3pc_eff));
-                    }
                     continue;
                 }
             }
@@ -1165,6 +1149,9 @@ impl SlotEquipUniverse {
                     if panel.stance_id != stance {
                         continue;
                     }
+                    if seed_weapon {
+                        seed_weapon_max_eff = seed_weapon_max_eff.max(panel.ult_charge_eff);
+                    }
                     if panel.ult_charge_eff > max_eff {
                         max_eff = panel.ult_charge_eff;
                         max_arr = Some(*arr);
@@ -1185,17 +1172,11 @@ impl SlotEquipUniverse {
                     } else {
                         is_role_fit_3pc && cp <= 1
                     };
-                    if counts_as_mild_3pc && panel.ult_charge_eff > max_3pc_eff {
+                    if seed_weapon && counts_as_mild_3pc && panel.ult_charge_eff > max_3pc_eff {
                         max_3pc_eff = panel.ult_charge_eff;
                     }
                     if !seed_weapon {
                         continue;
-                    }
-                    if has_multi_stance
-                        && panel.ult_charge_eff > efficient_max
-                        && arr.iter().all(|i| efficient_pieces.contains(i))
-                    {
-                        efficient_max = panel.ult_charge_eff;
                     }
                     // Reuse the seed weapon's panels across trajectories. Other
                     // weapons only contribute to the charge bounds in this pass.
@@ -1231,9 +1212,7 @@ impl SlotEquipUniverse {
             if let Some(arr) = best_base_arr {
                 baseline = Some(with_equips(arr));
             }
-            if baseline.is_some() {
-                seed_maxima.get_or_insert((max_eff, max_3pc_eff));
-            }
+
             if let Some(arr) = max_arr {
                 max_charge_loadout = with_equips(arr);
             }
@@ -1256,30 +1235,12 @@ impl SlotEquipUniverse {
             steep_slope,
         };
 
-        let (seed_max, seed_3pc) = seed_maxima.unwrap_or((max_eff_clamped, max_3pc_eff));
-        let incumbent_envelope = SlotChargeEnvelope {
-            max_eff: seed_max,
-            max_3pc_eff: seed_3pc.clamp(free_0chg, seed_max),
-            ..charge_envelope
-        };
-        let seed_max = if efficient_max > 1.0 {
-            efficient_max.max(free_0chg)
-        } else {
-            seed_max
-        };
-        let seed_envelope = SlotChargeEnvelope {
-            max_eff: seed_max,
-            max_3pc_eff: seed_3pc.clamp(free_0chg, seed_max),
-            ..charge_envelope
-        };
         Some(Self {
             op_id: op.id.as_str(),
             op_idx,
             is_fully_locked,
             weapon_ids,
             max_charge_loadout,
-            seed_envelope,
-            incumbent_envelope,
             pareto_idx_by_part,
             in_suit_pareto_idx_by_part,
             all_piece_vecs,
@@ -1288,6 +1249,7 @@ impl SlotEquipUniverse {
             compact_by_suit,
             baseline_0charge_loadout,
             charge_envelope,
+            seed_weapon_max_eff,
         })
     }
 }

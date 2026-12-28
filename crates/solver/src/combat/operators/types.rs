@@ -1,10 +1,126 @@
 use crate::combat::api::{
-    AttrKey, BuffScope, BuffStatKind, ComboTriggerKind, DummyTriggerKind, Elem,
+    AttrKey, BuffScope, BuffStatKind, ComboTriggerKind, DummyTriggerKind, Elem, HoldKind,
     InstructionActionKind, MoveBlockReason, RoleBadgeKey, SkillSlotKey, StanceId, TargetStateReq,
 };
 use crate::combat::catalog::CatalogOperator;
 
 use super::helpers::standard_attack_chain;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ActionButton {
+    Battle,
+    Combo,
+    Ultimate,
+    Context,
+}
+
+impl ActionButton {
+    pub(crate) fn action(self, form: FormId) -> InstructionActionKind {
+        match self {
+            ActionButton::Battle => InstructionActionKind::Battle,
+            ActionButton::Combo => InstructionActionKind::Combo,
+            ActionButton::Ultimate => InstructionActionKind::Ultimate,
+            ActionButton::Context => match form {
+                FormId::PICKUP => InstructionActionKind::Pickup,
+                FormId::PLUNGE => InstructionActionKind::Plunge,
+                FormId::SWITCH_CONTROLLER => InstructionActionKind::SwitchController,
+                _ => unreachable!("invalid context form"),
+            },
+        }
+    }
+}
+
+/// Static within a kit, including when another form replaces the default move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct FormId(pub u8);
+
+impl FormId {
+    pub const BATTLE: Self = Self(0);
+    pub const COMBO: Self = Self(1);
+    pub const ULTIMATE: Self = Self(2);
+    pub const PLUNGE: Self = Self(3);
+    pub const PICKUP: Self = Self(4);
+    pub const DERIVED_0: Self = Self(5);
+    pub const DERIVED_1: Self = Self(6);
+    pub const DERIVED_2: Self = Self(7);
+    // Synthetic scheduler entry, never emitted by a kit or included in its mask.
+    pub(crate) const SWITCH_CONTROLLER: Self = Self(15);
+    pub const MAX_PER_SLOT: u8 = 16;
+
+    pub(crate) fn explicit(self) -> Option<Self> {
+        (!matches!(self, Self::BATTLE | Self::COMBO | Self::ULTIMATE)).then_some(self)
+    }
+
+    pub(crate) const fn local_bit(self) -> u16 {
+        1u16 << self.0
+    }
+
+    pub const fn mask_bit(self, slot: u8) -> u64 {
+        (self.local_bit() as u64) << (slot as u32 * Self::MAX_PER_SLOT as u32)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WaitTarget {
+    MaxStacks,
+    PoolSettle,
+    DurationMs(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SimCommand {
+    Cast {
+        slot: u8,
+        button: ActionButton,
+        form: FormId,
+    },
+    SwitchController {
+        to_slot: u8,
+    },
+    Wait(WaitTarget),
+}
+
+impl InstructionActionKind {
+    pub(crate) fn command(
+        self,
+        slot: u8,
+        form: Option<FormId>,
+        hold_kind: Option<HoldKind>,
+        hold_ms: Option<u32>,
+    ) -> SimCommand {
+        let (button, base) = match self {
+            Self::Battle => (ActionButton::Battle, FormId::BATTLE),
+            Self::Combo => (ActionButton::Combo, FormId::COMBO),
+            Self::Ultimate => (ActionButton::Ultimate, FormId::ULTIMATE),
+            Self::Plunge => (ActionButton::Context, FormId::PLUNGE),
+            Self::Pickup => (ActionButton::Context, FormId::PICKUP),
+            Self::SwitchController => return SimCommand::SwitchController { to_slot: slot },
+            Self::Hold => {
+                return SimCommand::Wait(match hold_kind.unwrap_or(HoldKind::CustomDuration) {
+                    HoldKind::MaxStacks => WaitTarget::MaxStacks,
+                    HoldKind::PoolSettle => WaitTarget::PoolSettle,
+                    HoldKind::CustomDuration => WaitTarget::DurationMs(hold_ms.unwrap_or(1000)),
+                });
+            }
+        };
+        SimCommand::Cast {
+            slot,
+            button,
+            form: form.unwrap_or(base),
+        }
+    }
+}
+
+impl SimCommand {
+    pub(crate) fn action(self) -> InstructionActionKind {
+        match self {
+            Self::Cast { button, form, .. } => button.action(form),
+            Self::SwitchController { .. } => InstructionActionKind::SwitchController,
+            Self::Wait(_) => InstructionActionKind::Hold,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -464,6 +580,50 @@ pub struct ComboPromptSummary {
     pub remain_combat_ms: u64,
 }
 
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+    pub struct StateTags: u64 {
+        const LOCK_SWITCH = 1 << 0;
+        const LOCK_GROUND_MOVE = 1 << 1;
+        const LOCK_PLUNGE = 1 << 2;
+        const GUARDING = 1 << 3;
+        const ENHANCED_BASIC = 1 << 4;
+        const CHANNELING = 1 << 5;
+        const AERIAL_VOLLEY = 1 << 6;
+        const PRESERVE_CHAIN = 1 << 7;
+        const ALLOW_OFF_FIELD = 1 << 8;
+        const CONTINUE_SWING = 1 << 9;
+        const GROUND_FOOTWORK = 1 << 10;
+        const TAKES_CONTROL = 1 << 11;
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+    pub struct ScenarioRequirements: u8 {
+        const ENEMY_ATTACKS = 1 << 0;
+        const ALLOW_TARGET_KILL = 1 << 1;
+        const TARGET_BELOW_HALF = 1 << 2;
+        const MULTI_TARGET = 1 << 3;
+        const DEFENSIVE_OR_HEALER = 1 << 4;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnlockEvent {
+    TimeMs(u32),
+    SpMilli(i32),
+    FinalStrikes(u8),
+    InflightDrain,
+    EnemyTelegraph,
+    EnemyAttack,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlockDisposition {
+    Ready,
+    Waitable(UnlockEvent),
+    External,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveBlock {
     InsufficientSp {
@@ -512,6 +672,47 @@ pub enum MoveBlock {
 }
 
 impl MoveBlock {
+    pub fn disposition(&self) -> BlockDisposition {
+        use BlockDisposition::{External, Waitable};
+        use UnlockEvent::*;
+        match *self {
+            Self::InsufficientSp { required_milli } => Waitable(SpMilli(
+                i32::try_from(required_milli).expect("valid SP cost"),
+            )),
+            Self::SkillCooldown {
+                remain_combat_ms, ..
+            }
+            | Self::StanceSwitchCooldown { remain_combat_ms }
+            | Self::ActorBusy { remain_combat_ms } => {
+                Waitable(TimeMs(u32::try_from(remain_combat_ms).unwrap_or(u32::MAX)))
+            }
+            Self::NeedsFinalStrikes { remaining, .. }
+            | Self::MissingComboPrompt {
+                unlock_by_final_strikes: remaining @ 1..,
+                ..
+            } => Waitable(FinalStrikes(remaining)),
+            Self::MissingComboPrompt {
+                trigger: ComboTriggerKind::ReactiveEnemyCharge,
+                ..
+            } => Waitable(EnemyTelegraph),
+            Self::MissingComboPrompt {
+                trigger:
+                    ComboTriggerKind::ReactiveAllyHit
+                    | ComboTriggerKind::ReactiveEnemyAttack
+                    | ComboTriggerKind::ReactiveAllyLowHp,
+                ..
+            } => Waitable(EnemyAttack),
+            Self::InsufficientEnergy { .. } | Self::NeedsDamagePool => Waitable(InflightDrain),
+            Self::MissingComboPrompt { .. }
+            | Self::NeedsTargetState { .. }
+            | Self::NeedsField { .. }
+            | Self::AlreadyInStance { .. }
+            | Self::NeedsPriorState { .. }
+            | Self::DummyUnsupportedTrigger { .. }
+            | Self::RequiresOnFieldController => External,
+        }
+    }
+
     #[inline]
     pub const fn is_prerequisite(self) -> bool {
         matches!(self, Self::NeedsDamagePool | Self::NeedsPriorState { .. })
@@ -755,17 +956,26 @@ impl<'a> WorldView<'a> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub enum MoveTacticalRole {
-    #[default]
-    Normal,
-    OpeningSetup {
-        priority: u8,
-        active: bool,
-    },
-    PlungeEnabler,
-    /// Completes a chain whose first derived press spent its per-round allowance.
-    ChainContinuation,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DerivedPolicyFormMeta {
+    pub key: &'static str,
+    pub starts_chain: bool,
+}
+
+impl DerivedPolicyFormMeta {
+    pub const fn start(key: &'static str) -> Self {
+        Self {
+            key,
+            starts_chain: true,
+        }
+    }
+
+    pub const fn continuation(key: &'static str) -> Self {
+        Self {
+            key,
+            starts_chain: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -852,13 +1062,6 @@ impl FinalStrikeCapability {
             _ => false,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum MoveExecutionLocus {
-    #[default]
-    Caster,
-    ActiveControllerFootwork,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -2,9 +2,9 @@ use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId,
-    OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
-    WorldEffect, WorldView,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation,
+    OperatorId, OperatorKit, PhysAnomalyKind, ScenarioRequirements, ScopedEffectEmitter, StartView,
+    TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -93,6 +93,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::ALLOW_TARGET_KILL
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::ArtsInflictOrBreakOnFocus
     }
@@ -111,50 +115,58 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             260,
             740,
             Cue::BattleFocusVuln,
             view.sp_block(100_000),
-        );
-        battle.cue_hint_key = "apply_pulse_fire_vuln";
-        battle.visual_tag = "vuln";
-        out.push(battle);
+        ));
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::ArtsInflictOrBreakOnFocus, 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             240,
             680,
             Cue::ComboEcho(state.echo),
             combo_block,
-        );
-        combo.cue_hint_key = "copy_inflict";
-        combo.visual_tag = "inflict";
-        combo.elem_hint = if let Some(Echo::Arts(e)) = state.echo {
-            Some(e)
-        } else {
-            None
-        };
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1200,
             650,
             [(200, Cue::UltOverclock)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "apply_pulse_fire_amp";
-        ult.visual_tag = "amp";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "vuln",
+                ..MovePresentation::battle("apply_pulse_fire_vuln")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: if let Some(Echo::Arts(e)) = state.echo {
+                    Some(e)
+                } else {
+                    None
+                },
+                ..MovePresentation::combo("copy_inflict")
+            },
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "amp",
+                ..MovePresentation::ultimate("apply_pulse_fire_amp")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

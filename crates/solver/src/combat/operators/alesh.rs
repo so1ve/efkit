@@ -2,9 +2,8 @@ use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId,
-    OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
-    WorldView,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId, OperatorKit, ScenarioRequirements, ScopedEffectEmitter,
+    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -94,6 +93,12 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::ALLOW_TARGET_KILL
+            | ScenarioRequirements::TARGET_BELOW_HALF
+            | ScenarioRequirements::MULTI_TARGET
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::ArtsInflictOrAnomalyOrCrystalConsumed
     }
@@ -112,55 +117,63 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let has_cryst =
-            view.target_inflict_elem == Some(Elem::Cryst) && view.target_inflict_stacks > 0;
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             280,
             820,
             Cue::BattleHookFreeze,
             view.sp_block(100_000),
-        );
-        battle.consumes_team_reaction_for_self = false;
-        if has_cryst {
-            battle.cue_hint_key = "consume_cryst_freeze_sp";
-            battle.visual_tag = "frozen";
-            battle.elem_hint = Some(Elem::Cryst);
-        } else {
-            battle.cue_hint_key = "phys_hook";
-        }
-        out.push(battle);
+        ));
 
         let combo_block =
             view.combo_prompt_block(ComboTriggerKind::ArtsInflictOrAnomalyOrCrystalConsumed, 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             240,
             660,
             Cue::ComboReel,
             combo_block,
-        );
-        combo.cue_hint_key = "followup_sp_gain";
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1250,
             840,
             [(300, Cue::UltTidalCast)],
             view.ult_block(),
         );
-        ult.cue_hint_key = "inflict_cryst_sp";
-        ult.visual_tag = "inflict";
-        ult.elem_hint = Some(Elem::Cryst);
-        ult.fuels_charge_loop = true;
+
         out.push(ult);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        let has_cryst =
+            view.target_inflict_elem == Some(Elem::Cryst) && view.target_inflict_stacks > 0;
+        match form {
+            FormId::BATTLE => {
+                if has_cryst {
+                    MovePresentation {
+                        visual_tag: "frozen",
+                        elem_hint: Some(Elem::Cryst),
+                        ..MovePresentation::battle("consume_cryst_freeze_sp")
+                    }
+                } else {
+                    MovePresentation::battle("phys_hook")
+                }
+            }
+            FormId::COMBO => MovePresentation::combo("followup_sp_gain"),
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Cryst),
+                ..MovePresentation::ultimate("inflict_cryst_sp")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

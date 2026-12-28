@@ -1,8 +1,7 @@
-use super::StepRequest;
-use crate::combat::api::{Elem, EnemyBadgeEntry, HoldKind, MoveBlockReason};
-use crate::combat::engine::observers::{ExecutedCueRecord, SimObservers};
+use crate::combat::api::{Elem, EnemyBadgeEntry, HoldKind, InstructionActionKind, MoveBlockReason};
+use crate::combat::engine::observers::{SimEvent, SimSink, StepEnd, StepStart};
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
-use crate::combat::operators::{BuffConsumeOn, BuffStat};
+use crate::combat::operators::{BuffConsumeOn, BuffStat, WaitTarget};
 
 use super::stepper::SimStepper;
 
@@ -123,28 +122,51 @@ pub(super) fn snapshot_ult_pct(world: &WorldState, squad: &[SquadSlotStatic]) ->
 }
 
 impl<'a> SimStepper<'a> {
-    pub(super) fn step_hold_instruction(
+    pub(super) fn step_hold_instruction<S: SimSink>(
         &mut self,
+        prog_idx: usize,
         slot_idx: usize,
-        inst: &StepRequest<'_>,
-        observers: &mut SimObservers<'_>,
+        target: WaitTarget,
+        sink: &mut S,
     ) -> bool {
         let squad = self.ctx.squad;
         let horizon_combat_ms = self.ctx.horizon_combat_ms;
-        let start_el = self.world.clock.elapsed_ms;
         let start_cb = self.world.clock.combat_ms;
         let sp_before = (self.world.sp_milli as f64) / 1000.0;
-        let hk = inst.hold_kind.unwrap_or(HoldKind::CustomDuration);
         let base_pools = self.ctx.pools_settled_completed;
 
-        let (action_key, max_wait) = match hk {
-            HoldKind::MaxStacks => ("hold_max_stacks", 12_000u64),
-            HoldKind::PoolSettle => ("hold_pool_settle", 21_000u64),
-            HoldKind::CustomDuration => {
-                let dur = inst.hold_ms.unwrap_or(1000).clamp(100, 20_000) as u64;
-                ("hold_custom_duration", dur)
+        let (hk, max_wait) = match target {
+            WaitTarget::MaxStacks => (HoldKind::MaxStacks, 12_000),
+            WaitTarget::PoolSettle => (HoldKind::PoolSettle, 21_000),
+            WaitTarget::DurationMs(ms) => {
+                (HoldKind::CustomDuration, u64::from(ms.clamp(100, 20_000)))
             }
         };
+        if S::ENABLED {
+            let slot = squad[slot_idx].slot;
+            let controller_slot = self
+                .world
+                .formation_slot(self.world.current_controller_slot());
+            sink.emit(SimEvent::StepStarted(Box::new(StepStart {
+                program_index: prog_idx,
+                press_number: None,
+                slot,
+                action: InstructionActionKind::Hold,
+                form_id: Some("hold"),
+                presentation: Default::default(),
+                wait_start: self.world.clock,
+                wait_controller_slot: controller_slot,
+                wait_reason: Some(crate::combat::api::CueWaitKind::ExplicitHold { hold_kind: hk }),
+                press: self.world.clock,
+                sp_before,
+                sp_cost: 0.0,
+                is_off_field: false,
+                controller_slot,
+                consumed_link_stacks: 0,
+                occupy_slot: slot,
+                footwork_ms: None,
+            })));
+        }
         let cap_ms = horizon_combat_ms
             .map(|h| h.min(start_cb + max_wait))
             .unwrap_or(start_cb + max_wait);
@@ -176,7 +198,7 @@ impl<'a> SimStepper<'a> {
             }
             if !self
                 .ctx
-                .step_forward_until_next_event(&mut self.world, cap_ms, observers)
+                .step_forward_until_next_event(&mut self.world, cap_ms, sink)
             {
                 break;
             }
@@ -191,7 +213,7 @@ impl<'a> SimStepper<'a> {
             self.any_blocked = true;
         }
 
-        if let Some(trace) = observers.trace_mut() {
+        if S::ENABLED {
             let sp_after = (self.world.sp_milli as f64) / 1000.0;
             let blocked_reason = if satisfied {
                 None
@@ -200,61 +222,31 @@ impl<'a> SimStepper<'a> {
             } else {
                 Some(MoveBlockReason::HoldTimeout { hold_kind: hk })
             };
-            let (cue_hint_key, cue_hint_sec) = if satisfied {
-                (
-                    "hold_duration",
-                    Some((self.world.clock.combat_ms - start_cb) as f64 / 1000.0),
-                )
-            } else {
-                ("hold_timeout", None)
-            };
             let ctrl_fslot = self
                 .world
                 .formation_slot(self.world.current_controller_slot());
             let active_stance_owner = (0..squad.len()).find_map(|i| {
                 self.world
-                    .slot_active_enhanced_stance(i, squad)
+                    .active_stance_until_ms(i, squad)
                     .map(|_| squad[i].slot)
             });
-            trace.cue_records.push(ExecutedCueRecord {
-                press_number: None,
-                resolved_slot: squad[slot_idx].slot,
-                operator_id: squad[slot_idx].operator_id.to_string(),
-                action: crate::combat::api::InstructionActionKind::Hold,
-                action_key: action_key.to_string(),
-                variant_key: Some(action_key.to_string()),
-                form_id: "hold".to_string(),
-                icon_kind: "hold".to_string(),
-                cue_hint_key: cue_hint_key.to_string(),
-                cue_hint_sec,
-                visual_tag: String::new(),
-                elem_hint: None,
-                is_off_field: false,
-                combo_source_slot: None,
-                wait_started_elapsed_ms: start_el,
-                wait_started_combat_ms: start_cb,
-                wait_controller_slot: ctrl_fslot,
-                wait_reason: Some(crate::combat::api::CueWaitKind::ExplicitHold { hold_kind: hk }),
-                linkage: None,
-                pending_player_op: None,
-                consumed_link_stacks: 0,
-                controller_slot_at_press: ctrl_fslot,
-                controller_slot_after: ctrl_fslot,
-                active_stance_owner_slot: active_stance_owner,
-                press_elapsed_ms: start_el,
-                release_elapsed_ms: self.world.clock.elapsed_ms,
-                press_combat_ms: start_cb,
-                release_combat_ms: self.world.clock.combat_ms,
+            sink.emit(SimEvent::StepFinished(Box::new(StepEnd {
+                program_index: prog_idx,
+                release: self.world.clock,
                 cinematic_ms: 0,
-                sp_before,
                 sp_after,
-                sp_cost: 0.0,
-                sp_delta: sp_after - sp_before,
                 ult_pct_after: snapshot_ult_pct(&self.world, squad),
-                enemy_badges: snapshot_enemy_badges(&self.world),
-                covered_buffs: Vec::new(),
+                controller_slot: ctrl_fslot,
+                active_stance_owner_slot: active_stance_owner,
                 blocked_reason,
-            });
+                covered_buffs: Vec::new(),
+                enemy_badges: if sink.wants_hud_snapshots() {
+                    snapshot_enemy_badges(&self.world)
+                } else {
+                    Vec::new()
+                },
+            })));
+            self.world.emit_snapshot(squad, sink, Some(prog_idx));
         }
         satisfied
     }

@@ -1,3 +1,4 @@
+use super::projection::project_events;
 use crate::combat::api::{
     ChargeStatusCode, ChargeUltReport, ChargeUltRole, CueInstructionReport, CueLinkageKind,
     CueRoundReport, CueSectionReport, CueWaitKind, CueWaitReport, CycleSummaryKind, ElemResMap,
@@ -6,9 +7,10 @@ use crate::combat::api::{
     ScenarioMode, SectionKind, SlotGearChoice, SlotLoadoutInput, SlotRoleReport,
     TailExecutionReport, TargetInput, TierKey, TierSolutionReport,
 };
+use crate::combat::api::{DefenseSupportKind, StanceWindowKind};
 use crate::combat::build::panel::populate_panel_gear_contributions;
 use crate::combat::catalog::CATALOG;
-use crate::combat::engine::observers::{PendingPlayerOpSpec, SimObservers, TraceSink};
+use crate::combat::engine::observers::EventLogSink;
 use crate::combat::engine::scheduler::{
     SimulationResult, execute_program, execute_program_observed,
 };
@@ -23,6 +25,7 @@ fn build_cue_sections(
     hits: &[crate::combat::api::HitTickReport],
     clock: crate::combat::engine::clock::DualClock,
     total_damage: f64,
+    include_details: bool,
 ) -> (Vec<CueSectionReport>, u8, bool) {
     // Round cumulative boundaries to the spacing of the final f64 total.
     // Their differences then add exactly in any grouping, even with an opener.
@@ -43,7 +46,7 @@ fn build_cue_sections(
     };
     let mut sections = Vec::new();
     let first = cues.iter().find(|c| c.blocked_reason.is_none());
-    if first.is_none_or(|c| c.press_elapsed_ms > 0) {
+    if include_details && first.is_none_or(|c| c.press_elapsed_ms > 0) {
         let end_elapsed_ms = first.map_or(clock.elapsed_ms, |c| c.press_elapsed_ms);
         let total_damage = damage_until(first);
         sections.push(CueSectionReport {
@@ -148,6 +151,9 @@ fn build_cue_sections(
             while idx < program.len() && program[idx].section == kind {
                 idx += 1;
             }
+            if !include_details {
+                continue;
+            }
             let end_i = idx;
             let indices: Vec<usize> = (start_i..end_i).collect();
 
@@ -160,6 +166,7 @@ fn build_cue_sections(
                 vec![indices],
             )
         };
+        // Audit consumers need charge round membership, without slicing hit damage.
         // A section starts at its first successful press. The final section
         // includes the full tail, including hits exactly at simulation end.
         let next = cues[idx..].iter().find(|c| c.blocked_reason.is_none());
@@ -170,26 +177,30 @@ fn build_cue_sections(
             .find(|c| c.blocked_reason.is_none());
         let start_elapsed_ms = start.map_or(end_elapsed_ms, |c| c.press_elapsed_ms);
         let start_combat_ms = start.map_or(end_combat_ms, |c| c.press_combat_ms);
-        let rounds: Vec<_> = round_program_indices
-            .iter()
-            .enumerate()
-            .map(|(round_index, indices)| {
-                let first = indices
-                    .iter()
-                    .map(|&i| &cues[i])
-                    .find(|c| c.blocked_reason.is_none());
-                let after = indices.last().unwrap() + 1;
-                let next = cues[after..].iter().find(|c| c.blocked_reason.is_none());
-                let end_elapsed_ms = next.map_or(clock.elapsed_ms, |c| c.press_elapsed_ms);
-                CueRoundReport {
-                    round_index,
-                    start_elapsed_ms: first.map_or(end_elapsed_ms, |c| c.press_elapsed_ms),
-                    end_elapsed_ms,
-                    total_damage: first.map_or(0.0, |_| damage_until(next)),
-                    program_indices: indices.clone(),
-                }
-            })
-            .collect();
+        let rounds: Vec<_> = if include_details {
+            round_program_indices
+                .iter()
+                .enumerate()
+                .map(|(round_index, indices)| {
+                    let first = indices
+                        .iter()
+                        .map(|&i| &cues[i])
+                        .find(|c| c.blocked_reason.is_none());
+                    let after = indices.last().unwrap() + 1;
+                    let next = cues[after..].iter().find(|c| c.blocked_reason.is_none());
+                    let end_elapsed_ms = next.map_or(clock.elapsed_ms, |c| c.press_elapsed_ms);
+                    CueRoundReport {
+                        round_index,
+                        start_elapsed_ms: first.map_or(end_elapsed_ms, |c| c.press_elapsed_ms),
+                        end_elapsed_ms,
+                        total_damage: first.map_or(0.0, |_| damage_until(next)),
+                        program_indices: indices.clone(),
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         sections.push(CueSectionReport {
             key,
             kind,
@@ -239,8 +250,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         include_details,
         require_primary_ult_closure,
     } = input;
-    let mut trace = TraceSink::with_program_len(program.len());
-    trace.audit_only = !include_details;
+    let mut log = EventLogSink::new(include_details);
     let sim: SimulationResult = execute_program_observed(
         squad,
         target,
@@ -248,8 +258,9 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         horizon_combat_ms,
         controller_slot,
         &program,
-        &mut SimObservers::with_trace(&mut trace),
+        &mut log,
     );
+    let mut trace = project_events(&log, squad, program.len(), sim.world.clock);
 
     let charge_by_slot = program_charge_reports(
         squad,
@@ -279,7 +290,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
     let mut cum_dmg = 0.0_f64;
 
     for (idx, (inst, rec)) in program.iter().zip(trace.cue_records.iter()).enumerate() {
-        let bucket = trace.step_buckets.get(idx).cloned().unwrap_or_default();
+        let bucket = &mut trace.step_buckets[idx];
         let step_total = bucket.direct + bucket.reaction + bucket.follow_up;
         cum_dmg += step_total;
 
@@ -371,145 +382,165 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             })
         });
 
-        let player_op = if rec.blocked_reason.is_some() {
-            None
-        } else {
-            match rec.pending_player_op {
-                Some(PendingPlayerOpSpec::EnhancedStance { meta, span_idx }) => {
-                    let (start_cb, end_cb) = trace.stance_spans.get(span_idx).map_or(
-                        (
-                            rec.press_combat_ms,
-                            rec.press_combat_ms + u64::from(meta.duration_combat_ms),
-                        ),
-                        |sp| (sp.start_combat_ms, sp.end_combat_ms),
-                    );
-                    let actual_duration_combat_ms =
-                        end_cb.saturating_sub(start_cb).min(u64::from(u32::MAX)) as u32;
-                    let mut chains_completed = 0u8;
-                    let mut enhanced_stages = 0u8;
-                    for ch in &trace.controller_chains {
-                        if ch.slot == rec.resolved_slot
-                            && ch.is_enhanced_form
-                            && !ch.is_aerial
-                            && !ch.is_finisher
-                            && ch.damage > 0.0
-                            && ch.hit_combat_ms >= start_cb
-                            && ch.hit_combat_ms <= end_cb
-                        {
-                            enhanced_stages = enhanced_stages.saturating_add(1);
-                            if ch.is_final_strike {
-                                chains_completed = chains_completed.saturating_add(1);
-                            }
-                        }
-                    }
-                    Some(PlayerOperationKind::EnhancedBasicStance {
-                        stance_key: meta.stance_key.to_string(),
-                        duration_combat_ms: meta.duration_combat_ms,
-                        actual_duration_combat_ms,
-                        takes_forced_control: meta.takes_forced_control,
-                        chains_completed,
-                        enhanced_stages,
-                        has_auto_finisher: meta.has_auto_finisher,
+        let mut player_ops = Vec::new();
+        if rec.blocked_reason.is_none() {
+            let display = rec.display;
+            if include_details && let Some(meta) = display.opens_enhanced_stance_meta {
+                let sp = trace
+                    .stance_spans
+                    .iter()
+                    .find(|sp| {
+                        sp.source_program_index == Some(idx)
+                            && sp.kind == StanceWindowKind::EnhancedBasicStance
                     })
-                }
-                Some(PendingPlayerOpSpec::AerialVolley {
-                    window_key,
-                    max_shots,
-                    duration_combat_ms,
-                    span_idx,
-                }) => {
-                    let mut shots_fired = 0u8;
-                    let mut ended_with_controller_heavy = false;
-                    let mut first_shot: Option<(u64, u64, u64)> = None;
-                    let mut last_shot: Option<(u64, u64)> = None;
-                    for (k, ch) in trace.controller_chains.iter().enumerate() {
-                        let owned =
-                            trace.chain_source_program.get(k).copied().flatten() == Some(idx);
-                        if ch.slot == rec.resolved_slot && ch.is_aerial && owned {
-                            shots_fired = shots_fired.saturating_add(1);
-                            if ch.is_final_strike {
-                                ended_with_controller_heavy = true;
-                            }
-                            let shot_dur = ch
-                                .end_elapsed_ms
-                                .saturating_sub(ch.start_elapsed_ms)
-                                .max(380);
-                            if first_shot.is_none() {
-                                first_shot = Some((ch.hit_combat_ms, ch.hit_elapsed_ms, shot_dur));
-                            }
-                            last_shot = Some((ch.hit_combat_ms, ch.hit_elapsed_ms));
+                    .unwrap();
+                let (start_cb, end_cb) = (sp.start_combat_ms, sp.end_combat_ms);
+                let actual_duration_combat_ms =
+                    end_cb.saturating_sub(start_cb).min(u64::from(u32::MAX)) as u32;
+                let mut chains_completed = 0u8;
+                let mut enhanced_stages = 0u8;
+                for ch in &trace.controller_chains {
+                    if ch.slot == rec.resolved_slot
+                        && ch.is_enhanced_form
+                        && !ch.is_aerial
+                        && !ch.is_finisher
+                        && ch.damage > 0.0
+                        && ch.hit_combat_ms >= start_cb
+                        && ch.hit_combat_ms <= end_cb
+                    {
+                        enhanced_stages = enhanced_stages.saturating_add(1);
+                        if ch.is_final_strike {
+                            chains_completed = chains_completed.saturating_add(1);
                         }
                     }
-                    if shots_fired == 0 {
-                        if let Some(sp) = trace.stance_spans.get_mut(span_idx) {
-                            sp.end_combat_ms = sp.start_combat_ms;
-                            sp.end_elapsed_ms = sp.start_elapsed_ms;
+                }
+                player_ops.push(PlayerOperationKind::EnhancedBasicStance {
+                    stance_key: meta.stance_key.to_string(),
+                    duration_combat_ms: meta.duration_combat_ms,
+                    actual_duration_combat_ms,
+                    takes_forced_control: meta.takes_forced_control,
+                    chains_completed,
+                    enhanced_stages,
+                    has_auto_finisher: meta.has_auto_finisher,
+                });
+            }
+            if let Some((window_key, max_shots, duration_combat_ms)) = display.opens_aerial_volley {
+                let span_idx = trace
+                    .stance_spans
+                    .iter()
+                    .position(|sp| {
+                        sp.source_program_index == Some(idx)
+                            && sp.kind == StanceWindowKind::AerialVolley
+                    })
+                    .unwrap();
+                let mut shots_fired = 0u8;
+                let mut ended_with_controller_heavy = false;
+                let mut first_shot: Option<(u64, u64, u64)> = None;
+                let mut last_shot: Option<(u64, u64)> = None;
+                for (k, ch) in trace.controller_chains.iter().enumerate() {
+                    let owned = trace.chain_source_program.get(k).copied().flatten() == Some(idx);
+                    if ch.slot == rec.resolved_slot && ch.is_aerial && owned {
+                        shots_fired = shots_fired.saturating_add(1);
+                        if ch.is_final_strike {
+                            ended_with_controller_heavy = true;
                         }
-                        None
-                    } else {
-                        let (first_cb, first_el, first_dur) =
-                            first_shot.unwrap_or((rec.press_combat_ms, rec.press_elapsed_ms, 380));
-                        let (last_cb, last_el) = last_shot.unwrap_or((first_cb, first_el));
-                        let start_cb = first_cb.saturating_sub(first_dur).max(rec.press_combat_ms);
-                        let start_el = first_el.saturating_sub(first_dur).max(rec.press_elapsed_ms);
-                        let end_cb = last_cb.max(start_cb);
-                        let end_el = last_el.max(start_el);
-                        if let Some(sp) = trace.stance_spans.get_mut(span_idx) {
-                            sp.start_combat_ms = start_cb;
-                            sp.end_combat_ms = end_cb;
-                            sp.start_elapsed_ms = start_el;
-                            sp.end_elapsed_ms = end_el;
+                        let shot_dur = ch
+                            .end_elapsed_ms
+                            .saturating_sub(ch.start_elapsed_ms)
+                            .max(380);
+                        if first_shot.is_none() {
+                            first_shot = Some((ch.hit_combat_ms, ch.hit_elapsed_ms, shot_dur));
                         }
+                        last_shot = Some((ch.hit_combat_ms, ch.hit_elapsed_ms));
+                    }
+                }
+                if shots_fired == 0 {
+                    if let Some(sp) = trace.stance_spans.get_mut(span_idx) {
+                        sp.end_combat_ms = sp.start_combat_ms;
+                        sp.end_elapsed_ms = sp.start_elapsed_ms;
+                    }
+                } else {
+                    let (first_cb, first_el, first_dur) =
+                        first_shot.unwrap_or((rec.press_combat_ms, rec.press_elapsed_ms, 380));
+                    let (last_cb, last_el) = last_shot.unwrap_or((first_cb, first_el));
+                    let start_cb = first_cb.saturating_sub(first_dur).max(rec.press_combat_ms);
+                    let start_el = first_el.saturating_sub(first_dur).max(rec.press_elapsed_ms);
+                    let end_cb = last_cb.max(start_cb);
+                    let end_el = last_el.max(start_el);
+                    if let Some(sp) = trace.stance_spans.get_mut(span_idx) {
+                        sp.start_combat_ms = start_cb;
+                        sp.end_combat_ms = end_cb;
+                        sp.start_elapsed_ms = start_el;
+                        sp.end_elapsed_ms = end_el;
+                    }
+                    if include_details {
                         let actual_dur_ms =
                             (end_cb - start_cb).min(u64::from(duration_combat_ms)) as u32;
-                        Some(PlayerOperationKind::AerialVolleyWindow {
+                        player_ops.push(PlayerOperationKind::AerialVolleyWindow {
                             window_key: window_key.to_string(),
                             shots_fired: shots_fired.min(max_shots),
                             max_shots,
                             duration_combat_ms: actual_dur_ms,
                             ended_with_controller_heavy,
-                        })
+                        });
                     }
                 }
-                Some(PendingPlayerOpSpec::ChanneledCast { duration_combat_ms }) => {
-                    Some(PlayerOperationKind::ChanneledCast {
+            }
+            if include_details {
+                if let Some(duration_combat_ms) = display.channeled_duration_ms {
+                    player_ops.push(PlayerOperationKind::ChanneledCast {
                         duration_combat_ms,
                         grants_transient_link: bucket.grants_link,
-                    })
+                    });
                 }
-                Some(PendingPlayerOpSpec::FinalStrikeCounter {
-                    window_key,
-                    required_final_strikes,
-                    window_combat_ms,
-                }) => Some(PlayerOperationKind::FinalStrikeCounterWindow {
-                    window_key: window_key.to_string(),
-                    required_final_strikes,
-                    window_combat_ms,
-                }),
-                Some(PendingPlayerOpSpec::ManualSwitch { from_slot, to_slot }) => {
-                    Some(PlayerOperationKind::ManualControllerSwitch { from_slot, to_slot })
-                }
-                Some(PendingPlayerOpSpec::GroundPickup {
-                    controller_slot,
-                    footwork_ms,
-                }) => Some(PlayerOperationKind::ControllerGroundPickup {
-                    controller_slot,
-                    footwork_ms,
-                }),
-                Some(PendingPlayerOpSpec::GuardCounter { window_combat_ms }) => {
-                    Some(PlayerOperationKind::GuardCounterWindow {
+                if let Some((window_key, required_final_strikes, window_combat_ms)) =
+                    display.opens_final_strike_window_meta
+                {
+                    player_ops.push(PlayerOperationKind::FinalStrikeCounterWindow {
+                        window_key: window_key.into(),
+                        required_final_strikes,
                         window_combat_ms,
-                        triggered_counter: bucket.direct > 0.0,
-                    })
+                    });
                 }
-                None => bucket
-                    .opened_plunge_field
-                    .map(
-                        |(field_key, window_combat_ms)| PlayerOperationKind::PlungeFieldWindow {
-                            field_key: field_key.to_string(),
-                            window_combat_ms,
-                        },
-                    ),
+                if rec.action == InstructionActionKind::SwitchController {
+                    player_ops.push(PlayerOperationKind::ManualControllerSwitch {
+                        from_slot: rec.controller_slot_at_press,
+                        to_slot: rec.resolved_slot,
+                    });
+                }
+                if let Some(footwork_ms) = rec.footwork_ms {
+                    player_ops.push(PlayerOperationKind::ControllerGroundPickup {
+                        controller_slot: rec.controller_slot_at_press,
+                        footwork_ms,
+                    });
+                }
+                if let Some(window_combat_ms) =
+                    bucket.defense_events.iter().find_map(|e| match e.kind {
+                        DefenseSupportKind::Guarded { window_combat_ms } => Some(window_combat_ms),
+                        _ => None,
+                    })
+                {
+                    player_ops.push(PlayerOperationKind::GuardCounterWindow {
+                        window_combat_ms,
+                        triggered_counter: bucket
+                            .defense_events
+                            .iter()
+                            .any(|ev| matches!(ev.kind, DefenseSupportKind::CounterTriggered)),
+                    });
+                }
+                if let Some((field_key, window_combat_ms)) = bucket.opened_plunge_field {
+                    player_ops.push(PlayerOperationKind::PlungeFieldWindow {
+                        field_key: field_key.into(),
+                        window_combat_ms,
+                    });
+                }
+            }
+        }
+        let label = |s: &str| {
+            if include_details {
+                s.to_owned()
+            } else {
+                String::new()
             }
         };
 
@@ -517,16 +548,24 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             program_index: idx,
             press_number: rec.press_number,
             slot: rec.resolved_slot,
-            operator_id: rec.operator_id.clone(),
+            operator_id: if rec.operator_id.is_empty() {
+                inst.operator_id.clone()
+            } else {
+                rec.operator_id.clone()
+            },
             action: inst.action,
-            form_id: rec.form_id.clone(),
-            action_key: rec.action_key.clone(),
-            variant_key: rec.variant_key.clone(),
-            icon_kind: rec.icon_kind.clone(),
-            cue_hint_key: rec.cue_hint_key.clone(),
+            form_id: if rec.form_id.is_empty() {
+                inst.form_id.clone().unwrap_or_default()
+            } else {
+                rec.form_id.into()
+            },
+            action_key: label(rec.display.action_key),
+            variant_key: rec.display.variant_key.map(label),
+            icon_kind: label(rec.display.icon_kind),
+            cue_hint_key: label(rec.display.cue_hint_key),
             cue_hint_sec: rec.cue_hint_sec,
-            visual_tag: rec.visual_tag.clone(),
-            elem_hint: rec.elem_hint,
+            visual_tag: label(rec.display.visual_tag),
+            elem_hint: rec.display.elem_hint,
             section: inst.section,
             loop_round: inst.loop_round,
             is_off_field: rec.is_off_field,
@@ -545,7 +584,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             direct_damage: bucket.direct,
             reaction_damage: bucket.reaction,
             follow_up_damage: bucket.follow_up,
-            follow_up_operator_id: bucket.follow_up_operator_id,
+            follow_up_operator_id: bucket.follow_up_operator_id.take(),
             total_damage: step_total,
             cumulative_damage: cum_dmg,
             slack_ms: None,
@@ -553,11 +592,16 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             covered_buffs: rec.covered_buffs.clone(),
             blocked_reason: rec.blocked_reason.clone(),
             coverage_warning: None,
-            primary_breakdown: bucket.primary_breakdown,
-            reaction_breakdown: bucket.reaction_breakdown,
+            primary_breakdown: bucket.primary_breakdown.take(),
+            reaction_breakdown: bucket.reaction_breakdown.take(),
             wait_before,
             linkage: rec.linkage.clone(),
-            player_op,
+            player_op: player_ops.first().cloned(),
+            player_ops,
+            hud_badges: std::mem::take(&mut bucket.hud_badges),
+            defense_events: std::mem::take(&mut bucket.defense_events),
+            secondary_summary: bucket.secondary_summary.take(),
+            squad_health_shields: bucket.squad_health_shields,
             charge_ult: None,
             grants_link: bucket.grants_link,
             consumed_link_stacks: rec.consumed_link_stacks,
@@ -567,81 +611,83 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         });
     }
 
-    for idx in 0..cues.len() {
-        if cues[idx].blocked_reason.is_some()
-            || cues[idx].action != InstructionActionKind::Ultimate
-            || !matches!(
-                cues[idx].section,
-                SectionKind::ChargeLoop | SectionKind::ChargeTail
-            )
-        {
-            continue;
-        }
-        let ult_slot = cues[idx].slot;
-        let was_controlled = cues[idx].controller_slot_after == ult_slot;
-        let prof = squad
-            .iter()
-            .find(|s| s.slot == ult_slot)
-            .map(|s| s.ult_charge_profile_for(was_controlled));
-        let max_ult_pickups = prof.map_or(0, |p| p.spawned_pickups);
-        let mut ult_pickups_counted = 0u8;
-        let bucket = trace.step_buckets.get(idx).cloned().unwrap_or_default();
-        let mut total_sp_milli = bucket.sp_recovered_milli;
-        for (j, follow) in cues.iter().enumerate().skip(idx + 1) {
-            if follow.slot != ult_slot || follow.blocked_reason.is_some() {
+    if include_details {
+        for idx in 0..cues.len() {
+            if cues[idx].blocked_reason.is_some()
+                || !cues[idx].is_base_ult()
+                || !matches!(
+                    cues[idx].section,
+                    SectionKind::ChargeLoop | SectionKind::ChargeTail
+                )
+            {
                 continue;
             }
-            if follow.action == InstructionActionKind::Ultimate {
-                break;
-            }
-            if follow.sp_cost != 0.0 {
-                continue;
-            }
-            let Some(fb) = trace.step_buckets.get(j) else {
-                continue;
-            };
-            if follow.action == InstructionActionKind::Pickup {
-                if fb.sp_recovered_milli <= 0 || ult_pickups_counted >= max_ult_pickups {
+            let ult_slot = cues[idx].slot;
+            let was_controlled = cues[idx].controller_slot_after == ult_slot;
+            let prof = squad
+                .iter()
+                .find(|s| s.slot == ult_slot)
+                .map(|s| s.ult_charge_profile_for(was_controlled));
+            let max_ult_pickups = prof.map_or(0, |p| p.spawned_pickups);
+            let mut ult_pickups_counted = 0u8;
+            let bucket = &trace.step_buckets[idx];
+            let mut total_sp_milli = bucket.sp_recovered_milli;
+            for (j, follow) in cues.iter().enumerate().skip(idx + 1) {
+                if follow.slot != ult_slot || follow.blocked_reason.is_some() {
                     continue;
                 }
-                ult_pickups_counted = ult_pickups_counted.saturating_add(1);
-                total_sp_milli += fb.sp_recovered_milli;
-            } else if matches!(
-                follow.linkage,
-                Some(CueLinkageKind::DerivedFollowUp {
-                    parent_program_index: Some(p),
-                    ..
-                }) if p == idx
-            ) {
-                total_sp_milli += fb.sp_recovered_milli;
+                if follow.is_base_ult() {
+                    break;
+                }
+                if follow.sp_cost != 0.0 {
+                    continue;
+                }
+                let Some(fb) = trace.step_buckets.get(j) else {
+                    continue;
+                };
+                if follow.action == InstructionActionKind::Pickup {
+                    if fb.sp_recovered_milli <= 0 || ult_pickups_counted >= max_ult_pickups {
+                        continue;
+                    }
+                    ult_pickups_counted = ult_pickups_counted.saturating_add(1);
+                    total_sp_milli += fb.sp_recovered_milli;
+                } else if matches!(
+                    follow.linkage,
+                    Some(CueLinkageKind::DerivedFollowUp {
+                        parent_program_index: Some(p),
+                        ..
+                    }) if p == idx
+                ) {
+                    total_sp_milli += fb.sp_recovered_milli;
+                }
             }
-        }
-        let role = if total_sp_milli > 0 {
-            Some(ChargeUltRole::SpBattery)
-        } else if bucket.combo_cd_reduced_ms > 0 {
-            Some(ChargeUltRole::ComboCdAccelerator)
-        } else if bucket.seeded_reaction {
-            Some(ChargeUltRole::ReactionSeeder)
-        } else if let Some(p) = prof {
-            if p.convertible_sp_gain_milli > 0 {
+            let role = if total_sp_milli > 0 {
                 Some(ChargeUltRole::SpBattery)
-            } else if p.ally_combo_cd_reset_ms > 0 {
+            } else if bucket.combo_cd_reduced_ms > 0 {
                 Some(ChargeUltRole::ComboCdAccelerator)
-            } else if p.seeds_reaction_or_infliction {
+            } else if bucket.seeded_reaction {
                 Some(ChargeUltRole::ReactionSeeder)
+            } else if let Some(p) = prof {
+                if p.convertible_sp_gain_milli > 0 {
+                    Some(ChargeUltRole::SpBattery)
+                } else if p.ally_combo_cd_reset_ms > 0 {
+                    Some(ChargeUltRole::ComboCdAccelerator)
+                } else if p.seeds_reaction_or_infliction {
+                    Some(ChargeUltRole::ReactionSeeder)
+                } else {
+                    None
+                }
             } else {
                 None
+            };
+            if let Some(role) = role {
+                cues[idx].charge_ult = Some(ChargeUltReport {
+                    role,
+                    sp_recovered: (total_sp_milli as f64) / 1000.0,
+                    sp_convert_team_energy: ((total_sp_milli.max(0) * 65) as f64) / 1_000_000.0,
+                    combo_cd_reduced_ms: bucket.combo_cd_reduced_ms,
+                });
             }
-        } else {
-            None
-        };
-        if let Some(role) = role {
-            cues[idx].charge_ult = Some(ChargeUltReport {
-                role,
-                sp_recovered: (total_sp_milli as f64) / 1000.0,
-                sp_convert_team_energy: ((total_sp_milli.max(0) * 65) as f64) / 1_000_000.0,
-                combo_cd_reduced_ms: bucket.combo_cd_reduced_ms,
-            });
         }
     }
 
@@ -659,8 +705,14 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
     audit_tactical_item_charges(scenario, &sim.world, &charge_by_slot, &mut issues);
 
     let total_damage = sim.world.total_damage;
-    let (sections, charge_repeat_count, has_tail_variation) =
-        build_cue_sections(&program, &cues, &hits, sim.world.clock, total_damage);
+    let (sections, charge_repeat_count, has_tail_variation) = build_cue_sections(
+        &program,
+        &cues,
+        &hits,
+        sim.world.clock,
+        total_damage,
+        include_details,
+    );
 
     let elapsed_ms = sim.world.clock.elapsed_ms;
     let combat_ms = sim.world.clock.combat_ms;
@@ -731,11 +783,11 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
             changed_weapon: cur.weapon_id != inc.weapon_id,
             changed_equips: cur.equip_ids != inc.equip_ids,
         });
-        let mut rep = s.panel.report.clone();
         if include_details {
+            let mut rep = s.panel.report.clone();
             populate_panel_gear_contributions(cur, s.panel.op_idx, &mut rep);
+            panels.push(rep);
         }
-        panels.push(rep);
     }
 
     let resistance_curve = if include_details {
@@ -921,11 +973,9 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
                 .and_then(|s| s.source_program_index)
                 .and_then(|pidx| trace.cue_records.get(pidx))
                 .is_some_and(|r| {
-                    matches!(
-                        r.pending_player_op,
-                        Some(PendingPlayerOpSpec::EnhancedStance { meta, .. })
-                            if meta.has_auto_finisher
-                    )
+                    r.display
+                        .opens_enhanced_stance_meta
+                        .is_some_and(|m| m.has_auto_finisher)
                 });
             let mut basic_stages = 0u8;
             let mut enhanced_attacks = 0u8;

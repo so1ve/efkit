@@ -1,12 +1,9 @@
-use crate::combat::api::{
-    BuffCategory, BuffCoverageSpan, BuffScope, BuffStatKind, ChainStageSpan, ControllerSpanKind,
-    DamageWindowEnd, StanceWindowKind,
-};
+use crate::combat::api::{ControllerSpanKind, DefenseSupportKind};
 use crate::combat::engine::damage::{
     BuffOrigin, DamageKind, FixedTrueDamageOrder, deal_hit_damage, settle_fixed_true_damage,
     upsert_buff,
 };
-use crate::combat::engine::observers::SimObservers;
+use crate::combat::engine::observers::{HitEventKind, SimEvent, SimSink, Source, StatusChangeKind};
 use crate::combat::engine::reactions::{
     ApplyInflictionArgs, ArtsAnomalyArgs, ConsumeAnomaliesArgs, ConsumeInflictionArgs,
     PhysAnomalyArgs, apply_arts_infliction, apply_break_stacks, apply_phys_anomaly,
@@ -19,9 +16,8 @@ use crate::combat::engine::world::{
     WorldState,
 };
 use crate::combat::operators::{
-    BuffConsumeOn, BuffStackMode, BuffTarget, CombatFact, EffectEmitter, ElemFilter,
-    EnergySourceTag, HitSkillKind, PhysAnomalyKind, ShieldTarget, TargetAttachment, TargetScope,
-    WorldEffect,
+    BuffConsumeOn, BuffStackMode, CombatFact, EffectEmitter, EnergySourceTag, HitSkillKind,
+    PhysAnomalyKind, ShieldTarget, TargetAttachment, TargetScope, WorldEffect,
 };
 
 use super::healing::Heal;
@@ -95,21 +91,20 @@ struct EffectOrigin {
     cast: CastContext,
 }
 
-// Reaction helpers append directly to the fact list. Only traced runs need
-// the emitter of each fact for reporting the source of a combo prompt.
+// Each deferred fact retains its emitter for the next combo opportunity.
 #[derive(Default)]
 struct PendingFacts {
     facts: crate::combat::operators::FactList,
-    sources: Vec<u8>,
+    sources: smallvec::SmallVec<[u8; 8]>,
 }
 
 impl<'a> SchedulerCtx<'a> {
-    pub(super) fn broadcast_facts(
+    pub(super) fn broadcast_facts<S: SimSink>(
         &mut self,
         world: &mut WorldState,
         source: Option<u8>,
         facts: crate::combat::operators::FactList,
-        observers: &mut SimObservers<'_>,
+        sink: &mut S,
     ) {
         if !facts.is_empty() {
             world.next_combo_trigger_seq = world.next_combo_trigger_seq.wrapping_add(1).max(1);
@@ -118,19 +113,19 @@ impl<'a> SchedulerCtx<'a> {
             world,
             PendingFacts {
                 facts,
-                sources: Vec::new(),
+                sources: Default::default(),
             },
             source,
-            observers,
+            sink,
         );
     }
 
-    fn dispatch_facts(
+    fn dispatch_facts<S: SimSink>(
         &mut self,
         world: &mut WorldState,
         mut pending_facts: PendingFacts,
         source: Option<u8>,
-        observers: &mut SimObservers<'_>,
+        sink: &mut S,
     ) {
         let mut hops = 0u8;
         while !pending_facts.facts.is_empty() && hops < 8 {
@@ -142,42 +137,29 @@ impl<'a> SchedulerCtx<'a> {
                     source_slot,
                     stacks,
                 } = *fact
-                    && let Some(trace) = observers.trace_mut()
                 {
-                    let clock = world.clock;
-                    trace.close_buff_span("link", None, clock);
-                    trace.buff_spans.push(BuffCoverageSpan {
-                        key: format!("link_{}", clock.combat_ms),
-                        buff_key: "link".to_owned(),
-                        category: BuffCategory::Buff,
-                        damage_window_end: None,
-                        scope: BuffScope::Team,
-                        stat: BuffStatKind::Link,
-                        owner_slot: Some(world.formation_slot(source_slot)),
-                        element: None,
-                        elem_filter: ElemFilter::All,
-                        target: BuffTarget::AllAllies,
-                        value: f64::from(stacks),
-                        start_elapsed_ms: clock.elapsed_ms,
-                        end_elapsed_ms: clock.elapsed_ms
-                            + (world.link_expiries[0] - clock.combat_ms),
-                        start_combat_ms: clock.combat_ms,
-                        end_combat_ms: world.link_expiries[0],
-                    });
+                    sink.status(
+                        world.clock,
+                        world.formation_slot(source_slot),
+                        StatusChangeKind::LinkGained {
+                            stacks,
+                            until: world.link_expiries[0],
+                        },
+                    );
                 }
-                self.notify_listeners(world, emitter, fact, false, &mut pending_facts, observers);
+                self.notify_listeners(world, emitter, fact, false, &mut pending_facts, sink);
             }
         }
     }
 
-    fn notify_listeners(
+    fn notify_listeners<S: SimSink>(
         &mut self,
         world: &mut WorldState,
         source: Option<u8>,
         fact: &CombatFact,
         immediate: bool,
         pending_facts: &mut PendingFacts,
-        observers: &mut SimObservers<'_>,
+        sink: &mut S,
     ) {
         for listener_idx in 0..self.squad.len() {
             if self.squad[listener_idx].kit.reacts_immediately(fact) != immediate {
@@ -223,28 +205,26 @@ impl<'a> SchedulerCtx<'a> {
                     },
                     listener_fx,
                     pending_facts,
-                    observers,
+                    sink,
                 );
             }
         }
     }
 
-    pub(super) fn process_effects_and_facts(
+    pub(super) fn process_effects_and_facts<S: SimSink>(
         &mut self,
         world: &mut WorldState,
         batch: CueEffectBatch,
-        observers: &mut SimObservers<'_>,
+        sink: &mut S,
     ) {
         world.next_combo_trigger_seq = world.next_combo_trigger_seq.wrapping_add(1).max(1);
-        let prev_trace_ctx =
-            if let (Some(pidx), Some(trace)) = (batch.program_index, observers.trace_mut()) {
-                let prev = (trace.active_program_index, trace.active_press_slot);
-                trace.active_program_index = Some(pidx);
-                trace.active_press_slot = batch.press_slot.or(Some(batch.origin_slot as u8));
-                Some(prev)
-            } else {
-                None
-            };
+        let prev = self.set_source(
+            sink,
+            Source {
+                program_index: batch.program_index,
+                press_slot: batch.press_slot.or(Some(batch.origin_slot as u8)),
+            },
+        );
 
         let mut pending_facts = PendingFacts::default();
         self.apply_effect_batch(
@@ -256,7 +236,7 @@ impl<'a> SchedulerCtx<'a> {
             },
             batch.effects,
             &mut pending_facts,
-            observers,
+            sink,
         );
 
         // Net SP team ultimate energy conversion (6.5 base energy per 100 net SP)
@@ -278,23 +258,19 @@ impl<'a> SchedulerCtx<'a> {
         }
 
         if !pending_facts.facts.is_empty() {
-            self.dispatch_facts(world, pending_facts, None, observers);
+            self.dispatch_facts(world, pending_facts, None, sink);
         }
 
-        if let (Some((prev_prog, prev_slot)), Some(trace)) = (prev_trace_ctx, observers.trace_mut())
-        {
-            trace.active_program_index = prev_prog;
-            trace.active_press_slot = prev_slot;
-        }
+        self.set_source(sink, prev);
     }
 
-    fn apply_effect_batch(
+    fn apply_effect_batch<S: SimSink>(
         &mut self,
         world: &mut WorldState,
         origin: EffectOrigin,
         effects: impl IntoIterator<Item = WorldEffect>,
         queue: &mut PendingFacts,
-        observers: &mut SimObservers<'_>,
+        sink: &mut S,
     ) {
         let slot_idx = origin.slot_idx;
         let now = world.clock.combat_ms;
@@ -316,7 +292,7 @@ impl<'a> SchedulerCtx<'a> {
                         kind,
                         hit,
                         pending_facts,
-                        observers,
+                        sink,
                     );
                 }
                 WorldEffect::DealHit(mut hit) => {
@@ -343,8 +319,31 @@ impl<'a> SchedulerCtx<'a> {
                                             == slot_idx as u8,
                                         cold,
                                     },
-                                    observers.trace_mut(),
+                                    sink,
                                 );
+                            }
+                            // Secondary hits trigger gear but the solver scores primary damage only.
+                            if S::ENABLED {
+                                for i in 1..world.target.target_count {
+                                    sink.emit(SimEvent::HitDealt {
+                                        program_index: self.source.program_index,
+                                        press_slot: self
+                                            .source
+                                            .press_slot
+                                            .map(|s| world.formation_slot(s)),
+                                        slot: self.squad[slot_idx].slot,
+                                        target_index: i,
+                                        hit_key: hit.hit_key,
+                                        elem: hit.elem,
+                                        kind: HitEventKind::Direct,
+                                        is_anchor_hit: hit.is_anchor_payoff,
+                                        is_final_strike: hit.is_final_strike,
+                                        clock: world.clock,
+                                        damage: 0.0,
+                                        active_coverages: Vec::new(),
+                                        breakdown_idx: None,
+                                    });
+                                }
                             }
                             true
                         } else {
@@ -358,7 +357,7 @@ impl<'a> SchedulerCtx<'a> {
                             &hit,
                             DamageKind::Direct,
                             pending_facts,
-                            observers,
+                            sink,
                         );
                         if let Some((stage_index, total_stages, dur_ms)) = hit.aerial_chain_stage {
                             if hit.is_final_strike
@@ -367,35 +366,24 @@ impl<'a> SchedulerCtx<'a> {
                             {
                                 world.active_slots_mut()[slot_idx].stats.attack_chains += 1;
                             }
-                            if let Some(trace) = observers.trace_mut() {
-                                let fslot = self.squad[slot_idx].slot;
-                                let is_dup = trace.controller_chains.last().is_some_and(|prev| {
-                                    prev.is_aerial
-                                        && prev.slot == fslot
-                                        && prev.hit_combat_ms == now
-                                        && prev.stage_index == stage_index
+                            if S::ENABLED {
+                                let duration = u64::from(dur_ms.max(80));
+                                let start_elapsed_ms =
+                                    world.clock.elapsed_ms.saturating_sub(duration / 2);
+                                sink.emit(SimEvent::BasicStageResolved {
+                                    program_index: self.source.program_index,
+                                    slot: self.squad[slot_idx].slot,
+                                    stage_index,
+                                    total_stages,
+                                    is_final_strike: hit.is_final_strike && damage > 0.0,
+                                    is_enhanced: false,
+                                    is_finisher: false,
+                                    is_aerial: true,
+                                    damage,
+                                    start_elapsed_ms,
+                                    end_elapsed_ms: start_elapsed_ms + duration,
+                                    hit: world.clock,
                                 });
-                                if !is_dup {
-                                    let dur_u64 = u64::from(dur_ms.max(80));
-                                    let start_el =
-                                        world.clock.elapsed_ms.saturating_sub(dur_u64 / 2);
-                                    trace.chain_source_program.push(trace.active_program_index);
-                                    trace.controller_chains.push(ChainStageSpan {
-                                        slot: fslot,
-                                        operator_id: self.squad[slot_idx].operator_id.to_string(),
-                                        stage_index,
-                                        total_stages,
-                                        is_final_strike: hit.is_final_strike && damage > 0.0,
-                                        is_enhanced_form: false,
-                                        is_finisher: false,
-                                        is_aerial: true,
-                                        start_elapsed_ms: start_el,
-                                        end_elapsed_ms: start_el + dur_u64,
-                                        hit_elapsed_ms: world.clock.elapsed_ms,
-                                        hit_combat_ms: now,
-                                        damage,
-                                    });
-                                }
                             }
                         }
                         if world.target.conditions.allow_target_kill
@@ -428,19 +416,13 @@ impl<'a> SchedulerCtx<'a> {
                     from_battle,
                     scope,
                 } => {
-                    if let Some(trace) = observers.trace_mut() {
-                        let bidx = if saw_ult_hit {
-                            trace.last_ult_program_index_by_slot[slot_idx]
-                                .or(trace.active_program_index)
-                        } else {
-                            trace.active_program_index
-                        };
-                        if let Some(pidx) = bidx
-                            && let Some(b) = trace.step_buckets.get_mut(pidx)
-                        {
-                            b.seeded_reaction = true;
-                        }
-                    }
+                    sink.status(
+                        world.clock,
+                        self.squad[slot_idx].slot,
+                        StatusChangeKind::ReactionSeeded {
+                            ultimate: saw_ult_hit,
+                        },
+                    );
                     apply_arts_infliction(
                         world,
                         slot_idx,
@@ -453,7 +435,7 @@ impl<'a> SchedulerCtx<'a> {
                             scope,
                         },
                         pending_facts,
-                        observers,
+                        sink,
                     );
                 }
                 WorldEffect::ConsumeArtsInfliction {
@@ -473,7 +455,7 @@ impl<'a> SchedulerCtx<'a> {
                             scope,
                         },
                         pending_facts,
-                        observers.trace_mut(),
+                        sink,
                     );
                 }
                 WorldEffect::TriggerForcedArtsAnomaly {
@@ -484,19 +466,13 @@ impl<'a> SchedulerCtx<'a> {
                     from_battle,
                     scope,
                 } => {
-                    if let Some(trace) = observers.trace_mut() {
-                        let bidx = if saw_ult_hit {
-                            trace.last_ult_program_index_by_slot[slot_idx]
-                                .or(trace.active_program_index)
-                        } else {
-                            trace.active_program_index
-                        };
-                        if let Some(pidx) = bidx
-                            && let Some(b) = trace.step_buckets.get_mut(pidx)
-                        {
-                            b.seeded_reaction = true;
-                        }
-                    }
+                    sink.status(
+                        world.clock,
+                        self.squad[slot_idx].slot,
+                        StatusChangeKind::ReactionSeeded {
+                            ultimate: saw_ult_hit,
+                        },
+                    );
                     trigger_forced_arts_anomaly(
                         world,
                         slot_idx,
@@ -510,7 +486,7 @@ impl<'a> SchedulerCtx<'a> {
                             scope,
                         },
                         pending_facts,
-                        observers,
+                        sink,
                     );
                 }
                 WorldEffect::ConsumeArtsAnomalies {
@@ -532,7 +508,7 @@ impl<'a> SchedulerCtx<'a> {
                             corrupt,
                         },
                         pending_facts,
-                        observers.trace_mut(),
+                        sink,
                     );
                 }
                 WorldEffect::ApplyPhysAnomaly {
@@ -541,19 +517,13 @@ impl<'a> SchedulerCtx<'a> {
                     from_battle,
                     crush_mult_scale,
                 } => {
-                    if let Some(trace) = observers.trace_mut() {
-                        let bidx = if saw_ult_hit {
-                            trace.last_ult_program_index_by_slot[slot_idx]
-                                .or(trace.active_program_index)
-                        } else {
-                            trace.active_program_index
-                        };
-                        if let Some(pidx) = bidx
-                            && let Some(b) = trace.step_buckets.get_mut(pidx)
-                        {
-                            b.seeded_reaction = true;
-                        }
-                    }
+                    sink.status(
+                        world.clock,
+                        self.squad[slot_idx].slot,
+                        StatusChangeKind::ReactionSeeded {
+                            ultimate: saw_ult_hit,
+                        },
+                    );
                     apply_phys_anomaly(
                         world,
                         slot_idx,
@@ -566,7 +536,7 @@ impl<'a> SchedulerCtx<'a> {
                             crush_mult_scale,
                         },
                         pending_facts,
-                        observers,
+                        sink,
                     );
                 }
                 WorldEffect::PhysicalControl {
@@ -575,19 +545,13 @@ impl<'a> SchedulerCtx<'a> {
                     forced,
                     from_battle,
                 } => {
-                    if let Some(trace) = observers.trace_mut() {
-                        let bidx = if saw_ult_hit {
-                            trace.last_ult_program_index_by_slot[slot_idx]
-                                .or(trace.active_program_index)
-                        } else {
-                            trace.active_program_index
-                        };
-                        if let Some(pidx) = bidx
-                            && let Some(b) = trace.step_buckets.get_mut(pidx)
-                        {
-                            b.seeded_reaction = true;
-                        }
-                    }
+                    sink.status(
+                        world.clock,
+                        self.squad[slot_idx].slot,
+                        StatusChangeKind::ReactionSeeded {
+                            ultimate: saw_ult_hit,
+                        },
+                    );
                     use crate::combat::operators::PhysicalControl;
                     if forced || world.target.break_stacks > 0 {
                         weapon_event(
@@ -595,7 +559,7 @@ impl<'a> SchedulerCtx<'a> {
                             slot_idx,
                             self.squad,
                             WeaponEvent::Control(kind, world.target.target_count),
-                            observers.trace_mut(),
+                            sink,
                         );
                         world.target.airborne_until_ms = match kind {
                             PhysicalControl::Launch => {
@@ -621,31 +585,25 @@ impl<'a> SchedulerCtx<'a> {
                             crush_mult_scale: 1.0,
                         },
                         pending_facts,
-                        observers,
+                        sink,
                     );
                 }
                 WorldEffect::AddBreakStacksDirectly { count } => {
                     if count > 0 {
-                        if let Some(trace) = observers.trace_mut() {
-                            let bidx = if saw_ult_hit {
-                                trace.last_ult_program_index_by_slot[slot_idx]
-                                    .or(trace.active_program_index)
-                            } else {
-                                trace.active_program_index
-                            };
-                            if let Some(pidx) = bidx
-                                && let Some(b) = trace.step_buckets.get_mut(pidx)
-                            {
-                                b.seeded_reaction = true;
-                            }
-                        }
+                        sink.status(
+                            world.clock,
+                            self.squad[slot_idx].slot,
+                            StatusChangeKind::ReactionSeeded {
+                                ultimate: saw_ult_hit,
+                            },
+                        );
                         apply_break_stacks(
                             world,
                             slot_idx,
                             self.squad,
                             count,
                             origin.cast.kind == HitSkillKind::Battle,
-                            observers.trace_mut(),
+                            sink,
                         );
                         pending_facts.push(CombatFact::PhysAnomalyApplied {
                             source_slot: slot_idx as u8,
@@ -660,33 +618,27 @@ impl<'a> SchedulerCtx<'a> {
                     world
                         .buffs
                         .retain(|b| b.owner_slot as usize != slot_idx || b.key != key);
-                    if let Some(trace) = observers.trace_mut() {
-                        trace.close_buff_span(
+                    sink.status(
+                        world.clock,
+                        self.squad[slot_idx].slot,
+                        StatusChangeKind::BuffClosed {
                             key,
-                            Some(world.formation_slot(slot_idx as u8)),
-                            world.clock,
-                        );
-                    }
+                            owner: Some(self.squad[slot_idx].slot),
+                        },
+                    );
                 }
                 WorldEffect::ExpectedSkillSp { sp_milli } => {
                     world.expected_extra_sp_milli += sp_milli
                 }
                 WorldEffect::ReduceSelfComboCd { amount_ms } => {
-                    if let Some(trace) = observers.trace_mut() {
-                        let bidx = if saw_ult_hit {
-                            trace.last_ult_program_index_by_slot[slot_idx]
-                                .or(trace.active_program_index)
-                        } else {
-                            trace.active_program_index
-                        };
-                        if let Some(pidx) = bidx
-                            && let Some(b) = trace.step_buckets.get_mut(pidx)
-                        {
-                            b.combo_cd_reduced_ms = b
-                                .combo_cd_reduced_ms
-                                .saturating_add(amount_ms.min(u64::from(u32::MAX)) as u32);
-                        }
-                    }
+                    sink.status(
+                        world.clock,
+                        self.squad[slot_idx].slot,
+                        StatusChangeKind::ComboCdReduced {
+                            ms: amount_ms,
+                            ultimate: saw_ult_hit,
+                        },
+                    );
                     let sw = &mut world.active_slots_mut()[slot_idx];
                     sw.combo_cd_work_remain_x100 =
                         sw.combo_cd_work_remain_x100.saturating_sub(amount_ms * 100);
@@ -699,7 +651,7 @@ impl<'a> SchedulerCtx<'a> {
                         slot_idx as u8,
                         self.squad,
                         crate::combat::operators::StatusEffectKind::Weaken,
-                        observers.trace_mut(),
+                        sink,
                     );
                 }
                 WorldEffect::Shield {
@@ -724,6 +676,16 @@ impl<'a> SchedulerCtx<'a> {
                                 * (1.0 + self.squad[slot_idx].panel.weapon_passive.shield_bonus());
                             sw.shield_until_ms = now + duration_ms;
                             sw.shield_atk = attack;
+                            let amount = sw.shield;
+                            sink.defense(
+                                world.clock,
+                                self.squad[slot_idx].slot,
+                                DefenseSupportKind::ShieldApplied {
+                                    target_slot: self.squad[i].slot,
+                                    amount,
+                                    dur_ms: duration_ms,
+                                },
+                            );
                         }
                     }
                 }
@@ -781,7 +743,7 @@ impl<'a> SchedulerCtx<'a> {
                                 source: Some(source),
                             },
                             pending_facts,
-                            observers,
+                            sink,
                         );
                     }
                     if amount > 0.0 {
@@ -790,7 +752,7 @@ impl<'a> SchedulerCtx<'a> {
                             slot_idx,
                             SupportEvent::SkillHeal(source),
                             pending_facts,
-                            observers,
+                            sink,
                         );
                     }
                 }
@@ -801,19 +763,14 @@ impl<'a> SchedulerCtx<'a> {
                 }
                 WorldEffect::RecoverSkillSp { sp_milli } => {
                     if sp_milli > 0 {
-                        if let Some(trace) = observers.trace_mut() {
-                            let bidx = if saw_ult_hit {
-                                trace.last_ult_program_index_by_slot[slot_idx]
-                                    .or(trace.active_program_index)
-                            } else {
-                                trace.active_program_index
-                            };
-                            if let Some(pidx) = bidx
-                                && let Some(b) = trace.step_buckets.get_mut(pidx)
-                            {
-                                b.sp_recovered_milli += sp_milli;
-                            }
-                        }
+                        sink.status(
+                            world.clock,
+                            self.squad[slot_idx].slot,
+                            StatusChangeKind::SpRecovered {
+                                milli: sp_milli,
+                                ultimate: saw_ult_hit,
+                            },
+                        );
                         let next_sp = world.sp_milli + sp_milli;
                         if next_sp > MAX_SP_MILLI {
                             world.sp_overflow_total_milli += next_sp - MAX_SP_MILLI;
@@ -822,12 +779,7 @@ impl<'a> SchedulerCtx<'a> {
                             world.sp_milli = next_sp;
                         }
                         world.sp_recovered_total_milli += sp_milli;
-                        on_skill_sp_recovered_gear_hooks(
-                            world,
-                            slot_idx,
-                            self.squad,
-                            observers.trace_mut(),
-                        );
+                        on_skill_sp_recovered_gear_hooks(world, slot_idx, self.squad, sink);
                     }
                 }
                 WorldEffect::GrantSelfEnergy {
@@ -837,32 +789,14 @@ impl<'a> SchedulerCtx<'a> {
                     world.grant_energy(slot_idx, self.squad, amount_milli, source);
                 }
                 WorldEffect::ApplyBuff(req) => {
-                    upsert_buff(
-                        world,
-                        slot_idx as u8,
-                        BuffOrigin::Operator,
-                        &req,
-                        observers.trace_mut(),
-                    );
+                    upsert_buff(world, slot_idx as u8, BuffOrigin::Operator, &req, sink);
                     if req.stack_mode == BuffStackMode::Recalculate {
                         continue;
                     }
-                    on_buff_applied_gear_hooks(
-                        world,
-                        slot_idx as u8,
-                        self.squad,
-                        &req,
-                        observers.trace_mut(),
-                    );
+                    on_buff_applied_gear_hooks(world, slot_idx as u8, self.squad, &req, sink);
                 }
                 WorldEffect::ApplyStatusEffect { kind } => {
-                    on_status_effect_gear_hooks(
-                        world,
-                        slot_idx as u8,
-                        self.squad,
-                        kind,
-                        observers.trace_mut(),
-                    );
+                    on_status_effect_gear_hooks(world, slot_idx as u8, self.squad, kind, sink);
                 }
 
                 WorldEffect::OpenDamageRecordingPool {
@@ -874,18 +808,6 @@ impl<'a> SchedulerCtx<'a> {
                 } => {
                     let exp = now + dur_combat_ms;
                     let owner_fslot = self.squad[slot_idx].slot;
-                    if let Some(trace) = observers.trace_mut() {
-                        for sp in &mut trace.buff_spans {
-                            if sp.category == BuffCategory::Pool
-                                && sp.owner_slot == Some(owner_fslot)
-                                && sp.end_combat_ms > now
-                            {
-                                sp.damage_window_end = Some(DamageWindowEnd::Removal);
-                                sp.end_combat_ms = now;
-                                sp.end_elapsed_ms = world.clock.elapsed_ms;
-                            }
-                        }
-                    }
                     world
                         .target
                         .damage_pools
@@ -900,31 +822,21 @@ impl<'a> SchedulerCtx<'a> {
                         opened_combat_ms: now,
                         expires_combat_ms: exp,
                     });
-                    if let Some(trace) = observers.trace_mut() {
-                        trace.buff_spans.push(BuffCoverageSpan {
-                            key: format!("pool_{owner_fslot}_{now}"),
-                            buff_key: key.to_string(),
-                            category: BuffCategory::Pool,
-                            damage_window_end: Some(DamageWindowEnd::Expiry),
-                            scope: BuffScope::Enemy,
-                            stat: BuffStatKind::DamagePool,
-                            owner_slot: Some(owner_fslot),
-                            element: Some(self.squad[slot_idx].panel.report.element),
-                            elem_filter: ElemFilter::All,
-                            target: BuffTarget::Enemy,
-                            value: rate,
-                            start_elapsed_ms: world.clock.elapsed_ms,
-                            end_elapsed_ms: world.clock.elapsed_ms + dur_combat_ms,
-                            start_combat_ms: now,
-                            end_combat_ms: exp,
-                        });
-                    }
+                    sink.status(
+                        world.clock,
+                        owner_fslot,
+                        StatusChangeKind::PoolOpened {
+                            key,
+                            until: exp,
+                            rate,
+                        },
+                    );
                     self.push_event(
                         exp,
                         5,
                         EventPayload::DamagePoolExpiry {
-                            program_index: observers.active_program_index(),
-                            press_slot: observers.active_press_slot(),
+                            program_index: self.source.program_index,
+                            press_slot: self.source.press_slot,
                             owner_slot: slot_idx as u8,
                             opened_combat_ms: now,
                         },
@@ -939,17 +851,7 @@ impl<'a> SchedulerCtx<'a> {
                     {
                         let pool = world.target.damage_pools.remove(pos);
                         let owner_fslot = self.squad[slot_idx].slot;
-                        if let Some(trace) = observers.trace_mut()
-                            && let Some(sp) = trace.buff_spans.iter_mut().rev().find(|b| {
-                                b.category == BuffCategory::Pool
-                                    && b.owner_slot == Some(owner_fslot)
-                                    && b.start_combat_ms == pool.opened_combat_ms
-                            })
-                        {
-                            sp.damage_window_end = Some(DamageWindowEnd::Removal);
-                            sp.end_combat_ms = now;
-                            sp.end_elapsed_ms = world.clock.elapsed_ms;
-                        }
+                        sink.status(world.clock, owner_fslot, StatusChangeKind::PoolClosed);
                         self.pools_settled_completed += 1;
                         settle_fixed_true_damage(
                             world,
@@ -961,7 +863,7 @@ impl<'a> SchedulerCtx<'a> {
                                 hit_key,
                             },
                             pending_facts,
-                            observers,
+                            sink,
                         );
                     }
                 }
@@ -973,15 +875,6 @@ impl<'a> SchedulerCtx<'a> {
                     plunge_policy_key,
                 } => {
                     let exp = now + dur_combat_ms;
-                    let field_key_prefix = format!("field_{key}_");
-                    if let Some(trace) = observers.trace_mut() {
-                        for sp in &mut trace.buff_spans {
-                            if sp.key.starts_with(&field_key_prefix) && sp.end_combat_ms > now {
-                                sp.end_combat_ms = now;
-                                sp.end_elapsed_ms = world.clock.elapsed_ms;
-                            }
-                        }
-                    }
                     world.active_fields.retain(|f| f.key != key);
                     world.active_fields.push(ActiveFieldInstance {
                         owner_slot: slot_idx as u8,
@@ -996,42 +889,21 @@ impl<'a> SchedulerCtx<'a> {
                         opened_combat_ms: now,
                         expires_combat_ms: exp,
                     });
-                    if let Some(trace) = observers.trace_mut() {
-                        if let Some(pidx) = trace.active_program_index {
-                            trace.last_field_program_index.retain(|(k, _)| *k != key);
-                            trace.last_field_program_index.push((key, pidx));
-                            if (consume_on_plunge || plunge_policy_key.is_some())
-                                && let Some(b) = trace.step_buckets.get_mut(pidx)
-                            {
-                                b.opened_plunge_field =
-                                    Some((key, dur_combat_ms.min(u64::from(u32::MAX)) as u32));
-                            }
-                        }
-                        let owner_fslot = self.squad[slot_idx].slot;
-                        trace.buff_spans.push(BuffCoverageSpan {
-                            key: format!("{field_key_prefix}{now}"),
-                            buff_key: key.to_string(),
-                            category: BuffCategory::Field,
-                            damage_window_end: None,
-                            scope: BuffScope::Team,
-                            stat: BuffStatKind::Field,
-                            owner_slot: Some(owner_fslot),
-                            element: Some(self.squad[slot_idx].panel.report.element),
-                            elem_filter: ElemFilter::All,
-                            target: BuffTarget::AllAllies,
-                            value: 1.0,
-                            start_elapsed_ms: world.clock.elapsed_ms,
-                            end_elapsed_ms: world.clock.elapsed_ms + dur_combat_ms,
-                            start_combat_ms: now,
-                            end_combat_ms: exp,
-                        });
-                    }
+                    sink.status(
+                        world.clock,
+                        self.squad[slot_idx].slot,
+                        StatusChangeKind::FieldOpened {
+                            key,
+                            until: exp,
+                            plunge: consume_on_plunge || plunge_policy_key.is_some(),
+                        },
+                    );
                     self.push_event(
                         exp,
                         6,
                         EventPayload::FieldExpiry {
-                            program_index: observers.active_program_index(),
-                            press_slot: observers.active_press_slot(),
+                            program_index: self.source.program_index,
+                            press_slot: self.source.press_slot,
                             owner_slot: slot_idx as u8,
                             key,
                             opened_combat_ms: now,
@@ -1039,16 +911,12 @@ impl<'a> SchedulerCtx<'a> {
                     );
                 }
                 WorldEffect::CloseField { key } => {
-                    if world.close_field(key)
-                        && let Some(trace) = observers.trace_mut()
-                    {
-                        let field_key_prefix = format!("field_{key}_");
-                        for sp in &mut trace.buff_spans {
-                            if sp.key.starts_with(&field_key_prefix) && sp.end_combat_ms > now {
-                                sp.end_combat_ms = now;
-                                sp.end_elapsed_ms = world.clock.elapsed_ms;
-                            }
-                        }
+                    if world.close_field(key) {
+                        sink.status(
+                            world.clock,
+                            self.squad[slot_idx].slot,
+                            StatusChangeKind::FieldClosed { key },
+                        );
                     }
                 }
                 WorldEffect::AttachToTarget {
@@ -1064,7 +932,7 @@ impl<'a> SchedulerCtx<'a> {
                         slot_idx,
                         self.squad,
                         WeaponEvent::TargetAttached { key },
-                        observers.trace_mut(),
+                        sink,
                     );
                     pending_facts.push(CombatFact::AttachmentApplied { key });
                     world.target.attachments.retain(|a| a.key != key);
@@ -1084,12 +952,6 @@ impl<'a> SchedulerCtx<'a> {
                     }
                 }
                 WorldEffect::GainLink { duration_ms } => {
-                    if let Some(trace) = observers.trace_mut()
-                        && let Some(pidx) = trace.active_program_index
-                        && let Some(b) = trace.step_buckets.get_mut(pidx)
-                    {
-                        b.grants_link = true;
-                    }
                     let index = usize::from(world.link_stacks.min(3));
                     let expiry = now + duration_ms;
                     if world.link_stacks < 4 || world.link_expiries[index] < expiry {
@@ -1098,13 +960,7 @@ impl<'a> SchedulerCtx<'a> {
                     world.link_stacks = (world.link_stacks + 1).min(4);
                     world.link_expiries[..usize::from(world.link_stacks)]
                         .sort_unstable_by(|a, b| b.cmp(a));
-                    weapon_event(
-                        world,
-                        slot_idx,
-                        self.squad,
-                        WeaponEvent::Link,
-                        observers.trace_mut(),
-                    );
+                    weapon_event(world, slot_idx, self.squad, WeaponEvent::Link, sink);
                     pending_facts.push(CombatFact::LinkGained {
                         source_slot: slot_idx as u8,
                         stacks: world.link_stacks,
@@ -1120,7 +976,7 @@ impl<'a> SchedulerCtx<'a> {
                     world.open_prompt_for_slot_with_prog(
                         slot_idx as u8,
                         origin.trigger_slot,
-                        observers.active_program_index(),
+                        self.source.program_index,
                         trigger,
                         dur_combat_ms,
                         consumed_stacks,
@@ -1131,21 +987,14 @@ impl<'a> SchedulerCtx<'a> {
                     target_slot,
                     amount_ms,
                 } => {
-                    if let Some(trace) = observers.trace_mut() {
-                        let bidx = if saw_ult_hit {
-                            trace.last_ult_program_index_by_slot[slot_idx]
-                                .or(trace.active_program_index)
-                        } else {
-                            trace.active_program_index
-                        };
-                        if let Some(pidx) = bidx
-                            && let Some(b) = trace.step_buckets.get_mut(pidx)
-                        {
-                            b.combo_cd_reduced_ms = b
-                                .combo_cd_reduced_ms
-                                .saturating_add(amount_ms.min(u64::from(u32::MAX)) as u32);
-                        }
-                    }
+                    sink.status(
+                        world.clock,
+                        self.squad[slot_idx].slot,
+                        StatusChangeKind::ComboCdReduced {
+                            ms: amount_ms,
+                            ultimate: saw_ult_hit,
+                        },
+                    );
                     if let Some(d_idx) = self.squad.iter().position(|s| s.slot == target_slot)
                         && let Some(sw) = world.slot_mut(d_idx)
                     {
@@ -1172,28 +1021,19 @@ impl<'a> SchedulerCtx<'a> {
                     let prev_ctrl = world.current_controller_slot();
                     world.base_controller_slot = slot_idx as u8;
                     world.forced_controller = Some((slot_idx as u8, until_combat_ms));
-                    let prog_idx = observers.active_program_index();
+                    let prog_idx = self.source.program_index;
                     if prev_ctrl != slot_idx as u8 {
-                        self.cancel_controller_swing(true, observers.trace_mut());
+                        self.cancel_controller_swing(true);
                     }
-                    if let Some(trace) = observers.trace_mut() {
-                        let fslot = self.squad[slot_idx].slot;
-                        trace.record_controller_transition(
-                            fslot,
-                            self.squad[slot_idx].operator_id,
-                            ControllerSpanKind::ForcedTakeover,
-                            prog_idx.or(trace.last_ult_program_index_by_slot[slot_idx]),
-                            world.clock,
-                        );
-                        if let Some(sp) = trace.stance_spans.iter_mut().rev().find(|s| {
-                            s.slot == fslot
-                                && s.kind == StanceWindowKind::EnhancedBasicStance
-                                && until_combat_ms > s.end_combat_ms
-                        }) {
-                            let extra = until_combat_ms - sp.end_combat_ms;
-                            sp.end_combat_ms = until_combat_ms;
-                            sp.end_elapsed_ms += extra;
-                        }
+                    if S::ENABLED {
+                        sink.emit(SimEvent::ControllerChanged {
+                            program_index: prog_idx,
+                            from_slot: world.formation_slot(prev_ctrl),
+                            to_slot: self.squad[slot_idx].slot,
+                            kind: ControllerSpanKind::ForcedTakeover,
+                            clock: world.clock,
+                            forced_until_ms: Some(until_combat_ms),
+                        });
                     }
                 }
                 WorldEffect::LockSelfEnergyGain { until_combat_ms } => {
@@ -1222,8 +1062,8 @@ impl<'a> SchedulerCtx<'a> {
                     world.target.airborne_until_ms = world.target.airborne_until_ms.max(until_ms);
                 }
                 WorldEffect::ClearTargetControl { slow, immobilize } => {
-                    if slow && let Some(ends) = world.target.slowed_until_ms.as_mut() {
-                        ends[slot_idx] = 0;
+                    if slow {
+                        world.target.slowed_until_ms[slot_idx] = 0;
                     }
                     if immobilize {
                         world.target.immobilized_until_ms = 0;
@@ -1234,20 +1074,15 @@ impl<'a> SchedulerCtx<'a> {
                     slow_ms,
                 } => {
                     if immobilize_ms > 0 {
-                        weapon_event(
-                            world,
-                            slot_idx,
-                            self.squad,
-                            WeaponEvent::Immobilize,
-                            observers.trace_mut(),
-                        );
+                        weapon_event(world, slot_idx, self.squad, WeaponEvent::Immobilize, sink);
                         pending_facts.push(CombatFact::TargetControlApplied);
                         world.target.immobilized_until_ms =
                             world.target.immobilized_until_ms.max(now + immobilize_ms);
                     }
                     if slow_ms > 0 {
-                        let ends = world.target.slowed_until_ms.get_or_insert_default();
-                        ends[slot_idx] = ends[slot_idx].max(now + slow_ms);
+                        let end = &mut world.target.slowed_until_ms[slot_idx];
+                        *end = (*end)
+                            .max(u32::try_from(now.saturating_add(slow_ms)).unwrap_or(u32::MAX));
                     }
                 }
                 WorldEffect::ScheduleLocalCue {
@@ -1261,8 +1096,8 @@ impl<'a> SchedulerCtx<'a> {
                         EventPayload::OperatorCue {
                             slot: slot_idx as u8,
                             cue,
-                            program_index: observers.active_program_index(),
-                            press_slot: observers.active_press_slot(),
+                            program_index: self.source.program_index,
+                            press_slot: self.source.press_slot,
                             cast: origin.cast,
                             opens_damage_pool: false,
                             pending_sp_convert_milli: 0,
@@ -1286,8 +1121,8 @@ impl<'a> SchedulerCtx<'a> {
                         EventPayload::OperatorCue {
                             slot: slot_idx as u8,
                             cue,
-                            program_index: observers.active_program_index(),
-                            press_slot: observers.active_press_slot(),
+                            program_index: self.source.program_index,
+                            press_slot: self.source.press_slot,
                             cast: origin.cast,
                             opens_damage_pool: false,
                             pending_sp_convert_milli: 0,
@@ -1306,7 +1141,7 @@ impl<'a> SchedulerCtx<'a> {
                         EffectOrigin { cast, ..origin },
                         effects,
                         queue,
-                        observers,
+                        sink,
                     );
                     continue; // Nested effects have already notified synchronous listeners.
                 }
@@ -1338,17 +1173,15 @@ impl<'a> SchedulerCtx<'a> {
                         EffectOrigin { cast, ..origin },
                         effects,
                         queue,
-                        observers,
+                        sink,
                     );
                     continue; // Nested effects have already notified synchronous listeners.
                 }
             }
-            if observers.trace_enabled() {
-                queue.sources.resize(pending_facts.len(), slot_idx as u8);
-            }
+            queue.sources.resize(pending_facts.len(), slot_idx as u8);
             for i in first..queue.facts.len() {
                 let fact = queue.facts[i];
-                self.notify_listeners(world, Some(slot_idx as u8), &fact, true, queue, observers);
+                self.notify_listeners(world, Some(slot_idx as u8), &fact, true, queue, sink);
             }
         }
 

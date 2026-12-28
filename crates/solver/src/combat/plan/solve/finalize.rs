@@ -1,7 +1,7 @@
 use crate::combat::api::{
     AuditSeverity, CombatError, CombatErrorCode, CombatReplayRequest, CombatReplayResponse,
-    CycleSummaryKind, GearScope, ProgramInstruction, ResolvedRole, RoleIntent, ScenarioMode,
-    SlotLoadoutInput, SlotRoleReport, TierKey, TierSolutionReport,
+    CycleSummaryKind, ProgramInstruction, ResolvedRole, RoleIntent, ScenarioMode, SlotLoadoutInput,
+    SlotRoleReport, TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::build::roles::{resolve_slot_role_badge, resolve_squad_roles};
@@ -13,8 +13,6 @@ use crate::combat::report::energy::reserve_factor;
 use crate::combat::report::trace::{TierReportInput, build_tier_solution_report};
 
 use super::context::SolveContext;
-use super::loadout_opt::{LoadoutOptRequest, LoadoutPass, optimize_loadout_for_program};
-
 pub(super) const EASY_DPS_FLOOR: f64 = 0.85;
 pub(super) const EASY_PERIODIC_DPS_FLOOR: f64 = 0.72;
 pub(super) const ALL_TIERS: [TierKey; 3] = [TierKey::Easy, TierKey::Standard, TierKey::Limit];
@@ -30,6 +28,7 @@ pub(super) struct ProgSigKey {
 pub(super) struct WinningNative {
     pub preferred_count: usize,
     pub obj: f64,
+    pub valid: bool,
     pub report: TierSolutionReport,
     pub hyp_idx: usize,
     pub ctrl_slot: u8,
@@ -58,10 +57,6 @@ pub(super) fn report_controller_closed(rep: &TierSolutionReport) -> bool {
             .tail_span
             .as_ref()
             .is_none_or(|ts| ts.controller_slot == rep.main_control_slot)
-}
-
-pub(super) fn is_structurally_valid(scenario: ScenarioMode, rep: &TierSolutionReport) -> bool {
-    rep.feasible && (scenario != ScenarioMode::Sustained || report_controller_closed(rep))
 }
 
 pub(super) fn is_clean_report(rep: &TierSolutionReport) -> bool {
@@ -143,16 +138,11 @@ pub(super) fn is_prefix_isomorphic_charge_loop(program: &[ProgramInstruction]) -
         .copied()
         .filter(|p| p.loop_round == max_round)
         .collect();
-    if !rlast_all
-        .iter()
-        .any(|p| p.action == crate::combat::api::InstructionActionKind::Ultimate)
-    {
+    if !rlast_all.iter().any(|p| p.is_base_ult()) {
         return false;
     }
-    let rlast: Vec<&ProgramInstruction> = rlast_all
-        .into_iter()
-        .filter(|p| p.action != crate::combat::api::InstructionActionKind::Ultimate)
-        .collect();
+    let rlast: Vec<&ProgramInstruction> =
+        rlast_all.into_iter().filter(|p| !p.is_base_ult()).collect();
     !rlast.is_empty()
         && rlast.len() <= r1.len()
         && rlast.len() * 2 >= r1.len()
@@ -233,10 +223,24 @@ pub(super) fn is_memorizable_easy_charge(
     false
 }
 
+pub(super) fn counters_attack(report: &TierSolutionReport) -> bool {
+    report
+        .cues
+        .iter()
+        .flat_map(|c| &c.defense_events)
+        .any(|event| {
+            matches!(
+                event.kind,
+                crate::combat::api::DefenseSupportKind::CounterTriggered
+            )
+        })
+}
+
 pub(super) fn tier_objective_score(
     tier: TierKey,
     scenario: ScenarioMode,
     report: &TierSolutionReport,
+    free_gear: bool,
 ) -> f64 {
     let mut score = tier_selection_metric(tier, scenario, report);
     if scenario == ScenarioMode::Sustained
@@ -254,10 +258,21 @@ pub(super) fn tier_objective_score(
     {
         score *= 0.25;
     }
+    if free_gear
+        && scenario == ScenarioMode::Sustained
+        && report
+            .by_operator
+            .iter()
+            .filter(|s| s.ult_casts == 0)
+            .count()
+            >= 2
+    {
+        score *= 0.70;
+    }
     let req_margin = tier.safety_margin_ms() as u32;
     if let Some(slack) = report.tightest_slack_ms.filter(|&ms| ms < req_margin) {
         let shortfall = (req_margin - slack) as f64;
-        score *= (1.0 - (shortfall / 3500.0).min(0.12)).max(0.88);
+        score *= 1.0 - (shortfall / 25_000.0).min(0.04);
     }
     let dropped_warns = report
         .cues
@@ -285,7 +300,7 @@ pub(super) fn tier_objective_score(
         let mut unconsumed_post_primary_link_ults = 0i32;
         for (idx, cue) in report.cues.iter().enumerate() {
             if cue.section != crate::combat::api::SectionKind::BurstPayoff
-                || cue.action != crate::combat::api::InstructionActionKind::Ultimate
+                || !cue.is_base_ult()
                 || cue.blocked_reason.is_some()
             {
                 continue;
@@ -310,13 +325,10 @@ pub(super) fn tier_objective_score(
                     }))
                 && !report.cues[idx + 1..].iter().any(|later| {
                     later.blocked_reason.is_none()
-                        && ((later.slot == cue.slot
-                            && later.action
-                                == crate::combat::api::InstructionActionKind::UltimateP2)
+                        && ((later.slot == cue.slot && later.is_derived_ult())
                             || ((matches!(
                                 later.action,
                                 crate::combat::api::InstructionActionKind::Ultimate
-                                    | crate::combat::api::InstructionActionKind::UltimateP2
                                     | crate::combat::api::InstructionActionKind::Plunge
                             ) || (later.action
                                 == crate::combat::api::InstructionActionKind::Battle
@@ -333,7 +345,7 @@ pub(super) fn tier_objective_score(
             score *= 0.90_f64.powi(unconsumed_post_primary_link_ults);
         }
     }
-    score *= reserve_factor(&report.charge_by_slot, tier.charge_cushion());
+    score *= reserve_factor(&report.charge_by_slot, tier.charge_cushion()).powf(0.15);
     match tier {
         TierKey::Easy => {
             if scenario == ScenarioMode::Sustained {
@@ -350,7 +362,7 @@ pub(super) fn tier_objective_score(
                             r.resolved == ResolvedRole::PureSupport
                                 && r.intent != RoleIntent::PrimaryCore
                         });
-                if ctrl_is_pure_support {
+                if ctrl_is_pure_support && !counters_attack(report) {
                     score *= 0.82;
                 }
                 let uncast_subcores = report
@@ -381,7 +393,11 @@ pub(super) fn tier_objective_score(
                     score *= 0.94;
                 }
             }
-            score -= (report.button_press_count as f64) * 45.0;
+            // In a repeating loop a successful guard also covers an enemy attack.
+            if counters_attack(report) {
+                score *= 1.10;
+            }
+            score *= 1.0 / (1.0 + 0.004 * f64::from(report.button_press_count));
         }
         TierKey::Standard => {
             score -= (report.button_press_count as f64) * 18.0;
@@ -408,151 +424,6 @@ pub(super) fn role_reports_for_squad(
         .collect()
 }
 
-pub(super) fn select_tier_solution(
-    ctx: &SolveContext<'_>,
-    tier: TierKey,
-    cushion: f64,
-    mut best_report: Option<WinningNative>,
-    carry_over_solutions: &[WinningNative],
-    sims_evaluated: &mut u32,
-) -> Option<WinningNative> {
-    let req = ctx.req;
-    for prev in carry_over_solutions.iter() {
-        let prev_metric = report_primary_metric(req.scenario, &prev.report);
-        let prev_sel = tier_selection_metric(tier, req.scenario, &prev.report);
-        let needs_fallback = best_report.as_ref().is_none_or(|cur| {
-            !is_structurally_valid(req.scenario, &cur.report)
-                || (tier != TierKey::Easy
-                    && is_structurally_valid(req.scenario, &prev.report)
-                    && report_primary_metric(req.scenario, &cur.report) < prev_metric)
-                || preference_score(
-                    tier_selection_metric(tier, req.scenario, &cur.report),
-                    cur.preferred_count,
-                ) < preference_score(prev_sel, prev.preferred_count)
-        });
-        if !needs_fallback {
-            continue;
-        }
-        let hyp = &ctx.hypotheses[prev.hyp_idx];
-        let mut warm_prev = hyp.clone();
-        warm_prev.seed_inputs.clone_from(&prev.inputs);
-        let carry_scope = if req.gear_scope == GearScope::LockedOnly {
-            GearScope::LockedOnly
-        } else {
-            GearScope::KeepWeapons
-        };
-        let (reopt_inputs, reopt_prog, _) = optimize_loadout_for_program(
-            &LoadoutOptRequest {
-                squad_template: &ctx.squad_template,
-                hyp: &warm_prev,
-                gear_scope: carry_scope,
-                auto_consumables: req.auto_consumables,
-                target: &req.target,
-                scenario: req.scenario,
-                horizon_ms: ctx.horizon_ms,
-                controller_slot: prev.ctrl_slot,
-                raw_program: &prev.report.program,
-                charge_cushion: cushion,
-                pass: LoadoutPass::ExactProgram,
-            },
-            sims_evaluated,
-        );
-        let eval_cand = |inps: Vec<SlotLoadoutInput>, prg: Vec<ProgramInstruction>| {
-            let opt_panels = compute_squad_panels(&inps);
-            let opt_squad = ctx
-                .squad_template
-                .instantiate_with_roles(&opt_panels, &hyp.roles);
-            let opt_role_reports = role_reports_for_squad(&opt_squad, &inps);
-            let rep = build_tier_solution_report(TierReportInput {
-                tier,
-                squad: &opt_squad,
-                incumbent_inputs: &req.squad,
-                chosen_inputs: &inps,
-                role_reports: &opt_role_reports,
-                target: &req.target,
-                scenario: req.scenario,
-                horizon_combat_ms: ctx.horizon_ms,
-                controller_slot: prev.ctrl_slot,
-                program: prg,
-                include_details: false,
-                require_primary_ult_closure: true,
-            });
-            let obj = tier_objective_score(tier, req.scenario, &rep);
-            let clean = is_clean_report(&rep);
-            (obj, clean, rep, inps)
-        };
-
-        let cand_reopt = eval_cand(reopt_inputs, reopt_prog);
-        let floor = if tier == TierKey::Easy {
-            if is_isomorphic_easy_loop(
-                &cand_reopt.2.program,
-                cand_reopt.2.charge_repeat_count,
-                cand_reopt.2.has_tail_variation,
-            ) {
-                EASY_PERIODIC_DPS_FLOOR
-            } else {
-                EASY_DPS_FLOOR
-            }
-        } else {
-            1.0
-        };
-        let reopt_metric = report_primary_metric(req.scenario, &cand_reopt.2);
-        let (obj, cand_clean, report, chosen_inps) =
-            if cand_reopt.1 && reopt_metric >= floor * prev_metric {
-                cand_reopt
-            } else {
-                let cand_exact = eval_cand(prev.inputs.clone(), prev.report.program.clone());
-                let exact_metric = report_primary_metric(req.scenario, &cand_exact.2);
-                let exact_valid = is_structurally_valid(req.scenario, &cand_exact.2);
-                let reopt_valid = is_structurally_valid(req.scenario, &cand_reopt.2);
-                if (cand_exact.1 && (!cand_reopt.1 || exact_metric > reopt_metric))
-                    || (cand_exact.1 == cand_reopt.1
-                        && exact_valid
-                        && (!reopt_valid || exact_metric > reopt_metric))
-                {
-                    cand_exact
-                } else {
-                    cand_reopt
-                }
-            };
-
-        let cand_sel = tier_selection_metric(tier, req.scenario, &report);
-        let cand_valid = is_structurally_valid(req.scenario, &report);
-        let cand_metric = report_primary_metric(req.scenario, &report);
-        if best_report.as_ref().is_none_or(|cur| {
-            let cur_rep = &cur.report;
-            let cur_clean = is_clean_report(cur_rep);
-            let cur_valid = is_structurally_valid(req.scenario, cur_rep);
-            let cur_sel = tier_selection_metric(tier, req.scenario, cur_rep);
-            let cur_metric = report_primary_metric(req.scenario, cur_rep);
-            let upward_monotonic_carry = tier != TierKey::Easy
-                && (!cur_clean || cand_clean)
-                && cand_valid
-                && (!cur_valid || cand_metric > cur_metric + 1e-6);
-            upward_monotonic_carry
-                || (cand_clean && !cur_clean)
-                || (cand_clean == cur_clean
-                    && ((cand_valid && !cur_valid)
-                        || (cand_valid == cur_valid
-                            && ((report.feasible && !cur_rep.feasible)
-                                || (report.feasible == cur_rep.feasible
-                                    && preference_score(cand_sel, prev.preferred_count)
-                                        > preference_score(cur_sel, cur.preferred_count))))))
-        }) {
-            best_report = Some(WinningNative {
-                preferred_count: prev.preferred_count,
-                obj,
-                report,
-                hyp_idx: prev.hyp_idx,
-                ctrl_slot: prev.ctrl_slot,
-                inputs: chosen_inps,
-            });
-        }
-    }
-
-    best_report
-}
-
 pub(super) fn build_final_tier_report(
     ctx: &SolveContext<'_>,
     win: &WinningNative,
@@ -564,15 +435,6 @@ pub(super) fn build_final_tier_report(
         .squad_template
         .instantiate_with_roles(&opt_panels, &hyp.roles);
     let opt_role_reports = role_reports_for_squad(&opt_squad, &win.inputs);
-    let mut final_prog = win.report.program.clone();
-    if req.scenario == ScenarioMode::Sustained {
-        let charge_end = final_prog
-            .partition_point(|p| p.section != crate::combat::api::SectionKind::BurstPayoff);
-        crate::combat::plan::beam::resegment_unsplit_sustained_charge(
-            &mut final_prog[..charge_end],
-            &opt_squad,
-        );
-    }
     build_tier_solution_report(TierReportInput {
         tier: win.report.tier,
         squad: &opt_squad,
@@ -583,7 +445,7 @@ pub(super) fn build_final_tier_report(
         scenario: req.scenario,
         horizon_combat_ms: ctx.horizon_ms,
         controller_slot: win.ctrl_slot,
-        program: final_prog,
+        program: win.report.program.clone(),
         include_details: true,
         require_primary_ult_closure: true,
     })

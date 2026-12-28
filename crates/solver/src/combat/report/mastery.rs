@@ -6,21 +6,20 @@ use crate::combat::api::{
 use crate::combat::catalog::{CATALOG, CatalogOperator};
 use crate::combat::engine::scheduler::{SimulationResult, execute_program};
 use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::operators::{CompileView, MoveList, StartView, compile_discovered_kit};
+use crate::combat::operators::{
+    CompileView, MoveList, ScenarioRequirements, StartView, compile_discovered_kit,
+};
 use crate::combat::report::energy::program_charge_reports;
 
 fn compiled_combo_base_cd_sec(slot: &SquadSlotStatic, slot0_elem: Elem) -> Option<f64> {
     let st = slot.kit.initial_state(StartView { hot_start: false });
     let view = slot.probe_world_view(slot.slot, slot0_elem);
-    let mut moves = MoveList {
-        items: Vec::with_capacity(6),
-    };
+    let mut moves = MoveList::default();
     slot.kit.describe_moves(&st, view, &mut moves);
     moves
-        .items
         .iter()
-        .find(|m| m.action == InstructionActionKind::Combo)
-        .and_then(|m| m.starts_combo_cd_ms)
+        .find(|m| m.action() == InstructionActionKind::Combo)
+        .map(|m| m.cd_ms)
         .map(|ms| (ms as f64) / 1000.0)
 }
 
@@ -553,8 +552,12 @@ pub fn compute_squad_mastery_priorities(
         // Cluster active skills into non-strict priority tiers (`1..=3`), allowing `=` ties!
         let mut active_indices: Vec<usize> = (0..4).filter(|&i| raw_scores[i] >= 0.35).collect();
 
-        // Fallback for pure defensive/healer kits where active skills scale shield/healing (<0.35% DPS)
-        if active_indices.is_empty() {
+        if active_indices.is_empty()
+            && saved_slot
+                .kit
+                .scenario_requirements()
+                .contains(ScenarioRequirements::DEFENSIVE_OR_HEALER)
+        {
             active_indices = (1..4).filter(|&i| active_utility[i]).collect();
         }
 

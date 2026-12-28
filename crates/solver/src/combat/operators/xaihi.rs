@@ -2,9 +2,9 @@ use crate::combat::api::{AttrKey, ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HealTarget, HitOrder, HitSkillKind, KitBuildProfile,
-    LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ElemFilter, EnergySourceTag, FormId, HealTarget, HitOrder, HitSkillKind, KitBuildProfile,
+    LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId, OperatorKit, ScenarioRequirements,
+    ScopedEffectEmitter, StartView, StateTags, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -83,6 +83,10 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::DEFENSIVE_OR_HEALER
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::FinalStrikeDepleteCrystal
     }
@@ -101,50 +105,60 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        let mut battle = MoveEntry::battle(
             100_000,
             220,
             640,
             Cue::BattleArmCrystals,
             view.sp_block(100_000),
         );
-        battle.preserves_controller_chain = true;
-        battle.cue_hint_key = "summon_crystal";
-        battle.opens_final_strike_window = Some(("xaihi_crystal", 2, self.crystal_ms as u32));
+        battle.mv.tags.insert(StateTags::PRESERVE_CHAIN);
+
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(
             ComboTriggerKind::FinalStrikeDepleteCrystal,
             state.crystal_charges,
         );
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             240,
             660,
             Cue::ComboCrystPulse,
             combo_block,
-        );
-        combo.cue_hint_key = "followup_inflict_cryst";
-        combo.visual_tag = "inflict";
-        combo.elem_hint = Some(Elem::Cryst);
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1200,
             640,
             [(200, Cue::UltAmpField)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "cryst_natural_amp";
-        ult.visual_tag = "amp";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                opens_final_strike_window_meta: Some(("xaihi_crystal", 2, self.crystal_ms as u32)),
+                ..MovePresentation::battle("summon_crystal")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Cryst),
+                ..MovePresentation::combo("followup_inflict_cryst")
+            },
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "amp",
+                ..MovePresentation::ultimate("cryst_natural_amp")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

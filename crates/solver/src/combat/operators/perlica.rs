@@ -2,9 +2,9 @@ use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId,
-    OperatorKit, PanelAccum, ScopedEffectEmitter, SelfPanelView, StartView, TargetScope,
-    TeamStaticView, WorldEffect, WorldView,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation,
+    OperatorId, OperatorKit, PanelAccum, ScopedEffectEmitter, SelfPanelView, StartView,
+    TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -87,46 +87,52 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             280,
             800,
             Cue::BattlePulse,
             view.sp_block(100_000),
-        );
-        battle.cue_hint_key = "inflict_pulse";
-        battle.visual_tag = "inflict";
-        battle.elem_hint = Some(Elem::Pulse);
-        out.push(battle);
+        ));
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::FinalStrike, 1);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             240,
             680,
             Cue::ComboFlash,
             combo_block,
-        );
-        combo.cue_hint_key = "force_conduct";
-        combo.visual_tag = "conduct";
-        combo.elem_hint = Some(Elem::Pulse);
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1250,
             840,
             [(320, Cue::UltStrike)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "pulse_burst_lightning";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Pulse),
+                ..MovePresentation::battle("inflict_pulse")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "conduct",
+                elem_hint: Some(Elem::Pulse),
+                ..MovePresentation::combo("force_conduct")
+            },
+            FormId::ULTIMATE => MovePresentation::ultimate("pulse_burst_lightning"),
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

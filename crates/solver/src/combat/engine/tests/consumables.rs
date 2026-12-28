@@ -28,8 +28,8 @@ fn simulate(
     scenario: ScenarioMode,
     horizon_ms: u64,
     program: &[ProgramInstruction],
-) -> (SimulationResult, TraceSink) {
-    let mut trace = TraceSink::with_program_len(program.len());
+) -> (SimulationResult, ProjectedTrace) {
+    let mut trace = EventLogSink::new(true);
     let sim = execute_program_observed(
         team,
         &target(),
@@ -37,9 +37,12 @@ fn simulate(
         Some(horizon_ms),
         0,
         program,
-        &mut SimObservers::with_trace(&mut trace),
+        &mut trace,
     );
-    (sim, trace)
+    {
+        let trace = project_events(&trace, team, program.len(), sim.world.clock);
+        (sim, trace)
+    }
 }
 
 #[test]

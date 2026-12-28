@@ -451,7 +451,6 @@ pub enum MoveBlockReason {
         trigger: DummyTriggerKind,
     },
     CueWaitInflightDamage,
-    CueWaitUltP2Open,
     CueWaitFinalStrike,
     HorizonExceeded,
     OperatorNotInSquad {

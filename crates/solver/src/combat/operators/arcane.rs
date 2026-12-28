@@ -5,21 +5,24 @@ use crate::combat::api::{
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
-    MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter,
-    StanceCondition, StanceSpec, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
-    hash_remain_bucket,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
+    MoveEntry, MoveFlags, MovePresentation, OperatorId, OperatorKit,
+    PaletteExtraMove, ScopedEffectEmitter, StanceCondition, StanceSpec, StartView, TargetScope,
+    TeamStaticView, TimedCounter, TimedWindow, WorldEffect, WorldView,
 };
 
 const TIMER_PRISON: u8 = 0;
 
+const ARRAY_STRIKES: u8 = 2;
+const FORM_DETONATE: FormId = FormId::DERIVED_0;
+const FORM_ULT_P2: FormId = FormId::DERIVED_1;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub prison_expires_ms: u64,
+    prison: TimedWindow,
     echo: Option<Elem>,
-    pub array_expires_ms: u64,
-    pub cluster_hits: u8,
-    pub p2_expires_ms: u64,
+    array: TimedCounter,
+    p2: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -71,6 +74,14 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Arcane;
+    const FORM_POLICIES: &'static [(FormId, super::DerivedPolicyFormMeta)] = &[(
+        FORM_DETONATE,
+        super::DerivedPolicyFormMeta::start("arcane_prison_detonate"),
+    )];
+    const DERIVED_FORMS: &'static [(FormId, &'static str)] =
+        &[(FORM_DETONATE, "arcane_detonate"), (FORM_ULT_P2, "ult_p2")];
+    const FORM_ALIASES: &'static [(FormId, &'static [&'static str])] =
+        &[(FORM_DETONATE, &["detonate"])];
     type State = State;
     type Cue = Cue;
 
@@ -204,11 +215,11 @@ impl OperatorKit for Kit {
         hasher: &mut rustc_hash::FxHasher,
     ) {
         use std::hash::Hash;
-        hash_remain_bucket(state.prison_expires_ms, now_ms, hasher);
-        hash_remain_bucket(state.array_expires_ms, now_ms, hasher);
+        state.prison.hash_bucket(now_ms, hasher);
+        state.array.window.hash_bucket(now_ms, hasher);
         state.echo.hash(hasher);
-        state.cluster_hits.hash(hasher);
-        hash_remain_bucket(state.p2_expires_ms, now_ms, hasher);
+        state.array.current.hash(hasher);
+        state.p2.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -217,128 +228,63 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let prison_open = self.is_wisd_stance && state.prison_expires_ms > view.combat_ms;
-        if prison_open {
-            let mut det = MoveDescriptor::battle(
-                "arcane_detonate",
-                "arcane_detonate",
-                100_000,
-                280,
-                880,
-                Cue::BattleDetonatePrison,
-                view.sp_block(100_000),
-            );
-            det.form_aliases = &["detonate"];
-            det.variant_key = Some("arcane_detonate");
-            det.icon_kind = "battle_sub1";
-            det.cue_hint_key = "detonate_prison_sp";
-            det.derived_policy_key = Some("arcane_prison_detonate");
-            det.followup_parent_action = Some(InstructionActionKind::Combo);
-            det.ergonomics_cost = 12;
-            det.consumes_team_reaction_for_self =
-                !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
-            det.followup_window = Some((
-                "arcane_detonate",
-                (state.prison_expires_ms > view.combat_ms).then(|| {
-                    (state.prison_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32
-                }),
-            ));
-            out.push(det);
-        } else {
-            let mut battle = MoveDescriptor::battle(
-                "battle",
-                "battle",
-                100_000,
-                300,
-                880,
-                Cue::BattleStrike,
-                view.sp_block(100_000),
-            );
-            battle.cue_hint_key = "inflict_natural";
-            battle.visual_tag = "inflict";
-            battle.elem_hint = Some(Elem::Natural);
-            battle.consumes_team_reaction_for_self =
-                !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
-            out.push(battle);
+        let prison_open = self.is_wisd_stance && state.prison.is_active(view.combat_ms);
+        if !prison_open {
+            let battle =
+                MoveEntry::battle(100_000, 300, 880, Cue::BattleStrike, view.sp_block(100_000));
 
-            let det_block = Some(MoveBlock::NeedsPriorState {
+            out.push(battle);
+        }
+        let det_block = if prison_open {
+            view.sp_block(100_000)
+        } else {
+            Some(MoveBlock::NeedsPriorState {
                 key: if !self.is_wisd_stance {
                     "arcane_wisd_stance"
                 } else {
                     "arcane_prison"
                 },
-            });
-            let mut det = MoveDescriptor::battle(
-                "arcane_detonate",
-                "arcane_detonate",
-                100_000,
-                280,
-                880,
-                Cue::BattleDetonatePrison,
-                det_block,
-            );
-            det.form_aliases = &["detonate"];
-            det.variant_key = Some("arcane_detonate");
-            det.icon_kind = "battle_sub1";
-            det.cue_hint_key = "detonate_prison_sp";
-            det.derived_policy_key = Some("arcane_prison_detonate");
-            det.followup_parent_action = Some(InstructionActionKind::Combo);
-            det.ergonomics_cost = 12;
-            det.consumes_team_reaction_for_self =
-                !self.is_wisd_stance && view.slot0_elem != Elem::Natural;
-            det.followup_window = Some((
-                "arcane_detonate",
-                (state.prison_expires_ms > view.combat_ms).then(|| {
-                    (state.prison_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32
-                }),
-            ));
-            out.push(det);
-        }
+            })
+        };
+        let det = MoveEntry::battle(100_000, 280, 880, Cue::BattleDetonatePrison, det_block)
+            .with_form(FORM_DETONATE);
+
+
+
+
+        out.push(det);
 
         let combo_block = view.combo_prompt_block(self.combo_trigger(), 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             280,
             780,
             Cue::ComboOpenPrison(state.echo),
             combo_block,
-        );
-        combo.cue_hint_key = if self.is_wisd_stance {
-            "open_prison_vuln"
-        } else {
-            "copy_vuln"
-        };
-        combo.visual_tag = "vuln";
-        out.push(combo);
+        ));
 
-        let ult_block = if state.array_expires_ms > view.combat_ms
-            || state.p2_expires_ms > view.combat_ms
-        {
-            Some(MoveBlock::AlreadyInStance {
-                key: "arcane_matrix",
-            })
-        } else {
-            view.ult_block()
-        };
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let ult_block =
+            if state.array.window.is_active(view.combat_ms) || state.p2.is_active(view.combat_ms) {
+                Some(MoveBlock::AlreadyInStance {
+                    key: "arcane_matrix",
+                })
+            } else {
+                view.ult_block()
+            };
+        let ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1250,
             780,
             [(240, Cue::UltP1OpenArray)],
             ult_block,
         );
-        ult.cue_hint_key = "open_arcane_matrix";
-        ult.opens_final_strike_window = Some(("arcane_matrix", 2, self.array_dur_ms as u32));
+
         out.push(ult);
 
-        let p2_block = if state.p2_expires_ms <= view.combat_ms {
-            if state.array_expires_ms > view.combat_ms {
+        let p2_block = if !state.p2.is_active(view.combat_ms) {
+            if state.array.window.is_active(view.combat_ms) {
                 Some(MoveBlock::NeedsFinalStrikes {
-                    remaining: 2u8.saturating_sub(state.cluster_hits).max(1),
+                    remaining: state.array.remaining().max(1),
                     skill: SkillSlotKey::Ultimate,
                 })
             } else {
@@ -349,28 +295,58 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut p2 = MoveDescriptor::ultimate(
-            "ult_p2",
-            "arcane_ult_p2",
-            0,
-            950,
-            680,
-            [(220, Cue::UltP2Slash)],
-            p2_block,
-        );
-        p2.action = InstructionActionKind::UltimateP2;
-        p2.followup_parent_action = Some(InstructionActionKind::Ultimate);
-        p2.icon_kind = "ult_sub";
-        p2.spends_ult_energy = false;
-        p2.starts_ult_cd_ms = None;
-        p2.cue_hint_key = "ult_p2_burst";
-        if state.p2_expires_ms > view.combat_ms {
-            p2.followup_window = Some((
-                "arcane_ult_p2",
-                Some((state.p2_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
-            ));
-        }
+        let mut p2 = MoveEntry::ultimate(0, 950, 680, [(220, Cue::UltP2Slash)], p2_block)
+            .with_form(FORM_ULT_P2);
+        p2.mv.flags.remove(MoveFlags::SPENDS_ULT);
+
         out.push(p2);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FORM_DETONATE => MovePresentation {
+                variant_key: Some("arcane_detonate"),
+                followup_parent_action: Some(InstructionActionKind::Combo),
+                window_remain_ms: Some((state.prison.remain_ms(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                followup_window_key: Some("arcane_detonate"),
+                ..MovePresentation::new("arcane_detonate", "battle_sub1", "detonate_prison_sp")
+            },
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Natural),
+                ..MovePresentation::battle("inflict_natural")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "vuln",
+                ..MovePresentation::combo(if self.is_wisd_stance {
+                    "open_prison_vuln"
+                } else {
+                    "copy_vuln"
+                })
+            },
+            FormId::ULTIMATE => MovePresentation {
+                opens_final_strike_window_meta: Some((
+                    "arcane_matrix",
+                    ARRAY_STRIKES,
+                    self.array_dur_ms as u32,
+                )),
+                ..MovePresentation::ultimate("open_arcane_matrix")
+            },
+            FORM_ULT_P2 => MovePresentation {
+                variant_key: Some("arcane_ult_p2"),
+                followup_parent_form: Some("ult"),
+                followup_parent_action: Some(InstructionActionKind::Ultimate),
+                window_remain_ms: Some((state.p2.remain_ms(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                followup_window_key: Some("arcane_ult_p2"),
+                ..MovePresentation::new("arcane_ult_p2", "ult_sub", "ult_p2_burst")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(
@@ -382,7 +358,7 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleStrike | Cue::BattleDetonatePrison => {
-                let detonate = self.is_wisd_stance && state.prison_expires_ms > view.combat_ms;
+                let detonate = self.is_wisd_stance && state.prison.is_active(view.combat_ms);
                 let mult = if self.is_wisd_stance {
                     self.wisd_battle_mult
                 } else {
@@ -401,8 +377,8 @@ impl OperatorKit for Kit {
                     10.0,
                 )));
                 if detonate {
-                    let remaining = state.prison_expires_ms - view.combat_ms;
-                    state.prison_expires_ms = 0;
+                    let remaining = state.prison.remain_ms(view.combat_ms);
+                    state.prison.clear();
                     fx.emit(WorldEffect::ClearTargetControl {
                         slow: true,
                         immobilize: false,
@@ -420,7 +396,7 @@ impl OperatorKit for Kit {
                 }
             }
             Cue::ComboOpenPrison(echo) => {
-                state.prison_expires_ms = view.combat_ms + self.prison_dur_ms;
+                state.prison.open(view.combat_ms, self.prison_dur_ms);
                 fx.emit(WorldEffect::SetTargetControl {
                     slow_ms: self.prison_dur_ms,
                     immobilize_ms: 0,
@@ -458,7 +434,7 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::ComboNaturalExpire => {
-                state.prison_expires_ms = 0;
+                state.prison.clear();
                 self.explode(fx);
             }
             Cue::PrisonLaser(i) => fx.emit(WorldEffect::DealHit(HitOrder::new(
@@ -469,12 +445,13 @@ impl OperatorKit for Kit {
                 0.0,
             ))),
             Cue::UltP1OpenArray => {
-                state.array_expires_ms = view.combat_ms + self.array_dur_ms;
-                state.cluster_hits = 0;
-                state.p2_expires_ms = 0;
+                state
+                    .array
+                    .arm(view.combat_ms, self.array_dur_ms, ARRAY_STRIKES);
+                state.p2.clear();
                 fx.preserve_cast(self.array_dur_ms);
                 fx.emit(WorldEffect::LockSelfEnergyGain {
-                    until_combat_ms: state.array_expires_ms,
+                    until_combat_ms: state.array.window.expires_ms,
                 });
                 fx.emit(WorldEffect::OpenField {
                     key: "arcane_matrix",
@@ -513,8 +490,8 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::UltP2Slash => {
-                state.p2_expires_ms = 0;
-                state.array_expires_ms = 0;
+                state.p2.clear();
+                state.array.window.clear();
                 fx.emit(WorldEffect::LockSelfEnergyGain {
                     until_combat_ms: view.combat_ms,
                 });
@@ -528,7 +505,7 @@ impl OperatorKit for Kit {
                     }
                 }
                 if self.is_wisd_stance && self.wisd_ult_amp > 0.0 {
-                    // Ensure amp covers a P2 cast pressed right before expiry whose impact lands after p2_expires_ms.
+                    // Ensure amp covers a P2 cast pressed right before expiry whose impact lands after the window closes.
                     fx.emit(WorldEffect::ApplyBuff(
                         BuffRequest::new(
                             "arcane_wisd_ult_amp",
@@ -589,13 +566,13 @@ impl OperatorKit for Kit {
                     });
                 }
             }
-            CombatFact::FinisherImpact | CombatFact::FinalStrikeImpact { .. }
-                if state.array_expires_ms > view.combat_ms && state.cluster_hits < 2 =>
-            {
-                state.cluster_hits += 1;
-                if state.cluster_hits >= 2 {
-                    state.p2_expires_ms = view.combat_ms + 15_000;
-                    let until = state.p2_expires_ms.max(state.array_expires_ms);
+            CombatFact::FinisherImpact | CombatFact::FinalStrikeImpact { .. } => {
+                let Some(consume) = state.array.increment(view.combat_ms) else {
+                    return;
+                };
+                if consume {
+                    state.p2.open(view.combat_ms, 15_000);
+                    let until = state.p2.expires_ms.max(state.array.window.expires_ms);
                     fx.emit(WorldEffect::LockSelfEnergyGain {
                         until_combat_ms: until,
                     });
@@ -616,7 +593,6 @@ impl OperatorKit for Kit {
                 if !self.is_wisd_stance {
                     self.emit_will_ult_vuln(view, fx);
                 }
-                let consume = state.cluster_hits >= 2;
                 fx.with_preserved_cast(HitSkillKind::Ultimate, consume, |fx| {
                     let mut hit = HitOrder::new(
                         Elem::Natural,
@@ -634,8 +610,8 @@ impl OperatorKit for Kit {
     }
 
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
-        if state.p2_expires_ms > view.combat_ms {
-            let rem = (state.p2_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.p2.is_active(view.combat_ms) {
+            let rem = state.p2.remain_ms(view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_id: Self::OP.as_char_id().to_string(),
@@ -649,15 +625,15 @@ impl OperatorKit for Kit {
                 total_sec: Some(15.0),
                 value: None,
             });
-        } else if state.array_expires_ms > view.combat_ms {
-            let rem = (state.array_expires_ms - view.combat_ms) as f64 / 1000.0;
+        } else if state.array.window.is_active(view.combat_ms) {
+            let rem = state.array.window.remain_ms(view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_id: Self::OP.as_char_id().to_string(),
                 element: Elem::Natural,
                 badge_key: "arcane_matrix".to_string(),
                 icon_slot: "ultimate".to_string(),
-                stacks: Some(state.cluster_hits),
+                stacks: Some(state.array.current),
                 max_stacks: Some(2),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
@@ -678,7 +654,7 @@ impl OperatorKit for Kit {
 
     fn extra_palette_moves(&self, _view: TeamStaticView, out: &mut Vec<PaletteExtraMove>) {
         out.push(PaletteExtraMove {
-            action: InstructionActionKind::UltimateP2,
+            action: InstructionActionKind::Ultimate,
             form_id: "ult_p2",
             variant_key: "arcane_ult_p2",
             cue_hint_key: "ult_p2_burst",

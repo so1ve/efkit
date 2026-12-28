@@ -4,14 +4,16 @@ use crate::combat::api::{
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
-    MoveBlock, MoveDescriptor, MoveTacticalRole, OperatorId, OperatorKit, PaletteExtraMove,
-    ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
-    hash_remain_bucket,
+    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
+    MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
+    PaletteExtraMove, ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, TargetScope,
+    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 const TIMER_MUSIC: u8 = 0;
 const TIMER_ATTACK: u8 = 1;
+
+const FORM_CANCEL: FormId = FormId::DERIVED_0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
@@ -65,6 +67,13 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Liino;
+    const FORM_POLICIES: &'static [(FormId, super::DerivedPolicyFormMeta)] = &[(
+        FORM_CANCEL,
+        super::DerivedPolicyFormMeta::start("liino_toggle"),
+    )];
+    const DERIVED_FORMS: &'static [(FormId, &'static str)] = &[(FORM_CANCEL, "liino_cancel")];
+    const FORM_ALIASES: &'static [(FormId, &'static [&'static str])] =
+        &[(FORM_CANCEL, &["toggle", "cancel", "detonate"])];
     type State = State;
     type Cue = Cue;
 
@@ -124,6 +133,10 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::DEFENSIVE_OR_HEALER
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::ArtsAnomalyOrConsumeWhileSinging
     }
@@ -168,21 +181,9 @@ impl OperatorKit for Kit {
         } else {
             view.sp_block(25_000)
         };
-        let mut sing = MoveDescriptor::battle(
-            "battle",
-            "battle",
-            25_000,
-            180,
-            420,
-            Cue::BattleStartSinging,
-            sing_block,
-        );
-        sing.preserves_controller_chain = true;
-        sing.cue_hint_key = "open_sing_atk";
-        sing.tactical_role = MoveTacticalRole::OpeningSetup {
-            priority: 1,
-            active: is_singing,
-        };
+        let mut sing = MoveEntry::battle(25_000, 180, 420, Cue::BattleStartSinging, sing_block);
+        sing.mv.tags.insert(StateTags::PRESERVE_CHAIN);
+
         out.push(sing);
 
         let cancel_block = if !is_singing {
@@ -194,22 +195,11 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut cancel = MoveDescriptor::battle(
-            "liino_cancel",
-            "liino_cancel",
-            0,
-            0,
-            260,
-            Cue::BattleCancelStance,
-            cancel_block,
-        );
-        cancel.icon_kind = "battle_sub1";
-        cancel.preserves_controller_chain = true;
-        cancel.cue_hint_key = "";
-        cancel.form_aliases = &["toggle", "cancel", "detonate"];
-        cancel.variant_key = Some("liino_cancel");
-        cancel.derived_policy_key = Some("liino_toggle");
-        cancel.ergonomics_cost = 24;
+        let mut cancel = MoveEntry::battle(0, 0, 260, Cue::BattleCancelStance, cancel_block)
+            .with_form(FORM_CANCEL);
+        cancel.mv.tags.insert(StateTags::PRESERVE_CHAIN);
+
+
         out.push(cancel);
 
         let combo_block = if let Some(cd) = view.combo_cd_block() {
@@ -224,17 +214,13 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             240,
             620,
             Cue::ComboEncore,
             combo_block,
-        );
-        combo.cue_hint_key = "heal_energy";
-        out.push(combo);
+        ));
 
         let ult_block = if state.high_song && state.singing_expires_ms > view.combat_ms {
             Some(MoveBlock::AlreadyInStance {
@@ -243,17 +229,31 @@ impl OperatorKit for Kit {
         } else {
             view.ult_block()
         };
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1300,
             740,
             [(240, Cue::UltHighSongStart)],
             ult_block,
-        );
-        ult.cue_hint_key = "grant_amp";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation::battle("open_sing_atk"),
+            FORM_CANCEL => MovePresentation {
+                variant_key: Some("liino_cancel"),
+                ..MovePresentation::new("liino_cancel", "battle_sub1", "")
+            },
+            FormId::COMBO => MovePresentation::combo("heal_energy"),
+            FormId::ULTIMATE => MovePresentation::ultimate("grant_amp"),
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

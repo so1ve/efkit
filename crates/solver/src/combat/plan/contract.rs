@@ -14,14 +14,12 @@ use crate::combat::engine::world::{
     PreCompiledSquadTemplate, SquadSlotStatic, compile_squad_static,
 };
 use crate::combat::operators::{
-    DefaultRoleClass, MoveList, MoveTacticalRole, PaletteExtraMove, StartView, TeamStaticView,
+    DefaultRoleClass, MoveFlags, MoveList, PaletteExtraMove, StartView, TeamStaticView,
 };
 
 #[derive(Clone)]
 pub struct TacticalHypothesis {
     pub roles: [ResolvedRole; 4],
-    pub universe_roles: [ResolvedRole; 4],
-    pub promoted_from_subcore: [bool; 4],
     pub stances: [StanceId; 4],
     pub seed_inputs: Vec<SlotLoadoutInput>,
     pub universes: [Option<Arc<SlotEquipUniverse>>; 4],
@@ -40,8 +38,6 @@ pub fn enumerate_tactical_hypotheses(
     };
     let mut combos = vec![TacticalHypothesis {
         roles: [ResolvedRole::PureSupport; 4],
-        universe_roles: [ResolvedRole::PureSupport; 4],
-        promoted_from_subcore: [false; 4],
         stances: [StanceId::Default; 4],
         seed_inputs: raw_inputs.to_vec(),
         universes: [None, None, None, None],
@@ -129,7 +125,6 @@ pub fn enumerate_tactical_hypotheses(
             for prev in &combos {
                 let mut hyp = prev.clone();
                 hyp.roles[idx] = *role;
-                hyp.universe_roles[idx] = *role;
                 hyp.stances[idx] = *sid;
                 hyp.seed_inputs[idx].clone_from(&universe.baseline_0charge_loadout);
                 hyp.universes[idx] = Some(Arc::clone(universe));
@@ -248,13 +243,11 @@ pub fn enumerate_tactical_hypotheses(
         for idx in primaries {
             let mut branch = hyp.clone();
             branch.roles[idx] = ResolvedRole::PrimaryCore;
-            branch.promoted_from_subcore[idx] = orig_roles[idx] == ResolvedRole::SubCore;
             if orig_roles[idx] != ResolvedRole::PrimaryCore
                 && let Some(prev_u) = branch.universes[idx].as_deref()
                 && let Some(rebuilt) =
                     promoted_universes.get(&(idx, branch.stances[idx], prev_u.weapon_ids.clone()))
             {
-                branch.universe_roles[idx] = ResolvedRole::PrimaryCore;
                 branch.seed_inputs[idx].clone_from(&rebuilt.baseline_0charge_loadout);
                 branch.universes[idx] = Some(Arc::clone(rebuilt));
             }
@@ -280,22 +273,16 @@ pub fn build_squad_palettes(
         .unwrap_or(Elem::Physical);
     let mut slot_has_plunge = [false; 4];
     let mut slot_has_pool = [false; 4];
-    let mut probe_moves = MoveList {
-        items: Vec::with_capacity(8),
-    };
+    let mut probe_moves = MoveList::default();
     for (i, s) in squad.iter().enumerate().take(4) {
         let st = s.kit.initial_state(StartView { hot_start: false });
         let view = s.probe_world_view(i as u8, slot0_elem);
-        probe_moves.items.clear();
+
         s.kit.describe_moves(&st, view, &mut probe_moves);
-        slot_has_plunge[i] = probe_moves
-            .items
-            .iter()
-            .any(|m| m.tactical_role == MoveTacticalRole::PlungeEnabler);
+        slot_has_plunge[i] = s.ult_charge_profile.plunge_field;
         slot_has_pool[i] = probe_moves
-            .items
             .iter()
-            .any(|m| m.waits_for_inflight_damage);
+            .any(|m| m.flags.contains(MoveFlags::OPENS_DAMAGE_POOL));
     }
     let any_plunge_field = slot_has_plunge.iter().any(|&v| v);
 

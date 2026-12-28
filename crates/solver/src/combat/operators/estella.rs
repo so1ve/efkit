@@ -2,9 +2,9 @@ use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor,
-    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
-    WorldEffect, WorldView,
+    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry,
+    MovePresentation, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
+    TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -40,6 +40,7 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Estella;
+    const SELF_REACTION_FORMS: u16 = FormId::COMBO.local_bit();
     type State = State;
     type Cue = Cue;
 
@@ -98,47 +99,54 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             280,
             800,
             Cue::BattleIceLance,
             view.sp_block(100_000),
-        );
-        battle.cue_hint_key = "inflict_cryst";
-        battle.visual_tag = "inflict";
-        battle.elem_hint = Some(Elem::Cryst);
-        out.push(battle);
+        ));
 
         let combo_block = view.combo_prompt_block(self.combo_trigger(), 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        let combo = MoveEntry::combo(
             self.combo_cd_ms,
             260,
             720,
             Cue::ComboShatterThrust,
             combo_block,
         );
-        combo.consumes_team_reaction_for_self = true;
-        combo.cue_hint_key = "shatter_phys_vuln";
-        combo.visual_tag = "shatter";
-        combo.elem_hint = Some(Elem::Cryst);
+
         out.push(combo);
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1250,
             840,
             [(300, Cue::UltPierce)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "phys_launch_pierce";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Cryst),
+                ..MovePresentation::battle("inflict_cryst")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "shatter",
+                elem_hint: Some(Elem::Cryst),
+                ..MovePresentation::combo("shatter_phys_vuln")
+            },
+            FormId::ULTIMATE => MovePresentation::ultimate("phys_launch_pierce"),
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

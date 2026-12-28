@@ -2,23 +2,25 @@ use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, InstructionA
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor,
-    MoveExecutionLocus, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StartView,
-    TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry,
+    MovePresentation, OperatorId, OperatorKit, PaletteExtraMove, ScenarioRequirements,
+    ScopedEffectEmitter, StartView, StateTags, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    shadows: Vec<u64>,
+    shadows: arrayvec::ArrayVec<u32, 10>,
     drop_progress: u16,
 }
 impl State {
     fn drop_shadows(&mut self, now: u64, count: usize) {
-        self.shadows.retain(|&expiry| expiry > now);
+        self.shadows.retain(|expiry| u64::from(*expiry) > now);
         self.shadows
             .drain(..(self.shadows.len() + count).saturating_sub(10));
-        self.shadows
-            .extend(std::iter::repeat_n(now + 10_000, count));
+        self.shadows.extend(std::iter::repeat_n(
+            u32::try_from(now.saturating_add(10_000)).unwrap_or(u32::MAX),
+            count,
+        ));
     }
 }
 
@@ -57,6 +59,10 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Ardelia;
+    const FORM_POLICIES: &'static [(FormId, super::DerivedPolicyFormMeta)] = &[(
+        FormId::PICKUP,
+        super::DerivedPolicyFormMeta::start("ardelia_pickup"),
+    )];
     type State = State;
     type Cue = Cue;
 
@@ -99,6 +105,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::MULTI_TARGET | ScenarioRequirements::DEFENSIVE_OR_HEALER
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::FinalStrikeCleanTarget
     }
@@ -117,78 +127,77 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             300,
             840,
             Cue::BattleSurf,
             view.sp_block(100_000),
-        );
-        if view.target_corrupt {
-            battle.cue_hint_key = "consume_corrupt_vuln";
-            battle.visual_tag = "vuln";
-        } else {
-            battle.cue_hint_key = "natural_strike";
-        }
-        out.push(battle);
+        ));
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::FinalStrikeCleanTarget, 1);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
-            self.combo_cd_ms,
-            240,
-            820,
-            Cue::ComboSheepHit,
-            combo_block,
-        );
-        combo.cues = [(240, Cue::ComboSheepHit), (680, Cue::ComboSheepCorrupt)].into();
-        combo.cue_hint_key = "apply_corrupt_shred";
-        combo.visual_tag = "corrupt";
-        combo.elem_hint = Some(Elem::Natural);
+        let mut combo =
+            MoveEntry::combo(self.combo_cd_ms, 240, 820, Cue::ComboSheepHit, combo_block);
+        combo.cues = [(240, Cue::ComboSheepHit), (680, Cue::ComboSheepCorrupt)]
+            .into_iter()
+            .collect();
         out.push(combo);
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let mut ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1300,
-            self.duration,
+            u16::try_from(self.duration).expect("channel duration"),
             [(self.interval, Cue::UltStampede(self.interval))],
             view.ult_block(),
         );
-        ult.cue_hint_key = "multi_natural_strike";
-        ult.channeled_duration_ms = Some(self.duration);
+        ult.mv.tags.insert(StateTags::CHANNELING);
         out.push(ult);
         let block = (state
             .shadows
             .last()
-            .is_none_or(|&end| end <= view.combat_ms))
+            .is_none_or(|&end| u64::from(end) <= view.combat_ms))
         .then_some(super::MoveBlock::NeedsPriorState {
             key: "ardelia_shadow",
         });
-        let mut pickup = MoveDescriptor::battle(
-            "pickup",
-            "ardelia_pickup",
-            0,
-            160,
-            320,
-            Cue::Pickup,
-            block,
-        );
-        pickup.action = InstructionActionKind::Pickup;
-        pickup.followup_parent_action = Some(InstructionActionKind::Combo);
-        pickup.variant_key = Some("ardelia_pickup");
-        pickup.icon_kind = "attack";
-        pickup.can_off_field = false;
-        pickup.preserves_controller_chain = false;
-        pickup.cue_hint_key = "emergency_heal";
-        pickup.derived_policy_key = Some("ardelia_pickup");
-        pickup.ergonomics_cost = 24;
-        pickup.execution_locus = MoveExecutionLocus::ActiveControllerFootwork;
+        let pickup = MoveEntry::pickup(Cue::Pickup, block);
+
+
         out.push(pickup);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => {
+                if view.target_corrupt {
+                    MovePresentation {
+                        visual_tag: "vuln",
+                        ..MovePresentation::battle("consume_corrupt_vuln")
+                    }
+                } else {
+                    MovePresentation::battle("natural_strike")
+                }
+            }
+            FormId::COMBO => MovePresentation {
+                visual_tag: "corrupt",
+                elem_hint: Some(Elem::Natural),
+                ..MovePresentation::combo("apply_corrupt_shred")
+            },
+            FormId::ULTIMATE => MovePresentation {
+                channeled_duration_ms: Some(self.duration),
+                ..MovePresentation::ultimate("multi_natural_strike")
+            },
+            FormId::PICKUP => MovePresentation {
+                followup_parent_action: Some(InstructionActionKind::Combo),
+                variant_key: Some("ardelia_pickup"),
+                ..MovePresentation::new("ardelia_pickup", "attack", "emergency_heal")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(
@@ -291,7 +300,11 @@ impl OperatorKit for Kit {
                 }
             }
             Cue::Pickup => {
-                if let Some(i) = state.shadows.iter().position(|&end| end > view.combat_ms) {
+                if let Some(i) = state
+                    .shadows
+                    .iter()
+                    .position(|&end| u64::from(end) > view.combat_ms)
+                {
                     state.shadows.drain(..=i);
                     fx.emit(WorldEffect::Heal {
                         target: super::HealTarget::ControllerOrLowest,

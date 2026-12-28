@@ -152,3 +152,80 @@ pub fn hash_remain_bucket(expires_ms: u64, now_ms: u64, hasher: &mut impl std::h
     };
     bucket.hash(hasher);
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TimedWindow {
+    pub expires_ms: u64,
+}
+
+impl TimedWindow {
+    pub fn open(&mut self, now_ms: u64, duration_ms: u64) {
+        self.expires_ms = now_ms + duration_ms;
+    }
+
+    pub fn clear(&mut self) {
+        self.expires_ms = 0;
+    }
+
+    pub fn is_active(self, now_ms: u64) -> bool {
+        self.expires_ms > now_ms
+    }
+
+    pub fn remain_ms(self, now_ms: u64) -> u64 {
+        self.expires_ms.saturating_sub(now_ms)
+    }
+
+    pub fn hash_bucket(self, now_ms: u64, hasher: &mut impl std::hash::Hasher) {
+        hash_remain_bucket(self.expires_ms, now_ms, hasher);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TimedCounter {
+    pub window: TimedWindow,
+    pub current: u8,
+    target: u8,
+}
+
+impl TimedCounter {
+    pub fn arm(&mut self, now_ms: u64, duration_ms: u64, target: u8) {
+        self.window.open(now_ms, duration_ms);
+        self.current = 0;
+        self.target = target;
+    }
+
+    pub fn remaining(self) -> u8 {
+        self.target - self.current
+    }
+
+    /// Inactive or complete counters ignore hits. An accepted hit reports
+    /// whether it completed the counter.
+    pub fn increment(&mut self, now_ms: u64) -> Option<bool> {
+        if !self.window.is_active(now_ms) || self.remaining() == 0 {
+            return None;
+        }
+        self.current += 1;
+        Some(self.current == self.target)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PreciseWindow {
+    pub window: TimedWindow,
+    precise_until_ms: u64,
+}
+
+impl PreciseWindow {
+    pub fn open(&mut self, now_ms: u64, duration_ms: u64, precise_ms: u64) {
+        self.window.open(now_ms, duration_ms);
+        self.precise_until_ms = now_ms + precise_ms.min(duration_ms);
+    }
+
+    /// The last precise millisecond counts. The outer window is exclusive.
+    pub fn precise_remain_ms(self, now_ms: u64) -> Option<u32> {
+        let remaining = self.precise_until_ms.checked_sub(now_ms)?;
+        self.window
+            .is_active(now_ms)
+            .then_some(remaining.min(u64::from(u32::MAX)) as u32)
+    }
+}

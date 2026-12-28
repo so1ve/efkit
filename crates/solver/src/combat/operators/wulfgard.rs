@@ -2,10 +2,12 @@ use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor,
-    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
-    WorldEffect, WorldView,
+    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry,
+    MovePresentation, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
+    TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
+
+const FORM_CONSUME: FormId = FormId::DERIVED_0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
@@ -39,6 +41,8 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Wulfgard;
+    const SELF_REACTION_FORMS: u16 = FORM_CONSUME.local_bit();
+    const DERIVED_FORMS: &'static [(FormId, &'static str)] = &[(FORM_CONSUME, "battle_consume")];
     type State = State;
     type Cue = Cue;
 
@@ -96,58 +100,61 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let will_consume = view.target_burning || view.target_conduct_level > 0;
-        let mut battle = MoveDescriptor::battle(
-            if will_consume {
-                "battle_consume"
-            } else {
-                "battle"
-            },
-            "battle",
+        let mut battle = MoveEntry::battle(
             100_000,
             280,
             780,
             Cue::BattleShot(1),
             view.sp_block(100_000),
         );
-        // Critical rule: when target has Burning/Conduct, casting Wolfgard's battle consumes it!
-        battle.consumes_team_reaction_for_self = will_consume;
         if will_consume {
-            battle.cue_hint_key = "consume_anomaly_burst";
-        } else {
-            battle.cue_hint_key = "inflict_fire";
-            battle.visual_tag = "inflict";
-            battle.elem_hint = Some(Elem::Fire);
+            battle = battle.with_form(FORM_CONSUME);
         }
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::ArtsInflictApplied, 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             240,
             660,
             Cue::ComboGrenade,
             combo_block,
-        );
-        combo.cue_hint_key = "followup_inflict_fire";
-        combo.visual_tag = "inflict";
-        combo.elem_hint = Some(Elem::Fire);
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1250,
             800,
             [(0, Cue::UltWolfRage(0))],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "force_burning";
-        ult.visual_tag = "burning";
-        ult.elem_hint = Some(Elem::Fire);
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FORM_CONSUME => MovePresentation::battle("consume_anomaly_burst"),
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Fire),
+                ..MovePresentation::battle("inflict_fire")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Fire),
+                ..MovePresentation::combo("followup_inflict_fire")
+            },
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "burning",
+                elem_hint: Some(Elem::Fire),
+                ..MovePresentation::ultimate("force_burning")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

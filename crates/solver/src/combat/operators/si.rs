@@ -4,16 +4,19 @@ use crate::combat::api::{
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
-    MoveDescriptor, MoveTacticalRole, OperatorId, OperatorKit, PaletteExtraMove,
-    ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
-    hash_remain_bucket,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
+    MoveEntry, MoveFlags, MovePresentation, OperatorId,
+    OperatorKit, PaletteExtraMove, ScenarioRequirements, ScopedEffectEmitter, StartView,
+    TargetScope, TeamStaticView, TimedWindow, WorldEffect, WorldView,
 };
+
+const FORM_INK_OPEN: FormId = FormId::DERIVED_0;
+const FORM_INK_CLOSE: FormId = FormId::DERIVED_1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub stage: u8,
-    pub ink_expires_ms: u64,
+    ink: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,6 +54,20 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Si;
+    const FORM_POLICIES: &'static [(FormId, super::DerivedPolicyFormMeta)] = &[
+        (
+            FORM_INK_OPEN,
+            super::DerivedPolicyFormMeta::start("si_ink_soul"),
+        ),
+        (
+            FORM_INK_CLOSE,
+            super::DerivedPolicyFormMeta::continuation("si_ink_soul"),
+        ),
+    ];
+    const DERIVED_FORMS: &'static [(FormId, &'static str)] = &[
+        (FORM_INK_OPEN, "si_ink_open"),
+        (FORM_INK_CLOSE, "si_ink_close"),
+    ];
     type State = State;
     type Cue = Cue;
 
@@ -95,6 +112,10 @@ impl OperatorKit for Kit {
         }
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::ALLOW_TARGET_KILL
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::CrystOrFireInflictConsumed
     }
@@ -114,13 +135,13 @@ impl OperatorKit for Kit {
         hasher: &mut rustc_hash::FxHasher,
     ) {
         use std::hash::Hash;
-        let live_stage = if state.ink_expires_ms > now_ms {
+        let live_stage = if state.ink.is_active(now_ms) {
             state.stage
         } else {
             0
         };
         live_stage.hash(hasher);
-        hash_remain_bucket(state.ink_expires_ms, now_ms, hasher);
+        state.ink.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -130,11 +151,9 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let mark_alive =
-            view.target_damage_pool_remain_ms > 0 && state.ink_expires_ms > view.combat_ms;
+            view.target_damage_pool_remain_ms > 0 && state.ink.is_active(view.combat_ms);
 
-        let mut mark_move = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        let mut mark_move = MoveEntry::battle(
             100_000,
             320,
             920,
@@ -145,23 +164,8 @@ impl OperatorKit for Kit {
                 view.sp_block(100_000)
             },
         );
-        mark_move.opens_damage_pool = true;
-        let mark_elem = if view.slot0_elem == Elem::Fire {
-            Elem::Fire
-        } else {
-            Elem::Cryst
-        };
-        mark_move.cue_hint_key = if mark_elem == Elem::Fire {
-            "open_ink_pool_fire"
-        } else {
-            "open_ink_pool_cryst"
-        };
-        mark_move.visual_tag = "inflict";
-        mark_move.elem_hint = Some(mark_elem);
-        mark_move.tactical_role = MoveTacticalRole::OpeningSetup {
-            priority: 2,
-            active: mark_alive,
-        };
+        mark_move.mv.flags.insert(MoveFlags::OPENS_DAMAGE_POOL);
+
         out.push(mark_move);
 
         // Derived Ink Soul forms (always described with explicit MoveBlock when prerequisites are missing)
@@ -172,20 +176,10 @@ impl OperatorKit for Kit {
         } else {
             view.sp_block(15_000)
         };
-        let mut open_soul = MoveDescriptor::battle(
-            "si_ink_open",
-            "si_ink_open",
-            15_000,
-            200,
-            460,
-            Cue::BattleInkOpen,
-            open_block,
-        );
-        open_soul.variant_key = Some("si_ink_open");
-        open_soul.icon_kind = "battle_sub1";
-        open_soul.cue_hint_key = "open_ink_soul";
-        open_soul.derived_policy_key = Some("si_ink_soul");
-        open_soul.ergonomics_cost = 14;
+        let open_soul = MoveEntry::battle(15_000, 200, 460, Cue::BattleInkOpen, open_block)
+            .with_form(FORM_INK_OPEN);
+
+
         out.push(open_soul);
 
         let close_block = if !mark_alive || state.stage != 2 {
@@ -193,50 +187,67 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut close_soul = MoveDescriptor::battle(
-            "si_ink_close",
-            "si_ink_close",
-            0,
-            180,
-            450,
-            Cue::BattleInkClose,
-            close_block,
-        );
-        close_soul.variant_key = Some("si_ink_close");
-        close_soul.icon_kind = "battle_sub1";
-        close_soul.cue_hint_key = "early_settle_pool";
-        close_soul.tactical_role = MoveTacticalRole::ChainContinuation;
-        close_soul.followup_parent_action = Some(InstructionActionKind::Battle);
-        close_soul.followup_parent_form = Some("si_ink_open");
-        close_soul.derived_policy_key = Some("si_ink_soul");
-        close_soul.ergonomics_cost = 4;
-        close_soul.waits_for_inflight_damage = true;
+        let mut close_soul = MoveEntry::battle(0, 180, 450, Cue::BattleInkClose, close_block)
+            .with_form(FORM_INK_CLOSE);
+
+
+
+        close_soul.mv.flags.insert(MoveFlags::SETTLES_DAMAGE_POOL);
         out.push(close_soul);
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::CrystOrFireInflictConsumed, 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             340,
             880,
             Cue::ComboHit(view.active_combo_prompt.map_or(0, |p| p.consumed_stacks)),
             combo_block,
-        );
-        combo.cue_hint_key = "high_mult_followup";
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1350,
             920,
             [(240, Cue::UltStroke), (680, Cue::UltFinisher)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "amp_reduce_cd";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        let mark_elem = if view.slot0_elem == Elem::Fire {
+            Elem::Fire
+        } else {
+            Elem::Cryst
+        };
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(mark_elem),
+                ..MovePresentation::battle(if mark_elem == Elem::Fire {
+                    "open_ink_pool_fire"
+                } else {
+                    "open_ink_pool_cryst"
+                })
+            },
+            FORM_INK_OPEN => MovePresentation {
+                variant_key: Some("si_ink_open"),
+                ..MovePresentation::new("si_ink_open", "battle_sub1", "open_ink_soul")
+            },
+            FORM_INK_CLOSE => MovePresentation {
+                variant_key: Some("si_ink_close"),
+                followup_parent_action: Some(InstructionActionKind::Battle),
+                followup_parent_form: Some("si_ink_open"),
+                ..MovePresentation::new("si_ink_close", "battle_sub1", "early_settle_pool")
+            },
+            FormId::COMBO => MovePresentation::combo("high_mult_followup"),
+            FormId::ULTIMATE => MovePresentation::ultimate("amp_reduce_cd"),
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(
@@ -249,7 +260,7 @@ impl OperatorKit for Kit {
         match cue {
             Cue::BattleMark => {
                 state.stage = 1;
-                state.ink_expires_ms = view.combat_ms + self.ink_dur_ms;
+                state.ink.open(view.combat_ms, self.ink_dur_ms);
                 fx.emit(WorldEffect::OpenDamageRecordingPool {
                     rate: self.ink_rate,
                     dur_combat_ms: self.ink_dur_ms,
@@ -281,13 +292,13 @@ impl OperatorKit for Kit {
                 )));
             }
             Cue::BattleInkOpen => {
-                if state.ink_expires_ms > view.combat_ms {
+                if state.ink.is_active(view.combat_ms) {
                     state.stage = 2;
                 }
             }
             Cue::BattleInkClose => {
                 state.stage = 0;
-                state.ink_expires_ms = 0;
+                state.ink.clear();
                 fx.emit(WorldEffect::CloseDamageRecordingPool {
                     poise: 5.0,
                     hit_key: "si_ink_close_settle",

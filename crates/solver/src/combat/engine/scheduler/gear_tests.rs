@@ -9,13 +9,14 @@ use crate::combat::api::{DamageBreakdownReport, Elem, ScenarioMode::HotBurst, Ta
 use crate::combat::build::panel::{compute_squad_panels, populate_panel_gear_contributions};
 use crate::combat::catalog::CATALOG;
 use crate::combat::engine::damage::{DamageKind, deal_hit_damage};
-use crate::combat::engine::observers::{SimObservers, TraceSink};
+use crate::combat::engine::observers::{EventLogSink, NoopSink, SimSink, Source};
 use crate::combat::engine::reactions::on_skill_cast_start;
 use crate::combat::engine::tests::{input, near, target};
 use crate::combat::engine::world::{CastContext, SquadSlotStatic, compile_squad_static};
 use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::equipment::weapons::CompiledWeaponPassive;
 use crate::combat::operators::*;
+use crate::combat::report::projection::{ProjectedTrace, project_events};
 use ArtsAnomalyKind::{Burning, Conduct, Corrupt, Frozen, NaturalBurst};
 use Elem::{Cryst, Fire, Natural, Physical, Pulse};
 use ElemFilter::{All, AllSpell, Exact};
@@ -64,12 +65,17 @@ fn begin(s: &mut SimStepper<'_>, slot: usize, kind: HitSkillKind) -> CastContext
         kind,
         team[slot].panel.weapon_passive,
     );
-    on_skill_cast_start(&mut s.world, slot, team, kind, None);
+    on_skill_cast_start(&mut s.world, slot, team, kind, &mut NoopSink);
     cast
 }
 
-fn batch(s: &mut SimStepper<'_>, slot: usize, cast: CastContext, effects: Vec<Fx>) -> TraceSink {
-    let mut trace = TraceSink::with_program_len(1);
+fn batch(
+    s: &mut SimStepper<'_>,
+    slot: usize,
+    cast: CastContext,
+    effects: Vec<Fx>,
+) -> ProjectedTrace {
+    let mut trace = EventLogSink::new(true);
     s.ctx.process_effects_and_facts(
         &mut s.world,
         CueEffectBatch {
@@ -80,12 +86,12 @@ fn batch(s: &mut SimStepper<'_>, slot: usize, cast: CastContext, effects: Vec<Fx
             pending_sp_convert_milli: 0,
             effects: effects.into(),
         },
-        &mut SimObservers::with_trace(&mut trace),
+        &mut trace,
     );
-    trace
+    project_events(&trace, s.squad(), 1, s.world.clock)
 }
 
-fn emit(s: &mut SimStepper<'_>, slot: usize, kind: HitSkillKind, fx: Fx) -> TraceSink {
+fn emit(s: &mut SimStepper<'_>, slot: usize, kind: HitSkillKind, fx: Fx) -> ProjectedTrace {
     batch(
         s,
         slot,
@@ -106,9 +112,11 @@ fn hit(elem: Elem, kind: HitSkillKind) -> HitOrder {
 // Probe a copy so checking a hit cannot itself add a layer or spend the next cast.
 fn probe(s: &SimStepper<'_>, slot: usize, kind: HitSkillKind, elem: Elem) -> DamageBreakdownReport {
     let mut world = s.world.clone();
-    let mut trace = TraceSink::with_program_len(1);
-    trace.active_program_index = Some(0);
-    trace.active_press_slot = Some(slot as u8);
+    let mut trace = EventLogSink::new(true);
+    trace.replace_source(Source {
+        program_index: Some(0),
+        press_slot: Some(slot as u8),
+    });
     deal_hit_damage(
         &mut world,
         slot,
@@ -116,9 +124,9 @@ fn probe(s: &SimStepper<'_>, slot: usize, kind: HitSkillKind, elem: Elem) -> Dam
         &hit(elem, kind),
         DamageKind::Direct,
         &mut crate::combat::operators::FactList::new(),
-        &mut SimObservers::with_trace(&mut trace),
+        &mut trace,
     );
-    trace.step_buckets.remove(0).primary_breakdown.unwrap()
+    trace.breakdowns.remove(0)
 }
 
 fn atk(s: &SimStepper<'_>, slot: usize) -> f64 {

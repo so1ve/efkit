@@ -103,11 +103,7 @@ pub fn audit_coverage_and_slack(
         let has_anchor = hits.iter().any(|h| {
             h.program_index == Some(cue.program_index) && h.is_anchor_hit && !h.is_fixed_true_dmg
         });
-        let is_burst_or_ult = !charging
-            || matches!(
-                cue.action,
-                InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
-            );
+        let is_burst_or_ult = !charging || cue.action == InstructionActionKind::Ultimate;
         if !is_burst_or_ult && !has_anchor {
             continue;
         }

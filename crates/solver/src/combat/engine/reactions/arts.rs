@@ -1,6 +1,6 @@
 use crate::combat::api::Elem;
 use crate::combat::engine::damage::{DamageKind, deal_hit_damage};
-use crate::combat::engine::observers::{SimObservers, TraceSink};
+use crate::combat::engine::observers::{SimSink, StatusChangeKind};
 use crate::combat::engine::world::{Burning, InflictOutcome, SquadSlotStatic, WorldState};
 use crate::combat::operators::{
     ArtsAnomalyKind, BuffStat, CombatFact, HitOrder, HitSkillKind, TargetScope,
@@ -56,16 +56,16 @@ pub struct ConsumeAnomaliesArgs {
     pub corrupt: bool,
 }
 
-fn spell_burst(
+fn spell_burst<S: SimSink>(
     world: &mut WorldState,
     slot: usize,
     squad: &[SquadSlotStatic],
     burst: (Elem, u8, f64),
     facts: &mut crate::combat::operators::FactList,
-    observers: &mut SimObservers<'_>,
+    sink: &mut S,
 ) -> f64 {
     let (elem, stacks, rate) = burst;
-    trigger_arts_burst_gear(world, slot, squad, elem, stacks, observers.trace_mut());
+    trigger_arts_burst_gear(world, slot, squad, elem, stacks, sink);
     facts.push(CombatFact::SpellBurstTriggered { elem });
     let hit = HitOrder::new(
         elem,
@@ -85,7 +85,7 @@ fn spell_burst(
         "reaction_spell_burst",
         0.0,
     );
-    deal_hit_damage(world, slot, squad, &hit, DamageKind::Arts, facts, observers)
+    deal_hit_damage(world, slot, squad, &hit, DamageKind::Arts, facts, sink)
 }
 
 fn anomaly_facts(
@@ -106,13 +106,13 @@ fn anomaly_facts(
     });
 }
 
-fn apply_status(
+fn apply_status<S: SimSink>(
     world: &mut WorldState,
     slot: usize,
     squad: &[SquadSlotStatic],
     args: ArtsAnomalyArgs,
     facts: &mut crate::combat::operators::FactList,
-    observers: &mut SimObservers<'_>,
+    sink: &mut S,
 ) {
     let now = world.clock.combat_ms;
     let kind = args.kind;
@@ -139,10 +139,8 @@ fn apply_status(
                 next_tick_ms: std::num::NonZeroU64::new(now + 1_000).unwrap(),
                 enh_rate: args.enh_rate,
             };
-            **target.burning.get_or_insert_with(|| Box::new(burning)) = burning;
-            if let Some(trace) = observers.trace_mut() {
-                trace.burning_program_index = trace.active_program_index;
-            }
+            target.burning = Some(burning);
+            sink.remember_burning();
         }
         ArtsAnomalyKind::Conduct => {
             world.buffs.retain(|b| b.stat != BuffStat::ConductOmni);
@@ -153,62 +151,41 @@ fn apply_status(
             target.corrupt_cap = cap.max(old_shred);
             target.corrupt_initial = (cap * 0.3).max(old_shred);
             target.corrupt_started_ms = now;
-            if let Some(trace) = observers.trace_mut() {
-                trace.record_corrosion(
-                    world.clock,
-                    squad[slot].slot,
-                    target.primary.corrupt_until_ms,
-                    target.corrupt_initial,
-                );
-            }
+            sink.status(
+                world.clock,
+                squad[slot].slot,
+                StatusChangeKind::CorrosionApplied {
+                    until: target.primary.corrupt_until_ms,
+                    initial_shred: target.corrupt_initial,
+                },
+            );
         }
         ArtsAnomalyKind::Frozen => {}
         ArtsAnomalyKind::NaturalBurst => unreachable!(),
     }
     world.active_slots_mut()[slot].stats.anomaly_procs += 1;
-    trigger_arts_anomaly_gear(
-        world,
-        slot,
-        squad,
-        kind,
-        args.from_battle,
-        observers.trace_mut(),
-    );
+    trigger_arts_anomaly_gear(world, slot, squad, kind, args.from_battle, sink);
     anomaly_facts(facts, source_slot, kind, level, true);
 }
 
-pub fn trigger_forced_arts_anomaly(
+pub fn trigger_forced_arts_anomaly<S: SimSink>(
     world: &mut WorldState,
     slot: usize,
     squad: &[SquadSlotStatic],
     args: ArtsAnomalyArgs,
     facts: &mut crate::combat::operators::FactList,
-    observers: &mut SimObservers<'_>,
+    sink: &mut S,
 ) {
     if args.scope == TargetScope::SecondaryOnly {
         if !world.target.secondaries().is_empty() {
             if args.kind == ArtsAnomalyKind::NaturalBurst {
-                trigger_arts_burst_gear(
-                    world,
-                    slot,
-                    squad,
-                    Elem::Natural,
-                    0,
-                    observers.trace_mut(),
-                );
+                trigger_arts_burst_gear(world, slot, squad, Elem::Natural, 0, sink);
             } else {
                 let now = world.clock.combat_ms;
                 for secondary in world.target.secondaries_mut() {
                     secondary.apply_anomaly(args.kind, now, args.level, args.duration);
                 }
-                trigger_arts_anomaly_gear(
-                    world,
-                    slot,
-                    squad,
-                    args.kind,
-                    args.from_battle,
-                    observers.trace_mut(),
-                );
+                trigger_arts_anomaly_gear(world, slot, squad, args.kind, args.from_battle, sink);
             }
         }
     } else if args.kind == ArtsAnomalyKind::NaturalBurst {
@@ -218,20 +195,20 @@ pub fn trigger_forced_arts_anomaly(
             squad,
             (Elem::Natural, 0, args.enh_rate),
             facts,
-            observers,
+            sink,
         );
     } else {
-        apply_status(world, slot, squad, args, facts, observers);
+        apply_status(world, slot, squad, args, facts, sink);
     }
 }
 
-pub fn apply_arts_infliction(
+pub fn apply_arts_infliction<S: SimSink>(
     world: &mut WorldState,
     slot: usize,
     squad: &[SquadSlotStatic],
     args: ApplyInflictionArgs,
     facts: &mut crate::combat::operators::FactList,
-    observers: &mut SimObservers<'_>,
+    sink: &mut S,
 ) -> f64 {
     let ApplyInflictionArgs {
         elem,
@@ -279,7 +256,7 @@ pub fn apply_arts_infliction(
         slot,
         squad,
         WeaponEvent::Infliction(elem, count, from_battle),
-        observers.trace_mut(),
+        sink,
     );
     // Identical outcomes are one team trigger. Divergent secondary auras still
     // notify the squad, without adding secondary damage to the primary DPS.
@@ -300,28 +277,14 @@ pub fn apply_arts_infliction(
                     slot,
                     squad,
                     WeaponEvent::ConsumeInfliction(consumed_stacks),
-                    observers.trace_mut(),
+                    sink,
                 );
-                trigger_arts_anomaly_gear(
-                    world,
-                    slot,
-                    squad,
-                    anomaly_kind,
-                    from_battle,
-                    observers.trace_mut(),
-                );
+                trigger_arts_anomaly_gear(world, slot, squad, anomaly_kind, from_battle, sink);
                 anomaly_facts(facts, slot as u8, anomaly_kind, consumed_stacks, false);
             }
             InflictOutcome::Stacked { new_stacks } => {
                 facts.push(CombatFact::SpellBurstTriggered { elem });
-                trigger_arts_burst_gear(
-                    world,
-                    slot,
-                    squad,
-                    elem,
-                    new_stacks,
-                    observers.trace_mut(),
-                );
+                trigger_arts_burst_gear(world, slot, squad, elem, new_stacks, sink);
             }
             InflictOutcome::AppliedFirst => {}
         }
@@ -332,14 +295,9 @@ pub fn apply_arts_infliction(
     infliction_facts(facts, elem, primary, true);
     match primary {
         InflictOutcome::AppliedFirst => 0.0,
-        InflictOutcome::Stacked { new_stacks } => spell_burst(
-            world,
-            slot,
-            squad,
-            (elem, new_stacks, 1.0),
-            facts,
-            observers,
-        ),
+        InflictOutcome::Stacked { new_stacks } => {
+            spell_burst(world, slot, squad, (elem, new_stacks, 1.0), facts, sink)
+        }
         InflictOutcome::CrossElement {
             consumed_stacks,
             anomaly_kind,
@@ -350,7 +308,7 @@ pub fn apply_arts_infliction(
                 slot,
                 squad,
                 WeaponEvent::ConsumeInfliction(consumed_stacks),
-                observers.trace_mut(),
+                sink,
             );
             apply_status(
                 world,
@@ -365,7 +323,7 @@ pub fn apply_arts_infliction(
                     scope: TargetScope::PrimaryOnly,
                 },
                 facts,
-                observers,
+                sink,
             );
             let key = match anomaly_kind {
                 ArtsAnomalyKind::Burning => "reaction_burning",
@@ -381,7 +339,7 @@ pub fn apply_arts_infliction(
                 key,
                 0.0,
             );
-            deal_hit_damage(world, slot, squad, &hit, DamageKind::Arts, facts, observers)
+            deal_hit_damage(world, slot, squad, &hit, DamageKind::Arts, facts, sink)
         }
     }
 }
@@ -415,13 +373,13 @@ fn infliction_facts(
     }
 }
 
-pub fn consume_arts_infliction(
+pub fn consume_arts_infliction<S: SimSink>(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     args: ConsumeInflictionArgs,
     pending_facts: &mut crate::combat::operators::FactList,
-    trace: Option<&mut TraceSink>,
+    sink: &mut S,
 ) {
     let ConsumeInflictionArgs {
         filter,
@@ -470,7 +428,7 @@ pub fn consume_arts_infliction(
         slot_idx,
         squad,
         WeaponEvent::ConsumeInfliction(highest),
-        trace,
+        sink,
     );
     if emit_consume_fact && let Some(elem) = primary_elem_consumed.or(secondary_elem_consumed) {
         pending_facts.push(CombatFact::ArtsInflictionConsumed {
@@ -480,13 +438,13 @@ pub fn consume_arts_infliction(
     }
 }
 
-pub fn consume_arts_anomalies(
+pub fn consume_arts_anomalies<S: SimSink>(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     args: ConsumeAnomaliesArgs,
     pending_facts: &mut crate::combat::operators::FactList,
-    mut trace: Option<&mut TraceSink>,
+    sink: &mut S,
 ) {
     let now = world.clock.combat_ms;
     for (enabled, kind) in [
@@ -529,13 +487,15 @@ pub fn consume_arts_anomalies(
                 ArtsAnomalyKind::Burning => world.target.burning = None,
                 ArtsAnomalyKind::Conduct => world.buffs.retain(|b| b.stat != BuffStat::ConductOmni),
                 ArtsAnomalyKind::Corrupt => {
-                    if let Some(trace) = trace.as_deref_mut() {
-                        trace.close_buff_span("status_corrupt", None, world.clock);
-                    }
+                    sink.status(
+                        world.clock,
+                        squad[slot_idx].slot,
+                        StatusChangeKind::CorrosionCleared,
+                    );
                 }
                 _ => {}
             }
-            trigger_arts_consumed_gear(world, slot_idx, squad, (kind, level), trace.as_deref_mut());
+            trigger_arts_consumed_gear(world, slot_idx, squad, (kind, level), sink);
             pending_facts.push(CombatFact::ArtsAnomalyConsumed { kind });
         }
 
@@ -557,13 +517,7 @@ pub fn consume_arts_anomalies(
                 }
             }
             if max_sec_level > 0 {
-                trigger_arts_consumed_gear(
-                    world,
-                    slot_idx,
-                    squad,
-                    (kind, max_sec_level),
-                    trace.as_deref_mut(),
-                );
+                trigger_arts_consumed_gear(world, slot_idx, squad, (kind, max_sec_level), sink);
                 pending_facts.push(CombatFact::ArtsAnomalyConsumed { kind });
             }
         }
@@ -676,7 +630,7 @@ mod tests {
                 scope: TargetScope::PrimaryOnly,
             },
             &mut facts,
-            None,
+            &mut crate::combat::engine::observers::NoopSink,
         );
         assert_eq!(xiranflow_stacks(&mut w), 0);
 
@@ -691,7 +645,7 @@ mod tests {
                 ..Default::default()
             },
             &mut facts,
-            None,
+            &mut crate::combat::engine::observers::NoopSink,
         );
         assert_eq!(xiranflow_stacks(&mut w), 0);
 
@@ -710,7 +664,7 @@ mod tests {
                 scope: TargetScope::PrimaryOnly,
             },
             &mut facts,
-            &mut SimObservers::none(),
+            &mut crate::combat::engine::observers::NoopSink,
         );
         assert_eq!(w.target.primary.corrupt_level, 2);
         assert_eq!(xiranflow_stacks(&mut w), 0);
@@ -725,7 +679,7 @@ mod tests {
                 ..Default::default()
             },
             &mut facts,
-            None,
+            &mut crate::combat::engine::observers::NoopSink,
         );
         assert_eq!(w.target.primary.corrupt_level, 0);
         assert_eq!(xiranflow_stacks(&mut w), 2);
@@ -744,7 +698,7 @@ mod tests {
                 scope: TargetScope::PrimaryOnly,
             },
             &mut facts,
-            &mut SimObservers::none(),
+            &mut crate::combat::engine::observers::NoopSink,
         );
         assert_eq!(w.target.primary.conduct_level, 3);
         consume_arts_anomalies(
@@ -756,7 +710,7 @@ mod tests {
                 ..Default::default()
             },
             &mut facts,
-            None,
+            &mut crate::combat::engine::observers::NoopSink,
         );
         assert_eq!(xiranflow_stacks(&mut w), 3);
     }

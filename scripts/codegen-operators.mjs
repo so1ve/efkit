@@ -289,33 +289,13 @@ function generateRust() {
   lines.push("");
 
   // LocalStateEnum
-  lines.push("#[derive(Debug, Default, PartialEq, Eq, Hash)]");
+  lines.push("#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]");
   lines.push("pub(crate) enum LocalStateEnum {");
   lines.push("    #[default]");
   lines.push("    Empty,");
   for (const op of operators) {
     lines.push(`    ${op.pascal}(<${op.slug}::Kit as OperatorKit>::State),`);
   }
-  lines.push("}");
-  lines.push("");
-  lines.push("impl Clone for LocalStateEnum {");
-  lines.push("    fn clone(&self) -> Self {");
-  lines.push("        match self {");
-  lines.push("            Self::Empty => Self::Empty,");
-  for (const op of operators) {
-    lines.push(`            Self::${op.pascal}(state) => Self::${op.pascal}(state.clone()),`);
-  }
-  lines.push("        }");
-  lines.push("    }");
-  lines.push("");
-  lines.push("    fn clone_from(&mut self, source: &Self) {");
-  lines.push("        match (self, source) {");
-  for (const op of operators) {
-    lines.push(`            (Self::${op.pascal}(state), Self::${op.pascal}(source)) => state.clone_from(source),`);
-  }
-  lines.push("            (dest, source) => *dest = source.clone(),");
-  lines.push("        }");
-  lines.push("    }");
   lines.push("}");
   lines.push("");
 
@@ -390,6 +370,30 @@ function generateRust() {
 
   // CompiledKitEnum methods
   lines.push("impl CompiledKitEnum {");
+  lines.push("    pub(crate) fn self_reaction_forms(&self) -> u16 {");
+  lines.push("        match self {");
+  for (const op of operators) {
+    lines.push(`            Self::${op.pascal}(_) => <${op.slug}::Kit as OperatorKit>::SELF_REACTION_FORMS,`);
+  }
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
+  lines.push("    fn derived_forms(&self) -> &'static [(FormId, &'static str)] {");
+  lines.push("        match self {");
+  for (const op of operators) {
+    lines.push(`            Self::${op.pascal}(_) => <${op.slug}::Kit as OperatorKit>::DERIVED_FORMS,`);
+  }
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
+  lines.push("    pub(crate) fn derived_form(&self, key: &str) -> Option<FormId> {");
+  lines.push("        match self {");
+  for (const op of operators) {
+    lines.push(`            Self::${op.pascal}(k) => k.derived_form(key),`);
+  }
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
   lines.push("    pub(crate) fn accepts_team_sp_convert(&self) -> bool {");
   lines.push("        match self {");
   for (const op of operators) {
@@ -418,6 +422,35 @@ function generateRust() {
     );
   }
   lines.push('            _ => unreachable!("mismatched kit/state variant"),');
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
+  for (const [method, params, result, args] of [
+    ["controller_final_strike_effects", "view: WorldView<'_>", "FinalStrikeCapability", "view"],
+    ["initial_combo_opportunity", "start: StartView", "Option<(ComboTriggerKind, u64, u8, Option<crate::combat::api::Elem>)>", "start"],
+    ["form_policy", "now_ms: u64, form: FormId", "Option<DerivedPolicyFormMeta>", "now_ms, form"],
+    ["state_tags", "now_ms: u64", "StateTags", "now_ms"],
+    ["active_stance_until_ms", "now_ms: u64", "Option<u64>", "now_ms"],
+    ["stance_block_key", "now_ms: u64", "Option<&'static str>", "now_ms"],
+    ["describe_move_presentation", "view: WorldView<'_>, form: FormId", "MovePresentation", "view, form"]
+  ]) {
+    lines.push(`    pub(crate) fn ${method}(&self, state: &LocalStateEnum, ${params}) -> ${result} {`);
+    lines.push("        match (self, state) {");
+    for (const op of operators) {
+      lines.push(
+        `            (Self::${op.pascal}(k), LocalStateEnum::${op.pascal}(s)) => k.${method}(s, ${args}),`
+      );
+    }
+    lines.push('            _ => unreachable!("mismatched kit/state variant"),');
+    lines.push("        }");
+    lines.push("    }");
+    lines.push("");
+  }
+  lines.push("    pub(crate) fn scenario_requirements(&self) -> ScenarioRequirements {");
+  lines.push("        match self {");
+  for (const op of operators) {
+    lines.push(`            Self::${op.pascal}(k) => k.scenario_requirements(),`);
+  }
   lines.push("        }");
   lines.push("    }");
   lines.push("");

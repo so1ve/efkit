@@ -1,9 +1,9 @@
 use crate::combat::api::{
-    HudEnemyMarker, HudEnemySnap, HudFieldOverlay, HudKeyframe, HudPromptSpec, HudSkillReadySpec,
-    HudUltWindowSpec, InstructionActionKind,
+    HudEnemyMarker, HudEnemySnap, HudFieldOverlay, HudPromptSpec, HudSkillReadySpec,
+    HudUltWindowSpec, SecondaryTargetSummary, SlotHealthShieldSnap,
 };
-use crate::combat::engine::observers::TraceSink;
-use crate::combat::operators::{MoveBlock, MoveList};
+use crate::combat::engine::observers::{SimEvent, SimSink, StateSnapshot};
+use crate::combat::operators::{ActionButton, FormId, MoveBlock, MoveList};
 
 use super::state::WorldState;
 use super::static_squad::SquadSlotStatic;
@@ -81,18 +81,16 @@ impl WorldState {
         }
     }
 
-    pub fn record_hud_keyframe(&self, squad: &[SquadSlotStatic], trace: &mut TraceSink) {
-        if trace.audit_only {
+    pub fn emit_snapshot(
+        &self,
+        squad: &[SquadSlotStatic],
+        sink: &mut impl SimSink,
+        program_index: Option<usize>,
+    ) {
+        if !sink.wants_hud_snapshots() {
             return;
         }
         let now = self.clock.combat_ms;
-        let elapsed = self.clock.elapsed_ms;
-        if let Some(last) = trace.hud_keyframes.last()
-            && last.elapsed_ms == elapsed
-            && last.combat_ms == now
-        {
-            trace.hud_keyframes.pop();
-        }
 
         let mut ult_energy = [0.0; 4];
         let mut ult_max = [100.0; 4];
@@ -101,9 +99,7 @@ impl WorldState {
         let mut medallions = Vec::new();
         let mut ult_windows = Vec::new();
         let mut skill_states = Vec::with_capacity(squad.len());
-        let mut move_scratch = MoveList {
-            items: Vec::with_capacity(8),
-        };
+        let mut move_scratch = MoveList::default();
 
         for (i, s) in squad.iter().enumerate() {
             let sw = &self.active_slots()[i];
@@ -149,62 +145,56 @@ impl WorldState {
                 });
             }
 
-            move_scratch.items.clear();
             s.kit
                 .describe_moves(&sw.local_state, view, &mut move_scratch);
             let battle_mv = move_scratch
-                .items
                 .iter()
-                .find(|m| m.action == InstructionActionKind::Battle && m.block.is_none())
+                .find(|m| m.button == ActionButton::Battle && m.block.is_none())
                 .or_else(|| {
                     move_scratch
-                        .items
                         .iter()
-                        .find(|m| m.action == InstructionActionKind::Battle)
+                        .find(|m| m.button == ActionButton::Battle)
                 });
             let (battle_form_id, battle_action_key, battle_sp_cost, battle_ready) = match battle_mv
             {
                 Some(bm) => (
-                    bm.form_id.to_string(),
-                    bm.action_key.to_string(),
+                    s.kit.form_key(bm.form).to_string(),
+                    s.kit
+                        .describe_move_presentation(&sw.local_state, view, bm.form)
+                        .action_key
+                        .to_string(),
                     (bm.sp_cost_milli.max(0) as f64) / 1000.0,
                     bm.block.is_none(),
                 ),
                 None => (String::new(), String::new(), 100.0, false),
             };
 
-            let mut p2_active = false;
-            let mut p2_ready = false;
-            let mut p2_progress_hits = 0u8;
+            let derived = move_scratch.iter().find(|m| m.is_derived_ult());
+            let ult_p2_key = derived.map(|mv| {
+                s.kit
+                    .describe_move_presentation(&sw.local_state, view, mv.form)
+                    .action_key
+                    .to_string()
+            });
+            let p2_ready = derived.is_some_and(|m| m.block.is_none());
+            let remaining = match derived.and_then(|m| m.block) {
+                Some(MoveBlock::NeedsFinalStrikes { remaining, .. }) => Some(remaining),
+                _ => None,
+            };
+            let p2_active = p2_ready || remaining.is_some();
+            let mut p2_progress_hits = 0;
             let mut p2_remain_sec = 0.0;
             let mut p2_total_sec = 0.0;
-            let mut ult_p2_key: Option<String> = None;
-            if let Some(p2_mv) = move_scratch
-                .items
-                .iter()
-                .find(|m| m.action == InstructionActionKind::UltimateP2)
-            {
-                ult_p2_key = Some(p2_mv.action_key.to_string());
-                match p2_mv.block {
-                    None => {
-                        p2_active = true;
-                        p2_ready = true;
-                        p2_progress_hits = 2;
-                        if let Some((rem, tot, _)) = slot_ult_timer {
-                            p2_remain_sec = rem;
-                            p2_total_sec = tot;
-                        }
-                    }
-                    Some(MoveBlock::NeedsFinalStrikes { remaining, .. }) => {
-                        p2_active = true;
-                        p2_ready = false;
-                        p2_progress_hits = 2u8.saturating_sub(remaining);
-                        if let Some((rem, tot, _)) = slot_ult_timer {
-                            p2_remain_sec = rem;
-                            p2_total_sec = tot;
-                        }
-                    }
-                    _ => {}
+            if p2_active {
+                let base =
+                    s.kit
+                        .describe_move_presentation(&sw.local_state, view, FormId::ULTIMATE);
+                if let Some((_, required, _)) = base.opens_final_strike_window_meta {
+                    p2_progress_hits = required.saturating_sub(remaining.unwrap_or(0));
+                }
+                if let Some((rem, tot, _)) = slot_ult_timer {
+                    p2_remain_sec = rem;
+                    p2_total_sec = tot;
                 }
             }
 
@@ -225,19 +215,49 @@ impl WorldState {
 
         let enemy = self.build_hud_enemy_snap(now);
 
-        trace.hud_keyframes.push(HudKeyframe {
-            elapsed_ms: elapsed,
-            combat_ms: now,
+        let secondary = self.target.secondaries();
+        let secondary_summary = (!secondary.is_empty()).then(|| SecondaryTargetSummary {
+            count: secondary.len() as u8,
+            inflictions: secondary
+                .iter()
+                .filter_map(|a| a.active_inflict_elem())
+                .collect(),
+            burning: secondary.iter().filter(|a| a.is_burning(now)).count() as u8,
+            frozen: secondary.iter().filter(|a| a.is_frozen(now)).count() as u8,
+            conduct: secondary.iter().filter(|a| a.is_conduct(now)).count() as u8,
+            corrupt: secondary.iter().filter(|a| a.is_corrupt(now)).count() as u8,
+        });
+        let mut health = [SlotHealthShieldSnap::default(); 4];
+        for (i, member) in squad.iter().enumerate() {
+            let h = self.health(i);
+            health[member.slot as usize] = SlotHealthShieldSnap {
+                missing_hp: h.missing_hp,
+                shield: if h.shield_until_ms > now {
+                    h.shield
+                } else {
+                    0.0
+                },
+            };
+        }
+        let squad_health_shields = health
+            .iter()
+            .any(|h| h.missing_hp > 0.0 || h.shield > 0.0)
+            .then_some(health);
+        sink.emit(SimEvent::StepStateSnapshot(Box::new(StateSnapshot {
+            program_index,
+            clock: self.clock,
+            secondary_summary,
+            squad_health_shields,
             controller_slot: self.formation_slot(self.current_controller_slot()),
             sp: (self.sp_milli as f64) / 1000.0,
             ult_energy,
             ult_max,
             combo_cd_remain_sec,
             prompts,
-            medallions,
+            badges: medallions,
             ult_windows,
             skill_states,
-            enemy,
-        });
+            enemy_primary: enemy,
+        })));
     }
 }

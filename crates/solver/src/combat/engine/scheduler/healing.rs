@@ -1,5 +1,6 @@
 use super::stepper::SchedulerCtx;
-use crate::combat::engine::observers::SimObservers;
+use crate::combat::api::DefenseSupportKind;
+use crate::combat::engine::observers::SimSink;
 use crate::combat::engine::reactions::on_heal_proc_gear_hooks;
 use crate::combat::engine::world::WorldState;
 use crate::combat::equipment::hooks::{SupportEffect, SupportEvent};
@@ -13,12 +14,12 @@ pub(super) struct Heal {
 }
 
 impl SchedulerCtx<'_> {
-    pub(super) fn heal(
+    pub(super) fn heal<S: SimSink>(
         &self,
         world: &mut WorldState,
         heal: Heal,
         facts: &mut crate::combat::operators::FactList,
-        observers: &mut SimObservers<'_>,
+        sink: &mut S,
     ) {
         let Heal {
             healer,
@@ -29,7 +30,8 @@ impl SchedulerCtx<'_> {
         if amount <= 0.0 {
             return;
         }
-        let was_full = world.health(recipient).missing_hp == 0.0;
+        let missing = world.health(recipient).missing_hp;
+        let was_full = missing == 0.0;
         if !was_full {
             let panel = &self.squad[healer].panel;
             let output = panel.report.heal_output_bonus
@@ -43,28 +45,30 @@ impl SchedulerCtx<'_> {
             health.missing_hp =
                 (health.missing_hp - amount * (1.0 + output) * (1.0 + received)).max(0.0);
         }
+        sink.defense(
+            world.clock,
+            self.squad[healer].slot,
+            DefenseSupportKind::Healed {
+                target_slot: self.squad[recipient].slot,
+                amount: missing - world.health(recipient).missing_hp,
+                was_full,
+            },
+        );
         facts.push(CombatFact::Healed {
             source_slot: healer as u8,
             slot: recipient as u8,
             was_full,
         });
-        on_heal_proc_gear_hooks(
-            world,
-            healer,
-            self.squad,
-            source,
-            recipient as u8,
-            observers.trace_mut(),
-        );
+        on_heal_proc_gear_hooks(world, healer, self.squad, source, recipient as u8, sink);
     }
 
-    pub(super) fn apply_weapon_support(
+    pub(super) fn apply_weapon_support<S: SimSink>(
         &self,
         world: &mut WorldState,
         healer: usize,
         event: SupportEvent,
         facts: &mut crate::combat::operators::FactList,
-        observers: &mut SimObservers<'_>,
+        sink: &mut S,
     ) {
         let recipient = world.current_controller_slot() as usize;
         let panel = &self.squad[healer].panel;
@@ -84,6 +88,15 @@ impl SchedulerCtx<'_> {
                 health.shield = amount;
                 health.shield_until_ms = now + duration_ms;
                 health.shield_atk = 0.0;
+                sink.defense(
+                    world.clock,
+                    self.squad[healer].slot,
+                    DefenseSupportKind::ShieldApplied {
+                        target_slot: self.squad[recipient].slot,
+                        amount,
+                        dur_ms: duration_ms,
+                    },
+                );
             }
             Some(SupportEffect::Heal { base, will_scale }) => {
                 let amount =
@@ -97,18 +110,18 @@ impl SchedulerCtx<'_> {
                         source: None,
                     },
                     facts,
-                    observers,
+                    sink,
                 );
             }
             None => {}
         }
     }
 
-    pub(super) fn after_enemy_damage(
+    pub(super) fn after_enemy_damage<S: SimSink>(
         &self,
         world: &mut WorldState,
         facts: &mut crate::combat::operators::FactList,
-        observers: &mut SimObservers<'_>,
+        sink: &mut S,
     ) {
         let recipient = world.current_controller_slot();
         if !world
@@ -118,13 +131,7 @@ impl SchedulerCtx<'_> {
             return;
         }
         for healer in 0..self.squad.len() {
-            self.apply_weapon_support(
-                world,
-                healer,
-                SupportEvent::ShelteredDamage,
-                facts,
-                observers,
-            );
+            self.apply_weapon_support(world, healer, SupportEvent::ShelteredDamage, facts, sink);
         }
     }
 }

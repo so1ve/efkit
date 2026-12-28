@@ -105,6 +105,21 @@ pub fn max_potion_charge_bonus() -> f64 {
     max_charge_potion().map_or(0.0, |potion| potion.ult_charge_eff)
 }
 
+pub fn best_team_tactical_item() -> Option<&'static str> {
+    enumerate_tactical_item_candidates(true)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| CATALOG.tactical_item_by_id(id))
+        .filter(|item| item.is_team)
+        .max_by(|a, b| {
+            (a.energy_ratio * f64::from(a.charges))
+                .total_cmp(&(b.energy_ratio * f64::from(b.charges)))
+                .then_with(|| a.energy_ratio.total_cmp(&b.energy_ratio))
+                .then_with(|| b.id.cmp(&a.id))
+        })
+        .map(|item| item.id.as_str())
+}
+
 pub fn best_single_tactical_item() -> Option<&'static str> {
     enumerate_tactical_item_candidates(true)
         .into_iter()

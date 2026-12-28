@@ -1,6 +1,6 @@
 use crate::combat::api::{
-    ChargeStatusCode, InstructionActionKind, LimitingCastKind, ProgramInstruction, ResolvedRole,
-    ScenarioMode, SlotChargeReport,
+    ChargeStatusCode, LimitingCastKind, ProgramInstruction, ResolvedRole, ScenarioMode,
+    SlotChargeReport,
 };
 use crate::combat::engine::world::{
     CompletedSpendInterval, SlotWorldState, SpendIntervalAcc, SquadSlotStatic, WorldState,
@@ -46,7 +46,7 @@ fn limiting_completed_interval(
 ) -> Option<(&CompletedSpendInterval, Option<f64>)> {
     sw.ult_intervals
         .iter()
-        .map(|iv| (iv, required_eff(iv.ult_cost_milli, &iv.acc)))
+        .map(|iv| (iv, required_eff(i64::from(iv.ult_cost_milli), &iv.acc)))
         .max_by(|a, b| {
             a.1.unwrap_or(f64::INFINITY)
                 .total_cmp(&b.1.unwrap_or(f64::INFINITY))
@@ -80,7 +80,7 @@ pub(super) fn tactical_dependent_interval(
             .filter(|iv| !iv.blocked)
             .filter_map(|iv| {
                 check_acc(
-                    iv.ult_cost_milli,
+                    i64::from(iv.ult_cost_milli),
                     &iv.acc,
                     LimitingCastKind::NthCast {
                         cast_number: iv.cast_number,
@@ -164,10 +164,7 @@ pub fn program_charge_intervals<'a>(
             .zip(world.active_slots())
             .any(|(s, sw)| s.role == ResolvedRole::PrimaryCore && sw.stats.ult_casts > 0);
     let mut scheduled = [0usize; 4];
-    for inst in program
-        .iter()
-        .filter(|i| i.action == InstructionActionKind::Ultimate)
-    {
+    for inst in program.iter().filter(|i| i.is_base_ult()) {
         if let Some(idx) = resolve_instruction_slot(
             squad,
             inst.slot,

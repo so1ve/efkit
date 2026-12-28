@@ -42,7 +42,6 @@ fn skill_final_strike_emits_one_impact_only_for_controller() {
     hit.is_final_strike = true;
     for slot in [1, 0] {
         let mut facts = crate::combat::operators::FactList::new();
-        let mut trace = TraceSink::default();
         deal_hit_damage(
             &mut step.world,
             slot,
@@ -50,7 +49,7 @@ fn skill_final_strike_emits_one_impact_only_for_controller() {
             &hit,
             DamageKind::Direct,
             &mut facts,
-            &mut SimObservers::with_trace(&mut trace),
+            &mut NoopSink,
         );
         assert_eq!(
             facts
@@ -284,7 +283,7 @@ fn arcane_locks_energy_and_blocks_first_ultimate_through_pending_second_ultimate
             .grant_energy(0, &team, 10_000, EnergySourceTag::TalentFlat);
         assert_eq!(step.world.effective_energy_milli(0), 0);
         step.describe_slot_moves(0, false, moves);
-        let ult = moves.items.iter().find(|m| m.action == Ultimate).unwrap();
+        let ult = moves.iter().find(|m| m.form == FormId::ULTIMATE).unwrap();
         assert!(matches!(
             ult.block,
             Some(MoveBlock::AlreadyInStance {
@@ -301,12 +300,9 @@ fn arcane_locks_energy_and_blocks_first_ultimate_through_pending_second_ultimate
     }
     step.advance_by_combat_ms(array_end - step.world.clock.combat_ms);
     step.describe_slot_moves(0, false, &mut moves);
-    assert!(
-        moves
-            .items
-            .iter()
-            .any(|m| { m.action == InstructionActionKind::UltimateP2 && m.block.is_none() })
-    );
+    assert!(moves.iter().any(|m| {
+        m.is_derived_ult() && team[0].kit.form_key(m.form) == "ult_p2" && m.block.is_none()
+    }));
     assert_locked(&mut step, &mut moves);
 
     let lock_end = step.world.active_slots()[0].energy_lock_until_ms;
@@ -318,9 +314,8 @@ fn arcane_locks_energy_and_blocks_first_ultimate_through_pending_second_ultimate
     step.describe_slot_moves(0, false, &mut moves);
     assert!(matches!(
         moves
-            .items
             .iter()
-            .find(|m| m.action == Ultimate)
+            .find(|m| m.form == FormId::ULTIMATE)
             .unwrap()
             .block,
         Some(MoveBlock::InsufficientEnergy { .. })
@@ -333,7 +328,7 @@ fn arcane_second_ultimate_releases_energy_lock_on_its_cue() {
     let mut step = SimStepper::new(&team, &target(), HotBurst, None, 1);
     let mut moves = MoveList::default();
     assert!(step.step_instruction(0, &press(0, Ultimate), &mut moves));
-    let mut p2 = press(0, InstructionActionKind::UltimateP2);
+    let mut p2 = form(0, Ultimate, "ult_p2");
     p2.cue = CueConditionKind::AfterFinalStrike;
     p2.cue_value = 2;
     assert!(step.step_instruction(1, &p2, &mut moves));
@@ -542,10 +537,11 @@ fn camille_hunt_is_a_combo_with_one_bat_burst_and_separate_ally_buff() {
         &[
             press(0, Battle),
             press(0, Ultimate),
-            form(0, Battle, "camille_hunt"),
+            form(0, Battle, "hunt"),
         ],
     );
     assert_eq!(sim.executed_mask, [true; 3]);
+    assert_eq!(trace.cue_records[2].form_id, "camille_hunt");
     let stats = &sim.world.active_slots()[0].stats;
     assert_eq!((stats.battle_casts, stats.combo_casts), (1, 1));
     near(multiplier(&trace, 2), 6.5);
@@ -611,7 +607,7 @@ fn chen_low_hp_damage_is_conditional_and_slash_stacks_follow_hits() {
     assert!(hits.windows(2).all(|pair| pair[0].damage < pair[1].damage));
     target.conditions.target_below_half_hp = true;
     let (_, low) = run(&team, &target, None, &[press(0, Ultimate)]);
-    let bonus = |tr: &TraceSink| {
+    let bonus = |tr: &ProjectedTrace| {
         tr.step_buckets[0]
             .primary_breakdown
             .as_ref()
@@ -808,9 +804,11 @@ fn gilberta_gravity_tracks_break_gain_and_consumption_and_heals_only_on_multiple
                 .unwrap();
             assert_eq!(step.world.target.airborne_until_ms, field.expires_combat_ms);
         }
-        let mut trace = TraceSink::with_program_len(1);
-        trace.active_program_index = Some(0);
-        trace.active_press_slot = Some(0);
+        let mut trace = EventLogSink::new(true);
+        trace.replace_source(Source {
+            program_index: Some(0),
+            press_slot: Some(0),
+        });
         deal_hit_damage(
             &mut step.world,
             0,
@@ -818,16 +816,9 @@ fn gilberta_gravity_tracks_break_gain_and_consumption_and_heals_only_on_multiple
             &HitOrder::new(Elem::Natural, 1.0, HitSkillKind::Battle, "battle", 0.0),
             DamageKind::Direct,
             &mut crate::combat::operators::FactList::new(),
-            &mut SimObservers::with_trace(&mut trace),
+            &mut trace,
         );
-        near(
-            trace.step_buckets[0]
-                .primary_breakdown
-                .as_ref()
-                .unwrap()
-                .vuln_mult,
-            vuln,
-        );
+        near(trace.breakdowns[0].vuln_mult, vuln);
     }
     step.advance_by_combat_ms(6000);
     assert!(step.world.target.can_attack(step.world.clock.combat_ms));

@@ -4,10 +4,12 @@ use crate::combat::api::{
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor,
-    OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope,
-    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry,
+    MoveFlags, MovePresentation, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter,
+    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
+
+const FORM_HUNT: FormId = FormId::DERIVED_0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
@@ -56,6 +58,12 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Camille;
+    const FORM_POLICIES: &'static [(FormId, super::DerivedPolicyFormMeta)] = &[(
+        FORM_HUNT,
+        super::DerivedPolicyFormMeta::start("camille_hunt"),
+    )];
+    const DERIVED_FORMS: &'static [(FormId, &'static str)] = &[(FORM_HUNT, "camille_hunt")];
+    const FORM_ALIASES: &'static [(FormId, &'static [&'static str])] = &[(FORM_HUNT, &["hunt"])];
     type State = State;
     type Cue = Cue;
 
@@ -139,9 +147,7 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let hunt_live = state.hunt_expires_ms > view.combat_ms;
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             280,
             800,
@@ -153,15 +159,9 @@ impl OperatorKit for Kit {
             } else {
                 view.sp_block(100_000)
             },
-        );
-        battle.cue_hint_key = "inflict_fire_vuln";
-        battle.visual_tag = "inflict";
-        battle.elem_hint = Some(Elem::Fire);
-        out.push(battle);
+        ));
 
-        let mut hunt = MoveDescriptor::battle(
-            "camille_hunt",
-            "camille_hunt",
+        let mut hunt = MoveEntry::battle(
             0,
             260,
             700,
@@ -173,49 +173,57 @@ impl OperatorKit for Kit {
                     key: "camille_ult_hunt",
                 })
             },
-        );
-        hunt.counts_as_combo = true;
-        hunt.icon_kind = "combo_icon";
-        hunt.cue_hint_key = "free_hunt_sp";
-        hunt.form_aliases = &["hunt"];
-        hunt.variant_key = Some("camille_hunt");
-        hunt.derived_policy_key = Some("camille_hunt");
-        hunt.followup_parent_action = Some(InstructionActionKind::Ultimate);
-        hunt.ergonomics_cost = 12;
-        if hunt_live {
-            hunt.followup_window = Some((
-                "camille_hunt",
-                Some((state.hunt_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
-            ));
-        }
+        )
+        .with_form(FORM_HUNT);
+        hunt.mv.flags.insert(MoveFlags::COUNTS_AS_COMBO);
+
         out.push(hunt);
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::FireInflictConsumed, 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             260,
             700,
             Cue::ComboSiphon,
             combo_block,
-        );
-        combo.cue_hint_key = "followup_sp_gain";
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1300,
             840,
             [(300, Cue::UltCrimsonJudgment)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "inflict_fire_open_hunt";
-        ult.visual_tag = "inflict";
-        ult.elem_hint = Some(Elem::Fire);
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Fire),
+                ..MovePresentation::battle("inflict_fire_vuln")
+            },
+            FORM_HUNT => MovePresentation {
+                variant_key: Some("camille_hunt"),
+                followup_parent_action: Some(InstructionActionKind::Ultimate),
+                window_remain_ms: Some((state.hunt_expires_ms.saturating_sub(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                followup_window_key: Some("camille_hunt"),
+                ..MovePresentation::new("camille_hunt", "combo_icon", "free_hunt_sp")
+            },
+            FormId::COMBO => MovePresentation::combo("followup_sp_gain"),
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Fire),
+                ..MovePresentation::ultimate("inflict_fire_open_hunt")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

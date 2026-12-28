@@ -5,14 +5,17 @@ use crate::combat::api::{
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
-    MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
+    MoveEntry, MoveFlags, MovePresentation, OperatorId, OperatorKit, PaletteExtraMove,
+    PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, TimedWindow, WorldEffect,
+    WorldView,
 };
+
+const FORM_CANCEL: FormId = FormId::DERIVED_0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub unit_expires_ms: u64,
+    unit: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -48,6 +51,13 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Mimino;
+    const FORM_POLICIES: &'static [(FormId, super::DerivedPolicyFormMeta)] = &[(
+        FORM_CANCEL,
+        super::DerivedPolicyFormMeta::start("mimino_unit_detonate"),
+    )];
+    const DERIVED_FORMS: &'static [(FormId, &'static str)] = &[(FORM_CANCEL, "mimino_cancel")];
+    const FORM_ALIASES: &'static [(FormId, &'static [&'static str])] =
+        &[(FORM_CANCEL, &["toggle", "cancel", "detonate"])];
     type State = State;
     type Cue = Cue;
 
@@ -111,7 +121,7 @@ impl OperatorKit for Kit {
         now_ms: u64,
         hasher: &mut rustc_hash::FxHasher,
     ) {
-        hash_remain_bucket(state.unit_expires_ms, now_ms, hasher);
+        state.unit.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -120,10 +130,8 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let unit_live = state.unit_expires_ms > view.combat_ms;
-        let mut deploy = MoveDescriptor::battle(
-            "battle",
-            "mimino_deploy",
+        let unit_live = state.unit.is_active(view.combat_ms);
+        out.push(MoveEntry::battle(
             100_000,
             260,
             740,
@@ -135,13 +143,9 @@ impl OperatorKit for Kit {
             } else {
                 view.sp_block(100_000)
             },
-        );
-        deploy.cue_hint_key = "refund_half_sp_deploy";
-        out.push(deploy);
+        ));
 
-        let mut cancel = MoveDescriptor::battle(
-            "mimino_cancel",
-            "mimino_cancel",
+        let cancel = MoveEntry::battle(
             50_000,
             260,
             720,
@@ -153,13 +157,10 @@ impl OperatorKit for Kit {
             } else {
                 view.sp_block(50_000)
             },
-        );
-        cancel.icon_kind = "battle_sub1";
-        cancel.cue_hint_key = "half_sp_phys_amp";
-        cancel.form_aliases = &["toggle", "cancel", "detonate"];
-        cancel.variant_key = Some("mimino_cancel");
-        cancel.derived_policy_key = Some("mimino_unit_detonate");
-        cancel.ergonomics_cost = 14;
+        )
+        .with_form(FORM_CANCEL);
+
+
         out.push(cancel);
 
         let cc_active = view.active_combo_prompt.is_some();
@@ -177,34 +178,49 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
-            self.combo_cd_ms,
-            260,
-            720,
-            Cue::ComboFocusFire,
-            combo_block,
+        let mut combo =
+            MoveEntry::combo(self.combo_cd_ms, 260, 720, Cue::ComboFocusFire, combo_block);
+        combo.mv.flags.set(
+            MoveFlags::CONSUMES_COMBO_PROMPT,
+            view.active_combo_prompt.is_some(),
         );
-        combo.consumes_combo_prompt = view.active_combo_prompt.is_some();
-        combo.cue_hint_key = "detonate_phys_vuln";
-        combo.visual_tag = "vuln";
-        combo.elem_hint = Some(Elem::Physical);
         out.push(combo);
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1300,
             880,
             [(300, Cue::UltDirectSnipe)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "break_phys_vuln";
-        ult.visual_tag = "break";
-        ult.elem_hint = Some(Elem::Physical);
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => {
+                MovePresentation::new("mimino_deploy", "battle", "refund_half_sp_deploy")
+            }
+            FORM_CANCEL => MovePresentation {
+                variant_key: Some("mimino_cancel"),
+                ..MovePresentation::new("mimino_cancel", "battle_sub1", "half_sp_phys_amp")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "vuln",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::combo("detonate_phys_vuln")
+            },
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "break",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::ultimate("break_phys_vuln")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(
@@ -216,13 +232,13 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleDeployUnit => {
-                state.unit_expires_ms = view.combat_ms + 15_000;
+                state.unit.open(view.combat_ms, 15_000);
                 fx.emit(WorldEffect::RefundCastSp { sp_milli: 50_000 });
             }
             Cue::BattleCancelUnit | Cue::Detonate => {
                 let enhanced = cue == Cue::Detonate;
                 if !enhanced {
-                    state.unit_expires_ms = 0;
+                    state.unit.clear();
                     fx.emit(WorldEffect::CloseComboOpportunity);
                 }
                 let (mult, poise, amp, duration, key) = if enhanced {
@@ -274,8 +290,8 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::ComboFocusFire => {
-                if state.unit_expires_ms > view.combat_ms {
-                    state.unit_expires_ms = 0;
+                if state.unit.is_active(view.combat_ms) {
+                    state.unit.clear();
                     fx.schedule_cue(1500, Cue::Detonate);
                 }
                 let mut shot = HitOrder::new(
@@ -328,7 +344,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
-        if state.unit_expires_ms <= view.combat_ms {
+        if !state.unit.is_active(view.combat_ms) {
             return;
         }
         if matches!(fact, CombatFact::TargetControlApplied) {
@@ -342,8 +358,8 @@ impl OperatorKit for Kit {
     }
 
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
-        if state.unit_expires_ms > view.combat_ms {
-            let rem = (state.unit_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.unit.is_active(view.combat_ms) {
+            let rem = state.unit.remain_ms(view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_id: Self::OP.as_char_id().to_string(),

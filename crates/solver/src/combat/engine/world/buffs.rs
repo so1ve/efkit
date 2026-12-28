@@ -67,7 +67,7 @@ impl ComboOpportunityInstance {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct DamagePoolInstance {
     pub expiry_hit_key: &'static str,
     pub expiry_poise: f64,
@@ -79,7 +79,7 @@ pub struct DamagePoolInstance {
     pub expires_combat_ms: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct BuffEntry {
     pub key: &'static str,
     pub owner_slot: u8,

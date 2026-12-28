@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc be14fa305cfd9d09dedb5cb88ddbba899d6d5ec550970e360d2fb0d87751ea90 # shrinks to id = "tangtang_plunge_field"
+cc 51f23e4e6cf912733127b407be039dc0bc68f7dbfa014405f3544e241aa37eca # shrinks to id = "laevatain_enhanced_basic"

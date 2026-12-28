@@ -480,6 +480,69 @@ pub struct TailExecutionReport {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub struct StepDefenseSupportEvent {
+    pub slot: u8,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub combat_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub elapsed_ms: u64,
+    #[serde(flatten)]
+    pub kind: DefenseSupportKind,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum DefenseSupportKind {
+    Guarded {
+        window_combat_ms: u32,
+    },
+    CounterTriggered,
+    Evaded,
+    ShieldApplied {
+        target_slot: u8,
+        amount: f64,
+        #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+        dur_ms: u64,
+    },
+    Healed {
+        target_slot: u8,
+        amount: f64,
+        was_full: bool,
+    },
+    ControllerDamaged {
+        amount: f64,
+    },
+    EnemyTelegraph,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct SlotHealthShieldSnap {
+    pub missing_hp: f64,
+    pub shield: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct SecondaryTargetSummary {
+    pub count: u8,
+    pub inflictions: Vec<Elem>,
+    pub burning: u8,
+    pub conduct: u8,
+    pub frozen: u8,
+    pub corrupt: u8,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct CueInstructionReport {
     /// 0-based index into `program`
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
@@ -557,6 +620,18 @@ pub struct CueInstructionReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub player_op: Option<PlayerOperationKind>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub player_ops: Vec<PlayerOperationKind>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hud_badges: Vec<super::HudBadgeSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub defense_events: Vec<StepDefenseSupportEvent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub secondary_summary: Option<SecondaryTargetSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub squad_health_shields: Option<[SlotHealthShieldSnap; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub charge_ult: Option<ChargeUltReport>,
@@ -571,6 +646,16 @@ pub struct CueInstructionReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub active_stance_owner_slot: Option<u8>,
+}
+
+impl CueInstructionReport {
+    pub fn is_derived_ult(&self) -> bool {
+        self.action.is_derived_ult(Some(&self.form_id))
+    }
+
+    pub fn is_base_ult(&self) -> bool {
+        self.action == InstructionActionKind::Ultimate && !self.is_derived_ult()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

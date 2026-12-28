@@ -2,9 +2,9 @@ use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, MoveTacticalRole,
-    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
-    WorldEffect, WorldView, hash_remain_bucket,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation,
+    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
+    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -119,56 +119,61 @@ impl OperatorKit for Kit {
 
     fn describe_moves(
         &self,
-        state: &Self::State,
+        _state: &Self::State,
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let live_vortex = state.count(view.combat_ms);
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             340,
             920,
             Cue::BattleTornado,
             view.sp_block(100_000),
-        );
-        battle.cue_hint_key = if live_vortex >= 2 {
-            "two_vortex_sp"
-        } else if live_vortex == 1 {
-            "one_vortex_sp"
-        } else {
-            "inflict_cryst"
-        };
-        battle.visual_tag = "inflict";
-        battle.elem_hint = Some(Elem::Cryst);
-        out.push(battle);
+        ));
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::CrystInflictOrSpellBurst, 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             280,
             780,
             Cue::ComboVortex,
             combo_block,
-        );
-        combo.cue_hint_key = "spawn_vortex";
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1250,
             820,
             [(240, Cue::UltOpenField)],
             view.ult_block(),
         );
-        ult.cue_hint_key = "open_water_field";
-        ult.tactical_role = MoveTacticalRole::PlungeEnabler;
+
         out.push(ult);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        let live_vortex = state.count(view.combat_ms);
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Cryst),
+                ..MovePresentation::battle(if live_vortex >= 2 {
+                    "two_vortex_sp"
+                } else if live_vortex == 1 {
+                    "one_vortex_sp"
+                } else {
+                    "inflict_cryst"
+                })
+            },
+            FormId::COMBO => MovePresentation::combo("spawn_vortex"),
+            FormId::ULTIMATE => MovePresentation::ultimate("open_water_field"),
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

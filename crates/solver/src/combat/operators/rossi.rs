@@ -4,10 +4,10 @@ use crate::combat::api::{
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock,
-    MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
-    hash_remain_bucket,
+    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock,
+    MoveEntry, MoveFlags, MovePresentation, OperatorId, OperatorKit,
+    PaletteExtraMove, PhysAnomalyKind, PreciseWindow, ScopedEffectEmitter, StartView, TargetScope,
+    TeamStaticView, TimedWindow, WorldEffect, WorldView,
 };
 
 const TIMER_CLAW: u8 = 0;
@@ -15,11 +15,13 @@ const FIRST_IMPACT_MS: u32 = 220;
 const FIRST_RECOVERY_MS: u32 = 620;
 const FOLLOWUP_MS: u64 = 4500;
 
+const FORM_COMBO_P2: FormId = FormId::DERIVED_0;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub combo2_expires_ms: u64,
-    boil_ready_ms: u64,
-    pub claw_expires_ms: u64,
+    combo2: PreciseWindow,
+    boil_ready: TimedWindow,
+    claw: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -59,6 +61,11 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Rossi;
+    const FORM_POLICIES: &'static [(FormId, super::DerivedPolicyFormMeta)] = &[(
+        FORM_COMBO_P2,
+        super::DerivedPolicyFormMeta::start("rossi_combo_p2"),
+    )];
+    const DERIVED_FORMS: &'static [(FormId, &'static str)] = &[(FORM_COMBO_P2, "rossi_combo_p2")];
     type State = State;
     type Cue = Cue;
 
@@ -135,9 +142,9 @@ impl OperatorKit for Kit {
         now_ms: u64,
         hasher: &mut rustc_hash::FxHasher,
     ) {
-        hash_remain_bucket(state.combo2_expires_ms, now_ms, hasher);
-        hash_remain_bucket(state.claw_expires_ms, now_ms, hasher);
-        hash_remain_bucket(state.boil_ready_ms, now_ms, hasher);
+        state.combo2.window.hash_bucket(now_ms, hasher);
+        state.claw.hash_bucket(now_ms, hasher);
+        state.boil_ready.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -146,25 +153,15 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             300,
             840,
             Cue::BattleSlash,
             view.sp_block(100_000),
-        );
-        battle.cue_hint_key = if view.target_break_stacks > 0 {
-            "break_apply_scar"
-        } else {
-            "apply_break"
-        };
-        battle.visual_tag = "break";
-        battle.elem_hint = Some(Elem::Physical);
-        out.push(battle);
+        ));
 
-        let in_p2 = state.combo2_expires_ms > view.combat_ms;
+        let in_p2 = state.combo2.window.is_active(view.combat_ms);
         let combo_block = if in_p2 {
             Some(MoveBlock::AlreadyInStance {
                 key: "rossi_combo_p2",
@@ -184,27 +181,17 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut c1 = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             FIRST_IMPACT_MS,
-            FIRST_RECOVERY_MS,
+            FIRST_RECOVERY_MS as u16,
             Cue::ComboStage1,
             combo_block,
-        );
-        c1.consumes_combo_prompt = true;
-        c1.cue_hint_key = "followup_claw_mark";
-        out.push(c1);
+        ));
 
-        let earliest_p2_ms = state
-            .combo2_expires_ms
-            .saturating_sub(FOLLOWUP_MS)
-            .saturating_add(u64::from(FIRST_RECOVERY_MS - FIRST_IMPACT_MS));
-        let is_precise = in_p2 && view.combat_ms <= earliest_p2_ms.saturating_add(250);
-        let mut c2 = MoveDescriptor::combo(
-            "rossi_combo_p2",
-            "rossi_combo_p2",
+        let precise = state.combo2.precise_remain_ms(view.combat_ms);
+        let is_precise = precise.is_some();
+        let mut c2 = MoveEntry::combo(
             0,
             260,
             740,
@@ -217,28 +204,14 @@ impl OperatorKit for Kit {
                     key: "rossi_combo_p1",
                 })
             },
-        );
-        c2.consumes_combo_prompt = false;
-        c2.starts_combo_cd_ms = None;
-        c2.variant_key = Some("rossi_combo_p2");
-        c2.derived_policy_key = Some("rossi_combo_p2");
-        c2.followup_parent_action = Some(InstructionActionKind::Combo);
-        c2.ergonomics_cost = 14;
-        c2.cue_hint_key = "combo_p2_2_break";
-        c2.visual_tag = "break";
-        c2.elem_hint = Some(Elem::Physical);
-        c2.is_precise_followup = is_precise;
-        c2.followup_window = in_p2.then(|| {
-            (
-                "rossi_combo_p2",
-                Some((state.combo2_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
-            )
-        });
+        )
+        .with_form(FORM_COMBO_P2);
+        c2.mv.precise_subwindow_ms = precise;
+        c2.mv.flags.remove(MoveFlags::CONSUMES_COMBO_PROMPT);
+
         out.push(c2);
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1400,
             1080,
@@ -248,9 +221,38 @@ impl OperatorKit for Kit {
                 (920, Cue::UltCrimson(2)),
             ],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "high_crit_fire_burst";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "break",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::battle(if view.target_break_stacks > 0 {
+                    "break_apply_scar"
+                } else {
+                    "apply_break"
+                })
+            },
+            FormId::COMBO => MovePresentation::combo("followup_claw_mark"),
+            FORM_COMBO_P2 => MovePresentation {
+                variant_key: Some("rossi_combo_p2"),
+                followup_parent_action: Some(InstructionActionKind::Combo),
+                visual_tag: "break",
+                elem_hint: Some(Elem::Physical),
+                window_remain_ms: Some((state.combo2.window.remain_ms(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                followup_window_key: Some("rossi_combo_p2"),
+                ..MovePresentation::new("rossi_combo_p2", "combo", "combo_p2_2_break")
+            },
+            FormId::ULTIMATE => MovePresentation::ultimate("high_crit_fire_burst"),
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(
@@ -302,7 +304,7 @@ impl OperatorKit for Kit {
                         });
                     }
                     if self.claw_vuln > 0.0 {
-                        state.claw_expires_ms = view.combat_ms + self.claw_dur_ms;
+                        state.claw.open(view.combat_ms, self.claw_dur_ms);
                         fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
                             "rossi_claw_phys_vuln",
                             ElemFilter::Exact(Elem::Physical),
@@ -326,7 +328,7 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::ClawBleedTick => {
-                if state.claw_expires_ms >= view.combat_ms {
+                if state.claw.expires_ms >= view.combat_ms {
                     fx.emit(WorldEffect::DealHit(HitOrder::new(
                         Elem::Physical,
                         self.claw_dot_mult,
@@ -334,13 +336,16 @@ impl OperatorKit for Kit {
                         "rossi_bleed",
                         0.0,
                     )));
-                    if view.combat_ms + 1000 <= state.claw_expires_ms {
+                    if view.combat_ms + 1000 <= state.claw.expires_ms {
                         fx.schedule_named_passive_cue(TIMER_CLAW, 1000, Cue::ClawBleedTick);
                     }
                 }
             }
             Cue::ComboStage1 => {
-                state.combo2_expires_ms = view.combat_ms + FOLLOWUP_MS;
+                let recovery_ms = u64::from(FIRST_RECOVERY_MS - FIRST_IMPACT_MS);
+                state
+                    .combo2
+                    .open(view.combat_ms, FOLLOWUP_MS, recovery_ms + 250);
                 self.skill_hit(
                     state,
                     view,
@@ -359,7 +364,7 @@ impl OperatorKit for Kit {
                 });
             }
             Cue::ComboStage2(precise) => {
-                state.combo2_expires_ms = 0;
+                state.combo2 = PreciseWindow::default();
                 let layers = view.target_inflict_stacks;
                 if view.target_inflict_stacks > 0 {
                     fx.emit(WorldEffect::ConsumeArtsInfliction {
@@ -475,8 +480,8 @@ impl OperatorKit for Kit {
     }
 
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
-        if state.combo2_expires_ms > view.combat_ms {
-            let rem = (state.combo2_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.combo2.window.is_active(view.combat_ms) {
+            let rem = state.combo2.window.remain_ms(view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_id: Self::OP.as_char_id().to_string(),
@@ -521,13 +526,13 @@ impl Kit {
         let segments = hit.hit_segments;
         fx.emit(WorldEffect::DealHit(hit));
         if self.boil_mult == 0.0
-            || state.claw_expires_ms <= view.combat_ms
-            || state.boil_ready_ms > view.combat_ms
+            || !state.claw.is_active(view.combat_ms)
+            || state.boil_ready.is_active(view.combat_ms)
             || view.runtime_crit_rate == 0.0
         {
             return;
         }
-        state.boil_ready_ms = view.combat_ms + self.boil_interval;
+        state.boil_ready.open(view.combat_ms, self.boil_interval);
         let chance = 1.0 - (1.0 - view.runtime_crit_rate).powi(i32::from(segments));
         let weight = chance * if view.target_burning { 1.5 } else { 1.0 };
         fx.emit(WorldEffect::DealHit(HitOrder::new(

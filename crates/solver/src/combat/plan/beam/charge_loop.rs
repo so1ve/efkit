@@ -1,41 +1,49 @@
-use rustc_hash::FxHashMap;
+use crate::combat::operators::{ActionButton, FormId};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::combat::api::{
-    CueConditionKind, DerivedMovePolicyMode, Elem, HoldKind, InstructionActionKind, ResolvedRole,
-    ScenarioMode, SectionKind, TierKey,
+    CueConditionKind, Elem, InstructionActionKind, ResolvedRole, ScenarioMode, SectionKind, TierKey,
 };
 use crate::combat::engine::scheduler::SimStepper;
-use crate::combat::operators::{BuffStat, BuffTarget, MoveBlock, MoveList, MoveTacticalRole};
+use crate::combat::operators::{
+    BlockDisposition, BuffStat, BuffTarget, MoveBlock, MoveFlags, MoveList, StateTags, UnlockEvent,
+};
 use crate::combat::plan::{slot_can_accelerate_mid_charge, slot_dual_purpose_lead_in_ms};
 
 use super::burst::run_rollout_burst_beam;
 use super::rollout::{RolloutScratch, rollout_burst_completion};
 use super::state::{
-    BURST_LEAD_IN_MIN_PRIMARY_PROGRESS, BeamCtx, ChargeBeamNode, CompletedTrajectory,
+    ActionSpace, BURST_LEAD_IN_MIN_PRIMARY_PROGRESS, BeamCtx, ChargeBeamNode, CompletedTrajectory,
     RawActionStep, RolloutCtx, SlotChargeEnvelope, SquadPotentialCalibration, SynthesizedProgram,
-    any_primary_core_ready, available_link_window, charge_borrow_cost_damage,
+    any_primary_core_ready, available_link_window, cast_edge, charge_borrow_cost_damage,
     charge_policies_allow, compute_charge_profile_bucket, controller_final_strike_unlocks_combo,
     copy_stepper, count_active_opening_setups_without_pool, current_open_interval_req_eff,
     current_virtual_req_effs, finalize_synthesized_programs, find_immediate_precise_followup,
-    make_inflight_probes, merge_probed_inflight_moves, once_policy,
-    preferred_controller_switch_targets, preferred_steps_bonus, primary_core_max_progress,
-    prune_pareto_trajectories, slot_charge_checkpoint_fulfilled,
-    slot_has_active_non_pool_chain_continuation, squad_participation_counts,
-    step_wasted_link_penalty,
+    impact_states, include_impact_unlocks, preferred_controller_switch_targets,
+    preferred_steps_bonus, primary_core_max_progress, prune_pareto_trajectories,
+    slot_charge_checkpoint_fulfilled, slot_has_active_non_pool_chain_continuation,
+    squad_participation_counts, step_wasted_link_penalty,
 };
 
-/// Evaluates `(score, prog_bucket, low_charge_viable, dedup_sig)` after letting any just-pressed
-/// in-flight skill cue (+420ms) land on a light preview clone, while keeping `stepper` itself
-/// un-advanced so off-field concurrent skills can still fire without artificial wait gaps!
 pub(super) fn evaluate_settled_charge_node<'a>(
     stepper: &SimStepper<'a>,
     scratch: &mut Option<SimStepper<'a>>,
+    preview_ms: u64,
     envelopes: &[SlotChargeEnvelope; 4],
     calib: &SquadPotentialCalibration,
 ) -> (f64, u8, bool, u64, u8, Option<f64>) {
     if stepper.has_pending_active_cues() {
         let preview = copy_stepper(scratch, stepper);
-        preview.advance_by_combat_ms(950);
+        // Score competing casts over the same interval. Different impact offsets
+        // would otherwise give slower attacks more free SP and basic attacks.
+        if stepper.scenario() != ScenarioMode::HotBurst {
+            preview.advance_by_combat_ms(preview_ms);
+        } else if let Some(&at) = stepper
+            .pending_active_cue_offsets_ms(super::state::MAX_INFLIGHT_PROBE_MS)
+            .last()
+        {
+            preview.advance_by_combat_ms(at);
+        }
         let (sc, pb, lc) = evaluate_charge_node(preview, envelopes, calib);
         let sig = charge_state_dedup_key(preview);
         (
@@ -136,9 +144,7 @@ pub(super) fn evaluate_charge_node(
     let mut all_core_within_3pc = true;
     let mut armed_fs_bonus = 0.0;
     let min_slot_weight = (calib.burst_total_dmg * 0.14).max(1.0);
-    let mut mlist = MoveList {
-        items: Vec::with_capacity(6),
-    };
+    let mut mlist = MoveList::default();
     let p_prog = primary_core_max_progress(stepper, squad, envelopes);
     let est_burst_end_ms = match scenario {
         ScenarioMode::Timed => stepper.horizon_combat_ms().unwrap_or(now + 15_000),
@@ -204,8 +210,8 @@ pub(super) fn evaluate_charge_node(
         // (e.g. Xaihi Battle arming crystal charges -> Combo energy & amp) so 0-immediate-damage
         // setup moves aren't evicted before the heavy strikes land.
         if check_armed_combo
-            && let Some(unlock_fs) = mlist.items.iter().find_map(|mv| {
-                if mv.action == InstructionActionKind::Combo
+            && let Some(unlock_fs) = mlist.iter().find_map(|mv| {
+                if mv.button == ActionButton::Combo
                     && let Some(MoveBlock::MissingComboPrompt {
                         unlock_by_final_strikes,
                         ..
@@ -258,10 +264,11 @@ pub(super) fn evaluate_charge_node(
             continue;
         }
         stepper.describe_slot_moves(i, false, &mut mlist);
-        if mlist.items.iter().any(|m| {
-            !m.waits_for_inflight_damage
-                && m.tactical_role == MoveTacticalRole::ChainContinuation
-                && m.followup_window.is_some()
+        if mlist.iter().any(|m| {
+            !m.flags.contains(MoveFlags::SETTLES_DAMAGE_POOL)
+                && stepper
+                    .form_policy(i, m.form)
+                    .is_some_and(|p| !p.starts_chain)
                 && !m.block.is_some_and(MoveBlock::is_prerequisite)
         }) {
             active_pool_bonus += calib.ref_dps * 0.85;
@@ -397,6 +404,19 @@ fn select_stratified_charge_beam<'a>(
         }
     }
 
+    let mut signatures = FxHashSet::default();
+    for (idx, nd) in layer.iter().enumerate() {
+        if chosen_indices.len() >= total_cap.saturating_sub(1)
+            || signatures.len() >= (total_cap / 4).max(1)
+        {
+            break;
+        }
+        if !used[idx] && nd.delta.has_unlock() && signatures.insert(nd.delta) {
+            chosen_indices.push(idx);
+            used[idx] = true;
+        }
+    }
+
     // Reserve slots per (progress_bucket 0..=7, low_charge_viable) stratum
     let per_stratum = (total_cap / 12).max(1);
     'strata: for pb in 0..=7u8 {
@@ -447,7 +467,7 @@ struct ChargeScratch<'a> {
     preview: Option<SimStepper<'a>>,
     child: Option<SimStepper<'a>>,
     steps: Vec<RawActionStep>,
-    candidates: Vec<(RawActionStep, bool)>,
+    candidates: Vec<RawActionStep>,
     seen: FxHashMap<u64, usize>,
     move_scratch: MoveList,
     probe_list: MoveList,
@@ -464,15 +484,9 @@ impl ChargeScratch<'_> {
             steps: Vec::new(),
             candidates: Vec::new(),
             seen: FxHashMap::default(),
-            move_scratch: MoveList {
-                items: Vec::with_capacity(8),
-            },
-            probe_list: MoveList {
-                items: Vec::with_capacity(8),
-            },
-            exec_scratch: MoveList {
-                items: Vec::with_capacity(8),
-            },
+            move_scratch: MoveList::default(),
+            probe_list: MoveList::default(),
+            exec_scratch: MoveList::default(),
         }
     }
 }
@@ -490,7 +504,7 @@ fn maybe_record_checkpoint<'a>(
     ctx: &BeamCtx<'a>,
     cur_st: &SimStepper<'a>,
     node: &ChargeBeamNode<'a>,
-    burst_checkpoints: &mut FxHashMap<(u16, u16, bool), ChargeBeamNode<'a>>,
+    burst_checkpoints: &mut FxHashMap<(u16, u16, bool, ActionSpace), ChargeBeamNode<'a>>,
 ) {
     let now_cb = cur_st.world.clock.combat_ms;
     let primaries_ready = any_primary_core_ready(cur_st, ctx.squad, ctx.envelopes);
@@ -516,24 +530,18 @@ fn maybe_record_checkpoint<'a>(
             };
         *slot_req = eff_req.min(ctx.envelopes[i].max_eff + 0.5);
     }
-    let has_cancel = node.steps.iter().any(|s| {
-        let zf = ctx.zsp_forms[s.slot_idx as usize];
-        !zf.is_empty() && s.form_id == Some(zf)
-    });
+
     let early_ult = if ctx.scenario == ScenarioMode::Sustained {
         has_early_ally_ultimate(cur_st)
     } else {
-        node.steps
-            .iter()
-            .any(|s| s.action == InstructionActionKind::Ultimate)
+        node.steps.iter().any(|s| s.is_base_ult())
     };
     let c_bucket = compute_charge_profile_bucket(&open_reqs, ctx.envelopes, ctx.n_slots)
         | (fulfilled_cnt << 12)
-        | ((early_ult as u16) << 11)
-        | ((has_cancel as u16) << 15);
+        | ((early_ult as u16) << 11);
     let t_band = (now_cb / 4_500) as u16;
     let all_combo_active = node.combo_active_count as usize == ctx.n_slots;
-    let cp_key = (t_band, c_bucket, all_combo_active);
+    let cp_key = (t_band, c_bucket, all_combo_active, node.space);
     let replace = burst_checkpoints
         .get(&cp_key)
         .is_none_or(|prev| node.potential_score > prev.potential_score);
@@ -561,6 +569,8 @@ fn maybe_record_timed_terminal(
     let pref_b = preferred_steps_bonus(&node.steps, ctx.calib.ref_dps) * 10.0;
     timed_terminals.push(CompletedTrajectory {
         steps: node.steps.clone(),
+        peak_requirements: reqs,
+        form_signature: node.space.reachable_forms_mask,
         eval_score: (term.world.total_damage + pref_b - pen).max(0.0),
         charge_profile_bucket: compute_charge_profile_bucket(&reqs, ctx.envelopes, ctx.n_slots),
         ult_cast_count: term
@@ -579,12 +589,10 @@ fn collect_charge_candidates<'a>(
     scratch: &mut ChargeScratch<'a>,
 ) {
     let now_cb = cur_st.world.clock.combat_ms;
-    let (ctrl_stage, ctrl_total, _) = cur_st.controller_chain_progress();
-    let near_final_strike = ctrl_stage + 2 >= ctrl_total;
     let charging_primary = ctx.scenario == ScenarioMode::Sustained
         && !any_primary_core_ready(cur_st, ctx.squad, ctx.envelopes);
     let primary_prog = primary_core_max_progress(cur_st, ctx.squad, ctx.envelopes);
-    let probes = make_inflight_probes(cur_st, &mut scratch.probes);
+    let probes = impact_states(cur_st, &mut scratch.probes);
     scratch.avail_link = available_link_window(cur_st, probes);
 
     let cand_steps = &mut scratch.candidates;
@@ -598,25 +606,22 @@ fn collect_charge_candidates<'a>(
         &mut scratch.move_scratch,
         &mut scratch.probe_list,
     ) {
-        cand_steps.push((precise_step, false));
+        cand_steps.push(precise_step);
         return;
     }
 
     let ready_plunge_on_ctrl = ctx.include_plunge && {
         let ctrl = usize::from(cur_st.world.current_controller_slot());
         cur_st.describe_slot_moves(ctrl, true, &mut scratch.move_scratch);
-        merge_probed_inflight_moves(
+        include_impact_unlocks(
             ctrl,
             true,
-            false,
-            None,
             &mut scratch.move_scratch,
             probes,
             &mut scratch.probe_list,
         );
-        scratch.move_scratch.items.iter().any(|m| {
-            m.action == InstructionActionKind::Plunge
-                && matches!(m.block, None | Some(MoveBlock::ActorBusy { .. }))
+        scratch.move_scratch.iter().any(|m| {
+            m.form == FormId::PLUNGE && matches!(m.block, None | Some(MoveBlock::ActorBusy { .. }))
         })
     };
 
@@ -628,255 +633,72 @@ fn collect_charge_candidates<'a>(
             &ctx.policy_map,
         );
         cur_st.describe_slot_moves(slot_idx, ctx.include_plunge, &mut scratch.move_scratch);
-        let unlock_inflight_stance =
-            cur_st.has_pending_active_cues() && node.last_zero_sp_ms[slot_idx] == now_cb;
-        merge_probed_inflight_moves(
+        include_impact_unlocks(
             slot_idx,
             ctx.include_plunge,
-            unlock_inflight_stance,
-            None,
             &mut scratch.move_scratch,
             probes,
             &mut scratch.probe_list,
         );
 
-        for mv in &scratch.move_scratch.items {
-            if slot_static.role == ResolvedRole::PureSupport && mv.consumes_team_reaction_for_self {
+        for mv in scratch.move_scratch.iter() {
+            let Some(edge) = cast_edge(
+                cur_st,
+                slot_idx,
+                mv,
+                SectionKind::ChargeLoop,
+                &ctx.policy_map,
+            ) else {
+                if mv.button == ActionButton::Combo
+                    && controller_final_strike_unlocks_combo(cur_st, slot_idx, mv.block)
+                {
+                    let mut pending = *mv;
+                    pending.block = Some(MoveBlock::MissingComboPrompt {
+                        trigger: slot_static.kit.combo_trigger(),
+                        unlock_by_final_strikes: 1,
+                    });
+                    if let Some(step) = cast_edge(
+                        cur_st,
+                        slot_idx,
+                        &pending,
+                        SectionKind::ChargeLoop,
+                        &ctx.policy_map,
+                    ) {
+                        cand_steps.push(step);
+                    }
+                }
                 continue;
-            }
-            let mut is_pref = false;
-            let mut is_once_per_round = false;
-            if let Some(pk) = mv.derived_policy_key {
-                match ctx
-                    .policy_map
-                    .get(pk)
-                    .copied()
-                    .unwrap_or(DerivedMovePolicyMode::Auto)
-                {
-                    DerivedMovePolicyMode::Forbid => continue,
-                    DerivedMovePolicyMode::OncePerRound => {
-                        is_once_per_round = true;
-                    }
-                    DerivedMovePolicyMode::Auto => {
-                        if ctx.tier == TierKey::Easy
-                            && mv.sp_cost_milli == 0
-                            && mv.ergonomics_cost >= 18
-                        {
-                            continue;
-                        }
-                    }
-                    DerivedMovePolicyMode::Prefer => {
-                        is_pref = true;
-                    }
-                }
-            }
-
-            let is_zsp = mv.action == InstructionActionKind::Battle && mv.sp_cost_milli == 0;
-            let is_cancel_toggle = is_zsp && mv.ergonomics_cost >= 18;
-            if is_cancel_toggle {
-                if now_cb < node.last_zero_sp_ms[slot_idx].saturating_add(3_500) {
-                    continue;
-                }
-                if !is_pref && !is_once_per_round && ctx.tier != TierKey::Limit {
-                    continue;
-                }
-            }
-
-            let form_opt = if matches!(mv.form_id, "" | "battle" | "combo" | "ult") {
-                None
-            } else {
-                Some(mv.form_id)
             };
-            let is_low_cost_pool_prep = mv.action == InstructionActionKind::Battle
-                && form_opt.is_some()
-                && mv.sp_cost_milli > 0
-                && mv.sp_cost_milli <= 25_000;
-            if is_low_cost_pool_prep && !is_pref {
-                if ctx.tier == TierKey::Easy {
-                    continue;
-                }
-                if !cur_st.world.target.damage_pools.is_empty()
-                    && !cur_st
-                        .world
-                        .target
-                        .damage_pools
-                        .iter()
-                        .any(|p| p.expires_combat_ms > now_cb.saturating_add(3_000))
-                {
-                    continue;
-                }
-            }
-
-            let push_c =
-                |mut step: RawActionStep, zsp: bool, list: &mut Vec<(RawActionStep, bool)>| {
-                    step.preferred_policy = mv.derived_policy_key.filter(|_| is_pref);
-                    if !list.iter().any(|(x, _)| {
-                        x.slot_idx == step.slot_idx
-                            && x.action == step.action
-                            && x.form_id == step.form_id
-                            && x.cue == step.cue
-                            && x.cue_value == step.cue_value
-                    }) {
-                        list.push((step, zsp));
-                    }
-                };
-
-            let mk_cstep = |action: InstructionActionKind, cue: CueConditionKind, cue_value: u8| {
-                RawActionStep {
-                    slot_idx: slot_idx as u8,
-                    action,
-                    form_id: form_opt,
-                    cue,
-                    cue_value,
-                    hold_kind: None,
-                    hold_ms: None,
-                    press_combat_ms: now_cb,
-                    section: SectionKind::ChargeLoop,
-                    template_round: 0,
-                    once_policy: once_policy(mv, &ctx.policy_map),
-                    preferred_policy: mv.derived_policy_key.filter(|_| is_pref),
-                }
-            };
-
-            match mv.action {
-                InstructionActionKind::Combo => {
-                    if has_active_chain_cont && !mv.is_precise_followup {
+            match mv.button {
+                ActionButton::Combo => {
+                    if has_active_chain_cont && mv.precise_subwindow_ms.is_none() {
                         continue;
                     }
-                    match mv.block {
-                        None | Some(MoveBlock::ActorBusy { .. }) => {
-                            push_c(
-                                mk_cstep(
-                                    InstructionActionKind::Combo,
-                                    CueConditionKind::OnReady,
-                                    0,
-                                ),
-                                false,
-                                cand_steps,
-                            );
-                        }
-                        Some(
-                            MoveBlock::SkillCooldown {
-                                remain_combat_ms, ..
-                            }
-                            | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
-                        ) if remain_combat_ms <= 3_500
-                            && cur_st
+                    if let BlockDisposition::Waitable(UnlockEvent::TimeMs(ms)) = mv.disposition()
+                        && (ms > 3500
+                            || cur_st
                                 .world
                                 .active_prompt_for_slot(slot_idx as u8)
-                                .is_some() =>
-                        {
-                            push_c(
-                                mk_cstep(
-                                    InstructionActionKind::Combo,
-                                    CueConditionKind::OnReady,
-                                    0,
-                                ),
-                                false,
-                                cand_steps,
-                            );
-                        }
-                        Some(MoveBlock::MissingComboPrompt {
-                            unlock_by_final_strikes,
-                            ..
-                        }) if unlock_by_final_strikes > 0
-                            && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
-                        {
-                            let fs = unlock_by_final_strikes.min(2);
-                            push_c(
-                                mk_cstep(
-                                    InstructionActionKind::Combo,
-                                    CueConditionKind::AfterFinalStrike,
-                                    fs,
-                                ),
-                                false,
-                                cand_steps,
-                            );
-                        }
-                        Some(MoveBlock::MissingComboPrompt { .. })
-                            if cur_st.has_pending_active_cues()
-                                && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
-                        {
-                            push_c(
-                                mk_cstep(
-                                    InstructionActionKind::Combo,
-                                    CueConditionKind::OnReady,
-                                    0,
-                                ),
-                                false,
-                                cand_steps,
-                            );
-                        }
-                        blk if controller_final_strike_unlocks_combo(cur_st, slot_idx, blk) => {
-                            push_c(
-                                mk_cstep(
-                                    InstructionActionKind::Combo,
-                                    CueConditionKind::OnReady,
-                                    0,
-                                ),
-                                false,
-                                cand_steps,
-                            );
-                        }
-                        _ => {}
-                    }
-                }
-                InstructionActionKind::Plunge | InstructionActionKind::Pickup => {
-                    if mv.block.is_none() || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })) {
-                        push_c(
-                            mk_cstep(mv.action, CueConditionKind::OnReady, 0),
-                            false,
-                            cand_steps,
-                        );
-                    }
-                }
-                InstructionActionKind::UltimateP2 => {
-                    let p2_expiring_soon = mv
-                        .followup_window
-                        .and_then(|(_, rem)| rem)
-                        .is_some_and(|rem| rem <= 2_500);
-                    if charging_primary
-                        && slot_static.role == ResolvedRole::PureSupport
-                        && !p2_expiring_soon
+                                .is_none())
                     {
                         continue;
                     }
-                    match mv.block {
-                        None | Some(MoveBlock::ActorBusy { .. }) => {
-                            push_c(
-                                mk_cstep(
-                                    InstructionActionKind::UltimateP2,
-                                    CueConditionKind::OnReady,
-                                    0,
-                                ),
-                                false,
-                                cand_steps,
-                            );
-                        }
-                        Some(MoveBlock::NeedsFinalStrikes { remaining, .. })
-                            if remaining <= 2 && slot_static.role != ResolvedRole::PureSupport =>
-                        {
-                            push_c(
-                                mk_cstep(
-                                    InstructionActionKind::UltimateP2,
-                                    CueConditionKind::AfterFinalStrike,
-                                    remaining.max(1),
-                                ),
-                                false,
-                                cand_steps,
-                            );
-                        }
-                        _ => {}
+                    cand_steps.push(edge);
+                }
+                ActionButton::Context => cand_steps.push(edge),
+                ActionButton::Ultimate if mv.is_derived_ult() => {
+                    if !charging_primary || slot_static.role != ResolvedRole::PureSupport {
+                        cand_steps.push(edge);
                     }
                 }
-                InstructionActionKind::Ultimate => {
+                ActionButton::Ultimate => {
                     if has_active_chain_cont {
                         continue;
                     }
                     let slot_req = current_open_interval_req_eff(cur_st, slot_idx);
-                    let lock_free = cur_st.world.forced_controller_lock_remain_ms() == 0;
+                    let lock_free = !cur_st.world.control_tags().contains(StateTags::LOCK_SWITCH);
                     let is_takeover_primary = slot_static.role == ResolvedRole::PrimaryCore
-                        && !mv.can_off_field
+                        && !mv.tags.contains(StateTags::ALLOW_OFF_FIELD)
                         && lock_free
                         && ctx
                             .squad
@@ -894,7 +716,7 @@ fn collect_charge_candidates<'a>(
                                 return true;
                             }
                             // Early 1st Ult for a 2-Ult cycle requires remaining cycle >= ult_cd and recharge time
-                            let ult_cd_ms = mv.starts_ult_cd_ms.unwrap_or(20_000);
+                            let ult_cd_ms = u64::from(mv.cd_ms);
                             let est_rem_ms = if now_cb > 0 && primary_prog > 0.12 {
                                 ((now_cb as f64) * (1.0 - primary_prog) / primary_prog).round()
                                     as u64
@@ -912,110 +734,39 @@ fn collect_charge_candidates<'a>(
                             || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })))
                         && slot_req <= ctx.envelopes[slot_idx].max_eff + 1e-4
                     {
-                        push_c(
-                            mk_cstep(
-                                InstructionActionKind::Ultimate,
-                                CueConditionKind::OnReady,
-                                0,
-                            ),
-                            false,
-                            cand_steps,
-                        );
+                        cand_steps.push(edge);
                     }
                 }
-                InstructionActionKind::Battle => {
-                    let ok_wait = match mv.block {
-                        None | Some(MoveBlock::ActorBusy { .. }) => true,
-                        Some(MoveBlock::InsufficientSp { required_milli }) => {
-                            !ready_plunge_on_ctrl || required_milli - cur_st.world.sp_milli < 25_000
-                        }
-                        Some(
-                            MoveBlock::SkillCooldown {
-                                remain_combat_ms, ..
-                            }
-                            | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
-                        ) => cur_st.world.sp_milli < 150_000 || remain_combat_ms <= 4_000,
-                        Some(MoveBlock::AlreadyInStance { .. }) => false,
-                        _ => cur_st.has_pending_active_cues() && form_opt.is_some(),
-                    };
-                    if ok_wait {
-                        push_c(
-                            mk_cstep(InstructionActionKind::Battle, CueConditionKind::OnReady, 0),
-                            is_zsp,
-                            cand_steps,
-                        );
-                        let is_ctrl = cur_st.world.current_controller_slot() as usize == slot_idx;
-                        if mv.sp_cost_milli > 0
-                            && cur_st.world.sp_milli >= mv.sp_cost_milli
-                            && ((is_ctrl && !mv.preserves_controller_chain && near_final_strike)
-                                || cur_st.world.target.primary.inflict_stacks > 0)
-                        {
-                            push_c(
-                                mk_cstep(
-                                    InstructionActionKind::Battle,
-                                    CueConditionKind::AfterFinalStrike,
-                                    1,
-                                ),
-                                is_zsp,
-                                cand_steps,
-                            );
-                        }
+                ActionButton::Battle => {
+                    if ready_plunge_on_ctrl && i64::from(mv.sp_cost_milli) > cur_st.world.sp_milli {
+                        continue;
                     }
+                    if matches!(
+                        mv.disposition(),
+                        BlockDisposition::Waitable(UnlockEvent::InflightDrain)
+                    ) && !cur_st.has_pending_active_cues()
+                    {
+                        continue;
+                    }
+                    cand_steps.push(edge);
                 }
-                InstructionActionKind::Hold | InstructionActionKind::SwitchController => {}
             }
         }
     }
 
     for target_ctrl in preferred_controller_switch_targets(cur_st, probes, &node.steps) {
-        cand_steps.push((
-            RawActionStep {
-                slot_idx: target_ctrl,
-                action: InstructionActionKind::SwitchController,
-                form_id: None,
-                cue: CueConditionKind::OnReady,
-                cue_value: 0,
-                hold_kind: None,
-                hold_ms: None,
-                press_combat_ms: now_cb,
-                section: SectionKind::ChargeLoop,
-                template_round: 0,
-                once_policy: None,
-                preferred_policy: None,
-            },
-            false,
-        ));
-    }
-
-    // Let enhanced normal attacks trigger final strikes during a forced takeover
-    // without requiring another skill press.
-    let many_primaries = ctx
-        .squad
-        .iter()
-        .filter(|s| s.role == ResolvedRole::PrimaryCore)
-        .count()
-        > 1;
-    if cur_st.world.forced_controller_lock_remain_ms() > 0
-        || (many_primaries && cur_st.world.target.primary.inflict_stacks > 0)
-    {
-        let ctrl_idx = cur_st.world.current_controller_slot();
-        cand_steps.push((
-            RawActionStep {
-                slot_idx: ctrl_idx,
-                action: InstructionActionKind::Hold,
-                form_id: None,
-                cue: CueConditionKind::Immediate,
-                cue_value: 0,
-                hold_kind: Some(HoldKind::CustomDuration),
-                hold_ms: Some(2_500),
-                press_combat_ms: now_cb,
-                section: SectionKind::ChargeLoop,
-                template_round: 0,
-                once_policy: None,
-                preferred_policy: None,
-            },
-            false,
-        ));
+        cand_steps.push(RawActionStep {
+            slot_idx: target_ctrl,
+            action: InstructionActionKind::SwitchController,
+            form_id: None,
+            cue: CueConditionKind::OnReady,
+            cue_value: 0,
+            press_combat_ms: now_cb,
+            section: SectionKind::ChargeLoop,
+            template_round: 0,
+            once_policy: None,
+            preferred_policy: None,
+        });
     }
 }
 
@@ -1024,7 +775,7 @@ fn expand_charge_layer<'a>(
     beam: &[ChargeBeamNode<'a>],
     time_cap_ms: u64,
     scratch: &mut ChargeScratch<'a>,
-    burst_checkpoints: &mut FxHashMap<(u16, u16, bool), ChargeBeamNode<'a>>,
+    burst_checkpoints: &mut FxHashMap<(u16, u16, bool, ActionSpace), ChargeBeamNode<'a>>,
     timed_terminals: &mut Vec<CompletedTrajectory>,
 ) -> Vec<ChargeBeamNode<'a>> {
     let mut next_layer: Vec<ChargeBeamNode<'a>> = Vec::with_capacity(beam.len() * 6);
@@ -1053,18 +804,15 @@ fn expand_charge_layer<'a>(
         }
 
         collect_charge_candidates(ctx, cur_st, node, scratch);
-        for (mut raw_step, is_zsp) in scratch.candidates.drain(..) {
+        for mut raw_step in scratch.candidates.drain(..) {
             let child_st = copy_stepper(&mut scratch.child, cur_st);
             let prog_idx = node.steps.len();
-            if !child_st.step_request(
-                prog_idx,
-                &raw_step.request(ctx.squad),
-                &mut scratch.exec_scratch,
-            ) || child_st.any_blocked
+            if !child_st.step_request(prog_idx, &raw_step.request(), &mut scratch.exec_scratch)
+                || child_st.any_blocked
             {
                 continue;
             }
-            if raw_step.action == InstructionActionKind::Ultimate {
+            if raw_step.is_base_ult() {
                 let sidx = usize::from(raw_step.slot_idx);
                 if child_st.world.slot_peak_required_eff(sidx) > ctx.envelopes[sidx].max_eff + 1e-4
                 {
@@ -1086,6 +834,7 @@ fn expand_charge_layer<'a>(
             let (mut sc, pb, lc, sig, settled_links, settled_dmg) = evaluate_settled_charge_node(
                 child_st,
                 &mut scratch.preview,
+                1_000,
                 ctx.envelopes,
                 &ctx.calib,
             );
@@ -1108,11 +857,7 @@ fn expand_charge_layer<'a>(
                 continue;
             }
             let (ps, cc) = squad_participation_counts(child_st);
-            let mut next_zsp = node.last_zero_sp_ms;
-            if is_zsp {
-                next_zsp[child_steps.last().unwrap().slot_idx as usize] = after_cb;
-            }
-
+            let space = ActionSpace::at(child_st, &mut scratch.move_scratch);
             let cnode = ChargeBeamNode {
                 stepper: child_st.clone(),
                 steps: child_steps.clone(),
@@ -1122,7 +867,8 @@ fn expand_charge_layer<'a>(
                 low_charge_viable: lc,
                 participation_score: ps,
                 combo_active_count: cc,
-                last_zero_sp_ms: next_zsp,
+                space,
+                delta: space.unlocked_since(node.space),
             };
 
             if let Some(eidx) = existing {
@@ -1139,7 +885,7 @@ fn expand_charge_layer<'a>(
 
 fn rank_and_select_checkpoints<'a>(
     ctx: &BeamCtx<'a>,
-    burst_checkpoints: FxHashMap<(u16, u16, bool), ChargeBeamNode<'a>>,
+    burst_checkpoints: FxHashMap<(u16, u16, bool, ActionSpace), ChargeBeamNode<'a>>,
 ) -> Vec<ChargeBeamNode<'a>> {
     // Rank all candidate charging checkpoints by TRUE full-cycle simulated DPS via `\pi_0` rollout
     // (~25 checkpoints * 40us = ~1.0ms total!), so 1-round partial bursts NEVER evict 3-round full-team sync bursts!
@@ -1191,122 +937,37 @@ fn rank_and_select_checkpoints<'a>(
         .collect();
     ranked_cps.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.3.cmp(&a.3)));
 
-    // Select up to 5 diverse checkpoints: guarantee (1) best penalized low-charge full-squad
-    // checkpoint, (2) best unpenalized raw full-squad checkpoint so fast high-charge synergy
-    // rotations reach exact gear optimization in FastScreen, then remaining clean/overall winners,
-    // plus guaranteed head-to-head coverage between mid-charge Ult (`early`) and saved-Ult paths.
-    let mut selected_cps: Vec<ChargeBeamNode<'a>> = Vec::with_capacity(5);
-    let push_cp_uniq = |cp: &ChargeBeamNode<'a>, out: &mut Vec<ChargeBeamNode<'a>>| -> bool {
-        let dup = out.iter().any(|x| {
-            x.steps.len() == cp.steps.len()
-                && (x.stepper.world.clock.combat_ms as i64
-                    - cp.stepper.world.clock.combat_ms as i64)
-                    .abs()
-                    < 600
-                && (ctx.scenario != ScenarioMode::Sustained
-                    || has_early_ally_ultimate(&x.stepper) == has_early_ally_ultimate(&cp.stepper))
-        });
-        if !dup {
-            out.push(cp.clone());
-            true
-        } else {
-            false
+    let mut selected_cps = Vec::with_capacity(12);
+    let mut signatures = FxHashSet::default();
+    let mut picked = FxHashSet::default();
+    let mut keep = |idx: usize| {
+        if picked.len() < 12 && picked.insert(idx) {
+            selected_cps.push(ranked_cps[idx].4.clone());
         }
     };
-    let cp_is_clean = |cp: &ChargeBeamNode<'a>| {
-        !cp.steps.iter().any(|s| {
-            let zf = ctx.zsp_forms[s.slot_idx as usize];
-            !zf.is_empty() && s.form_id == Some(zf)
-        })
-    };
-
-    for (_, _, fulfilled_cnt, _, cp) in &ranked_cps {
-        if *fulfilled_cnt as usize == ctx.n_slots
-            && cp_is_clean(cp)
-            && cp.low_charge_viable
-            && selected_cps.is_empty()
-        {
-            push_cp_uniq(cp, &mut selected_cps);
-        }
-    }
-    for (_, _, fulfilled_cnt, _, cp) in &ranked_cps {
-        if *fulfilled_cnt as usize == ctx.n_slots && cp_is_clean(cp) && selected_cps.len() < 2 {
-            push_cp_uniq(cp, &mut selected_cps);
-        }
-    }
-    for (_, _, fulfilled_cnt, _, cp) in &ranked_cps {
-        if *fulfilled_cnt as usize == ctx.n_slots && selected_cps.len() < 2 {
-            push_cp_uniq(cp, &mut selected_cps);
-        }
-    }
-    let best_clean_full_raw = ranked_cps
-        .iter()
-        .filter(|(_, _, fulfilled_cnt, _, cp)| {
-            *fulfilled_cnt as usize == ctx.n_slots && cp_is_clean(cp)
-        })
-        .max_by(|a, b| a.1.total_cmp(&b.1));
-    if let Some((_, best_overall_raw_obj, _, _, _)) = best_clean_full_raw
-        && selected_cps.len() < 3
-        && !selected_cps
+    for early in [false, true] {
+        let full = ranked_cps
             .iter()
-            .any(|cp| cp.combo_active_count as usize == ctx.n_slots)
-        && let Some((_, fc_raw_obj, _, _, best_full_combo_cp)) = ranked_cps
-            .iter()
-            .filter(|(_, _, fulfilled_cnt, _, cp)| {
-                *fulfilled_cnt as usize == ctx.n_slots
-                    && cp_is_clean(cp)
-                    && cp.combo_active_count as usize == ctx.n_slots
-            })
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-        && *fc_raw_obj >= 0.85 * *best_overall_raw_obj
-    {
-        push_cp_uniq(best_full_combo_cp, &mut selected_cps);
-    }
-    for (_, _, _, _, cp) in &ranked_cps {
-        if cp_is_clean(cp) && selected_cps.len() < 3 {
-            push_cp_uniq(cp, &mut selected_cps);
+            .enumerate()
+            .filter(|(_, (_, _, count, _, cp))| {
+                *count as usize == ctx.n_slots && has_early_ally_ultimate(&cp.stepper) == early
+            });
+        if let Some((idx, _)) = full.clone().next() {
+            keep(idx);
+        }
+        if let Some((idx, _)) = full.max_by(|a, b| a.1.1.total_cmp(&b.1.1)) {
+            keep(idx);
         }
     }
-    if let Some((_, _, _, _, best_raw_cp)) = best_clean_full_raw
-        && selected_cps.len() < 4
-    {
-        push_cp_uniq(best_raw_cp, &mut selected_cps);
-    }
-    for (_, _, _, _, cp) in &ranked_cps {
-        if selected_cps.len() >= 4 {
-            break;
+    for (idx, (_, _, _, _, cp)) in ranked_cps.iter().enumerate() {
+        let reqs = std::array::from_fn(|i| current_open_interval_req_eff(&cp.stepper, i));
+        let band = compute_charge_profile_bucket(&reqs, ctx.envelopes, ctx.n_slots);
+        if signatures.insert((band, cp.space)) {
+            keep(idx);
         }
-        push_cp_uniq(cp, &mut selected_cps);
     }
-
-    if let Some((_, _, _, _, cp)) = ranked_cps
-        .iter()
-        .find(|(_, _, fulfilled_cnt, _, cp)| {
-            *fulfilled_cnt as usize == ctx.n_slots && has_early_ally_ultimate(&cp.stepper)
-        })
-        .or_else(|| {
-            ranked_cps
-                .iter()
-                .find(|(_, _, _, _, cp)| has_early_ally_ultimate(&cp.stepper))
-        })
-    {
-        push_cp_uniq(cp, &mut selected_cps);
-    }
-    if selected_cps
-        .iter()
-        .all(|cp| has_early_ally_ultimate(&cp.stepper))
-        && let Some((_, _, _, _, cp)) = ranked_cps
-            .iter()
-            .find(|(_, _, fulfilled_cnt, _, cp)| {
-                *fulfilled_cnt as usize == ctx.n_slots && !has_early_ally_ultimate(&cp.stepper)
-            })
-            .or_else(|| {
-                ranked_cps
-                    .iter()
-                    .find(|(_, _, _, _, cp)| !has_early_ally_ultimate(&cp.stepper))
-            })
-    {
-        push_cp_uniq(cp, &mut selected_cps);
+    for idx in 0..ranked_cps.len().min(12) {
+        keep(idx);
     }
     selected_cps
 }
@@ -1324,7 +985,7 @@ fn finish_checkpoints_with_burst_beam<'a>(
         scenario: ctx.scenario,
         tier: ctx.tier,
         beam_width: burst_bw,
-        max_burst_steps: 10,
+        max_burst_steps: 24,
         allowed_ult_mask: ctx.full_mask,
         allow_inflight_combo_ult: false,
         envelopes: ctx.envelopes,
@@ -1333,7 +994,7 @@ fn finish_checkpoints_with_burst_beam<'a>(
     };
     let core_ctx = RolloutCtx {
         beam_width: 6,
-        max_burst_steps: 9,
+        max_burst_steps: 24,
         allowed_ult_mask: ctx.core_mask,
         ..full_ctx
     };
@@ -1361,7 +1022,7 @@ fn finish_checkpoints_with_burst_beam<'a>(
         all_completed.extend(bursts);
     }
 
-    let mut frontier = prune_pareto_trajectories(all_completed, 12, &ctx.zsp_forms);
+    let mut frontier = prune_pareto_trajectories(all_completed, 12);
     for cp_best in best_per_cp {
         let dup = frontier.iter().any(|x| {
             x.steps.len() == cp_best.steps.len()
@@ -1372,7 +1033,7 @@ fn finish_checkpoints_with_burst_beam<'a>(
             frontier.push(cp_best);
         }
     }
-    finalize_synthesized_programs(ctx.squad, ctx.scenario, frontier, &ctx.zsp_forms)
+    finalize_synthesized_programs(ctx.squad, ctx.scenario, frontier)
 }
 
 pub(super) fn run_stratified_charge_beam<'a>(ctx: &BeamCtx<'a>) -> Vec<SynthesizedProgram> {
@@ -1395,6 +1056,7 @@ pub(super) fn run_stratified_charge_beam<'a>(ctx: &BeamCtx<'a>) -> Vec<Synthesiz
     let charge_beam_width: usize = match ctx.tier {
         TierKey::Easy => 10,
         TierKey::Standard => 12,
+        TierKey::Limit if ctx.scenario == ScenarioMode::Timed => 24,
         TierKey::Limit => 14,
     };
     let max_charge_depth: usize = match ctx.tier {
@@ -1404,6 +1066,7 @@ pub(super) fn run_stratified_charge_beam<'a>(ctx: &BeamCtx<'a>) -> Vec<Synthesiz
     };
 
     let mut beam = vec![ChargeBeamNode {
+        space: ActionSpace::at(&root, &mut MoveList::default()),
         stepper: root,
         steps: Vec::new(),
         potential_score: r_sc,
@@ -1412,11 +1075,11 @@ pub(super) fn run_stratified_charge_beam<'a>(ctx: &BeamCtx<'a>) -> Vec<Synthesiz
         low_charge_viable: r_lc,
         participation_score: r_ps,
         combo_active_count: r_cc,
-        last_zero_sp_ms: [0; 4],
+        delta: Default::default(),
     }];
 
     // Collect diverse Burst entry checkpoints stratified by (combat_time_band_4s, charge_tier)
-    let mut burst_checkpoints: FxHashMap<(u16, u16, bool), ChargeBeamNode<'a>> =
+    let mut burst_checkpoints: FxHashMap<(u16, u16, bool, ActionSpace), ChargeBeamNode<'a>> =
         FxHashMap::default();
     let mut timed_terminals: Vec<CompletedTrajectory> = Vec::new();
     let mut scratch = ChargeScratch::new();

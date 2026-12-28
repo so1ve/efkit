@@ -1,10 +1,13 @@
 use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, FormId, HitOrder,
+    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
+    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, StatusEffectKind,
+    TeamStaticView, WorldEffect, WorldView,
 };
+
+const FORM_HEADBUTT: FormId = FormId::DERIVED_0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
@@ -54,6 +57,8 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Purrchena;
+    const DERIVED_FORMS: &'static [(FormId, &'static str)] =
+        &[(FORM_HEADBUTT, "purrchena_headbutt")];
     type State = State;
     type Cue = Cue;
 
@@ -105,6 +110,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::ENEMY_ATTACKS | ScenarioRequirements::DEFENSIVE_OR_HEALER
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::ReactiveEnemyAttack
     }
@@ -124,9 +133,7 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let active = state.guard_end > view.combat_ms;
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        let mut battle = MoveEntry::battle(
             100000,
             0,
             720,
@@ -139,13 +146,10 @@ impl OperatorKit for Kit {
                 view.sp_block(100000)
             },
         );
-        battle.guards_controller = true;
+        battle.mv.tags.insert(StateTags::GUARDING);
         battle.counter = Some(Cue::Block);
-        battle.cue_hint_key = "open_shelter_sp";
         out.push(battle);
-        let mut head = MoveDescriptor::battle(
-            "purrchena_headbutt",
-            "purrchena_headbutt",
+        let head = MoveEntry::battle(
             0,
             240,
             720,
@@ -153,21 +157,11 @@ impl OperatorKit for Kit {
             (!active).then_some(MoveBlock::NeedsPriorState {
                 key: "purrchena_guard",
             }),
-        );
-        head.variant_key = Some("purrchena_headbutt");
-        head.followup_parent_action = Some(crate::combat::api::InstructionActionKind::Battle);
-        head.icon_kind = "battle_sub1";
-        head.elem_hint = Some(Elem::Natural);
-        if active {
-            head.followup_window = Some((
-                "battle",
-                Some((state.guard_end - view.combat_ms).min(u32::MAX as u64) as u32),
-            ));
-        }
+        )
+        .with_form(FORM_HEADBUTT);
+
         out.push(head);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             260,
             700,
@@ -179,23 +173,41 @@ impl OperatorKit for Kit {
                     trigger: DummyTriggerKind::EnemyAttack,
                 })
             },
-        );
-        combo.cue_hint_key = "counter_stack_break";
-        combo.visual_tag = "break";
-        combo.elem_hint = Some(Elem::Physical);
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1250,
             860,
             [(300, Cue::UltPunish)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "gravity_strike";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation::battle("open_shelter_sp"),
+            FORM_HEADBUTT => MovePresentation {
+                variant_key: Some("purrchena_headbutt"),
+                followup_parent_action: Some(crate::combat::api::InstructionActionKind::Battle),
+                elem_hint: Some(Elem::Natural),
+                window_remain_ms: Some((state.guard_end.saturating_sub(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                followup_window_key: Some("battle"),
+                ..MovePresentation::new("purrchena_headbutt", "battle_sub1", "free_followup")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "break",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::combo("counter_stack_break")
+            },
+            FormId::ULTIMATE => MovePresentation::ultimate("gravity_strike"),
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

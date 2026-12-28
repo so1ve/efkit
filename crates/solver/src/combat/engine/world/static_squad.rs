@@ -1,13 +1,11 @@
-use crate::combat::api::{
-    Elem, InstructionActionKind, ResolvedRole, RoleBadgeKey, SlotLoadoutInput, StanceId,
-};
+use crate::combat::api::{Elem, ResolvedRole, RoleBadgeKey, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::CompiledSlotPanel;
 use crate::combat::build::roles::resolve_slot_role_badge;
 use crate::combat::catalog::CATALOG;
 use crate::combat::operators::{
-    BuffStat, BuffTarget, CombatFact, CompileView, CompiledKitEnum, DefaultRoleClass,
-    EffectEmitter, EffectList, LocalCueEnum, MoveList, PhysAnomalyKind, StartView, TeamStaticView,
-    WorldEffect, WorldView, compile_discovered_kit, query_operator_stances,
+    ActionButton, BuffStat, BuffTarget, CombatFact, CompileView, CompiledKitEnum, DefaultRoleClass,
+    EffectEmitter, EffectList, FormId, LocalCueEnum, MoveList, PhysAnomalyKind, StartView,
+    TeamStaticView, WorldEffect, WorldView, compile_discovered_kit, query_operator_stances,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,15 +14,17 @@ pub struct UltimateChargeProfile {
     pub ally_combo_cd_reset_ms: u32,
     pub seeds_reaction_or_infliction: bool,
     pub self_energy_lock_ms: u32,
-    pub has_ultimate_p2: bool,
+    pub has_derived_ult_form: bool,
     pub short_burst_window_ms: Option<u32>,
     pub spawned_pickups: u8,
+    pub plunge_field: bool,
+    pub plunge_policy_key: Option<&'static str>,
 }
 
 impl UltimateChargeProfile {
     #[inline]
-    pub const fn requires_sustained_p2_closure(&self) -> bool {
-        self.has_ultimate_p2 && self.self_energy_lock_ms > 0
+    pub const fn requires_sustained_followup_closure(&self) -> bool {
+        self.has_derived_ult_form && self.self_energy_lock_ms > 0
     }
     #[inline]
     pub const fn can_accelerate_mid_charge(&self) -> bool {
@@ -104,31 +104,23 @@ impl UltimateChargeProfile {
         let mut init_state = kit.initial_state(StartView { hot_start: false });
         let mut pre_moves = MoveList::default();
         kit.describe_moves(&init_state, view, &mut pre_moves);
-        profile.has_ultimate_p2 = pre_moves
-            .items
-            .iter()
-            .any(|m| m.action == InstructionActionKind::UltimateP2);
+        profile.has_derived_ult_form = pre_moves.iter().any(|m| m.is_derived_ult());
         let Some(ult_mv) = pre_moves
             .items
             .iter()
-            .copied()
-            .find(|m| m.action == InstructionActionKind::Ultimate)
+            .find(|e| e.mv.form == FormId::ULTIMATE)
         else {
             return profile;
         };
 
-        let pre_unblocked_zero_sp: Vec<(&'static str, InstructionActionKind)> = pre_moves
-            .items
+        let pre_unblocked_zero_sp: Vec<FormId> = pre_moves
             .iter()
             .filter(|m| {
                 m.block.is_none()
                     && m.sp_cost_milli == 0
-                    && matches!(
-                        m.action,
-                        InstructionActionKind::Battle | InstructionActionKind::Pickup
-                    )
+                    && (m.button == ActionButton::Battle || m.form == FormId::PICKUP)
             })
-            .map(|m| (m.form_id, m.action))
+            .map(|m| m.form)
             .collect();
 
         fn drain_cues_and_effects(
@@ -216,8 +208,13 @@ impl UltimateChargeProfile {
                     WorldEffect::OpenField {
                         dur_combat_ms,
                         consume_on_plunge,
+                        plunge_policy_key,
                         ..
                     } if dur_combat_ms > 0 && (consume_on_plunge || dur_combat_ms <= 15_000) => {
+                        profile.plunge_field |= consume_on_plunge;
+                        if consume_on_plunge {
+                            profile.plunge_policy_key = plunge_policy_key;
+                        }
                         let d = dur_combat_ms.min(u64::from(u32::MAX)) as u32;
                         profile.short_burst_window_ms =
                             Some(profile.short_burst_window_ms.map_or(d, |prev| prev.max(d)));
@@ -238,7 +235,7 @@ impl UltimateChargeProfile {
 
         // 1. Resolve the Ultimate's own cues in chronological order.
         let mut init_cues: smallvec::SmallVec<[LocalCueEnum; 8]> =
-            ult_mv.cues.iter().map(|(_, c)| c).collect();
+            ult_mv.cues.iter().map(|&(_, c)| c).collect();
         init_cues.reverse();
         drain_cues_and_effects(
             kit,
@@ -253,24 +250,22 @@ impl UltimateChargeProfile {
         for _ in 0..4 {
             let mut post_moves = MoveList::default();
             kit.describe_moves(&init_state, view, &mut post_moves);
-            let unlocked = post_moves.items.iter().copied().find(|m| {
+            let unlocked = post_moves.items.iter().find(|entry| {
+                let m = &entry.mv;
                 m.block.is_none()
                     && m.sp_cost_milli == 0
-                    && matches!(
-                        m.action,
-                        InstructionActionKind::Battle | InstructionActionKind::Pickup
-                    )
-                    && (m.derived_policy_key.is_some() || m.action == InstructionActionKind::Pickup)
-                    && !pre_unblocked_zero_sp.contains(&(m.form_id, m.action))
+                    && (m.button == ActionButton::Battle || m.form == FormId::PICKUP)
+                    && m.form.explicit().is_some()
+                    && !pre_unblocked_zero_sp.contains(&m.form)
             });
             let Some(derived) = unlocked else {
                 break;
             };
-            if derived.action == InstructionActionKind::Pickup {
+            if derived.mv.form == FormId::PICKUP {
                 profile.spawned_pickups = profile.spawned_pickups.saturating_add(1);
             }
             let mut dcues: smallvec::SmallVec<[LocalCueEnum; 8]> =
-                derived.cues.iter().map(|(_, c)| c).collect();
+                derived.cues.iter().map(|&(_, c)| c).collect();
             dcues.reverse();
             let prev_state = init_state.clone();
             drain_cues_and_effects(
@@ -330,7 +325,7 @@ impl UltimateChargeProfile {
             let mut alt_state = kit.initial_state(StartView { hot_start: false });
             let mut alt_profile = Self::default();
             let mut alt_cues: smallvec::SmallVec<[LocalCueEnum; 8]> =
-                ult_mv.cues.iter().map(|(_, c)| c).collect();
+                ult_mv.cues.iter().map(|&(_, c)| c).collect();
             alt_cues.reverse();
             drain_cues_and_effects(
                 kit,
@@ -356,6 +351,7 @@ pub struct SquadSlotStatic {
     pub operator_id: &'static str,
     pub role: ResolvedRole,
     pub role_badge: Option<RoleBadgeKey>,
+    excluded_forms: u16,
     pub panel: CompiledSlotPanel,
     pub kit: CompiledKitEnum,
     pub plunge_mult: f64,
@@ -368,6 +364,14 @@ pub struct SquadSlotStatic {
 }
 
 impl SquadSlotStatic {
+    pub fn filter_forms(&self, moves: &mut MoveList) {
+        if self.excluded_forms != 0 {
+            moves
+                .items
+                .retain(|entry| self.excluded_forms & entry.mv.form.local_bit() == 0);
+        }
+    }
+
     #[inline]
     pub const fn ult_charge_profile_for(&self, is_controlled: bool) -> UltimateChargeProfile {
         self.ult_charge_profiles_by_ctrl[is_controlled as usize]
@@ -480,6 +484,7 @@ pub fn compile_squad_static(
             operator_id: cat_op.id.as_str(),
             role,
             role_badge,
+            excluded_forms: 0,
             panel: panel.clone(),
             kit,
             plunge_mult,
@@ -562,6 +567,7 @@ impl PreCompiledSlotTemplate {
 pub struct PreCompiledSquadTemplate {
     pub slot0_elem: Elem,
     pub slots: [Option<PreCompiledSlotTemplate>; 4],
+    support_exclusions: [u16; 4],
 }
 
 impl PreCompiledSquadTemplate {
@@ -648,7 +654,23 @@ impl PreCompiledSquadTemplate {
             });
         }
 
-        Self { slot0_elem, slots }
+        let support_exclusions = slots.each_ref().map(|slot| {
+            slot.as_ref()
+                .map_or(0, |s| s.kits_by_stance[0].1.self_reaction_forms())
+        });
+        Self {
+            slot0_elem,
+            slots,
+            support_exclusions,
+        }
+    }
+
+    /// Fixed programs can deliberately spend a shared reaction on a support.
+    pub fn for_manual_program(&self) -> Self {
+        Self {
+            support_exclusions: [0; 4],
+            ..self.clone()
+        }
     }
 
     pub fn instantiate_with_roles(
@@ -678,6 +700,11 @@ impl PreCompiledSquadTemplate {
                 operator_id: tmpl.operator_id,
                 role,
                 role_badge: badge,
+                excluded_forms: if role == ResolvedRole::PureSupport {
+                    self.support_exclusions[idx]
+                } else {
+                    0
+                },
                 panel: panel.clone(),
                 kit,
                 plunge_mult: tmpl.plunge_mult,

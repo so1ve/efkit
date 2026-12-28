@@ -2,9 +2,10 @@ use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec, TargetStateReq};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor,
-    OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView,
-    WorldEffect, WorldView, hash_remain_bucket,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry,
+    MovePresentation, OperatorId, OperatorKit, PhysAnomalyKind,
+    ScenarioRequirements, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView,
+    hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -46,6 +47,7 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::DaPan;
+    const SELF_REACTION_FORMS: u16 = FormId::COMBO.local_bit();
     type State = State;
     type Cue = Cue;
 
@@ -85,6 +87,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::SubCore
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::ALLOW_TARGET_KILL | ScenarioRequirements::MULTI_TARGET
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::TargetMaxArmorBreak
     }
@@ -120,19 +126,13 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             300,
             860,
             Cue::BattleWokToss,
             view.sp_block(100_000),
-        );
-        battle.cue_hint_key = "launch_stack_break";
-        battle.visual_tag = "airborne";
-        battle.elem_hint = Some(Elem::Physical);
-        out.push(battle);
+        ));
 
         let combo_block = if let Some(cd) = view.combo_cd_block() {
             Some(cd)
@@ -149,25 +149,12 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
-            self.combo_cd_ms,
-            300,
-            820,
-            Cue::ComboHeavySlam,
-            combo_block,
-        );
-        combo.consumes_combo_prompt = true;
-        combo.consumes_team_reaction_for_self = true;
-        combo.cue_hint_key = "crush_consume_break";
-        combo.visual_tag = "crush";
-        combo.elem_hint = Some(Elem::Physical);
+        let combo =
+            MoveEntry::combo(self.combo_cd_ms, 300, 820, Cue::ComboHeavySlam, combo_block);
+
         out.push(combo);
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1350,
             1020,
@@ -182,11 +169,33 @@ impl OperatorKit for Kit {
                 (900, Cue::Slam),
             ],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "stack_2_break";
-        ult.visual_tag = "break";
-        ult.elem_hint = Some(Elem::Physical);
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "airborne",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::battle("launch_stack_break")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "crush",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::combo("crush_consume_break")
+            },
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "break",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::ultimate("stack_2_break")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

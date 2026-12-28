@@ -3,9 +3,9 @@ use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget,
     CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, FinalStrikeCapability,
-    HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StanceMetadata, StartView, TargetScope, TeamStaticView, WorldEffect,
-    WorldView, hash_remain_bucket,
+    FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit, ScenarioRequirements, ScopedEffectEmitter,
+    StanceMetadata, StartView, StateTags, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -176,6 +176,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PrimaryCore
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::ALLOW_TARGET_KILL | ScenarioRequirements::MULTI_TARGET
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::TargetBurningOrCorrupt
     }
@@ -196,16 +200,22 @@ impl OperatorKit for Kit {
         FinalStrikeCapability::CONSUMES_FIRE_INFLICTION
     }
 
-    fn active_enhanced_stance(
-        &self,
-        state: &Self::State,
-        now_ms: u64,
-    ) -> Option<(&'static str, u64, bool)> {
-        (state.twilight_expires_ms > now_ms).then_some((
-            "laevatain_twilight",
-            state.twilight_expires_ms,
-            true,
-        ))
+    fn state_tags(&self, state: &Self::State, now_ms: u64) -> StateTags {
+        if self.active_stance_until_ms(state, now_ms).is_some() {
+            StateTags::ENHANCED_BASIC | StateTags::LOCK_SWITCH
+        } else {
+            StateTags::empty()
+        }
+    }
+
+    fn active_stance_until_ms(&self, state: &Self::State, now_ms: u64) -> Option<u64> {
+        (state.twilight_expires_ms > now_ms).then_some(state.twilight_expires_ms)
+    }
+
+    fn stance_block_key(&self, state: &Self::State, now_ms: u64) -> Option<&'static str> {
+        self.state_tags(state, now_ms)
+            .contains(StateTags::ENHANCED_BASIC)
+            .then_some("laevatain_twilight")
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
@@ -232,35 +242,10 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let in_ult = state.twilight_expires_ms > view.combat_ms;
-        let label = if state.molten >= 4 {
-            if in_ult {
-                "laevatain_battle_ult"
-            } else {
-                "laevatain_battle_molten"
-            }
-        } else if in_ult {
-            "laevatain_battle_ult"
-        } else {
-            "battle"
-        };
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            label,
-            100_000,
-            0,
-            960,
-            Cue::BattleStart,
-            view.sp_block(100_000),
-        );
-        if in_ult || state.molten >= 4 {
-            battle.icon_kind = "battle_sub1";
-        }
-        battle.is_armed_payoff = state.molten >= 4;
-        battle.cue_hint_key = if state.molten >= 4 {
-            "max_molten_slash"
-        } else {
-            "stack_molten"
-        };
+
+        let battle =
+            MoveEntry::battle(100_000, 0, 960, Cue::BattleStart, view.sp_block(100_000));
+
         out.push(battle);
 
         let can_combo = burning_or_corrupt_target_count(view) > 0;
@@ -279,18 +264,13 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             0,
             720,
             Cue::ComboStart,
             combo_block,
-        );
-        combo.consumes_combo_prompt = true;
-        combo.cue_hint_key = "followup_stack_molten";
-        out.push(combo);
+        ));
 
         let ult_block = if in_ult {
             Some(MoveBlock::AlreadyInStance {
@@ -299,24 +279,58 @@ impl OperatorKit for Kit {
         } else {
             view.ult_block()
         };
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let mut ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1450,
             550,
             [(180, Cue::UltEnterTwilight)],
             ult_block,
         );
-        ult.can_off_field = false;
-        ult.cue_hint_key = "twilight_enhanced_basic";
-        ult.opens_enhanced_stance = Some(StanceMetadata {
-            stance_key: "laevatain_twilight",
-            duration_combat_ms: self.ult_dur_ms as u32,
-            takes_forced_control: true,
-            has_auto_finisher: false,
-        });
+        ult.mv.tags.remove(StateTags::ALLOW_OFF_FIELD);
+        ult.mv.open_stance(true);
         out.push(ult);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        let in_ult = state.twilight_expires_ms > view.combat_ms;
+        let label = if in_ult {
+            "laevatain_battle_ult"
+        } else if state.molten >= 4 {
+            "laevatain_battle_molten"
+        } else {
+            "battle"
+        };
+        match form {
+            FormId::BATTLE => MovePresentation::new(
+                label,
+                if in_ult || state.molten >= 4 {
+                    "battle_sub1"
+                } else {
+                    "battle"
+                },
+                if state.molten >= 4 {
+                    "max_molten_slash"
+                } else {
+                    "stack_molten"
+                },
+            ),
+            FormId::COMBO => MovePresentation::combo("followup_stack_molten"),
+            FormId::ULTIMATE => MovePresentation {
+                opens_enhanced_stance_meta: Some(StanceMetadata {
+                    stance_key: "laevatain_twilight",
+                    duration_combat_ms: self.ult_dur_ms as u32,
+                    takes_forced_control: true,
+                    has_auto_finisher: false,
+                }),
+                ..MovePresentation::ultimate("twilight_enhanced_basic")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

@@ -1,7 +1,5 @@
-use crate::combat::api::{
-    BuffCategory, BuffCoverageSpan, DamageWindowEnd, Elem, ModifierSourceEntry,
-};
-use crate::combat::engine::observers::TraceSink;
+use crate::combat::api::{Elem, ModifierSourceEntry};
+use crate::combat::engine::observers::{SimSink, StatusChangeKind};
 use crate::combat::engine::world::{BuffEntry, SquadSlotStatic, WorldState};
 use crate::combat::equipment::hooks::{
     clear_expired_weapon_state, gear_post_buff_hit_dmg_mods, gear_pre_buff_hit_stats,
@@ -27,16 +25,15 @@ pub enum BuffOrigin {
     Gear,
 }
 
-pub fn upsert_buff(
+pub fn upsert_buff<S: SimSink>(
     world: &mut WorldState,
     owner_slot: u8,
     origin: BuffOrigin,
     req: &BuffRequest,
-    trace: Option<&mut TraceSink>,
+    trace: &mut S,
 ) {
     let now = world.clock.combat_ms;
     let exp = now + req.dur_combat_ms;
-    let elapsed_now = world.clock.elapsed_ms;
 
     let independent = if let BuffStackMode::Independent { max_stacks } = req.stack_mode {
         let mut count = 0;
@@ -72,23 +69,15 @@ pub fn upsert_buff(
             BuffStackMode::Recalculate => {
                 existing.value = req.value;
                 existing.expires_combat_ms = exp;
-                let recalc_val = existing.value;
-                if let Some(trace) = trace {
-                    let owner_fslot = world.formation_slot(owner_slot);
-                    let span_key = format!("{}_{}", req.key, owner_fslot);
-                    if let Some(live_span) = trace
-                        .buff_spans
-                        .iter_mut()
-                        .rev()
-                        .find(|sp| sp.key == span_key && sp.end_combat_ms >= now)
-                    {
-                        live_span.value = recalc_val;
-                        if exp > live_span.end_combat_ms {
-                            live_span.end_combat_ms = exp;
-                            live_span.end_elapsed_ms = elapsed_now + (exp - now);
-                        }
-                    }
-                }
+                trace.status(
+                    world.clock,
+                    world.formation_slot(owner_slot),
+                    StatusChangeKind::BuffRecalculated {
+                        key: req.key,
+                        value: req.value,
+                        until: exp,
+                    },
+                );
                 return;
             }
             BuffStackMode::OwnerRefresh | BuffStackMode::SharedAura => {
@@ -136,79 +125,21 @@ pub fn upsert_buff(
         });
     }
 
-    if let Some(trace) = trace {
-        let owner_fslot = world.formation_slot(owner_slot);
-        let span_key = if let Some(index) = independent {
-            format!("{}_{}_{}_{}", req.key, owner_fslot, now, index)
-        } else if let BuffTarget::Slot(i) = req.target {
-            format!("{}_{}_to_{}", req.key, owner_fslot, world.formation_slot(i))
-        } else if let ElemFilter::Exact(e) = req.elem_filter
-            && req.stack_mode == BuffStackMode::SharedAura
-        {
-            format!("{}_{}_{}", req.key, owner_fslot, e.idx())
-        } else {
-            format!("{}_{}", req.key, owner_fslot)
-        };
-        let target = match req.target {
-            BuffTarget::Slot(i) => BuffTarget::Slot(world.formation_slot(i)),
-            target => target,
-        };
-        let element = match req.elem_filter {
-            ElemFilter::Exact(e) => Some(e),
-            _ => None,
-        };
-        let (cat, is_damage_window) = match req.stat {
-            BuffStat::Vuln | BuffStat::ConductOmni => (BuffCategory::Vuln, true),
-            BuffStat::Amp => (BuffCategory::Amp, true),
-            BuffStat::IgnoreRes => (BuffCategory::Shred, true),
-            BuffStat::AtkPct
-            | BuffStat::CritRate
-            | BuffStat::CritDmg
-            | BuffStat::DmgBonus(SkillMask::ALL) => (BuffCategory::Buff, true),
-            _ => (BuffCategory::Buff, false),
-        };
-        let damage_window_end = (matches!(origin, BuffOrigin::Operator)
-            && !matches!(req.target, BuffTarget::SelfOnly)
-            && is_damage_window
-            && req.consume_on == BuffConsumeOn::Never)
-            .then_some(DamageWindowEnd::Expiry);
-        if let Some(live_span) = trace
-            .buff_spans
-            .iter_mut()
-            .rev()
-            .find(|sp| sp.key == span_key && sp.end_combat_ms >= now)
-        {
-            if exp > live_span.end_combat_ms {
-                live_span.end_combat_ms = exp;
-                live_span.end_elapsed_ms = elapsed_now + (exp - now);
-            }
-            live_span.stat = req.stat.api_kind();
-            live_span.category = cat;
-            live_span.scope = req.target.scope();
-            live_span.elem_filter = req.elem_filter;
-            live_span.element = element;
-            live_span.target = target;
-            live_span.damage_window_end = damage_window_end;
-            live_span.value = eff_value;
-        } else {
-            trace.buff_spans.push(BuffCoverageSpan {
-                key: span_key,
-                buff_key: req.key.to_string(),
-                category: cat,
-                scope: req.target.scope(),
-                stat: req.stat.api_kind(),
-                owner_slot: Some(owner_fslot),
-                element,
-                elem_filter: req.elem_filter,
-                target,
-                damage_window_end,
-                value: eff_value,
-                start_elapsed_ms: elapsed_now,
-                end_elapsed_ms: elapsed_now + req.dur_combat_ms,
-                start_combat_ms: now,
-                end_combat_ms: exp,
-            });
+    if S::ENABLED {
+        let mut request = *req;
+        if let BuffTarget::Slot(i) = req.target {
+            request.target = BuffTarget::Slot(world.formation_slot(i));
         }
+        trace.status(
+            world.clock,
+            world.formation_slot(owner_slot),
+            StatusChangeKind::BuffUpserted {
+                request,
+                operator: matches!(origin, BuffOrigin::Operator),
+                independent,
+                value: eff_value,
+            },
+        );
     }
 }
 
@@ -239,7 +170,8 @@ pub(super) fn accumulate_hit_zones(
     squad: &[SquadSlotStatic],
     hit: &HitOrder,
     is_reaction: bool,
-    trace_enabled: bool,
+    collect_coverage: bool,
+    details: bool,
 ) -> (HitZoneTotals, HitZoneTrace) {
     let now = world.clock.combat_ms;
     let slot_u8 = slot_idx as u8;
@@ -305,7 +237,7 @@ pub(super) fn accumulate_hit_zones(
 
     if world.target.conditions.target_below_half_hp && panel.low_hp_dmg_bonus > 0.0 {
         dmg_bonus += panel.low_hp_dmg_bonus;
-        if trace_enabled {
+        if details {
             trace
                 .dmg_sources
                 .push(mod_src("low_hp_dmg", panel.low_hp_dmg_bonus));
@@ -313,14 +245,14 @@ pub(super) fn accumulate_hit_zones(
     }
     if is_staggered && r.broken_dmg_bonus > 0.0 {
         dmg_bonus += r.broken_dmg_bonus;
-        if trace_enabled {
+        if details {
             trace
                 .dmg_sources
                 .push(mod_src("panel_broken_dmg", r.broken_dmg_bonus));
         }
     }
 
-    if trace_enabled {
+    if details {
         if elem_arr[hit_elem.idx()] > 1e-4 {
             trace.dmg_sources.push(ModifierSourceEntry {
                 key: "panel_elem_dmg".to_string(),
@@ -350,7 +282,7 @@ pub(super) fn accumulate_hit_zones(
         match hit.kind {
             HitSkillKind::Attack => {
                 dmg_bonus += r.normal_attack_dmg_bonus;
-                if trace_enabled && r.normal_attack_dmg_bonus > 1e-4 {
+                if details && r.normal_attack_dmg_bonus > 1e-4 {
                     trace
                         .dmg_sources
                         .push(mod_src("panel_attack_dmg", r.normal_attack_dmg_bonus));
@@ -359,21 +291,21 @@ pub(super) fn accumulate_hit_zones(
             HitSkillKind::Battle => {
                 let add = r.all_skill_dmg_bonus + r.battle_skill_dmg_bonus;
                 dmg_bonus += add;
-                if trace_enabled && add > 1e-4 {
+                if details && add > 1e-4 {
                     trace.dmg_sources.push(mod_src("panel_battle_dmg", add));
                 }
             }
             HitSkillKind::Combo => {
                 let add = r.all_skill_dmg_bonus + r.combo_skill_dmg_bonus;
                 dmg_bonus += add;
-                if trace_enabled && add > 1e-4 {
+                if details && add > 1e-4 {
                     trace.dmg_sources.push(mod_src("panel_combo_dmg", add));
                 }
             }
             HitSkillKind::Ultimate => {
                 let add = r.all_skill_dmg_bonus + r.ult_skill_dmg_bonus;
                 dmg_bonus += add;
-                if trace_enabled && add > 1e-4 {
+                if details && add > 1e-4 {
                     trace.dmg_sources.push(mod_src("panel_ult_dmg", add));
                 }
             }
@@ -385,15 +317,17 @@ pub(super) fn accumulate_hit_zones(
     let mut vuln = 0.0;
     let mut elem_specific_vuln = [0.0_f64; 5];
     let mut shred = hit.ignore_res;
-    if trace_enabled && hit.ignore_res > 1e-4 {
+    if details && hit.ignore_res > 1e-4 {
         trace
             .res_sources
             .push(mod_src("ignore_res", -hit.ignore_res));
     }
     if let Some((key, value)) = hit.cast_bonus {
         dmg_bonus += value;
-        if trace_enabled {
+        if details {
             trace.dmg_sources.push(mod_src(key, value));
+        }
+        if collect_coverage {
             trace.active_coverages.push(key.to_string());
         }
     }
@@ -404,7 +338,7 @@ pub(super) fn accumulate_hit_zones(
             continue;
         }
         let elem_ok = b.elem_filter.matches(hit_elem);
-        if trace_enabled
+        if collect_coverage
             && matches!(
                 b.stat,
                 BuffStat::AtkPct | BuffStat::CritRate | BuffStat::CritDmg
@@ -424,7 +358,7 @@ pub(super) fn accumulate_hit_zones(
                 let skill_ok = mask == SkillMask::ALL || (!is_reaction && mask.matches(hit.kind));
                 if elem_ok && skill_ok {
                     dmg_bonus += b.value;
-                    if trace_enabled {
+                    if details {
                         trace.dmg_sources.push(ModifierSourceEntry {
                             key: b.key.to_string(),
                             value: b.value,
@@ -434,6 +368,8 @@ pub(super) fn accumulate_hit_zones(
                                 _ => None,
                             },
                         });
+                    }
+                    if collect_coverage {
                         trace.active_coverages.push(b.key.to_string());
                     }
                 }
@@ -441,7 +377,7 @@ pub(super) fn accumulate_hit_zones(
             BuffStat::Amp => {
                 if elem_ok {
                     amp += b.value;
-                    if trace_enabled {
+                    if details {
                         trace.amp_sources.push(ModifierSourceEntry {
                             key: b.key.to_string(),
                             value: b.value,
@@ -451,6 +387,8 @@ pub(super) fn accumulate_hit_zones(
                                 _ => None,
                             },
                         });
+                    }
+                    if collect_coverage {
                         trace.active_coverages.push(b.key.to_string());
                     }
                 }
@@ -462,7 +400,7 @@ pub(super) fn accumulate_hit_zones(
                     if let ElemFilter::Exact(e) = b.elem_filter {
                         elem_specific_vuln[e.idx()] += value;
                     }
-                    if trace_enabled {
+                    if details {
                         trace.vuln_sources.push(ModifierSourceEntry {
                             key: b.key.to_string(),
                             value,
@@ -472,6 +410,8 @@ pub(super) fn accumulate_hit_zones(
                                 _ => None,
                             },
                         });
+                    }
+                    if collect_coverage {
                         trace.active_coverages.push(b.key.to_string());
                     }
                 }
@@ -482,8 +422,10 @@ pub(super) fn accumulate_hit_zones(
             BuffStat::IgnoreRes => {
                 if elem_ok {
                     shred += b.value;
-                    if trace_enabled {
+                    if details {
                         trace.res_sources.push(mod_src(b.key, -b.value));
+                    }
+                    if collect_coverage {
                         trace.active_coverages.push(b.key.to_string());
                     }
                 }
@@ -520,7 +462,7 @@ pub(super) fn accumulate_hit_zones(
         &sw.suit_rt,
     );
     dmg_bonus += hit_gear.dmg_bonus + pre_gear.damage.dmg_bonus;
-    if trace_enabled {
+    if details {
         for &(key, add) in hit_gear
             .trace_entries()
             .iter()
@@ -537,7 +479,7 @@ pub(super) fn accumulate_hit_zones(
         if e_vuln > 0.0 {
             let extra_v = e_vuln * (rate - 1.0);
             vuln += extra_v;
-            if trace_enabled {
+            if details {
                 trace.vuln_sources.push(ModifierSourceEntry {
                     key: "elem_vuln_amp".to_string(),
                     value: extra_v,
@@ -554,40 +496,48 @@ pub(super) fn accumulate_hit_zones(
             && filter.matches(hit_elem)
         {
             status_taken += value;
-            if trace_enabled && value > 0.0 {
+            if details && value > 0.0 {
                 trace.vuln_sources.push(mod_src(att.key, value));
+            }
+            if collect_coverage && value > 0.0 {
                 trace.active_coverages.push(att.key.to_string());
             }
         }
     }
     if hit_elem == Elem::Physical && world.target.fracture_until_ms > now {
         status_taken += world.target.fracture_vuln;
-        if trace_enabled {
+        if details {
             trace
                 .vuln_sources
                 .push(mod_src("status_fracture", world.target.fracture_vuln));
+        }
+        if collect_coverage {
             trace.active_coverages.push("status_fracture".to_string());
         }
     }
     if (is_spell || has_conduct_omni) && world.target.primary.is_conduct(now) {
         status_taken += world.target.conduct_vuln;
-        if trace_enabled {
+        if details {
             trace.vuln_sources.push(ModifierSourceEntry {
                 key: "status_conduct".to_string(),
                 value: world.target.conduct_vuln,
                 stacks: Some(world.target.primary.conduct_level),
                 elem: None,
             });
+        }
+        if collect_coverage {
             trace.active_coverages.push("status_conduct".to_string());
         }
     }
     let corrupt_shred = world.target.corrupt_shred(now);
     if corrupt_shred > 0.0 {
         shred += corrupt_shred;
-        if trace_enabled {
+        if details {
             trace
                 .res_sources
                 .push(mod_src("status_corrupt", -corrupt_shred));
+        }
+        if collect_coverage {
             trace.active_coverages.push("status_corrupt".to_string());
         }
     }

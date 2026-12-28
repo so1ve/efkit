@@ -2,9 +2,10 @@ use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView,
-    DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder,
-    MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    DefaultRoleClass, ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
+    OperatorKit, ScopedEffectEmitter, StartView, StateTags, TargetScope, TeamStaticView,
+    WorldEffect, WorldView, hash_remain_bucket,
 };
 
 const TIMER_AIRBORNE: u8 = 0;
@@ -139,12 +140,18 @@ impl OperatorKit for Kit {
         chain
     }
 
-    fn blocks_plunge(&self, state: &Self::State, _now_ms: u64) -> bool {
-        state.airborne_shots_left > 0
+    fn state_tags(&self, state: &Self::State, _now_ms: u64) -> StateTags {
+        if state.airborne_shots_left > 0 {
+            StateTags::LOCK_PLUNGE | StateTags::LOCK_GROUND_MOVE | StateTags::AERIAL_VOLLEY
+        } else {
+            StateTags::empty()
+        }
     }
 
-    fn blocks_ground_footwork(&self, state: &Self::State, _now_ms: u64) -> Option<&'static str> {
-        (state.airborne_shots_left > 0).then_some("typhoeus_aerial")
+    fn stance_block_key(&self, state: &Self::State, now_ms: u64) -> Option<&'static str> {
+        self.state_tags(state, now_ms)
+            .contains(StateTags::AERIAL_VOLLEY)
+            .then_some("typhoeus_aerial")
     }
 
     fn initial_state(&self, start: StartView) -> Self::State {
@@ -196,23 +203,15 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        let mut battle = MoveEntry::battle(
             100_000,
             200,
             560,
             Cue::BattleTakeoff,
             view.sp_block(100_000),
         );
-        let armed_hint = state.arrows >= 2 || state.ult_rain_charges > 0;
-        battle.is_armed_payoff = state.ult_rain_charges > 0 && state.airborne_shots_left == 0;
-        battle.cue_hint_key = if armed_hint {
-            "armed_five_shot"
-        } else {
-            "five_shot_consume_natural"
-        };
-        battle.opens_aerial_volley = Some(("typhoeus_aerial", 5, 1920));
+
+        battle.mv.tags.insert(StateTags::AERIAL_VOLLEY);
         out.push(battle);
 
         let combo_block = if let Some(cd) = view.combo_cd_block() {
@@ -229,34 +228,59 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        let mut combo = MoveEntry::combo(
             self.combo_cd_ms,
             260,
             740,
             Cue::ComboConvertArrows,
             combo_block,
         );
-        combo.consumes_combo_prompt = true;
-        combo.cue_hint_key = "convert_to_arrows";
         if state.airborne_shots_left > 0 {
-            combo.opens_aerial_volley = Some(("typhoeus_aerial", 5, 1920));
+            combo.mv.tags.insert(StateTags::AERIAL_VOLLEY);
         }
         out.push(combo);
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let mut ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1350,
             660,
             [(300, Cue::UltArrowStorm)],
             view.ult_block(),
         );
-        ult.cue_hint_key = "load_enhanced_arrows";
-        ult.opens_aerial_volley = Some(("typhoeus_aerial", 5, 1920));
+        ult.mv.tags.insert(StateTags::AERIAL_VOLLEY);
         out.push(ult);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        let armed_hint = state.arrows >= 2 || state.ult_rain_charges > 0;
+        match form {
+            FormId::BATTLE => MovePresentation {
+                opens_aerial_volley: Some(("typhoeus_aerial", 5, 1920)),
+                ..MovePresentation::battle(if armed_hint {
+                    "armed_five_shot"
+                } else {
+                    "five_shot_consume_natural"
+                })
+            },
+            FormId::COMBO => MovePresentation {
+                opens_aerial_volley: (state.airborne_shots_left > 0).then_some((
+                    "typhoeus_aerial",
+                    5,
+                    1920,
+                )),
+                ..MovePresentation::combo("convert_to_arrows")
+            },
+            FormId::ULTIMATE => MovePresentation {
+                opens_aerial_volley: Some(("typhoeus_aerial", 5, 1920)),
+                ..MovePresentation::ultimate("load_enhanced_arrows")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

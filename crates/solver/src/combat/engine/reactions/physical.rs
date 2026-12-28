@@ -1,6 +1,6 @@
 use crate::combat::api::Elem;
 use crate::combat::engine::damage::{DamageKind, deal_hit_damage};
-use crate::combat::engine::observers::SimObservers;
+use crate::combat::engine::observers::SimSink;
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttachmentConsumeOn, BuffConsumeOn, BuffStat, CombatFact, HitOrder,
@@ -23,25 +23,19 @@ pub struct PhysAnomalyArgs {
     pub crush_mult_scale: f64,
 }
 
-pub fn apply_phys_anomaly(
+pub fn apply_phys_anomaly<S: SimSink>(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     args: PhysAnomalyArgs,
     pending_facts: &mut crate::combat::operators::FactList,
-    observers: &mut SimObservers<'_>,
+    sink: &mut S,
 ) -> f64 {
     let now = world.clock.combat_ms;
     let slot_u8 = slot_idx as u8;
     let enh = arts_anomaly_enhance(world.runtime_arts_intensity(slot_idx, squad));
 
-    weapon_event(
-        world,
-        slot_idx,
-        squad,
-        WeaponEvent::PhysicalAnomaly,
-        observers.trace_mut(),
-    );
+    weapon_event(world, slot_idx, squad, WeaponEvent::PhysicalAnomaly, sink);
 
     let applied_cc = args.applied_cc
         && args.kind == PhysAnomalyKind::Break
@@ -61,7 +55,7 @@ pub fn apply_phys_anomaly(
             slot_idx,
             squad,
             (ArtsAnomalyKind::Frozen, level),
-            observers.trace_mut(),
+            sink,
         );
         pending_facts.push(CombatFact::ArtsAnomalyConsumed {
             kind: ArtsAnomalyKind::Frozen,
@@ -83,7 +77,7 @@ pub fn apply_phys_anomaly(
             &shatter_hit,
             DamageKind::Arts,
             pending_facts,
-            observers,
+            sink,
         );
     }
 
@@ -112,18 +106,11 @@ pub fn apply_phys_anomaly(
                 PhysAnomalyKind::Break,
                 hit,
                 pending_facts,
-                observers,
+                sink,
             );
         }
         consume_phys_anomaly_attachments(world, slot_u8, pending_facts);
-        apply_break_stacks(
-            world,
-            slot_idx,
-            squad,
-            1,
-            args.from_battle,
-            observers.trace_mut(),
-        );
+        apply_break_stacks(world, slot_idx, squad, 1, args.from_battle, sink);
         let new_stacks = world.target.break_stacks;
         pending_facts.push(CombatFact::PhysAnomalyApplied {
             source_slot: slot_u8,
@@ -133,8 +120,7 @@ pub fn apply_phys_anomaly(
             applied_cc,
         });
 
-        total_dmg +=
-            trigger_extra_phys_anomaly_hits(world, slot_idx, squad, pending_facts, observers);
+        total_dmg += trigger_extra_phys_anomaly_hits(world, slot_idx, squad, pending_facts, sink);
         return total_dmg;
     }
 
@@ -143,14 +129,7 @@ pub fn apply_phys_anomaly(
     world.target.break_stacks = 0;
 
     let has_sp = world.target.stagger_until_ms > now || had_phys_vuln;
-    trigger_phys_break_consumed_gear(
-        world,
-        slot_idx,
-        squad,
-        consumed,
-        has_sp,
-        observers.trace_mut(),
-    );
+    trigger_phys_break_consumed_gear(world, slot_idx, squad, consumed, has_sp, sink);
 
     if args.kind == PhysAnomalyKind::Fracture {
         world.active_slots_mut()[slot_idx].stats.anomaly_procs += 1;
@@ -177,22 +156,15 @@ pub fn apply_phys_anomaly(
             PhysAnomalyKind::Fracture,
             frac_hit,
             pending_facts,
-            observers,
+            sink,
         );
         consume_phys_anomaly_attachments(world, slot_u8, pending_facts);
-        total_dmg +=
-            trigger_extra_phys_anomaly_hits(world, slot_idx, squad, pending_facts, observers);
+        total_dmg += trigger_extra_phys_anomaly_hits(world, slot_idx, squad, pending_facts, sink);
         return total_dmg;
     }
 
     // Crush
-    weapon_event(
-        world,
-        slot_idx,
-        squad,
-        WeaponEvent::Crush(consumed),
-        observers.trace_mut(),
-    );
+    weapon_event(world, slot_idx, squad, WeaponEvent::Crush(consumed), sink);
 
     pending_facts.push(CombatFact::PhysAnomalyApplied {
         source_slot: slot_u8,
@@ -217,10 +189,10 @@ pub fn apply_phys_anomaly(
         PhysAnomalyKind::Crush,
         crush_hit,
         pending_facts,
-        observers,
+        sink,
     );
     consume_phys_anomaly_attachments(world, slot_u8, pending_facts);
-    total_dmg += trigger_extra_phys_anomaly_hits(world, slot_idx, squad, pending_facts, observers);
+    total_dmg += trigger_extra_phys_anomaly_hits(world, slot_idx, squad, pending_facts, sink);
     total_dmg
 }
 
@@ -243,14 +215,14 @@ fn consume_phys_anomaly_attachments(
     }
 }
 
-pub fn deal_physical_reaction(
+pub fn deal_physical_reaction<S: SimSink>(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     kind: PhysAnomalyKind,
     mut hit: HitOrder,
     pending_facts: &mut crate::combat::operators::FactList,
-    observers: &mut SimObservers<'_>,
+    sink: &mut S,
 ) -> f64 {
     if kind == PhysAnomalyKind::Crush {
         hit.mult *= take_crush_scale(world);
@@ -262,7 +234,7 @@ pub fn deal_physical_reaction(
         &hit,
         DamageKind::Physical,
         pending_facts,
-        observers,
+        sink,
     )
 }
 
@@ -285,12 +257,12 @@ fn take_crush_scale(world: &mut WorldState) -> f64 {
     extra_crush_scale
 }
 
-fn trigger_extra_phys_anomaly_hits(
+fn trigger_extra_phys_anomaly_hits<S: SimSink>(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     pending_facts: &mut crate::combat::operators::FactList,
-    observers: &mut SimObservers<'_>,
+    sink: &mut S,
 ) -> f64 {
     let extra = collect_phys_anomaly_extra_hits(world, slot_idx, squad);
     let mut dmg = 0.0;
@@ -302,7 +274,7 @@ fn trigger_extra_phys_anomaly_hits(
             hit,
             DamageKind::Direct,
             pending_facts,
-            observers,
+            sink,
         );
     }
     dmg

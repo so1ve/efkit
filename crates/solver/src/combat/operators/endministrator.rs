@@ -2,9 +2,8 @@ use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttachmentConsumeOn, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId,
-    OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect,
-    WorldView,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView,
+    TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -36,6 +35,7 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Endministrator;
+    const SELF_REACTION_FORMS: u16 = FormId::BATTLE.local_bit();
     type State = State;
     type Cue = Cue;
 
@@ -84,50 +84,50 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let has_crystal = view.has_target_attachment("originium_crystal");
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
-            100_000,
-            300,
-            840,
-            Cue::BattleCrush,
-            view.sp_block(100_000),
-        );
-        battle.consumes_team_reaction_for_self = true;
-        battle.cue_hint_key = if has_crystal {
-            "shatter_crystal_crush"
-        } else {
-            "crush_break"
-        };
-        battle.visual_tag = "crush";
-        battle.elem_hint = Some(Elem::Physical);
+        let battle =
+            MoveEntry::battle(100_000, 300, 840, Cue::BattleCrush, view.sp_block(100_000));
+
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::AllyComboHit, 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             260,
             700,
             Cue::ComboCrystal,
             combo_block,
-        );
-        combo.cue_hint_key = "seal_crystal";
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1350,
             900,
             [(340, Cue::UltBombard)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "shatter_crystal_burst";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        let has_crystal = view.has_target_attachment("originium_crystal");
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "crush",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::battle(if has_crystal {
+                    "shatter_crystal_crush"
+                } else {
+                    "crush_break"
+                })
+            },
+            FormId::COMBO => MovePresentation::combo("seal_crystal"),
+            FormId::ULTIMATE => MovePresentation::ultimate("shatter_crystal_burst"),
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

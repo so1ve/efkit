@@ -6,15 +6,15 @@ mod state;
 
 pub use self::burst::{BurstPolishInput, polish_program_burst_on_squad};
 pub(super) use self::state::{
-    BURST_LEAD_IN_MIN_PRIMARY_PROGRESS, MAX_INFLIGHT_PROBE_MS, has_unclosed_energy_locked_p2,
-    primary_core_max_progress, resegment_unsplit_sustained_charge, sustained_controller_closed,
+    ActionSpace, allows_burst_ultimate, cast_edge, make_program_instruction,
+    resegment_unsplit_sustained_charge, sustained_controller_closed,
 };
-pub use self::state::{SlotChargeEnvelope, SynthesizedProgram, squad_has_zero_sp_cancel_toggle};
+pub use self::state::{SlotChargeEnvelope, SynthesizedProgram};
 
 use crate::combat::api::{
     DerivedPolicyEntry, ProgramInstruction, ResolvedRole, ScenarioMode, TargetInput, TierKey,
 };
-use crate::combat::engine::observers::SimObservers;
+use crate::combat::engine::observers::{NoopSink, SensitivitySink, SimSink};
 use crate::combat::engine::scheduler::{SimStepper, SimulationResult, execute_program_observed};
 use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::equipment::SlotDamageSensitivity;
@@ -23,11 +23,72 @@ use self::burst::run_rollout_burst_beam;
 use self::charge_loop::run_stratified_charge_beam;
 use self::easy_tier::search_easy_repeating_trajectories;
 use self::rollout::calibrate_squad_potential;
+pub(super) use self::rollout::controller_probe;
+pub(super) use self::state::staged_combo_mask;
 use self::state::{
-    BeamCtx, EasyTierCtx, RolloutCtx, append_sustained_controller_closure, build_policy_map,
-    finalize_synthesized_programs, make_program_instruction, prune_pareto_trajectories,
-    squad_supports_plunge, squad_zero_sp_cancel_forms,
+    BeamCtx, EasyTierCtx, RolloutCtx, append_sustained_controller_closure,
+    finalize_synthesized_programs, prune_pareto_trajectories,
 };
+pub(super) use self::state::{
+    build_policy_map, squad_opening_setup_priorities, squad_supports_plunge,
+};
+use crate::combat::api::{DerivedMovePolicyMode, Elem};
+use crate::combat::operators::{MoveFlags, MoveList, StartView};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub(super) fn pool_settlement_policy_keys(
+    squad: &[SquadSlotStatic],
+    derived_policies: &[DerivedPolicyEntry],
+) -> FxHashSet<&'static str> {
+    let slot0_elem = squad
+        .iter()
+        .find(|s| s.slot == 0)
+        .map_or(Elem::Physical, |s| s.panel.report.element);
+    let mut moves = MoveList::default();
+    let mut keys = FxHashSet::default();
+    for (idx, slot) in squad.iter().enumerate().take(4) {
+        slot.kit.describe_moves(
+            &slot.kit.initial_state(StartView { hot_start: false }),
+            slot.probe_world_view(idx as u8, slot0_elem),
+            &mut moves,
+        );
+        for mv in moves.iter() {
+            if mv.flags.contains(MoveFlags::SETTLES_DAMAGE_POOL)
+                && let Some(key) = slot
+                    .kit
+                    .form_policy(
+                        &slot.kit.initial_state(StartView { hot_start: false }),
+                        0,
+                        mv.form,
+                    )
+                    .map(|p| p.key)
+                && !derived_policies
+                    .iter()
+                    .rev()
+                    .find(|p| p.key == key)
+                    .is_some_and(|p| p.mode == DerivedMovePolicyMode::Prefer)
+            {
+                keys.insert(key);
+            }
+        }
+    }
+    keys
+}
+
+pub(super) fn tier_policy_map<'a>(
+    squad: &[SquadSlotStatic],
+    entries: &'a [DerivedPolicyEntry],
+    tier: TierKey,
+) -> FxHashMap<&'a str, DerivedMovePolicyMode> {
+    let mut policies = build_policy_map(entries);
+    if tier == TierKey::Easy {
+        // The periodic generator leaves optional pool management to natural settlement.
+        for key in pool_settlement_policy_keys(squad, entries) {
+            policies.insert(key, DerivedMovePolicyMode::Forbid);
+        }
+    }
+    policies
+}
 
 pub struct BeamSearchInput<'a> {
     pub squad: &'a [SquadSlotStatic],
@@ -53,10 +114,7 @@ fn run_hot_burst(ctx: &BeamCtx<'_>) -> Vec<SynthesizedProgram> {
         TierKey::Standard => 16,
         TierKey::Limit => 20,
     };
-    let max_steps = ctx
-        .horizon_ms
-        .map(|h| ((h / 1_300) as usize).clamp(10, 24))
-        .unwrap_or(14);
+    let max_steps: usize = 26;
     let full_ctx = RolloutCtx {
         scenario: ctx.scenario,
         tier: ctx.tier,
@@ -83,8 +141,8 @@ fn run_hot_burst(ctx: &BeamCtx<'_>) -> Vec<SynthesizedProgram> {
         };
         trajs.extend(run_rollout_burst_beam(root, Vec::new(), &core_ctx));
     }
-    trajs = prune_pareto_trajectories(trajs, 8, &ctx.zsp_forms);
-    finalize_synthesized_programs(ctx.squad, ctx.scenario, trajs, &ctx.zsp_forms)
+    trajs = prune_pareto_trajectories(trajs, 8);
+    finalize_synthesized_programs(ctx.squad, ctx.scenario, trajs)
 }
 
 /// Full general Stratified Multi-Round Charging Beam + Rollout Burst Beam over `SimStepper`.
@@ -92,7 +150,7 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
     if input.squad.is_empty() {
         return Vec::new();
     }
-    let policy_map = build_policy_map(input.derived_policies);
+    let policy_map = tier_policy_map(input.squad, input.derived_policies, input.tier);
     let calib = calibrate_squad_potential(input.squad, input.target, input.ctrl_slot, &policy_map);
     let n_slots = input.squad.len().min(4);
     let full_mask = (1u8 << n_slots) - 1;
@@ -108,7 +166,6 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
         if m == 0 { full_mask } else { m }
     };
     let include_plunge = squad_supports_plunge(input.squad, &policy_map);
-    let zsp_forms = squad_zero_sp_cancel_forms(input.squad);
 
     let ctx = BeamCtx {
         squad: input.squad,
@@ -122,7 +179,6 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
         policy_map,
         include_plunge,
         opening_priorities: state::squad_opening_setup_priorities(input.squad),
-        zsp_forms,
         n_slots,
         full_mask,
         core_mask,
@@ -154,9 +210,11 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
             max_effs,
         };
         let trajs = search_easy_repeating_trajectories(&easy_ctx);
-        if !trajs.is_empty() {
-            return finalize_synthesized_programs(ctx.squad, ctx.scenario, trajs, &ctx.zsp_forms);
-        }
+        return if trajs.is_empty() {
+            Vec::new()
+        } else {
+            finalize_synthesized_programs(ctx.squad, ctx.scenario, trajs)
+        };
     }
 
     // 3. Standard & Limit Tiers (and Timed mode): Stratified State-Space Charging Beam
@@ -174,7 +232,13 @@ pub fn sanitize_candidate_via_dry_run(
     program: Vec<ProgramInstruction>,
 ) -> (Vec<ProgramInstruction>, SimulationResult) {
     sanitize_candidate_inner(
-        squad, target, scenario, horizon_ms, ctrl_slot, program, None,
+        squad,
+        target,
+        scenario,
+        horizon_ms,
+        ctrl_slot,
+        program,
+        &mut NoopSink,
     )
 }
 
@@ -194,42 +258,30 @@ pub fn sanitize_candidate_with_sensitivity(
         horizon_ms,
         ctrl_slot,
         program,
-        Some(sens_out),
+        &mut SensitivitySink(sens_out),
     )
 }
 
-fn sanitize_candidate_inner(
+fn sanitize_candidate_inner<S: SimSink>(
     squad: &[SquadSlotStatic],
     target: &TargetInput,
     scenario: ScenarioMode,
     horizon_ms: Option<u64>,
     ctrl_slot: u8,
     mut program: Vec<ProgramInstruction>,
-    mut sens_out: Option<&mut [SlotDamageSensitivity; 4]>,
+    sink: &mut S,
 ) -> (Vec<ProgramInstruction>, SimulationResult) {
     for _ in 0..3 {
-        if let Some(sens) = sens_out.as_deref_mut() {
+        if let Some(sens) = sink.sensitivity_mut() {
             *sens = [SlotDamageSensitivity::default(); 4];
         }
-        let mut observers = SimObservers {
-            trace: None,
-            sensitivity: sens_out.as_deref_mut(),
-        };
         let sim = execute_program_observed(
-            squad,
-            target,
-            scenario,
-            horizon_ms,
-            ctrl_slot,
-            &program,
-            &mut observers,
+            squad, target, scenario, horizon_ms, ctrl_slot, &program, sink,
         );
         if !sim.any_blocked || program.len() <= 1 {
             if scenario == ScenarioMode::Sustained && !sustained_controller_closed(&sim.world) {
                 let mut repair_st = SimStepper::new(squad, target, scenario, horizon_ms, ctrl_slot);
-                let mut mscratch = crate::combat::operators::MoveList {
-                    items: Vec::with_capacity(8),
-                };
+                let mut mscratch = crate::combat::operators::MoveList::default();
                 let mut all_ok = true;
                 for (idx, inst) in program.iter().enumerate() {
                     if !repair_st.step_instruction(idx, inst, &mut mscratch)
@@ -249,21 +301,11 @@ fn sanitize_candidate_inner(
                     ) && !extra.is_empty()
                     {
                         program.extend(extra);
-                        if let Some(sens) = sens_out.as_deref_mut() {
+                        if let Some(sens) = sink.sensitivity_mut() {
                             *sens = [SlotDamageSensitivity::default(); 4];
                         }
-                        let mut rep_obs = SimObservers {
-                            trace: None,
-                            sensitivity: sens_out,
-                        };
                         let rep_sim = execute_program_observed(
-                            squad,
-                            target,
-                            scenario,
-                            horizon_ms,
-                            ctrl_slot,
-                            &program,
-                            &mut rep_obs,
+                            squad, target, scenario, horizon_ms, ctrl_slot, &program, sink,
                         );
                         return (program, rep_sim);
                     }
@@ -271,25 +313,23 @@ fn sanitize_candidate_inner(
             }
             return (program, sim);
         }
-        let has_blocked_ready_p2 =
+        let has_blocked_ready_followup =
             program
                 .iter()
                 .zip(sim.executed_mask.iter())
                 .any(|(inst, &ok)| {
-                    !ok && inst.action == crate::combat::api::InstructionActionKind::UltimateP2
+                    !ok && inst.is_derived_ult()
                         && inst.cue == crate::combat::api::CueConditionKind::OnReady
                 });
         let mut filtered = Vec::with_capacity(program.len());
-        if has_blocked_ready_p2 {
+        if has_blocked_ready_followup {
             let mut probe_st = SimStepper::new(squad, target, scenario, horizon_ms, ctrl_slot);
-            let mut mscratch = crate::combat::operators::MoveList {
-                items: Vec::with_capacity(8),
-            };
+            let mut mscratch = crate::combat::operators::MoveList::default();
             for (mut inst, &ok) in program.into_iter().zip(sim.executed_mask.iter()) {
                 if ok {
                     let _ = probe_st.step_instruction(filtered.len(), &inst, &mut mscratch);
                     filtered.push(inst);
-                } else if inst.action == crate::combat::api::InstructionActionKind::UltimateP2
+                } else if inst.is_derived_ult()
                     && inst.cue == crate::combat::api::CueConditionKind::OnReady
                     && let Some(si) = crate::combat::operators::resolve_instruction_slot(
                         squad,
@@ -300,18 +340,20 @@ fn sanitize_candidate_inner(
                     )
                 {
                     probe_st.describe_slot_moves(si, false, &mut mscratch);
-                    if let Some(rem) = mscratch.items.iter().find_map(|m| {
-                        (m.action == crate::combat::api::InstructionActionKind::UltimateP2)
-                            .then_some(m.block)
-                            .flatten()
-                            .and_then(|b| match b {
-                                crate::combat::operators::MoveBlock::NeedsFinalStrikes {
-                                    remaining,
-                                    ..
-                                } if remaining <= 2 => Some(remaining.max(1)),
-                                _ => None,
-                            })
-                    }) {
+                    let remaining = mscratch.iter().find_map(|m| {
+                        (m.is_derived_ult()
+                            && inst.form_id.as_deref() == Some(squad[si].kit.form_key(m.form)))
+                        .then_some(m.block)
+                        .flatten()
+                        .and_then(|b| match b {
+                            crate::combat::operators::MoveBlock::NeedsFinalStrikes {
+                                remaining,
+                                ..
+                            } if remaining <= 2 => Some(remaining.max(1)),
+                            _ => None,
+                        })
+                    });
+                    if let Some(rem) = remaining {
                         inst.cue = crate::combat::api::CueConditionKind::AfterFinalStrike;
                         inst.cue_value = rem;
                         if probe_st.step_instruction(filtered.len(), &inst, &mut mscratch) {
@@ -332,21 +374,11 @@ fn sanitize_candidate_inner(
         }
         program = filtered;
     }
-    if let Some(sens) = sens_out.as_deref_mut() {
+    if let Some(sens) = sink.sensitivity_mut() {
         *sens = [SlotDamageSensitivity::default(); 4];
     }
-    let mut observers = SimObservers {
-        trace: None,
-        sensitivity: sens_out,
-    };
     let sim = execute_program_observed(
-        squad,
-        target,
-        scenario,
-        horizon_ms,
-        ctrl_slot,
-        &program,
-        &mut observers,
+        squad, target, scenario, horizon_ms, ctrl_slot, &program, sink,
     );
     (program, sim)
 }

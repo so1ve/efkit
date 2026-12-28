@@ -2,9 +2,10 @@ use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor,
-    OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView,
-    WorldEffect, WorldView, hash_remain_bucket,
+    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry,
+    MovePresentation, OperatorId, OperatorKit, PhysAnomalyKind,
+    ScenarioRequirements, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView,
+    hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -96,6 +97,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::SubCore
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::MULTI_TARGET
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::ArmorBreakConsumed
     }
@@ -126,49 +131,54 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             300,
             840,
             Cue::BattleStart,
             view.sp_block(100_000),
-        );
-        battle.cue_hint_key = if view.target_break_stacks >= 3 {
-            "consume_break_fracture"
-        } else {
-            "fracture_or_break"
-        };
-        battle.visual_tag = "fracture";
-        battle.elem_hint = Some(Elem::Physical);
-        out.push(battle);
+        ));
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::ArmorBreakConsumed, 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             260,
             740,
             Cue::ComboBanner(view.active_combo_prompt.map_or(0, |p| p.consumed_stacks), 1),
             combo_block,
-        );
-        combo.cue_hint_key = "followup_sp_gain";
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1300,
             820,
             [(280, Cue::UltOathRush)],
             view.ult_block(),
         );
-        ult.cue_hint_key = "iron_oath_sp_gain";
-        ult.fuels_charge_loop = true;
+
         out.push(ult);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "fracture",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::battle(if view.target_break_stacks >= 3 {
+                    "consume_break_fracture"
+                } else {
+                    "fracture_or_break"
+                })
+            },
+            FormId::COMBO => MovePresentation::combo("followup_sp_gain"),
+            FormId::ULTIMATE => MovePresentation::ultimate("iron_oath_sp_gain"),
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

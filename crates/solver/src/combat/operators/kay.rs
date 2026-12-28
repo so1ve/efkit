@@ -4,9 +4,10 @@ use crate::combat::api::{
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
-    MoveBlock, MoveDescriptor, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter,
-    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
+    MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
+    PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
+    WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -50,6 +51,10 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Kay;
+    const FORM_POLICIES: &'static [(FormId, super::DerivedPolicyFormMeta)] = &[(
+        FormId::PICKUP,
+        super::DerivedPolicyFormMeta::start("kay_pickup"),
+    )];
     type State = State;
     type Cue = Cue;
 
@@ -138,26 +143,13 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let recallable = (state.hot_nature + state.weapons_on_field).min(3);
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             340,
             920,
             Cue::BattleRecallSmash,
             view.sp_block(100_000),
-        );
-        if recallable >= 3 {
-            battle.cue_hint_key = "recall_weapons_burning";
-            battle.visual_tag = "burning";
-            battle.elem_hint = Some(Elem::Fire);
-        } else {
-            battle.cue_hint_key = "recall_weapons_natural";
-            battle.visual_tag = "inflict";
-            battle.elem_hint = Some(Elem::Natural);
-        }
-        out.push(battle);
+        ));
 
         let combo_block = if let Some(cd) = view.combo_cd_block() {
             Some(cd)
@@ -173,21 +165,15 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             240,
             660,
             Cue::ComboThrow,
             combo_block,
-        );
-        combo.cue_hint_key = "throw_weapon_sp";
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1350,
             960,
@@ -198,8 +184,7 @@ impl OperatorKit for Kit {
             ],
             view.ult_block(),
         );
-        ult.cue_hint_key = "hammer_sp_gain";
-        ult.fuels_charge_loop = true;
+
         out.push(ult);
 
         let pickup_block = if state.weapons_on_field == 0 && state.food_on_field == 0 {
@@ -209,25 +194,43 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut pickup = MoveDescriptor::battle(
-            "pickup",
-            "kay_pickup",
-            0,
-            160,
-            320,
-            Cue::PickupItems,
-            pickup_block,
-        );
-        pickup.action = InstructionActionKind::Pickup;
-        pickup.variant_key = Some("kay_pickup");
-        pickup.icon_kind = "attack";
-        pickup.can_off_field = false;
-        pickup.preserves_controller_chain = false;
-        pickup.cue_hint_key = "pickup_sp_gain";
-        pickup.derived_policy_key = Some("kay_pickup");
-        pickup.ergonomics_cost = 24;
-        pickup.execution_locus = super::MoveExecutionLocus::ActiveControllerFootwork;
+        let pickup = MoveEntry::pickup(Cue::PickupItems, pickup_block);
+
+
         out.push(pickup);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        let recallable = (state.hot_nature + state.weapons_on_field).min(3);
+        match form {
+            FormId::BATTLE => {
+                if recallable >= 3 {
+                    MovePresentation {
+                        visual_tag: "burning",
+                        elem_hint: Some(Elem::Fire),
+                        ..MovePresentation::battle("recall_weapons_burning")
+                    }
+                } else {
+                    MovePresentation {
+                        visual_tag: "inflict",
+                        elem_hint: Some(Elem::Natural),
+                        ..MovePresentation::battle("recall_weapons_natural")
+                    }
+                }
+            }
+            FormId::COMBO => MovePresentation::combo("throw_weapon_sp"),
+            FormId::ULTIMATE => MovePresentation::ultimate("hammer_sp_gain"),
+            FormId::PICKUP => MovePresentation {
+                variant_key: Some("kay_pickup"),
+                ..MovePresentation::new("kay_pickup", "attack", "pickup_sp_gain")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

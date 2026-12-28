@@ -2,9 +2,9 @@ use crate::combat::api::{AttrKey, ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, BuffStackMode, CombatFact, CompileView, DefaultRoleClass,
-    EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor,
-    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
-    WorldEffect, WorldView,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveEntry,
+    MovePresentation, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
+    StateTags, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -102,40 +102,23 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             260,
             740,
             Cue::BattleFire,
             view.sp_block(100_000),
-        );
-        battle.cue_hint_key = "inflict_fire";
-        battle.visual_tag = "inflict";
-        battle.elem_hint = Some(Elem::Fire);
-        out.push(battle);
+        ));
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::TargetStaggered, 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
-            self.combo_cd_ms,
-            240,
-            640,
-            Cue::ComboCheer,
-            combo_block,
-        );
+        let mut combo = MoveEntry::combo(self.combo_cd_ms, 240, 640, Cue::ComboCheer, combo_block);
         combo.cues.push((480, Cue::ComboCheer));
-        combo.cue_hint_key = "combo_sp_gain";
         out.push(combo);
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let mut ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1150,
-            CHANNEL_MS,
+            u16::try_from(CHANNEL_MS).expect("channel duration"),
             [
                 (0, Cue::StartChannel),
                 (160, Cue::UltPulse(0)),
@@ -144,10 +127,30 @@ impl OperatorKit for Kit {
             ],
             view.ult_block(),
         );
-        ult.cue_hint_key = "ult_sp_gain";
-        ult.fuels_charge_loop = true;
-        ult.channeled_duration_ms = Some(CHANNEL_MS);
+
+        ult.mv.tags.insert(StateTags::CHANNELING);
         out.push(ult);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Fire),
+                ..MovePresentation::battle("inflict_fire")
+            },
+            FormId::COMBO => MovePresentation::combo("combo_sp_gain"),
+            FormId::ULTIMATE => MovePresentation {
+                channeled_duration_ms: Some(CHANNEL_MS),
+                ..MovePresentation::ultimate("ult_sp_gain")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn on_fact(

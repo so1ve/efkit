@@ -3,7 +3,7 @@ mod operators_ak;
 mod operators_lz;
 
 use super::damage::{BuffOrigin, upsert_buff};
-use super::observers::{SimObservers, TraceSink};
+use super::observers::{EventLogSink, NoopSink, SimSink, Source};
 use super::reactions::*;
 use super::scheduler::{SimStepper, SimulationResult, execute_program_observed};
 use super::world::{SquadSlotStatic, WorldState, compile_squad_static};
@@ -12,6 +12,7 @@ use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::catalog::CATALOG;
 use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::operators::*;
+use crate::combat::report::projection::{ProjectedTrace, project_events};
 use InstructionActionKind::{Battle, Combo, Hold, Ultimate};
 use ScenarioMode::{HotBurst, Sustained};
 
@@ -57,6 +58,128 @@ fn compile(inputs: &[SlotLoadoutInput]) -> Vec<SquadSlotStatic> {
     team
 }
 
+#[test]
+fn static_move_forms_are_unique_and_in_bounds_in_default_and_active_states() {
+    let mut moves = MoveList::default();
+    for op in OperatorId::ALL {
+        let team = squad(&[op.as_slug()]);
+        let mut seen = std::collections::HashMap::new();
+        let mut inspect = |step: &SimStepper<'_>, moves: &mut MoveList| {
+            step.describe_slot_moves(0, true, moves);
+            let mut mask = 0;
+            for mv in moves.iter() {
+                assert!(mv.form.0 < FormId::MAX_PER_SLOT, "{op:?} {mv:?}");
+                let bit = mv.form.mask_bit(3);
+                assert_eq!(mask & bit, 0, "{op:?} {mv:?}");
+                mask |= bit;
+                if let Some(prior) = seen.insert(mv.form, team[0].kit.form_key(mv.form)) {
+                    assert_eq!(prior, team[0].kit.form_key(mv.form), "{op:?} {:?}", mv.form);
+                }
+            }
+        };
+        let mut start = SimStepper::new(&team, &target(), HotBurst, None, 0);
+        inspect(&start, &mut moves);
+        start.world.target.primary.burning_until_ms = 5000;
+        inspect(&start, &mut moves);
+        for action in [Battle, Combo, Ultimate] {
+            let mut active = SimStepper::new(&team, &target(), HotBurst, None, 0);
+            if action == Combo && op == OperatorId::ArgentFlow {
+                active.world.open_prompt_for_slot(
+                    0,
+                    None,
+                    team[0].kit.combo_trigger(),
+                    4000,
+                    1,
+                    None,
+                );
+            }
+            if active.step_instruction(0, &press(0, action), &mut moves) {
+                active.advance_by_combat_ms(1000);
+                inspect(&active, &mut moves);
+            }
+        }
+        for (form, key) in [
+            (FormId::BATTLE, "battle"),
+            (FormId::COMBO, "combo"),
+            (FormId::ULTIMATE, "ult"),
+            (FormId::PLUNGE, "plunge"),
+        ] {
+            assert_eq!(seen.get(&form), Some(&key), "{op:?}");
+        }
+        let extra: &[&str] = match op {
+            OperatorId::Arcane => &["arcane_detonate", "ult_p2"],
+            OperatorId::Ardelia | OperatorId::Kay => {
+                assert_eq!(seen.get(&FormId::PICKUP), Some(&"pickup"));
+                &[]
+            }
+            OperatorId::ArgentFlow => &["argent_flow_benting"],
+            OperatorId::Camille => &["camille_hunt"],
+            OperatorId::Liino => &["liino_cancel"],
+            OperatorId::Mifu => &["mifu_s2", "mifu_s3"],
+            OperatorId::Mimino => &["mimino_cancel"],
+            OperatorId::Purrchena => &["purrchena_headbutt"],
+            OperatorId::Rossi => &["rossi_combo_p2"],
+            OperatorId::Si => &["si_ink_open", "si_ink_close"],
+            OperatorId::Wulfgard => &["battle_consume"],
+            OperatorId::ZhuangFangyi => &["battle_free"],
+            _ => &[],
+        };
+        for (form, key) in [FormId::DERIVED_0, FormId::DERIVED_1]
+            .into_iter()
+            .zip(extra)
+        {
+            assert_eq!(seen.get(&form), Some(key), "{op:?}");
+        }
+    }
+}
+
+#[test]
+fn sim_move_layout() {
+    fn require_copy<T: Copy>() {}
+    require_copy::<SimMove>();
+    println!("SimMove: {} bytes", std::mem::size_of::<SimMove>());
+}
+
+#[test]
+fn move_scratch_describes_only_the_current_slot() {
+    let mut moves = MoveList::default();
+    for op in OperatorId::ALL {
+        let team = squad(&[op.as_slug()]);
+        let step = SimStepper::new(&team, &target(), HotBurst, None, 0);
+        step.describe_slot_moves(0, true, &mut moves);
+        assert_eq!(
+            moves.iter().filter(|m| m.form == FormId::ULTIMATE).count(),
+            1,
+            "{op:?}"
+        );
+        assert_eq!(
+            moves.iter().filter(|m| m.form == FormId::PLUNGE).count(),
+            1,
+            "{op:?}"
+        );
+        let state = &step.world.active_slots()[0].local_state;
+        let view = step.world.make_world_view(0, &team);
+        for mv in moves.iter().filter(|m| m.form != FormId::PLUNGE) {
+            let display = team[0].kit.describe_move_presentation(state, view, mv.form);
+            assert!(
+                !display.action_key.is_empty(),
+                "{op:?} {}",
+                team[0].kit.form_key(mv.form)
+            );
+            assert_eq!(
+                mv.tags.contains(StateTags::ENHANCED_BASIC),
+                display.opens_enhanced_stance_meta.is_some()
+            );
+            assert_eq!(
+                mv.tags.contains(StateTags::TAKES_CONTROL),
+                display
+                    .opens_enhanced_stance_meta
+                    .is_some_and(|meta| meta.takes_forced_control)
+            );
+        }
+    }
+}
+
 fn squad(names: &[&str]) -> Vec<SquadSlotStatic> {
     compile(&names.iter().map(|key| input(key)).collect::<Vec<_>>())
 }
@@ -98,7 +221,7 @@ fn form(slot: u8, action: InstructionActionKind, id: &str) -> ProgramInstruction
     }
 }
 
-fn multiplier(trace: &TraceSink, index: usize) -> f64 {
+fn multiplier(trace: &ProjectedTrace, index: usize) -> f64 {
     trace.step_buckets[index]
         .primary_breakdown
         .as_ref()
@@ -118,17 +241,10 @@ fn run(
     target: &TargetInput,
     horizon: Option<u64>,
     program: &[ProgramInstruction],
-) -> (SimulationResult, TraceSink) {
-    let mut trace = TraceSink::with_program_len(program.len());
-    let result = execute_program_observed(
-        team,
-        target,
-        HotBurst,
-        horizon,
-        0,
-        program,
-        &mut SimObservers::with_trace(&mut trace),
-    );
+) -> (SimulationResult, ProjectedTrace) {
+    let mut trace = EventLogSink::new(true);
+    let result = execute_program_observed(team, target, HotBurst, horizon, 0, program, &mut trace);
+    let trace = project_events(&trace, team, program.len(), result.world.clock);
     (result, trace)
 }
 
@@ -145,7 +261,7 @@ fn apply(
     elem: Elem,
     scope: TargetScope,
     facts: &mut crate::combat::operators::FactList,
-    trace: &mut TraceSink,
+    trace: &mut EventLogSink,
 ) {
     apply_arts_infliction(
         world,
@@ -159,7 +275,7 @@ fn apply(
             enh_rate: 1.0,
         },
         facts,
-        &mut SimObservers::with_trace(trace),
+        trace,
     );
 }
 
@@ -180,8 +296,11 @@ fn reaction(
             .primary
             .apply_inflict(starter, world.clock.combat_ms);
     }
-    let mut trace = TraceSink::with_program_len(1);
-    trace.active_program_index = Some(0);
+    let mut trace = EventLogSink::new(true);
+    trace.replace_source(Source {
+        program_index: Some(0),
+        press_slot: None,
+    });
     let mut facts = crate::combat::operators::FactList::new();
     apply(
         world,
@@ -191,6 +310,7 @@ fn reaction(
         &mut facts,
         &mut trace,
     );
+    let mut trace = project_events(&trace, team, 1, world.clock);
     assert_eq!(trace.hits.len(), 1);
     (
         trace.step_buckets[0].reaction_breakdown.take().unwrap(),
@@ -206,8 +326,11 @@ fn physical(
     Option<DamageBreakdownReport>,
     crate::combat::operators::FactList,
 ) {
-    let mut trace = TraceSink::with_program_len(1);
-    trace.active_program_index = Some(0);
+    let mut trace = EventLogSink::new(true);
+    trace.replace_source(Source {
+        program_index: Some(0),
+        press_slot: None,
+    });
     let mut facts = crate::combat::operators::FactList::new();
     apply_phys_anomaly(
         world,
@@ -221,9 +344,14 @@ fn physical(
             crush_mult_scale: 1.0,
         },
         &mut facts,
-        &mut SimObservers::with_trace(&mut trace),
+        &mut trace,
     );
-    (trace.step_buckets[0].reaction_breakdown.take(), facts)
+    (
+        project_events(&trace, team, 1, world.clock).step_buckets[0]
+            .reaction_breakdown
+            .take(),
+        facts,
+    )
 }
 
 #[test]
@@ -300,8 +428,9 @@ fn burning_ticks_ten_times_and_refresh_or_consume_cancels_old_ticks() {
         let (hit, _) = reaction(&mut step.world, &team, Elem::Fire, level);
         near(hit.vuln_mult, 1.0);
         near(hit.arts_intensity_mult, 1.5);
-        let mut trace = TraceSink::default();
-        let sim = step.finish_observed(vec![], &mut SimObservers::with_trace(&mut trace));
+        let mut trace = EventLogSink::new(true);
+        let sim = step.finish_observed(vec![], &mut trace);
+        let trace = project_events(&trace, &team, 0, sim.world.clock);
         assert_eq!(sim.world.clock.combat_ms, 10000);
         let ticks: Vec<_> = trace
             .hits
@@ -337,7 +466,7 @@ fn burning_ticks_ten_times_and_refresh_or_consume_cancels_old_ticks() {
             ..Default::default()
         },
         &mut crate::combat::operators::FactList::new(),
-        None,
+        &mut NoopSink,
     );
     let before = step.world.active_slots()[0].stats.reaction_damage;
     step.advance_by_combat_ms(12000);
@@ -382,7 +511,7 @@ fn infliction_refresh_and_expiry_apply_to_both_auras() {
             Elem::Pulse,
             TargetScope::AllTargets,
             &mut crate::combat::operators::FactList::new(),
-            &mut TraceSink::default(),
+            &mut EventLogSink::new(true),
         );
         w.advance_combat_time(19999);
     }
@@ -391,7 +520,7 @@ fn infliction_refresh_and_expiry_apply_to_both_auras() {
     w.advance_combat_time(1);
     assert_eq!(w.target.primary.inflict_elem, None);
     assert_eq!(w.target.secondaries()[0].inflict_stacks, 0);
-    let mut trace = TraceSink::default();
+    let mut trace = EventLogSink::new(true);
     apply(
         &mut w,
         &team,
@@ -400,7 +529,12 @@ fn infliction_refresh_and_expiry_apply_to_both_auras() {
         &mut crate::combat::operators::FactList::new(),
         &mut trace,
     );
-    assert!(trace.hits.is_empty());
+    assert!(
+        !trace
+            .events
+            .iter()
+            .any(|e| matches!(e, super::observers::SimEvent::HitDealt { .. }))
+    );
 }
 
 #[test]
@@ -862,9 +996,11 @@ fn crystal_starts_on_ally_combo_impact_and_consumption_notifies_alesh_once() {
     step.advance_by_combat_ms(260);
     step.world.target.fracture_until_ms = 5000;
     step.world.target.fracture_vuln = 0.12;
-    let mut trace = TraceSink::with_program_len(1);
-    trace.active_program_index = Some(0);
-    trace.active_press_slot = Some(1);
+    let mut trace = EventLogSink::new(true);
+    trace.replace_source(Source {
+        program_index: Some(0),
+        press_slot: Some(1),
+    });
     super::damage::deal_hit_damage(
         &mut step.world,
         1,
@@ -872,16 +1008,9 @@ fn crystal_starts_on_ally_combo_impact_and_consumption_notifies_alesh_once() {
         &HitOrder::new(Elem::Physical, 1.0, HitSkillKind::Battle, "battle", 0.0),
         super::damage::DamageKind::Direct,
         &mut crate::combat::operators::FactList::new(),
-        &mut SimObservers::with_trace(&mut trace),
+        &mut trace,
     );
-    near(
-        trace.step_buckets[0]
-            .primary_breakdown
-            .as_ref()
-            .unwrap()
-            .vuln_mult,
-        1.32,
-    );
+    near(trace.breakdowns[0].vuln_mult, 1.32);
 }
 
 #[test]
@@ -906,7 +1035,7 @@ fn target_conditions_default_off_and_drive_enemy_attacks_guards_and_overheal() {
             &team,
             Some(HitSkillKind::Combo),
             0,
-            None,
+            &mut NoopSink,
         );
         near(
             step.world
@@ -1002,7 +1131,7 @@ fn runtime_attributes_floor_each_stat_and_refresh_replaces_buff_metadata() {
         0.167,
         5000,
     );
-    upsert_buff(&mut w, 0, BuffOrigin::Operator, &attr, None);
+    upsert_buff(&mut w, 0, BuffOrigin::Operator, &attr, &mut NoopSink);
     let rates = &CATALOG.raw.battle_const;
     let scalar = |key: AttrKey| (panel.raw_attrs[key.idx()] * 1.167).floor();
     near(
@@ -1016,7 +1145,7 @@ fn runtime_attributes_floor_each_stat_and_refresh_replaces_buff_metadata() {
     );
     let refreshed = BuffRequest::self_atk("refresh", 0.12, 5000)
         .with_consume_on(BuffConsumeOn::NextCast(HitSkillKind::Battle));
-    upsert_buff(&mut w, 0, BuffOrigin::Operator, &refreshed, None);
+    upsert_buff(&mut w, 0, BuffOrigin::Operator, &refreshed, &mut NoopSink);
     near(w.runtime_all_attr_pct(0), 0.0);
     assert_eq!(w.buffs.len(), 1);
     assert_eq!(w.buffs[0].stat, refreshed.stat);
@@ -1143,7 +1272,7 @@ fn link_follows_a_water_field_through_expiry_or_plunge() {
         let (_, plain) = run(&team, &target(), None, &program);
         program.splice(0..0, [press(1, Ultimate), wait(200)]);
         let (_, linked) = run(&team, &target(), None, &program);
-        let wave = |trace: &TraceSink| {
+        let wave = |trace: &ProjectedTrace| {
             trace
                 .hits
                 .iter()
@@ -1157,11 +1286,13 @@ fn link_follows_a_water_field_through_expiry_or_plunge() {
 
 #[test]
 fn controller_switching_stance_locks_and_edge_combo_invariants() {
-    // 1. SwitchController blocks redundant self-switch, forced-takeover lock, and <1000ms immediate switch CD;
+    // 1. Immediate switches fail during a takeover. OnReady waits for control.
     //    Yvonne shooter stance blocks Battle and Plunge while active.
     let yv_team = squad(&["tangtang", "yvonne"]);
     let mut imm_yv_battle = press(1, Battle);
     imm_yv_battle.cue = CueConditionKind::Immediate;
+    let mut imm_switch = press(0, InstructionActionKind::SwitchController);
+    imm_switch.cue = CueConditionKind::Immediate;
     let (yv_sim, yv_trace) = run(
         &yv_team,
         &target(),
@@ -1171,11 +1302,10 @@ fn controller_switching_stance_locks_and_edge_combo_invariants() {
             press(0, Ultimate), // Tangtang opens 4s plunge water field
             press(1, Ultimate), // Yvonne enters 7s forced shooter stance
             wait(550),
-            press(0, InstructionActionKind::SwitchController), // blocked: forced_controller_lock
-            imm_yv_battle,                                     // blocked: yvonne_ult stance
-            press(1, InstructionActionKind::Plunge),           // blocked: yvonne_ult stance
-            wait(7_000),
-            press(0, InstructionActionKind::SwitchController), // succeeds after lock expires
+            imm_switch,
+            imm_yv_battle,                           // blocked: yvonne_ult stance
+            press(1, InstructionActionKind::Plunge), // blocked: yvonne_ult stance
+            press(0, InstructionActionKind::SwitchController),
         ],
     );
     assert_eq!(
@@ -1203,9 +1333,10 @@ fn controller_switching_stance_locks_and_edge_combo_invariants() {
             key: "yvonne_ult".into(),
         })
     );
-    assert!(yv_sim.executed_mask[8]);
-    assert_eq!(yv_trace.cue_records[8].controller_slot_at_press, 1);
-    assert_eq!(yv_trace.cue_records[8].controller_slot_after, 0);
+    assert!(yv_sim.executed_mask[7]);
+    assert!(yv_trace.cue_records[7].press_combat_ms >= 7_000);
+    assert_eq!(yv_trace.cue_records[7].controller_slot_at_press, 1);
+    assert_eq!(yv_trace.cue_records[7].controller_slot_after, 0);
 
     let mut imm_cd = press(0, InstructionActionKind::SwitchController);
     imm_cd.cue = CueConditionKind::Immediate;
@@ -2188,4 +2319,37 @@ fn p2_3_and_p2_4_charge_ult_pickup_cap_and_role_controller_profile_finalization(
             .seeds_reaction_or_infliction,
         "SubCore Rossi Ultimate must expose Fire infliction seeding"
     );
+}
+
+#[test]
+fn purrchena_non_damaging_parry_reports_triggered_counter() {
+    for attacks in [true, false] {
+        let mut t = target();
+        t.conditions.enemy_attacks = attacks;
+        let report = crate::combat::replay(&CombatReplayRequest {
+            tier: None,
+            resolved_roles: None,
+            squad: vec![input("purrchena")],
+            target: t,
+            scenario: HotBurst,
+            timed_seconds: 0.0,
+            main_control_operator_id: String::new(),
+            program: vec![wait(2500), press(0, Battle), wait(600)],
+            benchmark_program: None,
+        })
+        .report
+        .unwrap();
+        let cue = &report.cues[1];
+        assert_eq!(cue.direct_damage, 0.0);
+        assert_eq!(cue.player_op.as_ref(), cue.player_ops.first());
+        assert!(
+            matches!(cue.player_op,Some(PlayerOperationKind::GuardCounterWindow{triggered_counter,..}) if triggered_counter==attacks)
+        );
+        assert_eq!(
+            cue.defense_events
+                .iter()
+                .any(|ev| matches!(ev.kind, DefenseSupportKind::CounterTriggered)),
+            attacks
+        );
+    }
 }

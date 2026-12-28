@@ -1,10 +1,10 @@
 use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder,
-    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StartView, StatusEffectKind, TargetScope, TeamStaticView, WorldEffect,
-    WorldView,
+    ArtsAnomalyKind, AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, FormId,
+    HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
+    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, StatusEffectKind,
+    TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -91,6 +91,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::ENEMY_ATTACKS | ScenarioRequirements::DEFENSIVE_OR_HEALER
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::ReactiveAllyLowHp
     }
@@ -109,25 +113,18 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        let mut battle = MoveEntry::battle(
             100_000,
             0,
             840,
             Cue::BattleFrostShield,
             view.sp_block(100_000),
         );
-        battle.cue_hint_key = "inflict_cryst_shelter";
-        battle.visual_tag = "inflict";
-        battle.elem_hint = Some(Elem::Cryst);
-        battle.guards_controller = true;
+        battle.mv.tags.insert(StateTags::GUARDING);
         battle.counter = Some(Cue::Counter);
         out.push(battle);
 
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             240,
             680,
@@ -139,23 +136,37 @@ impl OperatorKit for Kit {
                     trigger: DummyTriggerKind::AllyLowHp,
                 })
             },
-        );
-        combo.cue_hint_key = "emergency_heal";
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1300,
             920,
             [(320, Cue::UltBlizzard)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "blizzard_freeze";
-        ult.visual_tag = "frozen";
-        ult.elem_hint = Some(Elem::Cryst);
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Cryst),
+                ..MovePresentation::battle("inflict_cryst_shelter")
+            },
+            FormId::COMBO => MovePresentation::combo("emergency_heal"),
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "frozen",
+                elem_hint: Some(Elem::Cryst),
+                ..MovePresentation::ultimate("blizzard_freeze")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

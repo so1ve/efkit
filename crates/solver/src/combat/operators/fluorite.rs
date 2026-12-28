@@ -1,9 +1,10 @@
 use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, TargetStateReq};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, FormId, HitOrder,
+    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
+    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
+    WorldEffect, WorldView, hash_remain_bucket,
 };
 
 const TIMER_BOMB: u8 = 0;
@@ -45,6 +46,10 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Fluorite;
+    fn form_policy(&self, state: &State, now: u64, form: FormId) -> Option<super::DerivedPolicyFormMeta> {
+        (form == FormId::ULTIMATE && state.bomb_expires_ms > now)
+            .then_some(super::DerivedPolicyFormMeta::start("fluorite_early_bomb"))
+    }
     type State = State;
     type Cue = Cue;
 
@@ -89,6 +94,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::SubCore
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::ALLOW_TARGET_KILL | ScenarioRequirements::MULTI_TARGET
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::TargetCrystOrNaturalTwoStacks
     }
@@ -113,21 +122,17 @@ impl OperatorKit for Kit {
 
     fn describe_moves(
         &self,
-        state: &Self::State,
+        _state: &Self::State,
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             260,
             740,
             Cue::BattleStickBomb,
             view.sp_block(100_000),
-        );
-        battle.cue_hint_key = "attach_slow_bomb";
-        out.push(battle);
+        ));
 
         let has_cryst = view.any_target_inflict_at_least(Elem::Cryst, 2);
         let has_nat = view.any_target_inflict_at_least(Elem::Natural, 2);
@@ -147,35 +152,15 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             240,
             660,
             Cue::ComboSnipe,
             combo_block,
-        );
-        combo.consumes_combo_prompt = true;
-        combo.cue_hint_key = "add_inflict_stack";
-        combo.visual_tag = "inflict";
-        combo.elem_hint = if matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
-            && view.target_inflict_stacks >= 2
-        {
-            view.target_inflict_elem
-        } else if has_cryst {
-            Some(Elem::Cryst)
-        } else if has_nat {
-            Some(Elem::Natural)
-        } else {
-            view.target_inflict_elem
-        };
-        out.push(combo);
+        ));
 
-        let bomb_live = state.bomb_expires_ms > view.combat_ms;
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1250,
             880,
@@ -187,13 +172,44 @@ impl OperatorKit for Kit {
             ],
             view.ult_block(),
         );
-        if bomb_live {
-            ult.cue_hint_key = "early_detonate_bomb";
-            ult.derived_policy_key = Some("fluorite_early_bomb");
-        } else {
-            ult.cue_hint_key = "quad_inflict";
-        }
+
         out.push(ult);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        let has_cryst = view.any_target_inflict_at_least(Elem::Cryst, 2);
+        let has_nat = view.any_target_inflict_at_least(Elem::Natural, 2);
+        match form {
+            FormId::BATTLE => MovePresentation::battle("attach_slow_bomb"),
+            FormId::COMBO => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: if matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
+                    && view.target_inflict_stacks >= 2
+                {
+                    view.target_inflict_elem
+                } else if has_cryst {
+                    Some(Elem::Cryst)
+                } else if has_nat {
+                    Some(Elem::Natural)
+                } else {
+                    view.target_inflict_elem
+                },
+                ..MovePresentation::combo("add_inflict_stack")
+            },
+            FormId::ULTIMATE => {
+                MovePresentation::ultimate(if state.bomb_expires_ms > view.combat_ms {
+                    "early_detonate_bomb"
+                } else {
+                    "quad_inflict"
+                })
+            }
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

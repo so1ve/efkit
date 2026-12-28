@@ -1,114 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::LazyLock;
 
 use endfield_solver::combat;
 use endfield_solver::combat::api::*;
-use endfield_solver::combat::catalog::{CATALOG, CombatCatalogIndex};
 use endfield_solver::combat::operators::OperatorId;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-const RAW_PRESETS_JSON: &str = include_str!("../../../src/lib/data/combat-presets.json");
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RawPresetSlot {
-    slug: String,
-    #[serde(default)]
-    override_weapon_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RawPresetDef {
-    id: String,
-    featured: bool,
-    slots: [RawPresetSlot; 4],
-}
-
-static PRESETS: LazyLock<Vec<RawPresetDef>> =
-    LazyLock::new(|| serde_json::from_str(RAW_PRESETS_JSON).expect("parse combat-presets.json"));
-
-fn presets() -> &'static [RawPresetDef] {
-    &PRESETS
-}
-
-fn cat() -> &'static CombatCatalogIndex {
-    &CATALOG
-}
-
-fn default_target() -> TargetInput {
-    let enemy = &cat().raw.enemies[0];
-    TargetInput {
-        enemy_id: enemy.id.clone(),
-        level: 90,
-        def: enemy.def,
-        poise: enemy.poise,
-        res: enemy.res.clone(),
-        target_count: 1,
-        conditions: Default::default(),
-    }
-}
-
-fn default_seed_equips() -> [String; 4] {
-    let c = cat();
-    [
-        c.raw.t4_equips[c.equips_by_part[0][0]].id.clone(),
-        c.raw.t4_equips[c.equips_by_part[1][0]].id.clone(),
-        c.raw.t4_equips[c.equips_by_part[2][0]].id.clone(),
-        c.raw.t4_equips[c.equips_by_part[2][1]].id.clone(),
-    ]
-}
-
-fn mk_slot(
-    op_id: OperatorId,
-    role_intent: RoleIntent,
-    override_weapon_id: Option<&str>,
-) -> SlotLoadoutInput {
-    let c = cat();
-    let op = c
-        .operator_by_id(op_id.as_char_id())
-        .unwrap_or_else(|| panic!("missing operator {op_id:?}"));
-    let override_valid = override_weapon_id.filter(|id| c.raw.weapons.contains_key(*id));
-    let weapon_id = if let Some(wid) = override_valid {
-        wid.to_string()
-    } else if let Some(rec) = op.recommended_weapons.first() {
-        rec.clone()
-    } else {
-        c.raw
-            .weapons
-            .values()
-            .filter(|w| w.weapon_type == op.weapon_type)
-            .max_by_key(|w| w.rarity)
-            .map(|w| w.id.clone())
-            .unwrap_or_else(|| op.default_weapon_id.clone())
-    };
-    SlotLoadoutInput {
-        operator_id: op.id.clone(),
-        level: 90,
-        elite: 4,
-        potential: 0,
-        skill_levels: [12, 12, 12, 12],
-        weapon_id,
-        weapon_level: 90,
-        weapon_ranks: [9, 9, 4],
-        equip_ids: default_seed_equips(),
-        equip_forge: 3,
-        role_intent,
-        weapon_locked: override_valid.is_some(),
-        equip_locked: [false; 4],
-        locked_suit_id: None,
-        tactical_item_id: None,
-        tactical_item_locked: false,
-        prebattle_potion_id: None,
-        prebattle_potion_locked: false,
-        extra_atk_pct: 0.0,
-        extra_elem_dmg: 0.0,
-        extra_crit_rate: 0.0,
-        extra_crit_dmg: 0.0,
-        extra_ult_charge: 0.0,
-        extra_arts_intensity: 0.0,
-    }
-}
+#[path = "common/presets.rs"]
+mod presets;
+use presets::{build_preset_req, cat, default_target, mk_slot, preset_by_id, presets};
 
 fn empty_slot() -> SlotLoadoutInput {
     SlotLoadoutInput {
@@ -137,10 +36,6 @@ fn empty_slot() -> SlotLoadoutInput {
         extra_ult_charge: 0.0,
         extra_arts_intensity: 0.0,
     }
-}
-
-fn op_id_from_slug(slug: &str) -> OperatorId {
-    OperatorId::from_id_or_alias(slug).unwrap_or_else(|| panic!("unknown slug {slug}"))
 }
 
 fn op_slug_from_id(char_id: &str) -> &str {
@@ -180,38 +75,6 @@ fn format_mastery_groups(groups: &[Vec<SkillSlotKey>]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" > ")
-}
-
-fn preset_by_id(id: &str) -> &'static RawPresetDef {
-    presets()
-        .iter()
-        .find(|p| p.id == id)
-        .unwrap_or_else(|| panic!("preset {id} not found"))
-}
-
-fn build_preset_req(preset: &RawPresetDef, gear_scope: GearScope) -> CombatSolveRequest {
-    let squad = preset
-        .slots
-        .iter()
-        .map(|s| {
-            mk_slot(
-                op_id_from_slug(&s.slug),
-                RoleIntent::Auto,
-                s.override_weapon_id.as_deref(),
-            )
-        })
-        .collect();
-    CombatSolveRequest {
-        squad,
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 30.0,
-        gear_scope,
-        pinned_main_control: None,
-        derived_policies: Vec::new(),
-        auto_consumables: false,
-        pinned_program: None,
-    }
 }
 
 fn apply_gear_choices(
@@ -255,7 +118,7 @@ fn assert_preset_solve_clean<'a>(
         "{label} infeasible tier"
     );
     assert!(
-        lim.elapsed_dps + 1.0 >= std.elapsed_dps && std.elapsed_dps + 1.0 >= easy.elapsed_dps,
+        lim.elapsed_dps >= std.elapsed_dps && std.elapsed_dps >= easy.elapsed_dps,
         "{label} non-monotonic DPS: easy={}, std={}, lim={}",
         easy.elapsed_dps,
         std.elapsed_dps,
@@ -271,6 +134,20 @@ fn assert_preset_solve_clean<'a>(
         std.elapsed_dps
     );
     for tier_rep in [easy, std, lim] {
+        if let Some(slot) = base_squad
+            .iter()
+            .position(|s| op_slug_from_id(&s.operator_id) == "arcane")
+        {
+            let last_ult = tier_rep.cues.iter().rfind(|cue| {
+                cue.slot as usize == slot && cue.action == InstructionActionKind::Ultimate
+            });
+            assert_eq!(
+                last_ult.map(|cue| cue.form_id.as_str()),
+                Some("ult_p2"),
+                "{label} {:?} must complete Arcane's Ultimate",
+                tier_rep.tier,
+            );
+        }
         let hits = &tier_rep.multi_lane.hits;
         let traced: f64 = hits.iter().map(|h| h.damage).sum();
         assert!(
@@ -313,7 +190,43 @@ fn assert_preset_solve_clean<'a>(
         let pans = combat::compute_panels(&ComputePanelsRequest {
             squad: apply_gear_choices(base_squad, &tier_rep.squad_loadout),
         });
-        for p in pans.panels.iter().flatten() {
+        assert_eq!(tier_rep.squad_loadout.len(), base_squad.len(), "{label}");
+        assert_eq!(tier_rep.mastery_by_slot.len(), base_squad.len(), "{label}");
+        for (idx, input) in base_squad.iter().enumerate() {
+            let gear = &tier_rep.squad_loadout[idx];
+            assert_eq!(gear.slot as usize, idx, "{label}");
+            assert_eq!(gear.operator_id, input.operator_id, "{label}");
+            assert_eq!(
+                cat().raw.weapons[&gear.weapon_id].weapon_type,
+                cat().raw.operators[&input.operator_id].weapon_type,
+                "{label}"
+            );
+            for (pos, id) in gear.equip_ids.iter().enumerate() {
+                assert!(
+                    cat().equips_by_part[pos.min(2)].contains(&cat().equip_idx_by_id[id]),
+                    "{label} invalid equip {id}"
+                );
+            }
+            let mastery = &tier_rep.mastery_by_slot[idx];
+            assert_eq!(mastery.slot as usize, idx, "{label}");
+            assert_eq!(mastery.operator_id, input.operator_id, "{label}");
+            assert!(
+                mastery.full_m3_team_gain_pct.is_finite() && mastery.full_m3_team_gain_pct >= 0.0,
+                "{label}"
+            );
+            for skill in &mastery.skills {
+                let group = mastery
+                    .tier_groups
+                    .iter()
+                    .position(|g| g.contains(&skill.skill_slot));
+                assert_eq!(
+                    skill.rank as usize,
+                    group.map_or(0, |g| (g + 1).min(3)),
+                    "{label}"
+                );
+                assert_eq!(skill.tier == MasteryTier::Defer, group.is_none(), "{label}");
+            }
+            let p = pans.panels[idx].as_ref().expect("valid preset panel");
             assert_ne!(
                 p.active_suit_id.as_deref(),
                 Some("suit_generaltype"),
@@ -555,6 +468,121 @@ fn solve_non_featured_group(prefixes: &[&str]) -> BTreeMap<String, PresetSnapsho
     snaps
 }
 
+// The five-Combo rotation is sensitive to the cooldown at skill level 9.
+// Keep that matchup fixed when testing mastery independently of rotation search.
+#[test]
+fn last_rite_combo_mastery_on_a_tight_cooldown() {
+    use InstructionActionKind::{Battle, Combo, Plunge, Ultimate};
+    let mut req = build_preset_req(preset_by_id("cryst_si_last_rite"), GearScope::KeepWeapons);
+    let equipment = [
+        [
+            "item_equip_t4_parts_wuling01_body_02",
+            "item_equip_t4_suit_atk02_hand_03",
+            "item_equip_t4_suit_atk02_edc_06",
+            "item_equip_t4_suit_atk02_edc_06",
+        ],
+        [
+            "item_equip_t4_suit_burst01_body_03",
+            "item_equip_t4_suit_burst01_hand_01",
+            "item_equip_t4_suit_burst01_edc_01",
+            "item_equip_t4_suit_heal01_edc_03",
+        ],
+        [
+            "item_equip_t4_suit_attri01_body_05",
+            "item_equip_t4_suit_criti01_hand_01",
+            "item_equip_t4_suit_attri01_edc_07",
+            "item_equip_t4_suit_attri01_edc_07",
+        ],
+        [
+            "item_equip_t4_suit_usp02_body_01",
+            "item_equip_t4_suit_crush_fracture_hand_01",
+            "item_equip_t4_suit_usp02_edc_04",
+            "item_equip_t4_suit_usp02_edc_04",
+        ],
+    ];
+    for (slot, items) in req.squad.iter_mut().zip(equipment) {
+        slot.equip_ids = items.map(str::to_owned);
+    }
+    let charge = [
+        (0, Battle),
+        (3, Combo),
+        (2, Combo),
+        (2, Battle),
+        (1, Combo),
+        (0, Combo),
+        (1, Battle),
+        (2, Battle),
+        (2, Combo),
+        (1, Battle),
+        (1, Combo),
+    ];
+    let payoff = [
+        (3, Ultimate),
+        (1, Combo),
+        (2, Ultimate),
+        (0, Ultimate),
+        (2, Combo),
+        (1, Plunge),
+        (2, Battle),
+        (3, Combo),
+        (2, Battle),
+        (1, Ultimate),
+        (1, Combo),
+        (0, Combo),
+        (3, Ultimate),
+    ];
+    let mut program = Vec::new();
+    for (round, steps) in [(1, &charge[..]), (2, &charge[..10]), (0, &payoff[..])] {
+        for (i, &(slot, action)) in steps.iter().enumerate() {
+            let after_strike = round == 0 && i == 4;
+            program.push(ProgramInstruction {
+                slot,
+                operator_id: req.squad[slot as usize].operator_id.clone(),
+                action,
+                form_id: match action {
+                    Plunge => Some("plunge".into()),
+                    Ultimate if i == payoff.len() - 1 => Some("ult_p2".into()),
+                    _ => None,
+                },
+                cue: if after_strike {
+                    CueConditionKind::AfterFinalStrike
+                } else {
+                    CueConditionKind::OnReady
+                },
+                cue_value: u8::from(after_strike),
+                hold_kind: None,
+                hold_ms: None,
+                section: if round == 0 {
+                    SectionKind::BurstPayoff
+                } else {
+                    SectionKind::ChargeLoop
+                },
+                loop_round: round,
+            });
+        }
+    }
+    let report = combat::replay(&CombatReplayRequest {
+        tier: Some(TierKey::Standard),
+        resolved_roles: None,
+        squad: req.squad,
+        target: req.target,
+        scenario: req.scenario,
+        timed_seconds: req.timed_seconds,
+        main_control_operator_id: OperatorId::LastRite.as_char_id().into(),
+        program,
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    assert!(report.feasible);
+    let [attack, _, combo, _] = &report.mastery_by_slot[1].skills;
+    assert_eq!(combo.casts, 5);
+    assert!(combo.team_dps_gain_pct > attack.team_dps_gain_pct);
+    assert!(attack.team_dps_gain_pct > 0.0);
+    assert_eq!(combo.tier, MasteryTier::Primary);
+    assert_eq!(attack.tier, MasteryTier::Secondary);
+}
+
 #[test]
 fn test_presets_featured_keep_weapons() {
     let mut saw_equal_priority_tie = false;
@@ -566,10 +594,7 @@ fn test_presets_featured_keep_weapons() {
         let (easy, std, _lim) = assert_preset_solve_clean(&req.squad, &resp, &preset.id);
         snaps.insert(preset.id.clone(), build_preset_snapshot(&req.squad, &resp));
 
-        assert_eq!(std.mastery_by_slot.len(), 4);
         for m in &std.mastery_by_slot {
-            assert_eq!(m.skills.len(), 4);
-            assert!(m.full_m3_team_gain_pct >= 0.0);
             for group in m.tier_groups.iter().filter(|g| g.len() > 1) {
                 saw_equal_priority_tie = true;
                 let priority = |slot| {
@@ -613,12 +638,33 @@ fn test_presets_featured_keep_weapons() {
                     .find(|m| m.operator_id == OperatorId::LastRite.as_char_id())
                     .unwrap();
                 if std.main_control_operator_id == OperatorId::LastRite.as_char_id() {
-                    assert!(
-                        lr_m.tier_groups[0].contains(&SkillSlotKey::Attack)
-                            && lr_m.tier_groups[0].contains(&SkillSlotKey::Combo),
-                        "expected Attack and Combo in top mastery tier when Last Rite is main control, got {:?}",
-                        lr_m.tier_groups[0]
-                    );
+                    // The optimized program can trade a Combo for additional attack chains.
+                    // Check both mastery gains against the same equipment and presses.
+                    for i in [0, 2] {
+                        let mut squad = apply_gear_choices(&req.squad, &std.squad_loadout);
+                        squad[lr_m.slot as usize].skill_levels[i] = 9;
+                        let drop = combat::replay(&CombatReplayRequest {
+                            tier: Some(std.tier),
+                            resolved_roles: Some(
+                                std.resolved_roles.iter().map(|r| r.resolved).collect(),
+                            ),
+                            squad,
+                            target: req.target.clone(),
+                            scenario: req.scenario,
+                            timed_seconds: req.timed_seconds,
+                            main_control_operator_id: std.main_control_operator_id.clone(),
+                            program: std.program.clone(),
+                            benchmark_program: None,
+                        })
+                        .report
+                        .unwrap();
+                        assert!(drop.feasible);
+                        let gain = (std.elapsed_dps / drop.elapsed_dps - 1.0) * 100.0;
+                        assert!(
+                            gain > 0.0 && (gain - lr_m.skills[i].team_dps_gain_pct).abs() < 1e-6
+                        );
+                    }
+                    assert_eq!(lr_m.skills[2].tier, MasteryTier::Primary);
                 } else {
                     assert!(
                         lr_m.tier_groups[0].contains(&SkillSlotKey::Combo)
@@ -758,6 +804,46 @@ fn test_presets_non_featured_physical_and_hybrid() {
 }
 
 #[test]
+fn yinlei_scales_the_next_crush() {
+    // The searched squad can spend the buff on a different Crush first.
+    // Isolate the two stacks from launch and the enhanced Battle.
+    use InstructionActionKind::{Battle, Combo, Ultimate};
+    let operator = OperatorId::ArgentFlow;
+    let program = [
+        (Battle, None),
+        (Combo, None),
+        (Battle, Some("argent_flow_benting")),
+        (Ultimate, None),
+    ]
+    .map(|(action, form)| ProgramInstruction {
+        slot: 0,
+        operator_id: operator.as_char_id().into(),
+        action,
+        form_id: form.map(str::to_owned),
+        cue: CueConditionKind::OnReady,
+        cue_value: 0,
+        hold_kind: None,
+        hold_ms: None,
+        section: SectionKind::BurstPayoff,
+        loop_round: 0,
+    });
+    let report = replay_for_target(
+        &[mk_slot(operator, RoleIntent::PrimaryCore, None)],
+        operator,
+        ScenarioMode::HotBurst,
+        1,
+        &program,
+    );
+    assert!(report.feasible, "{:?}", report.issues);
+    let crush = report.cues[3].reaction_breakdown.as_ref().unwrap();
+    assert_eq!(crush.hit_key, "reaction_crush");
+    assert!(
+        (crush.skill_multiplier - 4.5 * 1.2).abs() < 1e-4,
+        "{crush:?}"
+    );
+}
+
+#[test]
 fn test_offmeta_phys_and_rossi() {
     let (_req, resp) = solve_offmeta(
         "argent_flow+chen_qianyu+mifu+pogranichnik",
@@ -808,32 +894,11 @@ fn test_offmeta_phys_and_rossi() {
             );
         }
     }
-    let yinlei_crush = std
-        .multi_lane
-        .hits
-        .iter()
-        .find(|h| h.hit_key == "argent_flow_yinlei_crush" && h.damage > 0.0)
-        .unwrap();
-    let crush_cue = std
-        .cues
-        .iter()
-        .find(|c| {
-            Some(c.program_index) == yinlei_crush.program_index
-                && c.reaction_breakdown
-                    .as_ref()
-                    .is_some_and(|rb| rb.hit_key == "reaction_crush")
-        })
-        .unwrap();
-    let mult = crush_cue
-        .reaction_breakdown
-        .as_ref()
-        .unwrap()
-        .skill_multiplier;
     assert!(
-        ![3.0, 4.5, 6.0, 7.5]
+        std.multi_lane
+            .hits
             .iter()
-            .any(|unscaled| (mult - unscaled).abs() < 1e-4),
-        "expected scaled 1.2x yinlei crush multiplier, got {mult}"
+            .any(|hit| { hit.hit_key == "argent_flow_yinlei_crush" && hit.damage > 0.0 })
     );
 
     let (_r2, rossi_resp) = solve_offmeta(
@@ -1398,9 +1463,9 @@ fn test_openers_mastery_and_architectural_invariants() {
         ProgramInstruction {
             slot: 3,
             operator_id: OperatorId::Arcane.as_char_id().to_string(),
-            action: InstructionActionKind::UltimateP2,
-            form_id: None,
-            cue: CueConditionKind::AfterP2Open,
+            action: InstructionActionKind::Ultimate,
+            form_id: Some("ult_p2".into()),
+            cue: CueConditionKind::OnReady,
             cue_value: 0,
             hold_kind: None,
             hold_ms: None,

@@ -1,4 +1,4 @@
-use crate::combat::engine::observers::SimObservers;
+use crate::combat::engine::observers::{HitEventKind, SimEvent, SimSink};
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
 use crate::combat::equipment::GearPostHitCritCtx;
 use crate::combat::equipment::hooks::{
@@ -6,7 +6,7 @@ use crate::combat::equipment::hooks::{
 };
 use crate::combat::operators::{CombatFact, HitOrder, HitSkillKind};
 
-use super::breakdown::{HitTraceContext, record_fixed_true_damage_trace, record_hit_trace};
+use super::breakdown::{HitTraceContext, record_hit};
 use super::zones::accumulate_hit_zones;
 
 const MAX_RESISTANCE: f64 = 90.0;
@@ -89,14 +89,14 @@ pub enum DamageKind {
     Arts,
 }
 
-pub fn deal_hit_damage(
+pub fn deal_hit_damage<S: SimSink>(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     hit: &HitOrder,
     kind: DamageKind,
     pending_facts: &mut crate::combat::operators::FactList,
-    observers: &mut SimObservers<'_>,
+    sink: &mut S,
 ) -> f64 {
     if hit.mult <= 0.0 && hit.flat_damage <= 0.0 {
         if hit.poise > 0.0 {
@@ -138,10 +138,15 @@ pub fn deal_hit_damage(
     let hit_elem = hit.elem;
     let is_spell = hit_elem.is_spell();
     let is_reaction = kind != DamageKind::Direct;
-    let trace_enabled = observers.trace_enabled();
-
-    let (zones, mut zone_trace) =
-        accumulate_hit_zones(world, slot_idx, squad, hit, is_reaction, trace_enabled);
+    let (zones, mut zone_trace) = accumulate_hit_zones(
+        world,
+        slot_idx,
+        squad,
+        hit,
+        is_reaction,
+        S::ENABLED,
+        sink.wants_hud_snapshots(),
+    );
 
     if zones.amp > 0.0
         && matches!(
@@ -211,7 +216,7 @@ pub fn deal_hit_damage(
                 pool.accumulated += seg_dmg * pool.rate;
             }
         }
-        if trace_enabled {
+        if S::ENABLED {
             for pool in &world.target.damage_pools {
                 if pool.expires_combat_ms > now
                     && !zone_trace.active_coverages.iter().any(|x| x == pool.key)
@@ -246,7 +251,7 @@ pub fn deal_hit_damage(
                 cold: world.target.primary.active_inflict_elem()
                     == Some(crate::combat::api::Elem::Cryst),
             },
-            observers.trace_mut(),
+            sink,
         );
     }
     // Apply crit stacks after damage.
@@ -255,7 +260,8 @@ pub fn deal_hit_damage(
     }
 
     // Optional first-order partial derivatives for gear adaptation (skipped on beam hot path!)
-    if let Some(sens_arr) = observers.sensitivity.as_deref_mut()
+    if S::SENSITIVITY
+        && let Some(sens_arr) = sink.sensitivity_mut()
         && let Some(sens) = sens_arr.get_mut(slot_idx)
     {
         let active_pool_rate: f64 = world
@@ -312,12 +318,12 @@ pub fn deal_hit_damage(
         world.active_slots_mut()[slot_idx].stats.direct_damage += total_expected;
     }
 
-    if let Some(trace_sink) = observers.trace_mut() {
+    if S::ENABLED {
         let avg_wb = wb_sum / (hits as f64);
         let ctx = HitTraceContext {
             hit,
             slot_static,
-            slot_u8,
+            kind,
             is_reaction,
             now,
             elapsed_now,
@@ -337,19 +343,24 @@ pub fn deal_hit_damage(
             eff_res,
             total_expected,
         };
-        record_hit_trace(trace_sink, &ctx, zone_trace);
+        record_hit(
+            sink,
+            &ctx,
+            zone_trace,
+            sink.source().press_slot.map(|s| world.formation_slot(s)),
+        );
     }
 
     total_expected
 }
 
-pub fn settle_fixed_true_damage(
+pub fn settle_fixed_true_damage<S: SimSink>(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     order: FixedTrueDamageOrder,
     pending_facts: &mut crate::combat::operators::FactList,
-    observers: &mut SimObservers<'_>,
+    sink: &mut S,
 ) -> f64 {
     if order.poise > 0.0 {
         apply_poise_and_check_stagger(world, slot_idx as u8, squad, order.poise, pending_facts);
@@ -361,15 +372,23 @@ pub fn settle_fixed_true_damage(
     world.total_damage += order.amount;
     world.active_slots_mut()[slot_idx].stats.true_damage += order.amount;
 
-    if let Some(trace_sink) = observers.trace_mut() {
-        record_fixed_true_damage_trace(
-            world,
-            trace_sink,
-            slot_idx,
-            &squad[slot_idx],
-            order.amount,
-            order.hit_key,
-        );
+    if S::ENABLED {
+        let source = sink.source();
+        sink.emit(SimEvent::HitDealt {
+            program_index: source.program_index,
+            press_slot: source.press_slot.map(|s| world.formation_slot(s)),
+            slot: squad[slot_idx].slot,
+            target_index: 0,
+            hit_key: order.hit_key,
+            elem: squad[slot_idx].panel.report.element,
+            kind: HitEventKind::FixedTrue,
+            is_anchor_hit: false,
+            is_final_strike: false,
+            clock: world.clock,
+            damage: order.amount,
+            active_coverages: Vec::new(),
+            breakdown_idx: None,
+        });
     }
 
     order.amount

@@ -2,39 +2,21 @@ use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget,
-    CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StanceMetadata, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
-    hash_remain_bucket,
+    CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, FormId, HitOrder,
+    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
+    OperatorKit, ScopedEffectEmitter, StanceMetadata, StartView, StateTags, TargetScope,
+    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
-#[derive(Debug, PartialEq, Eq, Hash, Default)]
+const FORM_BATTLE_FREE: FormId = FormId::DERIVED_0;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    sword_expiries: Box<[u64; 9]>,
+    sword_expiries: [u32; 9],
     first_battle_done: bool,
     heal_ready_ms: u64,
     pub ult_expires_ms: u64,
     pub free_battle_ready: bool,
-}
-
-impl Clone for State {
-    fn clone(&self) -> Self {
-        Self {
-            sword_expiries: self.sword_expiries.clone(),
-            first_battle_done: self.first_battle_done,
-            heal_ready_ms: self.heal_ready_ms,
-            ult_expires_ms: self.ult_expires_ms,
-            free_battle_ready: self.free_battle_ready,
-        }
-    }
-
-    fn clone_from(&mut self, source: &Self) {
-        *self.sword_expiries = *source.sword_expiries;
-        self.first_battle_done = source.first_battle_done;
-        self.heal_ready_ms = source.heal_ready_ms;
-        self.ult_expires_ms = source.ult_expires_ms;
-        self.free_battle_ready = source.free_battle_ready;
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -82,6 +64,7 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::ZhuangFangyi;
+    const DERIVED_FORMS: &'static [(FormId, &'static str)] = &[(FORM_BATTLE_FREE, "battle_free")];
     type State = State;
     type Cue = Cue;
 
@@ -180,16 +163,22 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn active_enhanced_stance(
-        &self,
-        state: &Self::State,
-        now_ms: u64,
-    ) -> Option<(&'static str, u64, bool)> {
-        (state.ult_expires_ms > now_ms).then_some((
-            "zhuang_fangyi_ult",
-            state.ult_expires_ms,
-            false,
-        ))
+    fn state_tags(&self, state: &Self::State, now_ms: u64) -> StateTags {
+        if self.active_stance_until_ms(state, now_ms).is_some() {
+            StateTags::ENHANCED_BASIC
+        } else {
+            StateTags::empty()
+        }
+    }
+
+    fn active_stance_until_ms(&self, state: &Self::State, now_ms: u64) -> Option<u64> {
+        (state.ult_expires_ms > now_ms).then_some(state.ult_expires_ms)
+    }
+
+    fn stance_block_key(&self, state: &Self::State, now_ms: u64) -> Option<&'static str> {
+        self.state_tags(state, now_ms)
+            .contains(StateTags::ENHANCED_BASIC)
+            .then_some("zhuang_fangyi_ult")
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
@@ -204,8 +193,8 @@ impl OperatorKit for Kit {
     ) {
         use std::hash::Hash;
         for &end in state.sword_expiries.iter() {
-            if end > now_ms {
-                hash_remain_bucket(end, now_ms, hasher);
+            if u64::from(end) > now_ms {
+                hash_remain_bucket(u64::from(end), now_ms, hasher);
             }
         }
         hash_remain_bucket(state.heal_ready_ms, now_ms, hasher);
@@ -223,52 +212,27 @@ impl OperatorKit for Kit {
         let in_ult = state.ult_expires_ms > view.combat_ms;
         let is_free = in_ult && state.free_battle_ready;
         let cost = if is_free { 0 } else { 100_000 };
-        let mut battle = MoveDescriptor::battle(
-            if is_free { "battle_free" } else { "battle" },
-            if is_free {
-                "zhuang_fangyi_battle_free"
-            } else if in_ult {
-                "zhuang_fangyi_battle_ult"
-            } else {
-                "battle"
-            },
+        let mut battle = MoveEntry::battle(
             cost,
             0,
             920,
             Cue::BattleSwords(is_free),
-            view.sp_block(cost),
+            view.sp_block(i64::from(cost)),
         );
-        if in_ult {
-            battle.icon_kind = "battle_sub1";
-        }
         if is_free {
-            battle.cue_hint_key = "free_forge_3_swords";
-            battle.followup_parent_action = Some(crate::combat::api::InstructionActionKind::Ultimate);
-            battle.followup_window = Some((
-                "zhuang_fangyi_ult",
-                Some((state.ult_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
-            ));
-        } else if view.target_conduct_level > 0 {
-            battle.cue_hint_key = "consume_conduct_forge";
-            battle.visual_tag = "conduct";
-            battle.elem_hint = Some(Elem::Pulse);
-        } else {
-            battle.cue_hint_key = "summon_sword_lightning";
+            battle = battle.with_form(FORM_BATTLE_FREE);
         }
+
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::FinalStrikePulseInflict, 1);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             260,
             720,
             Cue::ComboConvert,
             combo_block,
-        );
-        combo.cue_hint_key = "lightning_energy";
-        out.push(combo);
+        ));
 
         let ult_block = if in_ult {
             Some(MoveBlock::AlreadyInStance {
@@ -277,23 +241,67 @@ impl OperatorKit for Kit {
         } else {
             view.ult_block()
         };
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let mut ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1450,
             550,
             [(180, Cue::UltEnterForm)],
             ult_block,
         );
-        ult.cue_hint_key = "zhuang_enhanced_stance";
-        ult.opens_enhanced_stance = Some(StanceMetadata {
-            stance_key: "zhuang_fangyi_ult",
-            duration_combat_ms: self.ult_dur_ms as u32,
-            takes_forced_control: false,
-            has_auto_finisher: false,
-        });
+        ult.mv.open_stance(false);
         out.push(ult);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FORM_BATTLE_FREE => MovePresentation {
+                followup_parent_action: Some(crate::combat::api::InstructionActionKind::Ultimate),
+                window_remain_ms: Some((state.ult_expires_ms.saturating_sub(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                followup_window_key: Some("zhuang_fangyi_ult"),
+                ..MovePresentation::new(
+                    "zhuang_fangyi_battle_free",
+                    "battle_sub1",
+                    "free_forge_3_swords",
+                )
+            },
+            FormId::BATTLE => {
+                let in_ult = state.ult_expires_ms > view.combat_ms;
+                let conduct = view.target_conduct_level > 0;
+                MovePresentation {
+                    visual_tag: if conduct { "conduct" } else { "" },
+                    elem_hint: conduct.then_some(Elem::Pulse),
+                    ..MovePresentation::new(
+                        if in_ult {
+                            "zhuang_fangyi_battle_ult"
+                        } else {
+                            "battle"
+                        },
+                        if in_ult { "battle_sub1" } else { "battle" },
+                        if conduct {
+                            "consume_conduct_forge"
+                        } else {
+                            "summon_sword_lightning"
+                        },
+                    )
+                }
+            }
+            FormId::COMBO => MovePresentation::combo("lightning_energy"),
+            FormId::ULTIMATE => MovePresentation {
+                opens_enhanced_stance_meta: Some(StanceMetadata {
+                    stance_key: "zhuang_fangyi_ult",
+                    duration_combat_ms: self.ult_dur_ms as u32,
+                    takes_forced_control: false,
+                    has_auto_finisher: false,
+                }),
+                ..MovePresentation::ultimate("zhuang_enhanced_stance")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(
@@ -345,15 +353,17 @@ impl OperatorKit for Kit {
                 for end in state
                     .sword_expiries
                     .iter_mut()
-                    .filter(|end| **end <= view.combat_ms)
+                    .filter(|end| u64::from(**end) <= view.combat_ms)
                     .take(generated + extra)
                 {
-                    *end = view.combat_ms + self.sword_ms;
+                    *end = u32::try_from(view.combat_ms.saturating_add(self.sword_ms))
+                        .unwrap_or(u32::MAX);
                 }
                 // Oldest swords strike first. A sword may expire during the windup.
                 state.sword_expiries.sort_unstable();
                 let count = state.sword_expiries.iter().fold(0u8, |index, &end| {
-                    index + u8::from(end > view.combat_ms + lightning_windup_delay(index))
+                    index
+                        + u8::from(u64::from(end) > view.combat_ms + lightning_windup_delay(index))
                 });
                 for index in 0..count {
                     fx.schedule_cue(
@@ -559,7 +569,10 @@ impl OperatorKit for Kit {
 
 impl State {
     fn count(&self, now: u64) -> u8 {
-        self.sword_expiries.iter().filter(|&&end| end > now).count() as u8
+        self.sword_expiries
+            .iter()
+            .filter(|&&end| u64::from(end) > now)
+            .count() as u8
     }
 }
 

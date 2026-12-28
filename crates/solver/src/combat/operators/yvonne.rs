@@ -2,10 +2,10 @@ use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget,
-    CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StanceMetadata, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
-    hash_remain_bucket,
+    CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, FormId, HitOrder,
+    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
+    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StanceMetadata, StartView, StateTags,
+    TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -141,6 +141,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PrimaryCore
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::MULTI_TARGET
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::FinalStrikeFrozenTarget
     }
@@ -161,24 +165,25 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn blocks_plunge(&self, state: &Self::State, now_ms: u64) -> bool {
-        state.shooter_expires_ms > now_ms
+    fn state_tags(&self, state: &Self::State, now_ms: u64) -> StateTags {
+        if self.active_stance_until_ms(state, now_ms).is_some() {
+            StateTags::ENHANCED_BASIC
+                | StateTags::LOCK_SWITCH
+                | StateTags::LOCK_GROUND_MOVE
+                | StateTags::LOCK_PLUNGE
+        } else {
+            StateTags::empty()
+        }
     }
 
-    fn blocks_ground_footwork(&self, state: &Self::State, now_ms: u64) -> Option<&'static str> {
-        (state.shooter_expires_ms > now_ms).then_some("yvonne_ult")
+    fn active_stance_until_ms(&self, state: &Self::State, now_ms: u64) -> Option<u64> {
+        (state.shooter_expires_ms > now_ms).then_some(state.shooter_expires_ms)
     }
 
-    fn active_enhanced_stance(
-        &self,
-        state: &Self::State,
-        now_ms: u64,
-    ) -> Option<(&'static str, u64, bool)> {
-        (state.shooter_expires_ms > now_ms).then_some((
-            "yvonne_ult",
-            state.shooter_expires_ms,
-            true,
-        ))
+    fn stance_block_key(&self, state: &Self::State, now_ms: u64) -> Option<&'static str> {
+        self.state_tags(state, now_ms)
+            .contains(StateTags::ENHANCED_BASIC)
+            .then_some("yvonne_ult")
     }
 
     fn initial_state(&self, _start: StartView) -> Self::State {
@@ -204,67 +209,82 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let in_ult = state.shooter_expires_ms > view.combat_ms;
-        let can_freeze = matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
-            && view.target_inflict_stacks > 0;
+
         let battle_block = if in_ult {
             Some(MoveBlock::AlreadyInStance { key: "yvonne_ult" })
         } else {
             view.sp_block(100_000)
         };
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        out.push(MoveEntry::battle(
             100_000,
             320,
             880,
             Cue::BattleBomb,
             battle_block,
-        );
-        if can_freeze {
-            battle.cue_hint_key = "consume_cryst_freeze_energy";
-            battle.visual_tag = "frozen";
-            battle.elem_hint = Some(Elem::Cryst);
-        }
-        out.push(battle);
+        ));
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::FinalStrikeFrozenTarget, 1);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             260,
             740,
             Cue::ComboDeviceTick(1),
             combo_block,
-        );
-        combo.cue_hint_key = "gather_freeze_energy";
-        combo.visual_tag = "frozen";
-        combo.elem_hint = Some(Elem::Cryst);
-        out.push(combo);
+        ));
 
         let ult_block = if in_ult {
             Some(MoveBlock::AlreadyInStance { key: "yvonne_ult" })
         } else {
             view.ult_block()
         };
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        let mut ult = MoveEntry::ultimate(
             self.ult_cd_ms,
             1400,
             500,
             [(160, Cue::UltEnterShooter)],
             ult_block,
         );
-        ult.can_off_field = false;
-        ult.cue_hint_key = "enhanced_normal_burst";
-        ult.opens_enhanced_stance = Some(StanceMetadata {
-            stance_key: "yvonne_ult",
-            duration_combat_ms: self.ult_dur_ms as u32,
-            takes_forced_control: true,
-            has_auto_finisher: true,
-        });
+        ult.mv.tags.remove(StateTags::ALLOW_OFF_FIELD);
+        ult.mv.open_stance(true);
         out.push(ult);
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        let can_freeze = matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
+            && view.target_inflict_stacks > 0;
+        match form {
+            FormId::BATTLE => {
+                if can_freeze {
+                    MovePresentation {
+                        visual_tag: "frozen",
+                        elem_hint: Some(Elem::Cryst),
+                        ..MovePresentation::battle("consume_cryst_freeze_energy")
+                    }
+                } else {
+                    MovePresentation::battle("spend_1_sp")
+                }
+            }
+            FormId::COMBO => MovePresentation {
+                visual_tag: "frozen",
+                elem_hint: Some(Elem::Cryst),
+                ..MovePresentation::combo("gather_freeze_energy")
+            },
+            FormId::ULTIMATE => MovePresentation {
+                opens_enhanced_stance_meta: Some(StanceMetadata {
+                    stance_key: "yvonne_ult",
+                    duration_combat_ms: self.ult_dur_ms as u32,
+                    takes_forced_control: true,
+                    has_auto_finisher: true,
+                }),
+                ..MovePresentation::ultimate("enhanced_normal_burst")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

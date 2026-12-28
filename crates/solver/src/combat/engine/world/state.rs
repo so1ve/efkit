@@ -4,8 +4,9 @@ use crate::combat::engine::clock::DualClock;
 use crate::combat::equipment::{SuitLocalState, WeaponLocalState};
 use crate::combat::operators::{
     ArtsAnomalyKind, EnergySourceTag, FinalStrikeCapability, HitSkillKind, LocalStateEnum,
-    StartView, TargetAttachment, TargetAuraView, WorldView,
+    StartView, StateTags, TargetAttachment, TargetAuraView, WorldView,
 };
+use smallvec::{Array, SmallVec};
 
 use super::buffs::{
     ActiveFieldInstance, BuffEntry, CastContext, ComboOpportunityInstance, DamagePoolInstance,
@@ -13,6 +14,15 @@ use super::buffs::{
 };
 use super::static_squad::SquadSlotStatic;
 use super::{COLD_START_SP_MILLI, MAX_SP_MILLI, NATURAL_SP_PER_COMBAT_MS};
+
+// Copy the live prefix in bulk and reuse any existing spill capacity.
+fn copy_items<A: Array>(dest: &mut SmallVec<A>, source: &[A::Item])
+where
+    A::Item: Copy,
+{
+    dest.clear();
+    dest.extend_from_slice(source);
+}
 
 fn clone_optional_box<T: Copy>(dest: &mut Option<Box<T>>, source: &Option<Box<T>>) {
     if let (Some(dest), Some(source)) = (dest.as_deref_mut(), source.as_deref()) {
@@ -44,12 +54,12 @@ impl SpendIntervalAcc {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct CompletedSpendInterval {
     pub blocked: bool,
     pub cast_number: u8,
     pub acc: SpendIntervalAcc,
-    pub ult_cost_milli: i64,
+    pub ult_cost_milli: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -86,7 +96,7 @@ pub struct SlotWorldState {
     pub ult_cd_until_ms: u64,
     pub actor_busy_until_ms: u64,
     pub spend_acc: SpendIntervalAcc,
-    pub ult_intervals: Vec<CompletedSpendInterval>,
+    pub ult_intervals: SmallVec<[CompletedSpendInterval; 4]>,
     pub combo_hit_pending: bool,
     pub active_cast_kind: Option<HitSkillKind>,
     pub weapon_rt: WeaponLocalState,
@@ -107,7 +117,7 @@ impl Clone for SlotWorldState {
             ult_cd_until_ms: self.ult_cd_until_ms,
             actor_busy_until_ms: self.actor_busy_until_ms,
             spend_acc: self.spend_acc,
-            ult_intervals: self.ult_intervals.clone(),
+            ult_intervals: SmallVec::from_slice(&self.ult_intervals),
             combo_hit_pending: self.combo_hit_pending,
             active_cast_kind: self.active_cast_kind,
             weapon_rt: self.weapon_rt,
@@ -127,7 +137,7 @@ impl Clone for SlotWorldState {
         self.ult_cd_until_ms = source.ult_cd_until_ms;
         self.actor_busy_until_ms = source.actor_busy_until_ms;
         self.spend_acc = source.spend_acc;
-        self.ult_intervals.clone_from(&source.ult_intervals);
+        copy_items(&mut self.ult_intervals, &source.ult_intervals);
         self.combo_hit_pending = source.combo_hit_pending;
         self.active_cast_kind = source.active_cast_kind;
         self.weapon_rt = source.weapon_rt;
@@ -149,7 +159,7 @@ impl SlotWorldState {
             ult_cd_until_ms: 0,
             actor_busy_until_ms: 0,
             spend_acc: SpendIntervalAcc::default(),
-            ult_intervals: Vec::new(),
+            ult_intervals: SmallVec::new(),
             combo_hit_pending: false,
             active_cast_kind: None,
             weapon_rt: WeaponLocalState::default(),
@@ -344,7 +354,7 @@ pub struct TargetWorldState {
     // Single-target simulations never need secondary target auras.
     pub secondary: Option<Box<[TargetAuraState; 3]>>,
     pub break_stacks: u8,
-    pub burning: Option<Box<Burning>>,
+    pub burning: Option<Burning>,
     pub conduct_vuln: f64,
     pub corrupt_started_ms: u64,
     pub corrupt_initial: f64,
@@ -357,9 +367,9 @@ pub struct TargetWorldState {
     pub weaken_until_ms: u64,
     pub airborne_until_ms: u64,
     pub immobilized_until_ms: u64,
-    pub slowed_until_ms: Option<Box<[u64; 4]>>,
-    pub attachments: Vec<TargetAttachment>,
-    pub damage_pools: Vec<DamagePoolInstance>,
+    pub slowed_until_ms: [u32; 4],
+    pub attachments: SmallVec<[TargetAttachment; 3]>,
+    pub damage_pools: SmallVec<[DamagePoolInstance; 2]>,
 }
 
 impl Clone for TargetWorldState {
@@ -377,7 +387,7 @@ impl Clone for TargetWorldState {
             primary: self.primary,
             secondary: self.secondary.clone(),
             break_stacks: self.break_stacks,
-            burning: self.burning.clone(),
+            burning: self.burning,
             conduct_vuln: self.conduct_vuln,
             corrupt_started_ms: self.corrupt_started_ms,
             corrupt_initial: self.corrupt_initial,
@@ -390,9 +400,9 @@ impl Clone for TargetWorldState {
             weaken_until_ms: self.weaken_until_ms,
             airborne_until_ms: self.airborne_until_ms,
             immobilized_until_ms: self.immobilized_until_ms,
-            slowed_until_ms: self.slowed_until_ms.clone(),
-            attachments: self.attachments.clone(),
-            damage_pools: self.damage_pools.clone(),
+            slowed_until_ms: self.slowed_until_ms,
+            attachments: SmallVec::from_slice(&self.attachments),
+            damage_pools: SmallVec::from_slice(&self.damage_pools),
         }
     }
 
@@ -409,7 +419,7 @@ impl Clone for TargetWorldState {
         self.primary = source.primary;
         clone_optional_box(&mut self.secondary, &source.secondary);
         self.break_stacks = source.break_stacks;
-        clone_optional_box(&mut self.burning, &source.burning);
+        self.burning = source.burning;
         self.conduct_vuln = source.conduct_vuln;
         self.corrupt_started_ms = source.corrupt_started_ms;
         self.corrupt_initial = source.corrupt_initial;
@@ -422,9 +432,9 @@ impl Clone for TargetWorldState {
         self.weaken_until_ms = source.weaken_until_ms;
         self.airborne_until_ms = source.airborne_until_ms;
         self.immobilized_until_ms = source.immobilized_until_ms;
-        clone_optional_box(&mut self.slowed_until_ms, &source.slowed_until_ms);
-        self.attachments.clone_from(&source.attachments);
-        self.damage_pools.clone_from(&source.damage_pools);
+        self.slowed_until_ms = source.slowed_until_ms;
+        copy_items(&mut self.attachments, &source.attachments);
+        copy_items(&mut self.damage_pools, &source.damage_pools);
     }
 }
 
@@ -502,12 +512,12 @@ pub struct WorldState {
     slots: [SlotWorldState; 4],
     slot_count: u8,
     pub next_combo_trigger_seq: u16,
-    tactical_items: Option<Box<[TacticalItemRuntime; 4]>>,
+    tactical_items: Option<[TacticalItemRuntime; 4]>,
     pub combo_prompts: [Option<ComboOpportunityInstance>; 4],
     pub buffs: Vec<BuffEntry>,
-    pub active_fields: Vec<ActiveFieldInstance>,
-    pub saved_casts: Vec<SavedCastContext>,
-    pub sp_coupons: Vec<OneShotSpRefundCoupon>,
+    pub active_fields: SmallVec<[ActiveFieldInstance; 2]>,
+    pub saved_casts: SmallVec<[SavedCastContext; 2]>,
+    pub sp_coupons: SmallVec<[OneShotSpRefundCoupon; 2]>,
     pub target: TargetWorldState,
     pub total_damage: f64,
     pub virtual_max_charge_eff: Option<[f64; 4]>,
@@ -515,6 +525,8 @@ pub struct WorldState {
 
 impl Clone for WorldState {
     fn clone(&self) -> Self {
+        // Array::clone copies the partially initialized slot array on each iteration.
+        let [a, b, c, d] = &self.slots;
         Self {
             health: self.health.clone(),
             refunded_sp_milli: self.refunded_sp_milli,
@@ -532,15 +544,15 @@ impl Clone for WorldState {
             forced_controller: self.forced_controller,
             slot_formation: self.slot_formation,
             slot0_elem: self.slot0_elem,
-            slots: self.slots.clone(),
+            slots: [a.clone(), b.clone(), c.clone(), d.clone()],
             slot_count: self.slot_count,
             next_combo_trigger_seq: self.next_combo_trigger_seq,
-            tactical_items: self.tactical_items.clone(),
+            tactical_items: self.tactical_items,
             combo_prompts: self.combo_prompts,
             buffs: self.buffs.clone(),
-            active_fields: self.active_fields.clone(),
-            saved_casts: self.saved_casts.clone(),
-            sp_coupons: self.sp_coupons.clone(),
+            active_fields: SmallVec::from_slice(&self.active_fields),
+            saved_casts: SmallVec::from_slice(&self.saved_casts),
+            sp_coupons: SmallVec::from_slice(&self.sp_coupons),
             target: self.target.clone(),
             total_damage: self.total_damage,
             virtual_max_charge_eff: self.virtual_max_charge_eff,
@@ -569,12 +581,12 @@ impl Clone for WorldState {
         }
         self.slot_count = source.slot_count;
         self.next_combo_trigger_seq = source.next_combo_trigger_seq;
-        clone_optional_box(&mut self.tactical_items, &source.tactical_items);
+        self.tactical_items = source.tactical_items;
         self.combo_prompts = source.combo_prompts;
         self.buffs.clone_from(&source.buffs);
-        self.active_fields.clone_from(&source.active_fields);
-        self.saved_casts.clone_from(&source.saved_casts);
-        self.sp_coupons.clone_from(&source.sp_coupons);
+        copy_items(&mut self.active_fields, &source.active_fields);
+        copy_items(&mut self.saved_casts, &source.saved_casts);
+        copy_items(&mut self.sp_coupons, &source.sp_coupons);
         self.target.clone_from(&source.target);
         self.total_damage = source.total_damage;
         self.virtual_max_charge_eff = source.virtual_max_charge_eff;
@@ -583,11 +595,11 @@ impl Clone for WorldState {
 
 impl WorldState {
     pub fn tactical_items(&self) -> Option<&[TacticalItemRuntime; 4]> {
-        self.tactical_items.as_deref()
+        self.tactical_items.as_ref()
     }
 
     pub fn tactical_items_mut(&mut self) -> Option<&mut [TacticalItemRuntime; 4]> {
-        self.tactical_items.as_deref_mut()
+        self.tactical_items.as_mut()
     }
 
     pub fn health(&self, idx: usize) -> Health {
@@ -722,7 +734,7 @@ impl WorldState {
                     start_milli: start_energy.clamp(0, i64::from(i32::MAX)) as i32,
                     ..SpendIntervalAcc::default()
                 },
-                ult_intervals: Vec::new(),
+                ult_intervals: SmallVec::new(),
                 combo_hit_pending: false,
                 active_cast_kind: None,
                 weapon_rt: WeaponLocalState::for_passive(&s.panel.weapon_passive),
@@ -762,19 +774,19 @@ impl WorldState {
                 .iter()
                 .any(|s| s.panel.tactical_item.is_some())
                 .then(|| {
-                    Box::new(std::array::from_fn(|i| TacticalItemRuntime {
+                    std::array::from_fn(|i| TacticalItemRuntime {
                         charges_left: squad
                             .get(i)
                             .and_then(|s| s.panel.tactical_item)
                             .map_or(0, |item| item.max_charges),
                         ..TacticalItemRuntime::default()
-                    }))
+                    })
                 }),
             combo_prompts: [None; 4],
             buffs: Vec::new(),
-            active_fields: Vec::new(),
-            saved_casts: Vec::new(),
-            sp_coupons: Vec::new(),
+            active_fields: SmallVec::new(),
+            saved_casts: SmallVec::new(),
+            sp_coupons: SmallVec::new(),
             target: TargetWorldState {
                 conditions: target_in.conditions,
                 enemy: CATALOG.enemy_by_id(&target_in.enemy_id),
@@ -801,9 +813,9 @@ impl WorldState {
                 weaken_until_ms: 0,
                 airborne_until_ms: 0,
                 immobilized_until_ms: 0,
-                slowed_until_ms: None,
-                attachments: Vec::new(),
-                damage_pools: Vec::new(),
+                slowed_until_ms: [0; 4],
+                attachments: SmallVec::new(),
+                damage_pools: SmallVec::new(),
             },
             total_damage: 0.0,
             virtual_max_charge_eff: None,
@@ -866,11 +878,25 @@ impl WorldState {
     }
 
     #[inline]
-    pub fn forced_controller_lock_remain_ms(&self) -> u64 {
-        match self.forced_controller {
-            Some((_, until)) if until > self.clock.combat_ms => until - self.clock.combat_ms,
-            _ => 0,
+    pub fn control_until_ms(&self) -> Option<u64> {
+        self.forced_controller
+            .map(|(_, until)| until)
+            .filter(|&until| until > self.clock.combat_ms)
+    }
+
+    pub fn control_tags(&self) -> StateTags {
+        if self.control_until_ms().is_some() {
+            StateTags::LOCK_SWITCH
+        } else {
+            StateTags::empty()
         }
+    }
+
+    pub fn slot_state_tags(&self, slot_idx: usize, squad: &[SquadSlotStatic]) -> StateTags {
+        squad[slot_idx].kit.state_tags(
+            &self.active_slots()[slot_idx].local_state,
+            self.clock.combat_ms,
+        )
     }
 
     #[inline]
@@ -929,13 +955,13 @@ impl WorldState {
         caps.can_satisfy_combo_trigger(trigger, &view)
     }
 
-    pub fn slot_active_enhanced_stance(
+    pub fn active_stance_until_ms(
         &self,
         slot_idx: usize,
         squad: &[SquadSlotStatic],
-    ) -> Option<(&'static str, u64, bool)> {
+    ) -> Option<u64> {
         let s = squad.get(slot_idx)?;
-        s.kit.active_enhanced_stance(
+        s.kit.active_stance_until_ms(
             &self.active_slots()[slot_idx].local_state,
             self.clock.combat_ms,
         )
@@ -945,8 +971,9 @@ impl WorldState {
         let ctrl = self.current_controller_slot() as usize;
         for i in 0..squad.len() {
             if i != ctrl
-                && let Some((_, until, _)) = self.slot_active_enhanced_stance(i, squad)
-                && until > self.clock.combat_ms
+                && self
+                    .slot_state_tags(i, squad)
+                    .contains(StateTags::ENHANCED_BASIC)
             {
                 return Some(i as u8);
             }
@@ -1192,7 +1219,7 @@ impl WorldState {
                 blocked: false,
                 cast_number: cast_num,
                 acc: sw.spend_acc,
-                ult_cost_milli: sw.ult_cost_milli,
+                ult_cost_milli: u32::try_from(sw.ult_cost_milli).expect("catalog ultimate cost"),
             },
         );
         sw.energy_milli = 0;
@@ -1224,9 +1251,10 @@ impl WorldState {
         };
         let mut peak = 1.0_f64;
         for iv in &sw.ult_intervals {
-            let needed =
-                (iv.ult_cost_milli - i64::from(iv.acc.start_milli) - i64::from(iv.acc.flat_milli))
-                    .max(0);
+            let needed = (i64::from(iv.ult_cost_milli)
+                - i64::from(iv.acc.start_milli)
+                - i64::from(iv.acc.flat_milli))
+            .max(0);
             let base = iv.acc.total_base_milli();
             let req = if needed == 0 {
                 1.0
@@ -1251,7 +1279,7 @@ impl WorldState {
             blocked: true,
             cast_number: cast_num,
             acc: sw.spend_acc,
-            ult_cost_milli: sw.ult_cost_milli,
+            ult_cost_milli: u32::try_from(sw.ult_cost_milli).expect("catalog ultimate cost"),
         });
     }
 
@@ -1341,8 +1369,8 @@ impl WorldState {
             target_slowed: self
                 .target
                 .slowed_until_ms
-                .as_ref()
-                .is_some_and(|ends| ends.iter().any(|&end| end > now)),
+                .iter()
+                .any(|&end| u64::from(end) > now),
             target_attachments: &self.target.attachments,
             active_fields: &self.active_fields,
             target_damage_pool_remain_ms: my_pool
@@ -1401,26 +1429,31 @@ mod tests {
 
     #[test]
     fn world_and_slot_state_sizes_stay_compact() {
-        assert_eq!(std::mem::size_of::<TacticalItemRuntime>(), 12);
+        use crate::combat::operators::{MoveEntry, SimMove};
+        use std::mem::size_of;
+        assert!(size_of::<SimMove>() <= 120);
+        assert!(size_of::<MoveEntry>() <= 232);
+        assert_eq!(size_of::<Option<Burning>>(), size_of::<Burning>());
+        assert_eq!(size_of::<TacticalItemRuntime>(), 12);
         assert_eq!(
-            std::mem::size_of::<Option<TargetAuraState>>(),
-            std::mem::size_of::<TargetAuraState>(),
+            size_of::<Option<TargetAuraState>>(),
+            size_of::<TargetAuraState>(),
             "Option<TargetAuraState> should niche-optimize with TargetAuraState"
         );
         assert_eq!(
-            std::mem::size_of::<Option<ComboOpportunityInstance>>(),
-            std::mem::size_of::<ComboOpportunityInstance>(),
+            size_of::<Option<ComboOpportunityInstance>>(),
+            size_of::<ComboOpportunityInstance>(),
             "Option<ComboOpportunityInstance> should niche-optimize"
         );
         assert!(
-            std::mem::size_of::<SlotWorldState>() <= 384,
+            size_of::<SlotWorldState>() <= 528,
             "SlotWorldState unexpectedly bloated: {} bytes",
-            std::mem::size_of::<SlotWorldState>()
+            size_of::<SlotWorldState>()
         );
         assert!(
-            std::mem::size_of::<WorldState>() <= 2112,
+            size_of::<WorldState>() <= 3504,
             "WorldState unexpectedly bloated: {} bytes",
-            std::mem::size_of::<WorldState>()
+            size_of::<WorldState>()
         );
     }
 }

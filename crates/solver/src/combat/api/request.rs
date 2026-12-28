@@ -186,7 +186,6 @@ pub enum InstructionActionKind {
     Battle,
     Combo,
     Ultimate,
-    UltimateP2,
     Plunge,
     Pickup,
     SwitchController,
@@ -213,7 +212,6 @@ pub enum CueConditionKind {
     AtInflictStacks,
     AtBreakStacks,
     InsideField,
-    AfterP2Open,
     Immediate,
 }
 
@@ -228,7 +226,7 @@ pub enum SectionKind {
     BurstPayoff,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ProgramInstruction {
@@ -253,6 +251,76 @@ pub struct ProgramInstruction {
     pub section: SectionKind,
     #[serde(default)]
     pub loop_round: u8,
+}
+
+impl InstructionActionKind {
+    pub(crate) fn is_derived_ult(self, form: Option<&str>) -> bool {
+        self == Self::Ultimate && !matches!(form.map(str::trim), None | Some("" | "ult"))
+    }
+}
+
+impl ProgramInstruction {
+    pub fn is_derived_ult(&self) -> bool {
+        self.action.is_derived_ult(self.form_id.as_deref())
+    }
+
+    pub fn is_base_ult(&self) -> bool {
+        self.action == InstructionActionKind::Ultimate && !self.is_derived_ult()
+    }
+}
+
+impl<'de> Deserialize<'de> for ProgramInstruction {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct WireInstruction {
+            slot: u8,
+            #[serde(default)]
+            operator_id: String,
+            action: String,
+            form_id: Option<String>,
+            #[serde(default)]
+            cue: Option<String>,
+            #[serde(default)]
+            cue_value: u8,
+            hold_kind: Option<HoldKind>,
+            hold_ms: Option<u32>,
+            #[serde(default)]
+            section: SectionKind,
+            #[serde(default)]
+            loop_round: u8,
+        }
+
+        let mut wire = WireInstruction::deserialize(deserializer)?;
+        let action = if wire.action == "ultimate_p2" {
+            if wire.form_id.as_deref().is_none_or(str::is_empty) {
+                wire.form_id = Some("ult_p2".into());
+            }
+            InstructionActionKind::Ultimate
+        } else {
+            InstructionActionKind::deserialize(
+                serde::de::value::StringDeserializer::<D::Error>::new(wire.action),
+            )?
+        };
+        let cue = match wire.cue.as_deref() {
+            None | Some("after_p2_open") => CueConditionKind::OnReady,
+            Some(value) => CueConditionKind::deserialize(serde::de::value::StrDeserializer::<
+                D::Error,
+            >::new(value))?,
+        };
+        Ok(Self {
+            slot: wire.slot,
+            operator_id: wire.operator_id,
+            action,
+            form_id: wire.form_id,
+            cue,
+            cue_value: wire.cue_value,
+            hold_kind: wire.hold_kind,
+            hold_ms: wire.hold_ms,
+            section: wire.section,
+            loop_round: wire.loop_round,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

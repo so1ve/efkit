@@ -2,9 +2,9 @@ use crate::combat::api::{AttrKey, ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveDescriptor,
-    OperatorId, OperatorKit, PanelAccum, ScopedEffectEmitter, SelfPanelView, StartView,
-    TeamStaticView, WorldEffect, WorldView,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveEntry,
+    MovePresentation, OperatorId, OperatorKit, PanelAccum, ScopedEffectEmitter, SelfPanelView,
+    StartView, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -121,58 +121,58 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
-            100_000,
-            300,
-            840,
-            Cue::BattleSweep,
-            view.sp_block(100_000),
-        );
+        let mut battle =
+            MoveEntry::battle(100_000, 300, 840, Cue::BattleSweep, view.sp_block(100_000));
         battle.cues = [
             (180, Cue::Swing),
             (380, Cue::Swing),
             (660, Cue::BattleSweep),
         ]
-        .into();
-        battle.cue_hint_key = if view.target_break_stacks <= self.vuln_max_break {
-            "apply_phys_vuln_break"
-        } else {
-            "knockdown_stack_break"
-        };
-        battle.visual_tag = "break";
-        battle.elem_hint = Some(Elem::Physical);
+        .into_iter()
+        .collect();
         out.push(battle);
 
         let combo_block =
             view.combo_prompt_block(ComboTriggerKind::FinalStrikePhysVulnOrFracture, 1);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
-            self.combo_cd_ms,
-            260,
-            720,
-            Cue::ComboLink,
-            combo_block,
-        );
-        combo.cues = [(240, Cue::Thrust), (500, Cue::ComboLink)].into();
-        combo.cue_hint_key = "followup_gain_link";
+        let mut combo = MoveEntry::combo(self.combo_cd_ms, 260, 720, Cue::ComboLink, combo_block);
+        combo.cues = [(240, Cue::Thrust), (500, Cue::ComboLink)]
+            .into_iter()
+            .collect();
         out.push(combo);
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1300,
             880,
             [(240, Cue::UltFirst), (780, Cue::UltStrike)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "link_stack_2_break";
-        ult.visual_tag = "break";
-        ult.elem_hint = Some(Elem::Physical);
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "break",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::battle(if view.target_break_stacks <= self.vuln_max_break {
+                    "apply_phys_vuln_break"
+                } else {
+                    "knockdown_stack_break"
+                })
+            },
+            FormId::COMBO => MovePresentation::combo("followup_gain_link"),
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "break",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::ultimate("link_stack_2_break")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

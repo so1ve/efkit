@@ -2,8 +2,9 @@ use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag,
-    HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, OperatorId, OperatorKit,
-    ScopedEffectEmitter, StartView, StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
+    FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation,
+    OperatorId, OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView,
+    StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -85,6 +86,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::ENEMY_ATTACKS | ScenarioRequirements::DEFENSIVE_OR_HEALER
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::ReactiveAllyHit
     }
@@ -103,24 +108,14 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
-            100_000,
-            320,
-            880,
-            Cue::BattleCharge,
-            view.sp_block(100_000),
-        );
-        battle.cues = [(0, Cue::BeginBattle), (320, Cue::BattleCharge)].into();
-        battle.cue_hint_key = "break_shelter";
-        battle.visual_tag = "break";
-        battle.elem_hint = Some(Elem::Physical);
+        let mut battle =
+            MoveEntry::battle(100_000, 320, 880, Cue::BattleCharge, view.sp_block(100_000));
+        battle.cues = [(0, Cue::BeginBattle), (320, Cue::BattleCharge)]
+            .into_iter()
+            .collect();
         out.push(battle);
 
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        let mut combo = MoveEntry::combo(
             self.combo_cd_ms,
             260,
             720,
@@ -133,23 +128,40 @@ impl OperatorKit for Kit {
                 })
             },
         );
-        combo.cues = [(0, Cue::BeginCombo), (260, Cue::ComboAid)].into();
-        combo.cue_hint_key = "knockdown_heal";
-        combo.visual_tag = "knockdown";
-        combo.elem_hint = Some(Elem::Physical);
+        combo.cues = [(0, Cue::BeginCombo), (260, Cue::ComboAid)]
+            .into_iter()
+            .collect();
         out.push(combo);
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1300,
             880,
             [(320, Cue::UltOathShield)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "fire_slam_shield";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "break",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::battle("break_shelter")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "knockdown",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::combo("knockdown_heal")
+            },
+            FormId::ULTIMATE => MovePresentation::ultimate("fire_slam_shield"),
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn on_fact(

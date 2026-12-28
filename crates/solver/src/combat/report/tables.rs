@@ -10,7 +10,7 @@ use crate::combat::build::domain::{
 use crate::combat::build::panel::{collect_team_panel_auras, compute_squad_panels};
 use crate::combat::build::roles::resolve_squad_roles;
 use crate::combat::catalog::CATALOG;
-use crate::combat::engine::observers::SimObservers;
+use crate::combat::engine::observers::SensitivitySink;
 use crate::combat::engine::scheduler::{execute_program, execute_program_observed};
 use crate::combat::engine::world::{compile_squad_static, set_squad_controller_slot};
 use crate::combat::equipment::SlotDamageSensitivity;
@@ -92,7 +92,7 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
         horizon_ms,
         ctrl_slot,
         &req.program,
-        &mut SimObservers::with_sensitivity(&mut base_sens),
+        &mut SensitivitySink(&mut base_sens),
     );
     let charge_reports = program_charge_reports(
         &base_squad,

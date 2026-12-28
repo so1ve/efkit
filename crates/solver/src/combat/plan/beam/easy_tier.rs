@@ -1,3 +1,4 @@
+use crate::combat::operators::{ActionButton, FormId};
 use rustc_hash::FxHashMap;
 
 use crate::combat::api::{
@@ -5,17 +6,19 @@ use crate::combat::api::{
     SectionKind, TierKey,
 };
 use crate::combat::engine::scheduler::SimStepper;
-use crate::combat::operators::{BuffTarget, MoveBlock, MoveList, MoveTacticalRole, TeamStaticView};
+use crate::combat::operators::{
+    BuffTarget, MoveBlock, MoveFlags, MoveList, StateTags, TeamStaticView,
+};
 
 use super::burst::run_rollout_burst_beam;
 use super::charge_loop::{evaluate_charge_node, evaluate_settled_charge_node};
 use super::state::{
     ChargeBeamNode, CompletedTrajectory, EasyTierCtx, RawActionStep, RolloutCtx,
     any_primary_core_ready, available_link_window, controller_final_strike_unlocks_combo,
-    find_immediate_precise_followup, make_inflight_probes, merge_probed_inflight_moves,
+    find_immediate_precise_followup, impact_states, include_impact_unlocks,
     missing_opening_setup_with_priority, once_policy, prune_pareto_trajectories,
     slot_has_active_non_pool_chain_continuation, squad_opening_setup_priorities,
-    squad_participation_counts, squad_zero_sp_cancel_forms, step_wasted_link_penalty,
+    squad_participation_counts, step_wasted_link_penalty,
 };
 
 struct EasyScratch<'a> {
@@ -31,15 +34,9 @@ impl EasyScratch<'_> {
         Self {
             probes: [None, None, None],
             preview: None,
-            move_scratch: MoveList {
-                items: Vec::with_capacity(8),
-            },
-            probe_list: MoveList {
-                items: Vec::with_capacity(8),
-            },
-            exec_scratch: MoveList {
-                items: Vec::with_capacity(8),
-            },
+            move_scratch: MoveList::default(),
+            probe_list: MoveList::default(),
+            exec_scratch: MoveList::default(),
         }
     }
 }
@@ -57,19 +54,13 @@ fn run_easy_stance_prelude(
         else {
             break;
         };
-        let form_opt = if matches!(stance_fid, "" | "battle" | "combo" | "ult") {
-            None
-        } else {
-            Some(stance_fid)
-        };
+        let form_opt = stance_fid.explicit();
         let mut step = RawActionStep {
             slot_idx: stance_si as u8,
             action: stance_act,
             form_id: form_opt,
             cue: CueConditionKind::OnReady,
             cue_value: 0,
-            hold_kind: None,
-            hold_ms: None,
             press_combat_ms: root.world.clock.combat_ms,
             section: SectionKind::Opener,
             template_round: 0,
@@ -77,8 +68,7 @@ fn run_easy_stance_prelude(
             preferred_policy: None,
         };
         let pidx = prelude_steps.len();
-        if root.step_request(pidx, &step.request(ctx.squad), &mut scratch.exec_scratch)
-            && !root.any_blocked
+        if root.step_request(pidx, &step.request(), &mut scratch.exec_scratch) && !root.any_blocked
         {
             step.press_combat_ms = root.world.clock.combat_ms;
             prelude_steps.push(step);
@@ -92,7 +82,6 @@ fn run_easy_stance_prelude(
 type CandidateTemplate = (usize, bool, f64, f64, Vec<RawActionStep>);
 
 fn template_sustains_rounds(
-    ctx: &EasyTierCtx<'_>,
     after: &SimStepper<'_>,
     start_prog_idx: usize,
     tmpl: &[RawActionStep],
@@ -109,11 +98,9 @@ fn template_sustains_rounds(
             let before_sp = st.world.sp_milli;
             let before_consumed = st.world.sp_consumed_total_milli;
             st.describe_slot_moves(usize::from(step_copy.slot_idx), false, moves);
-            let is_non_sp_lockout = moves.items.iter().any(|m| {
-                m.action == step_copy.action
-                    && (step_copy.form_id.is_none_or(|f| m.form_id == f)
-                        || (step_copy.form_id.is_none()
-                            && matches!(m.form_id, "" | "battle" | "combo")))
+            let is_non_sp_lockout = moves.iter().any(|m| {
+                m.action() == step_copy.action
+                    && step_copy.form_id.is_none_or(|f| m.form == f)
                     && match m.block {
                         Some(MoveBlock::AlreadyInStance { .. }) => true,
                         Some(
@@ -125,7 +112,7 @@ fn template_sustains_rounds(
                         _ => false,
                     }
             });
-            if !st.step_request(prog_idx, &step_copy.request(ctx.squad), moves) || st.any_blocked {
+            if !st.step_request(prog_idx, &step_copy.request(), moves) || st.any_blocked {
                 return false;
             }
             prog_idx += 1;
@@ -147,13 +134,12 @@ fn template_sustains_rounds(
 }
 
 fn template_repeats_cleanly(
-    ctx: &EasyTierCtx<'_>,
     after_r1: &SimStepper<'_>,
     start_prog_idx: usize,
     tmpl: &[RawActionStep],
     moves: &mut MoveList,
 ) -> bool {
-    template_sustains_rounds(ctx, after_r1, start_prog_idx, tmpl, 1, moves)
+    template_sustains_rounds(after_r1, start_prog_idx, tmpl, 1, moves)
 }
 
 fn search_one_round_templates<'a>(
@@ -176,13 +162,18 @@ fn search_one_round_templates<'a>(
             root.describe_slot_moves(si, false, &mut scratch.move_scratch);
             let elem_matches_primary = scratch
                 .move_scratch
-                .items
                 .iter()
-                .find(|m| {
-                    m.action == action
-                        && matches!(m.tactical_role, MoveTacticalRole::OpeningSetup { .. })
+                .find(|m| m.action() == action && m.flags.contains(MoveFlags::OPENS_DAMAGE_POOL))
+                .and_then(|m| {
+                    ctx.squad[si]
+                        .kit
+                        .describe_move_presentation(
+                            &root.world.active_slots()[si].local_state,
+                            root.world.make_world_view(si, ctx.squad),
+                            m.form,
+                        )
+                        .elem_hint
                 })
-                .and_then(|m| m.elem_hint)
                 .is_none_or(|eh| {
                     ctx.squad.iter().take(ctx.n_slots).any(|s| {
                         s.role == ResolvedRole::PrimaryCore && s.panel.report.element == eh
@@ -206,7 +197,8 @@ fn search_one_round_templates<'a>(
         low_charge_viable: root_lc,
         participation_score: root_ps,
         combo_active_count: root_cc,
-        last_zero_sp_ms: [0; 4],
+        space: Default::default(),
+        delta: Default::default(),
     }];
 
     let mut one_round_templates: Vec<CandidateTemplate> = Vec::new();
@@ -235,7 +227,7 @@ fn search_one_round_templates<'a>(
                     })
                     .count()
             });
-            let probes = make_inflight_probes(&cur_st, &mut scratch.probes);
+            let probes = impact_states(&cur_st, &mut scratch.probes);
             let avail_link = available_link_window(&cur_st, probes);
 
             if let Some(mut raw_step) = find_immediate_precise_followup(
@@ -249,11 +241,8 @@ fn search_one_round_templates<'a>(
             ) {
                 let mut child_st = cur_st.clone();
                 let prog_idx = prelude_len + node.steps.len();
-                if child_st.step_request(
-                    prog_idx,
-                    &raw_step.request(ctx.squad),
-                    &mut scratch.exec_scratch,
-                ) && !child_st.any_blocked
+                if child_st.step_request(prog_idx, &raw_step.request(), &mut scratch.exec_scratch)
+                    && !child_st.any_blocked
                 {
                     let after_cb = child_st.world.clock.combat_ms;
                     raw_step.press_combat_ms = after_cb;
@@ -261,6 +250,7 @@ fn search_one_round_templates<'a>(
                         evaluate_settled_charge_node(
                             &child_st,
                             &mut scratch.preview,
+                            950,
                             ctx.envelopes,
                             ctx.calib,
                         );
@@ -286,7 +276,8 @@ fn search_one_round_templates<'a>(
                         low_charge_viable: lc,
                         participation_score: ps,
                         combo_active_count: cc,
-                        last_zero_sp_ms: [0; 4],
+                        space: Default::default(),
+                        delta: Default::default(),
                     };
                     if let Some(&eidx) = seen.get(&sig) {
                         if cnode.potential_score > next_layer[eidx].potential_score {
@@ -313,70 +304,50 @@ fn search_one_round_templates<'a>(
                     ctx.policy_map,
                 );
                 cur_st.describe_slot_moves(slot_idx, ctx.include_plunge, &mut scratch.move_scratch);
-                merge_probed_inflight_moves(
+                include_impact_unlocks(
                     slot_idx,
                     ctx.include_plunge,
-                    false,
-                    None,
                     &mut scratch.move_scratch,
                     probes,
                     &mut scratch.probe_list,
                 );
 
-                for mv in &scratch.move_scratch.items {
-                    if slot_static.role == ResolvedRole::PureSupport
-                        && mv.consumes_team_reaction_for_self
-                    {
-                        continue;
-                    }
-                    if let Some(pk) = mv.derived_policy_key
+                for mv in scratch.move_scratch.iter() {
+                    let policy_key = cur_st.form_policy(slot_idx, mv.form).map(|p| p.key);
+                    if let Some(pk) = policy_key
                         && ctx.policy_map.get(pk) == Some(&DerivedMovePolicyMode::Forbid)
                     {
                         continue;
                     }
-                    if let Some(key) = once_policy(mv, ctx.policy_map)
+                    if let Some(key) = once_policy(&cur_st, slot_idx, mv, ctx.policy_map)
                         && node.steps.iter().any(|s| s.once_policy == Some(key))
                     {
                         continue;
                     }
-                    // Easy loop templates keep repeatable Battle, Combo, Pickup, and Plunge moves
-                    // (essential kit/team operations), excluding only 0-SP cancel spam and optional
-                    // 15-SP micro-pool openers unless explicitly preferred.
-                    if !matches!(
-                        mv.action,
-                        InstructionActionKind::Battle
-                            | InstructionActionKind::Combo
-                            | InstructionActionKind::Pickup
-                            | InstructionActionKind::Plunge
-                    ) {
+                    if mv.button == ActionButton::Ultimate {
                         continue;
                     }
-                    if matches!(
-                        mv.action,
-                        InstructionActionKind::Pickup | InstructionActionKind::Plunge
-                    ) && node
-                        .steps
-                        .iter()
-                        .any(|s| s.slot_idx == slot_idx as u8 && s.action == mv.action)
+                    if mv.button == ActionButton::Context
+                        && node
+                            .steps
+                            .iter()
+                            .any(|s| s.slot_idx == slot_idx as u8 && s.action == mv.action())
                     {
                         continue;
                     }
-                    let is_pref = mv.derived_policy_key.is_some_and(|pk| {
+                    let is_pref = policy_key.is_some_and(|pk| {
                         ctx.policy_map.get(pk) == Some(&DerivedMovePolicyMode::Prefer)
                     });
-                    let form_opt = if matches!(mv.form_id, "" | "battle" | "combo") {
-                        None
-                    } else {
-                        Some(mv.form_id)
-                    };
-                    if mv.action == InstructionActionKind::Battle
-                        && ((mv.sp_cost_milli == 0 && mv.ergonomics_cost >= 18)
-                            || (!is_pref
-                                && form_opt.is_some()
-                                && mv.sp_cost_milli > 0
-                                && mv.sp_cost_milli <= 25_000))
+                    let form_opt = mv.form.explicit();
+                    if !is_pref
+                        && mv.button == ActionButton::Battle
+                        && form_opt.is_some()
+                        && mv.tags.contains(StateTags::PRESERVE_CHAIN)
                     {
-                        continue;
+                        // A toggle that undoes the one-time opener breaks the periodic template.
+                        if opener_priorities[slot_idx] == Some(1) {
+                            continue;
+                        }
                     }
                     // Keep priority-2 pool openers strictly 1-per-round; allow non-pool round
                     // openers a 2nd fuel Battle only before their own Combo (for PrimaryCore
@@ -393,12 +364,11 @@ fn search_one_round_templates<'a>(
                     let any_primary_acted = node.steps.iter().any(|s| {
                         ctx.squad[usize::from(s.slot_idx)].role == ResolvedRole::PrimaryCore
                     });
-                    let slot_has_timed_battle_variant =
-                        scratch.move_scratch.items.iter().any(|m| {
-                            m.action == InstructionActionKind::Battle
-                                && m.sp_cost_milli >= 50_000
-                                && m.followup_window.is_some()
-                        });
+                    let slot_has_timed_battle_variant = scratch.move_scratch.iter().any(|m| {
+                        m.button == ActionButton::Battle
+                            && m.sp_cost_milli >= 50_000
+                            && m.form.explicit().is_some()
+                    });
                     let used_special_form = slot_has_timed_battle_variant
                         || node
                             .steps
@@ -426,23 +396,20 @@ fn search_one_round_templates<'a>(
                     };
                     if depth > 1
                         && opener_base_battle == Some(slot_idx as u8)
-                        && mv.action == InstructionActionKind::Battle
+                        && mv.button == ActionButton::Battle
                         && form_opt.is_none()
                         && opener_base_casts >= max_opener_casts
                     {
                         continue;
                     }
 
-                    let mut cues_to_try: Vec<(CueConditionKind, u8)> = Vec::with_capacity(2);
-                    match mv.action {
-                        InstructionActionKind::Combo => {
-                            if has_active_chain_cont && !mv.is_precise_followup {
+                    let available = match mv.button {
+                        ActionButton::Combo => {
+                            if has_active_chain_cont && !mv.precise_subwindow_ms.is_some() {
                                 continue;
                             }
                             match mv.block {
-                                None | Some(MoveBlock::ActorBusy { .. }) => {
-                                    cues_to_try.push((CueConditionKind::OnReady, 0));
-                                }
+                                None | Some(MoveBlock::ActorBusy { .. }) => true,
                                 Some(
                                     MoveBlock::SkillCooldown {
                                         remain_combat_ms, ..
@@ -454,38 +421,32 @@ fn search_one_round_templates<'a>(
                                         .active_prompt_for_slot(slot_idx as u8)
                                         .is_some() =>
                                 {
-                                    cues_to_try.push((CueConditionKind::OnReady, 0));
+                                    true
                                 }
                                 Some(MoveBlock::MissingComboPrompt {
                                     unlock_by_final_strikes,
-                                    trigger,
+                                    ..
                                 }) if unlock_by_final_strikes > 0
                                     && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
                                 {
-                                    if cur_st.controller_final_strike_can_trigger(trigger) {
-                                        cues_to_try.push((CueConditionKind::OnReady, 0));
-                                    }
-                                    cues_to_try.push((
-                                        CueConditionKind::AfterFinalStrike,
-                                        unlock_by_final_strikes.min(2),
-                                    ));
+                                    true
                                 }
                                 Some(MoveBlock::MissingComboPrompt { .. })
                                     if cur_st.has_pending_active_cues()
                                         && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
                                 {
-                                    cues_to_try.push((CueConditionKind::OnReady, 0));
+                                    true
                                 }
                                 blk if controller_final_strike_unlocks_combo(
                                     &cur_st, slot_idx, blk,
                                 ) =>
                                 {
-                                    cues_to_try.push((CueConditionKind::OnReady, 0));
+                                    true
                                 }
-                                _ => {}
+                                _ => false,
                             }
                         }
-                        InstructionActionKind::Battle
+                        ActionButton::Battle
                             if mv.block.is_none()
                                 || matches!(
                                     mv.block,
@@ -504,84 +465,84 @@ fn search_one_round_templates<'a>(
                                     ) if cur_st.world.sp_milli < 150_000 || remain_combat_ms <= 4_000
                                 ) =>
                         {
-                            cues_to_try.push((CueConditionKind::OnReady, 0));
+                            true
                         }
-                        InstructionActionKind::Pickup | InstructionActionKind::Plunge
+                        ActionButton::Context
                             if mv.block.is_none()
                                 || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })) =>
                         {
-                            cues_to_try.push((CueConditionKind::OnReady, 0));
+                            true
                         }
-                        _ => {}
+                        _ => false,
+                    };
+                    if !available {
+                        continue;
                     }
+                    let mut raw_step = RawActionStep {
+                        slot_idx: slot_idx as u8,
+                        action: mv.action(),
+                        form_id: form_opt,
+                        cue: CueConditionKind::OnReady,
+                        cue_value: 0,
+                        press_combat_ms: cur_st.world.clock.combat_ms,
+                        section: SectionKind::ChargeLoop,
+                        template_round: 0,
+                        once_policy: once_policy(&cur_st, slot_idx, mv, ctx.policy_map),
+                        preferred_policy: policy_key.filter(|_| is_pref),
+                    };
+                    let mut child_st = cur_st.clone();
+                    let prog_idx = prelude_len + node.steps.len();
+                    if !child_st.step_request(
+                        prog_idx,
+                        &raw_step.request(),
+                        &mut scratch.exec_scratch,
+                    ) || child_st.any_blocked
+                    {
+                        continue;
+                    }
+                    let after_cb = child_st.world.clock.combat_ms;
+                    raw_step.press_combat_ms = after_cb;
+                    let (sc, pb, lc, sig, settled_links, settled_dmg) =
+                        evaluate_settled_charge_node(
+                            &child_st,
+                            &mut scratch.preview,
+                            950,
+                            ctx.envelopes,
+                            ctx.calib,
+                        );
+                    let link_pen = node.link_waste_penalty
+                        + step_wasted_link_penalty(
+                            &cur_st,
+                            avail_link,
+                            settled_links,
+                            settled_dmg,
+                            after_cb,
+                            &raw_step,
+                            ctx.calib.ref_dps,
+                        );
+                    let mut child_steps = node.steps.clone();
+                    child_steps.push(raw_step);
 
-                    for (ck, cv) in cues_to_try {
-                        let mut raw_step = RawActionStep {
-                            slot_idx: slot_idx as u8,
-                            action: mv.action,
-                            form_id: form_opt,
-                            cue: ck,
-                            cue_value: cv,
-                            hold_kind: None,
-                            hold_ms: None,
-                            press_combat_ms: cur_st.world.clock.combat_ms,
-                            section: SectionKind::ChargeLoop,
-                            template_round: 0,
-                            once_policy: once_policy(mv, ctx.policy_map),
-                            preferred_policy: mv.derived_policy_key.filter(|_| is_pref),
-                        };
-                        let mut child_st = cur_st.clone();
-                        let prog_idx = prelude_len + node.steps.len();
-                        if !child_st.step_request(
-                            prog_idx,
-                            &raw_step.request(ctx.squad),
-                            &mut scratch.exec_scratch,
-                        ) || child_st.any_blocked
-                        {
-                            continue;
+                    let (ps, cc) = squad_participation_counts(&child_st);
+                    let cnode = ChargeBeamNode {
+                        stepper: child_st,
+                        steps: child_steps,
+                        potential_score: sc - link_pen,
+                        link_waste_penalty: link_pen,
+                        progress_bucket: pb,
+                        low_charge_viable: lc,
+                        participation_score: ps,
+                        combo_active_count: cc,
+                        space: Default::default(),
+                        delta: Default::default(),
+                    };
+                    if let Some(&eidx) = seen.get(&sig) {
+                        if cnode.potential_score > next_layer[eidx].potential_score {
+                            next_layer[eidx] = cnode;
                         }
-                        let after_cb = child_st.world.clock.combat_ms;
-                        raw_step.press_combat_ms = after_cb;
-                        let (sc, pb, lc, sig, settled_links, settled_dmg) =
-                            evaluate_settled_charge_node(
-                                &child_st,
-                                &mut scratch.preview,
-                                ctx.envelopes,
-                                ctx.calib,
-                            );
-                        let link_pen = node.link_waste_penalty
-                            + step_wasted_link_penalty(
-                                &cur_st,
-                                avail_link,
-                                settled_links,
-                                settled_dmg,
-                                after_cb,
-                                &raw_step,
-                                ctx.calib.ref_dps,
-                            );
-                        let mut child_steps = node.steps.clone();
-                        child_steps.push(raw_step);
-
-                        let (ps, cc) = squad_participation_counts(&child_st);
-                        let cnode = ChargeBeamNode {
-                            stepper: child_st,
-                            steps: child_steps,
-                            potential_score: sc - link_pen,
-                            link_waste_penalty: link_pen,
-                            progress_bucket: pb,
-                            low_charge_viable: lc,
-                            participation_score: ps,
-                            combo_active_count: cc,
-                            last_zero_sp_ms: [0; 4],
-                        };
-                        if let Some(&eidx) = seen.get(&sig) {
-                            if cnode.potential_score > next_layer[eidx].potential_score {
-                                next_layer[eidx] = cnode;
-                            }
-                        } else {
-                            seen.insert(sig, next_layer.len());
-                            next_layer.push(cnode);
-                        }
+                    } else {
+                        seen.insert(sig, next_layer.len());
+                        next_layer.push(cnode);
                     }
                 }
             }
@@ -620,7 +581,7 @@ fn search_one_round_templates<'a>(
                             s0.action == InstructionActionKind::Battle
                                 && ctx.squad[s0.slot_idx as usize].role == ResolvedRole::PureSupport
                         });
-                    let end_probes = make_inflight_probes(&nd.stepper, &mut scratch.probes);
+                    let end_probes = impact_states(&nd.stepper, &mut scratch.probes);
                     let (end_links, _) = available_link_window(&nd.stepper, end_probes);
                     let wrap_pen = if wraps_onto_support_battle && end_links > 0 {
                         f64::from(1 + end_links) * (ctx.calib.ref_dps * 1.25)
@@ -629,7 +590,6 @@ fn search_one_round_templates<'a>(
                     };
                     let repeats_k2 = depth >= 4
                         && template_repeats_cleanly(
-                            ctx,
                             &nd.stepper,
                             prelude_len + nd.steps.len(),
                             &nd.steps,
@@ -767,6 +727,128 @@ fn select_diverse_templates(
     (compact, extended)
 }
 
+// The first round starts with a full SP bank. A swap that delays damage in
+// that round can prevent a much longer wait every time the template repeats.
+fn steady_templates(
+    ctx: &EasyTierCtx<'_>,
+    start: &SimStepper<'_>,
+    templates: &[Vec<RawActionStep>],
+    offset: usize,
+) -> Vec<Vec<RawActionStep>> {
+    let mut moves = MoveList::default();
+    let mut best = Vec::new();
+    let mut trial = start.clone();
+    let staged = super::state::staged_combo_mask(ctx.squad);
+    for template in templates {
+        let mut top = None;
+        let mut probe = |order: Vec<RawActionStep>| {
+            trial.clone_from(start);
+            if !order.iter().chain(&order).enumerate().all(|(k, action)| {
+                trial.step_request(offset + k, &action.request(), &mut moves) && !trial.any_blocked
+            }) {
+                return;
+            }
+            let elapsed = trial
+                .world
+                .clock
+                .elapsed_ms
+                .saturating_sub(start.world.clock.elapsed_ms);
+            let dmg = trial.world.total_damage - start.world.total_damage;
+            let score = (dmg + ctx.calib.sp_unit_value_per_milli * trial.world.sp_milli as f64)
+                / elapsed.max(1) as f64;
+            if top.as_ref().is_none_or(|(v, _)| score > *v) {
+                top = Some((score, order));
+            }
+        };
+        for (i, a) in template.iter().enumerate() {
+            if a.action != InstructionActionKind::Combo || a.form_id.is_some() {
+                continue;
+            }
+            for j in i + 1..template.len() {
+                if staged & (1 << a.slot_idx) != 0
+                    || staged & (1 << template[j].slot_idx) != 0
+                    || template[j].action != InstructionActionKind::Combo
+                    || template[j].slot_idx == a.slot_idx
+                    || template[j].form_id.is_some()
+                {
+                    continue;
+                }
+                let mut order = template.clone();
+                order.swap(i, j);
+                probe(order.clone());
+                // Check whether the displaced combo can be spent immediately
+                // after its own Battle instead of waiting on another trigger.
+                for k in i + 1..j {
+                    if order[k].action == InstructionActionKind::Battle
+                        && order[k].slot_idx == a.slot_idx
+                    {
+                        let mut variant = order.clone();
+                        variant[k + 1..=j].rotate_right(1);
+                        variant[k + 1].cue = CueConditionKind::OnReady;
+                        variant[k + 1].cue_value = 0;
+                        probe(variant);
+                    }
+                }
+            }
+        }
+        best.extend(top);
+    }
+    best.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // A last free combo can become available while waiting for the SP
+    // needed by the next iteration. Charge it to the round that generated it.
+    let mut extra = Vec::new();
+    for (_, steps) in best.into_iter().take(5) {
+        if staged == 0
+            && steps
+                .last()
+                .is_some_and(|s| s.action == InstructionActionKind::Battle)
+        {
+            let mut best_end = None;
+            for (i, combo) in steps.iter().enumerate() {
+                if combo.action != InstructionActionKind::Combo
+                    || combo.form_id.is_some()
+                    || steps[i + 1..].iter().any(|later| {
+                        later.slot_idx == combo.slot_idx && later.action == combo.action
+                    })
+                {
+                    continue;
+                }
+                let mut order = steps.clone();
+                let mut end = combo.clone();
+                end.cue = CueConditionKind::OnReady;
+                end.cue_value = 0;
+                order.push(end);
+                trial.clone_from(start);
+                if !order.iter().chain(&order).enumerate().all(|(k, action)| {
+                    let before = trial.world.clock.combat_ms;
+                    trial.step_request(offset + k, &action.request(), &mut moves)
+                        && !trial.any_blocked
+                        && ((k + 1) % order.len() != 0
+                            || trial.world.clock.combat_ms - before
+                                <= super::state::MAX_INFLIGHT_PROBE_MS)
+                }) {
+                    continue;
+                }
+                let score = (trial.world.total_damage - start.world.total_damage)
+                    / trial
+                        .world
+                        .clock
+                        .elapsed_ms
+                        .saturating_sub(start.world.clock.elapsed_ms)
+                        .max(1) as f64;
+                if best_end.as_ref().is_none_or(|(v, _)| score > *v) {
+                    best_end = Some((score, order));
+                }
+            }
+            if let Some((_, order)) = best_end {
+                extra.push(order);
+            }
+        }
+        extra.push(steps);
+    }
+    extra
+}
+
 fn evaluate_repeating_templates(
     ctx: &EasyTierCtx<'_>,
     prelude_steps: &[RawActionStep],
@@ -779,7 +861,7 @@ fn evaluate_repeating_templates(
         scenario: ctx.scenario,
         tier: TierKey::Easy,
         beam_width: 8,
-        max_burst_steps: 15,
+        max_burst_steps: 24,
         allowed_ult_mask: full_mask,
         allow_inflight_combo_ult: false,
         envelopes: ctx.envelopes,
@@ -795,12 +877,10 @@ fn evaluate_repeating_templates(
         ctx.ctrl_slot,
     );
     start.world.virtual_max_charge_eff = Some(ctx.max_effs);
-    let mut moves = MoveList {
-        items: Vec::with_capacity(8),
-    };
+    let mut moves = MoveList::default();
     let mut opening = prelude_steps.to_vec();
     for (idx, step) in opening.iter_mut().enumerate() {
-        if !start.step_request(idx, &step.request(ctx.squad), &mut moves) || start.any_blocked {
+        if !start.step_request(idx, &step.request(), &mut moves) || start.any_blocked {
             return Vec::new();
         }
         step.section = SectionKind::Opener;
@@ -816,30 +896,27 @@ fn evaluate_repeating_templates(
             subcore_mask |= 1u8 << slot_idx;
         }
         start.describe_slot_moves(slot_idx, false, &mut moves);
-        if moves
-            .items
-            .iter()
-            .any(|m| m.action == InstructionActionKind::Ultimate && m.fuels_charge_loop)
-        {
+        if slot.ult_charge_profile.can_accelerate_mid_charge() {
             fuel_ult_mask |= 1u8 << slot_idx;
         }
         if slot.role == ResolvedRole::PrimaryCore
-            && moves.items.iter().any(|m| {
-                m.action == InstructionActionKind::Ultimate
-                    && (m.opens_enhanced_stance.is_some() || m.opens_final_strike_window.is_some())
+            && moves.iter().any(|m| {
+                m.form == FormId::ULTIMATE
+                    && (m.tags.contains(StateTags::ENHANCED_BASIC)
+                        || slot.ult_charge_profile.has_derived_ult_form)
             })
         {
             primary_stance_ult = true;
         }
     }
 
+    let extra = steady_templates(ctx, &start, uniq_tmpls, opening.len());
+    let candidates: Vec<_> = uniq_tmpls.iter().chain(&extra).collect();
     // Templates are independent, but each template's rounds build on its
     // previous state. Merge in template order to keep the beam's tie breaks.
-    crate::par_map(uniq_tmpls, |tmpl| {
+    crate::par_map(&candidates, |&tmpl| {
         let mut results = Vec::new();
-        let mut moves = MoveList {
-            items: Vec::with_capacity(8),
-        };
+        let mut moves = MoveList::default();
         let mut st = start.clone();
         let mut acc_steps: Vec<RawActionStep> = Vec::with_capacity(opening.len() + tmpl.len() * 4);
         acc_steps.extend_from_slice(&opening);
@@ -852,11 +929,9 @@ fn evaluate_repeating_templates(
                 let before_sp = st.world.sp_milli;
                 let before_consumed = st.world.sp_consumed_total_milli;
                 st.describe_slot_moves(usize::from(step_copy.slot_idx), false, &mut moves);
-                let is_non_sp_lockout = moves.items.iter().any(|m| {
-                    m.action == step_copy.action
-                        && (step_copy.form_id.is_none_or(|f| m.form_id == f)
-                            || (step_copy.form_id.is_none()
-                                && matches!(m.form_id, "" | "battle" | "combo")))
+                let is_non_sp_lockout = moves.iter().any(|m| {
+                    m.action() == step_copy.action
+                        && step_copy.form_id.is_none_or(|f| m.form == f)
                         && match m.block {
                             Some(MoveBlock::AlreadyInStance { .. }) => true,
                             Some(
@@ -868,7 +943,7 @@ fn evaluate_repeating_templates(
                             _ => false,
                         }
                 });
-                if !st.step_request(acc_steps.len(), &step_copy.request(ctx.squad), &mut moves)
+                if !st.step_request(acc_steps.len(), &step_copy.request(), &mut moves)
                     || st.any_blocked
                 {
                     break 'rounds;
@@ -903,7 +978,7 @@ fn evaluate_repeating_templates(
                     let mut seen_prim_ult = false;
                     let mut late_sup_ults = 0i32;
                     for s in &b.steps {
-                        if s.action == InstructionActionKind::Ultimate {
+                        if s.is_base_ult() {
                             cast_mask |= 1u8 << s.slot_idx;
                             let role = ctx.squad[usize::from(s.slot_idx)].role;
                             if role == ResolvedRole::PrimaryCore {
@@ -952,7 +1027,7 @@ fn evaluate_single_round_fallback(
         scenario: ctx.scenario,
         tier: TierKey::Easy,
         beam_width: 8,
-        max_burst_steps: 15,
+        max_burst_steps: 24,
         allowed_ult_mask: full_mask,
         allow_inflight_combo_ult: false,
         envelopes: ctx.envelopes,
@@ -974,9 +1049,7 @@ fn evaluate_single_round_fallback(
             let mut sc = raw.clone();
             sc.section = SectionKind::Opener;
             sc.template_round = 0;
-            if st.step_request(p_idx, &sc.request(ctx.squad), &mut scratch.exec_scratch)
-                && !st.any_blocked
-            {
+            if st.step_request(p_idx, &sc.request(), &mut scratch.exec_scratch) && !st.any_blocked {
                 sc.press_combat_ms = st.world.clock.combat_ms;
                 acc_steps.push(sc);
             } else {
@@ -989,7 +1062,7 @@ fn evaluate_single_round_fallback(
                 let mut sc = raw.clone();
                 sc.template_round = 1;
                 let pidx = acc_steps.len();
-                if st.step_request(pidx, &sc.request(ctx.squad), &mut scratch.exec_scratch)
+                if st.step_request(pidx, &sc.request(), &mut scratch.exec_scratch)
                     && !st.any_blocked
                 {
                     sc.press_combat_ms = st.world.clock.combat_ms;
@@ -1042,9 +1115,9 @@ fn try_primary_stack_primed_prelude<'a>(
             continue;
         }
         base_st.describe_slot_moves(slot_idx, false, &mut scratch.move_scratch);
-        let Some(mv) = scratch.move_scratch.items.iter().find(|m| {
-            m.action == InstructionActionKind::Battle
-                && matches!(m.form_id, "" | "battle")
+        let Some(mv) = scratch.move_scratch.iter().find(|m| {
+            m.button == ActionButton::Battle
+                && m.form == FormId::BATTLE
                 && m.sp_cost_milli > 0
                 && matches!(
                     m.block,
@@ -1053,7 +1126,7 @@ fn try_primary_stack_primed_prelude<'a>(
         }) else {
             continue;
         };
-        if mv.opens_final_strike_window.is_some() || mv.opens_enhanced_stance.is_some() {
+        if mv.tags.contains(StateTags::ENHANCED_BASIC) {
             continue;
         }
 
@@ -1067,18 +1140,16 @@ fn try_primary_stack_primed_prelude<'a>(
             form_id: None,
             cue: CueConditionKind::OnReady,
             cue_value: 0,
-            hold_kind: None,
-            hold_ms: None,
             press_combat_ms: base_st.world.clock.combat_ms,
             section: SectionKind::Opener,
             template_round: 0,
-            once_policy: once_policy(mv, ctx.policy_map),
+            once_policy: once_policy(base_st, slot_idx, mv, ctx.policy_map),
             preferred_policy: None,
         };
         let mut next_st = base_st.clone();
         if !next_st.step_request(
             base_prelude.len(),
-            &step.request(ctx.squad),
+            &step.request(),
             &mut scratch.exec_scratch,
         ) || next_st.any_blocked
         {
@@ -1092,7 +1163,7 @@ fn try_primary_stack_primed_prelude<'a>(
         if hash_1 == hash_0
             || probe_st
                 .world
-                .slot_active_enhanced_stance(slot_idx, ctx.squad)
+                .active_stance_until_ms(slot_idx, ctx.squad)
                 .is_some()
             || slot_has_active_non_pool_chain_continuation(
                 &probe_st,
@@ -1151,11 +1222,11 @@ fn try_one_time_buff_or_clean_prelude<'a>(
 
     for (slot_idx, slot_static) in ctx.squad.iter().enumerate().take(ctx.n_slots) {
         base_st.describe_slot_moves(slot_idx, false, &mut scratch.move_scratch);
-        if let Some(mv) = scratch.move_scratch.items.iter().find(|m| {
-            m.action == InstructionActionKind::Battle
-                && matches!(m.form_id, "" | "battle")
+        if let Some(mv) = scratch.move_scratch.iter().find(|m| {
+            m.button == ActionButton::Battle
+                && m.form == FormId::BATTLE
                 && m.sp_cost_milli > 0
-                && !matches!(m.tactical_role, MoveTacticalRole::OpeningSetup { .. })
+                && !m.flags.contains(MoveFlags::OPENS_DAMAGE_POOL)
                 && matches!(
                     m.block,
                     None | Some(MoveBlock::ActorBusy { .. } | MoveBlock::InsufficientSp { .. })
@@ -1167,18 +1238,16 @@ fn try_one_time_buff_or_clean_prelude<'a>(
                 form_id: None,
                 cue: CueConditionKind::OnReady,
                 cue_value: 0,
-                hold_kind: None,
-                hold_ms: None,
                 press_combat_ms: base_st.world.clock.combat_ms,
                 section: SectionKind::Opener,
                 template_round: 0,
-                once_policy: once_policy(mv, ctx.policy_map),
+                once_policy: once_policy(base_st, slot_idx, mv, ctx.policy_map),
                 preferred_policy: None,
             };
             let mut next_st = base_st.clone();
             if next_st.step_request(
                 base_prelude.len(),
-                &step.request(ctx.squad),
+                &step.request(),
                 &mut scratch.exec_scratch,
             ) && !next_st.any_blocked
             {
@@ -1201,10 +1270,8 @@ fn try_one_time_buff_or_clean_prelude<'a>(
                 slot_idx: slot_idx as u8,
                 action: InstructionActionKind::Combo,
                 form_id: None,
-                cue: CueConditionKind::AfterFinalStrike,
-                cue_value: 1,
-                hold_kind: None,
-                hold_ms: None,
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
                 press_combat_ms: base_st.world.clock.combat_ms,
                 section: SectionKind::Opener,
                 template_round: 0,
@@ -1217,8 +1284,6 @@ fn try_one_time_buff_or_clean_prelude<'a>(
                 form_id: None,
                 cue: CueConditionKind::OnReady,
                 cue_value: 0,
-                hold_kind: None,
-                hold_ms: None,
                 press_combat_ms: base_st.world.clock.combat_ms,
                 section: SectionKind::Opener,
                 template_round: 0,
@@ -1228,14 +1293,14 @@ fn try_one_time_buff_or_clean_prelude<'a>(
             let mut next_st = base_st.clone();
             if next_st.step_request(
                 base_prelude.len(),
-                &c_step.request(ctx.squad),
+                &c_step.request(),
                 &mut scratch.exec_scratch,
             ) && !next_st.any_blocked
             {
                 c_step.press_combat_ms = next_st.world.clock.combat_ms;
                 if next_st.step_request(
                     base_prelude.len() + 1,
-                    &b_step.request(ctx.squad),
+                    &b_step.request(),
                     &mut scratch.exec_scratch,
                 ) && !next_st.any_blocked
                 {
@@ -1285,10 +1350,13 @@ pub(super) fn search_easy_repeating_trajectories(
                 return false;
             }
             with_stance.describe_slot_moves(si, false, &mut scratch.move_scratch);
-            scratch.move_scratch.items.iter().any(|m| {
+            scratch.move_scratch.iter().any(|m| {
                 m.sp_cost_milli >= 50_000
-                    && m.followup_window.is_some()
-                    && m.derived_policy_key
+                    && m.form.explicit().is_some()
+                    && m.button == ActionButton::Battle
+                    && with_stance
+                        .form_policy(si, m.form)
+                        .map(|p| p.key)
                         .is_some_and(|pk| policies.iter().any(|p| p.key == pk))
             })
         })
@@ -1407,16 +1475,31 @@ pub(super) fn search_easy_repeating_trajectories(
         extended_results = retained_ext;
     }
 
-    let zsp_forms = squad_zero_sp_cancel_forms(ctx.squad);
-    let mut out = prune_pareto_trajectories(compact_results, 7, &zsp_forms);
+    if ctx.n_slots == 1 {
+        compact_results.extend(extended_results);
+        compact_results.extend(self_funded);
+        compact_results.extend(steady_results);
+        let period =
+            |t: &CompletedTrajectory| t.steps.iter().filter(|s| s.template_round == 1).count();
+        if let Some(shortest) = compact_results
+            .iter()
+            .filter(|t| t.steps.iter().any(|s| s.template_round >= 2))
+            .map(period)
+            .min()
+        {
+            compact_results.retain(|t| period(t) == shortest);
+        }
+        return prune_pareto_trajectories(compact_results, 8);
+    }
+    let mut out = prune_pareto_trajectories(compact_results, 7);
     if !self_funded.is_empty() {
-        out.extend(prune_pareto_trajectories(self_funded, 5, &zsp_forms));
+        out.extend(prune_pareto_trajectories(self_funded, 5));
     }
     if !extended_results.is_empty() {
-        out.extend(prune_pareto_trajectories(extended_results, 7, &zsp_forms));
+        out.extend(prune_pareto_trajectories(extended_results, 7));
     }
     if !steady_results.is_empty() {
-        out.extend(prune_pareto_trajectories(steady_results, 4, &zsp_forms));
+        out.extend(prune_pareto_trajectories(steady_results, 4));
     }
     out
 }

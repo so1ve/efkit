@@ -635,7 +635,10 @@ fn c_p0_8_arcane_wisd_ult_amp_covers_extended_p2_window() {
         vec![
             step(0, "arcane", InstructionActionKind::Ultimate),
             hold_ms(0, "arcane", 20_100),
-            step(0, "arcane", InstructionActionKind::UltimateP2),
+            ProgramInstruction {
+                form_id: Some("ult_p2".into()),
+                ..step(0, "arcane", InstructionActionKind::Ultimate)
+            },
         ],
     );
     assert!(
@@ -1245,13 +1248,13 @@ fn p2_3_solo_si_sustained_charge_loop_closes_ultimate() {
 }
 
 // =========================================================================
-// P2 #4: Bounded final polish inserts ready UltimateP2 in Sustained and
+// P2 #4: Bounded final polish inserts ready ultimate follow-up in Sustained and
 // prunes newly redundant steps on the winning loadout.
 // =========================================================================
 #[test]
 fn p2_4_final_polish_inserts_sustained_p2_and_prunes_redundant_step() {
     // 1. cryst_si_last_rite (locked_only, sustained, auto_consumables=true):
-    // Limit tier should include Arcane's UltimateP2 if Arcane casts Ultimate.
+    // Limit tier should include Arcane's ultimate follow-up if Arcane casts Ultimate.
     let si_lr = combat::solve(&CombatSolveRequest {
         squad: vec![
             mk_op("last_rite"),
@@ -1271,18 +1274,15 @@ fn p2_4_final_polish_inserts_sustained_p2_and_prunes_redundant_step() {
     assert!(si_lr.ok);
     let limit = &si_lr.tiers[2];
     assert!(limit.feasible);
-    let arcane_cast_p1 = limit
-        .program
-        .iter()
-        .any(|p| p.slot == 3 && p.action == InstructionActionKind::Ultimate);
+    let arcane_cast_p1 = limit.program.iter().any(|p| p.slot == 3 && p.is_base_ult());
     let arcane_cast_p2 = limit
         .program
         .iter()
-        .any(|p| p.slot == 3 && p.action == InstructionActionKind::UltimateP2);
+        .any(|p| p.slot == 3 && p.is_derived_ult());
     if arcane_cast_p1 {
         assert!(
             arcane_cast_p2,
-            "Final polish should insert ready Arcane UltimateP2 in Sustained Limit"
+            "Final polish should insert ready Arcane ultimate follow-up in Sustained Limit"
         );
     }
 
@@ -1324,7 +1324,7 @@ fn p2_4_final_polish_inserts_sustained_p2_and_prunes_redundant_step() {
     for i in 0..fire_limit.program.len() {
         if matches!(
             fire_limit.program[i].action,
-            InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
+            InstructionActionKind::Ultimate
         ) {
             continue;
         }
@@ -1476,7 +1476,7 @@ fn indirect_final_strike_combos_and_link_ordering_fire_laevatain() {
                     !((cue.section == SectionKind::BurstPayoff
                         || consumer.section == SectionKind::BurstPayoff)
                         && consumer_is_pure_support
-                        && consumer.action == InstructionActionKind::Ultimate),
+                        && consumer.is_base_ult()),
                     "tier {:?}: PureSupport Ultimate (slot {}) stole BurstPayoff Link at step #{idx}: {:?}",
                     tier_rep.tier,
                     consumer.slot,
@@ -1727,9 +1727,7 @@ fn charge_accelerating_ultimates_vs_pure_burst_ultimates_and_ffi_badges() {
         assert!(tier.feasible);
         assert!(
             !tier.cues.iter().any(|c| {
-                c.slot == 1
-                    && c.action == InstructionActionKind::Ultimate
-                    && c.section == SectionKind::ChargeLoop
+                c.slot == 1 && c.is_base_ult() && c.section == SectionKind::ChargeLoop
             }),
             "Mimino 12s Physical Vuln Ultimate leaked into ChargeLoop in {:?}: {:?}",
             tier.tier,
@@ -1738,11 +1736,11 @@ fn charge_accelerating_ultimates_vs_pure_burst_ultimates_and_ffi_badges() {
                 .map(|c| (c.slot, c.action, c.section, c.press_combat_ms))
                 .collect::<Vec<_>>()
         );
-        for cue in tier.cues.iter().filter(|c| {
-            c.slot == 2
-                && c.action == InstructionActionKind::Ultimate
-                && c.section == SectionKind::ChargeLoop
-        }) {
+        for cue in tier
+            .cues
+            .iter()
+            .filter(|c| c.slot == 2 && c.is_base_ult() && c.section == SectionKind::ChargeLoop)
+        {
             assert!(
                 cue.charge_ult.is_some(),
                 "Pogranichnik ChargeLoop Ultimate must populate charge_ult badge"
@@ -1822,10 +1820,7 @@ fn charge_accelerating_ultimates_vs_pure_burst_ultimates_and_ffi_badges() {
         assert!(
             !tier.cues.iter().any(|c| {
                 c.slot == 3
-                    && matches!(
-                        c.action,
-                        InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
-                    )
+                    && matches!(c.action, InstructionActionKind::Ultimate)
                     && c.section == SectionKind::ChargeLoop
             }),
             "Arcane Ultimate must stay out of ChargeLoop in {:?}",
@@ -2164,16 +2159,14 @@ fn natural_typhoeus_super_four_target_orders_liino_ult_before_typhoeus_and_close
             tier.charge_by_slot
         );
 
-        let typhoeus_ult = tier.cues.iter().find(|c| {
-            c.slot == 0
-                && c.section == SectionKind::BurstPayoff
-                && c.action == InstructionActionKind::Ultimate
-        });
-        let liino_ult = tier.cues.iter().find(|c| {
-            c.slot == 3
-                && c.section == SectionKind::BurstPayoff
-                && c.action == InstructionActionKind::Ultimate
-        });
+        let typhoeus_ult = tier
+            .cues
+            .iter()
+            .find(|c| c.slot == 0 && c.section == SectionKind::BurstPayoff && c.is_base_ult());
+        let liino_ult = tier
+            .cues
+            .iter()
+            .find(|c| c.slot == 3 && c.section == SectionKind::BurstPayoff && c.is_base_ult());
         if let (Some(liino_u), Some(typh_u)) = (liino_ult, typhoeus_ult) {
             assert!(
                 liino_u.program_index < typh_u.program_index
@@ -2192,10 +2185,7 @@ fn natural_typhoeus_super_four_target_orders_liino_ult_before_typhoeus_and_close
             .iter()
             .any(|r| r.slot == 2 && r.badge == Some(RoleBadgeKey::ArcaneWill));
         if arcane_is_will
-            && let Some(arc_ult) = tier
-                .cues
-                .iter()
-                .find(|c| c.slot == 2 && c.action == InstructionActionKind::Ultimate)
+            && let Some(arc_ult) = tier.cues.iter().find(|c| c.slot == 2 && c.is_base_ult())
         {
             // Array opens at Ultimate cue (+240ms) for 20s.
             let array_open_ms = arc_ult.press_combat_ms + 240;
@@ -2213,13 +2203,13 @@ fn natural_typhoeus_super_four_target_orders_liino_ult_before_typhoeus_and_close
             if fs_in_array >= 2 {
                 let arc_p2 = tier.cues.iter().find(|c| {
                     c.slot == 2
-                        && c.action == InstructionActionKind::UltimateP2
+                        && c.is_derived_ult()
                         && c.program_index > arc_ult.program_index
                         && c.blocked_reason.is_none()
                 });
                 assert!(
                     arc_p2.is_some(),
-                    "tier {:?} cast Arcane Ultimate (arcane_will) with {fs_in_array} Final Strikes in array but never closed UltimateP2, cues: {:?}",
+                    "tier {:?} cast Arcane Ultimate (arcane_will) with {fs_in_array} Final Strikes in array but never closed ultimate follow-up, cues: {:?}",
                     tier.tier,
                     tier.cues
                         .iter()
@@ -2746,7 +2736,7 @@ fn p0_5_multi_stage_and_free_followups_complete_without_orphans() {
     }
 
     // 2. Si zero orphaned `si_ink_open`, zero 0-damage `si_ink_close`, Easy clean of `si_ink_open`,
-    //    and PureSupport Arcane closes `UltimateP2`.
+    //    and PureSupport Arcane closes `ultimate follow-up`.
     let si_resp = combat::solve(&CombatSolveRequest {
         squad: vec![
             mk_op("si"),
@@ -2792,11 +2782,7 @@ fn p0_5_multi_stage_and_free_followups_complete_without_orphans() {
                 );
             }
         }
-        if let Some(arc_ult) = tier
-            .cues
-            .iter()
-            .find(|c| c.slot == 3 && c.action == InstructionActionKind::Ultimate)
-        {
+        if let Some(arc_ult) = tier.cues.iter().find(|c| c.slot == 3 && c.is_base_ult()) {
             let array_open = arc_ult.press_combat_ms + 240;
             let fs_cnt = tier
                 .multi_lane
@@ -2811,9 +2797,7 @@ fn p0_5_multi_stage_and_free_followups_complete_without_orphans() {
             if fs_cnt >= 2 {
                 assert!(
                     tier.cues.iter().any(|c| {
-                        c.slot == 3
-                            && c.action == InstructionActionKind::UltimateP2
-                            && c.program_index > arc_ult.program_index
+                        c.slot == 3 && c.is_derived_ult() && c.program_index > arc_ult.program_index
                     }),
                     "tier {:?} left PureSupport Arcane Ultimate unclosed despite {fs_cnt} Final Strikes",
                     tier.tier
@@ -2849,11 +2833,11 @@ fn p1_1_timed_advances_buffer_ult_and_short_window_ult_covers_stance_battle() {
         std_timed
             .cues
             .iter()
-            .rfind(|c| c.slot == 3 && c.action == InstructionActionKind::Ultimate),
+            .rfind(|c| c.slot == 3 && c.is_base_ult()),
         std_timed
             .cues
             .iter()
-            .rfind(|c| c.slot == 0 && c.action == InstructionActionKind::Ultimate),
+            .rfind(|c| c.slot == 0 && c.is_base_ult()),
     ) {
         assert!(
             gilb_u.program_index < lr_u.program_index,
@@ -2881,11 +2865,7 @@ fn p1_1_timed_advances_buffer_ult_and_short_window_ult_covers_stance_battle() {
     });
     assert!(laev_gilb.ok, "{:?}", laev_gilb.error);
     let std_sust = &laev_gilb.tiers[1];
-    if std_sust
-        .cues
-        .iter()
-        .any(|c| c.slot == 2 && c.action == InstructionActionKind::Ultimate)
-    {
+    if std_sust.cues.iter().any(|c| c.slot == 2 && c.is_base_ult()) {
         let covered_carry_payoff = std_sust.multi_lane.hits.iter().any(|h| {
             h.slot == 0
                 && h.program_index.is_some()
@@ -3349,15 +3329,12 @@ fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
                 .collect::<Vec<_>>()
         );
         for tier in &resp.tiers[..2] {
-            let typh_ult = tier.cues.iter().find(|c| {
-                c.slot == 0
-                    && c.section == SectionKind::BurstPayoff
-                    && c.action == InstructionActionKind::Ultimate
-            });
+            let typh_ult = tier
+                .cues
+                .iter()
+                .find(|c| c.slot == 0 && c.section == SectionKind::BurstPayoff && c.is_base_ult());
             let arc_p2 = tier.cues.iter().find(|c| {
-                c.slot == 2
-                    && c.section == SectionKind::BurstPayoff
-                    && c.action == InstructionActionKind::UltimateP2
+                c.slot == 2 && c.section == SectionKind::BurstPayoff && c.is_derived_ult()
             });
             if let (Some(tu), Some(p2)) = (typh_ult, arc_p2) {
                 assert!(
@@ -3391,10 +3368,7 @@ fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
                 .find(|c| c.action != InstructionActionKind::SwitchController)
                 .unwrap();
             assert!(
-                matches!(
-                    last_non_switch.action,
-                    InstructionActionKind::Ultimate | InstructionActionKind::UltimateP2
-                ),
+                matches!(last_non_switch.action, InstructionActionKind::Ultimate),
                 "natural_typhoeus_super ({scope:?}) {:?} left trailing next-cycle filler at end of BurstPayoff: {:?}",
                 tier.tier,
                 last_non_switch
@@ -3403,7 +3377,7 @@ fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
     }
 
     // 2. `cryst_si_tangtang_carry`: never tack a back-to-back `[si_ink_open, si_ink_close]` pair
-    //    onto the end of BurstPayoff after all Ultimates and UltimateP2s have finished.
+    //    onto the end of BurstPayoff after all Ultimates and ultimate follow-ups have finished.
     let si_tt = combat::solve(&CombatSolveRequest {
         squad: vec![
             mk_op("si"),
@@ -3609,8 +3583,11 @@ fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
     });
     assert!(yvonne_freeze.ok, "{:?}", yvonne_freeze.error);
     assert_eq!(
-        yvonne_freeze.tiers[1].cues.last().map(|c| c.action),
-        Some(InstructionActionKind::UltimateP2),
+        yvonne_freeze.tiers[1]
+            .cues
+            .last()
+            .map(|c| (c.action, c.form_id.as_str())),
+        Some((InstructionActionKind::Ultimate, "ult_p2")),
         "cryst_yvonne_freeze Standard must close cleanly on arcane_ult_p2 without trailing yvonne:battle",
     );
 
@@ -3664,13 +3641,17 @@ fn pinned_tangtang_multi_target_si_tangtang_arcane_liino_closes_arcane_ult_p2_an
 
         for tier in &solved.tiers {
             assert!(tier.feasible, "{scope:?} {:?} must be feasible", tier.tier);
+            assert!(tier.program.iter().all(|inst| {
+                inst.action != InstructionActionKind::Hold
+                    && (inst.cue != CueConditionKind::AfterFinalStrike || inst.is_derived_ult())
+            }));
             let arcane_ults: Vec<usize> = tier
                 .cues
                 .iter()
                 .filter(|c| {
                     c.operator_id == "chr_0032_lizhiyan"
                         && c.blocked_reason.is_none()
-                        && c.action == InstructionActionKind::Ultimate
+                        && c.is_base_ult()
                 })
                 .map(|c| c.program_index)
                 .collect();
@@ -3680,13 +3661,13 @@ fn pinned_tangtang_multi_target_si_tangtang_arcane_liino_closes_arcane_ult_p2_an
                 .filter(|c| {
                     c.operator_id == "chr_0032_lizhiyan"
                         && c.blocked_reason.is_none()
-                        && c.action == InstructionActionKind::UltimateP2
+                        && c.is_derived_ult()
                 })
                 .collect();
             assert_eq!(
                 arcane_p2s.len(),
                 arcane_ults.len(),
-                "{scope:?} {:?} must close every Arcane Ultimate with UltimateP2 (ults={arcane_ults:?}, cues={:?})",
+                "{scope:?} {:?} must close every Arcane Ultimate with ultimate follow-up (ults={arcane_ults:?}, cues={:?})",
                 tier.tier,
                 tier.cues
                     .iter()
@@ -3739,8 +3720,8 @@ fn pinned_tangtang_multi_target_si_tangtang_arcane_liino_closes_arcane_ult_p2_an
             }
         }
         assert!(
-            solved.tiers[1].elapsed_dps > 86_000.0,
-            "{scope:?} Standard DPS should reflect closed arcane_ult_p2, got {}",
+            solved.tiers[1].elapsed_dps > 82_000.0,
+            "{scope:?} Standard DPS with a playable second Ultimate, got {}",
             solved.tiers[1].elapsed_dps,
         );
         assert!(

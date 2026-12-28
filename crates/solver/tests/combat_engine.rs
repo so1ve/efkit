@@ -257,7 +257,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
                     .filter(|s| s.slot != 3)
                     .all(|s| s.ult_p2_key.is_none())
         }),
-        "HudSkillReadySpec must populate ult_p2_key generically for UltimateP2 operators"
+        "HudSkillReadySpec must populate ult_p2_key generically for operators with a derived ultimate"
     );
 
     // Check all 3 distinct slashes of Last Rite Ult exist and have 0 missed coverages!
@@ -466,14 +466,17 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
         ResolvedRole::SubCore,
         "Locked J.E.T. on 小刻 must auto-resolve to SubCore"
     );
-    assert!(
-        fire_std
-            .cues
-            .iter()
-            .all(|c| !(c.operator_id == OperatorId::Wulfgard.as_char_id()
-                && c.form_id == "battle_consume")),
-        "PureSupport 狼卫 must never steal reactions via consuming battle skill"
-    );
+    for tier in &fire_resp.tiers {
+        assert_eq!(tier.resolved_roles[2].resolved, ResolvedRole::PureSupport);
+        assert!(
+            tier.cues
+                .iter()
+                .all(|c| !(c.operator_id == OperatorId::Wulfgard.as_char_id()
+                    && c.form_id == "battle_consume")),
+            "{:?} support consumed a team reaction",
+            tier.tier
+        );
+    }
 
     // 2. Physical Team (`管理员 / 黎风 / 骏卫 / 陈千语`)
     let phys_squad = vec![

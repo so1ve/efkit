@@ -4,10 +4,12 @@ use crate::combat::api::{
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag,
-    HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveDescriptor, MoveTacticalRole,
-    OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, ScopedEffectEmitter, StartView,
-    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind,
+    ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
+
+const FORM_S2: FormId = FormId::DERIVED_0;
+const FORM_S3: FormId = FormId::DERIVED_1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 enum ChainSource {
@@ -81,6 +83,19 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Mifu;
+    const SELF_REACTION_FORMS: u16 = FORM_S2.local_bit();
+    fn form_policy(&self, state: &State, now: u64, form: FormId) -> Option<super::DerivedPolicyFormMeta> {
+        let key = if state.stage > 1 && state.stage_expires_ms > now {
+            state.chain_source.policy_key()
+        } else { ChainSource::Battle.policy_key() };
+        match form {
+            FORM_S2 => Some(super::DerivedPolicyFormMeta::start(key)),
+            FORM_S3 => Some(super::DerivedPolicyFormMeta::continuation(key)),
+            _ => None,
+        }
+    }
+    const DERIVED_FORMS: &'static [(FormId, &'static str)] =
+        &[(FORM_S2, "mifu_s2"), (FORM_S3, "mifu_s3")];
     type State = State;
     type Cue = Cue;
 
@@ -170,15 +185,9 @@ impl OperatorKit for Kit {
         } else {
             1
         };
-        let chain_policy = if eff_stage > 1 {
-            state.chain_source.policy_key()
-        } else {
-            ChainSource::Battle.policy_key()
-        };
 
-        let mut s1 = MoveDescriptor::battle(
-            "battle",
-            "mifu_s1",
+
+        out.push(MoveEntry::battle(
             100_000,
             260,
             720,
@@ -190,13 +199,9 @@ impl OperatorKit for Kit {
             } else {
                 view.sp_block(100_000)
             },
-        );
-        s1.cue_hint_key = "refund_half_sp_s2";
-        out.push(s1);
+        ));
 
-        let mut s2 = MoveDescriptor::battle(
-            "mifu_s2",
-            "mifu_s2",
+        let s2 = MoveEntry::battle(
             50_000,
             280,
             760,
@@ -208,31 +213,12 @@ impl OperatorKit for Kit {
             } else {
                 view.sp_block(50_000)
             },
-        );
-        s2.variant_key = Some("mifu_s2");
-        s2.followup_parent_action = Some(InstructionActionKind::Battle);
-        s2.icon_kind = "battle_sub1";
-        s2.derived_policy_key = Some(chain_policy);
-        s2.ergonomics_cost = 6;
-        s2.consumes_team_reaction_for_self = true;
-        s2.cue_hint_key = if view.target_break_stacks >= 3 {
-            "consume_3_break_s3"
-        } else {
-            "half_sp_crush"
-        };
-        s2.visual_tag = "crush";
-        s2.elem_hint = Some(Elem::Physical);
-        if eff_stage == 2 {
-            s2.followup_window = Some((
-                "mifu_s2",
-                Some((state.stage_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
-            ));
-        }
+        )
+        .with_form(FORM_S2);
+
         out.push(s2);
 
-        let mut s3 = MoveDescriptor::battle(
-            "mifu_s3",
-            "mifu_s3",
+        let s3 = MoveEntry::battle(
             50_000,
             340,
             880,
@@ -244,21 +230,9 @@ impl OperatorKit for Kit {
             } else {
                 view.sp_block(50_000)
             },
-        );
-        s3.variant_key = Some("mifu_s3");
-        s3.followup_parent_action = Some(InstructionActionKind::Battle);
-        s3.followup_parent_form = Some("mifu_s2");
-        s3.icon_kind = "battle_sub2";
-        s3.tactical_role = MoveTacticalRole::ChainContinuation;
-        s3.derived_policy_key = Some(chain_policy);
-        s3.ergonomics_cost = 6;
-        s3.cue_hint_key = "half_sp_s3_slash";
-        if eff_stage == 3 {
-            s3.followup_window = Some((
-                "mifu_s3",
-                Some((state.stage_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
-            ));
-        }
+        )
+        .with_form(FORM_S3);
+
         out.push(s3);
 
         let combo_block = if let Some(cd) = view.combo_cd_block() {
@@ -276,34 +250,68 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             260,
             720,
             Cue::ComboPunch,
             combo_block,
-        );
-        combo.consumes_combo_prompt = true;
-        combo.cue_hint_key = "apply_phys_vuln_window";
-        combo.visual_tag = "vuln";
-        combo.elem_hint = Some(Elem::Physical);
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1350,
             920,
             [(240, Cue::UltStrike1), (660, Cue::UltStrike2)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "break_open_s2";
-        ult.visual_tag = "break";
-        ult.elem_hint = Some(Elem::Physical);
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation::new("mifu_s1", "battle", "refund_half_sp_s2"),
+            FORM_S2 => MovePresentation {
+                variant_key: Some("mifu_s2"),
+                followup_parent_action: Some(InstructionActionKind::Battle),
+                visual_tag: "crush",
+                elem_hint: Some(Elem::Physical),
+                window_remain_ms: Some((state.stage_expires_ms.saturating_sub(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                followup_window_key: Some("mifu_s2"),
+                ..MovePresentation::new(
+                    "mifu_s2",
+                    "battle_sub1",
+                    if view.target_break_stacks >= 3 {
+                        "consume_3_break_s3"
+                    } else {
+                        "half_sp_crush"
+                    },
+                )
+            },
+            FORM_S3 => MovePresentation {
+                variant_key: Some("mifu_s3"),
+                followup_parent_action: Some(InstructionActionKind::Battle),
+                followup_parent_form: Some("mifu_s2"),
+                window_remain_ms: Some((state.stage_expires_ms.saturating_sub(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                followup_window_key: Some("mifu_s3"),
+                ..MovePresentation::new("mifu_s3", "battle_sub2", "half_sp_s3_slash")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "vuln",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::combo("apply_phys_vuln_window")
+            },
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "break",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::ultimate("break_open_s2")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

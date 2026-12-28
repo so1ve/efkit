@@ -15,7 +15,7 @@ mod tests {
     };
     use crate::combat::build::panel::compute_squad_panels;
     use crate::combat::catalog::CATALOG;
-    use crate::combat::engine::observers::{SimObservers, TraceSink};
+    use crate::combat::engine::observers::{EventLogSink, SensitivitySink, SimSink, Source};
     use crate::combat::engine::world::{PreCompiledSquadTemplate, WorldState};
     use crate::combat::equipment::SlotDamageSensitivity;
     use crate::combat::equipment::suits::CompiledSuitPassive;
@@ -101,16 +101,19 @@ mod tests {
             &hit,
             DamageKind::Direct,
             &mut facts,
-            &mut SimObservers::with_sensitivity(&mut sens_un),
+            &mut SensitivitySink(&mut sens_un),
         );
         assert_eq!(sens_un[0].d_broken_dmg, 0.0);
 
         // Staggered: stagger_mult stays 1.3 and broken_dmg_bonus adds to dmg_bonus_mult (1.0 + 0.20 + 0.50).
         let mut w_st = WorldState::new(&squad, &target, ScenarioMode::Sustained, 0);
         w_st.target.stagger_until_ms = 10_000;
-        let mut trace_st = TraceSink::with_program_len(1);
-        trace_st.active_program_index = Some(0);
-        trace_st.active_press_slot = Some(0);
+        let mut trace_st = EventLogSink::new(true);
+        trace_st.replace_source(Source {
+            program_index: Some(0),
+            press_slot: Some(0),
+        });
+        let mut logged = w_st.clone();
         let mut sens_st = [SlotDamageSensitivity::default(); 4];
         let dmg_st = deal_hit_damage(
             &mut w_st,
@@ -119,10 +122,7 @@ mod tests {
             &hit,
             DamageKind::Direct,
             &mut facts,
-            &mut SimObservers {
-                trace: Some(&mut trace_st),
-                sensitivity: Some(&mut sens_st),
-            },
+            &mut SensitivitySink(&mut sens_st),
         );
         let expected_ratio = 1.3 * (1.0 + 0.20 + 0.50) / (1.0 + 0.20);
         assert!(
@@ -131,7 +131,16 @@ mod tests {
             dmg_st / dmg_un
         );
         assert!(sens_st[0].d_broken_dmg > 0.0);
-        let bd = trace_st.step_buckets[0].primary_breakdown.as_ref().unwrap();
+        deal_hit_damage(
+            &mut logged,
+            0,
+            &squad,
+            &hit,
+            DamageKind::Direct,
+            &mut facts,
+            &mut trace_st,
+        );
+        let bd = &trace_st.breakdowns[0];
         assert!((bd.stagger_mult - 1.3).abs() < 1e-9);
         assert!((bd.dmg_bonus_mult - 1.7).abs() < 1e-9);
     }

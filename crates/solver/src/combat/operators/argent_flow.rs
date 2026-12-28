@@ -2,11 +2,13 @@ use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffConsumeOn, BuffRequest, BuffStat, BuffTarget, CombatFact,
-    CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
-    hash_remain_bucket,
+    CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId, OperatorKit, PhysAnomalyKind,
+    ScenarioRequirements, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
+    WorldView, hash_remain_bucket,
 };
+
+const FORM_BENTING: FormId = FormId::DERIVED_0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
@@ -54,6 +56,8 @@ pub struct Kit {
 
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::ArgentFlow;
+    const DERIVED_FORMS: &'static [(FormId, &'static str)] =
+        &[(FORM_BENTING, "argent_flow_benting")];
     type State = State;
     type Cue = Cue;
 
@@ -108,6 +112,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::SubCore
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::MULTI_TARGET
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::TargetArmorBreak
     }
@@ -146,66 +154,39 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         if state.enhanced_expires_ms > view.combat_ms {
-            let mut enh = MoveDescriptor::battle(
-                "argent_flow_benting",
-                "argent_flow_benting",
+            let enh = MoveEntry::battle(
                 100_000,
                 320,
                 880,
                 Cue::BattleEnhanced,
                 view.sp_block(100_000),
-            );
-            enh.variant_key = Some("argent_flow_benting");
-            enh.icon_kind = "battle_sub1";
-            enh.cue_hint_key = "consume_pulse_omni_conduct";
-            enh.visual_tag = "conduct";
-            enh.elem_hint = Some(Elem::Pulse);
-            enh.followup_parent_action = Some(crate::combat::api::InstructionActionKind::Combo);
-            enh.followup_window = Some((
-                "argent_flow_yinlei",
-                Some((state.enhanced_expires_ms - view.combat_ms).min(u32::MAX as u64) as u32),
-            ));
+            )
+            .with_form(FORM_BENTING);
+
             out.push(enh);
         } else {
-            let mut battle = MoveDescriptor::battle(
-                "battle",
-                "battle",
+            out.push(MoveEntry::battle(
                 100_000,
                 300,
                 840,
                 Cue::BattleNormal,
                 view.sp_block(100_000),
-            );
-            battle.cue_hint_key = "launch_break";
-            battle.visual_tag = "airborne";
-            battle.elem_hint = Some(Elem::Physical);
-            out.push(battle);
+            ));
         }
 
         let combo_block = view.combo_prompt_block(self.combo_trigger(), 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
-            self.combo_cd_ms,
-            280,
-            740,
-            Cue::ComboStarShift,
-            combo_block,
-        );
+        let mut combo =
+            MoveEntry::combo(self.combo_cd_ms, 280, 740, Cue::ComboStarShift, combo_block);
         combo.cues = [
             (160, Cue::ComboSlash),
             (280, Cue::ComboSlash),
             (400, Cue::ComboStarShift),
         ]
-        .into();
-        combo.cue_hint_key = "followup_pulse";
-        combo.visual_tag = "inflict";
-        combo.elem_hint = Some(Elem::Pulse);
+        .into_iter()
+        .collect();
         out.push(combo);
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1350,
             960,
@@ -215,11 +196,46 @@ impl OperatorKit for Kit {
                 (760, Cue::UltPulseCrush),
             ],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "inflict_pulse_crush";
-        ult.visual_tag = "crush";
-        ult.elem_hint = Some(Elem::Physical);
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FORM_BENTING => MovePresentation {
+                variant_key: Some("argent_flow_benting"),
+                visual_tag: "conduct",
+                elem_hint: Some(Elem::Pulse),
+                followup_parent_action: Some(crate::combat::api::InstructionActionKind::Combo),
+                window_remain_ms: Some((state.enhanced_expires_ms.saturating_sub(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                followup_window_key: Some("argent_flow_yinlei"),
+                ..MovePresentation::new(
+                    "argent_flow_benting",
+                    "battle_sub1",
+                    "consume_pulse_omni_conduct",
+                )
+            },
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "airborne",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::battle("launch_break")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Pulse),
+                ..MovePresentation::combo("followup_pulse")
+            },
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "crush",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::ultimate("inflict_pulse_crush")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

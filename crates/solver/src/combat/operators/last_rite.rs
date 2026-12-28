@@ -2,14 +2,15 @@ use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec, TargetStateReq};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, FinalStrikeCapability, HitOrder, HitSkillKind, LocalMoveBuilder,
-    MoveBlock, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ElemFilter, EnergySourceTag, FinalStrikeCapability, FormId, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
+    ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, TargetScope, TeamStaticView,
+    TimedWindow, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub infusion_expires_ms: u64,
+    infusion: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -95,6 +96,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PrimaryCore
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::MULTI_TARGET
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::TargetCrystThreeStacks
     }
@@ -108,7 +113,7 @@ impl OperatorKit for Kit {
         state: &Self::State,
         view: WorldView<'_>,
     ) -> FinalStrikeCapability {
-        if state.infusion_expires_ms > view.combat_ms {
+        if state.infusion.is_active(view.combat_ms) {
             FinalStrikeCapability::APPLIES_CRYST_INFLICTION
         } else {
             FinalStrikeCapability::NONE
@@ -125,7 +130,7 @@ impl OperatorKit for Kit {
         now_ms: u64,
         hasher: &mut rustc_hash::FxHasher,
     ) {
-        hash_remain_bucket(state.infusion_expires_ms, now_ms, hasher);
+        state.infusion.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -135,20 +140,10 @@ impl OperatorKit for Kit {
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
         let occupy = if view.is_controlled() { 380 } else { 620 };
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
-            100_000,
-            160,
-            occupy,
-            Cue::BattleArm,
-            view.sp_block(100_000),
-        );
-        battle.preserves_controller_chain = true;
-        battle.continues_controller_swing = true;
-        battle.cue_hint_key = "infused_inflict_cryst";
-        battle.visual_tag = "inflict";
-        battle.elem_hint = Some(Elem::Cryst);
+        let mut battle =
+            MoveEntry::battle(100_000, 160, occupy, Cue::BattleArm, view.sp_block(100_000));
+        battle.mv.tags.insert(StateTags::PRESERVE_CHAIN);
+        battle.mv.tags.insert(StateTags::CONTINUE_SWING);
         out.push(battle);
 
         let combo_block = if let Some(cd) = view.combo_cd_block() {
@@ -166,23 +161,16 @@ impl OperatorKit for Kit {
         } else {
             None
         };
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             320,
             840,
             Cue::ComboSpike,
             combo_block,
-        );
-        combo.consumes_combo_prompt = true;
-        combo.cue_hint_key = "consume_cryst_energy";
-        out.push(combo);
+        ));
 
         // 3 distinct slash impacts across post-cutscene greatsword combo!
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1500,
             2020,
@@ -193,9 +181,25 @@ impl OperatorKit for Kit {
                 (1720, Cue::UltSlash3),
             ],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "high_cryst_slash";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Cryst),
+                ..MovePresentation::battle("infused_inflict_cryst")
+            },
+            FormId::COMBO => MovePresentation::combo("consume_cryst_energy"),
+            FormId::ULTIMATE => MovePresentation::ultimate("high_cryst_slash"),
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(
@@ -207,7 +211,7 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleArm => {
-                state.infusion_expires_ms = view.combat_ms + self.infuse_dur_ms;
+                state.infusion.open(view.combat_ms, self.infuse_dur_ms);
                 fx.preserve_cast(self.infuse_dur_ms);
                 if self.heavy_bonus > 0.0 {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
@@ -340,9 +344,9 @@ impl OperatorKit for Kit {
             });
         }
         if matches!(fact, CombatFact::FinalStrikeImpact { .. })
-            && state.infusion_expires_ms > view.combat_ms
+            && state.infusion.is_active(view.combat_ms)
         {
-            state.infusion_expires_ms = 0;
+            state.infusion.clear();
             if self.heavy_bonus > 0.0 {
                 fx.emit(WorldEffect::RemoveBuff {
                     key: "last_rite_infusion",
@@ -377,8 +381,8 @@ impl OperatorKit for Kit {
     }
 
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
-        if state.infusion_expires_ms > view.combat_ms {
-            let rem = (state.infusion_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.infusion.is_active(view.combat_ms) {
+            let rem = state.infusion.remain_ms(view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 operator_id: Self::OP.as_char_id().to_string(),

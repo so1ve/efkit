@@ -2,9 +2,8 @@ use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, HitOrder, HitSkillKind, LocalMoveBuilder, MoveDescriptor, OperatorId,
-    OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
-    WorldView,
+    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
+    TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -103,55 +102,56 @@ impl OperatorKit for Kit {
 
     fn describe_moves(
         &self,
-        state: &Self::State,
+        _state: &Self::State,
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
-            100_000,
-            300,
-            840,
-            Cue::BattleRecall,
-            view.sp_block(100_000),
-        );
-        let active_lances = state.active(view.combat_ms);
-        battle.is_armed_payoff = active_lances.1;
-        battle.cue_hint_key = if active_lances != (0, false) {
-            "recall_spears"
-        } else {
-            "throw_spear"
-        };
+        let battle =
+            MoveEntry::battle(100_000, 300, 840, Cue::BattleRecall, view.sp_block(100_000));
+
         out.push(battle);
 
         let combo_block =
             view.combo_prompt_block(ComboTriggerKind::FinalStrikePulseInflictOrConduct, 1);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             260,
             720,
             Cue::ComboDeploy,
             combo_block,
-        );
-        combo.cue_hint_key = "deploy_spears";
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1300,
             880,
             [(320, Cue::UltDropLance)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "drop_spear_shred";
-        ult.visual_tag = "shred";
-        ult.elem_hint = Some(Elem::Pulse);
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => {
+                MovePresentation::battle(if state.active(view.combat_ms) != (0, false) {
+                    "recall_spears"
+                } else {
+                    "throw_spear"
+                })
+            }
+            FormId::COMBO => MovePresentation::combo("deploy_spears"),
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "shred",
+                elem_hint: Some(Elem::Pulse),
+                ..MovePresentation::ultimate("drop_spear_shred")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

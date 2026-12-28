@@ -2,9 +2,9 @@ use crate::combat::api::{AttrKey, ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
-    MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
-    TeamStaticView, WorldEffect, WorldView,
+    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
+    MoveEntry, MovePresentation, OperatorId, OperatorKit, ScopedEffectEmitter,
+    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -110,9 +110,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
+        let mut battle = MoveEntry::battle(
             100_000,
             260,
             720,
@@ -121,42 +119,53 @@ impl OperatorKit for Kit {
         );
         battle.cues.push((380, Cue::BattleDash(true)));
         battle.cues.push((500, Cue::FollowUp));
-        battle.consumes_team_reaction_for_self = view.target_conduct_level > 0;
-        if view.target_conduct_level > 0 {
-            battle.cue_hint_key = "consume_conduct_sp";
-            battle.visual_tag = "conduct";
-            battle.elem_hint = Some(Elem::Pulse);
-        } else {
-            battle.cue_hint_key = "quick_thrust";
-        }
+
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::ConductAppliedOrConsumed, 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             220,
             580,
             Cue::ComboArc,
             combo_block,
-        );
-        combo.cue_hint_key = "pulse_sp_gain";
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1250,
             820,
             [(220, Cue::UltHit1), (580, Cue::UltHit2)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "reapply_conduct";
-        ult.visual_tag = "conduct";
-        ult.elem_hint = Some(Elem::Pulse);
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => {
+                if view.target_conduct_level > 0 {
+                    MovePresentation {
+                        visual_tag: "conduct",
+                        elem_hint: Some(Elem::Pulse),
+                        ..MovePresentation::battle("consume_conduct_sp")
+                    }
+                } else {
+                    MovePresentation::battle("quick_thrust")
+                }
+            }
+            FormId::COMBO => MovePresentation::combo("pulse_sp_gain"),
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "conduct",
+                elem_hint: Some(Elem::Pulse),
+                ..MovePresentation::ultimate("reapply_conduct")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(

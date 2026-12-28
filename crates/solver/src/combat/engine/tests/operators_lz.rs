@@ -15,7 +15,7 @@ fn buff(world: &WorldState, key: &str) -> Option<f64> {
         .map(|b| b.value)
 }
 
-fn hits(trace: &TraceSink, key: &str) -> Vec<u64> {
+fn hits(trace: &ProjectedTrace, key: &str) -> Vec<u64> {
     trace
         .hits
         .iter()
@@ -209,11 +209,12 @@ fn zhuang_swords_expire_individually_and_conduct_refunds_only_on_p3() {
 fn observed_cast(
     mut step: SimStepper<'_>,
     inst: ProgramInstruction,
-) -> (SimulationResult, TraceSink) {
-    let mut trace = TraceSink::with_program_len(1);
-    let mut obs = SimObservers::with_trace(&mut trace);
+) -> (SimulationResult, ProjectedTrace) {
+    let team = step.squad();
+    let mut obs = EventLogSink::new(true);
     assert!(step.step_instruction_observed(0, &inst, &mut MoveList::default(), &mut obs));
     let sim = step.finish_observed(vec![true], &mut obs);
+    let trace = project_events(&obs, team, 1, sim.world.clock);
     (sim, trace)
 }
 
@@ -563,7 +564,7 @@ fn rossi_claw_starts_after_the_wolf_and_only_precise_followups_add_break() {
             .iter()
             .any(|k| k.contains("rossi_claw"))
     );
-    for (delay, expected) in [(620, 3), (900, 2)] {
+    for (delay, expected) in [(620, 3), (870, 3), (871, 2), (900, 2)] {
         let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
         step.world.target.break_stacks = 1;
         step.world.target.primary.apply_inflict(Elem::Fire, 0);

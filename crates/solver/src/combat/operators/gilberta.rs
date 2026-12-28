@@ -2,9 +2,10 @@ use crate::combat::api::{ComboTriggerKind, Elem};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
     ArtsAnomalyKind, AttackChainSpec, AuraSourceView, BuffRequest, BuffStackMode, CombatFact,
-    CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveDescriptor, OperatorId, OperatorKit, ScopedEffectEmitter, StartView,
-    TargetScope, TeamPanelAura, TeamStaticView, WorldEffect, WorldView,
+    CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId, OperatorKit, ScenarioRequirements,
+    ScopedEffectEmitter, StartView, TargetScope, TeamPanelAura, TeamStaticView, WorldEffect,
+    WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -115,6 +116,10 @@ impl OperatorKit for Kit {
         DefaultRoleClass::PureSupport
     }
 
+    fn scenario_requirements(&self) -> ScenarioRequirements {
+        ScenarioRequirements::MULTI_TARGET
+    }
+
     fn combo_trigger(&self) -> ComboTriggerKind {
         ComboTriggerKind::ArtsAnomalyApplied
     }
@@ -136,15 +141,8 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let mut battle = MoveDescriptor::battle(
-            "battle",
-            "battle",
-            100_000,
-            300,
-            840,
-            Cue::BattlePull,
-            view.sp_block(100_000),
-        );
+        let mut battle =
+            MoveEntry::battle(100_000, 300, 840, Cue::BattlePull, view.sp_block(100_000));
         battle.cues = [
             (140, Cue::BattlePull),
             (280, Cue::BattlePull),
@@ -152,39 +150,51 @@ impl OperatorKit for Kit {
             (560, Cue::BattlePull),
             (760, Cue::BattleExplosion),
         ]
-        .into();
-        battle.cue_hint_key = "gather_inflict_natural";
-        battle.visual_tag = "inflict";
-        battle.elem_hint = Some(Elem::Natural);
+        .into_iter()
+        .collect();
         out.push(battle);
 
         let combo_block = view.combo_prompt_block(ComboTriggerKind::ArtsAnomalyApplied, 0);
-        let mut combo = MoveDescriptor::combo(
-            "combo",
-            "combo",
+        out.push(MoveEntry::combo(
             self.combo_cd_ms,
             260,
             720,
             Cue::ComboAirborne,
             combo_block,
-        );
-        combo.cue_hint_key = "launch_stack_break";
-        combo.visual_tag = "airborne";
-        combo.elem_hint = Some(Elem::Physical);
-        out.push(combo);
+        ));
 
-        let mut ult = MoveDescriptor::ultimate(
-            "ult",
-            "ultimate",
+        out.push(MoveEntry::ultimate(
             self.ult_cd_ms,
             1300,
             840,
             [(280, Cue::UltGravityField)],
             view.ult_block(),
-        );
-        ult.cue_hint_key = "apply_high_spell_vuln";
-        ult.visual_tag = "vuln";
-        out.push(ult);
+        ));
+    }
+
+    fn describe_move_presentation(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        form: FormId,
+    ) -> MovePresentation {
+        match form {
+            FormId::BATTLE => MovePresentation {
+                visual_tag: "inflict",
+                elem_hint: Some(Elem::Natural),
+                ..MovePresentation::battle("gather_inflict_natural")
+            },
+            FormId::COMBO => MovePresentation {
+                visual_tag: "airborne",
+                elem_hint: Some(Elem::Physical),
+                ..MovePresentation::combo("launch_stack_break")
+            },
+            FormId::ULTIMATE => MovePresentation {
+                visual_tag: "vuln",
+                ..MovePresentation::ultimate("apply_high_spell_vuln")
+            },
+            _ => unreachable!("unknown move form"),
+        }
     }
 
     fn resolve_cue(
